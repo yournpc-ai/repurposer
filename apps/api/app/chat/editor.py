@@ -3853,10 +3853,10 @@ def project_editor_reply(text, labels, user_text):
     keys = [re.escape(key) for key in sorted(labels, key=len, reverse=True)]
     keys.extend([r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", r"[0-9a-fA-F]{32,64}",
                  r"(?:clp|obj|scn|trk|snap|comp|ver)_[A-Za-z0-9_-]+"])
-    pattern = r"(\]\(#workbench:[^\s)]*)|(?<![\w-])`?(" + "|".join(keys) + r")`?(?![\w-])"
+    pattern = r"\]\(#+(workbench:[^\s)]*)|(?<![\w-])`?(" + "|".join(keys) + r")`?(?![\w-])"
     def replace_id(match):
         if match[1]:
-            return match[1]
+            return f"](#{match[1]}"
         localized = labels.get(match[2], ("该项目", "this item"))
         return localized[0 if zh else 1]
     return re.sub(pattern, replace_id, text, flags=re.ASCII)

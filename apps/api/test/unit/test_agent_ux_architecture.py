@@ -288,11 +288,14 @@ def test_project_editor_reply_preserves_workbench_deep_links():
     }
     raw = (
         f"[打开成片](#workbench:output/{out_id}) ｜ "
+        f"[0:14 这一拍](##workbench:output/{out_id}?t=14) ｜ "
         f"[分镜脚本](#workbench:storyboard/{ver_id})\n"
         f"已基于 {ver_id} 导出 {out_id}。"
     )
     projected = project_editor_reply(raw, labels, "导出成片")
     assert f"(#workbench:output/{out_id})" in projected
+    assert f"(#workbench:output/{out_id}?t=14)" in projected
+    assert "##workbench:" not in projected
     assert f"(#workbench:storyboard/{ver_id})" in projected
     assert "已基于 第 32 版 导出 这份素材。" in projected
 
