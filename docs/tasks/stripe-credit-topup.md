@@ -1,6 +1,6 @@
 # Stripe 一次性积分充值——施工合同
 
-> Status: ACTIVE（2026-11-06）。金额预设、自由金额、Checkout、webhook、purchase 与前端购买面已落码；既有 €10 订单已验证本地真实 Checkout → webhook → paid/purchase → UI 主旅程且只有一条入账台账。当前预设与自由金额统一由前端提交 `amount_minor`、服务端以 `price_data` 创建 Checkout；该改动后的真实联调、重放、并发、测试套件和公网部署未运行。webhook 持久审计与 worker 邮件告警已落码，尚未执行其 migration 或真实故障/投递验收。长期架构与字段/API 合同归 `docs/PAYMENTS.md`，积分语义归 `BILLING.md`；本文件只载首批施工范围、依赖与验收。
+> Status: ACTIVE（2026-12-15）。金额预设、自由金额、Checkout、webhook、purchase、持久审计与 worker 邮件告警已落码；币种已切为 **USD**（`$1 = 100 积分`、预设 `$10/$20/$50`、自由金额 `$1–$1,000`），支付方式白名单放行 `["card", "link", "alipay", "paypal"]`。切 USD 后的本地/公网真实 Checkout 联调、重放/并发与 live 切换验收待完成。长期架构与字段/API 合同归 `docs/PAYMENTS.md`，积分语义归 `BILLING.md`；本文件只载首批施工范围、依赖与验收。
 
 ## 0. 目标与当前事实
 
@@ -17,8 +17,8 @@
 - 已有公司 Stripe **test API secret key**；它不是 webhook secret，也不具备 live 收款语义。
 - 本地 webhook secret 由 Stripe CLI 生成；公网 secret 由 Dashboard endpoint 生成，二者分开配置。
 - 现有钱包、台账、`_mutate()` 幂等写门与 purchase → topup 读投影已复用；支付路由、订单表和购买 UI 已实现，既有本地真实主旅程已验证。
-- 服务端预设 registry 为 `starter = €10 / 10,000`、`topup_20 = €20 / 20,000`、`topup_50 = €50 / 50,000` 积分，均不代表 live 定价。预设按钮只回填前端金额 input，下单始终提交整数 `amount_minor`。
-- 自由金额当前为 **€1 = 1,000 积分、单次 €1–€1,000**。预设与自由金额都由服务端计算金额/币种/积分快照，并统一以 `price_data` 创建 Checkout；不需要 Stripe Product / Price，也没有 `STRIPE_PRICE_*` 配置。
+- 服务端预设 registry 为 `starter = $10 / 1,000`、`topup_20 = $20 / 2,000`、`topup_50 = $50 / 5,000` 积分。预设按钮只回填前端金额 input，下单始终提交整数 `amount_minor`。
+- 自由金额当前为 **$1 = 100 积分、单次 $1–$1,000**。预设与自由金额都由服务端计算金额/币种/积分快照，并统一以 `price_data` 创建 Checkout；不需要 Stripe Product / Price，也没有 `STRIPE_PRICE_*` 配置。支付方式白名单为 `["card", "link", "alipay", "paypal"]`。
 - 为兼容既有调用，服务端仍接受 `{package_key}` 或 `{amount_minor}` 二选一；两种请求最终走同一 inline-price、订单快照、webhook 校验与唯一入账写门。
 - 公网 API origin 与 `/api/*` 反向代理归属待确认；不能把 Docker 内部 `API_PUBLIC_URL` 当 Stripe 公网地址。
 - live key 与 live webhook secret 均未提供，本批验收不冒充真实收款上线。

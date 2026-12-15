@@ -3,13 +3,15 @@
 import { useEffect, useMemo, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
-import { Upload } from "@/components/ui/icons"
+import { Upload, X } from "@/components/ui/icons"
 
 import { useProjectLaunch } from "@/lib/useProjectLaunch"
+import { hasPendingLandingCreate } from "@/lib/landingCreate"
 import { useStagingUploads } from "@/lib/stagingUploads"
 import { additionsForComposer, MAX_ATTACHMENTS_PER_TURN, acceptsStagedFile } from "@/lib/stagedFiles"
 import { useFileDrop } from "@/lib/useFileDrop"
 import { fileKindOf, type ChatMention } from "@/lib/mentions"
+import { demoPrompt, isTemplateDemo, type Demo } from "@/lib/showcase"
 import type { SkillOption } from "@/lib/skills"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import { useAuth } from "@/lib/auth-context"
@@ -19,7 +21,8 @@ import {
 } from "@/components/mentions/MentionEditor"
 
 import { Card } from "@/components/ui/card-clean"
-import { AssetChips, type ReferenceChipItem } from "@/components/home/AssetChips"
+import { IconButton } from "@/components/ui/icon-button-clean"
+import { AssetChips } from "@/components/home/AssetChips"
 import { ComposerUploadButton } from "@/components/composer/ComposerUploadButton"
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
 import { ComposerSnowOverlay } from "@/components/composer/ComposerSnowOverlay"
@@ -36,8 +39,50 @@ import {
 } from "@/lib/tour"
 
 
+interface DemoReference {
+  demo: Demo
+  remove: () => void
+}
+
+function ReferenceDemoPill({ reference, disabled }: { reference: DemoReference; disabled: boolean }) {
+  const { t, i18n } = useTranslation()
+  const { demo } = reference
+  const isTemplate = isTemplateDemo(demo)
+  const isZh = (i18n.resolvedLanguage ?? i18n.language).startsWith("zh")
+  const title = isZh ? demo.titleZh || demo.title : demo.title
+  const thumb = "size-4 shrink-0 rounded object-cover"
+
+  return (
+    <span
+      data-chip-kind={isTemplate ? "template" : "reference"}
+      className="composer-control inline-flex min-w-0 items-center gap-1 rounded-full bg-muted pl-1 text-xs text-foreground"
+    >
+      {demo.poster
+        ? <img src={demo.poster} className={thumb} alt="" />
+        : <video src={demo.src + "#t=0.001"} className={thumb} muted playsInline preload="metadata" aria-hidden />}
+      <span className="min-w-0 max-w-44 truncate sm:max-w-56" title={title}>{title}</span>
+      {isTemplate && (
+        <span className="shrink-0 rounded bg-background/70 px-1 text-[10px] font-medium text-muted-foreground">
+          {t("recipes.shelf.template")}
+        </span>
+      )}
+      <IconButton
+        label={`${t("common.remove")} ${title}`}
+        icon={<X />}
+        size="sm"
+        className="rounded-full after:absolute after:-inset-1.5"
+        disabled={disabled}
+        onClick={(event) => {
+          event.stopPropagation()
+          reference.remove()
+        }}
+      />
+    </span>
+  )
+}
+
 interface HomeComposerProps {
-  reference?: ReferenceChipItem
+  reference?: DemoReference
   onGenerateStart?: () => void
   /** The draft (prompt + mentions) is the editor's reported mirror — the DOM
    * owns the text (MentionEditor); Home keeps it only as the send payload. */
@@ -96,6 +141,8 @@ export function HomeComposer({
   editorRef,
 }: HomeComposerProps) {
   const { t, i18n } = useTranslation()
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
+  const isRefTemplate = !!reference && isTemplateDemo(reference.demo)
   const { isAuthenticated, loginOpen } = useAuth()
   const { launching: isGenerating, launch } = useProjectLaunch()
   const { modalOpen } = useSettingsDialog()
@@ -108,6 +155,8 @@ export function HomeComposer({
   const selection = useComposerModels()
   const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
   const [tourOpen, setTourOpen] = useState(false)
+  // Remember the entry before Home consumes it. The tour would steal the draft's caret.
+  const [arrivedWithDraft] = useState(hasPendingLandingCreate)
 
   // Drag-drop upload (2026-09-24, user ruling — MiniMax/Lovart parity): the
   // shell IS the drop target in BOTH forms (expanded card / docked bar);
@@ -121,7 +170,7 @@ export function HomeComposer({
       if (files.length > 0) toast.error(t("composer.dropInvalid"))
       return
     }
-    const additions = additionsForComposer(accepted, staged.map((s) => s.file), Number(!!reference && !reference.demo.templateId && !reference.demo.templateReference))
+    const additions = additionsForComposer(accepted, staged.map((s) => s.file), Number(!!reference && !isRefTemplate))
     if (!additions) {
       toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
       return
@@ -134,14 +183,14 @@ export function HomeComposer({
   // only behind the signed-in studio boundary. Read in an effect only —
   // localStorage is never touched during SSR.
   useEffect(() => {
-    if (!tourAllowed) return
+    if (!tourAllowed || arrivedWithDraft) return
     try {
       const seenVersion = window.localStorage.getItem(TOUR_SEEN_KEY)
       if (shouldAutoOpenTour(seenVersion, TOUR_VERSION, isAuthenticated, loginOpen)) setTourOpen(true)
     } catch {
       // storage unavailable (private mode) — tour simply never auto-opens
     }
-  }, [isAuthenticated, loginOpen, tourAllowed])
+  }, [arrivedWithDraft, isAuthenticated, loginOpen, tourAllowed])
 
   // The tour never shares the screen with the login dialog: auth loss or a
   // reopened login flow closes it immediately (401 / logout mid-tour).
@@ -201,7 +250,7 @@ export function HomeComposer({
         : undefined
     const refTemplateId = reference?.demo.templateId
     const refLegacyTemplateVersionId = reference?.demo.templateReference?.skill_version_id
-    const isRefTemplate = Boolean(refTemplateId || refLegacyTemplateVersionId)
+    const referencePrompt = reference ? demoPrompt(reference.demo, isZh) : ""
     const rawPrompt = (editorRef.current?.getSubmitText() ?? prompt).trim()
     const submitPrompt = rawPrompt || (isRefTemplate ? referencePrompt : "")
     launch({
@@ -236,24 +285,12 @@ export function HomeComposer({
   // outgoing prompt rolls up and out while the incoming rolls in from
   // below, same direction, so the motion reads as one continuous scroll;
   // `prev` keeps the outgoing line mounted for the animation.
-  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
-  const referencePrompt = reference
-    ? ((isZh ? reference.demo.promptZh || reference.demo.prompt : reference.demo.prompt) ?? "")
-        .split(/\r?\n/)[0]
-        .replace(/\[optional:([^\]]*)\]/g, "$1")
-        .trim()
-    : ""
-  const placeholderPrompts = reference
-    ? [referencePrompt || t("recipes.shelf.topic")]
-    : (t("home.placeholderPrompts", { returnObjects: true }) as string[])
+  const placeholderPrompts = t("home.placeholderPrompts", { returnObjects: true }) as string[]
   const promptEmpty = prompt.trim() === "" && mentions.length === 0 && !selectedSkill
   const [placeholderRoll, setPlaceholderRoll] = useState<{
     idx: number
     prev: number | null
   }>({ idx: 0, prev: null })
-  useEffect(() => {
-    setPlaceholderRoll({ idx: 0, prev: null })
-  }, [reference?.demo.slug])
   useEffect(() => {
     if (!promptEmpty || placeholderPrompts.length < 2) return
     const id = window.setInterval(
@@ -316,10 +353,9 @@ export function HomeComposer({
             </div>
           </div>
         )}
-        <AssetChips items={staged} onRemove={removeStaged} onRetry={retryStaged}
-          reference={reference} />
+        <AssetChips items={staged} onRemove={removeStaged} onRetry={retryStaged} />
         <div
-          className={`relative flex min-w-0 cursor-text flex-col ${reference && promptEmpty ? "min-h-12" : "min-h-7"}`}
+          className="relative flex min-h-7 min-w-0 cursor-text flex-col"
           data-tour="composer-prompt"
           onClick={focusEditor}
         >
@@ -328,25 +364,19 @@ export function HomeComposer({
               aria-hidden
               className="pointer-events-none absolute inset-0 overflow-hidden text-sm text-meta-foreground"
             >
-              {reference ? (
-                <span className="block line-clamp-2 leading-6">
-                  {placeholderPrompts[0]}
-                </span>
-              ) : (
-                <span className="relative block truncate">
-                  {placeholderRoll.prev !== null && (
-                    <span
-                      key={`out-${placeholderRoll.prev}`}
-                      className="placeholder-roll-out absolute left-0 top-0"
-                    >
-                      {placeholderPrompts[placeholderRoll.prev]}
-                    </span>
-                  )}
-                  <span key={`in-${placeholderRoll.idx}`} className="placeholder-roll-in inline-block">
-                    {placeholderPrompts[placeholderRoll.idx % placeholderPrompts.length]}
+              <span className="relative block truncate">
+                {placeholderRoll.prev !== null && (
+                  <span
+                    key={`out-${placeholderRoll.prev}`}
+                    className="placeholder-roll-out absolute left-0 top-0"
+                  >
+                    {placeholderPrompts[placeholderRoll.prev]}
                   </span>
+                )}
+                <span key={`in-${placeholderRoll.idx}`} className="placeholder-roll-in inline-block">
+                  {placeholderPrompts[placeholderRoll.idx % placeholderPrompts.length]}
                 </span>
-              )}
+              </span>
             </div>
           )}
           <MentionEditor
@@ -363,10 +393,13 @@ export function HomeComposer({
             onSubmit={handleGenerate}
           />
         </div>
-        <div className="flex items-center justify-between" onClick={focusEditor}>
-          <ComposerUploadButton label={t("composer.assetsUpload")} onFiles={pickFiles}
-            disabled={isGenerating} data-tour="composer-assets" />
-          <div className="ml-auto flex min-w-0 items-center gap-2">
+        <div className="flex items-center justify-between gap-2" onClick={focusEditor}>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ComposerUploadButton label={t("composer.assetsUpload")} onFiles={pickFiles}
+              disabled={isGenerating} data-tour="composer-assets" />
+            {reference && <ReferenceDemoPill reference={reference} disabled={isGenerating} />}
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort}
               disabled={isGenerating} side="bottom" data-tour="composer-effort" />
             <ComposerSendButton

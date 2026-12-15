@@ -75,7 +75,7 @@ MediaJob 与 ExportJob 先取得有上限的报价。批准绑定原 opening、�
 
 ```python
 # configs 表注册项（app/platform/configs.py CONFIG_REGISTRY）
-"credits.per_cost_usd" = 100          # 每 $1 provider 成本 = 100 积分（默认）
+"credits.per_cost_usd" = 200          # 每 $1 provider 成本 = 200 积分（默认，2.0× 加价）
 "credits.chat_token_multiplier" = 1.1 # 会话层实测 token 成本倍率（0.0 = 关闭 token 计费）
 # 媒体/导出估价侧: estimate(量) × PRICING × per_cost_usd → credits [low, high]
 # 媒体/导出实扣侧: cost(量)     × PRICING × per_cost_usd → credits 精确值
@@ -106,10 +106,10 @@ MediaJob 与 ExportJob 先取得有上限的报价。批准绑定原 opening、�
 
 提案 PNG 使用已有素材与单帧预览，没有图片生成报价或媒体扣费。模型构思、观察和重试按会话计量。`chat_turn_usage` 的 model_calls 是该轮收到 usage 的调用数。与服务端的 `style_frame_started`、`style_frame_ready`、opening.intent.frame_views 及下一轮 frame_feedback 对齐。浏览历史或放大图片不请求模型。中断时分开报告已发请求、已回 usage 和实际账本结算。
 
-**会话层 LLM 调用按实测 token 成本换算积分结算，同时全量入账 `conversation_usage`。** 每回合按真实模型 token、缓存命中与价格表汇总出 `cost_usd`，回合结束时通过 `charge_chat_tokens` 以幂等键 `chat_turn:{turn_id}` 写入 `credit_transactions`（`credits = round(cost_usd × credits.chat_token_multiplier × credits.per_cost_usd)`，默认 `1.1 × 100`；将 `credits.chat_token_multiplier` 设为 `0.0` 可无缝切回只计量不收费）。
+**会话层 LLM 调用按实测 token 成本换算积分结算，同时全量入账 `conversation_usage`。** 每回合按真实模型 token、缓存命中与价格表汇总出 `cost_usd`，回合结束时通过 `charge_chat_tokens` 以幂等键 `chat_turn:{turn_id}` 写入 `credit_transactions`（`credits = round(cost_usd × credits.chat_token_multiplier × credits.per_cost_usd)`，默认 `1.1 × 200`；将 `credits.chat_token_multiplier` 设为 `0.0` 可无缝切回只计量不收费）。
 
 - **`conversation_usage` 表**（owner = 平台层）：每回合一行（user / project / prompt_tokens / completion_tokens / cached_tokens / cost_usd 写入时定型 / model / created_at）。chat 回合入口绑 `bind_conversation_turn()` contextvar，复用 `record_usage` 唯一咽喉（`providers/llm` 边界），tool loop 多轮迭代聚合为一行；写纪律 = 与回合 assistant 消息同一 commit；计量永不打断生成。
-- MiniMax-M4 每百万 token 的人民币成本为普通输入 5.00 元、缓存读取 0.30 元、输出 20.00 元。普通输入扣除缓存命中量后计价，按 `MINIMAX_CNY_PER_USD` 折算入账。
+- MiniMax 通道现役对话模型定价：MiniMax-M4 每百万 token 人民币成本为普通输入 5.00 元、缓存读取 0.30 元、输出 20.00 元；DeepSeek-Flash（MiniMax 托管）为高峰刊例普通输入 2.00 元、缓存读取 0.04 元、输出 8.00 元（均按 `MINIMAX_CNY_PER_USD` 折算）；MiniMax-M3.1-Flash 为普通输入 $0.15、缓存读取 $0.015、输出 $0.60。所有模型普通输入均扣除缓存命中量后计价，Composer 模型选择器的每百万输出积分与 `credits.chat_token_multiplier × credits.per_cost_usd` 同源。
 - 会话计量按真实调用聚合；空回合无调用时零 usage 行，记录失败不能打断回复。取证级 agent_calls envelope 是独立需求，不由 conversation_usage 冒充。
 - **token 数字与 USD 永不上用户 UI**：用户面只展示积分（credit），钱包流水按语义归集，内部 `conversation_usage` 服务于 COGS 可见性、倍率校准与 context 预算观察。
 - **context 预算**（纯后端零 UI）：装配超 `chat.context_budget_tokens`（ops 参数）→ 消息历史滑动窗口收编（现有 `history[-n:]` 散座归一预算谓词）；世界状态（图快照 / 资产元数据）不走消息窗，天然幸存。LLM 滚动摘要 = 缓做项（真实溢出率由台账观察后再评）。prefix cache 友好装配顺序不动。

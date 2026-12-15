@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useEffectEvent, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { IconButton } from "@/components/ui/icon-button-clean"
@@ -29,6 +29,7 @@ type Props = {
   onPlayingChange?: (playing: boolean) => void
   onAudioLevels?: (levels: FourBusLevels | null) => void
   onCite: (mention: ChatMention) => boolean
+  errorFallback?: ReactNode
 }
 
 function formatBoxPixels(box: RuntimeBox, width: number, height: number): string {
@@ -54,7 +55,7 @@ export function LiveRuntimeIframePlayer(props: Props) {
     (contentDigest !== undefined && identity.content_digest !== contentDigest) ||
     ![output?.width, output?.height, output?.timebase, output?.fps?.num, output?.fps?.den, manifest.duration_frames]
       .every(n => Number.isSafeInteger(n) && n > 0)) {
-    return <p role="alert">{t(loadError)}</p>
+    return props.errorFallback ?? <p role="alert">{t(loadError)}</p>
   }
   const key = JSON.stringify([versionId, identity.content_digest, identity.runtime_digest, preview.entry_url, props.startSeconds])
   return <PlayerMount key={key} {...props} />
@@ -67,7 +68,7 @@ interface Controls {
   select(pointOrBox: RuntimePoint | RuntimeBox): void
 }
 
-function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChange, onPlayingChange, onAudioLevels, onCite }: Props) {
+function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChange, onPlayingChange, onAudioLevels, onCite, errorFallback }: Props) {
   const { t } = useTranslation()
   // A workbench refresh can return a fresh JSON object for the same immutable mount.
   const [bound] = useState(preview)
@@ -281,7 +282,7 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
     return release
   }, [bound, manifest, fps, startSeconds])
 
-  if (failed) return <p role="alert" className="p-4 text-sm text-muted-foreground">{t(loadError)}</p>
+  if (failed) return errorFallback ?? <p role="alert" className="p-4 text-sm text-muted-foreground">{t(loadError)}</p>
   const labeledHits = (hits ?? []).map((hit, index) => {
     const base = t(
       hit.object_kind === "program" ? "workbench.player.live.selectedGraphics" : "workbench.player.live.selectedObject",

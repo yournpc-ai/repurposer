@@ -1,7 +1,5 @@
 import { useTranslation } from "react-i18next"
 
-import type { LandingGalleryItem } from "../content"
-
 export type Locale = "zh" | "en"
 
 export interface ShowcaseFilm {
@@ -9,11 +7,9 @@ export interface ShowcaseFilm {
   slug: string
   category: string
   title: string
-  prompt: string
   aspect: "16:9" | "9:16" | "1:1" | "4:5"
   videoUrl: string
   posterUrl?: string
-  galleryItemId: LandingGalleryItem["id"]
   isTemplate?: boolean
 }
 
@@ -75,14 +71,7 @@ export interface LandingKeptCopy {
   films: {
     title: string
     subtitle: string
-    pauseMarquee: string
-    playMarquee: string
-    templateLabel: string
-    watchFilm: string
-    makeSimilar: string
-    useTemplate: string
-    promptLabel: string
-    closeLightbox: string
+    subtitleWithTemplates: string
     items: ShowcaseFilm[]
   }
   craft: {
@@ -182,160 +171,117 @@ const ZH_COPY: LandingKeptCopy = {
   },
   films: {
     title: "看看 Rookie 剪出来的片子。",
-    subtitle:
-      "从产品发布到旅拍短片，选一支标有「模板」的成片，换上自己的素材，保留原片的节奏和版式。",
-    pauseMarquee: "暂停滚动",
-    playMarquee: "继续滚动",
-    templateLabel: "模板",
-    watchFilm: "播放成片",
-    makeSimilar: "拍同款",
-    useTemplate: "一键用模板",
-    promptLabel: "创作方向",
-    closeLightbox: "关闭预览",
+    subtitle: "从产品发布到旅拍短片，看中喜欢的风格，就去「发现」里拍同款。",
+    subtitleWithTemplates:
+      "在「发现」里选一支标有「模板」的片子，换上自己的素材，保留原片的节奏和版式。",
     items: [
       {
         id: "product-promo-starbucks-holiday",
         slug: "product-promo-starbucks-holiday",
         category: "品牌形象大片",
         title: "星巴克 · 节日品牌形象大片",
-        prompt:
-          "为品牌官网做一支 30 秒电影感品牌形象大片，温暖实拍空镜、品牌色分屏单品与慢动作主角收尾。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-starbucks-holiday-fdb8bb7c.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-starbucks-holiday-poster-c6d3ddc4.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "ads-creator-kova-one-ad",
         slug: "ads-creator-kova-one-ad",
         category: "9:16 信息流广告",
         title: "KOVA ONE · 极简降噪耳机信息流广告",
-        prompt:
-          "用实拍素材剪一支 25 秒 9:16 信息流转化广告：痛点反差钩子与环境音错切、全屏代码参数实证画面、口语配音与高转化落版。",
         aspect: "9:16",
         videoUrl: `${DEMO_BASE}/ads-creator-kova-one-ad-96341262.mp4`,
         posterUrl: `${DEMO_BASE}/ads-creator-kova-one-ad-poster-58fa4dbb.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "product-promo-nothing-brand",
         slug: "product-promo-nothing-brand",
         category: "硬件工业大片",
         title: "Nothing · 硬件与点阵工业大片",
-        prompt:
-          "为硬件品牌做一支 30 秒黑棚工业质感品牌大片：官网硬件特写、程序化点阵粒子文字与工业微音效。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-nothing-brand-21d50af8.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-nothing-brand-poster-8c8028a3.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "product-promo-polymarket-walkthrough",
         slug: "product-promo-polymarket-walkthrough",
         category: "实时数据平台",
         title: "Polymarket · 实时数据平台宣传片",
-        prompt:
-          "做一支 30 秒实录界面与数据可视化宣传片：真实网页录屏、瑞士动态文字墙、100 刻度机械表盘与清脆 UI 音效。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-5923e40c.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-poster-18d2ec16.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "visual-craft-3d-type-sculpture",
         slug: "visual-craft-3d-type-sculpture",
         category: "3D 动态视觉",
         title: "3D 字体空间雕塑 Showreel",
-        prompt:
-          "做一支 16 秒的高帧率 3D 文字动画，依次展示环绕圆柱的立体字、90° 丝带翻转和穿越字母的镜头转场。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-5f00a224.mp4`,
         posterUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-poster-5d515b94.webp`,
-        galleryItemId: "text-animation",
       },
       {
         id: "product-promo-stripe-demo",
         slug: "product-promo-stripe-demo",
         category: "交互界面演示",
         title: "Stripe · 交互界面与金融基础设施演示",
-        prompt:
-          "做一支 30 秒高精交互界面与数据演示片：原生重绘结账交互、营收大盘曲线、多币种切换与跨境资金流。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-stripe-demo-65b14620.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-stripe-demo-poster-a9296064.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "product-promo-airbnb-brand",
         slug: "product-promo-airbnb-brand",
         category: "零素材动态大片",
         title: "Airbnb · 纯白极简品牌动态大片",
-        prompt:
-          "零外部实拍，纯白画布像素级重绘品牌界面、物理推门转场与 3D 点阵地球数字实证。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-airbnb-brand-b9c5b0c8.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-airbnb-brand-poster-1406b6cd.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "ads-creator-fortitude-talking-head",
         slug: "ads-creator-fortitude-talking-head",
         category: "9:16 破框抠像口播",
         title: "心力比能力更重要 · 英文破框口播精剪",
-        prompt:
-          "把原始口播精剪成 9:16 杂志感视觉化口播：人物智能抠像破框、全屏代码隐喻切场与纯人声轻音效节奏。",
         aspect: "9:16",
         videoUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-8a7ef2e2.mp4`,
         posterUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-poster-688cd343.webp`,
-        galleryItemId: "talking-head",
       },
       {
         id: "vlog-discover-uk-montage",
         slug: "vlog-discover-uk-montage",
         category: "高能旅拍蒙太奇",
         title: "发现英国 · 高能旅拍蒙太奇",
-        prompt:
-          "把旅行照片剪成 18 秒的节奏蒙太奇，用重拍同步快剪和对角分屏串联画面，结尾定格抠出的主体。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/vlog-discover-uk-montage-a03fdd9f.mp4`,
         posterUrl: `${DEMO_BASE}/vlog-discover-uk-montage-poster-2b24c640.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "product-promo-shaders-launch",
         slug: "product-promo-shaders-launch",
         category: "新品发布大片",
         title: "Shaders · 产品发布大片",
-        prompt:
-          "做一支 30 秒英文配音产品发布大片：代码粒子光球、真实桌面录屏、左图右码分屏与卡点微音效。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "visual-craft-kinetic-type-showreel",
         slug: "visual-craft-kinetic-type-showreel",
         category: "纯文字动力学",
         title: "纯文字高能动力学 Showreel",
-        prompt:
-          "做一支 15 秒的高帧率动态排版短片，按鼓点切换文字，加入字形碰撞、可变字重动画与穿越字母的转场。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-3cbf60f2.mp4`,
         posterUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-poster-b0317406.webp`,
-        galleryItemId: "text-animation",
       },
       {
         id: "holiday-2026-story-journal",
         slug: "holiday-2026-story-journal",
-        category: "拼贴画册模板",
+        category: "拼贴画册",
         title: "我们的 2026 圣诞画册 · 动态拼贴回忆录",
-        prompt:
-          "用上传照片制作 16:9 动态拼贴画册短片：暖棉纸封面、3D 斜卡照片展页、手写回忆卡与节日灯串落版。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/holiday-2026-story-journal-2db871de.mp4`,
         posterUrl: `${DEMO_BASE}/holiday-2026-story-journal-poster-d982eda3.webp`,
-        galleryItemId: "product-promo",
       },
     ],
   },
@@ -528,159 +474,117 @@ const EN_COPY: LandingKeptCopy = {
   films: {
     title: "Real cuts, directed in chat.",
     subtitle:
-      "Look for the Template label on product films, travel edits and more. Swap in your footage and keep the pacing and layout.",
-    pauseMarquee: "Pause reel",
-    playMarquee: "Resume reel",
-    templateLabel: "Template",
-    watchFilm: "Watch film",
-    makeSimilar: "Use prompt",
-    useTemplate: "Use template",
-    promptLabel: "Starting direction",
-    closeLightbox: "Close preview",
+      "From product launches to travel cuts, find a style you like and make a similar video in Discover.",
+    subtitleWithTemplates:
+      "Look for the Template label in Discover. Swap in your footage and keep the pacing and layout.",
     items: [
       {
         id: "product-promo-starbucks-holiday",
         slug: "product-promo-starbucks-holiday",
         category: "Brand Film",
         title: "Starbucks — Holiday Brand Film",
-        prompt:
-          "Make a 30-second cinematic brand film with seasonal atmosphere shots, brand-color split cards, and a slow-motion closing hero shot.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-starbucks-holiday-fdb8bb7c.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-starbucks-holiday-poster-c6d3ddc4.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "ads-creator-kova-one-ad",
         slug: "ads-creator-kova-one-ad",
         category: "9:16 Performance Ad",
         title: "KOVA ONE — Minimalist ANC Headphones Ad",
-        prompt:
-          "Cut product clips into a 25-second 9:16 performance ad with an ambient L-cut hook, full-screen code spec proof, commercial VO, and clear CTA.",
         aspect: "9:16",
         videoUrl: `${DEMO_BASE}/ads-creator-kova-one-ad-96341262.mp4`,
         posterUrl: `${DEMO_BASE}/ads-creator-kova-one-ad-poster-58fa4dbb.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "product-promo-nothing-brand",
         slug: "product-promo-nothing-brand",
         category: "Hardware Brand Film",
         title: "Nothing — Remember When Tech Was Fun?",
-        prompt:
-          "Make a 30-second black-studio hardware film combining real product plates, procedural dot-matrix typography, and crisp industrial SFX.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-nothing-brand-21d50af8.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-nothing-brand-poster-8c8028a3.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "product-promo-polymarket-walkthrough",
         slug: "product-promo-polymarket-walkthrough",
         category: "Live Data Platform",
         title: "Polymarket — Every Future Has a Price",
-        prompt:
-          "Make a 30-second live data & UI showcase film interleaving website captures with Swiss kinetic type walls, animated probability dials, and UI clicks.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-5923e40c.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-poster-18d2ec16.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "visual-craft-3d-type-sculpture",
         slug: "visual-craft-3d-type-sculpture",
         category: "3D Motion Design",
         title: "3D Kinetic Typography — Spatial Sculpture",
-        prompt:
-          "Make a 16-second high-frame-rate 3D kinetic typography showreel with rotating cylinders, polarity-inverting ribbons, and a zoom-through letter tunnel.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-5f00a224.mp4`,
         posterUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-poster-5d515b94.webp`,
-        galleryItemId: "text-animation",
       },
       {
         id: "product-promo-stripe-demo",
         slug: "product-promo-stripe-demo",
         category: "Interactive UI Demo",
         title: "Stripe — Financial Infrastructure Demo",
-        prompt:
-          "Make a 30-second interactive UI & data demo featuring pixel-sharp rebuilt checkout flows, live revenue charts, and cross-border flow arcs.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-stripe-demo-65b14620.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-stripe-demo-poster-a9296064.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "product-promo-airbnb-brand",
         slug: "product-promo-airbnb-brand",
         category: "Zero-Footage Motion",
         title: "Airbnb — For Every Kind of Trip",
-        prompt:
-          "Make a 30-second pure-motion brand film with zero stock footage, pixel-sharp UI rebuilds, door-split transitions, and a 3D dot globe.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-airbnb-brand-b9c5b0c8.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-airbnb-brand-poster-1406b6cd.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "ads-creator-fortitude-talking-head",
         slug: "ads-creator-fortitude-talking-head",
         category: "9:16 Cutout Talking-Head",
         title: "Mental Fortitude — Visual Talking-Head",
-        prompt:
-          "Edit raw talking-head video into a 9:16 editorial cut with smart pop-out subject cutout, full-screen code B-roll cutaways, and crisp voice pacing.",
         aspect: "9:16",
         videoUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-8a7ef2e2.mp4`,
         posterUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-poster-688cd343.webp`,
-        galleryItemId: "talking-head",
       },
       {
         id: "vlog-discover-uk-montage",
         slug: "vlog-discover-uk-montage",
         category: "Travel Montage",
         title: "Discover the United Kingdom — Travel Montage",
-        prompt:
-          "Turn travel photos into an 18-second high-energy beat montage with rapid beat bursts, diagonal split screens, and a cutout subject end card.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/vlog-discover-uk-montage-a03fdd9f.mp4`,
         posterUrl: `${DEMO_BASE}/vlog-discover-uk-montage-poster-2b24c640.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "product-promo-shaders-launch",
         slug: "product-promo-shaders-launch",
         category: "Product Launch",
         title: "Shaders — Where Agents Ship Magic",
-        prompt:
-          "Make a 30-second product launch film combining procedural particle shader art, real desktop captures, split-screen code, and beat-synced SFX.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
         posterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
-        galleryItemId: "product-promo",
       },
       {
         id: "visual-craft-kinetic-type-showreel",
         slug: "visual-craft-kinetic-type-showreel",
         category: "Kinetic Type",
         title: "Pure Kinetic Typography — Showreel",
-        prompt:
-          "Make a 15-second high-frame-rate pure kinetic typography showreel with beat-locked word swaps, rigid-body collisions, and zoom-through letter cuts.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-3cbf60f2.mp4`,
         posterUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-poster-b0317406.webp`,
-        galleryItemId: "text-animation",
       },
       {
         id: "holiday-2026-story-journal",
         slug: "holiday-2026-story-journal",
-        category: "Collage Template",
+        category: "Collage Zine",
         title: "Our 2026 Holiday Zine — Tactile Collage",
-        prompt:
-          "Turn your 2026 photos into a 16:9 tactile collage zine with warm archival paper, 3D angled photo spreads, handwritten notes, and a glowing finale.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/holiday-2026-story-journal-2db871de.mp4`,
         posterUrl: `${DEMO_BASE}/holiday-2026-story-journal-poster-d982eda3.webp`,
-        galleryItemId: "product-promo",
       },
     ],
   },

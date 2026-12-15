@@ -1,12 +1,13 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { ArrowRight, Zap } from "@/components/ui/icons"
+import { ArrowRight, Plus, Zap } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { useAuth } from "@/lib/auth-context"
 import { Button } from "@/components/ui/button-clean"
 import { Popover } from "@/components/ui/popover-clean"
+import { Skeleton } from "@/components/ui/skeleton-clean"
 import { apiFetch, WALLET_REFRESH_EVENT } from "@/lib/api"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import {
@@ -72,77 +73,113 @@ export function CreditsPill({ refreshKey }: { refreshKey: string }) {
 
   if (!isAuthenticated) return null
 
+  const openHistory = () => {
+    setOpen(false)
+    openSettings("credits")
+  }
+
   return (
     <div className="relative">
-      <Button variant="ghost" aria-label={t("common.credits")} aria-haspopup="dialog" aria-expanded={open}
-        icon={<Zap size={16} />} onClick={() => setOpen(!open)}>
+      <Button
+        variant="ghost"
+        aria-label={t("common.credits")}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        icon={<Zap className="size-4" />}
+        onClick={() => setOpen(!open)}
+      >
         {wallet ? formatCredits(wallet.balance, i18n.language) : "—"}
       </Button>
-      <Popover open={open} onClose={() => setOpen(false)} aria-label={t("common.credits")} align="end" width={320} focusOnOpen>
-        <div className="grid gap-3">
-          <div>
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-xs text-muted-foreground">
-                  {t("credits.available")}
-                </p>
-                <p className="mt-1 break-words text-2xl leading-7 font-semibold tabular-nums">
+      <Popover
+        open={open}
+        onClose={() => setOpen(false)}
+        aria-label={t("common.credits")}
+        align="end"
+        width={280}
+        focusOnOpen={false}
+      >
+        <div className="space-y-3">
+          {/* Scheme A: inset balance card + full-width primary CTA */}
+          <div className="space-y-2.5 rounded-lg bg-muted p-3">
+            <div className="min-w-0">
+              <p className="text-xs text-muted-foreground">
+                {t("credits.available")}
+              </p>
+              <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                <p className="break-words text-[26px] leading-8 font-semibold tracking-tight tabular-nums text-foreground">
                   {wallet ? formatCredits(wallet.balance, i18n.language) : "—"}
                 </p>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                className="flex-none"
-                onClick={() => {
-                  setOpen(false)
-                  openCreditTopup()
-                }}
-              >
-                {t("credits.buyTitle")}
-              </Button>
-            </div>
-            {wallet != null && (wallet.held > 0 || wallet.balance < 0) && (
-              <div className="mt-2 space-y-1">
-                {wallet.held > 0 && (
-                  <p className="text-xs text-muted-foreground">
+                {wallet != null && wallet.held > 0 && (
+                  <span className="rounded bg-card px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
                     {t("credits.heldInline", {
                       count: formatCredits(wallet.held, i18n.language),
                     })}
-                  </p>
-                )}
-                {wallet.balance < 0 && (
-                  <p className="text-xs leading-snug text-muted-foreground">
-                    {t("credits.negativeNote")}
-                  </p>
+                  </span>
                 )}
               </div>
-            )}
+              {wallet != null && wallet.balance < 0 && (
+                <p className="mt-1.5 text-xs leading-snug text-muted-foreground">
+                  {t("credits.negativeNote")}
+                </p>
+              )}
+            </div>
+
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              icon={<Plus className="size-3.5" />}
+              className="h-9 w-full rounded-md text-xs"
+              onClick={() => {
+                setOpen(false)
+                openCreditTopup()
+              }}
+            >
+              {t("credits.buyTitle")}
+            </Button>
           </div>
 
-          <section className="grid gap-1 border-t border-subtle pt-3">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-xs font-medium text-muted-foreground">{t("credits.recent")}</h3>
-              <Button
+          <section className="space-y-1.5">
+            <div className="flex items-center justify-between px-1.5">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                {t("credits.recent")}
+              </h3>
+              <button
                 type="button"
-                variant="ghost"
-                size="sm"
-                iconRight={<ArrowRight size={14} />}
-                onClick={() => {
-                  setOpen(false)
-                  openSettings("credits")
-                }}
+                onClick={openHistory}
+                className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/75"
               >
-                {t("credits.viewAll")}
-              </Button>
+                <span>{t("credits.viewAll")}</span>
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </button>
             </div>
+
             <div>
-              {items === null || items.length === 0 ? (
-                <p className="py-1.5 text-sm text-muted-foreground">
-                  {items === null ? "…" : t("credits.tx.empty")}
+              {items === null ? (
+                <div className="space-y-1" aria-label={t("common.loading")}>
+                  {[0, 1, 2].map((idx) => (
+                    <div key={idx} className="flex items-center gap-2.5 px-1.5 py-2">
+                      <Skeleton height={28} width={28} />
+                      <div className="flex-1 space-y-1.5">
+                        <Skeleton height={13} width="55%" />
+                        <Skeleton height={10} width="35%" />
+                      </div>
+                      <Skeleton height={13} width={40} />
+                    </div>
+                  ))}
+                </div>
+              ) : items.length === 0 ? (
+                <p className="px-1.5 py-4 text-center text-xs text-muted-foreground">
+                  {t("credits.tx.empty")}
                 </p>
               ) : (
-                items.map((item) => <TransactionRow key={item.id} item={item} />)
+                items.map((item) => (
+                  <TransactionRow
+                    key={item.id}
+                    item={item}
+                    onClick={openHistory}
+                  />
+                ))
               )}
             </div>
           </section>

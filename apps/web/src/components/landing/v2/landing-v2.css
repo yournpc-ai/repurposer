@@ -769,57 +769,20 @@
   height: var(--frame-height);
 }
 
-.lv2-film > button:focus-visible .lv2-film-frame {
-  outline: 2px solid var(--lv2-ink);
-  outline-offset: 2px;
-}
-
-.lv2-film-action {
-  position: absolute;
-  display: grid;
-  place-items: center;
-  border-radius: 999px;
-  background: rgb(255 255 255 / 94%);
-  color: #111113;
-  box-shadow: 0 1px 8px rgb(0 0 0 / 12%);
-}
-
-.lv2-film-play {
-  inset: 0;
-  margin: auto;
-  width: 44px;
-  height: 44px;
-  pointer-events: none;
-}
-
-.lv2-film-template {
-  top: calc(var(--frame-height) - 46px);
-  right: 8px;
-  height: 36px;
-  grid-auto-flow: column;
-  gap: 4px;
-  padding-inline: 10px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-@media (min-width: 640px) and (hover: hover) and (pointer: fine) {
-  .lv2-film-action {
+@media (hover: hover) and (pointer: fine) {
+  .lv2-film-sound {
     opacity: 0;
     pointer-events: none;
   }
 
-  .lv2-film:is(:hover, :focus-within) .lv2-film-action {
+  .lv2-film:is(:hover, :has(:focus-visible)) .lv2-film-sound {
     opacity: 1;
-  }
-
-  .lv2-film:is(:hover, :focus-within) .lv2-film-template {
     pointer-events: auto;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .lv2-film-action {
+  .lv2-film-sound {
     transition: opacity 160ms ease-out;
   }
 }
@@ -874,21 +837,6 @@
 
   .lv2-film {
     --frame-height: min(200px, 50vw);
-  }
-
-  .lv2-film-template {
-    right: 4px;
-    padding-inline: 6px;
-  }
-
-  .lv2-film-template svg {
-    display: none;
-  }
-
-  .lv2-film-play {
-    inset: 8px 8px auto auto;
-    width: 32px;
-    height: 32px;
   }
 }
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { consumeLandingCreate, stageLandingCreate } from "./landingCreate"
+import { consumeLandingCreate, oauthNextPath, stageLandingCreate } from "./landingCreate"
 
 const values = new Map<string, string>()
 const sessionStorage = {
@@ -16,6 +16,19 @@ describe("landing create handoff", () => {
   })
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it.each(["/", "/terms", "/privacy/", "/s/moon", "/s/moon/"])("returns OAuth from %s to Home", (path) => {
+    expect(oauthNextPath(path)).toBe("/home")
+  })
+
+  it("preserves the current route unless a creation is pending, without consuming it on OAuth start", () => {
+    const handoff = { referenceDemoSlug: "moon" }
+    expect(oauthNextPath("/projects/draft")).toBe("/projects/draft")
+    stageLandingCreate(handoff)
+    expect(oauthNextPath("/projects/draft")).toBe("/home")
+    expect(consumeLandingCreate()).toEqual(handoff)
+    expect(consumeLandingCreate()).toBeNull()
+  })
 
   it("preserves the exact Skill and prompt once", () => {
     const handoff = {

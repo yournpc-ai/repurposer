@@ -50,6 +50,7 @@ import {
   LinkSquare02Icon,
   Linkedin01Icon,
   Loading03Icon,
+  LockedIcon,
   Login01Icon,
   Logout01Icon,
   MagicWand01Icon,
@@ -172,6 +173,7 @@ export const Linkedin = createAppIcon(Linkedin01Icon, "Linkedin")
 export const List = createAppIcon(LeftToRightListBulletIcon, "List")
 export const Loader2 = createAppIcon(Loading03Icon, "Loader2")
 export const Loader2Icon = createAppIcon(Loading03Icon, "Loader2Icon")
+export const Lock = createAppIcon(LockedIcon, "Lock")
 export const LogIn = createAppIcon(Login01Icon, "LogIn")
 export const LogOut = createAppIcon(Logout01Icon, "LogOut")
 export const Maximize2 = createAppIcon(Maximize02Icon, "Maximize2")

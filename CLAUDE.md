@@ -67,7 +67,7 @@ Use Hugeicons (`@/components/ui/icons` or `@hugeicons/core-free-icons` for affec
 
 ## Composer、Chat 与产品定位
 
-Repurposer 是通过自然语言操作持久视频工程的专业 AI 剪辑师。用户提供目标与素材，Agent 定位对象、执行编辑、观察并续改。Composer 以自然语言、附件和 @ 引用接收意图，Home 样片可随首条消息绑定结构化模板（支持 `Use prompt` 拍同款与 `Use template` 换料复刻，模板在 `Discover` 与所属品类同台展示）。保留原问题、费用授权、Stop 和按版本回放。存在关键创作分叉或素材缺口时一轮 `ask_user` 问清，新片动刀前默认呈交全片分幕编排表并调用 `answer(awaiting_approval=true)` 请用户拍板（自带完整定稿、明确跳过或局部续改除外）；历史交付始终钉住原 Output。通用 UI 用 Clean，布局用 Tailwind，过渡用 Motion。
+Repurposer 是通过自然语言操作持久视频工程的专业 AI 剪辑师。用户提供目标与素材，Agent 定位对象、执行编辑、观察并续改。Composer 以自然语言、附件和 @ 引用接收意图，Home 样片可随首条消息绑定结构化模板（支持 `Make a similar video` 拍同款与 `Use template` 换料复刻，模板在 `Discover` 与所属品类同台展示）。保留原问题、费用授权、Stop 和按版本回放。存在关键创作分叉或素材缺口时一轮 `ask_user` 问清，新片动刀前默认呈交全片分幕编排表并调用 `answer(awaiting_approval=true)` 请用户拍板（自带完整定稿、明确跳过或局部续改除外）；历史交付始终钉住原 Output。通用 UI 用 Clean，布局用 Tailwind，过渡用 Motion。
 
 正式产品能力按 Chat-Origin End-to-End 验收：同一真实 Chat 从 Provider 工具调用追到不可变版本、实际播放或交付，再验证续改与恢复。隔离测试只证明测到的边界。施工先按 [Agent 总合同](docs/tasks/new-agent.md) 扩展现有 ToolLoop。视觉来源与原生图层 边界见 [作品模型](docs/VIDEO_PROJECT.md)，共享纯 TS 音效引擎与声音合同见 [声音合同](docs/MUSIC_ARCHITECTURE.md)，当前视频引擎与全品类创作主规划见 [下一代视频引擎与创作主规划](docs/tasks/nextgen-video-engine-and-creation-plan.md)。禁止恢复 Plan、DAG 或 Graph 创作协议，也不为动效和音效另建执行、播放或交付链。
 

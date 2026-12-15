@@ -176,9 +176,11 @@ describe("StudioShowcaseV2", () => {
     expect(screen.getByRole("button", { name: "播放" })).toBeTruthy()
     expect(video.isConnected).toBe(true)
     expect(create).not.toHaveBeenCalled()
+    click("拍同款")
+    expect(create).toHaveBeenCalledWith({ referenceDemoSlug: "product-promo-stripe-demo" })
   })
 
-  it("seeks from the script, scrubs the cut and only hands off on Use prompt", () => {
+  it("seeks from the script, scrubs the cut and only hands off on Make a similar video", () => {
     const video = studio("en").querySelector("video")!
     click(/0:06 The currency/)
     expect(video.currentTime).toBe(6)
@@ -188,7 +190,7 @@ describe("StudioShowcaseV2", () => {
     click("Unmute")
     expect(video.muted).toBe(false)
     expect(create).not.toHaveBeenCalled()
-    click("Use prompt")
+    click("Make a similar video")
     expect(create).toHaveBeenCalledWith({ referenceDemoSlug: "product-promo-stripe-demo" })
   })
 

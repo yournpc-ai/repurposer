@@ -40,7 +40,7 @@ _reasoning_effort_var: contextvars.ContextVar[ReasoningEffort | None] = contextv
 )
 
 
-ChatModel = Literal["MiniMax-M3.1-Flash", "MiniMax-M4"]
+ChatModel = Literal["MiniMax-M4", "DeepSeek-Flash", "MiniMax-M3.1-Flash"]
 _chat_model_var: contextvars.ContextVar[ChatModel | None] = contextvars.ContextVar("chat_model", default=None)
 
 

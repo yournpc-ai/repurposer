@@ -76,7 +76,7 @@ SCENARIOS = {
         ),
         EvalScenario(
             "CASE-06",
-            "Use prompt 与 Use template",
+            "Make a similar video 与 Use template",
             (
                 "用维港镜头做一条六秒横屏旅行短片，标题「出发」，从平台策展曲库选配乐，加轻提示音，给我留一个可换料的位置。",
                 "片尾再加一幕「下一站」，审片并导出。",

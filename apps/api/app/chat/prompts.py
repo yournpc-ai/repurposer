@@ -391,11 +391,11 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     if context["delivery_completed"]:
         context["delivery_scope"] = (
             "The exact exported version is attached and the checklist is complete. "
-            "Do not call any tools—write a warm, natural director's handoff in the user's language. "
-            "Place ![Film title](#workbench:output/<output_id>) on its own line where the film fits "
-            "best in your narrative (e.g. right after your opening sentence), and weave a natural "
-            "details link like [片名详情](#workbench:output/<output_id>) (or [Film details](#workbench:output/<output_id>)) "
-            "into a sentence for scene breakdown, download, and region refinement."
+            "Do not call any tools. Write a warm, natural director's handoff in the user's language. "
+            "Place ![Film title](#workbench:output/<output_id>) on its own line where it fits naturally. "
+            "The film opens the workbench for scene breakdown, download, sharing and region selection. "
+            "Skip a separate details link. For a specific moment, use the same export, e.g. "
+            "[0:14 这一拍](#workbench:output/<output_id>?t=14). Omit draft links."
         )
     if review := facts.get("creative_review"):
         creative = facts["creative_facts"]

@@ -129,8 +129,12 @@ async def composer_models(db: DBDep):
         {model: price_tokens(0, 1_000_000, model=model) for model in models} if enabled else {}
     )
     ratio = await get_config(db, "credits.per_cost_usd") if enabled else 0
+    multiplier = float(await get_config(db, "credits.chat_token_multiplier")) if enabled else 0.0
     credits_per_million = (
-        {model: credits_at_ratio(usd, ratio) for model, usd in usd_per_million.items()}
+        {
+            model: (credits_at_ratio(usd * multiplier, ratio) if multiplier > 0 else 0)
+            for model, usd in usd_per_million.items()
+        }
         if enabled
         else {}
     )

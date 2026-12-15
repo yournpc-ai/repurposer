@@ -36,6 +36,8 @@ def test_m4_prices_cache_reads_once_at_the_accounting_exchange_rate(monkeypatch)
     monkeypatch.setattr(settings, "minimax_cny_per_usd", 7.0)
     assert price_tokens(2_000_000, 1_000_000, model="MiniMax-M4", cached_tokens=1_000_000) == pytest.approx(25.30 / 7)
     assert price_tokens(1_000_000, 0, model="MiniMax-M4") == pytest.approx(5 / 7)
+    assert price_tokens(2_000_000, 1_000_000, model="DeepSeek-Flash", cached_tokens=1_000_000) == pytest.approx(10.04 / 7)
+    assert price_tokens(2_000_000, 1_000_000, model="MiniMax-M3.1-Flash", cached_tokens=1_000_000) == pytest.approx(0.765)
 
 
 def test_unknown_model_raises_never_zero_prices() -> None:
@@ -248,6 +250,7 @@ from app.platform.payment_webhooks import _rejected_key, should_alert
 
 
 from app.platform.payments import (
+    ALLOWED_PAYMENT_METHOD_TYPES,
     CUSTOM_TOPUP_POLICY,
     CreditPackage,
     PaymentAmountInvalid,
@@ -276,20 +279,24 @@ def test_missing_secret_key_fails_closed(monkeypatch) -> None:
         _configured_livemode()
 
 
+def test_allowed_payment_method_types_cover_instant_global_and_alipay() -> None:
+    assert ALLOWED_PAYMENT_METHOD_TYPES == ("card", "link", "alipay", "paypal")
+
+
 def test_presets_use_server_side_amounts_and_credits() -> None:
     assert [vars(package) for package in list_credit_packages()] == [
-        {"key": "starter", "amount_minor": 1000, "currency": "eur", "credits": 10000},
-        {"key": "topup_20", "amount_minor": 2000, "currency": "eur", "credits": 20000},
-        {"key": "topup_50", "amount_minor": 5000, "currency": "eur", "credits": 50000},
+        {"key": "starter", "amount_minor": 1000, "currency": "usd", "credits": 1000},
+        {"key": "topup_20", "amount_minor": 2000, "currency": "usd", "credits": 2000},
+        {"key": "topup_50", "amount_minor": 5000, "currency": "usd", "credits": 5000},
     ]
 
 
 def test_custom_amount_uses_server_conversion_and_order_snapshot() -> None:
-    package = _custom_package(123)
+    package = _custom_package(1234)
     assert package.key == "custom"
-    assert package.amount_minor == 123
+    assert package.amount_minor == 1234
     assert package.currency == CUSTOM_TOPUP_POLICY.currency
-    assert package.credits == 1230
+    assert package.credits == 1234
 
 
 @pytest.mark.parametrize(
@@ -305,12 +312,12 @@ def test_custom_amount_outside_server_bounds_is_rejected(amount_minor: int) -> N
 
 
 def test_custom_checkout_uses_server_computed_inline_price() -> None:
-    assert _checkout_line_items(_custom_package(123)) == [
+    assert _checkout_line_items(_custom_package(1234)) == [
         {
             "price_data": {
-                "currency": "eur",
-                "unit_amount": 123,
-                "product_data": {"name": "1230 credits"},
+                "currency": "usd",
+                "unit_amount": 1234,
+                "product_data": {"name": "1234 credits"},
             },
             "quantity": 1,
         }
@@ -321,9 +328,9 @@ def test_preset_checkout_uses_server_inline_price() -> None:
     assert _checkout_line_items(_preset_package()) == [
         {
             "price_data": {
-                "currency": "eur",
+                "currency": "usd",
                 "unit_amount": 1000,
-                "product_data": {"name": "10000 credits"},
+                "product_data": {"name": "1000 credits"},
             },
             "quantity": 1,
         }
@@ -343,8 +350,8 @@ def _preset_package() -> CreditPackage:
     return CreditPackage(
         key="starter",
         amount_minor=1000,
-        currency="eur",
-        credits=10000,
+        currency="usd",
+        credits=1000,
     )
 
 
@@ -359,14 +366,14 @@ def _order_and_session():
         package_key="starter",
         provider_checkout_session_id="cs_test_123",
         amount_minor=1000,
-        currency="eur",
+        currency="usd",
     )
     session = {
         "id": "cs_test_123",
         "object": "checkout.session",
         "client_reference_id": str(user_id),
         "amount_total": 1000,
-        "currency": "eur",
+        "currency": "usd",
         "metadata": {"order_id": str(order_id), "package_key": "starter"},
     }
     return order, session
@@ -383,7 +390,7 @@ def test_signed_session_matches_exact_order_snapshot() -> None:
     ("mutate", "expected"),
     [
         (lambda o, s: s.update(amount_total=999), "amount_mismatch"),
-        (lambda o, s: s.update(currency="usd"), "currency_mismatch"),
+        (lambda o, s: s.update(currency="eur"), "currency_mismatch"),
         (lambda o, s: s.update(id="cs_other"), "checkout_session_mismatch"),
         (lambda o, s: s.update(client_reference_id=str(uuid4())), "user_mismatch"),
         (lambda o, s: s["metadata"].update(order_id=str(uuid4())), "order_metadata_mismatch"),

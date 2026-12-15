@@ -144,7 +144,8 @@ def test_focused_decode_and_legacy_empty_list(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_preview_reviewer_uses_low_effort_and_restores_director_effort(monkeypatch):
+@pytest.mark.parametrize("effort", ["low", "xhigh"])
+async def test_preview_reviewer_inherits_and_preserves_director_effort(monkeypatch, effort):
     import json
     from app.models.schemas import MediaInput, MediaInputType
     from app.providers.llm.base import bind_reasoning_effort, current_reasoning_effort
@@ -171,7 +172,8 @@ async def test_preview_reviewer_uses_low_effort_and_restores_director_effort(mon
         "derived_cutouts_or_frames": 1,
         "materials": [{"title": "royal_guard.jpg", "kind": "image", "used_in_cut": True}],
     }
-    with bind_reasoning_effort("xhigh"):
+    original = current_reasoning_effort()
+    with bind_reasoning_effort(effort):
         report = await run_preview_director_review(
             requirements=dossier,
             spec={"width": 1920, "height": 1080, "duration_frames": 540, "fps": {"num": 30, "den": 1}},
@@ -182,11 +184,12 @@ async def test_preview_reviewer_uses_low_effort_and_restores_director_effort(mon
             review_round=2,
             previous_review_facts=[{"round": 1, "verdict": "needs_polish", "hard_defects_count": 0}],
         )
-        assert current_reasoning_effort() == "xhigh"
+        assert current_reasoning_effort() == effort
+    assert current_reasoning_effort() == original
     assert report is not None
     assert report["verdict"] == "ready"
     assert report["review_round"] == 2
-    assert captured["effort"] == "low"
+    assert captured["effort"] == effort
     assert json.loads(captured["kwargs"]["requirements"])["opening_request"] == dossier["opening_request"]
     assert json.loads(captured["kwargs"]["source_materials"])["raw_unused_titles"] == ["extra_rainy_street.jpg"]
     assert captured["kwargs"]["review_round"] == 2

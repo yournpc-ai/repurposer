@@ -203,9 +203,8 @@ export function StoryboardCard({
         <button
           type="button"
           onClick={() =>
-            workbench.openArtifact({
-              key: `version:${read.composition_version_id}`,
-              kind: "version",
+            workbench.openWorkbench({
+              tab: "player",
               versionId: read.composition_version_id,
               title: compName,
               ...(scrubRange

@@ -77,7 +77,7 @@ const ease = (t: number) => 1 - Math.pow(1 - t, 4);
 const reduced = () =>
   typeof window !== "undefined" &&
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const clamp = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(5, Math.round(n))) : 0);
+const clamp = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(5, Math.round(n * 2) / 2)) : 0);
 /** $25, $3.75, $12,345.50 – and <$0.01 for a price that would round to nothing */
 const dollars = (n: number, target: number) => {
   if (target > 0 && target < 0.01) return "<$0.01";
@@ -234,9 +234,19 @@ const Option = memo(function Option({ model: m, index: i, optionId, selected, ac
             const level = clamp(m[s.key] ?? 0);
             return (
               <span key={s.key} className="ui-mdpc__meter" style={{ ["--c" as string]: c }}>
-                {[0, 1, 2, 3, 4].map((k) => (
-                  <span key={k} className="ui-mdpc__seg" data-on={k < level ? "" : undefined} style={{ ["--s" as string]: k }} />
-                ))}
+                {[0, 1, 2, 3, 4].map((k) => {
+                  const full = k + 1 <= level;
+                  const half = !full && k < level;
+                  return (
+                    <span
+                      key={k}
+                      className="ui-mdpc__seg"
+                      data-on={full ? "" : undefined}
+                      data-half={half ? "" : undefined}
+                      style={{ ["--s" as string]: k }}
+                    />
+                  );
+                })}
               </span>
             );
           })}
@@ -646,8 +656,9 @@ const css = /* css */ `
   --ui-mdpc-bar-off: rgba(0, 0, 0, 0.06);
   --ui-mdpc-switch: rgba(0, 0, 0, 0.1);
   --ui-mdpc-knob: #ffffff;
-  --ui-mdpc-accent: rgba(0, 96, 226, 0.765);
-  --ui-mdpc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
+  --ui-mdpc-knob-on: #ffffff;
+  --ui-mdpc-accent: var(--aui-primary, rgba(0, 0, 0, 0.88));
+  --ui-mdpc-focus: var(--aui-focus, rgba(0, 0, 0, 0.72));
   /* Strokes are shadows: a 0.5px hairline plus a soft lift */
   --ui-mdpc-shadow-tile: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 1px 1px -1px rgba(0, 0, 0, 0.1);
   --ui-mdpc-shadow-pop: var(--aui-shadow-popover, 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 28px -10px rgba(0, 0, 0, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
@@ -688,7 +699,7 @@ const css = /* css */ `
   z-index: 30;
   top: calc(100% + 6px);
   left: 0;
-  width: min(320px, calc(100vw - 32px));
+  width: min(364px, calc(100vw - 32px));
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -726,14 +737,16 @@ const css = /* css */ `
 .ui-mdpc__title { display: flex; align-items: center; gap: 4px; min-width: 0; font-weight: 500; color: var(--ui-mdpc-strong); }
 .ui-mdpc__title-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ui-mdpc__check { color: var(--ui-mdpc-accent); animation: ui-mdpc-pop 320ms var(--ui-mdpc-ease) both; }
-.ui-mdpc__desc { overflow: hidden; font-size: 12px; line-height: 16px; color: var(--ui-mdpc-text); white-space: nowrap; text-overflow: ellipsis; }
+.ui-mdpc__desc { overflow: hidden; font-size: 11px; line-height: 15px; color: var(--ui-mdpc-text); white-space: nowrap; text-overflow: ellipsis; }
 
 /* Strength bars: five small segments each. The lit row fills them one after another, in the accent */
 .ui-mdpc__bars { display: grid; flex: none; grid-template-columns: repeat(3, 40px); gap: 8px; }
 .ui-mdpc__meter { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; height: 4px; }
 .ui-mdpc__seg { border-radius: 1px; background: var(--ui-mdpc-bar-off); transition: background-color 180ms ease, transform 260ms var(--ui-mdpc-ease); }
 .ui-mdpc__seg[data-on] { background: var(--ui-mdpc-bar); }
+.ui-mdpc__seg[data-half] { background: linear-gradient(90deg, var(--ui-mdpc-bar) 0 50%, var(--ui-mdpc-bar-off) 50% 100%); }
 .ui-mdpc__option[data-lit] .ui-mdpc__seg[data-on] { background: var(--ui-mdpc-accent); transition-delay: calc(var(--c) * 70ms + var(--s) * 45ms); animation: ui-mdpc-fill 360ms var(--ui-mdpc-ease) both; animation-delay: calc(var(--c) * 70ms + var(--s) * 45ms); }
+.ui-mdpc__option[data-lit] .ui-mdpc__seg[data-half] { background: linear-gradient(90deg, var(--ui-mdpc-accent) 0 50%, var(--ui-mdpc-bar-off) 50% 100%); transition-delay: calc(var(--c) * 70ms + var(--s) * 45ms); animation: ui-mdpc-fill 360ms var(--ui-mdpc-ease) both; animation-delay: calc(var(--c) * 70ms + var(--s) * 45ms); }
 .ui-mdpc__varies { flex: none; width: 136px; font-size: 12px; line-height: 16px; color: var(--ui-mdpc-muted); text-align: center; }
 
 /* ----- Switches and effort ----- */
@@ -743,11 +756,11 @@ const css = /* css */ `
 .ui-mdpc__toggle-icon { display: grid; flex: none; place-items: center; width: 20px; color: var(--ui-mdpc-icon); transition: color 200ms ease; }
 .ui-mdpc__toggle[aria-checked="true"] .ui-mdpc__toggle-icon { color: var(--ui-mdpc-ink); }
 .ui-mdpc__toggle-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* Switch: a soft square track – no full pill – that turns blue when on */
+/* Switch: a soft square track – no full pill – monochrome fill when on */
 .ui-mdpc__switch { position: relative; flex: none; width: 26px; height: 16px; border-radius: 5px; background: var(--ui-mdpc-switch); transition: background-color 220ms ease; }
-.ui-mdpc__switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 3.5px; background: var(--ui-mdpc-knob); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.16); transition: transform 280ms var(--ui-mdpc-ease); }
+.ui-mdpc__switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 3.5px; background: var(--ui-mdpc-knob); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.16); transition: transform 280ms var(--ui-mdpc-ease), background-color 220ms ease; }
 .ui-mdpc__toggle[aria-checked="true"] .ui-mdpc__switch { background: var(--ui-mdpc-accent); }
-.ui-mdpc__toggle[aria-checked="true"] .ui-mdpc__switch::after { transform: translateX(10px); }
+.ui-mdpc__toggle[aria-checked="true"] .ui-mdpc__switch::after { transform: translateX(10px); background: var(--ui-mdpc-knob-on); }
 .ui-mdpc__disclosure { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 16px; color: var(--ui-mdpc-icon); transition: transform 180ms var(--ui-mdpc-ease), color 160ms ease; }
 .ui-mdpc__disclosure[data-open] { transform: rotate(180deg); color: var(--ui-mdpc-ink); }
 
@@ -818,8 +831,9 @@ const css = /* css */ `
   --ui-mdpc-bar-off: rgba(255, 255, 255, 0.08);
   --ui-mdpc-switch: rgba(255, 255, 255, 0.14);
   --ui-mdpc-knob: #ffffff;
-  --ui-mdpc-accent: #4fb0fe;
-  --ui-mdpc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
+  --ui-mdpc-knob-on: var(--aui-on-primary, #161618);
+  --ui-mdpc-accent: var(--aui-primary, rgba(255, 255, 255, 0.9));
+  --ui-mdpc-focus: var(--aui-focus, rgba(255, 255, 255, 0.75));
   --ui-mdpc-shadow-tile: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.4);
   --ui-mdpc-shadow-pop: var(--aui-shadow-popover, 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 12px 28px -10px rgba(0, 0, 0, 0.6), 0 1px 2px 0 rgba(0, 0, 0, 0.4));
 }

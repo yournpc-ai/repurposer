@@ -11,15 +11,14 @@ import { OtpInput } from "@/components/ui/otp-input-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { LEGAL_LINKS } from "@/components/landing/content"
 
-import { API_URL, apiGet, apiPost, errorDetail } from "@/lib/api"
+import { API_URL, apiPost, errorDetail } from "@/lib/api"
 import { setAuth } from "@/lib/auth"
-
-interface OAuthProviders {
-  google: boolean
-  github: boolean
-}
-
-let cachedProviders: OAuthProviders | null = null
+import {
+  fetchOAuthProviders,
+  getCachedOAuthProviders,
+  type OAuthProviders,
+} from "@/lib/googleOneTap"
+import { oauthNextPath } from "@/lib/landingCreate"
 
 function GoogleMark() {
   return (
@@ -74,7 +73,9 @@ export function LoginDialog({ open, onOpenChange, onSuccess }: LoginDialogProps)
   const [now, setNow] = useState(0)
   const countdown = Math.max(0, Math.ceil((resendAt - now) / 1000))
   const [attempt, setAttempt] = useState(0)
-  const [providers, setProviders] = useState<OAuthProviders>(() => cachedProviders ?? { google: false, github: false })
+  const [providers, setProviders] = useState<OAuthProviders>(
+    () => getCachedOAuthProviders() ?? { google: false, github: false, googleClientId: null }
+  )
   const pending = useRef<AbortController | null>(null)
   const sentToThisEmail = sentTo !== null && sentTo === email.trim()
 
@@ -82,18 +83,9 @@ export function LoginDialog({ open, onOpenChange, onSuccess }: LoginDialogProps)
   useEffect(() => {
     if (!open) return
     let active = true
-    void (async () => {
-      try {
-        const res = await apiGet("/api/v1/auth/providers", { toast: false })
-        if (!res.ok) return
-        const data = (await res.json()) as Partial<OAuthProviders>
-        const resolved = { google: Boolean(data.google), github: Boolean(data.github) }
-        cachedProviders = resolved
-        if (active) setProviders(resolved)
-      } catch {
-        /* stay on email login */
-      }
-    })()
+    void fetchOAuthProviders().then((resolved) => {
+      if (active) setProviders(resolved)
+    })
     return () => {
       active = false
     }
@@ -217,8 +209,7 @@ export function LoginDialog({ open, onOpenChange, onSuccess }: LoginDialogProps)
 
   const startOAuth = (provider: "google" | "github") => {
     if (typeof window === "undefined") return
-    const current = window.location.pathname
-    const nextPath = current && current !== "/" && !/^\/(terms|privacy)\/?$/.test(current) ? current : "/home"
+    const nextPath = oauthNextPath(window.location.pathname)
     const origin = API_URL.trim().replace(/\/+$/, "") || window.location.origin
     window.location.assign(`${origin}/api/v1/auth/oauth/${provider}/start?next=${encodeURIComponent(nextPath)}`)
   }

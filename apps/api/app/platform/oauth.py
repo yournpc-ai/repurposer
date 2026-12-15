@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import secrets
+import time
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
@@ -13,6 +15,7 @@ import jwt
 import structlog
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
+from jwt.algorithms import RSAAlgorithm
 from pydantic import BaseModel
 from sqlalchemy import delete
 
@@ -32,6 +35,14 @@ _STATE_TTL_MINUTES = 10
 _EXCHANGE_TTL_SECONDS = 90
 # Single-use jti cache bounded by expiry (in-process replay guard on 90s codes).
 _CONSUMED_EXCHANGE_JTIS: dict[str, float] = {}
+
+_GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+_GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
+_GOOGLE_JWKS_MIN_TTL = 300.0
+_GOOGLE_JWKS_DEFAULT_TTL = 3600.0
+_GOOGLE_JWKS_MAX_TTL = 86400.0
+_MAX_AGE_RE = re.compile(r"max-age=(\d+)", re.IGNORECASE)
+_GOOGLE_JWKS_CACHE: tuple[dict[str, dict[str, Any]], float] = ({}, 0.0)
 
 
 def _is_internal_origin(origin: str) -> bool:
@@ -110,10 +121,15 @@ def _prune_consumed(now_ts: float) -> None:
 class OAuthProvidersResponse(BaseModel):
     google: bool
     github: bool
+    google_client_id: str | None = None
 
 
 class OAuthExchangeRequest(BaseModel):
     code: str
+
+
+class GoogleOneTapRequest(BaseModel):
+    credential: str
 
 
 class OAuthUserResponse(BaseModel):
@@ -130,9 +146,11 @@ class OAuthExchangeResponse(BaseModel):
 @oauth_router.get("/providers", response_model=OAuthProvidersResponse)
 async def list_auth_providers() -> OAuthProvidersResponse:
     """Report which social login providers are configured on this server."""
+    google_ok = _provider_configured("google")
     return OAuthProvidersResponse(
-        google=_provider_configured("google"),
+        google=google_ok,
         github=_provider_configured("github"),
+        google_client_id=app_settings.google_client_id.strip() if google_ok else None,
     )
 
 
@@ -252,6 +270,128 @@ async def _fetch_github_identity(code: str, redirect_uri: str) -> tuple[str, str
         return str(primary["email"]).strip().lower(), name
 
 
+def _parse_jwks_ttl(cache_control: str | None) -> float:
+    if not cache_control:
+        return _GOOGLE_JWKS_DEFAULT_TTL
+    match = _MAX_AGE_RE.search(cache_control)
+    if not match:
+        return _GOOGLE_JWKS_DEFAULT_TTL
+    seconds = float(match.group(1))
+    return max(_GOOGLE_JWKS_MIN_TTL, min(_GOOGLE_JWKS_MAX_TTL, seconds))
+
+
+async def _fetch_google_jwks(*, force_refresh: bool = False) -> dict[str, dict[str, Any]]:
+    global _GOOGLE_JWKS_CACHE
+    cached_keys, expires_at = _GOOGLE_JWKS_CACHE
+    now = time.monotonic()
+    if not force_refresh and cached_keys and now < expires_at:
+        return cached_keys
+
+    async with httpx.AsyncClient(timeout=10.0, trust_env=True) as client:
+        res = await client.get(_GOOGLE_JWKS_URL)
+        res.raise_for_status()
+        payload = res.json()
+
+    keys: dict[str, dict[str, Any]] = {}
+    for item in payload.get("keys", []):
+        if isinstance(item, dict) and item.get("kid"):
+            keys[str(item["kid"])] = item
+    if not keys:
+        raise ValueError("Google JWKS returned no signing keys")
+
+    ttl = _parse_jwks_ttl(res.headers.get("cache-control"))
+    _GOOGLE_JWKS_CACHE = (keys, now + ttl)
+    return keys
+
+
+async def _verify_google_id_token(credential: str) -> tuple[str, str | None]:
+    token = credential.strip()
+    if not token:
+        raise ValueError("Empty Google credential")
+
+    try:
+        header = jwt.get_unverified_header(token)
+    except jwt.PyJWTError as exc:
+        raise ValueError("Malformed Google credential header") from exc
+
+    if header.get("alg") != "RS256":
+        raise ValueError("Unexpected Google credential algorithm")
+    kid = header.get("kid")
+    if not isinstance(kid, str) or not kid:
+        raise ValueError("Missing Google credential key id")
+
+    keys = await _fetch_google_jwks()
+    jwk_data = keys.get(kid)
+    if jwk_data is None:
+        keys = await _fetch_google_jwks(force_refresh=True)
+        jwk_data = keys.get(kid)
+    if jwk_data is None:
+        raise ValueError("Unknown Google signing key id")
+
+    try:
+        public_key = RSAAlgorithm.from_jwk(jwk_data)
+        claims = jwt.decode(
+            token,
+            key=public_key,
+            algorithms=["RS256"],
+            audience=app_settings.google_client_id.strip(),
+            options={"require": ["exp", "iss", "aud", "sub", "email"]},
+            leeway=60,
+        )
+    except jwt.PyJWTError as exc:
+        raise ValueError("Invalid Google ID token") from exc
+
+    if claims.get("iss") not in _GOOGLE_ISSUERS:
+        raise ValueError("Invalid Google token issuer")
+    if claims.get("email_verified") is not True:
+        raise ValueError("Google account has no verified email")
+
+    email = str(claims.get("email") or "").strip().lower()
+    if not email:
+        raise ValueError("Google token missing email")
+    name = str(claims.get("name") or "").strip() or None
+    return email, name
+
+
+async def _upsert_oauth_user(db: DBDep, email: str, display_name: str | None) -> User:
+    user = await get_or_create_user(db, email)
+    if display_name and (not user.name or user.name == email.split("@")[0]):
+        user.name = display_name[:255]
+        await db.commit()
+        await db.refresh(user)
+    await get_or_create_wallet(db, user.id)
+    return user
+
+
+async def _create_oauth_session(
+    db: DBDep,
+    request: Request,
+    user: User,
+) -> OAuthExchangeResponse:
+    session_id = uuid4()
+    token = create_access_token(user.id, session_id)
+    expires = session_claims(token)[2]
+    await db.execute(
+        delete(LoginSession).where(
+            LoginSession.user_id == user.id, LoginSession.expires_at <= now_utc()
+        )
+    )
+    db.add(
+        LoginSession(
+            id=session_id,
+            user_id=user.id,
+            user_agent=request.headers.get("user-agent", "")[:512],
+            expires_at=expires,
+        )
+    )
+    await db.commit()
+    logger.info("oauth_session_created", user_id=str(user.id))
+    return OAuthExchangeResponse(
+        token=token,
+        user=OAuthUserResponse(id=str(user.id), email=user.email, name=user.name),
+    )
+
+
 def _error_redirect(web_origin: str, reason: str) -> RedirectResponse:
     query = urlencode({"auth_error": reason})
     return RedirectResponse(f"{web_origin}/?{query}", status_code=302)
@@ -289,12 +429,7 @@ async def oauth_callback(
         logger.warning("oauth_identity_fetch_failed", provider=provider, error=str(exc))
         return _error_redirect(web_origin, "oauth_failed")
 
-    user = await get_or_create_user(db, email)
-    if display_name and (not user.name or user.name == email.split("@")[0]):
-        user.name = display_name[:255]
-        await db.commit()
-        await db.refresh(user)
-    await get_or_create_wallet(db, user.id)
+    user = await _upsert_oauth_user(db, email, display_name)
 
     exchange_code = _sign_oauth_token(
         {
@@ -335,25 +470,36 @@ async def oauth_exchange(
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
 
-    session_id = uuid4()
-    token = create_access_token(user.id, session_id)
-    expires = session_claims(token)[2]
-    await db.execute(
-        delete(LoginSession).where(
-            LoginSession.user_id == user.id, LoginSession.expires_at <= now_utc()
+    return await _create_oauth_session(db, request, user)
+
+
+@oauth_router.post("/oauth/google/one-tap", response_model=OAuthExchangeResponse)
+async def google_one_tap(
+    body: GoogleOneTapRequest,
+    request: Request,
+    db: DBDep,
+) -> OAuthExchangeResponse:
+    """Verify a Google Identity Services One Tap ID token and issue a Rookie session JWT."""
+    if not _provider_configured("google"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="google login is not configured",
         )
-    )
-    db.add(
-        LoginSession(
-            id=session_id,
-            user_id=user.id,
-            user_agent=request.headers.get("user-agent", "")[:512],
-            expires_at=expires,
-        )
-    )
-    await db.commit()
-    logger.info("oauth_session_created", user_id=str(user.id))
-    return OAuthExchangeResponse(
-        token=token,
-        user=OAuthUserResponse(id=str(user.id), email=user.email, name=user.name),
-    )
+
+    try:
+        email, display_name = await _verify_google_id_token(body.credential)
+    except httpx.HTTPError as exc:
+        logger.warning("google_one_tap_jwks_fetch_failed", error=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to reach Google sign-in service",
+        ) from exc
+    except ValueError as exc:
+        logger.warning("google_one_tap_verify_failed", error=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Google sign-in credential",
+        ) from exc
+
+    user = await _upsert_oauth_user(db, email, display_name)
+    return await _create_oauth_session(db, request, user)

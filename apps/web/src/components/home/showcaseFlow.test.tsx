@@ -1,21 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { I18nextProvider } from "react-i18next"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { ReactNode } from "react"
 import { AuthProvider } from "@/components/AuthProvider"
 import { createI18n } from "@/lib/i18n"
 import { setAuth } from "@/lib/auth"
+import { stageLandingCreate } from "@/lib/landingCreate"
 import { fetchShowcaseDemo } from "@/lib/showcase"
 import { Route as HomeRoute } from "@/routes/_app.home"
 import { ShowcasePage } from "@/routes/s.$slug"
 
-const nav = vi.hoisted(() => ({ navigate: vi.fn(), pathname: "" }))
+const nav = vi.hoisted(() => ({ navigate: vi.fn(), pathname: "", state: {} }))
 vi.mock("@tanstack/react-router", async (original) => ({
   ...await original<typeof import("@tanstack/react-router")>(),
   useNavigate: () => nav.navigate,
   useRouterState: () => ({ location: { pathname: nav.pathname } }),
-  useLocation: () => ({ state: {} }),
+  useLocation: () => ({ state: nav.state }),
 }))
 vi.mock("@/components/settings/AccountSettingsProvider", () => ({
   AccountSettingsProvider: ({ children }: { children: ReactNode }) => children,
@@ -23,7 +24,12 @@ vi.mock("@/components/settings/AccountSettingsProvider", () => ({
 vi.mock("@/components/settings/settings-dialog-context", () => ({
   useSettingsDialog: () => ({ modalOpen: false }),
 }))
-vi.mock("@/components/ui/tour", () => ({ Tour: () => null }))
+vi.mock("@/components/composer/ComposerSnowOverlay", () => ({
+  ComposerSnowOverlay: () => null,
+}))
+vi.mock("@/components/ui/tour", () => ({
+  Tour: ({ open }: { open: boolean }) => open && <div role="dialog" aria-label="Composer tour" />,
+}))
 vi.mock("@/components/LoginDialog", () => ({
   LoginDialog: ({ open, onSuccess, onOpenChange }: {
     open: boolean; onSuccess: () => void; onOpenChange: (open: boolean) => void
@@ -37,13 +43,21 @@ vi.mock("@/components/LoginDialog", () => ({
 const row = {
   id: "demo", slug: "moon", section: "concepts", category: "explainers", aspect: "16:9",
   title: "Moon phases", style_tag: "Hand-drawn", video_url: "/moon.mp4", poster_url: "/moon.webp",
-  prompt: "Old style description", featured: true,
+  title_zh: "月相变化", prompt: "Explain in this hand-drawn style: ", prompt_zh: "用这种手绘风格讲清楚：", featured: true,
+}
+const template = {
+  ...row, id: "template", slug: "journey", title: "Journey", title_zh: "我的旅程",
+  template_id: "journey-template", video_url: "/journey.mp4", poster_url: null,
+  prompt: "Turn my uploaded photos and clips into a similar cut for ", prompt_zh: "用我上传的照片和素材剪一支同款，主题是：",
 }
 const topic = "为什么天空是蓝色的？"
 const requests = vi.fn(async (url: string, init?: RequestInit) => {
   const path = new URL(url).pathname
+  if (path.endsWith("/auth/oauth/exchange")) {
+    return Response.json({ token: "token", user: { id: "user", email: "user@example.test", name: null } })
+  }
   if (path.endsWith("/showcase-demos/moon")) return Response.json(row)
-  if (path.endsWith("/showcase-demos")) return Response.json({ items: [row] })
+  if (path.endsWith("/showcase-demos")) return Response.json({ items: [row, template] })
   if (path.endsWith("/projects") && init?.method === "POST") return Response.json({ id: "project" })
   if (path.endsWith("/assets/from-showcase")) {
     return Response.json({ id: "asset", type: "video", title: row.title, stream_url: "/project/moon.mp4" })
@@ -52,12 +66,13 @@ const requests = vi.fn(async (url: string, init?: RequestInit) => {
 })
 const Home = HomeRoute.options.component!
 const i18n = createI18n("en")
-function tree(page: ReactNode) {
-  return <I18nextProvider i18n={i18n}><AuthProvider>{page}</AuthProvider></I18nextProvider>
+function tree(page: ReactNode, locale = i18n) {
+  return <I18nextProvider i18n={locale}><AuthProvider>{page}</AuthProvider></I18nextProvider>
 }
 
 beforeEach(() => {
   nav.pathname = "/s/moon"
+  nav.state = {}
   vi.stubGlobal("fetch", requests)
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   const observer = class { observe() {} disconnect() {} }
@@ -71,6 +86,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  window.history.replaceState({}, "", "/")
   localStorage.clear()
   sessionStorage.clear()
   vi.clearAllMocks()
@@ -94,19 +110,30 @@ it("plays publicly without an input, returns from login to home with a clean tru
   const label = await screen.findByText(row.title)
   const chip = label.closest("[data-chip-kind='reference']") as HTMLElement
   expect(chip).toBeTruthy()
+  const upload = document.querySelector('[data-tour="composer-assets"]')!
+  expect(chip.classList.contains("composer-control")).toBe(true)
+  expect(chip.parentElement).toBe(upload.parentElement)
+  expect(chip.parentElement?.lastElementChild).toBe(chip)
+  expect(chip.parentElement?.parentElement?.querySelector('[data-tour="composer-send"]')).toBeTruthy()
+  expect(sessionStorage.getItem("repurposer:landing-create")).toBeNull()
+  expect(screen.queryByRole("dialog", { name: "Composer tour" })).toBeNull()
   expect(screen.queryByText("Reference")).toBeNull()
   expect(label.className).toContain("truncate")
   expect(label.getAttribute("title")).toBe(row.title)
   expect(chip.querySelector("img")?.getAttribute("src")).toBe(row.poster_url)
   expect(requests.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0)
   const editor = screen.getByRole("textbox")
-  editor.textContent = topic
+  expect(editor.textContent).toBe(row.prompt)
+  expect(document.activeElement).toBe(editor)
+  expect(window.getSelection()?.anchorNode).toBe(editor)
+  expect(window.getSelection()?.anchorOffset).toBe(editor.childNodes.length)
+  editor.append(topic)
   fireEvent.input(editor)
   fireEvent.keyDown(editor, { key: "Enter" })
   await waitFor(() => expect(nav.navigate).toHaveBeenLastCalledWith(expect.objectContaining({
     to: "/projects/$id",
     state: { firstMessage: expect.objectContaining({
-      text: topic, attachments: [expect.objectContaining({ id: "asset", type: "video" })],
+      text: row.prompt + topic, attachments: [expect.objectContaining({ id: "asset", type: "video" })],
     }) },
   })))
   expect(requests).toHaveBeenCalledWith(expect.stringContaining("/projects/project/assets/from-showcase"),
@@ -114,16 +141,19 @@ it("plays publicly without an input, returns from login to home with a clean tru
   expect(document.querySelector("[data-chip-kind='reference']")).toBeNull()
 })
 
-it("selects an ordinary home card without inserting style text and removes all reference state with ×", async () => {
+it("prefills a home card and removes both the untouched prompt and the reference with ×", async () => {
   nav.pathname = "/home"
   setAuth("token", { id: "user", email: "user@example.test", name: null })
   render(tree(<Home />))
   fireEvent.click((await screen.findAllByRole("button", { name: "Make a similar video · Moon phases" }))[0])
-  expect(screen.getByRole("textbox").textContent).toBe("")
+  expect(screen.getByRole("dialog", { name: "Composer tour" })).toBeTruthy()
+  expect(screen.getByRole("textbox").textContent).toBe(row.prompt)
   expect(document.querySelector("[data-chip-kind='reference']")).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: "Remove Moon phases" }))
   expect(document.querySelector("[data-chip-kind='reference']")).toBeNull()
   const editor = screen.getByRole("textbox")
+  expect(editor.textContent).toBe("")
+  expect(screen.getByText(i18n.t("home.placeholderPrompts.0"))).toBeTruthy()
   editor.textContent = topic
   fireEvent.input(editor)
   fireEvent.keyDown(editor, { key: "Enter" })
@@ -131,4 +161,94 @@ it("selects an ordinary home card without inserting style text and removes all r
     state: { firstMessage: expect.objectContaining({ text: topic, attachments: [] }) },
   })))
   expect(requests.mock.calls.some(([url]) => url.includes("/assets/from-showcase"))).toBe(false)
+})
+
+it("replaces only untouched localized prompts and keeps user edits across changes and removal", async () => {
+  nav.pathname = "/home"
+  setAuth("token", { id: "user", email: "user@example.test", name: null })
+  render(tree(<Home />, createI18n("zh")))
+  const card = (await screen.findAllByRole("button", { name: "拍同款 · 月相变化" }))[0]
+  const useTemplate = screen.getAllByRole("button", { name: "套用模板 · 我的旅程" })[0]
+  const editor = screen.getByRole("textbox")
+  fireEvent.click(card)
+  expect(editor.textContent).toBe(row.prompt_zh)
+  fireEvent.click(useTemplate)
+  expect(editor.textContent).toBe(template.prompt_zh)
+  const pill = document.querySelector<HTMLElement>('[data-chip-kind="template"]')!
+  expect(within(pill).getByText("模板")).toBeTruthy()
+  expect(pill.querySelector("video")?.getAttribute("src")).toBe("/journey.mp4#t=0.001")
+  editor.append("日本之旅")
+  fireEvent.input(editor)
+  fireEvent.click(card)
+  expect(editor.textContent).toBe(template.prompt_zh + "日本之旅")
+  fireEvent.click(screen.getByRole("button", { name: "移除 月相变化" }))
+  expect(editor.textContent).toBe(template.prompt_zh + "日本之旅")
+  expect(document.querySelector("[data-chip-kind]")).toBeNull()
+  expect(requests.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false)
+})
+
+it("prefills starter prompt alongside an existing asset mention, swaps cleanly, and preserves the mention on removal", async () => {
+  nav.pathname = "/home"
+  nav.state = { prefillMention: { type: "asset", id: "asset", label: "My footage" } }
+  setAuth("token", { id: "user", email: "user@example.test", name: null })
+  render(tree(<Home />))
+  const card = (await screen.findAllByRole("button", { name: "Make a similar video · Moon phases" }))[0]
+  const useTemplate = screen.getAllByRole("button", { name: "Use template · Journey" })[0]
+  const editor = screen.getByRole("textbox")
+  const mention = within(editor).getByText("@My footage")
+  fireEvent.click(card)
+  expect(editor.contains(mention)).toBe(true)
+  expect(editor.textContent).toBe(`@My footage ${row.prompt}`)
+  fireEvent.click(useTemplate)
+  expect(editor.contains(mention)).toBe(true)
+  expect(editor.textContent).toBe(`@My footage ${template.prompt}`)
+  fireEvent.click(screen.getByRole("button", { name: "Remove Journey" }))
+  expect(editor.contains(mention)).toBe(true)
+  expect(editor.textContent?.trim()).toBe("@My footage")
+})
+
+it("restores the ordinary placeholder and never sends a cleared reference as a prompt", async () => {
+  nav.pathname = "/home"
+  setAuth("token", { id: "user", email: "user@example.test", name: null })
+  render(tree(<Home />))
+  fireEvent.click((await screen.findAllByRole("button", { name: "Make a similar video · Moon phases" }))[0])
+  const editor = screen.getByRole("textbox")
+  editor.textContent = ""
+  fireEvent.input(editor)
+  expect(screen.getByText(i18n.t("home.placeholderPrompts.0"))).toBeTruthy()
+  fireEvent.keyDown(editor, { key: "Enter" })
+  expect(requests.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false)
+  expect(screen.getByRole("button", { name: "Remove Moon phases" })).toBeTruthy()
+})
+
+it("finishes an OAuth callback on a public sample, then consumes the staged reference once on Home", async () => {
+  nav.pathname = "/s/moon/"
+  window.history.replaceState({}, "", "/s/moon/?oauth_code=example")
+  stageLandingCreate({ referenceDemoSlug: row.slug })
+  const view = render(tree(<div />))
+  await waitFor(() => expect(nav.navigate).toHaveBeenCalledWith({ to: "/home" }))
+  expect(requests).toHaveBeenCalledWith(expect.stringContaining("/auth/oauth/exchange"),
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ code: "example" }) }))
+  expect(window.location.search).toBe("")
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull()
+  nav.pathname = "/home"
+  view.rerender(tree(<Home />))
+  const composer = within(view.container.querySelector<HTMLElement>('[data-slot="home-composer"]')!)
+  const title = await composer.findByTitle(row.title)
+  const pill = title.closest<HTMLElement>('[data-chip-kind="reference"]')!
+  expect(within(pill).getByRole("button", { name: "Remove Moon phases" })).toBeTruthy()
+  const editor = composer.getByRole("textbox")
+  expect(editor.textContent).toBe(row.prompt)
+  expect(document.activeElement).toBe(editor)
+  expect(screen.queryByRole("dialog", { name: "Composer tour" })).toBeNull()
+  expect(sessionStorage.getItem("repurposer:landing-create")).toBeNull()
+  expect(requests.mock.calls.filter(([url]) => url.endsWith("/showcase-demos/moon"))).toHaveLength(1)
+  expect(requests.mock.calls.some(([url]) => url.endsWith("/projects"))).toBe(false)
+})
+
+it("keeps public video links accessible without a login dialog", () => {
+  nav.pathname = "/v/public-video"
+  render(tree(<div />))
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull()
+  expect(nav.navigate).not.toHaveBeenCalled()
 })

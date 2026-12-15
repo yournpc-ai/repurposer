@@ -11,7 +11,7 @@ export interface Demo {
   title: string
   titleZh?: string | null
   prompt: string
-  promptZh?: string | null
+  promptZh: string
   section: string
   aspect?: "16:9" | "9:16" | "1:1" | "4:5"
   featured?: boolean
@@ -22,6 +22,11 @@ export interface Demo {
 
 export function isTemplateDemo(demo: Demo): boolean {
   return Boolean(demo.templateId || demo.templateReference)
+}
+
+// Preserve the trailing space so the next paste follows the prompt naturally.
+export function demoPrompt(demo: Demo, isZh: boolean): string {
+  return isZh ? demo.promptZh || demo.prompt : demo.prompt
 }
 
 interface ShowcaseDemoApiItem {
@@ -59,7 +64,7 @@ function mapApiItem(item: ShowcaseDemoApiItem): Demo {
     title: item.title,
     titleZh: item.title_zh ?? null,
     prompt: item.prompt,
-    promptZh: item.prompt_zh ?? null,
+    promptZh: item.prompt_zh ?? item.prompt,
     featured: item.featured ?? true,
     templateId: item.template_id ?? undefined,
     templateReference: item.template_reference ?? undefined,

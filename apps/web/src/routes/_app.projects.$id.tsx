@@ -53,12 +53,17 @@ function ProjectThreadPage({
   const openedHash = useRef("")
   useEffect(() => {
     const target = parseWorkbenchHref(`#${location.hash.replace(/^#/, "")}`)
-    if (target?.tab !== "player" || !target.versionId || target.preferOutput) {
+    if (target?.tab !== "player") {
       openedHash.current = ""
       return
     }
     if (openedHash.current === location.hash) return
-    if (!workbench?.compositions.some((c) => c.versions.some((v) => v.version_id === target.versionId))) return
+    const available = target.outputId
+      ? workbench?.outputs.some(o => o.id === target.outputId)
+      : workbench?.compositions.some(c =>
+          c.current_version_id === target.versionId || c.versions.some(v => v.version_id === target.versionId),
+        )
+    if (!available) return
     openedHash.current = location.hash
     openWorkbench(target)
   }, [location.hash, workbench, openWorkbench])

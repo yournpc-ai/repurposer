@@ -8,6 +8,33 @@ import { ReasoningEffortPill } from "./ReasoningEffortPill"
 
 const modalities = ["music", "video", "voice", "image"] as const
 
+const MODEL_PROFILES: Record<
+  string,
+  { name: string; icon: string; descKey: string; speed: number; quality: number }
+> = {
+  "MiniMax-M4": {
+    name: "MiniMax M4",
+    icon: "M",
+    descKey: "composer.modelPicker.m4",
+    speed: 3,
+    quality: 5,
+  },
+  "DeepSeek-Flash": {
+    name: "DeepSeek Flash",
+    icon: "D",
+    descKey: "composer.modelPicker.deepseekFlash",
+    speed: 4,
+    quality: 3.5,
+  },
+  "MiniMax-M3.1-Flash": {
+    name: "MiniMax M3.1 Flash",
+    icon: "F",
+    descKey: "composer.modelPicker.flash",
+    speed: 5,
+    quality: 2,
+  },
+}
+
 export function ComposerModelPicker({ selection, effort, onEffortChange, disabled, side, "data-tour": tour }: {
   selection: ReturnType<typeof useComposerModels>
   effort: ReasoningEffort
@@ -25,17 +52,22 @@ export function ComposerModelPicker({ selection, effort, onEffortChange, disable
 
   const maxRate = Math.max(...Object.values(catalog.output_usd_per_million))
   const models = catalog.models.map(id => {
-    const flash = id === "MiniMax-M3.1-Flash"
+    const profile = MODEL_PROFILES[id] ?? {
+      name: id,
+      icon: id.slice(0, 1).toUpperCase(),
+      descKey: "composer.modelPicker.flash",
+      speed: 3,
+      quality: 3,
+    }
     const rate = catalog.output_usd_per_million[id]
     const creditsRate = catalog.output_credits_per_million?.[id]
     return {
       id,
-      name: flash ? "M3.1 Flash" : "M4",
-      icon: flash ? "F" : "M",
-      description: t(flash ? "composer.modelPicker.flash" : "composer.modelPicker.m4"),
-      // Five-segment relative tiers for MiniMax's fast and flagship model profiles.
-      speed: flash ? 5 : 3,
-      quality: flash ? 4 : 5,
+      name: profile.name,
+      icon: profile.icon,
+      description: t(profile.descKey),
+      speed: profile.speed,
+      quality: profile.quality,
       cost: Math.max(1, Math.round(5 * rate / maxRate)),
       pricePerM: rate,
       creditsPerM: creditsRate,

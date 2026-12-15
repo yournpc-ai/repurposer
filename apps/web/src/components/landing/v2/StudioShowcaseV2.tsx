@@ -30,14 +30,14 @@ const labels = {
     send: "Send demo message", placeholder: "Message Rookie…",
     stopDemo: "Pause demo", startDemo: "Resume demo",
     play: "Play", pause: "Pause", unmute: "Unmute", mute: "Mute",
-    seek: "Playback position", use: "Use prompt", retry: "Retry video",
+    seek: "Playback position", retry: "Retry video",
   },
   zh: {
     demo: "Rookie 工作台演示", example: "演示", first: "初剪", revised: "修改版",
     send: "发送演示消息", placeholder: "给 Rookie 发消息…",
     stopDemo: "暂停演示", startDemo: "继续演示",
     play: "播放", pause: "暂停", unmute: "开启声音", mute: "静音",
-    seek: "播放位置", use: "使用提示词", retry: "重新加载视频",
+    seek: "播放位置", retry: "重新加载视频",
   },
 }
 
@@ -237,6 +237,7 @@ function CutPreview({ project, film, locale, playing, playback, setPlayback, set
 }) {
   const direction = project.copy[locale]
   const ui = labels[locale]
+  const { t } = useTranslation()
   const create = useLandingCreate()
   const reduce = useReducedMotion()
   const [revised, setRevised] = useState(true)
@@ -371,7 +372,7 @@ function CutPreview({ project, film, locale, playing, playback, setPlayback, set
         ))}
       </div>
       <button type="button" className="inline-flex items-center gap-1.5 self-end py-1 text-[13px] font-medium hover:opacity-70" onClick={() => create({ referenceDemoSlug: film.slug })}>
-        {ui.use}<ArrowRight className="size-4" />
+        {t("recipes.shelf.makeSimilar")}<ArrowRight className="size-4" />
       </button>
     </div>
   )

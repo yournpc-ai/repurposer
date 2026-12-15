@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Play, Video } from "@/components/ui/icons"
+import { PanelRight, Play, Video } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { anchorCardOf, anchorLabel, isChatVideoOutput } from "@/lib/anchorCards"
@@ -27,7 +27,7 @@ export function OutputPosterImage({
   )
 }
 
-/** Playable hero delivery card in chat, with one-click popout to the Workbench. */
+/** Playable hero delivery card in chat, with one-click popout to the single Workbench Movie stage. */
 export function OutputDeliveryCard({
   output,
   onOpen,
@@ -77,6 +77,11 @@ export function OutputDeliveryCard({
     } finally {
       setResolving(false)
     }
+  }
+
+  const handleOpenWorkbench = () => {
+    setPlaying(false)
+    onOpen(output.id)
   }
 
   return (
@@ -131,6 +136,21 @@ export function OutputDeliveryCard({
               </span>
             </button>
           )}
+          <button
+            type="button"
+            aria-label={t("chat.anchorCards.view", { name: label })}
+            title={t("chat.anchorCards.view", { name: label })}
+            onClick={(event) => {
+              event.stopPropagation()
+              handleOpenWorkbench()
+            }}
+            className={cn(
+              "absolute top-2.5 right-2.5 z-10 flex size-8 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/20 backdrop-blur-md transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white",
+              "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100",
+            )}
+          >
+            <PanelRight className="size-4" />
+          </button>
         </div>
       </div>
     </div>

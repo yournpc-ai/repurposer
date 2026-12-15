@@ -74,6 +74,21 @@ export function formatMoney(amountMinor: number, currency: string, lang: string)
   }).format(amountMinor / 100)
 }
 
+/** Omit trailing .00 on whole-unit prices ($10) while keeping cents on decimals ($12.50). */
+export function formatMoneyCompact(
+  amountMinor: number,
+  currency: string,
+  lang: string,
+): string {
+  const whole = amountMinor % 100 === 0
+  return new Intl.NumberFormat(lang, {
+    style: "currency",
+    currency: currency.toUpperCase(),
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(amountMinor / 100)
+}
+
 export function formatCurrencySymbol(currency: string, lang: string): string {
   return (
     new Intl.NumberFormat(lang, {
@@ -86,7 +101,15 @@ export function formatCurrencySymbol(currency: string, lang: string): string {
 }
 
 export function formatAmountInput(amountMinor: number): string {
+  if (amountMinor % 100 === 0) return String(amountMinor / 100)
   return (amountMinor / 100).toFixed(2)
+}
+
+/** Rough short-video count range at standard consumption scale, shown as a quiet hint. */
+export function estimateTopupVideos(credits: number): { min: number; max: number } {
+  const min = Math.max(1, Math.floor(credits / 320))
+  const max = Math.max(min + 1, Math.round(credits / 130))
+  return { min, max }
 }
 
 /** Parse decimal major units without routing a float through a money order. */
@@ -118,16 +141,20 @@ export function buildCheckoutReturnPath(
   return qs ? `${cleanPath}?${qs}` : cleanPath
 }
 
-/** Pick the initial selection for the top-up dialog: defaults to the first preset,
- * or covers a spend-point shortfall with the smallest sufficient preset (or custom amount). */
+/** Pick the initial selection for the top-up dialog: defaults to the $50 preset
+ * (leaving the custom input empty), or covers a spend-point shortfall with the
+ * smallest sufficient preset (or a prefilled custom amount when exceeding presets). */
 export function pickInitialTopup(
   catalog: CreditPackageCatalog,
   shortfall: CreditTopupRequest | null,
 ): { selectedKey: string | null; amountInput: string } {
-  const defaultPkg = catalog.items[0] ?? null
+  const defaultPkg =
+    catalog.items.find((pkg) => pkg.key === "topup_50") ??
+    catalog.items[catalog.items.length - 1] ??
+    null
   const fallback = {
     selectedKey: defaultPkg?.key ?? null,
-    amountInput: defaultPkg ? formatAmountInput(defaultPkg.amount_minor) : "",
+    amountInput: "",
   }
   if (!shortfall) return fallback
   const deficit = Math.max(0, shortfall.required - shortfall.balance)
@@ -139,7 +166,7 @@ export function pickInitialTopup(
   if (coveringPreset) {
     return {
       selectedKey: coveringPreset.key,
-      amountInput: formatAmountInput(coveringPreset.amount_minor),
+      amountInput: "",
     }
   }
 

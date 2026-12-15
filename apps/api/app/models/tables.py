@@ -1419,7 +1419,7 @@ class ShowcaseDemo(Base):
     title = Column(String(160), nullable=False)
     title_zh = Column(String(160), nullable=True)
     prompt = Column(Text, nullable=False)
-    prompt_zh = Column(Text, nullable=True)
+    prompt_zh = Column(Text, nullable=False)
     featured = Column(Boolean, nullable=False, default=True, server_default="true")
     sort_order = Column(Integer, nullable=False, default=100, server_default="100")
     published = Column(Boolean, nullable=False, default=True, server_default="true")
@@ -1437,6 +1437,11 @@ class ShowcaseDemo(Base):
         CheckConstraint(
             "style_tag ~ '[^[:space:]]' AND style_tag_zh ~ '[^[:space:]]'",
             name="ck_showcase_demos_style_tags",
+        ),
+        CheckConstraint(
+            "prompt ~ '[^[:space:]]' AND prompt_zh ~ '[^[:space:]]' "
+            r"AND prompt !~ '[\[\]\r\n]' AND prompt_zh !~ '[\[\]\r\n]'",
+            name="ck_showcase_demos_prompts",
         ),
         Index("ix_showcase_demos_published_order", "published", "sort_order"),
     )

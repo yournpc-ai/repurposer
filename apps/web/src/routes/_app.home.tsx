@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { toast } from "sonner"
-import { fetchShowcaseDemo, type Demo } from "@/lib/showcase"
+import { demoPrompt, fetchShowcaseDemo, type Demo } from "@/lib/showcase"
 import type { ChatMention } from "@/lib/mentions"
 import { fetchChatSkills, skillOptionForReference, type SkillOption } from "@/lib/skills"
 import { consumeLandingCreate, type LandingCreateHandoff } from "@/lib/landingCreate"
@@ -18,6 +18,7 @@ export const Route = createFileRoute("/_app/home")({
 
 function Home() {
   const { t, i18n } = useTranslation()
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
   const location = useLocation()
   const scrollRef = useRef<HTMLDivElement>(null)
   // The draft (prompt + mentions) is the editor's reported mirror — the DOM
@@ -55,15 +56,38 @@ function Home() {
   )
 
   const selectDemo = useCallback((demo: Demo) => {
-    // Both templates and style references mount cleanly as a top poster chip (zero inline skill pill).
     if (selectedSkill?.capabilities.includes("composition_template_v1")) {
-      if (prompt.trim() === lastPrefillRef.current) editorRef.current?.clear()
       setSelectedSkill(null)
     }
     setReferenceDemo(demo)
-    editorRef.current?.focus()
+    const editor = editorRef.current
+    const starter = demoPrompt(demo, isZh)
+    if (editor && starter) {
+      const replaced = editor.replacePlainText(starter, {
+        expectedPrevious: lastPrefillRef.current,
+        allowEmpty: true,
+      })
+      if (replaced) {
+        lastPrefillRef.current = starter.trim()
+      } else {
+        editor.focus()
+      }
+    } else {
+      editor?.focus()
+    }
     scrollRef.current?.scrollTo({ top: 0, behavior: "instant" })
-  }, [selectedSkill, prompt])
+  }, [isZh, selectedSkill])
+
+  function removeReference() {
+    setReferenceDemo(null)
+    if (lastPrefillRef.current) {
+      editorRef.current?.replacePlainText("", {
+        expectedPrevious: lastPrefillRef.current,
+        focus: false,
+      })
+    }
+    lastPrefillRef.current = null
+  }
 
   useEffect(() => {
     const pending = consumeLandingCreate()
@@ -150,8 +174,6 @@ function Home() {
     }
   }, [skillVersionPrefill, skillOptions, handlePrefill, t])
 
-  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
-
   return (
     <div ref={scrollRef} inert={!!sharing} aria-busy={!!sharing} className="h-full overflow-y-auto [scrollbar-gutter:stable]">
       <section className="ui-as-start">
@@ -163,7 +185,7 @@ function Home() {
         </h1>
         <div className="ui-as-start__composer">
           <HomeComposer
-            reference={referenceDemo ? { demo: referenceDemo, remove: () => setReferenceDemo(null) } : undefined}
+            reference={referenceDemo ? { demo: referenceDemo, remove: removeReference } : undefined}
             prompt={prompt}
             mentions={mentions}
             onPromptChange={setPrompt}

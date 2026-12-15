@@ -135,7 +135,11 @@ FlowView、ResultsCanvas 和多 Output 画廊的视觉规则已随默认入口�
 
 素材卡以 media/divider/transcript 共用 rounded-lg border-subtle，medialess 不造空槽；StageSkin 底缘3px、cue/停顿/播放针与真实源时间一致，点击只 seek 不自动发声；overlay 时隐藏不可靠时间皮、恢复原文回归。成片NLE轴是检视面：34px视频道、22px连续字幕道、26px修饰道，字幕块不塞残字；NLE_AXIS_PX=116 与 graph_store 镜像、port base/lanes/handles 同批。L0结构常驻、L1唯一HoverChip portal/overlay-surface且不遮挡、L2既有inspector；空间不足用折叠点击，不用hover藏结构。血缘只cross-highlight，视频边锚视频道中心，不新建子元素边。
 
-Chat 交付入口使用 `OutputDeliveryCard` 真实封面：横屏约 340px、竖屏有界高度，媒体 contain 不裁；名称与真实内容版本号在封面下，时长只在封面角出现一次，卡片不内嵌常态播放器。点击按 `output_id` 在 Studio 工作台打开对应成片。独立查看器使用共用 `MediaLightbox`。播放、翻页、缩略导航、下载、局部选择、引用此素材与继续修改都针对当前 Output；局部选择暂停当前帧，选区外使用暗化 mask，选区框/角点与实时源像素尺寸可见；「引用选区」把源像素/归一化坐标与毫秒媒体时间送入 dock 的 output chip 和本次消息，删除 chip 即删除全部选区草稿；「引用此素材」始终指认整个 Output。不再使用消息行局部 MediaLightbox 或 44px 文件胶囊。分镜审阅阶段不展示作品动态预览，也不进入成片查看器。新 Composition 预览走 VIDEO_PROJECT §10，现有面剩余验收归 VERIFICATION §5.4/§5.7。
+聊天里的 `OutputDeliveryCard` 展示真实封面，保留视频比例和竖屏高度上限。片名与时长各出现一次。点击封面支持正文原地直接播放 MP4，右上角工作台按钮按 `output_id` 打开右侧唯一作品舞台（并收起正文内联播放避免双音轨叠播）。成片点评使用 `#workbench:output/<id>?t=14`，草稿点评使用 `#workbench:version/<vid>?t=14`。两者与历史分镜链接都在同一个作品 Tab 内跳转。
+
+Workbench Home 每部作品只列一行，Tab 标题优先用作品名。`MovieArtifactView` 按版本切换 MP4 和实时预览。仅在查看旧成片时提示「有更新草稿」，点击「切到实时草稿」原位切换。两个舞台保留点选（`Crosshair`）和框选（`Scan`），选区提示在指针进入时让出画面。分幕节拍、三路声音可视化、带时间的逐字稿和点词引用共用同一套控件。下载和分享只使用同版文件。实时预览失败时保留重试入口。
+
+独立查看器使用共用 `MediaLightbox`。播放、翻页、缩略导航、下载、局部选择、引用此素材与继续修改都针对当前 Output；局部选择暂停当前帧，选区外使用暗化 mask，选区框/角点与实时源像素尺寸可见；「引用选区」把源像素/归一化坐标与毫秒媒体时间送入 dock 的 output chip 和本次消息，删除 chip 即删除全部选区草稿；「引用此素材」始终指认整个 Output。不再使用消息行局部 MediaLightbox 或 44px 文件胶囊。分镜审阅阶段不展示作品动态预览，也不进入成片查看器。新 Composition 预览走 VIDEO_PROJECT §10，现有面剩余验收归 VERIFICATION §5.4/§5.7。
 
 ## 11. 营销面视觉语言：莫兰迪矿物日蚀与黑白灰 UI（Landing V2）
 

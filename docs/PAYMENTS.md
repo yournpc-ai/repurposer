@@ -1,6 +1,6 @@
 # PAYMENTS — 支付、订单与 Stripe 接入架构
 
-> Status: 当前规范（2026-11-06）。Stripe 一次性积分充值首批已落码，本地真实 Checkout → webhook → paid/purchase → UI 主旅程已验证且订单仅有一条入账台账；预设与自由金额已统一为服务端 `price_data` 下单，该改动后的真实联调、重放、并发等剩余验收、测试套件与公网联调未运行。webhook 持久审计与 worker 邮件告警已落码，尚未执行其 migration 或真实故障/投递验收。剩余范围与验收欠账归 `tasks/stripe-credit-topup.md`，积分、钱包与扣费语义归 `BILLING.md`，排期归 `PROGRESS.md`。
+> Status: 当前规范（2026-12-15）。Stripe 一次性积分充值已切为 **USD**（`$1 = 100 积分`，预设 `$10/$20/$50`，自定义 `$1–$1,000`）并放行 `["card", "link", "alipay", "paypal"]`；本地测试配置与 CLI listener 已就绪，公网 live 切换与完整验收欠账归 `tasks/stripe-credit-topup.md`，积分、钱包与扣费语义归 `BILLING.md`，排期归 `PROGRESS.md`。
 
 ## 0. 边界与目标形态
 
@@ -19,7 +19,7 @@ SettingsDialog 积分 section
 ```
 
 - **Checkout 托管收银台 + 服务端 webhook 是唯一支付链路**。不使用 Payment Link 代替产品内订单，不自建银行卡表单，不引入 Stripe.js，不在前端暴露 secret key。
-- 首批只支持**一次性积分包、EUR、银行卡、`mode=payment`**。Checkout 用 `allowed_payment_method_types=["card"]` 过滤 Dashboard 动态可用的支付方式，不开放延迟到账支付方式；Dashboard 必须启用 card。
+- 首批只支持**一次性积分包、USD、即时确认支付方式、`mode=payment`**。Checkout 用 `allowed_payment_method_types=["card", "link", "alipay", "paypal"]` 过滤 Dashboard 动态可用的支付方式（Apple Pay / Google Pay 随 `card` 自动生效），不开放延迟到账支付方式；Dashboard 必须启用对应渠道才会展示。
 - 成功 URL 只是浏览器返回信号，**永不产生入账**。只有签名有效且满足全部订单校验的 webhook 可以入账。
 - 三个事实源各管一层：Stripe = 收款事实；`payment_orders` = 内部购买订单；`credit_transactions` = 积分余额变动事实。任何一层都不是另外两层的副本。
 - 订阅、周期额度、升级/降级、Customer Portal、自动退款、VAT/发票定制与 Landing 订阅卡接线不是首批能力；启动条件见 §8。
@@ -49,7 +49,7 @@ STRIPE_WEBHOOK_SECRET=
 PAYMENT_ALERT_RECIPIENTS=ops@example.com
 ```
 
-当前预设 registry 为 `starter = €10 / 10,000 积分`、`topup_20 = €20 / 20,000 积分`、`topup_50 = €50 / 50,000 积分`，不代表 live 定价承诺。预设与自定义金额都使用服务端 `price_data`，没有 `STRIPE_PRICE_*` 配置或按环境隐藏档位的规则。自定义金额的 EUR 汇率与上下限由服务端 `CUSTOM_TOPUP_POLICY` 定义并随 packages 响应下发。`docker-compose.yml` 只把 API key 与 webhook secret 传进 `api` 容器；`PAYMENT_ALERT_RECIPIENTS` 只传进 `worker`，告警复用 worker 已有的 `RESEND_API_KEY` / `FROM_EMAIL`。`web` 不需要支付或告警配置。
+当前预设 registry 为 `starter = $10 / 1,000 积分`、`topup_20 = $20 / 2,000 积分`、`topup_50 = $50 / 5,000 积分`。预设与自定义金额都使用服务端 `price_data`，没有 `STRIPE_PRICE_*` 配置或按环境隐藏档位的规则。自定义金额的 USD 汇率与上下限由服务端 `CUSTOM_TOPUP_POLICY` 定义并随 packages 响应下发。`docker-compose.yml` 只把 API key 与 webhook secret 传进 `api` 容器；`PAYMENT_ALERT_RECIPIENTS` 只传进 `worker`，告警复用 worker 已有的 `RESEND_API_KEY` / `FROM_EMAIL`。`web` 不需要支付或告警配置。
 
 ### 1.3 本地 Stripe CLI
 
@@ -102,11 +102,11 @@ CLI 输出的 `whsec_...` 填本地 `STRIPE_WEBHOOK_SECRET`。它与 Dashboard �
 ```text
 package_key       稳定内部 key，如 starter / topup_20 / topup_50
 amount_minor      预设收款金额（最小货币单位）
-currency          eur
+currency          usd
 credits           支付成功授予的积分
 ```
 
-自定义金额由服务端 `CUSTOM_TOPUP_POLICY` 单独约束：当前 **€1 = 1,000 积分**，单次 **€1–€1,000**，使用 `package_key=custom` 作为内部订单类型。
+自定义金额由服务端 `CUSTOM_TOPUP_POLICY` 单独约束：当前 **$1 = 100 积分**，单次 **$1–$1,000**，使用 `package_key=custom` 作为内部订单类型。
 
 - **当前前端只有一条下单路径**：预设按钮只回填金额 input，提交始终为 `{amount_minor}`。为兼容既有调用，服务端仍接受 `{package_key}` 或 `{amount_minor}` 二选一；两者都在服务端解析为金额/币种/积分快照，客户端永不提交或决定 `currency`、`credits`。
 - 两种金额来源统一以 Stripe `price_data` 创建一次性价格，不读取或依赖预建 Product / Price。前端展示的预设与积分只是服务端 registry / policy 的预览，不是入账参数。
@@ -128,7 +128,7 @@ credits           支付成功授予的积分
 | `provider` | `String(20) NOT NULL` | 当前恒 `stripe` |
 | `livemode` | `Boolean NOT NULL` | 下单环境；webhook 必须匹配 |
 | `amount_minor` | `BigInteger NOT NULL` | 金额最小单位；禁止 float |
-| `currency` | `String(3) NOT NULL` | 当前 `eur` |
+| `currency` | `String(3) NOT NULL` | 当前 `usd`（历史订单可为 `eur`） |
 | `credits` | `BigInteger NOT NULL` | 应授积分快照，必须 `> 0` |
 | `status` | `String(20) NOT NULL` | `pending / paid / expired / failed`，应用层注册表校验 |
 | `provider_checkout_session_id` | `String(255) NULL` | Stripe Checkout Session ID；UNIQUE |
@@ -177,7 +177,7 @@ Checkout 创建顺序：
 1. 校验请求二选一、registry / custom policy 与登录用户。服务端把 `package_key` 或 `amount_minor` 解析成金额、币种与积分快照；自定义金额校验范围，预设读取 registry。任何配置或金额错误都在用户可付款前拒绝。
 2. 创建并提交 `pending` 订单，确保 webhook 到达前订单已可查。
 3. 以内部 `order_id` 派生 Stripe API idempotency key，同一内部订单至多创建一个 Checkout Session。
-4. 所有订单统一使用 `mode=payment`、`allowed_payment_method_types=["card"]`、服务端生成的 `price_data`、`client_reference_id=user_id` 与 `metadata.order_id`；支付方式由 Dashboard 决定动态 eligible 集，再由服务端白名单过滤，不能传已退役的 `payment_method_types`。
+4. 所有订单统一使用 `mode=payment`、`allowed_payment_method_types=["card", "link", "alipay", "paypal"]`、服务端生成的 `price_data`、`client_reference_id=user_id` 与 `metadata.order_id`；支付方式由 Dashboard 决定动态 eligible 集，再由服务端白名单过滤，不能传已退役的 `payment_method_types`。
 5. success/cancel URL 由 `WEB_PUBLIC_URL` 与经白名单校验的站内 `return_path`（仅允许应用内部相对路径，默认 `/home`）派生，保留原有业务查询参数（如 `?c=...`、`?checkout_surface=settings`）并附加 `checkout` 与 `order_id`；保存 Session ID 后返回托管 URL。
 6. Stripe 创建失败将订单标为 `failed` 并走统一 API 错误；未支付重复订单不代表重复收款，用户只有在不同 Session 分别付款才分别购买。
 
@@ -216,7 +216,7 @@ paid 永不被 expired / failed / 浏览器返回覆盖
 
 - `components/credits/CreditPackagePicker.tsx` 是唯一金额选择与 Checkout 启动组件，只住在 `components/credits/CreditTopupDialog.tsx`：金额 input、到账积分、预设按钮、取消与 Checkout 跳转都在该轻量弹窗内完成；从 422 余额不足打开时自动预选能覆盖缺口的最小档位（或对应自定义金额）。到账积分行旁的 Info tooltip 根据服务端 policy 说明购买换算与单次金额限制。输入内容会取消预设选中；点击预设回填 input 并显示选中态；无论预设或手动输入，前端都统一按整数 `amount_minor` 下单并附带当前站内 `return_path`（从 Settings 发起时标记 `checkout_surface=settings`）。预设与 custom policy 来自服务端 packages 读面，名称与动作文案走现有 i18n，不复制第二份价格表，不嵌银行卡表单。
 - `components/settings/CreditsSection.tsx` 承载余额/held、购买入口、Settings 内联支付确认横幅与下方两张 Table：充值记录（类型、订单号、充值时间、支付渠道、支付金额、到账积分、状态）与消费记录（消费编号、制作、产物类型、项目、消费时间、消耗积分）。订单号与消费编号以短码 + 完整 ID tooltip + 一键复制展示，避免挤出核心列；记录区在 Settings 内左右留白，表容器居中且宽度受限，超出时在各自表容器内部横向滚动，Settings 本身不横向滚动。充值记录与消费记录每页 10 条，分别使用 `direction=in|out` 的服务端分页与独立上一页游标历史，互不影响，并显示当前页/总页数；消费方向先按语义事件分页再完整折叠 Run，不会用内部台账行挤占每页名额；充值读投影批量关联 `payment_orders`，不从积分反推法币；赠送/正向调整留在充值侧并明确标为非购买，历史缺少订单关联的购买显示“—”。余额区唯一主行动为 Add credits。`components/credits/CreditsPill.tsx` 的 popover = 紧凑余额摘要 + 唯一 primary「购买积分 / Add credits」+ 最近三条语义记录 + 次级「查看全部」；购买打开轻量充值 Dialog，查看全部调用 `openSettings("credits")`。Settings 余额区购买按钮与 Chat 的 `credits.insufficient` 灰行也打开同一 Dialog，用户显式制作收到 422 后可主动打开。支付成功不自动重试 run 或发送 Chat 消息。
-- `lib/payments.ts` 统一 packages / checkout / order 的 wire types、`return_path` 构造、缺口预选与 `apiFetch`；金额用 `Intl.NumberFormat` 按 EUR 与当前语言格式化，积分沿用 `formatCredits`。
+- `lib/payments.ts` 统一 packages / checkout / order 的 wire types、`return_path` 构造、缺口预选与 `apiFetch`；金额用 `Intl.NumberFormat` 按后端返回币种（当前 `USD`）与当前语言格式化，积分沿用 `formatCredits`。
 - `routes/_app.tsx` 在原路由就地截获 `checkout=success|cancelled&order_id=...`（同时清除 URL 查询参数并保留原路径与业务参数如 `?c=...`），交给全局 `SettingsDialogProvider` 处理；`routes/_app.settings.tsx` 保留对旧 `/settings?checkout=...` 链接的兼容回退。
 - 订单轮询运行在全局 `SettingsDialogProvider`（2 秒一次、至多 30 秒，并监听 `visibilitychange` 切回即查）：从首页/项目页等原地入口返回 success 时，弹出轻量 `CheckoutReturnDialog`（确认中带 Spinner 与订单摘要 → 服务端 `paid` 后展示到账积分与最新余额，主按钮“完成”留在原页，次级入口“查看充值记录”可按需打开 Settings）；从 Settings 返回时在 `CreditsSection` 顶部以内联横幅呈现确认/成功态，不套娃弹窗。关闭确认弹窗或 Settings 不中断轮询，转由后台 loading toast 继续确认。确认 `paid` 后立即派发 `WALLET_REFRESH_EVENT`，实时同步顶部 `CreditsPill` 与 Settings 余额/充值表。超时仍 pending 提示稍后刷新，不重复下单。
 - cancelled 留在原页面且不入账（仅轻弹 info toast，不强行打开 Settings；仅从 Settings 发起的取消回到 Settings 积分页），不显示伪造支付错误。所有新文案同步 `en.ts` / `zh.ts`。
@@ -252,8 +252,8 @@ paid 永不被 expired / failed / 浏览器返回覆盖
 
 ### 8.4 国际卡与币种边界
 
-- 当前只提供单一 **EUR** 价格，不接 Adaptive Pricing 或多币种目录。美国等使用其他币种银行卡的用户通常仍可直接支付 EUR，由发卡行换算成本币扣款，可能产生汇率差或境外交易费；退款同样按 EUR 原路退回。这种基础国际卡付款不需要额外前端开发，但不等于向用户提供了 USD 定价。
-- 有真实美国市场需求后，再增加独立 USD 服务端价格表与明确币种选择；不按浏览器语言静默换币种，不在界面展示未经 Checkout 确认的换算价。内部供应商成本仍以 USD 计量，和用户 EUR 定价互不替代。
+- 当前只提供单一 **USD** 价格，不接 Adaptive Pricing 或多币种目录。使用其他币种银行卡或钱包（如 Alipay CNY）的用户仍可直接支付 USD，由发卡行或支付渠道换算成本币扣款，可能产生汇率差或境外交易费；退款同样按 USD 原路退回。
+- 如后续有明确多币种定价需求，再增加独立服务端价格表与明确币种选择；不按浏览器语言静默换币种，不在界面展示未经 Checkout 确认的换算价。内部供应商成本同样以 USD 计量，但购买比例与 `credits.per_cost_usd` 消耗比例始终保持解耦。
 
 ## 9. 上线、对账与安全门
 

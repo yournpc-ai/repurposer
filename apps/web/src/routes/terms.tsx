@@ -49,7 +49,7 @@ function buildTermsEn(domain: string): LegalSection[] {
       heading: "4. Credits, Payments & Refunds",
       paragraphs: [
         "Rookie operates on a pay-as-you-go credit model. Conversing about ideas and planning is free; billable operations such as media generation and video rendering consume credits, with upfront estimates shown prior to execution.",
-        "Credit packages are one-time purchases processed securely by Stripe (currently denominated in EUR) and do not auto-renew as a recurring subscription unless explicitly introduced and accepted by you in the future.",
+        "Credit packages are one-time purchases processed securely by Stripe (currently denominated in USD) and do not auto-renew as a recurring subscription unless explicitly introduced and accepted by you in the future.",
       ],
       bullets: [
         "Promotional or signup grant credits have no cash value and are non-refundable.",
@@ -79,7 +79,7 @@ function buildTermsEn(domain: string): LegalSection[] {
       heading: "7. Disclaimers & Limitation of Liability",
       paragraphs: [
         "THE SERVICE IS PROVIDED \"AS IS\" AND \"AS AVAILABLE\" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, TO THE MAXIMUM EXTENT PERMITTED BY LAW.",
-        "TO THE MAXIMUM EXTENT PERMITTED BY LAW, WE SHALL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR LOSS OF PROFITS, DATA, OR GOODWILL. OUR AGGREGATE LIABILITY ARISING OUT OF THESE TERMS SHALL NOT EXCEED THE GREATER OF THE AMOUNT YOU PAID US IN THE 12 MONTHS PRIOR TO THE CLAIM OR EUR 50.",
+        "TO THE MAXIMUM EXTENT PERMITTED BY LAW, WE SHALL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR LOSS OF PROFITS, DATA, OR GOODWILL. OUR AGGREGATE LIABILITY ARISING OUT OF THESE TERMS SHALL NOT EXCEED THE GREATER OF THE AMOUNT YOU PAID US IN THE 12 MONTHS PRIOR TO THE CLAIM OR USD 50.",
       ],
     },
     {
@@ -128,7 +128,7 @@ function buildTermsZh(domain: string): LegalSection[] {
       heading: "4. 积分、支付与退款规则",
       paragraphs: [
         "Rookie 采用按需积分计费模式。讨论想法与规划分镜免费；触发媒体生成或云端渲染等计费操作时会消耗积分，执行前会展示费用预估。",
-        "当前积分充值通过 Stripe 托管收银台以一次性付款（欧元 EUR 计价）完成，不自动续费订阅（如未来推出订阅制将另行明确告知并征得你同意）。",
+        "当前积分充值通过 Stripe 托管收银台以一次性付款（美元 USD 计价）完成，不自动续费订阅（如未来推出订阅制将另行明确告知并征得你同意）。",
       ],
       bullets: [
         "注册赠送或活动授予的积分不具有现金价值，不可提现或退款。",
@@ -158,7 +158,7 @@ function buildTermsZh(domain: string): LegalSection[] {
       heading: "7. 免责声明与责任限制",
       paragraphs: [
         "在适用法律允许的最大范围内，本服务按“现状”和“可用”基础提供，不作任何明示或默示担保。",
-        "在适用法律允许的最大范围内，我们不对任何间接损失、附带损失、利润损失或数据丢失承担责任；就本服务引发的全部累计赔偿责任上限，不超过你在争议发生前 12 个月内向我们实际支付的费用总额或 50 欧元（以较高者为准）。",
+        "在适用法律允许的最大范围内，我们不对任何间接损失、附带损失、利润损失或数据丢失承担责任；就本服务引发的全部累计赔偿责任上限，不超过你在争议发生前 12 个月内向我们实际支付的费用总额或 50 美元（以较高者为准）。",
       ],
     },
     {

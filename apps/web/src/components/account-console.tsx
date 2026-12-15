@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next"
 
 import { apiFetch } from "@/lib/api"
 import { clearAuth } from "@/lib/auth"
+import { disableGoogleAutoSelect } from "@/lib/googleOneTap"
 import { AppearanceChoice, LanguageChoice } from "./settings/PreferenceChoices"
 import { useAuth } from "@/lib/auth-context"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
@@ -61,6 +62,7 @@ export function AccountConsole({ onClose }: { onClose: () => void }) {
 
   const handleLogout = async () => {
     await apiFetch("/api/v1/auth/logout", { method: "POST" }).catch(() => null)
+    disableGoogleAutoSelect()
     clearAuth()
     refreshAuth()
     onClose()

@@ -9,6 +9,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -39,6 +40,7 @@ import {
   Video as VideoIcon,
   X,
 } from "@/components/ui/icons"
+import { SAMPLE_RATE } from "@rookie/sound-engine"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -62,8 +64,11 @@ import { apiFetch } from "@/lib/api"
 import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import { cn } from "@/lib/utils"
 import { fetchRuntimeBundle, type HtmlRuntimePreview, type WorkbenchAsset, type WorkbenchOutput, type WorkbenchVersion } from "@/lib/workbench"
-import type { FourBusLevels, FourBusLevelSample } from "@/lib/fourBusWebAudio"
+import { validateAudioEvents, type FourBusLevels, type FourBusLevelSample } from "@/lib/fourBusWebAudio"
 import {
+  primaryMovies,
+  resolveMovie,
+  type MovieArtifact,
   useOptionalWorkbench,
   useWorkbench,
   type WorkbenchArtifact,
@@ -124,6 +129,40 @@ interface StoryboardMusic {
 
 type SpokenWord = { text: string; start: number; end: number; clip_id: string }
 
+type LiveAudio = { digest: string; events: unknown }
+
+// Unexported cuts can have source ASR in project assets. The live audio plan
+// identifies the exact bytes and source window. A baked mix has no such match.
+function liveTranscript(events: unknown, assets: WorkbenchAsset[]): SpokenWord[] {
+  try {
+    validateAudioEvents(events)
+  } catch {
+    return []
+  }
+  const result: SpokenWord[] = []
+  for (const [index, event] of events.entries()) {
+    if (event.bus !== "voice") continue
+    const words = assets.find(a =>
+      a.meta.content_sha256 === event.source_sha256 && Array.isArray(a.meta.words),
+    )?.meta.words
+    if (!Array.isArray(words)) continue
+
+    const rate = event.playback_rate ?? 1
+    const start = event.start_sample / SAMPLE_RATE
+    const end = start + event.duration_samples / SAMPLE_RATE
+    const sourceIn = event.source_in_sample / SAMPLE_RATE
+    const sourceOut = event.source_out_sample / SAMPLE_RATE
+    for (const word of words) {
+      if (typeof word?.word !== "string" || !word.word.trim() ||
+          !Number.isFinite(word.start) || !Number.isFinite(word.end)) continue
+      const from = start + (Math.max(sourceIn, word.start) - sourceIn) / rate
+      const to = Math.min(end, start + (Math.min(sourceOut, word.end) - sourceIn) / rate)
+      if (from < to) result.push({ text: word.word, start: from, end: to, clip_id: String(index) })
+    }
+  }
+  return result.sort((a, b) => a.start - b.start)
+}
+
 interface StoryboardAudioWindows {
   voice?: [number, number][]
   music?: [number, number][]
@@ -151,21 +190,6 @@ interface StoryboardResponse {
   music?: StoryboardMusic | null
   audio_windows?: StoryboardAudioWindows | null
   scenes?: RawStoryboardScene[]
-}
-
-function resolveOutputVideoUrl(
-  output: WorkbenchOutput | undefined,
-): string | null {
-  if (!output?.files) return null
-  for (const key of ["video", "mp4", "stream", "url", "final"]) {
-    const val = output.files[key]
-    if (typeof val === "string" && val.trim()) return val
-  }
-  const firstVideo = Object.values(output.files).find(
-    (v): v is string =>
-      typeof v === "string" && /\.(mp4|webm|mov)(\?|$)/i.test(v),
-  )
-  return firstVideo ?? null
 }
 
 function resolveOutputPosterUrl(
@@ -1007,43 +1031,22 @@ function SceneBreakdownSection({
   )
 }
 
-function OutputArtifactView({
-  outputId,
-  initialSelectRegion = false,
-  seekSeconds,
-  seekNonce,
-}: {
-  outputId: string
-  initialSelectRegion?: boolean
+interface MovieStageProps {
   seekSeconds?: number
-  seekNonce?: number
-}) {
-  const { t } = useTranslation()
-  const { workbench, openArtifact, citeMention, citeText } = useWorkbench()
+  seekNonce: number
+  onTimeChange: (seconds: number) => void
+  onDurationChange: (seconds: number) => void
+  onPlayingChange: (playing: boolean) => void
+  onAudioLevels: (levels: FourBusLevels | null) => void
+}
 
-  const output = useMemo(
-    () => (workbench?.outputs ?? []).find((o) => o.id === outputId) ?? null,
-    [workbench?.outputs, outputId],
-  )
-  const videoUrl = resolveOutputVideoUrl(output ?? undefined)
-  const posterUrl = resolveOutputPosterUrl(output ?? undefined)
-
-  const matchingComp = useMemo(() => {
-    if (!output?.composition_id) return workbench?.compositions[0] ?? null
-    return (
-      (workbench?.compositions ?? []).find(
-        (c) => c.composition_id === output.composition_id,
-      ) ?? null
-    )
-  }, [workbench?.compositions, output?.composition_id])
-
-  const hasNewerDraft = Boolean(
-    matchingComp?.current_version_id &&
-      output?.composition_version_id &&
-      matchingComp.current_version_id !== output.composition_version_id,
-  )
-
-  const videoRef = useRef<HTMLVideoElement | null>(null)
+function useVideoAudioMeter(
+  videoRef: React.RefObject<HTMLVideoElement | null>,
+  corsFallback: boolean,
+  isPlaying: boolean,
+  onTimeChange: MovieStageProps["onTimeChange"],
+  onAudioLevels: MovieStageProps["onAudioLevels"],
+) {
   const audioMeterRef = useRef<{
     videoEl: HTMLVideoElement
     ctx: AudioContext
@@ -1053,20 +1056,6 @@ function OutputArtifactView({
     prevRms: number
   } | null>(null)
   const prefersReducedMotion = useReducedMotion()
-  const [selectionMode, setSelectionMode] = useState<"point" | "box" | null>(
-    initialSelectRegion ? "box" : null,
-  )
-  const selecting = selectionMode !== null
-  const [region, setRegion] = useState<MediaRegionSelection | null>(null)
-  const [openWord, setOpenWord] = useState<SpokenWord | null>(null)
-  const [currentTime, setCurrentTime] = useState(0)
-  const [mediaDuration, setMediaDuration] = useState(0)
-  const [isPlaying, setIsPlaying] = useState(false)
-  const [corsFallback, setCorsFallback] = useState(false)
-  const [audioLevels, setAudioLevels] = useState<FourBusLevels | null>(null)
-  const [detailMode, setDetailMode] = useState<"scenes" | "transcript" | null>(null)
-  const [loaded, setLoaded] = useState<{ outputId: string; versionId: string; data: StoryboardResponse } | null>(null)
-
   const ensureVideoAudioMeter = useCallback((el: HTMLVideoElement) => {
     if (corsFallback || typeof window === "undefined") return
     const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
@@ -1106,29 +1095,17 @@ function OutputArtifactView({
   }, [corsFallback])
 
   useEffect(() => {
-    setRegion(null)
-    setSelectionMode(initialSelectRegion ? "box" : null)
-    setOpenWord(null)
-    setCurrentTime(0)
-    setMediaDuration(0)
-    setIsPlaying(false)
-    setCorsFallback(false)
-    setAudioLevels(null)
-    setDetailMode(null)
-  }, [outputId, initialSelectRegion])
-
-  useEffect(() => {
     return () => {
       if (audioMeterRef.current) {
         void audioMeterRef.current.ctx.close().catch(() => {})
         audioMeterRef.current = null
       }
     }
-  }, [outputId, corsFallback])
+  }, [corsFallback])
 
   useEffect(() => {
     if (!isPlaying) {
-      setAudioLevels(null)
+      onAudioLevels(null)
       return
     }
     if (prefersReducedMotion) return
@@ -1136,7 +1113,7 @@ function OutputArtifactView({
     const step = () => {
       const el = videoRef.current
       if (el && !el.paused && !el.ended) {
-        setCurrentTime(el.currentTime)
+        onTimeChange(el.currentTime)
         const meter = audioMeterRef.current
         if (meter && meter.videoEl === el) {
           meter.analyser.getFloatTimeDomainData(meter.timeBuf)
@@ -1156,7 +1133,7 @@ function OutputArtifactView({
             bins.push(meter.freqBuf[i] / 255)
           }
           const zero: FourBusLevelSample = { rms: 0, bins: [] }
-          setAudioLevels({
+          onAudioLevels({
             voice: zero,
             music: zero,
             sfx: zero,
@@ -1170,51 +1147,230 @@ function OutputArtifactView({
     }
     rafId = window.requestAnimationFrame(step)
     return () => window.cancelAnimationFrame(rafId)
-  }, [isPlaying, prefersReducedMotion])
+  }, [isPlaying, prefersReducedMotion, onAudioLevels, onTimeChange, videoRef])
+
+  return ensureVideoAudioMeter
+}
+
+function Mp4MovieStage({
+  output, videoUrl, label, selectRegion, currentTime, effectiveDuration, isPlaying,
+  seekSeconds, seekNonce, onTimeChange, onDurationChange, onPlayingChange, onAudioLevels,
+}: MovieStageProps & {
+  output: WorkbenchOutput
+  videoUrl: string
+  label: string
+  selectRegion?: boolean
+  currentTime: number
+  effectiveDuration: number
+  isPlaying: boolean
+}) {
+  const { t } = useTranslation()
+  const { citeMention } = useWorkbench()
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const posterUrl = resolveOutputPosterUrl(output)
+  const [corsFallback, setCorsFallback] = useState(false)
+  const ensureVideoAudioMeter = useVideoAudioMeter(videoRef, corsFallback, isPlaying, onTimeChange, onAudioLevels)
+  const [selectionMode, setSelectionMode] = useState<"point" | "box" | null>(selectRegion ? "box" : null)
+  const [region, setRegion] = useState<MediaRegionSelection | null>(null)
+  const selecting = selectionMode !== null
+
+  // Source changes resume the playhead. Only a fresh command should replay a previous seek.
+  const [initialSeekNonce] = useState(seekNonce)
+  const resumePlayback = useEffectEvent(() => {
+    const el = videoRef.current
+    if (!el) return
+    if (currentTime > 0) el.currentTime = currentTime
+    if (isPlaying) void el.play().catch(() => onPlayingChange(false))
+  })
+  useEffect(() => { resumePlayback() }, [videoUrl, corsFallback])
 
   useEffect(() => {
-    if (seekSeconds == null || seekNonce == null) return
-    const target = Math.max(0, seekSeconds)
-    if (videoRef.current) {
-      videoRef.current.currentTime = target
-      void videoRef.current.play().catch(() => {})
+    const el = videoRef.current
+    if (!el) return
+    if (seekSeconds != null && seekNonce !== initialSeekNonce) {
+      el.currentTime = Math.max(0, seekSeconds)
+      onTimeChange(el.currentTime)
     }
-    setCurrentTime(target)
-  }, [seekSeconds, seekNonce])
+    if (selectRegion && !el.paused) el.pause()
+    setSelectionMode(selectRegion ? "box" : null)
+    setRegion(null)
+  }, [seekSeconds, seekNonce, initialSeekNonce, selectRegion, onTimeChange])
 
+  function handleSelectMode(mode: "point" | "box") {
+    const el = videoRef.current
+    if (el && !el.paused) el.pause()
+    setSelectionMode(selectionMode === mode ? null : mode)
+    setRegion(null)
+  }
+
+  function handleCite(selected = region) {
+    if (!selected) return
+    if (citeMention({
+      type: "output",
+      id: output.id,
+      label: `${label} · ${formatRegionPixelTag(selected)}`,
+      region: selected,
+    })) {
+      toast.success(t("workbench.inspector.regionCited"))
+      setRegion(null)
+      setSelectionMode(null)
+    }
+  }
+
+  return (
+    <div className="flex shrink-0 flex-col gap-2">
+      <div
+        className="relative shrink-0 overflow-hidden rounded-lg border border-subtle bg-black"
+        onClick={() => {
+          if (selecting) return
+          const el = videoRef.current
+          if (!el) return
+          if (el.paused) void el.play().catch(() => {})
+          else el.pause()
+        }}
+      >
+        <video
+          key={`${output.id}:${corsFallback ? "nocors" : "cors"}`}
+          ref={videoRef}
+          src={videoUrl}
+          crossOrigin={corsFallback ? undefined : "anonymous"}
+          poster={posterUrl ?? undefined}
+          playsInline
+          onError={() => {
+            if (!corsFallback) setCorsFallback(true)
+          }}
+          onLoadedMetadata={(e) => {
+            if (Number.isFinite(e.currentTarget.duration)) {
+              onDurationChange(e.currentTarget.duration)
+            }
+          }}
+          onPlay={(e) => {
+            ensureVideoAudioMeter(e.currentTarget)
+            onPlayingChange(true)
+          }}
+          onPause={() => onPlayingChange(false)}
+          onEnded={() => onPlayingChange(false)}
+          onTimeUpdate={(e) => onTimeChange(e.currentTarget.currentTime)}
+          className="aspect-video w-full cursor-pointer object-contain"
+        />
+        <MediaRegionSelectionOverlay
+          mediaRef={videoRef}
+          mode={selectionMode ?? "box"}
+          autoCommit
+          control={{
+            enabled: selecting,
+            value: region,
+            onChange: setRegion,
+            onReselect: () => setRegion(null),
+            onCancel: () => {
+              setRegion(null)
+              setSelectionMode(null)
+            },
+            onDone: handleCite,
+          }}
+        />
+      </div>
+
+      <div className="flex items-center gap-2">
+        <IconButton
+          label={t(isPlaying ? "workbench.player.live.pause" : "workbench.player.live.play")}
+          icon={isPlaying ? <Pause /> : <Play />}
+          onClick={() => {
+            const el = videoRef.current
+            if (!el) return
+            if (el.paused) {
+              setSelectionMode(null)
+              setRegion(null)
+              void el.play().catch(() => {})
+            } else {
+              el.pause()
+            }
+          }}
+        />
+        <input
+          aria-label={t("workbench.player.live.seek")}
+          type="range"
+          min={0}
+          max={effectiveDuration > 0 ? effectiveDuration : 1}
+          step={0.02}
+          value={Math.min(currentTime, effectiveDuration > 0 ? effectiveDuration : 1)}
+          onChange={e => {
+            const seconds = e.currentTarget.valueAsNumber
+            if (videoRef.current) videoRef.current.currentTime = seconds
+            onTimeChange(seconds)
+          }}
+          className="min-w-0 flex-1 accent-foreground"
+        />
+        <IconButton
+          label={t("workbench.player.live.point")}
+          icon={<Crosshair />}
+          pressed={selectionMode === "point"}
+          onClick={() => handleSelectMode("point")}
+        />
+        <IconButton
+          label={t("workbench.player.live.box")}
+          icon={<Scan />}
+          pressed={selectionMode === "box"}
+          onClick={() => handleSelectMode("box")}
+        />
+      </div>
+    </div>
+  )
+}
+
+function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
+  const { t } = useTranslation()
+  const { workbench, openArtifact, citeText } = useWorkbench()
+  const {
+    composition, head, versionId, resolvedVersion, resolvedOutput, videoUrl, hasNewerDraft, effectiveMode,
+  } = useMemo(() => resolveMovie(workbench, artifact), [workbench, artifact])
+  const outputId = videoUrl ? resolvedOutput?.id : undefined
+  const label = composition?.name?.trim() || artifact.title?.trim() || t("workbench.tabs.player")
+  const [detailMode, setDetailMode] = useState<"scenes" | "transcript" | null>(null)
+  const [currentTime, setCurrentTime] = useState(artifact.seekSeconds ?? 0)
+  const [mediaDuration, setMediaDuration] = useState(0)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [audioLevels, setAudioLevels] = useState<FourBusLevels | null>(null)
+  const [seekTarget, setSeekTarget] = useState({ seconds: artifact.seekSeconds, nonce: 0 })
+  const seek = useCallback((seconds?: number) => {
+    if (seconds != null) setCurrentTime(seconds)
+    setSeekTarget(prev => ({ seconds, nonce: prev.nonce + 1 }))
+  }, [])
   useEffect(() => {
-    const versionId = output?.composition_version_id
-    if (!versionId) return
+    seek(artifact.seekSeconds)
+  }, [artifact.seekSeconds, artifact.seekNonce, seek])
+
+  const stage: MovieStageProps = {
+    seekSeconds: seekTarget.seconds,
+    seekNonce: seekTarget.nonce,
+    onTimeChange: setCurrentTime,
+    onDurationChange: setMediaDuration,
+    onPlayingChange: setIsPlaying,
+    onAudioLevels: setAudioLevels,
+  }
+
+  const [liveAudio, setLiveAudio] = useState<LiveAudio | null>(null)
+  const ready = effectiveMode === "mp4" ||
+    (resolvedVersion?.duration_seconds && liveAudio?.digest === resolvedVersion.content_digest)
+  const storyboardUrl = ready && versionId
+    ? `/api/v1/chat/video/versions/${versionId}/storyboard` + (outputId ? `?output_id=${encodeURIComponent(outputId)}` : "")
+    : null
+  const [loaded, setLoaded] = useState<{ url: string; data: StoryboardResponse } | null>(null)
+  useEffect(() => {
+    if (!storyboardUrl) return
     const abort = new AbortController()
-    void apiFetch(`/api/v1/chat/video/versions/${versionId}/storyboard?output_id=${encodeURIComponent(outputId)}`, {
-      toast: false, signal: abort.signal,
-    }).then(async res => {
+    void apiFetch(storyboardUrl, { toast: false, signal: abort.signal }).then(async res => {
       if (!res.ok) return
       const data: StoryboardResponse = await res.json()
-      if (!abort.signal.aborted) setLoaded({ outputId, versionId, data })
+      if (!abort.signal.aborted) setLoaded({ url: storyboardUrl, data })
     }).catch(() => {})
     return () => abort.abort()
-  }, [outputId, output?.composition_version_id])
-  const data = loaded?.outputId === outputId && loaded.versionId === output?.composition_version_id ? loaded.data : null
-  const paragraphs = useMemo(() => {
-    const groups: SpokenWord[][] = []
-    for (const word of data?.words ?? []) {
-      const group = groups.at(-1)
-      if (group?.[0].clip_id === word.clip_id) group.push(word)
-      else groups.push([word])
-    }
-    return groups
-  }, [data])
+  }, [storyboardUrl])
+  const data = loaded?.url === storyboardUrl ? loaded.data : null
   const scenes = useMemo(() => normalizeScenes(
     data?.storyboard?.scenes ?? data?.scenes, t("workbench.player.rangeFallback"),
-    { compName: matchingComp?.name, translate: t, reading: data },
-  ), [data, matchingComp?.name, t])
-
-  function seek(seconds: number) {
-    if (!videoRef.current) return
-    videoRef.current.currentTime = seconds
-    setCurrentTime(seconds)
-  }
+    { compName: composition?.name, translate: t, reading: data },
+  ), [data, composition?.name, t])
 
   const activeScene = useMemo(() => {
     if (scenes.length === 0) return null
@@ -1232,46 +1388,13 @@ function OutputArtifactView({
       scenes.reduce((acc, s) => Math.max(acc, s.endSeconds), 0),
     [data?.storyboard?.duration_seconds, scenes],
   )
-  const effectiveDuration = Math.max(totalSceneDuration, mediaDuration, 0)
-  const spokenWords = data?.words ?? []
-
-  const label = matchingComp?.name || t("workbench.chip.output")
-
-  const handleSelectMode = (nextMode: "point" | "box") => {
-    setSelectionMode((prev) => {
-      const resolved = prev === nextMode ? null : nextMode
-      if (resolved && videoRef.current && !videoRef.current.paused) {
-        videoRef.current.pause()
-      }
-      setRegion(null)
-      return resolved
-    })
-  }
-
-  const handleCite = useCallback(
-    (includeRegion: boolean, overrideRegion?: MediaRegionSelection | null) => {
-      if (!output) return
-      const targetRegion = overrideRegion ?? region
-      const mentionLabel =
-        includeRegion && targetRegion
-          ? `${label} · ${formatRegionPixelTag(targetRegion)}`
-          : label
-      const ok = citeMention({
-        type: "output",
-        id: output.id,
-        label: mentionLabel,
-        ...(includeRegion && targetRegion ? { region: targetRegion } : {}),
-      })
-      if (ok) {
-        toast.success(t("workbench.inspector.regionCited"))
-        if (includeRegion) {
-          setRegion(null)
-          setSelectionMode(null)
-        }
-      }
-    },
-    [output, citeMention, label, region, t],
-  )
+  const effectiveDuration = Math.max(totalSceneDuration, mediaDuration, resolvedVersion?.duration_seconds ?? 0)
+  const spokenWords = useMemo(() => {
+    if (data?.words?.length) return data.words
+    if (outputId || !ready || !liveAudio || !workbench) return []
+    return liveTranscript(liveAudio.events, workbench.assets)
+  }, [data?.words, outputId, ready, liveAudio, workbench])
+  const viewMode = !spokenWords.length ? "scenes" : !scenes.length ? "transcript" : detailMode ?? "scenes"
 
   const handleCiteScene = useCallback(
     (scene: NormalizedScene) => {
@@ -1286,13 +1409,13 @@ function OutputArtifactView({
     [citeText, t],
   )
 
-  if (!output || !videoUrl) {
+  if (effectiveMode === "live" && (!resolvedVersion || !composition)) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <EmptyState
           bare
           icon={<Film className="size-5" />}
-          title={t("workbench.player.noOutputs")}
+          title={t(artifact.outputId ? "workbench.player.noOutputs" : "workbench.player.emptyTitle")}
           text={t("workbench.player.emptyText")}
         />
       </div>
@@ -1301,150 +1424,81 @@ function OutputArtifactView({
 
   return (
     <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 thin-scroll">
-      {hasNewerDraft && matchingComp?.current_version_id ? (
+      {effectiveMode === "mp4" && hasNewerDraft && head && (
         <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-subtle bg-muted px-3 py-2 text-xs">
-          <span className="text-muted-foreground">
-            {t("workbench.player.newerDraftAvailable")}
-          </span>
+          <span className="text-muted-foreground">{t("workbench.player.newerDraftAvailable")}</span>
           <Button
             size="sm"
             variant="ghost"
-            onClick={() =>
-              openArtifact({
-                key: `version:${matchingComp.current_version_id!}`,
-                kind: "version",
-                versionId: matchingComp.current_version_id!,
-                title: matchingComp.name ?? undefined,
-              })
-            }
+            onClick={() => openArtifact({
+              key: artifact.key,
+              kind: "movie",
+              compositionId: artifact.compositionId,
+              versionId: head,
+              preferDraft: true,
+              title: label,
+            })}
           >
             {t("workbench.player.switchToDraft")}
           </Button>
         </div>
-      ) : null}
+      )}
 
       <MovieHeading
-        title={matchingComp?.name || label}
-        version={matchingComp?.versions.find(v => v.version_id === output.composition_version_id)}
+        title={label}
+        version={resolvedVersion}
         actions={
           <>
-            <a
-              href={videoUrl}
-              download
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={t("workbench.player.download")}
-              className="inline-flex"
-            >
-              <IconButton
-                size="sm"
-                variant="secondary"
-                icon={<Download className="size-3.5" />}
-                label={t("workbench.player.download")}
-              />
-            </a>
+            {videoUrl && (
+              <a
+                href={videoUrl}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={t("workbench.player.download")}
+                title={t("workbench.player.download")}
+                className="ui-icbc"
+                data-size="sm"
+                data-variant="secondary"
+              >
+                <Download className="size-3.5" />
+              </a>
+            )}
             <OutputShareAction
-              outputId={output.id}
+              key={outputId}
+              outputId={outputId}
               videoUrl={videoUrl}
+              onRequestExport={() => {
+                if (citeText(t("workbench.share.askToExportPrompt"))) {
+                  toast.success(t("workbench.inspector.regionCited"))
+                }
+              }}
             />
           </>
         }
       />
 
-      {/* Unified Video Stage — matches LiveRuntimeIframePlayer chrome 1:1 */}
-      <div className="flex shrink-0 flex-col gap-2">
-        <div
-          className="relative shrink-0 overflow-hidden rounded-lg border border-subtle bg-black"
-          onClick={() => {
-            if (selecting) return
-            const el = videoRef.current
-            if (!el) return
-            if (el.paused) void el.play().catch(() => {})
-            else el.pause()
-          }}
-        >
-          <video
-            key={`${output.id}:${corsFallback ? "nocors" : "cors"}`}
-            ref={videoRef}
-            src={videoUrl}
-            crossOrigin={corsFallback ? undefined : "anonymous"}
-            poster={posterUrl ?? undefined}
-            playsInline
-            onError={() => {
-              if (!corsFallback) setCorsFallback(true)
-            }}
-            onLoadedMetadata={(e) => {
-              if (Number.isFinite(e.currentTarget.duration)) {
-                setMediaDuration(e.currentTarget.duration)
-              }
-            }}
-            onPlay={(e) => {
-              ensureVideoAudioMeter(e.currentTarget)
-              setIsPlaying(true)
-            }}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => setIsPlaying(false)}
-            onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-            className="aspect-video w-full cursor-pointer object-contain"
-          />
-          <MediaRegionSelectionOverlay
-            mediaRef={videoRef}
-            mode={selectionMode ?? "box"}
-            autoCommit
-            control={{
-              enabled: selecting,
-              value: region,
-              onChange: setRegion,
-              onReselect: () => setRegion(null),
-              onCancel: () => {
-                setRegion(null)
-                setSelectionMode(null)
-              },
-              onDone: (selected) => handleCite(true, selected),
-            }}
-          />
-        </div>
-
-        <div className="flex items-center gap-2">
-          <IconButton
-            label={t(isPlaying ? "workbench.player.live.pause" : "workbench.player.live.play")}
-            icon={isPlaying ? <Pause /> : <Play />}
-            onClick={() => {
-              const el = videoRef.current
-              if (!el) return
-              if (el.paused) {
-                setSelectionMode(null)
-                setRegion(null)
-                void el.play().catch(() => {})
-              } else {
-                el.pause()
-              }
-            }}
-          />
-          <input
-            aria-label={t("workbench.player.live.seek")}
-            type="range"
-            min={0}
-            max={effectiveDuration > 0 ? effectiveDuration : 1}
-            step={0.02}
-            value={Math.min(currentTime, effectiveDuration > 0 ? effectiveDuration : 1)}
-            onChange={(e) => seek(e.currentTarget.valueAsNumber)}
-            className="min-w-0 flex-1 accent-foreground"
-          />
-          <IconButton
-            label={t("workbench.player.live.point")}
-            icon={<Crosshair />}
-            pressed={selectionMode === "point"}
-            onClick={() => handleSelectMode("point")}
-          />
-          <IconButton
-            label={t("workbench.player.live.box")}
-            icon={<Scan />}
-            pressed={selectionMode === "box"}
-            onClick={() => handleSelectMode("box")}
-          />
-        </div>
-      </div>
+      {effectiveMode === "mp4" && resolvedOutput && videoUrl ? (
+        <Mp4MovieStage
+          key={resolvedOutput.id}
+          {...stage}
+          output={resolvedOutput}
+          videoUrl={videoUrl}
+          label={label}
+          selectRegion={artifact.selectRegion}
+          currentTime={currentTime}
+          effectiveDuration={effectiveDuration}
+          isPlaying={isPlaying}
+        />
+      ) : resolvedVersion && composition ? (
+        <LiveDraftMovieStage
+          key={resolvedVersion.content_digest}
+          {...stage}
+          version={resolvedVersion}
+          compositionId={composition.composition_id}
+          onLiveAudio={setLiveAudio}
+        />
+      ) : null}
 
       <VideoBeatTelemetry
         scenes={scenes}
@@ -1465,77 +1519,103 @@ function OutputArtifactView({
 
       <SceneBreakdownSection
         title={label}
-        durationSeconds={totalSceneDuration}
+        durationSeconds={effectiveDuration}
         scenes={scenes}
         activeSceneId={activeScene?.id ?? null}
         music={music}
         hideMusicBanner={scenes.length > 0}
-        onSeek={(s) => seek(s)}
+        onSeek={seek}
         onCiteScene={handleCiteScene}
-        hasTranscript={paragraphs.length > 0}
-        viewMode={
-          paragraphs.length === 0
-            ? "scenes"
-            : scenes.length === 0
-              ? "transcript"
-              : (detailMode ?? "scenes")
-        }
+        hasTranscript={spokenWords.length > 0}
+        viewMode={viewMode}
         onViewModeChange={setDetailMode}
       />
 
-      {paragraphs.length > 0 &&
-        (scenes.length === 0 || (detailMode ?? "scenes") === "transcript") && (
-        <section aria-label={t("workbench.player.transcript")} className="py-1">
-          {paragraphs.map((words, paragraph) => (
-            <div key={paragraph} className="mb-2 text-sm leading-7">
-              {words.map((word, index) => {
-                const range = `${formatMediaTimeMs(word.start * 1000)}–${formatMediaTimeMs(word.end * 1000)}`
-                const text = word.text.trim()
-                const active = currentTime >= word.start && currentTime < word.end
-                const open = openWord === word
-                return (
-                  <span key={`${word.clip_id}:${index}`} className="inline-flex"
-                    onPointerEnter={() => setOpenWord(word)}
-                    onPointerLeave={event => {
-                      if (event.pointerType === "mouse" && !event.currentTarget.contains(document.activeElement)) {
-                        setOpenWord(current => current === word ? null : current)
-                      }
-                    }}>
-                    <button type="button" aria-haspopup="dialog" aria-expanded={open}
-                      onFocus={event => {
-                        if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) setOpenWord(word)
-                      }}
-                      onClick={() => { seek(word.start); setOpenWord(word) }}
-                      aria-label={`${text} · ${range}`} aria-current={active || undefined}
-                      className={cn(
-                        "inline-block rounded px-0.5 hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
-                        active || open ? "bg-muted text-foreground" : "text-muted-foreground",
-                      )}>
-                      {text}
-                    </button>
-                    {open && (
-                      <Popover open onClose={() => setOpenWord(current => current === word ? null : current)}
-                        side="top" offset={0} focusOnOpen={false} aria-label={text}>
-                        <div className="flex items-center gap-2 whitespace-nowrap">
-                          <span className="text-xs tabular-nums">{range}</span>
-                          <Button size="sm" variant="secondary" onClick={() => {
-                            if (citeMention({ type: "output", id: output.id, label: `${label} · ${range}`, quote: text })) {
-                              setOpenWord(null)
-                            }
-                          }}>
-                            {t("workbench.inspector.citeInChat")}
-                          </Button>
-                        </div>
-                      </Popover>
-                    )}
-                  </span>
-                )
-              })}
-            </div>
-          ))}
-        </section>
+      {viewMode === "transcript" && (
+        <Transcript
+          key={storyboardUrl}
+          words={spokenWords}
+          currentTime={currentTime}
+          label={label}
+          outputId={outputId}
+          onSeek={seek}
+        />
       )}
     </div>
+  )
+}
+
+function Transcript({ words, currentTime, label, outputId, onSeek }: {
+  words: SpokenWord[]
+  currentTime: number
+  label: string
+  outputId?: string
+  onSeek: (seconds: number) => void
+}) {
+  const { t } = useTranslation()
+  const { citeMention, citeText } = useWorkbench()
+  const [openWord, setOpenWord] = useState<SpokenWord | null>(null)
+  const paragraphs = useMemo(() => {
+    const groups: SpokenWord[][] = []
+    for (const word of words) {
+      const group = groups.at(-1)
+      if (group?.[0].clip_id === word.clip_id) group.push(word)
+      else groups.push([word])
+    }
+    return groups
+  }, [words])
+
+  return (
+    <section aria-label={t("workbench.player.transcript")} className="py-1">
+      {paragraphs.map((words, paragraph) => (
+        <div key={paragraph} className="mb-2 text-sm leading-7">
+          {words.map((word, index) => {
+            const range = `${formatMediaTimeMs(word.start * 1000)}–${formatMediaTimeMs(word.end * 1000)}`
+            const text = word.text.trim()
+            const active = currentTime >= word.start && currentTime < word.end
+            const open = openWord === word
+            return (
+              <span key={`${word.clip_id}:${index}`} className="inline-flex"
+                onPointerEnter={() => setOpenWord(word)}
+                onPointerLeave={event => {
+                  if (event.pointerType === "mouse" && !event.currentTarget.contains(document.activeElement)) {
+                    setOpenWord(current => current === word ? null : current)
+                  }
+                }}>
+                <button type="button" aria-haspopup="dialog" aria-expanded={open}
+                  onFocus={event => {
+                    if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) setOpenWord(word)
+                  }}
+                  onClick={() => { onSeek(word.start); setOpenWord(word) }}
+                  aria-label={`${text} · ${range}`} aria-current={active || undefined}
+                  className={cn(
+                    "inline-block rounded px-0.5 hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+                    active || open ? "bg-muted text-foreground" : "text-muted-foreground",
+                  )}>
+                  {text}
+                </button>
+                {open && (
+                  <Popover open onClose={() => setOpenWord(current => current === word ? null : current)}
+                    side="top" offset={0} focusOnOpen={false} aria-label={text}>
+                    <div className="flex items-center gap-2 whitespace-nowrap">
+                      <span className="text-xs tabular-nums">{range}</span>
+                      <Button size="sm" variant="secondary" onClick={() => {
+                        const cited = outputId
+                          ? citeMention({ type: "output", id: outputId, label: `${label} · ${range}`, quote: text })
+                          : citeText(`${label} · ${range} · ${text}`)
+                        if (cited) setOpenWord(null)
+                      }}>
+                        {t("workbench.inspector.citeInChat")}
+                      </Button>
+                    </div>
+                  </Popover>
+                )}
+              </span>
+            )
+          })}
+        </div>
+      ))}
+    </section>
   )
 }
 
@@ -1570,275 +1650,93 @@ function MovieHeading({ version, title, actions }: {
   )
 }
 
-function VersionArtifactView({
-  versionId,
-  initialStartSeconds,
-}: {
-  versionId: string
-  initialStartSeconds?: number
-  initialEndSeconds?: number
+function LiveDraftMovieStage({
+  version, compositionId, seekSeconds, seekNonce,
+  onTimeChange, onDurationChange, onPlayingChange, onAudioLevels, onLiveAudio,
+}: MovieStageProps & {
+  version: WorkbenchVersion
+  compositionId: string
+  onLiveAudio: (audio: LiveAudio) => void
 }) {
   const { t } = useTranslation()
-  const { projectId, workbench, citeMention, citeText } =
-    useWorkbench()
-
-  const activeVersion = useMemo(() => {
-    for (const comp of workbench?.compositions ?? []) {
-      const version = comp.versions.find(v => v.version_id === versionId)
-      if (version) return { ...version, compositionId: comp.composition_id, compositionName: comp.name || t("workbench.tabs.player") }
-    }
-    return null
-  }, [workbench?.compositions, versionId, t])
-
-  const matchingOutput = useMemo(() => {
-    const outputs = (workbench?.outputs ?? []).filter((o) =>
-      Boolean(resolveOutputVideoUrl(o)),
-    )
-    if (!activeVersion) return outputs[0] ?? null
-    return (
-      outputs.find(
-        (o) => o.composition_version_id === activeVersion.version_id,
-      ) ??
-      outputs.find((o) => o.composition_id === activeVersion.compositionId) ??
-      null
-    )
-  }, [workbench?.outputs, activeVersion])
-
-  const [loaded, setLoaded] = useState<{
-    key: string
-    bundle?: HtmlRuntimePreview
-    error?: string
-  } | null>(null)
+  const { projectId, citeMention, refresh } = useWorkbench()
+  const [initialStart] = useState(seekSeconds)
   const [reloadNonce, setReloadNonce] = useState(0)
-  const [currentTime, setCurrentTime] = useState(initialStartSeconds ?? 0)
-  const [isPlaying, setIsPlaying] = useState(false)
-  const [audioLevels, setAudioLevels] = useState<FourBusLevels | null>(null)
-  const [seekTarget, setSeekTarget] = useState<{ seconds: number; nonce: number } | null>(null)
-  const [storyboardLoaded, setStoryboardLoaded] = useState<{ versionId: string; data: StoryboardResponse } | null>(null)
-  const emptyTimeline = activeVersion?.duration_seconds === 0
-  const selectedId = activeVersion?.version_id
-  const digest = activeVersion?.content_digest
-  const resourceKey = JSON.stringify([projectId, selectedId, digest, reloadNonce])
-  const current = loaded?.key === resourceKey ? loaded : null
-
-  const htmlRuntime = current?.bundle
-  const runtimeMatchesSelected = Boolean(
-    htmlRuntime &&
-      htmlRuntime.manifest?.provenance?.version_id === selectedId &&
-      (!digest || htmlRuntime.manifest?.provenance?.content_digest === digest),
-  )
+  const [loaded, setLoaded] = useState<{ bundle: HtmlRuntimePreview } | { error: string } | null>(null)
+  const { version_id: versionId, content_digest: digest, duration_seconds: duration } = version
 
   useEffect(() => {
-    if (!selectedId || emptyTimeline || !runtimeMatchesSelected) return
-    const abort = new AbortController()
-    void apiFetch(`/api/v1/chat/video/versions/${selectedId}/storyboard`, {
-      toast: false,
-      signal: abort.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) return
-        const payload = (await res.json()) as StoryboardResponse
-        if (!abort.signal.aborted) {
-          setStoryboardLoaded({ versionId: selectedId, data: payload })
-        }
-      })
-      .catch(() => {})
-    return () => abort.abort()
-  }, [selectedId, emptyTimeline, runtimeMatchesSelected])
-
-  const storyboardData =
-    storyboardLoaded && storyboardLoaded.versionId === selectedId
-      ? storyboardLoaded.data
-      : null
-  const scenes = useMemo(
-    () =>
-      normalizeScenes(
-        storyboardData?.storyboard?.scenes ?? storyboardData?.scenes,
-        t("workbench.player.rangeFallback"),
-        { compName: activeVersion?.compositionName, translate: t, reading: storyboardData },
-      ),
-    [storyboardData, activeVersion?.compositionName, t],
-  )
-  const music = storyboardData?.storyboard?.music ?? storyboardData?.music ?? null
-  const activeScene = useMemo(() => {
-    if (scenes.length === 0) return null
-    return (
-      scenes.find(
-        (s) => currentTime >= s.startSeconds && currentTime < s.endSeconds,
-      ) ?? scenes[0]
-    )
-  }, [scenes, currentTime])
-  const handleCiteScene = useCallback(
-    (scene: NormalizedScene) => {
-      const citation = t("workbench.player.rangeCitation", {
-        range: formatTimeRange(scene.startSeconds, scene.endSeconds),
-        title: scene.title,
-      })
-      if (citeText(citation)) {
-        toast.success(t("workbench.inspector.regionCited"))
-      }
-    },
-    [citeText, t],
-  )
-
-  useEffect(() => {
-    if (!selectedId || emptyTimeline) return
+    if (!duration || !digest) return
     const controller = new AbortController()
     const { signal } = controller
-    const load = async () => {
-      try {
-        if (!digest) throw new Error(t("workbench.player.loadError"))
-        const preview = await fetchRuntimeBundle(projectId, selectedId, signal)
-        if (!signal.aborted) setLoaded({ key: resourceKey, bundle: preview })
-      } catch (err) {
-        if (!signal.aborted) {
-          setLoaded({ key: resourceKey, error: err instanceof Error ? err.message : t("workbench.player.loadError") })
-        }
+    void fetchRuntimeBundle(projectId, versionId, signal).then(bundle => {
+      if (signal.aborted) return
+      const identity = bundle.manifest?.provenance
+      if (identity?.version_id !== versionId || identity.composition_id !== compositionId ||
+          identity.content_digest !== digest) {
+        throw new Error(t("workbench.player.loadError"))
       }
-    }
-    void load()
+      setLoaded({ bundle })
+      onLiveAudio({ digest, events: bundle.audio_events })
+      onDurationChange(duration)
+    }).catch(err => {
+      if (!signal.aborted) setLoaded({ error: err instanceof Error ? err.message : t("workbench.player.loadError") })
+    })
     return () => controller.abort()
-  }, [projectId, selectedId, digest, resourceKey, emptyTimeline, t])
+  }, [projectId, compositionId, versionId, digest, duration, reloadNonce, onDurationChange, onLiveAudio, t])
 
-  if (!activeVersion) {
+  if (!duration) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <EmptyState
-          bare
-          icon={<Film className="size-5" />}
-          title={t("workbench.player.emptyTitle")}
-          text={t("workbench.player.emptyText")}
-        />
+      <div className="flex aspect-video w-full shrink-0 items-center justify-center bg-black text-sm text-white">
+        {t("workbench.player.emptyTimeline")}
       </div>
     )
   }
-
-  const exactOutputMatches =
-    matchingOutput?.composition_version_id === activeVersion.version_id
-  const matchingOutputVideoUrl = matchingOutput
-    ? resolveOutputVideoUrl(matchingOutput)
-    : null
-
+  const retry = (
+    <div className="flex aspect-video w-full shrink-0 flex-col items-center justify-center gap-3 rounded-lg border border-subtle bg-muted p-4 text-center">
+      <p role="alert" className="text-xs text-muted-foreground">
+        {loaded && "error" in loaded ? loaded.error : t("workbench.player.loadError")}
+      </p>
+      <Button
+        size="sm"
+        variant="secondary"
+        icon={<RefreshCw className="size-3.5" />}
+        onClick={() => {
+          if (!digest) {
+            void refresh()
+            return
+          }
+          setLoaded(null)
+          setReloadNonce(n => n + 1)
+        }}
+      >
+        {t("workbench.player.retry")}
+      </Button>
+    </div>
+  )
+  if (!digest || (loaded && "error" in loaded)) return retry
+  if (!loaded) {
+    return (
+      <Loading label={t("common.loading")} className="aspect-video w-full shrink-0">
+        <Skeleton width="100%" height="100%" radius={10} />
+      </Loading>
+    )
+  }
   return (
-    <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 thin-scroll">
-      <MovieHeading
-        title={activeVersion.compositionName}
-        version={activeVersion}
-        actions={
-          <>
-            {matchingOutputVideoUrl ? (
-              <a
-                href={matchingOutputVideoUrl}
-                download
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={t("workbench.player.download")}
-                className="inline-flex"
-              >
-                <IconButton
-                  size="sm"
-                  variant="secondary"
-                  icon={<Download className="size-3.5" />}
-                  label={t("workbench.player.download")}
-                />
-              </a>
-            ) : null}
-            <OutputShareAction
-              outputId={matchingOutput?.id ?? null}
-              videoUrl={matchingOutputVideoUrl}
-              isStaleDraft={Boolean(matchingOutput && !exactOutputMatches)}
-              onRequestExport={() => {
-                if (citeText(t("workbench.share.askToExportPrompt"))) {
-                  toast.success(t("workbench.inspector.regionCited"))
-                }
-              }}
-            />
-          </>
-        }
-      />
-
-      {/* Main Live Draft Stage */}
-      <div className="shrink-0">
-        {emptyTimeline ? (
-          <div className="flex aspect-video w-full items-center justify-center bg-black text-sm text-white">
-            {t("workbench.player.emptyTimeline")}
-          </div>
-        ) : htmlRuntime ? (
-          <LiveRuntimeIframePlayer
-            preview={htmlRuntime}
-            versionId={activeVersion.version_id}
-            compositionId={activeVersion.compositionId}
-            contentDigest={activeVersion.content_digest}
-            startSeconds={initialStartSeconds}
-            seekSeconds={seekTarget?.seconds}
-            seekNonce={seekTarget?.nonce}
-            onTimeChange={setCurrentTime}
-            onPlayingChange={setIsPlaying}
-            onAudioLevels={setAudioLevels}
-            onCite={citeMention}
-          />
-        ) : !current ? (
-          <Loading label={t("common.loading")} className="aspect-video w-full">
-            <Skeleton width="100%" height="100%" radius={10} />
-          </Loading>
-        ) : current.error ? (
-          <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-lg border border-subtle bg-muted p-4 text-center">
-            <p className="text-xs text-muted-foreground">{current.error}</p>
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<RefreshCw className="size-3.5" />}
-              onClick={() => setReloadNonce((n) => n + 1)}
-            >
-              {t("workbench.player.retry")}
-            </Button>
-          </div>
-        ) : (
-          <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-lg border border-subtle bg-muted p-4 text-center text-xs text-muted-foreground">
-            <Play className="size-5 opacity-60" />
-            <span>{activeVersion.compositionName}</span>
-          </div>
-        )}
-      </div>
-
-      <VideoBeatTelemetry
-        scenes={scenes}
-        activeScene={activeScene}
-        currentTime={currentTime}
-        durationSeconds={
-          storyboardData?.storyboard?.duration_seconds ??
-          activeVersion.duration_seconds
-        }
-        isPlaying={isPlaying}
-        music={music}
-        spokenWords={storyboardData?.words ?? []}
-        audioWindows={
-          storyboardData?.storyboard?.audio_windows ??
-          storyboardData?.audio_windows ??
-          null
-        }
-        audioLevels={audioLevels}
-        onSeek={(seconds) => {
-          setCurrentTime(seconds)
-          setSeekTarget({ seconds, nonce: Date.now() })
-        }}
-      />
-
-      <SceneBreakdownSection
-        title={activeVersion.compositionName}
-        durationSeconds={
-          storyboardData?.storyboard?.duration_seconds ??
-          activeVersion.duration_seconds
-        }
-        scenes={scenes}
-        activeSceneId={activeScene?.id ?? null}
-        music={music}
-        hideMusicBanner={scenes.length > 0}
-        onSeek={(seconds) => {
-          setCurrentTime(seconds)
-          setSeekTarget({ seconds, nonce: Date.now() })
-        }}
-        onCiteScene={handleCiteScene}
+    <div className="shrink-0">
+      <LiveRuntimeIframePlayer
+        preview={loaded.bundle}
+        versionId={versionId}
+        compositionId={compositionId}
+        contentDigest={digest}
+        startSeconds={initialStart}
+        seekSeconds={seekSeconds}
+        seekNonce={seekNonce}
+        onTimeChange={onTimeChange}
+        onPlayingChange={onPlayingChange}
+        onAudioLevels={onAudioLevels}
+        onCite={citeMention}
+        errorFallback={retry}
       />
     </div>
   )
@@ -2579,9 +2477,7 @@ function FrameArtifactView({
 
 function artifactTabIcon(artifact: WorkbenchArtifact) {
   switch (artifact.kind) {
-    case "output":
-      return <Play className="size-3.5 shrink-0" />
-    case "version":
+    case "movie":
       return <Film className="size-3.5 shrink-0" />
     case "markdown":
       return <FileText className="size-3.5 shrink-0" />
@@ -2601,21 +2497,11 @@ function useResolveArtifactLabel() {
   const workbench = ctx?.workbench
   return useCallback(
     (artifact: WorkbenchArtifact): string => {
+      if (artifact.kind === "movie") {
+        const comp = workbench?.compositions.find(c => c.composition_id === artifact.compositionId)
+        return comp?.name?.trim() || artifact.title?.trim() || t("workbench.tabs.player")
+      }
       if (artifact.title?.trim()) return artifact.title.trim()
-      if (artifact.kind === "output") {
-        const out = workbench?.outputs.find((o) => o.id === artifact.outputId)
-        const comp = workbench?.compositions.find(
-          (c) => c.composition_id === out?.composition_id,
-        )
-        return comp?.name || t("workbench.player.outputMode")
-      }
-      if (artifact.kind === "version") {
-        for (const comp of workbench?.compositions ?? []) {
-          const v = comp.versions.find((ver) => ver.version_id === artifact.versionId)
-          if (v) return comp.name || t("workbench.tabs.player")
-        }
-        return t("workbench.tabs.player")
-      }
       if (artifact.kind === "asset") {
         if (artifact.title) return artifact.title
         const baseId = artifact.assetId.split("#shot:")[0]
@@ -2722,30 +2608,19 @@ function WorkbenchHome() {
   const movies: Entry[] = []
   const scripts: Entry[] = []
   const assets: Entry[] = []
-  const outputs = (workbench?.outputs ?? []).filter(out => out.type === "video" && resolveOutputVideoUrl(out))
-  for (const [i, out] of outputs.entries()) {
-    const comp = workbench?.compositions.find(c => c.composition_id === out.composition_id)
-    const title = comp?.name || t("workbench.chip.output")
-    movies.push({
-      label: title + " · MP4" + (outputs.length > 1 ? " #" + (outputs.length - i) : ""),
-      artifact: { key: `output:${out.id}`, kind: "output", outputId: out.id, title },
-    })
-  }
-  let latest: Entry | undefined
-  for (const comp of workbench?.compositions ?? []) {
-    const head = comp.versions.find(v => v.version_id === comp.current_version_id) ?? comp.versions[0]
-    if (!head || head.duration_seconds <= 0) continue
-    const title = comp.name || t("workbench.tabs.player")
-    const draft: Entry = {
-      label: title,
-      meta: t("workbench.movieDuration", { seconds: Math.round(head.duration_seconds * 10) / 10 }),
-      artifact: { key: `version:${head.version_id}`, kind: "version", versionId: head.version_id, title },
+  if (workbench) {
+    for (const artifact of primaryMovies(workbench)) {
+      const { composition, resolvedVersion } = resolveMovie(workbench, artifact)
+      movies.push({
+        artifact,
+        label: composition?.name?.trim() || t(artifact.compositionId ? "workbench.tabs.player" : "workbench.chip.output"),
+        meta: resolvedVersion && t("workbench.movieDuration", {
+          seconds: Math.round(resolvedVersion.duration_seconds * 10) / 10,
+        }),
+        badge: t(artifact.outputId ? "workbench.playOutput" : "workbench.playPreview"),
+      })
     }
-    // Prefer the current cut over an export from a previous edit.
-    latest ??= movies[outputs.findIndex(out => out.composition_version_id === head.version_id)] ?? draft
-    movies.push(draft)
   }
-  latest ??= movies[0]
 
   const frames = new Set<string>()
   const revisions = Array.from(documents?.values() ?? [])
@@ -2833,15 +2708,6 @@ function WorkbenchHome() {
       {!search && (
         <section>
           <h2 className={heading}>{t("workbench.home.quick")}</h2>
-          {latest && (
-            <button type="button" className={cn(row, "w-full")} onClick={() => openArtifact(latest.artifact)}>
-              <Play className="size-3.5 shrink-0" />
-              <span className="flex-1 truncate">{latest.label}</span>
-              <span className="text-xs text-muted-foreground">
-                {t(latest.artifact.kind === "output" ? "workbench.playOutput" : "workbench.playPreview")}
-              </span>
-            </button>
-          )}
           <div className="grid grid-cols-2 gap-1">
             {(["music", "voices"] as const).map(section => (
               <button key={section} type="button" className={row}
@@ -2900,7 +2766,6 @@ export function WorkbenchPane({
     isOpen,
     closeWorkbench,
     activeArtifact,
-    workbench,
     paneWidth: width,
     setPaneWidth: setWidth,
   } = useWorkbench()
@@ -2984,19 +2849,10 @@ export function WorkbenchPane({
       >
         {!activeArtifact ? (
           <WorkbenchHome />
-        ) : activeArtifact.kind === "output" ? (
-          <OutputArtifactView
-            outputId={activeArtifact.outputId}
-            initialSelectRegion={activeArtifact.selectRegion}
-            seekSeconds={activeArtifact.seekSeconds}
-            seekNonce={activeArtifact.seekNonce}
-          />
-        ) : activeArtifact.kind === "version" ? (
-          <VersionArtifactView
-            key={`${workbench?.project.id}/${activeArtifact.versionId}`}
-            versionId={activeArtifact.versionId}
-            initialStartSeconds={activeArtifact.startSeconds}
-            initialEndSeconds={activeArtifact.endSeconds}
+        ) : activeArtifact.kind === "movie" ? (
+          <MovieArtifactView
+            key={activeArtifact.versionId ?? activeArtifact.key}
+            artifact={activeArtifact}
           />
         ) : activeArtifact.kind === "markdown" ? (
           <MarkdownArtifactView key={activeArtifact.id} id={activeArtifact.id} title={activeArtifact.title}

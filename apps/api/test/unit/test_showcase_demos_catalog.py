@@ -1,7 +1,7 @@
 from app.catalog.showcase import CATEGORY_FOR_SECTION, DEFAULT_SHOWCASE_DEMOS, SECTION_ALIASES, SHOWCASE_SECTIONS, showcase_seed_row
 
 
-def test_gallery_categories_and_published_briefs():
+def test_gallery_categories_and_localized_prompts():
     assert ["discover", *SHOWCASE_SECTIONS] == [
         "discover", "holiday", "product-promo", "visual-craft", "ads-creator", "explainers", "vlog",
     ]
@@ -15,8 +15,9 @@ def test_gallery_categories_and_published_briefs():
         row = showcase_seed_row(original)
         assert row["style_tag"] and row["style_tag_zh"]
         assert row["template_reference"] is None
-        for brief in (row["prompt"], row["prompt_zh"]):
-            lines = [line for line in brief.splitlines() if line.strip()]
-            assert lines
-            if len(lines) >= 2:
-                assert "[" in lines[0] and "[optional:" in lines[1]
+        for key, ending in (("prompt", " "), ("prompt_zh", "：")):
+            prompt = row[key]
+            assert prompt == original[key]
+            assert prompt.strip() and prompt.endswith(ending)
+            assert prompt.splitlines() == [prompt]
+            assert "[" not in prompt and "]" not in prompt

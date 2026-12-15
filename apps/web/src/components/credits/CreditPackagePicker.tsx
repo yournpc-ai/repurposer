@@ -1,41 +1,72 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { Info } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
-import { TextField } from "@/components/ui/text-field-clean"
 import { Skeleton } from "@/components/ui/skeleton-clean"
+import { TextField } from "@/components/ui/text-field-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
+import { formatCredits } from "@/components/credits/tx-row"
 import type { CreditTopupRequest } from "@/lib/credits"
 import {
   buildCheckoutReturnPath,
   createCheckoutSession,
+  estimateTopupVideos,
   fetchCreditPackages,
-  formatAmountInput,
   formatCurrencySymbol,
-  formatMoney,
+  formatMoneyCompact,
   parseAmountMinor,
   pickInitialTopup,
   type CreditPackageCatalog,
 } from "@/lib/payments"
 import { cn } from "@/lib/utils"
-import { formatCredits } from "@/components/credits/tx-row"
+
+/** AffectUI Clean value morph + comfortable currency-prefix breathing room. */
+const topupMotionCss = /* css */ `
+@keyframes ui-topup-val {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(2px);
+  }
+}
+.ui-topup-val {
+  animation: ui-topup-val 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ui-topup-field .ui-tfc__box {
+  height: 44px;
+  border-radius: 8px;
+}
+.ui-topup-field .ui-tfc__affix[data-side="start"] {
+  margin-inline-end: 2px;
+}
+.ui-topup-field .ui-tfc__affix[data-side="end"] {
+  margin-inline-start: 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-topup-val {
+    animation: none;
+  }
+}
+`
 
 /** The only amount-selection and Checkout-start component, hosted solely by
- * the top-up dialog. Presets fill the input; typing returns to custom amount. */
+ * the top-up dialog. Presets stay mutually exclusive with the custom input;
+ * typing a custom amount clears presets and reveals the live credit summary. */
 export function CreditPackagePicker({
   shortfall = null,
-  onCancel,
 }: {
   shortfall?: CreditTopupRequest | null
   onCancel?: () => void
 }) {
   const { t, i18n } = useTranslation()
   const { settingsOpen } = useSettingsDialog()
+  const amountInputId = useId()
   const [catalog, setCatalog] = useState<CreditPackageCatalog | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -73,14 +104,14 @@ export function CreditPackagePicker({
   const packages = catalog?.items ?? []
   const policy = catalog?.custom ?? null
   const selected = packages.find((item) => item.key === selectedKey) ?? null
-  const amountMinor = parseAmountMinor(amountInput)
+  const parsedCustomMinor = parseAmountMinor(amountInput)
+  const amountMinor = selected ? selected.amount_minor : parsedCustomMinor
   const amountValid =
     amountMinor !== null &&
-    (selected
-      ? amountMinor === selected.amount_minor
-      : policy !== null &&
+    (selected !== null ||
+      (policy !== null &&
         amountMinor >= policy.min_amount_minor &&
-        amountMinor <= policy.max_amount_minor)
+        amountMinor <= policy.max_amount_minor))
   const credits =
     amountValid && amountMinor !== null
       ? (selected?.credits ??
@@ -111,17 +142,21 @@ export function CreditPackagePicker({
 
   if (loading) {
     return (
-      <div className="space-y-4" aria-label={t("common.loading")}>
-        <Skeleton height={50} />
+      <div className="space-y-5" aria-label={t("common.loading")}>
+        <div className="grid grid-cols-3 gap-2.5">
+          <Skeleton height={66} />
+          <Skeleton height={66} />
+          <Skeleton height={66} />
+        </div>
+        <Skeleton height={66} />
         <Skeleton height={44} />
-        <Skeleton height={44} width="12rem" className="ml-auto" />
       </div>
     )
   }
 
   if (loadFailed || !policy) {
     return (
-      <div className="flex items-center gap-3 rounded-md bg-muted px-3 py-2">
+      <div className="flex items-center gap-3 rounded-lg bg-muted px-3.5 py-2.5">
         <p className="min-w-0 flex-1 text-xs text-muted-foreground">
           {t("credits.packagesLoadFailed")}
         </p>
@@ -137,112 +172,200 @@ export function CreditPackagePicker({
     )
   }
 
+  const inputCurrency = selected?.currency ?? policy.currency
+  const minFormatted = formatMoneyCompact(
+    policy.min_amount_minor,
+    policy.currency,
+    i18n.language,
+  )
+  const maxFormatted = formatMoneyCompact(
+    policy.max_amount_minor,
+    policy.currency,
+    i18n.language,
+  )
   const conversion = t("credits.conversion", {
-    unit: formatMoney(100, policy.currency, i18n.language),
+    unit: formatMoneyCompact(100, policy.currency, i18n.language),
     credits: formatCredits(policy.credits_per_major, i18n.language),
   })
-  const amountRange = t("credits.amountRange", {
-    min: formatMoney(policy.min_amount_minor, policy.currency, i18n.language),
-    max: formatMoney(policy.max_amount_minor, policy.currency, i18n.language),
+  const amountRangeShort = t("credits.amountRangeShort", {
+    min: minFormatted,
+    max: maxFormatted,
   })
-  const inputCurrency = selected?.currency ?? policy.currency
-  const showAmountError = amountInput.length > 0 && !amountValid
+  const amountRange = t("credits.amountRange", {
+    min: minFormatted,
+    max: maxFormatted,
+  })
+  const showAmountError = !selected && amountInput.trim().length > 0 && !amountValid
+  const showCustomSummary = !selected && credits !== null
+  const videoEstimate = credits !== null ? estimateTopupVideos(credits) : null
+  const payLabel = purchasing
+    ? t("credits.buying")
+    : amountValid && amountMinor !== null
+      ? t("credits.payAmount", {
+          amount: formatMoneyCompact(amountMinor, inputCurrency, i18n.language),
+        })
+      : t("credits.pay")
 
   return (
-    <div className="grid gap-4">
-      <div className="grid gap-2">
-        <TextField
-          prefix={formatCurrencySymbol(inputCurrency, i18n.language)}
-          type="text"
-          inputMode="decimal"
-          autoComplete="off"
-          value={amountInput}
-          disabled={purchasing}
-          label={t("credits.amount")}
-          aria-invalid={showAmountError}
-          aria-describedby="credit-topup-amount-hint"
-          onChange={(event) => {
-            setAmountInput(event.target.value)
-            setSelectedKey(null)
-          }}
-          size="lg"
-          placeholder="0.00"
-        />
-        <div className="flex min-h-5 items-center gap-1">
-          <p
-            id="credit-topup-amount-hint"
-            className={cn(
-              "text-sm",
-              showAmountError ? "text-destructive" : "font-medium text-muted-foreground",
-            )}
-          >
-            {credits !== null
-              ? t("credits.packageCredits", {
-                  count: formatCredits(credits, i18n.language),
-                })
-              : showAmountError
-                ? amountRange
-                : ""}
-          </p>
-          <Tooltip content={<>{conversion}<br />{amountRange}</>} side="top">
-            <button type="button" aria-label={t("credits.rateInfo")}><Info className="size-4" /></button>
-          </Tooltip>
-        </div>
-      </div>
+    <div>
+      <style href="ui-credit-topup" precedence="default">
+        {topupMotionCss}
+      </style>
 
       {packages.length > 0 && (
         <div
-          className="grid grid-cols-3 gap-2"
+          className="grid grid-cols-3 gap-2.5"
           role="group"
           aria-label={t("credits.amount")}
         >
           {packages.map((item) => {
             const checked = item.key === selectedKey
+            const presetEstimate = estimateTopupVideos(item.credits)
             return (
-              <Button
+              <button
                 key={item.key}
                 type="button"
-                variant={checked ? "primary" : "secondary"}
-                size="lg"
                 aria-pressed={checked}
                 disabled={purchasing}
-                className="min-w-0"
+                className={cn(
+                  "flex min-w-0 flex-col items-center justify-center rounded-lg border px-2 py-3 text-center",
+                  "transition-[background-color,color,border-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  "active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40",
+                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/75",
+                  "motion-reduce:transition-none motion-reduce:active:scale-100",
+                  checked
+                    ? "border-foreground bg-foreground text-background"
+                    : "border-subtle bg-muted text-foreground hover:bg-accent",
+                )}
                 onClick={() => {
                   setSelectedKey(item.key)
-                  setAmountInput(formatAmountInput(item.amount_minor))
+                  setAmountInput("")
                 }}
               >
-                {formatMoney(item.amount_minor, item.currency, i18n.language)}
-              </Button>
+                <span className="text-base font-semibold leading-tight tabular-nums">
+                  {formatMoneyCompact(item.amount_minor, item.currency, i18n.language)}
+                </span>
+                <span
+                  className={cn(
+                    "mt-1 text-xs font-medium leading-tight tabular-nums",
+                    checked ? "opacity-90" : "text-foreground/80",
+                  )}
+                >
+                  {t("credits.packageCredits", {
+                    count: formatCredits(item.credits, i18n.language),
+                  })}
+                </span>
+                <span
+                  className={cn(
+                    "mt-0.5 text-[11px] leading-tight tabular-nums",
+                    checked ? "opacity-65" : "text-muted-foreground",
+                  )}
+                >
+                  {t("credits.videoEstimateCompact", presetEstimate)}
+                </span>
+              </button>
             )
           })}
         </div>
       )}
 
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {t("credits.checkoutHint")}
-      </p>
-
-      <div className="flex justify-end gap-2 border-t border-subtle pt-4">
-        {onCancel && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="lg"
-            disabled={purchasing}
-            onClick={onCancel}
+      <div className="mt-5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor={amountInputId}
+            className="text-xs font-medium text-muted-foreground"
           >
-            {t("common.cancel")}
-          </Button>
+            {t("credits.customAmount")}
+          </label>
+          <div className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+            <span>{amountRangeShort}</span>
+            <Tooltip
+              content={
+                <>
+                  {conversion}
+                  <br />
+                  {amountRange}
+                </>
+              }
+              side="top"
+            >
+              <button
+                type="button"
+                aria-label={t("credits.rateInfo")}
+                className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/75"
+              >
+                <Info className="size-3.5" aria-hidden="true" />
+              </button>
+            </Tooltip>
+          </div>
+        </div>
+
+        <TextField
+          id={amountInputId}
+          prefix={formatCurrencySymbol(inputCurrency, i18n.language)}
+          suffix={inputCurrency.toUpperCase()}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          value={amountInput}
+          disabled={purchasing}
+          error={showAmountError ? amountRange : undefined}
+          className="ui-topup-field"
+          inputClassName="text-base tabular-nums font-medium"
+          onChange={(event) => {
+            const nextValue = event.target.value
+            setAmountInput(nextValue)
+            setSelectedKey(null)
+          }}
+          size="lg"
+          placeholder="0.00"
+        />
+      </div>
+
+      {/* Revealed smoothly only for non-preset custom amounts; presets already show their credits */}
+      <div
+        aria-hidden={!showCustomSummary}
+        className={cn(
+          "grid transition-[grid-template-rows,opacity,margin] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          showCustomSummary
+            ? "mt-3.5 grid-rows-[1fr] opacity-100"
+            : "pointer-events-none mt-0 grid-rows-[0fr] opacity-0",
         )}
+      >
+        <div className="overflow-hidden">
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-muted px-3.5 py-3">
+            <span className="text-xs text-muted-foreground">
+              {t("credits.receiveLabel")}
+            </span>
+            {credits !== null && (
+              <div key={credits} className="ui-topup-val shrink-0 text-right">
+                <p className="text-sm font-semibold leading-snug text-foreground tabular-nums">
+                  {t("credits.receiveCredits", {
+                    count: formatCredits(credits, i18n.language),
+                  })}
+                </p>
+                {videoEstimate && (
+                  <p className="text-xs leading-snug text-muted-foreground tabular-nums">
+                    {t("credits.videoEstimate", videoEstimate)}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-5">
         <Button
           type="button"
+          variant="primary"
           size="lg"
-          icon={purchasing ? <Spinner size={14} /> : undefined}
-          disabled={!amountValid || purchasing}
+          loading={purchasing}
+          disabled={!amountValid}
+          className="h-11 w-full rounded-lg text-sm tabular-nums"
           onClick={() => void buy()}
         >
-          {purchasing ? t("credits.buying") : t("credits.pay")}
+          {payLabel}
         </Button>
       </div>
     </div>

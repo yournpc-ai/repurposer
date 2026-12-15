@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { useEffect } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 beforeAll(() => {
@@ -22,7 +23,7 @@ import {
 import { WorkbenchPane } from "@/components/workbench/WorkbenchPane"
 import { apiFetch } from "@/lib/api"
 import type { ChatMention } from "@/lib/mentions"
-import type { WorkbenchData } from "@/lib/workbench"
+import type { WorkbenchData, WorkbenchOutput } from "@/lib/workbench"
 
 vi.mock("./SoundLabPanel", () => ({ default: () => <div>Sound Lab</div> }))
 
@@ -32,6 +33,7 @@ vi.mock("@/hooks/use-mobile", () => ({
 
 vi.mock("@/lib/api", () => ({
   API_URL: "http://localhost:8000",
+  toAbsoluteUrl: (url: string) => url,
   apiFetch: vi.fn(async (url: string) => {
     if (url.includes("/storyboard")) {
       return {
@@ -161,6 +163,13 @@ const sampleWorkbench: WorkbenchData = {
   skills: [],
 }
 
+function exportFor(id: string, versionId: string | null, compositionId: string | null = "comp-1"): WorkbenchOutput {
+  return {
+    id, type: "video", status: "completed", files: { video: `/${id}.mp4` },
+    composition_id: compositionId, composition_version_id: versionId, created_at: null,
+  }
+}
+
 function WorkbenchStateProbe() {
   const {
     isOpen,
@@ -169,7 +178,9 @@ function WorkbenchStateProbe() {
     activeArtifactKey,
     openArtifacts,
     selectedAssetId,
+    selectedOutputId,
   } = useWorkbench()
+  const movie = activeArtifact?.kind === "movie" ? activeArtifact : null
   return (
     <div
       data-testid="wb-probe"
@@ -177,6 +188,12 @@ function WorkbenchStateProbe() {
       data-section={activeArtifact?.kind === "sounds" ? activeArtifact.section : undefined}
       data-tab={activeTab}
       data-artifact={activeArtifactKey ?? ""}
+      data-kind={activeArtifact?.kind}
+      data-version={movie?.versionId}
+      data-output={selectedOutputId ?? ""}
+      data-nonce={movie?.seekNonce}
+      data-pinned={String(movie?.pinned ?? false)}
+      data-prefer-draft={String(movie?.preferDraft ?? false)}
       data-artifact-count={String(openArtifacts.length)}
       data-asset={selectedAssetId ?? ""}
     />
@@ -204,7 +221,8 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       </WorkbenchProvider>
     }
     const check = (n: number) => waitFor(() => {
-      expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe(`version:ver-${n}`)
+      expect(screen.getByTestId("wb-probe").dataset.artifact).toBe("movie:comp-1")
+      expect(screen.getByTestId("wb-probe").dataset.version).toBe(`ver-${n}`)
       expect(screen.getByTestId("wb-probe").getAttribute("data-artifact-count")).toBe("1")
     })
     const start = render(viewer(2))
@@ -265,6 +283,13 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       tab: "player",
       outputId: "out-9",
     })
+    expect(parseWorkbenchHref("#workbench:output/out-9?t=14")).toEqual({
+      tab: "player", outputId: "out-9", startSeconds: 14,
+    })
+    expect(parseWorkbenchHref("#workbench:output/out-9?t=0")).toEqual({
+      tab: "player", outputId: "out-9", startSeconds: 0,
+    })
+    expect(parseWorkbenchHref("#workbench:output/out-9?t=-14")).toBeNull()
     expect(parseWorkbenchHref("#workbench:storyboard/ver-2")).toEqual({
       tab: "player",
       versionId: "ver-2",
@@ -306,8 +331,9 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     // Clicking Markdown #workbench:version/ver-2 opens ONLY that 1 focused tab
     fireEvent.click(screen.getByRole("button", { name: "旗舰宣传片 v2" }))
     expect(screen.getByTestId("wb-probe").getAttribute("data-open")).toBe("true")
-    expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("version:ver-2")
-    expect(screen.getByRole("tab", { name: "旗舰宣传片 v2" })).toBeTruthy()
+    expect(screen.getByTestId("wb-probe").dataset.artifact).toBe("movie:comp-1")
+    expect(screen.getByTestId("wb-probe").dataset.version).toBe("ver-2")
+    expect(screen.getByRole("tab", { name: "旗舰宣传片" })).toBeTruthy()
     expect(screen.getAllByRole("tab")).toHaveLength(1)
 
     // Clicking Markdown #workbench:asset/asset-img-1 adds a second focused tab
@@ -317,7 +343,8 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
 
     // Legacy #workbench:storyboard/ver-2 routes straight into the unified video review view (no separate Storyboard tab)
     fireEvent.click(screen.getByRole("button", { name: "分镜脚本.md" }))
-    expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("version:ver-2")
+    expect(screen.getByTestId("wb-probe").dataset.artifact).toBe("movie:comp-1")
+    expect(screen.getByTestId("wb-probe").dataset.version).toBe("ver-2")
     expect(screen.getAllByRole("tab")).toHaveLength(2)
   })
 
@@ -362,12 +389,182 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(document.querySelector("video")?.currentTime).toBe(0.325)
     expect(word.getAttribute("aria-current")).toBe("true")
 
-    // Clicking the older output link opens it cleanly in a second artifact tab
+    // The exact older export replaces the newer one in the same tab.
     fireEvent.click(screen.getByRole("button", { name: "v1 成片" }))
     expect(
       screen.getByRole("link", { name: "workbench.player.download" }).getAttribute("href"),
     ).toBe("/older.mp4")
     expect(screen.queryByRole("button", { name: /Billions ·/ })).toBeNull()
+    expect(screen.getAllByRole("tab")).toHaveLength(1)
+    expect(screen.getByText("workbench.player.newerDraftAvailable")).toBeTruthy()
+  })
+
+  it("opens the embedded delivery and replays timed output and version links in one movie tab", async () => {
+    const data = { ...sampleWorkbench, outputs: [exportFor("newer", "ver-2"), exportFor("older", "ver-1")] }
+    const { container } = render(
+      <WorkbenchProvider projectId="proj-1" initialData={data}>
+        <WorkbenchStateProbe />
+        <AssistantText
+          hydrated
+          text={"[First cut](#workbench:version/ver-1)\n\n![Film](#workbench:output/newer)\n\n" +
+            "[Beat](#workbench:output/newer?t=14) [Earlier](#workbench:version/ver-2?t=6.25) [Scenes](#workbench:storyboard/ver-2)"}
+          inlineMedia={{ outputs: [{
+            id: "newer", project_id: "proj-1", type: "video", render_status: "completed",
+            files: { video: "/newer.mp4", image: "/poster.jpg" }, publishing: { title: "Film" }, payload: {},
+            source_ref: null, render_spec: null, language: null, status: "completed", provenance: "test",
+            quality: null, created_at: "2026-12-01T00:00:00Z", updated_at: null,
+          }] }}
+        />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    const probe = screen.getByTestId("wb-probe").dataset
+    fireEvent.click(screen.getByText("First cut"))
+    expect(probe.output).toBe("older")
+    const tab = screen.getByRole("tab", { name: "旗舰宣传片" })
+    fireEvent.click(screen.getByRole("button", { name: /chat.anchorCards.view/ }))
+    const video = container.querySelector("video")!
+    expect(video.getAttribute("src")).toBe("/newer.mp4")
+    expect(container.querySelectorAll("video")).toHaveLength(1)
+    expect(probe.kind).toBe("movie")
+    expect(probe.artifact).toBe("movie:comp-1")
+    expect(probe.pinned).toBe("false")
+    fireEvent.click(screen.getByText("Beat"))
+    expect(video.currentTime).toBe(14)
+    expect(probe.pinned).toBe("true")
+    const nonce = Number(probe.nonce)
+    video.currentTime = 1
+    fireEvent.click(screen.getByText("Beat"))
+    expect(video.currentTime).toBe(14)
+    expect(Number(probe.nonce)).toBeGreaterThan(nonce)
+    fireEvent.click(screen.getByText("Earlier"))
+    expect(video.currentTime).toBe(6.25)
+    expect(probe.output).toBe("newer")
+    fireEvent.click(screen.getByText("Scenes"))
+    expect(probe.pinned).toBe("false")
+    expect(screen.getAllByRole("tab")).toEqual([tab])
+    expect(container.querySelector("video")).toBe(video)
+    fireEvent.error(video)
+    expect(container.querySelector("video")?.hasAttribute("crossorigin")).toBe(false)
+    expect(container.querySelector("video")?.currentTime).toBe(6.25)
+    expect(await screen.findByText("workbench.player.transcript")).toBeTruthy()
+  })
+
+  it("pins a specific older export of the same version and resumes the playhead on a new export", () => {
+    function Links() {
+      const { openArtifact, openWorkbench } = useWorkbench()
+      return <>
+        <button onClick={() => openArtifact({ kind: "movie", key: "movie:output:old", outputId: "old" })}>Old file</button>
+        <button onClick={() => openWorkbench({ tab: "player", versionId: "ver-2" })}>Follow</button>
+      </>
+    }
+    const view = (id: string) => (
+      <WorkbenchProvider projectId="proj-1" defaultOpen initialData={{
+        ...sampleWorkbench, outputs: [exportFor(id, "ver-2"), exportFor("old", "ver-2")],
+      }}>
+        <Links />
+        <WorkbenchStateProbe />
+        <WorkbenchPane />
+      </WorkbenchProvider>
+    )
+    const { container, rerender } = render(view("newer"))
+    const probe = screen.getByTestId("wb-probe").dataset
+    fireEvent.click(screen.getByText("Old file"))
+    rerender(view("replacement"))
+    expect(probe.pinned).toBe("true")
+    expect(probe.output).toBe("old")
+    expect(screen.queryByText("workbench.player.newerDraftAvailable")).toBeNull()
+    fireEvent.click(screen.getByText("Follow"))
+    expect(probe.output).toBe("replacement")
+    const video = container.querySelector("video")!
+    video.currentTime = 8
+    fireEvent.timeUpdate(video)
+    rerender(view("latest"))
+    expect(probe.pinned).toBe("false")
+    expect(probe.output).toBe("latest")
+    expect(container.querySelector("video")?.currentTime).toBe(8)
+    expect(screen.getAllByRole("tab")).toHaveLength(1)
+  })
+
+  it.each([
+    ["output:older", "ver-1", "older", 4.5],
+    ["version:ver-2", "ver-2", "newer", 7],
+  ] as const)("migrates legacy movie tabs and keeps the active request %s after async hydration", async (active, version, output, time) => {
+    const key = "repurposer.workbench:proj-1"
+    sessionStorage.setItem(key, JSON.stringify({
+      open: true, active,
+      artifacts: [
+        { key: "output:older", kind: "output", outputId: "older", seekSeconds: 4.5 },
+        { key: "asset:asset-img-1", kind: "asset", assetId: "asset-img-1" },
+        { key: "version:ver-2", kind: "version", versionId: "ver-2", startSeconds: 7 },
+        { key: "output:newer", kind: "output", outputId: "newer", followHead: true },
+        { key: "storyboard:ver-1", kind: "storyboard" }, null,
+      ],
+    }))
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
+      ...sampleWorkbench, outputs: [exportFor("newer", "ver-2"), exportFor("older", "ver-1")],
+    }))
+    const { container } = render(
+      <WorkbenchProvider projectId="proj-1">
+        <WorkbenchStateProbe />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    expect(await screen.findByRole("tab", { name: "旗舰宣传片" })).toBeTruthy()
+    expect(screen.getAllByRole("tab")).toHaveLength(2)
+    const probe = screen.getByTestId("wb-probe").dataset
+    expect(probe.artifact).toBe("movie:comp-1")
+    expect(probe.version).toBe(version)
+    expect(probe.output).toBe(output)
+    expect(probe.pinned).toBe("true")
+    expect(container.querySelector("video")?.currentTime).toBe(time)
+    const saved = JSON.parse(sessionStorage.getItem(key)!)
+    expect(saved.active).toBe("movie:comp-1")
+    expect(saved.artifacts.map((a: { kind: string }) => a.kind)).toEqual(["movie", "asset"])
+  })
+
+  it("keeps one Home row per movie, independent historical outputs and distinct same-name works", () => {
+    const comp = sampleWorkbench.compositions[0]
+    const other = {
+      ...comp, composition_id: "comp-2", current_version_id: "other",
+      versions: [{ ...comp.versions[0], version_id: "other" }],
+    }
+    const data = {
+      ...sampleWorkbench, compositions: [comp, other],
+      outputs: [
+        { ...exportFor("pending", "ver-2"), files: { video: null } },
+        exportFor("old", "ver-1"), exportFor("older", "ver-1"),
+        exportFor("film", "other", "comp-2"), exportFor("legacy", null, null),
+      ],
+    }
+    const { container } = render(
+      <WorkbenchProvider projectId="proj-1" initialData={data} defaultOpen>
+        <WorkbenchStateProbe />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    const probe = screen.getByTestId("wb-probe").dataset
+    const home = () => {
+      fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+      const movies = screen.getByRole("heading", { name: "workbench.home.movies 3" }).closest("section")!
+      const rows = within(movies).getAllByRole("button")
+      expect(rows).toHaveLength(3)
+      return rows
+    }
+    const first = home()[0]
+    expect(first.textContent).toContain("workbench.playPreview")
+    fireEvent.click(first)
+    expect(probe.artifact).toBe("movie:comp-1")
+    expect(probe.output).toBe("")
+    expect(container.querySelector("video")).toBeNull()
+    expect(screen.queryByRole("link", { name: "workbench.player.download" })).toBeNull()
+    fireEvent.click(home()[1])
+    expect(probe.artifact).toBe("movie:comp-2")
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/film.mp4")
+    fireEvent.click(home()[2])
+    expect(probe.artifact).toBe("movie:output:legacy")
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/legacy.mp4")
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 
   it("cites an asset, opens presets/Sound Lab only on demand via chat link, and has no dead + or close buttons", async () => {
@@ -432,12 +629,14 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     const buttons = screen.getAllByRole("button", { name: "旗舰宣传片" })
     fireEvent.click(buttons[0])
     expect(screen.getByTestId("wb-probe").getAttribute("data-open")).toBe("true")
-    expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("version:ver-2")
+    expect(screen.getByTestId("wb-probe").dataset.artifact).toBe("movie:comp-1")
+    expect(screen.getByTestId("wb-probe").dataset.version).toBe("ver-2")
     expect(screen.getAllByRole("tab")).toHaveLength(1)
 
     // Opening another version of the SAME composition replaces the existing tab in place (no duplicate tab)
     fireEvent.click(buttons[1])
-    expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("version:ver-1")
+    expect(screen.getByTestId("wb-probe").dataset.artifact).toBe("movie:comp-1")
+    expect(screen.getByTestId("wb-probe").dataset.version).toBe("ver-1")
     expect(screen.getAllByRole("tab")).toHaveLength(1)
 
     // The single remaining tab still has a close button, and clicking it returns the Workbench to its empty state (keeping sidebar open)
@@ -599,7 +798,9 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     )
     fireEvent.click(screen.getByText("Open overview"))
     expect(container.querySelector("video")).toBeNull()
-    expect(screen.getByRole("heading", { name: "workbench.home.movies 2" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "workbench.home.movies 1" })).toBeTruthy()
+    expect(screen.getAllByText("旗舰宣传片")).toHaveLength(1)
+    expect(screen.queryByText(/旗舰宣传片 · MP4/)).toBeNull()
     expect(screen.getByRole("button", { name: /开场方案/ })).toBeTruthy()
     fireEvent.click(screen.getByText("workbench.playOutput"))
     expect(container.querySelector("video")?.getAttribute("src")).toBe("/film.mp4")
@@ -607,7 +808,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(screen.queryByText(/中文旁白|14 秒|v2/)).toBeNull()
   })
 
-  it("keeps OutputArtifactView video stage non-shrinking and keeps fractional time ranges precise", async () => {
+  it("keeps the movie MP4 stage non-shrinking and keeps fractional time ranges precise", async () => {
     const workbenchWithOutput: WorkbenchData = {
       ...sampleWorkbench,
       outputs: [
@@ -631,6 +832,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     const video = container.querySelector("video")
     expect(video).toBeTruthy()
     expect(video?.parentElement?.className).toContain("shrink-0")
+    expect(screen.getByRole("link", { name: "workbench.player.download" }).hasAttribute("download")).toBe(true)
     expect((await screen.findAllByText("0:00–0:05.25")).length).toBeGreaterThanOrEqual(1)
     expect(container.querySelector("[data-slot='output-beat-strip']")).toBeTruthy()
     expect(container.querySelector("[data-slot='output-playhead']")).toBeTruthy()
@@ -664,11 +866,15 @@ describe("HTML version previews", () => {
   const bundlePath = `/api/v1/projects/proj-1/compositions/${versionId}/runtime-bundle`
   const proxyEntry = bundlePath + "/test-lease/index.html"
 
-  function openPreview(duration = sampleWorkbench.compositions[0].versions[0].duration_seconds) {
+  function openPreview(
+    duration = sampleWorkbench.compositions[0].versions[0].duration_seconds,
+    outputs: WorkbenchOutput[] = [],
+  ) {
     const composition = sampleWorkbench.compositions[0]
     const data: WorkbenchData = {
       ...sampleWorkbench,
       active_jobs: [],
+      outputs,
       compositions: [{
         ...composition,
         composition_id: compositionId,
@@ -680,16 +886,174 @@ describe("HTML version previews", () => {
       }],
     }
     vi.mocked(apiFetch).mockClear()
+    const onCite = vi.fn()
     const viewer = (snapshot: WorkbenchData) => (
-      <WorkbenchProvider projectId="proj-1" initialData={snapshot}>
-        <AssistantText text={`[HTML draft](#workbench:version/${versionId}) · [Second draft](#workbench:version/ver-1)`} hydrated />
+      <WorkbenchProvider projectId="proj-1" initialData={snapshot} onCiteMention={onCite}>
+        <WorkbenchStateProbe />
+        <AssistantText text={
+          `[HTML draft](#workbench:version/${versionId}) · [Second draft](#workbench:version/ver-1) ` +
+          `[Timed draft](#workbench:version/${versionId}?t=14) [Old export](#workbench:output/older) ` +
+          "[Export](#workbench:output/newer) [Timed export](#workbench:output/newer?t=1.5)"
+        } hydrated />
         <WorkbenchPane />
       </WorkbenchProvider>
     )
     const result = render(viewer(data))
     fireEvent.click(screen.getByRole("button", { name: "HTML draft" }))
-    return { container: result.container, data, refresh: (snapshot: WorkbenchData) => result.rerender(viewer(snapshot)) }
+    return { container: result.container, data, onCite, refresh: (snapshot: WorkbenchData) => result.rerender(viewer(snapshot)) }
   }
+
+  it("seeks the live draft at the requested frame and switches exports in the very same tab", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
+      entry_url: proxyEntry, opening_frame: 0, manifest: { ...manifest, duration_frames: 450 },
+    }))
+    const { container, data, refresh } = openPreview(15, [exportFor("older", "ver-1", compositionId)])
+    const tab = screen.getByRole("tab", { name: "旗舰宣传片" })
+    const iframe = await screen.findByTitle<HTMLIFrameElement>("workbench.player.live.title")
+    await waitFor(() => expect(iframe.src).toBe("http://localhost:8000" + proxyEntry))
+    const peer = iframe.contentWindow!
+    const post = vi.spyOn(peer, "postMessage").mockImplementation(() => {})
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: peer, origin: "null",
+        data: { channel: "rookie-runtime-v1", type: "ready", version_id: versionId, content_digest: digest },
+      }))
+    })
+    expect(screen.getByRole("slider", { name: "workbench.player.live.seek" }).hasAttribute("disabled")).toBe(false)
+    fireEvent.click(screen.getByText("Timed draft"))
+    expect(container.querySelector("iframe")).toBe(iframe)
+    const probe = screen.getByTestId("wb-probe").dataset
+    expect(probe.pinned).toBe("true")
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "seek", frame: 420 }), "*"))
+    expect(probe.output).toBe("")
+    fireEvent.click(screen.getByText("Old export"))
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/older.mp4")
+    expect(probe.version).toBe("ver-1")
+    refresh({ ...data, outputs: [exportFor("newer", versionId, compositionId), ...data.outputs] })
+    expect(probe.output).toBe("older")
+    expect(screen.getAllByRole("tab")).toEqual([tab])
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
+    fireEvent.click(screen.getByText("workbench.player.switchToDraft"))
+    expect(probe.preferDraft).toBe("true")
+    expect(probe.pinned).toBe("false")
+    expect(probe.version).toBe(versionId)
+    expect(screen.queryByText("workbench.player.newerDraftAvailable")).toBeNull()
+    expect(await screen.findByTitle("workbench.player.live.title")).toBeTruthy()
+    expect(container.querySelector("video")).toBeNull()
+    fireEvent.click(screen.getByText("Timed export"))
+    expect(probe.preferDraft).toBe("false")
+    expect(container.querySelector("video")?.currentTime).toBe(1.5)
+    expect(screen.getAllByRole("tab")).toEqual([tab])
+  })
+
+  it("shares the exact cut's transcript and download in explicit live mode across refreshes", async () => {
+    const outputs = [exportFor("newer", versionId, compositionId), exportFor("older", "ver-1", compositionId)]
+    const { container, data, refresh, onCite } = openPreview(15, outputs)
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/newer.mp4")
+    fireEvent.click(screen.getByText("Old export"))
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest, opening_frame: 0 }))
+    fireEvent.click(screen.getByText("workbench.player.switchToDraft"))
+    const frame = await screen.findByTitle("workbench.player.live.title")
+    refresh({ ...data })
+    expect(container.querySelector("iframe")).toBe(frame)
+    expect(container.querySelector("video")).toBeNull()
+    expect(screen.getByRole("link", { name: "workbench.player.download" }).getAttribute("href")).toBe("/newer.mp4")
+    expect(screen.getByRole("button", { name: "workbench.share.exportAction" })).toBeTruthy()
+    fireEvent.click(await screen.findByText("workbench.player.transcript"))
+    expect(container.querySelector("[data-slot='output-audio-buses']")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: /Billions ·/ }))
+    fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
+    expect(onCite).toHaveBeenCalledWith(expect.objectContaining({ type: "output", id: "newer", quote: "Billions" }))
+    expect(screen.getAllByRole("tab")).toHaveLength(1)
+  })
+
+  it("projects only matching source words into a trimmed, retimed draft and quotes their movie time", async () => {
+    const source = "f".repeat(64)
+    const cite = vi.fn()
+    function Composer() {
+      const { registerTextHandler } = useWorkbench()
+      useEffect(() => {
+        registerTextHandler(cite)
+        return () => registerTextHandler(null)
+      }, [registerTextHandler])
+      return null
+    }
+    const comp = sampleWorkbench.compositions[0]
+    const data: WorkbenchData = {
+      ...sampleWorkbench,
+      compositions: [{
+        ...comp, composition_id: compositionId, current_version_id: versionId,
+        versions: [{ ...comp.versions[0], version_id: versionId, content_digest: digest }],
+      }],
+      assets: [
+        { ...sampleWorkbench.assets[0], id: "wrong", type: "audio", meta: {
+          content_sha256: "a".repeat(64), words: [{ word: "Unrelated", start: 1, end: 2 }],
+        } },
+        { ...sampleWorkbench.assets[0], id: "speech", type: "audio", meta: {
+          content_sha256: source, words: [
+            { word: "Before", start: 0, end: 0.4 },
+            { word: "Opening", start: 0.9, end: 1.5 },
+            { word: "Closing", start: 2.5, end: 3.1 },
+            { word: "After", start: 3.2, end: 4 },
+          ],
+        } },
+      ],
+    }
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
+      entry_url: proxyEntry, opening_frame: 0,
+      manifest: { ...manifest, assets: [...manifest.assets, { path: "voice.wav", sha256: source }] },
+      audio_events: [{
+        bus: "voice", source_sha256: source, start_sample: 48000, duration_samples: 48000,
+        source_in_sample: 48000, source_out_sample: 144000, playback_rate: 2, preserve_pitch: false,
+        gain_db: 0, fade_in_samples: 0, fade_out_samples: 0, ducking: false,
+      }],
+    }))
+    render(
+      <WorkbenchProvider projectId="proj-1" initialData={data} defaultOpen>
+        <Composer />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    fireEvent.click(await screen.findByText("workbench.player.transcript"))
+    expect(screen.queryByText(/Unrelated|Before|After/)).toBeNull()
+    expect(screen.getByRole("button", { name: "Closing · 00:01.750–00:02.000" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Opening · 00:01.000–00:01.250" }))
+    fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
+    expect(cite).toHaveBeenCalledWith("旗舰宣传片 · 00:01.000–00:01.250 · Opening")
+    expect(screen.queryByRole("link", { name: "workbench.player.download" })).toBeNull()
+  })
+
+  it("upgrades a following draft to MP4, follows a new head, and preserves explicitly timed history", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
+    const { container, data, refresh } = openPreview()
+    const probe = screen.getByTestId("wb-probe").dataset
+    const tab = screen.getByRole("tab", { name: "旗舰宣传片" })
+    await screen.findByTitle("workbench.player.live.title")
+    const exported = { ...data, outputs: [exportFor("newer", versionId, compositionId)] }
+    refresh(exported)
+    expect(container.querySelector("iframe")).toBeNull()
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/newer.mp4")
+    expect(probe.output).toBe("newer")
+    const comp = data.compositions[0]
+    const edited = { ...exported, compositions: [{
+      ...comp, current_version_id: "ver-3",
+      versions: [{ ...comp.versions[0], version_id: "ver-3", version: 3 }, ...comp.versions],
+    }] }
+    refresh(edited)
+    expect(probe.version).toBe("ver-3")
+    expect(probe.output).toBe("")
+    expect(container.querySelector("video")).toBeNull()
+    expect(screen.queryByRole("link", { name: "workbench.player.download" })).toBeNull()
+    const delivered = { ...edited, outputs: [exportFor("latest", "ver-3", compositionId), ...edited.outputs] }
+    refresh(delivered)
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/latest.mp4")
+    fireEvent.click(screen.getByText("Timed draft"))
+    refresh({ ...delivered })
+    expect(probe.version).toBe(versionId)
+    expect(probe.pinned).toBe("true")
+    expect(container.querySelector("video")?.currentTime).toBe(14)
+    expect(screen.getAllByRole("tab")).toEqual([tab])
+  })
 
   it("waits on an empty timeline and mounts playback when the first clip arrives", async () => {
     const { data, container, refresh } = openPreview(0)
@@ -740,7 +1104,8 @@ describe("HTML version previews", () => {
 
   it("keeps a failed live preview on the live path for retry", async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 503 }))
-    const { container } = openPreview()
+    const { container } = openPreview(15, [exportFor("older", "ver-1", compositionId)])
+    expect(container.querySelector("video")).toBeNull()
     const retry = await screen.findByRole("button", { name: "workbench.player.retry" })
     vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
     fireEvent.click(retry)

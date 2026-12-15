@@ -161,7 +161,7 @@ describe("Composer and scroll-to-bottom controls", () => {
     } finally { vi.unstubAllGlobals() }
   })
 
-  it("mounts a first-class template as a top poster chip and sends templateId with empty text", () => {
+  it("places the template by Upload and uses its prompt and templateId when the editor is empty", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
     try {
       const editorRef = createRef<MentionEditorHandle>()
@@ -177,6 +177,7 @@ describe("Composer and scroll-to-bottom controls", () => {
               poster: "/poster.webp",
               title: "2026 Photo Story Journal",
               prompt: "Use this template",
+              promptZh: "用我的照片做一支同款：",
               category: "holiday",
               section: "year-in-review",
               aspect: "16:9",
@@ -195,7 +196,14 @@ describe("Composer and scroll-to-bottom controls", () => {
       )
       const editor = screen.getByRole("textbox")
       expect(editor.querySelector("[data-skill-chip]")).toBeNull()
-      expect(screen.getByText("2026 Photo Story Journal")).toBeTruthy()
+      const title = screen.getByText("2026 Photo Story Journal")
+      const pill = title.closest('[data-chip-kind="template"]')!
+      expect(pill.classList.contains("composer-control")).toBe(true)
+      expect(pill.parentElement).toBe(screen.getByRole("button", { name: "composer.assetsUpload" }).parentElement)
+      expect(pill.textContent).toContain("recipes.shelf.template")
+      expect(pill.querySelector("img")?.getAttribute("src")).toBe("/poster.webp")
+      expect(screen.getByText("Make a product launch trailer")).toBeTruthy()
+      expect(remove).not.toHaveBeenCalled()
       fireEvent.click(screen.getByRole("button", { name: "chat.send" }))
       expect(launch).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -205,6 +213,8 @@ describe("Composer and scroll-to-bottom controls", () => {
           skill: undefined,
         }),
       )
+      fireEvent.click(screen.getByRole("button", { name: "common.remove 2026 Photo Story Journal" }))
+      expect(remove).toHaveBeenCalledOnce()
     } finally {
       vi.unstubAllGlobals()
     }

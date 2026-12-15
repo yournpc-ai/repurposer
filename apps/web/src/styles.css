@@ -1183,6 +1183,7 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 
 /* Use the Clean small button's visual dimensions inside a comfortable hit area. */
 .composer-control,
+[data-slot="home-composer"] .ui-mdpc__trigger,
 [data-slot="chat-composer"] .ui-mdpc__trigger,
 .ui-icbc.composer-control {
   --composer-hit: 36px;
@@ -1208,8 +1209,39 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 .ui-icbc.composer-control[data-variant="primary"] {
   margin-inline-end: calc(0px - var(--composer-inset));
 }
+
+/* Fit the selected film alongside the real model name, even in a narrow pane. */
+[data-slot="home-composer"]:has([data-chip-kind]) {
+  container: home-reference / inline-size;
+}
+@container home-reference (max-width: 360px) {
+  [data-chip-kind] {
+    border-inline-width: 0;
+    gap: 2px;
+  }
+  [data-slot="home-composer"] [data-tour="composer-effort"] {
+    border-inline-width: 0;
+    padding-inline: 2px;
+  }
+}
+/* Keep the picker and its accessible name when the template badge needs the space. */
+@container home-reference (max-width: 290px) {
+  [data-slot="home-composer"]:has([data-chip-kind="template"]) [data-tour="composer-effort"] {
+    width: var(--composer-hit);
+    gap: 0;
+    justify-content: center;
+  }
+  [data-slot="home-composer"]:has([data-chip-kind="template"]) [data-tour="composer-effort"] > span:first-child {
+    width: 0;
+    overflow: hidden;
+  }
+}
+
 @media (pointer: coarse) {
-  .composer-control, [data-slot="chat-composer"] .ui-mdpc__trigger, .ui-icbc.composer-control { --composer-hit: 44px; }
+  .composer-control,
+  [data-slot="home-composer"] .ui-mdpc__trigger,
+  [data-slot="chat-composer"] .ui-mdpc__trigger,
+  .ui-icbc.composer-control { --composer-hit: 44px; }
   .ui-icbc.composer-control::after { inset: 0; }
 }
 

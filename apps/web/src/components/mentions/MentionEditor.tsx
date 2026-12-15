@@ -63,6 +63,11 @@ export interface MentionEditorHandle {
   insertMention: (mention: ChatMention) => void
   /** Insert plain text at the end ("\n" becomes a line break). */
   insertText: (text: string) => void
+  /** Replace non-chip plain text while preserving existing @mention and skill chips. */
+  replacePlainText: (
+    nextText: string,
+    options?: { expectedPrevious?: string | null; allowEmpty?: boolean; focus?: boolean },
+  ) => boolean
   /** Append a brief ([label] is required, [optional:label] is optional). Return the visible draft. */
   insertBrief: (template: string) => string
   selectFirstRequired: () => boolean
@@ -159,6 +164,19 @@ function serializeNode(node: Node, forSubmit: boolean): string {
 
 function readEditorText(el: HTMLElement | null, forSubmit = false): string {
   return Array.from(el?.childNodes ?? [], (node) => serializeNode(node, forSubmit)).join("").replace(/^\n/, "")
+}
+
+function readPlainTextNode(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ""
+  if (!(node instanceof HTMLElement)) return ""
+  if (node.hasAttribute(SKILL_ATTR) || node.hasAttribute(MENTION_ATTR)) return ""
+  if (node.tagName === "BR") return "\n"
+  const inner = Array.from(node.childNodes).map(readPlainTextNode).join("")
+  return node.tagName === "DIV" ? `\n${inner}` : inner
+}
+
+function readPlainText(el: HTMLElement | null): string {
+  return Array.from(el?.childNodes ?? [], readPlainTextNode).join("").replace(/^\n/, "")
 }
 
 function selectSlot(editor: HTMLElement, slot: Element) {
@@ -532,11 +550,50 @@ export function MentionEditor({
     sel?.addRange(range)
   }, [])
 
+  const replacePlainText = useCallback(
+    (
+      nextText: string,
+      options?: { expectedPrevious?: string | null; allowEmpty?: boolean; focus?: boolean },
+    ) => {
+      const el = editorRef.current
+      if (!el) return false
+      const currentPlain = readPlainText(el).trim()
+      const expected = options?.expectedPrevious?.trim() ?? null
+      const matchesEmpty = Boolean(options?.allowEmpty) && currentPlain === ""
+      const matchesExpected = expected !== null && currentPlain === expected
+      if (options && !matchesEmpty && !matchesExpected) return false
+
+      const chips = Array.from(el.querySelectorAll<HTMLElement>(`[${SKILL_ATTR}], [${MENTION_ATTR}]`))
+      for (const chip of chips) chip.remove()
+      el.innerHTML = ""
+      for (const chip of chips) {
+        el.append(chip, document.createTextNode(" "))
+      }
+      if (nextText) {
+        el.append(document.createTextNode(nextText))
+      }
+      setPicker(null)
+      if (options?.focus !== false) {
+        el.focus()
+        const sel = window.getSelection()
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        range.collapse(false)
+        sel?.removeAllRanges()
+        sel?.addRange(range)
+      }
+      syncNow()
+      return true
+    },
+    [syncNow],
+  )
+
   useImperativeHandle(
     ref,
     () => ({
       insertMention,
       insertText,
+      replacePlainText,
       insertBrief,
       selectFirstRequired,
       getSubmitText: () => readEditorText(editorRef.current, true),
@@ -545,7 +602,7 @@ export function MentionEditor({
       focus,
       getContentHeight: () => editorRef.current?.scrollHeight ?? 0,
     }),
-    [insertMention, insertText, insertBrief, selectFirstRequired, selectText, clear, focus],
+    [insertMention, insertText, replacePlainText, insertBrief, selectFirstRequired, selectText, clear, focus],
   )
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {

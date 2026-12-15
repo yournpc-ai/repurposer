@@ -22,8 +22,8 @@ const SAMPLE_API_ITEMS = [
     style_tag_zh: "社论风宣传片",
     title: "Square Editorial Website Promo",
     title_zh: "方版社论风官网宣传",
-    prompt: "Make a square promo film for [website URL]",
-    prompt_zh: "给 [网址] 做一部方版宣传片",
+    prompt: "Make a similar video for ",
+    prompt_zh: "参考这支片子，帮我给这个产品做一支同款：",
     featured: true,
     sort_order: 10,
     template_reference: null,
@@ -38,8 +38,8 @@ const SAMPLE_API_ITEMS = [
     poster_url: "/gallery/showcase/product-promo.webp",
     title: "Product Promo",
     title_zh: "产品宣传",
-    prompt: "Make a promo film for [website URL]",
-    prompt_zh: "给 [网址] 做一部宣传片",
+    prompt: "Make a similar video for ",
+    prompt_zh: "参考这支片子，帮我给这个产品做一支同款：",
     featured: true,
     sort_order: 20,
     template_reference: null,
@@ -54,8 +54,8 @@ const SAMPLE_API_ITEMS = [
     poster_url: "/gallery/showcase/talking-head.webp",
     title: "Talking-head Motion",
     title_zh: "口播动效",
-    prompt: "Talking point: [Topic]",
-    prompt_zh: "口播主题：[主题]",
+    prompt: "Edit my talking-head clip in this style about ",
+    prompt_zh: "按这支片子的风格帮我精剪口播，主题是：",
     featured: true,
     sort_order: 30,
     template_reference: null,
@@ -70,8 +70,8 @@ const SAMPLE_API_ITEMS = [
     poster_url: null,
     title: "Walkthrough Only",
     title_zh: "仅操作演示",
-    prompt: "Walkthrough: [Steps]",
-    prompt_zh: "操作演示：[步骤]",
+    prompt: "Make a similar video for ",
+    prompt_zh: "参考这支片子，帮我给这个产品做一支同款：",
     featured: false,
     sort_order: 40,
     template_reference: null,
@@ -128,6 +128,7 @@ it("loads featured prompts in API order and hides the empty Templates tab", asyn
   fireEvent.click(within(cards[0]).getByRole("button", { name: /Make a similar video/ }))
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({
     slug: SAMPLE_API_ITEMS[0].slug, poster: SAMPLE_API_ITEMS[0].poster_url, src: SAMPLE_API_ITEMS[0].video_url,
+    prompt: SAMPLE_API_ITEMS[0].prompt, promptZh: SAMPLE_API_ITEMS[0].prompt_zh,
   }))
 
   fireEvent.keyDown(tabs[0], { key: "ArrowRight" })
@@ -195,7 +196,7 @@ it.each([["1:1", "aspect-square"], ["4:5", "aspect-[4/5]"]] as const)(
   "labels a bound %s card and preserves its exact reference", (aspect, aspectClass) => {
     const demo = {
       slug: "sample", section: "website", title: "Sample", prompt: "Brief", src: "/sample.mp4", aspect,
-      styleTag: "Product demo", styleTagZh: "产品演示",
+      styleTag: "Product demo", styleTagZh: "产品演示", promptZh: "帮我做一支产品演示：",
       templateReference: { kind: "external" as const, skill_version_id: "test-only" },
     }
     const onSelect = vi.fn()
@@ -212,7 +213,7 @@ it("prefills the same editor with the selected template version and editable pro
   const reference = {kind: "external" as const, skill_version_id: "blueprint"}
   render(<I18nextProvider i18n={i18n}><DemoGallery scrollRef={createRef()} onSelect={onSelect}
     initialDemos={[{slug:"sample", title:"Sample", section:"website", src:"/sample.mp4", prompt:"Adapt this film",
-      styleTag: "Product demo", styleTagZh: "产品演示",
+      styleTag: "Product demo", styleTagZh: "产品演示", promptZh: "帮我做一支同款：",
       templateReference:reference}]} /></I18nextProvider>)
   fireEvent.click(screen.getByRole("button", {name:"Use template · Sample"}))
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({prompt: "Adapt this film", templateReference: reference}))

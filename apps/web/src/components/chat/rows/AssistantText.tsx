@@ -142,6 +142,7 @@ export function AssistantText({
   stageNote?: boolean
   inlineMedia?: InlineWorkbenchMedia
 }) {
+  const workbench = useOptionalWorkbench()
   const components = useMemo<Components>(() => {
     return {
       a: AssistantLink,
@@ -245,7 +246,11 @@ export function AssistantText({
           if (!output) return null
           return (
             <div key={`output-${seg.id}-${idx}`} className="my-2 flex flex-wrap items-start gap-4">
-              <OutputDeliveryCard output={output} onOpen={inlineMedia?.onOpenOutput ?? (() => {})} />
+              <OutputDeliveryCard
+                output={output}
+                onOpen={inlineMedia?.onOpenOutput ?? (outputId =>
+                  workbench?.openWorkbench({ tab: "player", outputId, title: seg.alt }))}
+              />
             </div>
           )
         }

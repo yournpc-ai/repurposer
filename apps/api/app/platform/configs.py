@@ -43,13 +43,13 @@ class ConfigDef:
 
 CONFIG_REGISTRY: dict[str, ConfigDef] = {
     "wallet.signup_grant": ConfigDef(
-        default=3000,
+        default=300,
         type=int,
         desc="Credits granted when a wallet is opened on first login "
         "(kind=grant, ref.source=signup).",
     ),
     "credits.per_cost_usd": ConfigDef(
-        default=100,
+        default=200,
         type=int,
         desc="Credits per $1 of provider cost — the single consumption ratio "
         "shared by the estimate fold and captures (BILLING §4), so one edit "

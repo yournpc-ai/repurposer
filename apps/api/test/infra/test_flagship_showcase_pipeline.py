@@ -55,12 +55,14 @@ def test_five_flagship_presentations_keep_historical_rows():
         prompt,
         prompt_zh,
     ) in pipeline.FLAGSHIP_ROWS.items():
-        tag, tag_zh, technique, technique_zh = SHOWCASE_PRESENTATION[slug]
-        assert all((section, title, prompt, tag, technique))
+        tag, tag_zh = SHOWCASE_PRESENTATION[slug]
+        assert all((section, title, prompt, tag))
         assert all(
             any("\u4e00" <= c <= "\u9fff" for c in field)
-            for field in (title_zh, prompt_zh, tag_zh, technique_zh)
+            for field in (title_zh, prompt_zh, tag_zh)
         )
+        assert prompt.strip() and prompt.endswith(" ") and prompt_zh.endswith("：")
+        assert not set("[]\r\n").intersection(prompt + prompt_zh)
         assert aspect in {"9:16", "16:9"}
 
 
@@ -233,6 +235,7 @@ async def test_dry_run_then_atomic_idempotent_publication(
                 row.featured is False
                 and row.published
                 and row.style_tag_zh == SHOWCASE_PRESENTATION[slug][1]
+                and (row.prompt, row.prompt_zh) == pipeline.FLAGSHIP_ROWS[slug][-2:]
             )
             assert row.video_url == storage.public_url(film["flagship.mp4"])
             assert row.poster_url == storage.public_url(film["poster.webp"])

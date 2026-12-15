@@ -70,7 +70,8 @@ PRICING = {
     "MiniMax-H3-Highspeed": {"video_768p_second": 0.06},
     "MiniMax-H3-Lite": {"video_768p_second": 0.04},
     "MiniMax-M4": {"input_cny_per_mtoken": 5.00, "output_cny_per_mtoken": 20.00, "cache_read_cny_per_mtoken": 0.30},
-    MINIMAX_FLASH_MODEL: {"prompt_per_mtoken": 0.15, "completion_per_mtoken": 0.60},
+    "DeepSeek-Flash": {"input_cny_per_mtoken": 2.00, "output_cny_per_mtoken": 8.00, "cache_read_cny_per_mtoken": 0.04},
+    MINIMAX_FLASH_MODEL: {"prompt_per_mtoken": 0.15, "completion_per_mtoken": 0.60, "cache_read_per_mtoken": 0.015},
     # minimax-m3 standard tier (≤512K input): $0.30 / $1.20 per 1M tokens.
     "minimax-m3": {
         "prompt_per_mtoken": 0.30,
@@ -141,6 +142,14 @@ def price_tokens(
                + cached_tokens * line["cache_read_cny_per_mtoken"]
                + completion_tokens * line["output_cny_per_mtoken"]) / 1_000_000
         return cny / settings.minimax_cny_per_usd
+    if "cache_read_per_mtoken" in line and cached_tokens:
+        if not 0 <= cached_tokens <= prompt_tokens:
+            raise ValueError("Cached input must be a subset of prompt tokens.")
+        return (
+            (prompt_tokens - cached_tokens) / 1_000_000 * line["prompt_per_mtoken"]
+            + cached_tokens / 1_000_000 * line["cache_read_per_mtoken"]
+            + completion_tokens / 1_000_000 * line["completion_per_mtoken"]
+        )
     return (
         prompt_tokens / 1_000_000 * line["prompt_per_mtoken"]
         + completion_tokens / 1_000_000 * line["completion_per_mtoken"]
@@ -286,22 +295,27 @@ class _MiniMaxToolMarkupStripper:
         return tail
 
 
-# Official OpenAI-compatible recommendation for MiniMax-M4 / M3.1-Flash / M3
+# Official OpenAI-compatible recommendation for MiniMax-M4 / DeepSeek-Flash / M3.1-Flash / M3
 # (covers both thinking tokens and visible output).
 _MINIMAX_MAX_COMPLETION_TOKENS = 131072
 
 
 def _generation_options(temperature: float, thinking: bool | None) -> dict:
     model = minimax_client.model.casefold()
-    if model in {MINIMAX_FLASH_MODEL.casefold(), "minimax-m4"}:
-        # Both models require adaptive thinking. Preserve the Composer setting on M4.
+    if model in {MINIMAX_FLASH_MODEL.casefold(), "deepseek-flash", "minimax-m4"}:
+        # Adaptive thinking models. Preserve the Composer setting on M4; flash tiers
+        # drop to low effort when an internal helper opts out of deep thinking.
         from app.providers.llm.base import current_reasoning_effort
 
         effort = current_reasoning_effort() or settings.minimax_reasoning_effort
         return {
             "max_completion_tokens": _MINIMAX_MAX_COMPLETION_TOKENS,
             "thinking": {"type": "adaptive"},
-            "reasoning_effort": "low" if model == MINIMAX_FLASH_MODEL.casefold() and thinking is False else effort,
+            "reasoning_effort": (
+                "low"
+                if model in {MINIMAX_FLASH_MODEL.casefold(), "deepseek-flash"} and thinking is False
+                else effort
+            ),
         }
     options = {
         "max_completion_tokens": _MINIMAX_MAX_COMPLETION_TOKENS,

@@ -186,7 +186,8 @@ async def test_stream_done_finishes_without_waiting_for_connection_close(monkeyp
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("model", "effort"), [
-    ("minimax-m3", "xhigh"), ("MiniMax-M3.1-Flash", "xhigh"), ("MiniMax-M3.1-Flash", "max"), ("MiniMax-M4", "high"),
+    ("minimax-m3", "xhigh"), ("MiniMax-M3.1-Flash", "xhigh"), ("MiniMax-M3.1-Flash", "max"),
+    ("DeepSeek-Flash", "xhigh"), ("MiniMax-M4", "high"),
 ])
 async def test_tool_call_thinking_opt_out_uses_provider_config(monkeypatch, model, effort):
     import json
@@ -230,7 +231,7 @@ async def test_tool_call_thinking_opt_out_uses_provider_config(monkeypatch, mode
     if model == "MiniMax-M4":
         assert all(payload["thinking"] == {"type": "adaptive"} and payload["reasoning_effort"] == effort for payload in payloads)
         return
-    if model == "MiniMax-M3.1-Flash":
+    if model in {"MiniMax-M3.1-Flash", "DeepSeek-Flash"}:
         assert all(payload["model"] == model and {"temperature", "top_p"}.isdisjoint(payload) and payload["reasoning_split"] for payload in payloads)
         assert all(payload["thinking"] == {"type": "adaptive"} for payload in payloads)
         assert [payload.get("reasoning_effort") for payload in payloads] == ["low", effort, "low", effort]

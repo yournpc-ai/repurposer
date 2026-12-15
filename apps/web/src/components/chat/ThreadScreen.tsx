@@ -477,7 +477,7 @@ export function ThreadScreen({
   const answer = (body: object) =>
     dock && execute(`/api/v1/chat/messages/${dock.id}/answer`, { ...body, reasoning_effort: reasoningEffort, chat_model: selection.model ?? undefined })
   const open = (id: string) =>
-    workbench ? workbench.openArtifact({ kind: "output", key: `output:${id}`, outputId: id }) : setViewing(id)
+    workbench ? workbench.openWorkbench({ tab: "player", outputId: id }) : setViewing(id)
   const sendTextRef = useRef((text: string) => void send({ text }))
   sendTextRef.current = (text: string) => void send({ text })
   useEffect(() => {

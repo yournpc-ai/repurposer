@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest"
 
 import {
   buildCheckoutReturnPath,
+  estimateTopupVideos,
   formatAmountInput,
+  formatMoneyCompact,
   parseAmountMinor,
   pickInitialTopup,
   type CreditPackageCatalog,
@@ -10,15 +12,15 @@ import {
 
 const CATALOG: CreditPackageCatalog = {
   items: [
-    { key: "starter", credits: 10000, amount_minor: 1000, currency: "eur" },
-    { key: "topup_20", credits: 20000, amount_minor: 2000, currency: "eur" },
-    { key: "topup_50", credits: 50000, amount_minor: 5000, currency: "eur" },
+    { key: "starter", credits: 1000, amount_minor: 1000, currency: "usd" },
+    { key: "topup_20", credits: 2000, amount_minor: 2000, currency: "usd" },
+    { key: "topup_50", credits: 5000, amount_minor: 5000, currency: "usd" },
   ],
   custom: {
-    currency: "eur",
+    currency: "usd",
     min_amount_minor: 100,
     max_amount_minor: 100000,
-    credits_per_major: 1000,
+    credits_per_major: 100,
   },
 }
 
@@ -40,9 +42,16 @@ describe("top-up amount parsing", () => {
     },
   )
 
-  it("fills preset amounts as decimal major units", () => {
-    expect(formatAmountInput(1000)).toBe("10.00")
+  it("fills preset amounts cleanly without trailing .00 on whole units", () => {
+    expect(formatAmountInput(1000)).toBe("10")
     expect(formatAmountInput(123)).toBe("1.23")
+  })
+
+  it("formats compact money without .00 on whole units and estimates video count", () => {
+    expect(formatMoneyCompact(1000, "usd", "en-US")).toBe("$10")
+    expect(formatMoneyCompact(1250, "usd", "en-US")).toBe("$12.50")
+    expect(estimateTopupVideos(1000)).toEqual({ min: 3, max: 8 })
+    expect(estimateTopupVideos(500)).toEqual({ min: 1, max: 4 })
   })
 })
 
@@ -68,24 +77,24 @@ describe("buildCheckoutReturnPath", () => {
 })
 
 describe("pickInitialTopup", () => {
-  it("defaults to the first preset without a shortfall", () => {
+  it("defaults to the $50 preset with an empty custom input", () => {
     expect(pickInitialTopup(CATALOG, null)).toEqual({
-      selectedKey: "starter",
-      amountInput: "10.00",
+      selectedKey: "topup_50",
+      amountInput: "",
     })
   })
 
-  it("picks the smallest preset covering a spend-point shortfall", () => {
-    expect(pickInitialTopup(CATALOG, { balance: 45, required: 12000 })).toEqual({
+  it("picks the smallest preset covering a spend-point shortfall without prefilling custom input", () => {
+    expect(pickInitialTopup(CATALOG, { balance: 45, required: 1200 })).toEqual({
       selectedKey: "topup_20",
-      amountInput: "20.00",
+      amountInput: "",
     })
   })
 
   it("fills a custom amount when the shortfall exceeds every preset", () => {
-    expect(pickInitialTopup(CATALOG, { balance: 500, required: 60500 })).toEqual({
+    expect(pickInitialTopup(CATALOG, { balance: 50, required: 6050 })).toEqual({
       selectedKey: null,
-      amountInput: "60.00",
+      amountInput: "60",
     })
   })
 })

@@ -108,7 +108,8 @@ async def publish_case_template(client, owner, project, version, folder):
         db.add(ShowcaseDemo(
             style_tag="Travel montage", style_tag_zh="旅行混剪",
             slug=f"ws-3a-{template}", section="travel", title=f"Harbour · {str(version.id)[:8]}",
-            prompt="用自己的镜头和标题做一条旅行短片。", video_url=storage.public_url(key),
+            prompt="Turn my uploaded photos and clips into a similar cut for ",
+            prompt_zh="用我上传的照片和素材剪一支同款，主题是：", video_url=storage.public_url(key),
             template_reference={"kind": "external", "skill_version_id": template},
         ))
     return {"skill_version_id": template, "title": f"Harbour · {str(version.id)[:8]}",
@@ -137,15 +138,11 @@ async def home_opening(client, index, prompt, value, library, folder, *, card_ti
         choice = page.get_by_role("button", name=name).first
         await choice.click()
         label = await choice.get_attribute("aria-label")
+        kind = "template" if template else "reference"
+        await expect(composer.locator(f'[data-chip-kind="{kind}"]')).to_be_visible()
         initial = await editor.inner_text()
-        if not template:
-            await expect(composer.get_by_text(re.compile("^(Reference|参考视频)$"))).to_be_visible()
-        elif not initial.strip():
-            raise ValueError("Home card did not prefill the composer")
-        slots = editor.locator('[data-brief-slot="required"]')
-        for _ in range(await slots.count()):
-            await slots.first.click()
-            await page.keyboard.insert_text("维港渡轮")
+        if not initial.strip() or set("[]\r\n").intersection(initial):
+            raise ValueError("Home card did not prefill a single-line prompt")
         await editor.press("End")
         await page.keyboard.insert_text(" " + prompt)
         await composer.locator('[data-tour="composer-assets"]').click()

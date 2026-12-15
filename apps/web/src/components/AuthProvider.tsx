@@ -11,6 +11,15 @@ import { toast } from "sonner"
 import { getUser, getToken, setAuth, isAuthenticated, type AuthUser } from "@/lib/auth"
 import { AccountSettingsProvider } from "./settings/AccountSettingsProvider"
 import { apiPost, UNAUTHORIZED_EVENT } from "@/lib/api"
+import {
+  cancelGoogleOneTap,
+  clearGoogleOneTapSuppression,
+  fetchOAuthProviders,
+  isGoogleOneTapSuppressed,
+  loadGoogleIdentityScript,
+  ONE_TAP_DELAY_MS,
+  shouldShowGoogleOneTap,
+} from "@/lib/googleOneTap"
 import { consumeLandingCreate } from "@/lib/landingCreate"
 import { AuthContext } from "@/lib/auth-context"
 import { LoginDialog } from "@/components/LoginDialog"
@@ -86,10 +95,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return
         }
         const data = (await res.json()) as { token: string; user: AuthUser }
+        clearGoogleOneTapSuppression()
         setAuth(data.token, data.user)
         refreshAuth()
         setLoginOpen(false)
-        if (window.location.pathname === "/") {
+        const pathname = window.location.pathname
+        if (pathname === "/" || /^\/s\/[^/]+\/?$/.test(pathname)) {
           void navigate({ to: "/home" })
         }
       } catch {
@@ -150,6 +161,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const handleLoginSuccess = useCallback(() => {
+    clearGoogleOneTapSuppression()
     refreshAuth()
     // The landing page is marketing-only — a fresh login there has nothing
     // to stay for, so carry the user into the studio. On protected pages the
@@ -158,6 +170,82 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void navigate({ to: "/home" })
     }
   }, [refreshAuth, navigate, isPublicPath])
+
+  // Restrained Google One Tap: only on unauthenticated landing/showcase visits,
+  // delayed past first paint, non-blocking when Google is unreachable, never
+  // overlapping LoginDialog, and suppressed for the session after manual logout.
+  useEffect(() => {
+    if (
+      !mounted ||
+      authed ||
+      loginOpen ||
+      exchangingOAuth ||
+      !shouldShowGoogleOneTap(pathname) ||
+      isGoogleOneTapSuppressed()
+    ) {
+      cancelGoogleOneTap()
+      return
+    }
+
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const providers = await fetchOAuthProviders()
+        if (cancelled || !providers.google || !providers.googleClientId) return
+
+        const gsi = await loadGoogleIdentityScript()
+        if (cancelled || !gsi || isAuthenticated() || exchangingRef.current) return
+
+        try {
+          gsi.initialize({
+            client_id: providers.googleClientId,
+            auto_select: false,
+            cancel_on_tap_outside: true,
+            context: "signin",
+            use_fedcm_for_prompt: true,
+            itp_support: true,
+            callback: ({ credential }) => {
+              if (!credential || isAuthenticated() || exchangingRef.current) return
+              exchangingRef.current = true
+              setExchangingOAuth(true)
+              void (async () => {
+                try {
+                  const res = await apiPost(
+                    "/api/v1/auth/oauth/google/one-tap",
+                    { credential },
+                    { toast: false }
+                  )
+                  if (!res.ok) {
+                    toast.error(t("login.oauthFailed"))
+                    return
+                  }
+                  const data = (await res.json()) as { token: string; user: AuthUser }
+                  clearGoogleOneTapSuppression()
+                  setAuth(data.token, data.user)
+                  refreshAuth()
+                  setLoginOpen(false)
+                } catch {
+                  toast.error(t("login.oauthFailed"))
+                } finally {
+                  exchangingRef.current = false
+                  setExchangingOAuth(false)
+                }
+              })()
+            },
+          })
+          gsi.prompt()
+        } catch {
+          // One Tap is strictly progressive enhancement; stay silent on SDK failure.
+        }
+      })()
+    }, ONE_TAP_DELAY_MS)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      cancelGoogleOneTap()
+    }
+  }, [mounted, authed, loginOpen, exchangingOAuth, pathname, refreshAuth, t])
 
   return (
     <AuthContext.Provider

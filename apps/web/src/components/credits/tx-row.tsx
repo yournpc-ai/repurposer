@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Check, Copy } from "@/components/ui/icons"
+import { Check, Copy, Film, Plus, Zap } from "@/components/ui/icons"
 
 import { cn } from "@/lib/utils"
 import { formatMoney } from "@/lib/payments"
@@ -89,28 +89,64 @@ export function useTransactionTitle() {
   }
 }
 
-function SignedCredits({ amount }: { amount: number }) {
+function SignedCredits({
+  amount,
+  className,
+}: {
+  amount: number
+  className?: string
+}) {
   const { i18n } = useTranslation()
+  const positive = amount >= 0
   return (
     <span
       className={cn(
-        "shrink-0 whitespace-nowrap text-sm leading-5 font-medium tabular-nums",
-        amount >= 0 ? "text-foreground" : "text-muted-foreground",
+        "shrink-0 whitespace-nowrap text-[13px] leading-5 font-medium tabular-nums",
+        positive ? "text-foreground" : "text-muted-foreground",
+        className,
       )}
     >
-      {amount >= 0 ? "+" : ""}
-      {formatCredits(amount, i18n.language)}
+      {positive ? "+" : "\u2212"}
+      {formatCredits(Math.abs(amount), i18n.language)}
     </span>
   )
 }
 
-/** One ledger row: line 1 = title + signed amount, line 2 = time · project
- * (meta). Signed amounts stay neutral (no green/red semantics). */
+function TransactionIcon({ item }: { item: WalletTransaction }) {
+  const positive = item.amount >= 0 || item.family === "topup" || item.family === "grant"
+  const isExport =
+    !positive &&
+    ((item.output_types?.length ?? 0) > 0 ||
+      /export|render|mp4|导出|成片/i.test(item.label ?? ""))
+
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-muted transition-colors group-hover:bg-card",
+        positive ? "text-foreground" : "text-muted-foreground",
+      )}
+    >
+      {positive ? (
+        <Plus className="size-3.5" />
+      ) : isExport ? (
+        <Film className="size-3.5" />
+      ) : (
+        <Zap className="size-3.5" />
+      )}
+    </span>
+  )
+}
+
+/** One ledger row for the CreditsPill popover: monochrome icon slot, title +
+ * time/project meta, and typographically aligned signed credits. */
 export function TransactionRow({
   item,
+  onClick,
   className,
 }: {
   item: WalletTransaction
+  onClick?: () => void
   className?: string
 }) {
   const relativeTime = useRelativeTime()
@@ -120,19 +156,42 @@ export function TransactionRow({
     .filter(Boolean)
     .join(" · ")
 
-  return (
-    <div className={cn("flex items-start gap-4 py-1.5", className)}>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm leading-5 text-foreground">{title}</p>
-        {/* Row meta is plain muted — text-meta (uppercase eyebrow) is the
-            section header's register, never a per-row voice. */}
+  const content = (
+    <>
+      <TransactionIcon item={item} />
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block truncate text-[13px] font-medium leading-snug text-foreground">
+          {title}
+        </span>
         {meta && (
-          <p className="mt-0.5 truncate text-[11px] leading-4 text-muted-foreground">
+          <span className="mt-0.5 block truncate text-xs leading-tight text-muted-foreground">
             {meta}
-          </p>
+          </span>
         )}
-      </div>
+      </span>
       <SignedCredits amount={item.amount} />
+    </>
+  )
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn(
+          "group flex w-full items-center gap-2.5 rounded-lg px-1.5 py-2 transition-colors duration-150 hover:bg-muted",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/75",
+          className,
+        )}
+      >
+        {content}
+      </button>
+    )
+  }
+
+  return (
+    <div className={cn("group flex items-center gap-2.5 rounded-lg px-1.5 py-2", className)}>
+      {content}
     </div>
   )
 }

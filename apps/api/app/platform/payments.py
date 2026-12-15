@@ -76,18 +76,24 @@ class CustomTopupPolicy:
 # Server-defined presets and custom amounts share the same inline-price path.
 # Values are minor units and credits; no Stripe Product/Price config exists.
 PACKAGE_REGISTRY = {
-    "starter": _PackageSpec(amount_minor=1000, currency="eur", credits=10000),
-    "topup_20": _PackageSpec(amount_minor=2000, currency="eur", credits=20000),
-    "topup_50": _PackageSpec(amount_minor=5000, currency="eur", credits=50000),
+    "starter": _PackageSpec(amount_minor=1000, currency="usd", credits=1000),
+    "topup_20": _PackageSpec(amount_minor=2000, currency="usd", credits=2000),
+    "topup_50": _PackageSpec(amount_minor=5000, currency="usd", credits=5000),
 }
 
 CUSTOM_TOPUP_KEY = "custom"
-CUSTOM_TOPUP_CREDITS_PER_MINOR = 10
+CUSTOM_TOPUP_CREDITS_PER_MINOR = 1
 CUSTOM_TOPUP_POLICY = CustomTopupPolicy(
-    currency="eur",
+    currency="usd",
     min_amount_minor=100,
     max_amount_minor=100000,
     credits_per_major=CUSTOM_TOPUP_CREDITS_PER_MINOR * 100,
+)
+ALLOWED_PAYMENT_METHOD_TYPES: tuple[str, ...] = (
+    "card",
+    "link",
+    "alipay",
+    "paypal",
 )
 
 DEFAULT_RETURN_PATH = "/home"
@@ -255,7 +261,7 @@ async def create_checkout_session(
     try:
         session = await stripe.checkout.Session.create_async(
             mode="payment",
-            allowed_payment_method_types=["card"],
+            allowed_payment_method_types=list(ALLOWED_PAYMENT_METHOD_TYPES),
             line_items=_checkout_line_items(package),
             client_reference_id=str(user.id),
             customer_email=user.email,

@@ -18,6 +18,22 @@ export function stageLandingCreate(handoff: LandingCreateHandoff): void {
   }
 }
 
+/** Keep the handoff intact until the Home editor mounts after OAuth. */
+export function hasPendingLandingCreate(): boolean {
+  if (typeof window === "undefined") return false
+  try {
+    return window.sessionStorage.getItem(HANDOFF_KEY) !== null
+  } catch {
+    return false
+  }
+}
+
+export function oauthNextPath(pathname: string): string {
+  const goHome = !pathname || pathname === "/" || /^\/(terms|privacy)\/?$/.test(pathname)
+    || /^\/s\/[^/]+\/?$/.test(pathname) || hasPendingLandingCreate()
+  return goHome ? "/home" : pathname
+}
+
 export function consumeLandingCreate(): LandingCreateHandoff | null {
   try {
     const raw = window.sessionStorage.getItem(HANDOFF_KEY)
