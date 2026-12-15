@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { Info } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
@@ -74,6 +74,31 @@ export function CreditPackagePicker({
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [amountInput, setAmountInput] = useState("")
   const [purchasing, setPurchasing] = useState(false)
+  const redirectingRef = useRef(false)
+
+  // Returning from Stripe via the browser Back button can restore this page from
+  // bfcache while `purchasing` is still true; reset it on restore/focus so the
+  // dialog never stays frozen on "Opening Stripe Checkout…".
+  useEffect(() => {
+    const resetAfterReturn = (event?: Event) => {
+      const fromBfcache =
+        typeof PageTransitionEvent !== "undefined" &&
+        event instanceof PageTransitionEvent &&
+        event.persisted
+      if (!fromBfcache && !redirectingRef.current) return
+      if (document.visibilityState === "hidden") return
+      redirectingRef.current = false
+      setPurchasing(false)
+    }
+    window.addEventListener("pageshow", resetAfterReturn)
+    window.addEventListener("focus", resetAfterReturn)
+    document.addEventListener("visibilitychange", resetAfterReturn)
+    return () => {
+      window.removeEventListener("pageshow", resetAfterReturn)
+      window.removeEventListener("focus", resetAfterReturn)
+      document.removeEventListener("visibilitychange", resetAfterReturn)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -131,6 +156,7 @@ export function CreditPackagePicker({
       )
       const result = await createCheckoutSession({ amountMinor, returnPath })
       if (result) {
+        redirectingRef.current = true
         window.location.assign(result.checkout_url)
         return
       }
