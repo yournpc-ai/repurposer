@@ -134,7 +134,7 @@ flowchart TD
 
 ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿用 MentionEditor 与 Home 共享的 Composer 原语。Home 画廊在 Composer 底栏挂载参考片或模板芯片，按[样片预填规则](RECIPES.md)填入可编辑的起手话。「拍同款」随首条消息附上可供 `probe_reference_video` 读取的视频，「套用模板」保留已上传素材并传递模板标识。模型选择器底部通过 `/api/v1/catalog/composer-models` 返回的 `output_credits_per_million`（经 `credits_at_ratio` 与 `credits.per_cost_usd` 统一换算）展示每百万输出 token 的积分成本。
 
-流式正文直接交给 `AssistantText` 的 `Streamdown` 原生词级淡入（`fadeIn` 150ms `ease-out`，零额外前端打字机定时器），未写完的 Markdown 链接目标在流式期间静默隐藏；整块到达的手记与结轮回复以轻柔 CSS 入场直出，不阻塞 `StepsPlanCard`、`QuestionDock` 或操作栏。长用户消息气泡超过 152px 时自动折叠并经 `mask-image` 渐隐配下方独立 `More` 行，点击在 `max-height` 与完整高度间切换。协议使用 Unicode 码点，`data-visible-chars` 如实上报当前可见字符数以支撑 Stop 截断，历史和减少动态效果模式不重播入场动效。
+流式正文直接交给 `AssistantText` 的 `Streamdown` 原生词/字级 `blurIn`（150ms `ease-out`，零额外前端打字机定时器），未写完的 Markdown 链接目标在流式期间静默隐藏；整块到达的手记与结轮回复以同款纯 GPU `blurIn` 级联入场直出，不阻塞 `StepsPlanCard`、`QuestionDock` 或操作栏。长用户消息气泡超过 152px 时自动折叠并经 `mask-image` 渐隐配下方独立 `More` 行，点击在 `max-height` 与完整高度间切换。协议使用 Unicode 码点，`data-visible-chars` 如实上报当前可见字符数以支撑 Stop 截断，历史和减少动态效果模式不重播入场动效。
 
 滚动跟随为读者保留插图前的正文位置。滚轮上翻、选择文字等阅读操作可以暂停跟随。只有主动跳到末尾或开始新一轮时才释放会话内旧选区，短正文加载过程触底不会吞掉插图前的阅读位置。
 

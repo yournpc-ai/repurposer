@@ -36,16 +36,16 @@ function prefersReducedMotion(): boolean {
   )
 }
 
-/** Pure GPU-composited Streamdown word/char fadeIn stagger — gives both live
- * SSE chunks and newly arrived whole blocks a crisp, typewriter-like cadence
+/** Pure GPU-composited Streamdown word/char blurIn stagger — gives both live
+ * SSE chunks and newly arrived whole blocks a silky, typewriter-like cadence
  * without JS rAF loops or repeated Markdown re-parsing. */
 function animationFor(text: string, streaming: boolean) {
   const isCjk = CJK_RE.test(text)
   if (streaming) {
     return {
       options: {
-        animation: "fadeIn" as const,
-        duration: 130,
+        animation: "blurIn" as const,
+        duration: 150,
         easing: "ease-out",
         sep: isCjk ? ("char" as const) : ("word" as const),
         stagger: isCjk ? 8 : 12,
@@ -60,13 +60,13 @@ function animationFor(text: string, streaming: boolean) {
   const stagger = Math.max(3, Math.min(maxStagger, Math.round(520 / units)))
   return {
     options: {
-      animation: "fadeIn" as const,
-      duration: 120,
+      animation: "blurIn" as const,
+      duration: 150,
       easing: "ease-out",
       sep: isCjk ? ("char" as const) : ("word" as const),
       stagger,
     },
-    totalMs: Math.min(720, units * stagger + 160),
+    totalMs: Math.min(750, units * stagger + 190),
   }
 }
 
