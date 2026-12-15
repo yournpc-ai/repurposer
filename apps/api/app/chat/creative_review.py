@@ -198,12 +198,10 @@ def present(review, row, args, material):
 
 
 def decide(review, decision, opening, *, version=None):
-    """Validate the model's interpretation against the current opening, never tool prose."""
+    """Record the model's semantic interpretation of the current user opening."""
     words = opening.content or ""
-    if any(
-        not part or part not in words for part in [decision.quote, *decision.keep, *decision.change]
-    ):
-        raise ValueError("Cite the user's exact words from this opening.")
+    if not (decision.quote or "").strip():
+        raise ValueError("Summarize or cite the user's decision from this opening.")
     ref = review.pending
     if decision.document_id and (not ref or ref.document_id != decision.document_id):
         raise ValueError("This is not the current proposal.")
@@ -224,8 +222,6 @@ def decide(review, decision, opening, *, version=None):
             or (opening.intent or {}).get("answered_question_id")
         ):
             raise ValueError("Resolve outstanding questions or present a current draft first.")
-        if decision.quote != words.strip():
-            raise ValueError("Use the complete user reply, including qualifications.")
         if decision.kind == "approve":
             if (
                 not ref
@@ -245,14 +241,12 @@ def decide(review, decision, opening, *, version=None):
                 raise ValueError("Name the single user-requested operation.")
         else:
             if decision.kind == "final_script" and not (
-                decision.picture
-                and decision.sound
+                (decision.picture or "").strip()
+                and (decision.sound or "").strip()
                 and decision.picture != decision.sound
-                and decision.picture in words
-                and decision.sound in words
             ):
                 raise ValueError("Cite the user's actual picture and sound design.")
-            if decision.kind == "skip_review" and len(decision.quote) < 4:
+            if decision.kind == "skip_review" and len(decision.quote.strip()) < 2:
                 raise ValueError("Cite an explicit delegation, not an acknowledgement.")
             basis.exception, basis.exception_by = decision.kind, opening.id
             review.pending, review.status = None, "direct"

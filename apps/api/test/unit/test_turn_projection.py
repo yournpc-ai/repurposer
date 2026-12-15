@@ -713,3 +713,37 @@ def test_post_delivery_edit_revise_never_demotes_edit_status():
     )
     assert review.status == "edit"
     assert review.can_make is True
+
+
+def test_decide_trusts_semantic_summary_without_verbatim_substring_match():
+    from types import SimpleNamespace
+
+    from app.chat.creative_review import CreativeCommitments, CreativeDecision, ProposalRef, Review, decide
+
+    pid, cid, wid, mid = uuid4(), uuid4(), uuid4(), uuid4()
+    pending = ProposalRef(
+        conversation_id=cid,
+        message_id=mid,
+        document_id="doc-1",
+        scope="script",
+        base_version_id=None,
+        digest="abc",
+    )
+    review = Review(
+        basis=CreativeCommitments(project_id=pid, conversation_id=cid, work_id=wid),
+        status="pending",
+        pending=pending,
+    )
+    opening = SimpleNamespace(id=uuid4(), content="可以，记得做全英文的", intent={})
+    decide(
+        review,
+        CreativeDecision(
+            kind="approve",
+            quote="Approved, make the entire film in English",
+            document_id="doc-1",
+            change=["Use English for narration, captions, and on-screen text"],
+        ),
+        opening,
+    )
+    assert review.status == "approved"
+    assert review.can_make is True

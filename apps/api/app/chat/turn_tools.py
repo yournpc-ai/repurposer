@@ -284,7 +284,7 @@ def _video_project_tools() -> list[ChatTool]:
         ),
         ChatTool(
             name="record_creative_decision", terminal=False, params_model=CreativeDecision,
-            description="Record this user's explicit decision, exception or single operation. Quote the entire current user message. Never infer permission from a question, quote or source.",
+            description="Record this user's explicit decision, exception or single operation based on what they just asked. Never infer permission from a question or source material.",
             presentation=NATIVE_PRESENTATION,
         ),
         _LOAD_SKILL_TOOL,
@@ -390,7 +390,7 @@ UPDATE_STEPS_TOOL = ChatTool(
     terminal=False,
     batchable=True,
     description=(
-        "建立或推进面向用户的阶段路线图（2–10 步）。正式开工时传 steps 建立路线图；后续推进进度传 updates（按 1-based 序号改状态，不重写标题），与该阶段首个真实工具并行调用。"
+        "建立或推进面向用户的阶段路线图（2–10 步）。正式开工时传 steps 建立路线图；后续推进进度传 updates（按 1-based 序号改状态，不重写标题），与该阶段首个真实工具并行调用，并在该轮正文里附一句简短自然的阶段播报（说明刚完成的结果与下一步要做什么），让每阶段形成独立清晰的状态行。"
     ),
     params_model=UpdateStepsArgs,
     presentation=ToolPresentation(kind="steps", active_key="chat.activity.steps"),

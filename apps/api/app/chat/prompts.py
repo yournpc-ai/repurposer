@@ -437,7 +437,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             "rule": (
                 ("从中断处继续，沿用已取素材、技能和用户决定，不重复调研或重建计划。" if resumed else "")
                 + "核对实际进度。阶段完成或切换时，同批调用 update_steps(updates=...)，"
-                "已完成项标 done，新阶段随首个工具标 in_progress。"
+                "已完成项标 done，新阶段随首个工具标 in_progress，并在该轮正文附一句简短自然的阶段播报（刚完成的结果 + 下一步）。"
             ),
         }
     trace = {}

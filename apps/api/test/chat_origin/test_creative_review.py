@@ -134,7 +134,7 @@ async def test_revision_compaction_replay_and_old_output(database, monkeypatch):
         words,
         tool(
             "record_creative_decision",
-            {"kind": "approve", "quote": "可以", "document_id": doc1["id"]},
+            {"kind": "approve", "quote": words, "document_id": "doc-wrong"},
         ),
         tool("insert_text", TEXT),
         present(
@@ -149,7 +149,7 @@ async def test_revision_compaction_replay_and_old_output(database, monkeypatch):
         ),
     )
     doc2 = second["turn"]["delivery"]["blocks"][0]["block"]
-    assert "complete user reply" in str(revision.calls[1]["messages"])
+    assert "current proposal" in str(revision.calls[1]["messages"])
     assert review.decision.change == ["开头别让人紧张"]
     assert doc1["id"] != doc2["id"]
     await no_production(database)
@@ -610,7 +610,6 @@ async def test_unresolved_requires_representing_and_final_script_requires_both_t
                 "kind": "final_script",
                 "quote": voice_only,
                 "sound": "今天开始",
-                "picture": "收据特写",
             },
         ),
         tool("insert_text", TEXT),
