@@ -1696,7 +1696,9 @@ async def test_chat_global_dialogue_word_ruler_survives_visual_replacement_and_r
     assert len(base.scenes) == 5 and not any(t.clips for t in base.timeline.tracks if t.kind == "audio")
     visual = next(c for t in base.timeline.tracks for c in t.clips if c.scene_id == base.scenes[1].scene_id)
     args = {"source_id": str(source.id), "narration_alignment_id": str(aligned.id), "captions": True}
-    await edit("Start speaking at three seconds.", "insert_audio", {**args, "start_seconds": 3})
+    await edit("Start speaking at three seconds.", "insert_audio", {
+        **args, "role": "dialogue", "start_seconds": 3, "fade_in_seconds": .1, "fade_out_seconds": .12,
+    })
     await edit("Repeat the recording after the pause.", "insert_audio", {**args, "start_seconds": 8.5})
     placed = await head()
 
@@ -1710,7 +1712,11 @@ import { videoSpecSchema } from "./src/schema.ts";
 const spec = videoSpecSchema.parse(JSON.parse(readFileSync(0, "utf8")));
 process.stdout.write(JSON.stringify(spec.tracks.find(t => t.track_id === "trk_dialogue").clips));
 """, spec)
-    assert [clip["start_frame"] for clip in parsed] == [90, 255]
+    assert [clip["start_frame"] for clip in parsed] == [180, 510]
+    gain, = parsed[0]["animations"]
+    assert gain["property"] == "audio.gain"
+    assert [(k["at"], k["value"]) for k in gain["keyframes"]] == [(0, 0), (6, 1), (173, .9722), (180, 0)]
+    assert not parsed[1]["animations"]
     assert all(set(clip["object"]) == {"kind", "object_id", "gain_db"} for clip in parsed)
 
     def global_tracks(version):
@@ -1950,4 +1956,4 @@ async def test_chat_clamps_video_tail_and_places_its_audio_independently(databas
         assert [c.range.end for c in visual] == [465000, 930000]
         audio, = [c for t in spec["tracks"] if t["kind"] == "audio" for c in t["clips"]]
         assert audio["object"]["kind"] == "audio" and audio["source"]["url"] == f"{source_id}.mp4"
-        assert (audio["start_frame"], audio["end_frame"]) == (30, 90)
+        assert (audio["start_frame"], audio["end_frame"]) == (60, 180)

@@ -249,7 +249,7 @@ def test_cross_scene_dialogue_with_silent_beats_compiles_on_word_ruler(status):
     spec = compile_video_spec(saved, FACTS, composition_id=version.composition_id, version_id=version.id,
                               content_digest=version.content_digest)
     audio = next(t["clips"] for t in spec["tracks"] if t["track_id"] == "trk_dialogue")
-    assert [(c["start_frame"], c["end_frame"]) for c in audio] == [(90, 180), (255, 345)]
+    assert [(c["start_frame"], c["end_frame"]) for c in audio] == [(180, 360), (510, 690)]
     assert all(c["scene_id"] is None and set(c["object"]) == {"kind", "object_id", "gain_db"} for c in audio)
     caps = [c for t in saved.timeline.tracks if t.role == "caption" for c in t.clips]
     assert [c.range for c in caps] == [TimeRange(start=ticks(s), end=ticks(s+3)) for s in (3, 8.5)]

@@ -16,11 +16,13 @@ export { stageVideoSpecSources } from "./staging";
 import { stageRemoteSource } from "../stage";
 import { compileStagedBundle, htmlScenePlan, type BundleOptions } from "../html-runtime/prepare";
 import { createCdpRenderer, type CdpObserver } from "../html-runtime/cdp-renderer";
+import type { FrameFormat } from "../html-runtime/cdp";
 
 export interface VideoRenderOptions {
   sceneCacheDir?: string;
   audioCacheDir?: string;
   observer?: CdpObserver;
+  frameFormat?: FrameFormat;
   preview?: boolean;
 }
 
@@ -105,7 +107,7 @@ export async function renderVideo(
   try {
     const renderPicture = async () => {
       const directory = path.join(work, "bundle");
-      const plan = await htmlScenePlan(staged);
+      const plan = await htmlScenePlan(staged, options.frameFormat);
       if (options.preview) {
         const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);
         renderer = await createCdpRenderer(directory, manifest, staged, options.observer);
@@ -116,6 +118,7 @@ export async function renderVideo(
         const scale = Math.min(1, targetDim / Math.max(staged.width, staged.height));
         const frameStep = !isMicroRange && fpsVal >= 24 && staged.duration_frames >= 12 ? 2 : 1;
         await renderer.renderRange(0, staged.duration_frames, silent, {
+          frameFormat: options.frameFormat,
           scale,
           crf: isMicroRange ? 23 : 28,
           preset: "ultrafast",
@@ -128,7 +131,7 @@ export async function renderVideo(
           const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);
           renderer = await createCdpRenderer(directory, manifest, staged, options.observer);
         }
-        await renderer.renderRange(start, end, file);
+        await renderer.renderRange(start, end, file, { frameFormat: options.frameFormat });
       }, options.sceneCacheDir, plan.scenes);
     };
     // Settle both branches before releasing their working directory on failure.

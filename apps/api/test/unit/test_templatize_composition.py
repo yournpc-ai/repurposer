@@ -113,7 +113,7 @@ def cut():
                                        animations=[animation(role, "audio.gain")]), kind="audio"))
     facts = dict([footage, still, web, *audio])
     content = CompositionContent(
-        settings={"width": 320, "height": 180, "color_grade": {"preset_id": "fuji_classic"}},
+        settings={"width": 320, "height": 180, "fps": {"num": 30}, "color_grade": {"preset_id": "fuji_classic"}},
         sources=[{"snapshot_id": sid, "snapshot_digest": row["digest"]} for sid, row in facts.items()],
         scenes=[{"scene_id": "scene", "range": {"start": 0, "end": 18 * FRAME}}],
         timeline={"tracks": tracks, "transitions": [

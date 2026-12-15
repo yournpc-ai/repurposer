@@ -12,7 +12,7 @@ implementations to the same numbers.
 - Frame numbers derive from ticks through ONE quantize seat
   (``ticks_to_frames``): exact rational round-half-up, computed in integers
   on both sides. Neither the API nor a renderer rounds on its own.
-- ``fps`` is a rational ``num/den`` (30/1 today; 30000/1001 stays legal).
+- ``fps`` is a rational ``num/den`` (default 60/1, also supports 30000/1001).
   ``timecode`` is a display format only and never stored.
 """
 

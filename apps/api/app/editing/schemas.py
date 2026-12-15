@@ -60,11 +60,11 @@ def _list_wire(value: Any) -> Any:
 
 
 class Fps(BaseModel):
-    """用有理数表示的帧率。当前为 30/1，也可表示 30000/1001。"""
+    """用有理数表示的帧率。新工程默认 60/1，也可表示 30000/1001。"""
 
     model_config = ConfigDict(extra="forbid")
 
-    num: int = Field(default=30, gt=0)
+    num: int = Field(default=60, gt=0)
     den: int = Field(default=1, gt=0)
 
 

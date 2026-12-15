@@ -9,14 +9,14 @@ import { evaluateSourceTicksAtFrame } from "@rookie/video-spec";
 import { mediaBinaries, runFfmpeg, runFfprobe, verifyAudioWindow } from "../ffmpeg";
 import { captureFrames, prepareHtmlBundle, renderVideo } from "../video";
 import { createPage, launchChrome } from "./cdp";
-import { adaptiveShardLimit, createCdpRenderer, type CdpObserver } from "./cdp-renderer";
+import { adaptiveShardLimit, createCdpRenderer, pageLimit, type CdpObserver } from "./cdp-renderer";
 import { minuteFixture, orbitDiagram, sha256 } from "./acceptance-fixture";
 
 test("a sampled preview leaves a page for frame requests without reducing export throughput", () => {
   const spec = { width: 1920, height: 1080, tracks: [] } as unknown as Parameters<typeof adaptiveShardLimit>[0];
-  assert.equal(adaptiveShardLimit(spec, {}), 4);
-  assert.equal(adaptiveShardLimit(spec, { frameStep: 3, scale: 0.5 }), 3);
-  assert.equal(adaptiveShardLimit(spec, { frameStep: 1 }), 3);
+  assert.equal(adaptiveShardLimit(spec, {}), pageLimit);
+  assert.equal(adaptiveShardLimit(spec, { frameStep: 3, scale: 0.5 }), Math.max(1, pageLimit - 1));
+  assert.equal(adaptiveShardLimit(spec, { frameStep: 1 }), Math.max(1, pageLimit - 1));
 });
 
 const exec = promisify(execFile);
@@ -66,7 +66,7 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     const reviewSeconds = (performance.now() - reviewStart) / 1000;
     assert.deepEqual(review.frames.map(frame => frame.frame), reviewTimes);
     const coldStart = performance.now();
-    const cold = await renderVideo(spec, dir, "cold", undefined, { sceneCacheDir, audioCacheDir, observer: {
+    const cold = await renderVideo(spec, dir, "cold", undefined, { sceneCacheDir, audioCacheDir, frameFormat: "png", observer: {
       frame: async (frame, bytes) => {
         assert.ok(!counted.has(frame)); counted.add(frame);
         if (selected.has(frame)) await writeFile(sample("cold", frame), bytes);
@@ -86,7 +86,7 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     edit.provenance.composition_version_id = "1d80bf69-f473-4056-9aee-6ae27c088259";
     edit.provenance.content_digest = sha256("camera-studies-v2");
     const hotStart = performance.now();
-    const hot = await renderVideo(edit, dir, "hot", undefined, { sceneCacheDir, audioCacheDir,
+    const hot = await renderVideo(edit, dir, "hot", undefined, { sceneCacheDir, audioCacheDir, frameFormat: "png",
       observer: { page: p => hotPages.push(p) } });
     const hotSeconds = (performance.now() - hotStart) / 1000;
     console.log("HOT", JSON.stringify({ seconds: hotSeconds, pages: hotPages, scenes: hot.sceneCache, audio: hot.audioCache }));

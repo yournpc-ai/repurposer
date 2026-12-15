@@ -10,7 +10,7 @@ from app.models.schemas import ReviewVideoArgs
 from app.tools.video.contact_sheet import build_contact_sheets
 from app.tools.video.output_checks import FrameSample, inspect_frame_samples
 from app.tools.video.review import (
-    ReviewFrame, _editorial_rhythm, _extract_frames, _motion_sampling_facts,
+    ContentReviewAnswer, ReviewError, ReviewFrame, _editorial_rhythm, _extract_frames, _judgment, _motion_sampling_facts,
     _scene_targets, _scene_windows, _visual_targets,
 )
 from test.support.media_helpers import encode_mp4
@@ -143,6 +143,39 @@ def test_focused_decode_and_legacy_empty_list(tmp_path):
         ReviewVideoArgs(output_id="00000000-0000-0000-0000-000000000000", at_seconds=[], motion_scene_id="A")
 
 
+def test_stills_only_review_preserves_timed_nonvisual_evidence_without_claiming_playback():
+    spec = {"fps": {"num": 60}, "duration_frames": 600, "tracks": []}
+    index = {"F01": {"time_seconds": 2, "frame": 120}}
+    access = {"video_attached": False, "audio_available_to_model": False,
+              "audio_signal_checked": True, "word_count": 12}
+    finding = dict(kind="observed_issue", category="correctness", frame_id="VIDEO",
+                   recheck_seconds=[3, 5], suggestion="Recheck this interval.")
+    answer = ContentReviewAnswer(verdict="blocked", findings=[
+        dict(finding, channel="signal", observed="Peak exceeded the limit."),
+        dict(finding, channel="word_axis", observed="Long gap between words."),
+        dict(finding, channel="video", observed="Motion stutters."),
+        dict(finding, channel="pixels", observed="The logo is cropped."),
+        dict(finding, channel="signal", observed="我听到人声失真。"),
+        dict(finding, channel="word_axis", observed="我看到连续画面卡顿。"),
+        dict(finding, channel="signal", observed="Peak too high.", recheck_seconds=[8, 11]),
+        dict(finding, channel="signal", observed="Peak too high.", evidence="连续画面中可以看到卡顿。"),
+    ])
+    result = _judgment(answer, index, spec, access)
+    assert result["verdict"] == "blocked" and result["verification_incomplete"]
+    assert [f["channel"] for f in result["hard_defects"]] == ["signal", "word_axis"]
+    for row in result["hard_defects"]:
+        assert "frame" not in row and row["time_seconds"] == 4 and row["recheck_seconds"] == [3, 5]
+    assert [f["category"] for f in result["findings"][2:]] == ["unknown"] * 6
+    missing = _judgment(answer, index, spec, dict(access, audio_signal_checked=False, word_count=0))
+    assert not missing["hard_defects"] and len(missing["evidence_gaps"]) == len(answer.findings)
+    attached = _judgment(answer, {**index, "VIDEO": {}}, spec, dict(access, video_attached=True))
+    assert attached["findings"][2]["category"] == "correctness"
+    assert attached["findings"][4]["category"] == "unknown"  # Still no listening access.
+    answer.findings[0].frame_id = "F99"
+    with pytest.raises(ReviewError, match="unknown frame 'F99'"):
+        _judgment(answer, index, spec, access)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("effort", ["low", "xhigh"])
 async def test_preview_reviewer_inherits_and_preserves_director_effort(monkeypatch, effort):
@@ -150,7 +183,7 @@ async def test_preview_reviewer_inherits_and_preserves_director_effort(monkeypat
     from app.models.schemas import MediaInput, MediaInputType
     from app.providers.llm.base import bind_reasoning_effort, current_reasoning_effort
     from app.tools.video.agents import video_reviewer
-    from app.tools.video.review import ContentReviewAnswer, run_preview_director_review
+    from app.tools.video.review import run_preview_director_review
 
     captured: dict = {}
 

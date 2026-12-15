@@ -8,6 +8,7 @@ import { type Paint } from "./programs/pen";
 import { gradeLayer } from "./grade";
 import { browserAudio } from "./browser-audio";
 import { createLayer, px } from "./visuals";
+import { sameOverrides, visibleLayers } from "./frame-state";
 
 type Scene = RuntimeManifest["scenes"][number];
 declare global {
@@ -159,10 +160,6 @@ function mount(scene:Scene) {
   hudStage.dataset.sceneId=scene.scene_id;
   mounted=scene;
 }
-const sameOverrides=(a:FrameOverrides,b:FrameOverrides) => a.length===b.length &&
-  a.every(x=>b.some(y=>x.clip_id===y.clip_id && x.asset_path===y.asset_path)) &&
-  new Set(a.map(x=>x.clip_id)).size===a.length;
-
 let current = 0, playing=false, generation=0;
 let queued: Promise<unknown> = Promise.resolve();
 function queue<T>(action:()=>Promise<T>) {
@@ -180,12 +177,7 @@ async function paint(frame:number, supplied?:FrameOverrides) {
   await fonts;
   const scene=scenes.find(s=>s.start_frame<=frame && frame<s.end_frame)!;
   mount(scene);
-  const visible=clips.filter(c=>c.start_frame<=frame && frame<c.end_frame);
-  const matteSources=new Set(
-    visible
-      .map(c=>c.object.kind!=="audio" && c.object.mask?.shape==="matte" ? c.object.mask.matte_clip_id : undefined)
-      .filter((id): id is string => Boolean(id)),
-  );
+  const {visible,matteSources}=visibleLayers(clips,frame);
   const directVisible=visible.filter(c=>!matteSources.has(c.clip_id));
   const ids=new Set(directVisible.map(c=>c.clip_id));
   for(const [id,layer] of layers) if(!ids.has(id)){ layer.dispose(); layers.delete(id); }

@@ -72,7 +72,7 @@ def test_object_scrub_compiles_only_that_object_with_exact_provenance():
     clips = [clip for track in spec["tracks"] for clip in track["clips"]]
     assert [clip["clip_id"] for clip in clips] == ["clp_title"]
     assert clips[0]["start_frame"] == 0
-    assert spec["duration_frames"] == 90
+    assert spec["duration_frames"] == 180
     assert result["scope"]["isolated_object"] is True
     assert result["scope"]["target"] == {"kind": "object", "object_id": "obj_title"}
 
@@ -83,15 +83,15 @@ def test_segment_scrub_rebases_time_and_preserves_frame_sampled_animation():
     ))
     assert result["status"] == "ready"
     spec = result["video_spec"]
-    assert spec["duration_frames"] == 30
+    assert spec["duration_frames"] == 60
     clips = [clip for track in spec["tracks"] for clip in track["clips"]]
     assert {clip["clip_id"] for clip in clips} == {"clp_bg", "clp_title", "clp_bed"}
     assert all(clip["start_frame"] == 0 for clip in clips)
     title = next(clip for clip in clips if clip["clip_id"] == "clp_title")
     assert all(keyframe["at"] >= 0 for animation in title["animations"] for keyframe in animation["keyframes"])
     audio = next(clip for clip in clips if clip["clip_id"] == "clp_bed")
-    assert audio["source"]["start_frame"] == 45
-    assert audio["source"]["end_frame"] == 75
+    assert audio["source"]["start_frame"] == 90
+    assert audio["source"]["end_frame"] == 150
     assert result["scope"]["source_range_seconds"] == {"start": 1.5, "end": 2.5}
 
 
@@ -212,7 +212,7 @@ def test_saved_preview_compiles_one_scene_and_the_immediate_join():
         allow_complete=True,
     )
     assert result["status"] == "ready"
-    assert result["video_spec"]["duration_frames"] == 240
+    assert result["video_spec"]["duration_frames"] == 480
     assert result["scope"]["clip_ids"] == [
         "clp_bed", "clp_bg", "clp_bg_second", "clp_title", "clp_title_second",
     ]
@@ -236,7 +236,7 @@ def test_scrub_preserves_program_clip_clock():
     result = compile_preview(content, target=VideoRangeScrubTarget(start_seconds=5, end_seconds=6))
     assert result["status"] == "ready"
     graphic, = [c for t in result["video_spec"]["tracks"] for c in t["clips"] if c["clip_id"] == "graphic"]
-    assert graphic["object"]["scrub"] == {"offset": 150, "start": 120, "end": 240, "duration": 240}
+    assert graphic["object"]["scrub"] == {"offset": 300, "start": 240, "end": 480, "duration": 480}
     assert "scrub" not in obj.model_dump()
 
 
@@ -245,6 +245,7 @@ def test_saved_playback_preserves_empty_time_and_transition_boundaries():
     from app.models.schemas import VideoRangeScrubTarget
 
     content = valid_content()
+    content.settings.fps.num = 30  # Check the single-frame rounding guard on a saved 30fps timeline.
     main_track = content.timeline.tracks[0]
     content.timeline.tracks = [main_track]
     left = main_track.clips[0]

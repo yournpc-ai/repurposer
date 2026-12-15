@@ -48,7 +48,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
             content.settings.height,
             content.settings.fps.num,
             content.settings.background,
-        ) == (1920, 1080, 30, "#000000")
+        ) == (1920, 1080, 60, "#000000")
     llm, _ = await scripted_chat(
         database,
         monkeypatch,
@@ -81,7 +81,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
         )
         return result
 
-    assert (await edit("configure_timeline", background="#000000", aspect="16:9", fps=30))["noop"]
+    assert (await edit("configure_timeline", background="#000000", aspect="16:9", fps=60))["noop"]
     config = dict(
         aspect="16:9",
         fps=24,

@@ -121,8 +121,8 @@ class InsertAudioArgs(OnsetWindow):
             raise ValueError("Specify exactly one source_id, music_id or sfx_slug")
         if self.role == "dialogue" and not self.source_id:
             raise ValueError("Dialogue requires a recording source_id")
-        if self.narration_alignment_id and (not self.source_id or self.fade_in_seconds is not None or self.fade_out_seconds is not None):
-            raise ValueError("Aligned dialogue requires a fixed source_id and does not support music insertion fades.")
+        if self.narration_alignment_id and not self.source_id:
+            raise ValueError("Aligned dialogue requires a fixed source_id.")
         if self.role == "music" and (self.sfx_slug or self.narration_alignment_id):
             raise ValueError("A music bed requires an audio source without narration alignment.")
         if self.captions and not self.narration_alignment_id:
@@ -139,8 +139,8 @@ class InsertAudioArgs(OnsetWindow):
     duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False,
                                            description="With role=music the default covers the rest of the composition, looping as needed. Other roles default to the remaining recording.")
     gain_db: float = Field(default=0, ge=-60, le=12, description="Clip gain in decibels.")
-    fade_in_seconds: float | None = Field(default=None, ge=0, le=10, description="Music entrance fade.")
-    fade_out_seconds: float | None = Field(default=None, ge=0, le=10, description="Music ending fade.")
+    fade_in_seconds: float | None = Field(default=None, ge=0, le=10, description="Audio fade-in duration in seconds, including aligned dialogue.")
+    fade_out_seconds: float | None = Field(default=None, ge=0, le=10, description="Audio fade-out duration in seconds, including aligned dialogue.")
 
 
 class NormalizedBoxArg(BaseModel):
@@ -1074,7 +1074,11 @@ class ConfigureTimelineArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str | None = Field(default=None, min_length=1, max_length=120)
     aspect: Literal["16:9", "9:16", "1:1", "3:4"] | None = None
-    fps: int | None = Field(default=None, ge=1, le=120)
+    fps: int | None = Field(
+        default=None, ge=1, le=120,
+        description="Timeline frame rate. Default 60 for silky UI motion, typography, and ads; "
+                    "use 24 for cinematic/brand storytelling; use 30 only when matching 30fps live footage or requested by the user.",
+    )
     caption_font_id: FontId | None = None
     style_preset: StylePresetId | None = None
     accent_color: str | None = Field(

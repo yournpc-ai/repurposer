@@ -9,18 +9,21 @@ import type { RuntimeManifest } from "@rookie/html-runtime-contract";
 import type { VideoSpec } from "@rookie/video-spec";
 import { mediaBinaries, runFfmpeg } from "../ffmpeg";
 import { bundleHandler } from "./bundle-server";
-import { createPage, launchChrome } from "./cdp";
+import { createPage, launchChrome, type FrameFormat } from "./cdp";
+import { frameReuse } from "./frame-state";
 import { frameIndexPath, type FrameIndex } from "./source-frames";
 export { resolveChrome } from "./cdp";
 
 export type CdpObserver = {
-  frame?(frame: number, png: Buffer): void | Promise<void>;
+  frame?(frame: number, bytes: Buffer): void | Promise<void>;
   source?(sample: { frame: number; clipId: string; targetTicks: number; pts: number; timeBase: string; sourceIndex: number; sha256: string }): void;
-  page?(sample: { startFrame: number; endFrame: number; frames: number; webglContexts: number; contextLosses: number }): void;
+  page?(sample: { startFrame: number; endFrame: number; frames: number; webglContexts: number; contextLosses: number;
+    totalFrames: number; capturedFrames: number; reusedFrames: number }): void;
 };
 
 // One global budget across concurrently missing scenes and concurrent exports.
-const pageLimit = 4;
+const configuredLimit = Number(process.env.ROOKIE_RENDER_PAGE_LIMIT);
+export const pageLimit = Number.isInteger(configuredLimit) && configuredLimit >= 1 && configuredLimit <= 12 ? configuredLimit : 4;
 let activePages = 0;
 
 /**
@@ -30,7 +33,7 @@ let activePages = 0;
  */
 export function adaptiveShardLimit(spec: VideoSpec, options: RenderRangeOptions): number {
   // A long preview must leave room for still frames and style checks.
-  const limit = options.frameStep === undefined ? pageLimit : pageLimit - 1;
+  const limit = options.frameStep === undefined ? pageLimit : Math.max(1, pageLimit - 1);
   const scale = options.scale ?? 1;
   const maxDim = Math.max(spec.width, spec.height) * scale;
   if (maxDim < 1280) return limit;
@@ -53,7 +56,7 @@ export function adaptiveShardLimit(spec: VideoSpec, options: RenderRangeOptions)
     if (hasHeavyClipFx) break;
   }
   if (maxDim >= 1800 && hasGlobalPost && hasHeavyClipFx) return 1;
-  if (hasGlobalPost || hasHeavyClipFx) return 2;
+  if (hasGlobalPost || hasHeavyClipFx) return Math.min(limit, 2);
   return limit;
 }
 const waiting: Array<() => void> = [];
@@ -68,6 +71,7 @@ async function withPageSlot<T>(run: () => Promise<T>) {
 }
 
 export type RenderRangeOptions = {
+  frameFormat?: FrameFormat;
   scale?: number;
   crf?: number;
   preset?: string;
@@ -77,8 +81,8 @@ export type RenderRangeOptions = {
 async function encode(
   file: string,
   fps: VideoSpec["fps"],
-  draw: (write: (png: Buffer) => Promise<void>) => Promise<void>,
-  options: Pick<RenderRangeOptions, "crf" | "preset" | "scale"> = {},
+  draw: (write: (bytes: Buffer) => Promise<void>) => Promise<void>,
+  options: RenderRangeOptions,
 ) {
   const { ffmpeg } = await mediaBinaries();
   const vf = options.scale && options.scale < 1
@@ -86,7 +90,8 @@ async function encode(
     : "scale=out_color_matrix=bt709";
   const crf = String(options.crf ?? 18);
   const preset = options.preset ?? "veryfast";
-  const child = spawn(ffmpeg, ["-nostdin", "-hide_banner", "-v", "error", "-f", "image2pipe", "-c:v", "png",
+  const inputCodec = options.frameFormat === "png" ? "png" : "mjpeg";
+  const child = spawn(ffmpeg, ["-nostdin", "-hide_banner", "-v", "error", "-f", "image2pipe", "-c:v", inputCodec,
     "-framerate", `${fps.num}/${fps.den}`, "-threads", "1", "-i", "pipe:0", "-an",
     "-vf", vf, "-c:v", "libx264", "-threads", "2", "-bf", "0", "-preset", preset,
     "-crf", crf, "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
@@ -100,10 +105,10 @@ async function encode(
     child.once("close", resolve);
   });
   try {
-    await draw(async png => {
+    await draw(async bytes => {
       if (streamError || child.exitCode !== null || child.signalCode !== null) throw new Error("Frame encoder stopped: " + stderr, { cause: streamError });
       // A write callback bounds retained output to one frame, even when the encoder exits mid-write.
-      await new Promise<void>((resolve, reject) => child.stdin.write(png, error => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => child.stdin.write(bytes, error => error ? reject(error) : resolve()));
     });
     child.stdin.end();
     const code = await closed;
@@ -112,6 +117,26 @@ async function encode(
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await closed;
   }
+}
+
+// Image and web sources are not necessarily stills (APNG, animated WebP, GIF, SVG).
+// Only accept known static bytes from the already verified bundle, never a URL suffix.
+async function stillImages(dir: string, spec: VideoSpec, assets: Map<string, string>) {
+  const images = new Map<string, string>();
+  for (const track of spec.tracks) for (const {object, source} of track.clips) {
+    if ((object.kind === "image" || object.kind === "web") && source && assets.get(source.url) === source.digest)
+      images.set(source.digest, source.url);
+  }
+  const stills = new Set<string>();
+  for (const [digest, name] of images) {
+    const bytes = await fs.readFile(path.join(dir, name));
+    if (bytes.subarray(0, 3).toString("hex") === "ffd8ff" ||
+        (bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" && !bytes.includes("acTL")) ||
+        (bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP" && !bytes.includes("ANIM"))) {
+      stills.add(digest);
+    }
+  }
+  return stills;
 }
 
 export async function createCdpRenderer(bundleDir: string, manifest: RuntimeManifest, spec: VideoSpec, observe: CdpObserver = {}) {
@@ -165,22 +190,43 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
     chrome = await launchChrome(path.join(scratch, "profile"));
   } catch (error) { await close(); throw error; }
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/${manifest.entry}`;
-  async function captureWindows(frames: readonly number[], receive: (frame: number, png: Buffer) => void | Promise<void>,
-    options: { sample?: ReadonlySet<number>; singlePage?: boolean; scale?: number } = {}) {
+  const pageFrames = manifest.scenes.some(s => s.heavy_3d) ? 120 : 600;
+  async function planReuse() {
+    // Compare the exact normalized spec embedded in this page, independent of caller mutations.
+    if (!assets.has("assets/spec.json")) return () => false;
+    const pinned: VideoSpec = JSON.parse(await fs.readFile(path.join(bundleDir, "assets/spec.json"), "utf8"));
+    return frameReuse(pinned, manifest.scenes, overrides, await stillImages(bundleDir, pinned, assets));
+  }
+  let reusePlan: ReturnType<typeof planReuse> | undefined;
+  async function captureWindows(frames: readonly number[], receive: (frame: number, bytes: Buffer) => void | Promise<void>,
+    options: { sample?: ReadonlySet<number>; singlePage?: boolean; scale?: number; frameFormat?: FrameFormat } = {}) {
     if (frames.some(n => !Number.isSafeInteger(n) || n < 0 || n >= manifest.duration_frames)) throw new RangeError("Invalid capture frame");
-    const windowSize = options.singlePage ? frames.length : 120;
+    const windowSize = options.singlePage ? frames.length : pageFrames;
+    const contiguous = !options.sample && frames.length > 1 && frames.every((f, i) => f === frames[0] + i);
+    const canReuse = contiguous && await (reusePlan ??= planReuse());
     for (let i = 0; i < frames.length; i += windowSize) {
       const window = frames.slice(i, i + windowSize);
       const page = await createPage(chrome.endpoint, url, manifest.output.width, manifest.output.height, init);
       try {
+        let previous: Buffer | undefined;
+        let capturedFrames = 0, reusedFrames = 0;
         for (const frame of window) {
-          await page.evaluate(`window.__ROOKIE_RUNTIME__.seek(${frame},${JSON.stringify(overrides[frame] ?? [])})`);
+          const reuse = canReuse && previous && canReuse(frame);
+          if (!reuse) await page.evaluate(`window.__ROOKIE_RUNTIME__.seek(${frame},${JSON.stringify(overrides[frame] ?? [])})`);
           for (const row of index[frame] ?? []) observe.source?.({ frame, clipId: row.clip_id, targetTicks: row.targetTicks,
             sourceIndex: row.sourceIndex, pts: row.pts, timeBase: row.timeBase, sha256: assets.get(row.asset_path)! });
-          if (!options.sample || options.sample.has(frame)) await receive(frame, await page.screenshot(options.scale));
+          if (options.sample && !options.sample.has(frame)) continue;
+          if (previous && reuse) {
+            reusedFrames++;
+          } else {
+            previous = await page.screenshot(options.scale, options.frameFormat);
+            capturedFrames++;
+          }
+          await receive(frame, previous);
         }
         const gl = await page.evaluate<{ contextLosses: number; webglContexts: number }>("window.__ROOKIE_GL__");
-        observe.page?.({ startFrame: window[0], endFrame: window.at(-1)! + 1, frames: window.length, ...gl });
+        observe.page?.({ startFrame: window[0], endFrame: window.at(-1)! + 1, frames: window.length,
+          totalFrames: capturedFrames + reusedFrames, capturedFrames, reusedFrames, ...gl });
         if (gl.contextLosses) throw new Error("WebGL context lost during frame capture");
       } finally { await page.close(); }
     }
@@ -207,10 +253,10 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
       }).filter(s => s.frames.length > 0);
       const jobs = await Promise.allSettled(shards.map(shard =>
         withPageSlot(() => encode(path.join(temp, shard.name), outFps, write =>
-          captureWindows(shard.frames, async (frame, png) => {
-            await observe.frame?.(frame, png);
-            await write(png);
-          }, { scale: options.scale }), { crf: options.crf, preset: options.preset, scale: options.scale })),
+          captureWindows(shard.frames, async (frame, bytes) => {
+            await observe.frame?.(frame, bytes);
+            await write(bytes);
+          }, { scale: options.scale, frameFormat: options.frameFormat ?? "jpeg" }), options)),
       ));
       for (const job of jobs) if (job.status === "rejected") throw job.reason;
       const { num, den } = outFps;

@@ -65,6 +65,7 @@ export async function launchChrome(profile: string) {
 }
 
 type Body = Record<string, any>; // The typed runtime boundary sits above the JSON CDP wire.
+export type FrameFormat = "png" | "jpeg";
 export async function createPage(endpoint: string, url: string, width: number, height: number, preload: string) {
   const target = await fetch(endpoint + "/json/new?about:blank", { method: "PUT", signal: AbortSignal.timeout(10_000) });
   if (!target.ok) throw new Error("Cannot create Chrome target: " + target.status);
@@ -131,8 +132,9 @@ export async function createPage(endpoint: string, url: string, width: number, h
       if (navigation.errorText) throw new Error(navigation.errorText);
     } finally { loaded = undefined; clearTimeout(timeout!); }
     await evaluate("window.__ROOKIE_RUNTIME__.ready");
-    return { evaluate, screenshot: async (scale = 1) => {
-      const shot = await send("Page.captureScreenshot", { format: "png", fromSurface: true, optimizeForSpeed: true,
+    return { evaluate, screenshot: async (scale = 1, format: FrameFormat = "png") => {
+      const shot = await send("Page.captureScreenshot", { format, ...(format === "jpeg" && {quality: 98}),
+        fromSurface: true, optimizeForSpeed: true,
         ...(scale < 1 && {clip: {x: 0, y: 0, width, height, scale}}) });
       if (failure) throw failure;
       return Buffer.from(shot.data, "base64");

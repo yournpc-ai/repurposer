@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { deriveTextParts, videoSpecSchema, type VideoSpec } from "@rookie/video-spec";
+import { runFfmpeg, runFfprobe, verifyAudioWindow } from "../ffmpeg";
+import { renderVideo } from "../video";
+import { defaultAudioBuses } from "../video/audio-plan";
+import { programClip, sha256 } from "./acceptance-fixture";
+import { createCdpRenderer, pageLimit, type CdpObserver } from "./cdp-renderer";
+import { compileRuntimeBundle, describeRuntimeScenes } from "./compiler";
+import { frameReuse } from "./frame-state";
+
+const hash = "0".repeat(64);
+const frames = (length: number) => Array.from({length}, (_, i) => i);
+const visual = {layout: {x: 0, y: 0, width: 128, height: 64}, opacity: 1,
+  transform: {x: 0, y: 0, origin: "center", scale: 1, rotation: 0}};
+const rect = {...visual, kind: "shape", shape: "rect", corner_radius: 0, fill: "#f15b28", stroke_width: 0, stroke: null, path: null};
+function clip(id: string, start_frame: number, end_frame: number, object: object, extra = {}) {
+  return {clip_id: id, scene_id: "s", start_frame, end_frame, source: null, animations: [], object: {...object, object_id: id}, ...extra};
+}
+function film(duration_frames: number, clips: unknown[], extra = {}) {
+  return videoSpecSchema.parse({family: "video", format: 1, width: 128, height: 64, fps: {num: 60, den: 1},
+    sample_rate: 48000, background: "#121212", duration_frames, fonts: [],
+    provenance: {composition_id: "4d32b964-15c4-4698-9cd8-b44105cc4651",
+      composition_version_id: "dfa47897-c356-47e9-a6fb-b0511c29e42a", content_digest: hash},
+    tracks: [{track_id: "main", kind: "visual", role: "main", order: 0, clips}], ...extra});
+}
+const scenes = (spec: VideoSpec) => describeRuntimeScenes(spec).map(({seed, ...s}) => ({...s, scene_digest: hash}));
+async function setup(t: TestContext, spec: VideoSpec) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-reuse-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const manifest = await compileRuntimeBundle(spec, dir, {mode: "export_offline", scenes: scenes(spec),
+    resolveAsset: url => url, audioBuses: defaultAudioBuses,
+    runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash}});
+  const pages: Parameters<NonNullable<CdpObserver["page"]>>[0][] = [];
+  const output: Buffer[] = [], source: number[] = [];
+  const renderer = await createCdpRenderer(dir, manifest, spec, {
+    frame(f, bytes) { output[f] = bytes; }, page(p) { pages.push(p); }, source(s) { source.push(s.sourceIndex); },
+  });
+  t.after(() => renderer.close());
+  return {renderer, output, pages, source, file: path.join(dir, "film.mp4")};
+}
+
+test("static frames reset at 600, sparse PNGs are uncached, JPEG98 video retains all 600 ticks", async t => {
+  const {renderer, output, pages, file} = await setup(t, film(601, [clip("block", 0, 601, rect)]));
+  const png: Buffer[] = [];
+  await renderer.capture(frames(601), (f, bytes) => { png[f] = bytes; });
+  assert.deepEqual(pages.map(p => [p.totalFrames, p.capturedFrames, p.reusedFrames]), [[600, 1, 599], [1, 1, 0]]);
+  assert.equal(png[0].readUInt32BE(), 0x89504e47);
+  assert.equal(png[0], png[599]);
+  assert.notEqual(png[599], png[600]);
+  const sampled: number[] = [];
+  await renderer.capture(frames(6), f => { sampled.push(f); }, {sample: new Set([1, 2, 5])});
+  assert.deepEqual(sampled, [1, 2, 5]);
+  assert.equal(pages.at(-1)!.capturedFrames, 3);
+  assert.equal(pages.at(-1)!.reusedFrames, 0);
+  pages.length = 0;
+  await renderer.renderRange(0, 600, file);
+  assert.equal(new Set(output).size, pages.length);
+  assert.equal(pages.reduce((n, p) => n + p.reusedFrames, 0), 600 - pages.length);
+  assert.equal(output[0].readUInt16BE(), 0xffd8);
+  // JPEG quality 98 scales the standard luma quantization table to 4% (max 121 -> 5).
+  const table = output[0].indexOf(Buffer.from([0xff, 0xdb]));
+  assert.ok(table > 0);
+  assert.equal(Math.max(...output[0].subarray(table + 5, table + 69)), 5);
+  const {stdout} = await runFfprobe(["-v", "error", "-show_streams", "-of", "json", file]);
+  const [v] = JSON.parse(stdout).streams;
+  assert.deepEqual([v.codec_name, v.pix_fmt, v.color_space, v.color_primaries, v.color_transfer],
+    ["h264", "yuv420p", "bt709", "bt709", "bt709"]);
+  assert.deepEqual([v.start_pts, v.duration_ts, v.time_base, v.avg_frame_rate, v.nb_frames, v.duration],
+    [0, 600, "1/60", "60/1", "600", "10.000000"]);
+});
+
+test("lossless export matches every real screenshot through matte holds, cuts, text, program and video", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-media-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const movie = path.join(dir, "clock.mp4");
+  await runFfmpeg(["-v", "error", "-f", "lavfi", "-i", "testsrc=size=128x64:rate=30", "-frames:v", "4",
+    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", "0", "-video_track_timescale", "90000", movie]);
+  const font = fileURLToPath(new URL("../../../api/assets/fonts/Inter-Variable.ttf", import.meta.url));
+  const digest = sha256(await readFile(font));
+  const parts = deriveTextParts("One Two", "word");
+  const key = (at: number, value: unknown, kind = "linear") => ({at, value, easing: {kind}});
+  const spec = film(30, [
+    clip("fill", 0, 8, {...rect, mask: {shape: "matte", matte_clip_id: "mask", center: [.5, .5], size: [1, 1]}}),
+    clip("mask", 0, 8, rect, {animations: [{animation_id: "slide", target_object_id: "mask",
+      target_text_part_id: null, property: "transform.position", keyframes: [
+        key(0, [0, 0]), key(2, [20, 0], "hold"), key(5, [40, 0]), key(7, [40, 0])]}]}),
+    clip("title", 8, 16, {...visual, kind: "text", text: "One Two", parts, segmentation_version: "scalar-grapheme-v1",
+      layout_version: "explicit-line-inline-v1", motion: {unit: "word", effect: "clip_rise", duration_frames: 3, stagger_frames: 2},
+      style: {font_size: 22, weight: 700, color: "#ffffff", align: "left", line_height: 1, background: null,
+        font: {font_id: "inter", digest}}}, {animations: [{animation_id: "hide", target_object_id: "title",
+      target_text_part_id: parts[1].part_id, property: "opacity", keyframes: [key(0, 1, "hold"), key(7, 0)]}]}),
+    programClip("draw", "canvas2d", "export function render({root,frame}){root.fillRect(frame,0,10,10)}", 16, 19, 128, 64),
+    clip("camera", 19, 27, {...visual, kind: "video", fit: "cover", muted: true, gain_db: 0},
+      {source: {url: movie, digest: sha256(await readFile(movie)), start_frame: 0, end_frame: 8}}),
+  ], {fonts: [{font_id: "inter", family: "Inter", format: "truetype", weight: 700, url: font, digest, font_set_digest: digest}],
+    scene_cuts: [{scene_id: "s", start_frame: 0}, {scene_id: "next", start_frame: 7}]});
+  const {renderer, output, pages, file, source} = await setup(t, spec);
+  await renderer.renderRange(0, 30, file, {frameFormat: "png"});
+  assert.deepEqual(source, [0, 0, 1, 1, 2, 2, 3, 3]);
+  const captured = frames(30).filter(f => output[f] !== output[f-1]);
+  assert.deepEqual(captured, [0, 1, 2, 5, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 21, 23, 25, 27]);
+  assert.equal(pages[0].capturedFrames, captured.length);
+  await renderer.capture(frames(30), (f, png) => {
+    assert.ok(png.equals(output[f]), "frame " + f + " differs from a real PNG capture");
+  }, {sample: new Set(frames(30))});
+  assert.equal(pages[1].capturedFrames, 30);
+});
+
+test("particle scenes keep 120-frame windows and never reuse active WebGL frames", async t => {
+  const particles = {kind: "particle_transition", from_path: "M1 1L40 1L40 40Z", to_path: "M5 5L15 5L15 30Z",
+    count: 48, seed: 71, turns: 2, spread: 10, depth: 20, radius: 2, focus_z: 1, aperture: .1};
+  const {renderer, pages} = await setup(t, film(122, [clip("cloud", 117, 122, rect, {primitives: {particles}})]));
+  await renderer.capture(frames(122), () => {});
+  assert.deepEqual(pages.map(p => [p.totalFrames, p.capturedFrames, p.webglContexts, p.contextLosses]),
+    [[120, 4, 1, 0], [2, 2, 1, 0]]);
+});
+
+test("a verified still reuses frames under 48 kHz audio, PNG and JPEG exports have distinct scene keys", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-clock-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const image = path.join(dir, "plate.png"), audio = path.join(dir, "tone.wav");
+  await runFfmpeg(["-v", "error", "-f", "lavfi", "-i", "testsrc=s=128x64", "-frames:v", "1", image]);
+  await runFfmpeg(["-v", "error", "-f", "lavfi", "-i", "sine=frequency=400:sample_rate=48000:duration=1", audio]);
+  const inline = async (file: string, type: string) => {
+    const bytes = await readFile(file);
+    return {url: "data:" + type + ";base64," + bytes.toString("base64"), digest: sha256(bytes)};
+  };
+  const spec = film(60, [clip("photo", 0, 60, {...visual, kind: "image", fit: "cover"}, {source: await inline(image, "image/png")})]);
+  spec.tracks.push({track_id: "sound", kind: "audio", order: 0, role: "music", clips: [{
+    clip_id: "tone", scene_id: null, start_frame: 0, end_frame: 60, animations: [],
+    source: {...await inline(audio, "audio/wav"), start_frame: 0, end_frame: 60},
+    object: {kind: "audio", object_id: "tone", gain_db: -12},
+  }]});
+  let reused = 0;
+  const options = {sceneCacheDir: path.join(dir, "scenes"), audioCacheDir: path.join(dir, "audio")};
+  const jpeg = await renderVideo(spec, dir, "default", undefined, {...options, observer: {
+    page(p) { reused += p.reusedFrames; },
+    frame(_, bytes) { assert.equal(bytes.readUInt16BE(), 0xffd8); },
+  }});
+  assert.equal(reused, 60 - Math.min(2, pageLimit));
+  const png = await renderVideo(spec, dir, "lossless", undefined, {...options, frameFormat: "png"});
+  assert.notEqual(jpeg.sceneCache[0].scene_digest, png.sceneCache[0].scene_digest);
+  assert.deepEqual(png.audioCache, {digest: jpeg.audioCache!.digest, hit: true});
+  for (const {videoPath} of [jpeg, png]) assert.ok(await verifyAudioWindow(videoPath, 48000, "mux", {requireAudio: true}));
+});
+
+test("transitions include their exit frame, elapsed masks and time-varying post effects force captures", () => {
+  const reuse = (spec: VideoSpec) => frames(spec.duration_frames).filter(frameReuse(spec, scenes(spec), {}, new Set()));
+  const base = clip("a", 0, 8, rect);
+  assert.deepEqual(reuse(film(8, [base, clip("b", 0, 8, rect)], {transitions: [{transition_id: "t", kind: "crossfade",
+    from_clip_id: "a", to_clip_id: "b", start_frame: 2, cut_frame: 3, end_frame: 5}]})), [1, 6, 7]);
+  assert.deepEqual(reuse(film(8, [base], {post_process: {grain: .2, intensity: 1}})), []);
+  assert.deepEqual(reuse(film(8, [base], {post_process: {vignette: .2, intensity: 1}})), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(reuse(film(8, [clip("a", 0, 8, rect, {primitives: {mask: {kind: "iris_circle", center: [.5, .5]}}})])), []);
+  const text = {...visual, kind: "text", text: "Hi", parts: [], segmentation_version: "scalar-grapheme-v1",
+    layout_version: "explicit-line-inline-v1", style: {font_size: 22, weight: 700, color: "#ffffff", align: "left",
+      line_height: 1, background: null, finish: "neon", font: {font_id: "inter", digest: hash}}};
+  assert.deepEqual(reuse(film(8, [clip("title", 0, 8, text)])), []);
+});
+
+test("the page budget respects configuration, preview reservations and heavy-filter limits", async t => {
+  const previous = process.env.ROOKIE_RENDER_PAGE_LIMIT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ROOKIE_RENDER_PAGE_LIMIT;
+    else process.env.ROOKIE_RENDER_PAGE_LIMIT = previous;
+  });
+  const size = {width: 1920, height: 1080};
+  const spec = film(8, [clip("a", 0, 8, rect)], size);
+  const post = {...spec, post_process: {intensity: 1, bloom: .25}};
+  const heavy = film(8, [clip("a", 0, 8, {...rect, visual_fx: {fisheye: .1}})], {...size, post_process: post.post_process});
+  for (const [raw, limit] of [["1", 1], ["12", 12], ["13", 4], ["0", 4], ["1.5", 4], ["bad", 4]] as const) {
+    process.env.ROOKIE_RENDER_PAGE_LIMIT = raw;
+    // Read each setting at module startup, as a new worker would.
+    const {adaptiveShardLimit} = await import(`./cdp-renderer.ts?limit=${raw}`) as typeof import("./cdp-renderer");
+    assert.equal(adaptiveShardLimit(spec, {}), limit);
+    assert.equal(adaptiveShardLimit(spec, {frameStep: 2}), Math.max(1, limit - 1));
+    assert.equal(adaptiveShardLimit(post, {}), Math.min(limit, 2));
+    assert.equal(adaptiveShardLimit(heavy, {}), 1);
+  }
+});

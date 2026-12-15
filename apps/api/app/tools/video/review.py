@@ -733,18 +733,37 @@ def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
     comparisons = assessed_styles(answer, access, index, dossier)
     unverified = any(r["result"] == "unknown" for r in comparisons.values())
     summary = answer.summary or ""
-    # Catch explicit listening claims even in legacy replies without a modality label.
+    # Catch explicit perception claims even in legacy replies without a modality label.
     hearing = re.compile(
-        r"(?:我(?:已经|已|能|可以)?(?:听到|听见|听过|试听)|(?:旁白|口播|人声)(?:非常|很|依然)?清晰"
+        r"(?:我(?:已经|已|能|可以)?(?:听到|听见|听清|听过|试听)|(?:旁白|口播|人声)(?:非常|很|依然)?清晰"
         r"|\bI (?:can hear|heard|listened to)\b|\b(?:narration|voiceover) (?:is|sounds) clear\b)", re.I
     )
-    unsupported_summary = not access["audio_available_to_model"] and hearing.search(summary)
+    playback = re.compile(
+        r"(?:^|[\s，。]|我(?:已经|已)?|可以|(?<!不)能够?)(?:看到|看见|观看|看完|观察到)了?"
+        r"(?:整段|完整的?)?(?:连续的?(?:动作|画面|播放|视频)|视频流)"
+        r"|(?:连续播放|连续画面|视频回放)(?:中|时|里)(?:可以|能)?(?:看到|看见|可见|观察到)"
+        r"|\bI (?:can see|saw|watched|viewed) (?:the )?(?:continuous (?:motion|action|footage|playback|video)|video stream)\b"
+        r"|\bI (?:watched|played|viewed) (?:the )?(?:full )?video\b", re.I
+    )
+
+    def unsupported_claim(text: str) -> bool:
+        return bool(
+            not access["audio_available_to_model"] and hearing.search(text)
+            or not access.get("video_attached") and playback.search(text)
+        )
+
+    unsupported_summary = unsupported_claim(summary)
     if unsupported_summary or unverified:
         summary = ""
     for item in answer.findings:
-        if item.frame_id not in index:
-            raise ReviewError(f"the reviewer cited unknown frame {item.frame_id!r}")
-        point = index[item.frame_id]
+        # A timed signal or word-axis observation can stand on its own. Never
+        # manufacture a sampled frame (or its active clips) for a VIDEO citation.
+        point = index.get(item.frame_id)
+        missing_video = point is None
+        if missing_video:
+            if item.frame_id != "VIDEO":
+                raise ReviewError(f"the reviewer cited unknown frame {item.frame_id!r}")
+            point = {}
         t = point.get("time_seconds")
         window = item.recheck_seconds
         if window and not (0 <= window[0] < window[1] <= duration + 1e-5):
@@ -759,13 +778,13 @@ def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
             item.style_id is not None and (
                 reference.get("result") != "departure" or reference.get("frame_id") != item.frame_id
             )
-            or not access["audio_available_to_model"] and (
-                item.channel == "audio" or hearing.search(item.observed + (item.evidence or ""))
-            )
+            or unsupported_claim(item.observed + " " + (item.evidence or ""))
+            or item.channel == "audio" and not access["audio_available_to_model"]
+            or missing_video and item.channel not in ("signal", "word_axis")
             or item.frame_id == "VIDEO" and not window
-            or item.channel == "video" and not access["video_attached"]
-            or item.channel == "word_axis" and not access["word_count"]
-            or item.channel == "signal" and not access["audio_signal_checked"]
+            or item.channel == "video" and not access.get("video_attached")
+            or item.channel == "word_axis" and not access.get("word_count")
+            or item.channel == "signal" and not access.get("audio_signal_checked")
         )
         row = item.model_dump(mode="json", exclude_none=True)
         if unsupported:

@@ -9,20 +9,21 @@ import { mediaBinaries } from "../ffmpeg";
 import { stagedFile } from "../stage";
 import { sceneKey } from "../video/scene-cache";
 import { binaryDigest } from "./tool-identity";
-import { angleBackend, resolveChrome } from "./cdp";
+import { angleBackend, resolveChrome, type FrameFormat } from "./cdp";
+import { pageLimit } from "./cdp-renderer";
 import { compileRuntimeBundle, describeRuntimeScenes, runtimeBuildIdentity } from "./compiler";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 // Pin loaded Node code once. Binary paths are resolved again when runtime configuration changes.
-const code = ["apps/render/src/html-runtime/cdp.ts", "apps/render/src/html-runtime/cdp-renderer.ts",
+const code = ["apps/render/src/html-runtime/cdp.ts", "apps/render/src/html-runtime/cdp-renderer.ts", "apps/render/src/html-runtime/frame-state.ts",
   "apps/render/src/html-runtime/source-frames.ts", "apps/render/src/html-runtime/bundle-server.ts", "pnpm-lock.yaml"]
   .map(name => createHash("sha256").update(readFileSync(path.join(root, name))).digest("hex"));
-export async function htmlRenderIdentity() {
+export async function htmlRenderIdentity(frameFormat: FrameFormat = "jpeg") {
   const { ffmpeg, ffprobe } = await mediaBinaries();
   const [chrome, encoder, probe] = await Promise.all([resolveChrome(), ffmpeg, ffprobe].map(binaryDigest));
   const renderer_digest = createHash("sha256").update(JSON.stringify([
     "html-cdp-v1", chrome, encoder, probe, code, os.platform(), os.arch(), os.release(), process.version,
-    angleBackend(), process.env.ROOKIE_RENDERER_DIGEST,
+    angleBackend(), frameFormat, pageLimit, process.env.ROOKIE_RENDERER_DIGEST,
   ])).digest("hex");
   return { contract_version: 1 as const, ...await runtimeBuildIdentity(), renderer_digest };
 }
@@ -35,8 +36,8 @@ export interface BundleOptions {
   sampleFrames?: readonly number[];
 }
 
-export async function htmlScenePlan(staged: VideoSpec) {
-  const runtime = await htmlRenderIdentity();
+export async function htmlScenePlan(staged: VideoSpec, frameFormat?: FrameFormat) {
+  const runtime = await htmlRenderIdentity(frameFormat);
   const [first, ...tail] = await Promise.all(describeRuntimeScenes(staged).map(async scene => {
     const { scene_id, start_frame, end_frame, heavy_3d } = scene;
     return { scene_id, start_frame, end_frame, heavy_3d,

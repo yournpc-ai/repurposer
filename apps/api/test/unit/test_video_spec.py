@@ -95,9 +95,9 @@ def test_video_spec_enforces_the_current_production_frame_cap():
 def test_spec_shape_and_quantization():
     spec = compile_sample()
     assert spec["family"] == "video" and spec["format"] == 1
-    assert spec["fps"] == {"num": 30, "den": 1}
+    assert spec["fps"] == {"num": 60, "den": 1}
     assert spec["width"] == 1920 and spec["height"] == 1080
-    assert spec["duration_frames"] == 120  # 4s @ 30fps
+    assert spec["duration_frames"] == 240  # 4s @ 60fps
     assert spec["provenance"] == {
         "composition_id": COMP_ID,
         "composition_version_id": VER_ID,
@@ -107,11 +107,11 @@ def test_spec_shape_and_quantization():
     tracks = {t["track_id"]: t for t in spec["tracks"]}
     clips = {c["clip_id"]: c for t in spec["tracks"] for c in t["clips"]}
 
-    # Output windows quantized at the single seat (0.3s fade-in = 9 frames).
-    assert clips["clp_bg"]["start_frame"] == 0 and clips["clp_bg"]["end_frame"] == 120
-    assert clips["clp_title"]["start_frame"] == 30 and clips["clp_title"]["end_frame"] == 120
+    # Output windows quantized at the single seat (0.3s fade-in = 18 frames).
+    assert clips["clp_bg"]["start_frame"] == 0 and clips["clp_bg"]["end_frame"] == 240
+    assert clips["clp_title"]["start_frame"] == 60 and clips["clp_title"]["end_frame"] == 240
     fade = clips["clp_title"]["animations"][0]
-    assert fade["keyframes"][0]["at"] == 0 and fade["keyframes"][1]["at"] == 9
+    assert fade["keyframes"][0]["at"] == 0 and fade["keyframes"][1]["at"] == 18
 
     # Static source: image clip has a source URL but NO source window.
     assert clips["clp_bg"]["source"] == {"url": "snapshots/img.png", "digest": "a" * 64}
@@ -122,7 +122,7 @@ def test_spec_shape_and_quantization():
         "url": "snapshots/audio.wav",
         "digest": "b" * 64,
         "start_frame": 0,
-        "end_frame": 120,
+        "end_frame": 240,
     }
     assert bed["object"] == {"kind": "audio", "object_id": "obj_bed", "gain_db": -20.0}
 
@@ -145,6 +145,7 @@ def test_provenance_is_identity_not_renderer_state():
 
 def test_video_source_window_preserves_one_x_output_frames_and_audio_controls():
     content = valid_content()
+    content.settings.fps.num = 30  # Explicitly match the live footage.
     clip = next(c for t in content.timeline.tracks for c in t.clips if c.clip_id == "clp_bg")
     snapshot_id = clip.source.snapshot_id
     clip.object = VideoObject(
