@@ -22,6 +22,26 @@ def test_extract_url_brand_skips_generic_subdomains():
     assert extract_url_brand("no url here") is None
 
 
+def test_extract_url_brand_skips_community_and_store_hosts_for_product_domain():
+    prompt = (
+        "https://www.reddit.com/r/SideProject/comments/1yc85sj/how_drunk_are_you_right_now/ "
+        "看看这个作者的产品，这是他的官网 https://abvy.app/ "
+        "和 https://apps.apple.com/us/app/abvy-drink-alcohol-tracker/id6822179029"
+    )
+    assert extract_url_brand(prompt) == "Abvy"
+    assert derive_project_title(prompt) == "Abvy"
+    # App Store only -> derive brand from slug
+    assert (
+        extract_url_brand("Make a promo for https://apps.apple.com/us/app/abvy-drink-alcohol-tracker/id6822179029")
+        == "Abvy"
+    )
+    # GitHub repo only -> derive repo name
+    assert extract_url_brand("Launch video for https://github.com/vercel/next.js") == "Next.js"
+    # Bare community post URL without product URL -> do not name project "Reddit"
+    assert extract_url_brand("https://www.reddit.com/r/SideProject/comments/1yc85sj/test/") is None
+    assert derive_project_title("https://www.reddit.com/r/SideProject/comments/1yc85sj/test/ 做个宣传片") != "Reddit"
+
+
 def test_derive_project_and_conversation_titles_strip_urls_and_filler():
     prompt = "帮我给 https://agent.oxvalue.ai/ 做一个 30s 中文宣传片"
     proj = derive_project_title(prompt)

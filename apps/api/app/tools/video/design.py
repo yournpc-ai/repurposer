@@ -750,10 +750,41 @@ async def prepare_video_materials(
             urls={url.strip() for url in args.material_urls} if args.material_urls else None,
             viewport=requested_viewport,
         ) if (web_ids or args.material_urls) else []
+        failed_web_urls: list[dict[str, str]] = []
         if args.material_urls:
-            requested = {url.strip() for url in args.material_urls}
-            if {(asset.meta or {}).get("capture_url") for asset in web_assets} != requested:
-                raise DesignError("the requested website has no usable completed capture")
+            requested = list(dict.fromkeys(url.strip() for url in args.material_urls if url.strip()))
+            ready_urls = {(asset.meta or {}).get("capture_url") for asset in web_assets}
+            missing_urls = [url for url in requested if url not in ready_urls]
+            if missing_urls:
+                web_rows = list((await db.scalars(
+                    select(Asset).where(
+                        Asset.project_id == project_id,
+                        Asset.user_id == owner_id,
+                        Asset.type == AssetType.WEB_PAGE,
+                    ).execution_options(populate_existing=True)
+                )).all())
+                by_url = {
+                    (row.meta or {}).get("capture_url"): row
+                    for row in web_rows
+                    if (row.meta or {}).get("capture_url") in missing_urls
+                }
+                for url in missing_urls:
+                    row = by_url.get(url)
+                    failed_web_urls.append({
+                        "url": url,
+                        "error": (
+                            row.processing_error
+                            if row and row.processing_error
+                            else "capture failed or produced no usable views"
+                        ),
+                    })
+                if not web_assets:
+                    details = ", ".join(
+                        f"{item['url']} ({item['error']})" for item in failed_web_urls[:4]
+                    )
+                    raise DesignError(
+                        f"the requested website has no usable completed capture ({details})"
+                    )
         if any(not (asset.meta or {}).get("shots") for asset in web_assets):
             raise DesignError("every webpage must have real captured views")
         for asset in web_assets:
@@ -903,6 +934,7 @@ async def prepare_video_materials(
         return {
             "resources": resources,
             **({"reference_documents": reference_documents} if reference_documents else {}),
+            **({"failed_web_urls": failed_web_urls} if failed_web_urls else {}),
             "context_keys": [f"snapshot:{snapshot.id}:{snapshot.digest}" for snapshot in snapshots],
             "media_files": len(images),
             "media_omitted": omitted,

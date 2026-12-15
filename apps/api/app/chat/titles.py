@@ -29,6 +29,15 @@ _URL_RE = re.compile(r"https?://[^\s<>\"'）)\]]+", re.IGNORECASE)
 _GENERIC_SUBDOMAINS = frozenset(
     {"www", "app", "agent", "web", "m", "mobile", "beta", "docs", "staging", "dev", "api", "studio", "get", "try"}
 )
+_NON_PRODUCT_DOMAIN_STEMS = frozenset(
+    {
+        "reddit", "x", "twitter", "producthunt", "ycombinator", "dev",
+        "youtube", "youtu", "tiktok", "instagram", "threads", "linkedin",
+        "facebook", "medium", "substack", "bilibili", "xiaohongshu",
+        "zhihu", "weibo", "weixin", "apple", "google", "github", "gitlab",
+        "notion", "figma",
+    }
+)
 _ZH_FILLER_RE = re.compile(
     r"^(?:请你?|麻烦你?|请?帮我(?:把|给)?|给我|帮我|我想(?:要)?(?:做|剪|生成|制作)?|我要(?:做|剪|制作)?|给|把)\s*"
 )
@@ -69,39 +78,67 @@ def _normalize_zh_task_phrase(text: str) -> str:
     return f"{normalized_verb}{rest}"
 
 
-def _format_domain_brand(host: str) -> str:
+def _domain_stem(host: str) -> str:
     clean = host.strip().lower().split(":")[0]
     parts = [p for p in clean.split(".") if p]
     if not parts:
         return ""
-    # Drop TLD (and common second-level TLDs like co.uk / com.cn)
     if len(parts) >= 3 and parts[-2] in {"co", "com", "org", "net", "edu", "gov"} and len(parts[-1]) == 2:
         core = parts[:-2]
     elif len(parts) >= 2:
         core = parts[:-1]
     else:
         core = parts
-    # Skip generic host prefixes such as www / agent / app when a deeper stem exists
     while len(core) > 1 and core[0] in _GENERIC_SUBDOMAINS:
         core = core[1:]
-    stem = core[-1] if core else parts[0]
+    return core[-1] if core else parts[0]
+
+
+def _format_domain_brand(host: str) -> str:
+    stem = _domain_stem(host)
+    if not stem:
+        return ""
     words = [w for w in re.split(r"[-_]+", stem) if w]
     if not words:
         return ""
-    formatted = " ".join(w if any(c.isupper() for c in w) else w.capitalize() for w in words)
-    return formatted
+    return " ".join(w if any(c.isupper() for c in w) else w.capitalize() for w in words)
+
+
+def _brand_from_platform_path(parsed: Any) -> str | None:
+    host = (parsed.netloc or "").strip().lower().split(":")[0]
+    segments = [seg for seg in (parsed.path or "").split("/") if seg]
+    # App Store: https://apps.apple.com/us/app/abvy-drink-alcohol-tracker/id6822179029
+    if host.endswith("apple.com") and "app" in segments:
+        idx = segments.index("app")
+        if idx + 1 < len(segments):
+            slug = segments[idx + 1]
+            if not slug.startswith("id"):
+                first_token = next((w for w in re.split(r"[-_]+", slug) if w), "")
+                if first_token and len(first_token) >= 2:
+                    return first_token if any(c.isupper() for c in first_token) else first_token.capitalize()
+    # GitHub / GitLab repo: https://github.com/owner/repo
+    if host in {"github.com", "www.github.com", "gitlab.com", "www.gitlab.com"} and len(segments) >= 2:
+        repo = segments[1]
+        if repo.lower() not in {"issues", "pulls", "discussions", "settings", "orgs", "topics"}:
+            return repo if any(c.isupper() for c in repo) else repo.capitalize()
+    return None
 
 
 def extract_url_brand(text: str) -> str | None:
-    """Return a readable brand name from the first URL in text, if any."""
-    match = _URL_RE.search(text or "")
-    if not match:
-        return None
-    parsed = urlparse(match.group(0))
-    if not parsed.netloc:
-        return None
-    brand = _format_domain_brand(parsed.netloc)
-    return brand or None
+    """Return the best product brand name from URLs in text, skipping community/social hosts."""
+    platform_fallback: str | None = None
+    for match in _URL_RE.finditer(text or ""):
+        parsed = urlparse(match.group(0))
+        if not parsed.netloc:
+            continue
+        stem = _domain_stem(parsed.netloc)
+        if stem and stem not in _NON_PRODUCT_DOMAIN_STEMS:
+            brand = _format_domain_brand(parsed.netloc)
+            if brand:
+                return brand
+        if platform_fallback is None:
+            platform_fallback = _brand_from_platform_path(parsed)
+    return platform_fallback
 
 
 def _truncate(text: str, max_len: int) -> str:

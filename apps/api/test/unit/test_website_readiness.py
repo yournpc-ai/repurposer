@@ -705,3 +705,96 @@ def test_recordings_and_additional_sources_share_one_prompt_budget():
     facts = _source_creation_facts(clips, others)
     assert len(json.dumps(facts, ensure_ascii=False).encode()) <= 14_500
     assert facts[-1] == {"snapshot_id":"cover", "kind":"image"}
+
+
+@pytest.mark.asyncio
+async def test_prepare_video_materials_preserves_succeeded_urls_when_another_fails(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.models.tables import AssetStatus, AssetType
+    from app.tools.video import design as design_mod
+    from app.tools.video import preparation as prep_mod
+    from app.pipeline import assets as assets_mod
+
+    owner_id, project_id = uuid4(), uuid4()
+    reddit_url = "https://www.reddit.com/r/SideProject/comments/1yc85sj/demo/"
+    abvy_url = "https://abvy.app/"
+    failed_asset = SimpleNamespace(
+        id=uuid4(),
+        type=AssetType.WEB_PAGE,
+        processing_status=AssetStatus.FAILED,
+        processing_error="dns resolved to internal address: www.reddit.com -> 2001::1",
+        meta={"capture_url": reddit_url},
+    )
+    ready_asset = SimpleNamespace(
+        id=uuid4(),
+        type=AssetType.WEB_PAGE,
+        processing_status=AssetStatus.COMPLETED,
+        processing_error=None,
+        meta={"capture_url": abvy_url, "shots": [{"storage_key": "k.png"}]},
+    )
+    web_snap = SimpleNamespace(
+        id=uuid4(),
+        kind="web",
+        digest="a" * 64,
+        meta={"url": abvy_url, "views": []},
+        duration_ticks=None,
+        asset_id=ready_asset.id,
+    )
+
+    class _FakeScalars:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    class _FakeDB:
+        async def scalars(self, _query):
+            return _FakeScalars([failed_asset, ready_asset])
+
+        async def commit(self):
+            return None
+
+    @asynccontextmanager
+    async def _fake_session():
+        yield _FakeDB()
+
+    monkeypatch.setattr(design_mod, "AsyncSessionLocal", _fake_session)
+    monkeypatch.setattr(assets_mod, "create_web_page_assets_committed_from_urls", AsyncMock())
+    monkeypatch.setattr(design_mod, "_ready_web_pages", AsyncMock(return_value=[ready_asset]))
+    monkeypatch.setattr(design_mod, "snapshot_web_asset", AsyncMock(return_value=web_snap))
+    monkeypatch.setattr(prep_mod, "snapshot_web_image_resources", AsyncMock(return_value=[]))
+    monkeypatch.setattr(design_mod, "_view_facts", lambda _pages: [])
+    monkeypatch.setattr(design_mod, "_view_media_inputs", AsyncMock(return_value=[]))
+    monkeypatch.setattr(design_mod, "_fixed_media_inputs", AsyncMock(return_value=[]))
+    monkeypatch.setattr(prep_mod, "canonical_resource", lambda snap, target=None: {"snapshot_id": str(snap.id), "kind": snap.kind})
+
+    args = SimpleNamespace(
+        material_reads=None,
+        asset_offset=None,
+        material_asset_ids=[],
+        material_urls=[reddit_url, abvy_url],
+        material_output_ids=[],
+        material_music_ids=[],
+        material_targets=[],
+        viewport=None,
+        video_observation="representative_frames",
+    )
+    facts, _images = await design_mod.prepare_video_materials(
+        owner_id=owner_id, project_id=project_id, args=args,
+    )
+    assert len(facts["resources"]) == 1
+    assert facts["resources"][0]["snapshot_id"] == str(web_snap.id)
+    assert facts["failed_web_urls"] == [
+        {"url": reddit_url, "error": "dns resolved to internal address: www.reddit.com -> 2001::1"}
+    ]
+
+    # When ALL requested URLs fail, still raise DesignError with exact failure details.
+    monkeypatch.setattr(design_mod, "_ready_web_pages", AsyncMock(return_value=[]))
+    with pytest.raises(design_mod.DesignError, match="www.reddit.com"):
+        await design_mod.prepare_video_materials(
+            owner_id=owner_id, project_id=project_id, args=args,
+        )
