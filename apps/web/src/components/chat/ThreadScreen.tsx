@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { apiFetch, WALLET_REFRESH_EVENT } from "@/lib/api"
@@ -37,6 +37,9 @@ import type { BriefAnswerItem } from "./domainTypes"
 
 function Journal({
   turns,
+  loading,
+  body,
+  footer,
   history,
   restored,
   onOpen,
@@ -46,6 +49,9 @@ function Journal({
   onFeedbackChange,
 }: {
   turns: Turn[]
+  loading: boolean
+  body?: ReactNode
+  footer: ReactNode
   history: Set<string>
   restored?: Turn
   onOpen: (id: string) => void
@@ -57,39 +63,63 @@ function Journal({
   const { viewport, scrollToEnd } = useMessageScroller()
   const newestId = turns.at(-1)?.turn_id
   useEffect(() => {
-    if (newestId) scrollToEnd()
-  }, [newestId, scrollToEnd])
+    if (!loading && newestId) scrollToEnd()
+  }, [loading, newestId, scrollToEnd])
   const workbench = useOptionalWorkbench()
   return (
     <MessageScroller>
-      <MessageScrollerViewport className="ui-th-lane scroll-fade-y thin-scroll">
-        <MessageScrollerContent
-          role="log"
-          aria-live="off"
-          data-has-minimap={(turns.length > 1 && !workbench?.isOpen) || undefined}
-          className="ui-th-col"
-        >
-          {turns.map((turn, i) => (
-            <TurnView
-              key={turn.turn_id}
-              turn={turn}
-              hydrated={history.has(turn.turn_id)}
-              restored={restored?.turn_id === turn.turn_id ? restored : undefined}
-              isLatestTurn={i === turns.length - 1}
-              onOpen={onOpen}
-              onSelect={send}
-              onUndo={onUndo && (() => onUndo(turn.turn_id))}
-              onRetry={i === turns.length - 1 ? resume : undefined}
-              onFeedbackChange={onFeedbackChange}
-            />
-          ))}
-        </MessageScrollerContent>
+      <MessageScrollerViewport className="ui-th-lane scroll-fade-top thin-scroll">
+        <div className="flex min-h-full flex-col">
+          {body ? (
+            <div className="min-h-0 flex-1">{body}</div>
+          ) : (
+            <MessageScrollerContent
+              role="log"
+              aria-live="off"
+              data-has-minimap={(turns.length > 1 && !workbench?.isOpen) || undefined}
+              className="ui-th-col min-h-0 flex-1"
+            >
+              {turns.map((turn, i) => (
+                <TurnView
+                  key={turn.turn_id}
+                  turn={turn}
+                  hydrated={history.has(turn.turn_id)}
+                  restored={restored?.turn_id === turn.turn_id ? restored : undefined}
+                  isLatestTurn={i === turns.length - 1}
+                  onOpen={onOpen}
+                  onSelect={send}
+                  onUndo={onUndo && (() => onUndo(turn.turn_id))}
+                  onRetry={i === turns.length - 1 ? resume : undefined}
+                  onFeedbackChange={onFeedbackChange}
+                />
+              ))}
+            </MessageScrollerContent>
+          )}
+          <div
+            data-slot="thread-composer-dock"
+            className="pointer-events-none sticky bottom-0 z-10 mt-auto w-full"
+          >
+            <div
+              className="pointer-events-auto relative w-full pt-5"
+              style={{
+                background:
+                  "linear-gradient(to bottom, transparent 0%, var(--background) 24px, var(--background) 100%)",
+              }}
+            >
+              <div className="relative mx-auto w-full max-w-3xl px-4 pb-4 md:px-6">
+                <MessageScrollerButton className="bottom-full mb-3" />
+                {footer}
+              </div>
+            </div>
+          </div>
+        </div>
       </MessageScrollerViewport>
-      <TurnMinimap
-        turns={turns.map((t, i) => ({ id: t.turn_id, index: i + 1, preview: t.user.text ?? "" }))}
-        viewportRef={viewport}
-      />
-      <MessageScrollerButton />
+      {!body && (
+        <TurnMinimap
+          turns={turns.map((t, i) => ({ id: t.turn_id, index: i + 1, preview: t.user.text ?? "" }))}
+          viewportRef={viewport}
+        />
+      )}
     </MessageScroller>
   )
 }
@@ -473,93 +503,101 @@ export function ThreadScreen({
     workbench.registerSendHandler((text) => sendTextRef.current(text))
     return () => workbench.registerSendHandler?.(null)
   }, [workbench])
+  const dockFooter = (
+    <>
+      {active && reconnecting && (
+        <div role="status" className="pb-2 text-center text-xs text-muted-foreground">{t("chat.reconnecting")}</div>
+      )}
+      {showDock && dock && (
+        <div data-slot="question-dock" className="-mx-2 px-2 pb-2.5 pt-1">
+          <QuestionDock
+            key={dock.id}
+            kind="question"
+            projectId={projectId}
+            answering={busy}
+            question={dock.question.question ?? ""}
+            inputKind={dock.question.input_kind}
+            upload={dock.question.upload}
+            options={dock.question.options ?? []}
+            items={dock.question.items}
+            mediaApproval={dock.approval}
+            recommendedId={dock.question.recommended_id}
+            referenceImages={dock.question.reference_images}
+            groupDigest={dock.question.group_digest}
+            groupAnswers={answers}
+            onGroupAnswersChange={changeAnswers}
+            onAnswer={(option_id) => void answer({ kind: "option", option_id })}
+            onUploadAnswer={(asset_ids, text) =>
+              void answer({ kind: "upload", asset_ids, ...(text ? { text } : {}) })
+            }
+            onBail={() => void answer({ kind: "bail", answers, group_digest: dock.question.group_digest })}
+            onGroupSubmit={(items) =>
+              void answer({ kind: "group", answers: items, group_digest: dock.question.group_digest })
+            }
+            onFoldedChange={setDockFolded}
+            onFreeform={
+              dock.question.allow_freeform
+                ? (text) => {
+                    const option = matchOptionByText(text, dock.question.options ?? [])
+                    void answer(option ? { kind: "option", option_id: option.id } : { kind: "freeform", text })
+                  }
+                : undefined
+            }
+          />
+        </div>
+      )}
+      {showComposer && (
+        <ThreadComposer
+          projectId={projectId}
+          conversationId={cid}
+          empty={!turns.length}
+          chatBusy={busy || active}
+          canStop={(busy || active) && !stopRequested}
+          editorRef={editorRef}
+          selection={selection}
+          reasoningEffort={reasoningEffort}
+          setReasoningEffort={setReasoningEffort}
+          chatOutputs={chatOutputs}
+          handleStop={() => {
+            setStopRequested(true)
+            if (active && latest) void stopTurn(latest)
+            else pendingStop.current = true
+          }}
+          send={send}
+        />
+      )}
+    </>
+  )
+  const fallbackBody = loading
+    ? (showSkeleton ? <ThreadLoadingSkeleton label={t("common.loading")} /> : <div className="min-h-0 flex-1" />)
+    : failed
+      ? (
+        <div className="flex h-full items-center justify-center p-6">
+          <Button onClick={() => setAttempt((n) => n + 1)}>{t("common.retryHistory")}</Button>
+        </div>
+      )
+      : undefined
   return (
     <div className="ui-th-body" data-slot="agent-thread">
       <div className="min-h-0 flex-1">
-        {loading ? (
-          showSkeleton ? <ThreadLoadingSkeleton label={t("common.loading")} /> : null
-        ) : failed ? (
-          <Button onClick={() => setAttempt((n) => n + 1)}>{t("common.retryHistory")}</Button>
-        ) : (
-          <MessageScrollerProvider>
-            <Journal
-              turns={turns}
-              history={history.current}
-              restored={restored.current}
-              onOpen={open}
-              onUndo={canRewind ? setRewindId : undefined}
-              send={(text) => void send({ text })}
-              resume={busy || active ? undefined : () => {
-                if (latest) history.current.delete(latest.turn_id)
-                void execute(`/api/v1/chat/conversations/${cid}/resume`, {})
-              }}
-              onFeedbackChange={(messageId, feedback) => dispatch({ type: "feedback", messageId, feedback })}
-            />
-          </MessageScrollerProvider>
-        )}
-      </div>
-      <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 md:px-6">
-        {active && reconnecting && (
-          <div role="status" className="pb-2 text-center text-xs text-muted-foreground">{t("chat.reconnecting")}</div>
-        )}
-        {showDock && dock && (
-          <div data-slot="question-dock" className="-mx-2 px-2 pb-2.5 pt-1">
-            <QuestionDock
-              key={dock.id}
-              kind="question"
-              projectId={projectId}
-              answering={busy}
-              question={dock.question.question ?? ""}
-              inputKind={dock.question.input_kind}
-              upload={dock.question.upload}
-              options={dock.question.options ?? []}
-              items={dock.question.items}
-              mediaApproval={dock.approval}
-              recommendedId={dock.question.recommended_id}
-              referenceImages={dock.question.reference_images}
-              groupDigest={dock.question.group_digest}
-              groupAnswers={answers}
-              onGroupAnswersChange={changeAnswers}
-              onAnswer={(option_id) => void answer({ kind: "option", option_id })}
-              onUploadAnswer={(asset_ids, text) =>
-                void answer({ kind: "upload", asset_ids, ...(text ? { text } : {}) })
-              }
-              onBail={() => void answer({ kind: "bail", answers, group_digest: dock.question.group_digest })}
-              onGroupSubmit={(items) =>
-                void answer({ kind: "group", answers: items, group_digest: dock.question.group_digest })
-              }
-              onFoldedChange={setDockFolded}
-              onFreeform={
-                dock.question.allow_freeform
-                  ? (text) => {
-                      const option = matchOptionByText(text, dock.question.options ?? [])
-                      void answer(option ? { kind: "option", option_id: option.id } : { kind: "freeform", text })
-                    }
-                  : undefined
-              }
-            />
-          </div>
-        )}
-        {showComposer && (
-          <ThreadComposer
-            projectId={projectId}
-            conversationId={cid}
-            empty={!turns.length}
-            chatBusy={busy || active}
-            canStop={(busy || active) && !stopRequested}
-            editorRef={editorRef}
-            selection={selection}
-            reasoningEffort={reasoningEffort}
-            setReasoningEffort={setReasoningEffort}
-            chatOutputs={chatOutputs}
-            handleStop={() => {
-              setStopRequested(true)
-              if (active && latest) void stopTurn(latest)
-              else pendingStop.current = true
+        <MessageScrollerProvider>
+          <Journal
+            turns={turns}
+            loading={loading}
+            body={fallbackBody}
+            footer={dockFooter}
+            history={history.current}
+            restored={restored.current}
+            onOpen={open}
+            onUndo={canRewind ? setRewindId : undefined}
+            send={(text) => void send({ text })}
+            resume={busy || active ? undefined : () => {
+              if (latest) history.current.delete(latest.turn_id)
+              void execute(`/api/v1/chat/conversations/${cid}/resume`, {})
             }}
-            send={send}
+            onFeedbackChange={(messageId, feedback) => dispatch({ type: "feedback", messageId, feedback })}
           />
-        )}
+        </MessageScrollerProvider>
       </div>
       {cid && rewindId && (
         <RewindConfirmDialog

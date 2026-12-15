@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 import { HeadContent, Scripts, createRootRoute, Outlet } from "@tanstack/react-router"
 import { createServerFn } from "@tanstack/react-start"
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools"
@@ -77,6 +78,27 @@ export const Route = createRootRoute({
 
 function RootComponent() {
   const { lang } = Route.useLoaderData()
+  useEffect(() => {
+    const timers = new WeakMap<Element, number>()
+    const onScroll = (event: Event) => {
+      const target = event.target === document ? document.documentElement : event.target
+      if (!(target instanceof Element)) return
+      if (!target.hasAttribute("data-scrolling")) {
+        target.setAttribute("data-scrolling", "")
+      }
+      const prev = timers.get(target)
+      if (prev !== undefined) window.clearTimeout(prev)
+      timers.set(
+        target,
+        window.setTimeout(() => {
+          target.removeAttribute("data-scrolling")
+          timers.delete(target)
+        }, 800),
+      )
+    }
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true })
+    return () => document.removeEventListener("scroll", onScroll, { capture: true })
+  }, [])
   return (
     <ThemeProvider>
       <I18nProvider lang={lang}>

@@ -43,27 +43,37 @@
   }
 }
 
-/* Shared by the document and nested scrollports. Touch keeps the native indicator. */
+/* Shared by the document and nested scrollports. Auto-hides at rest without
+ * layout shift (the track keeps its fixed width; only the thumb color changes).
+ * Chromium 121+ drops ::-webkit-scrollbar whenever scrollbar-width/color is
+ * non-auto, so standard scrollbar properties live strictly in @supports not. */
 @utility thin-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--foreground) 28%, transparent) transparent;
+  @supports not selector(::-webkit-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+
+    &[data-scrolling] {
+      scrollbar-color: color-mix(in srgb, var(--foreground) 28%, transparent) transparent;
+    }
+  }
 
   @media (pointer: fine) and (forced-colors: none) {
     @supports selector(::-webkit-scrollbar) {
-      scrollbar-width: auto;
-      scrollbar-color: auto;
       &::-webkit-scrollbar { width: 10px; height: 10px; }
       &::-webkit-scrollbar-track, &::-webkit-scrollbar-corner { background: transparent; }
       &::-webkit-scrollbar-thumb {
         border: 3px solid transparent;
         border-radius: 999px;
+        background: transparent padding-box;
+      }
+      &[data-scrolling]::-webkit-scrollbar-thumb {
         background: color-mix(in srgb, var(--foreground) 28%, transparent) padding-box;
       }
       &::-webkit-scrollbar-thumb:hover {
-        background-color: color-mix(in srgb, var(--foreground) 46%, transparent);
+        background: color-mix(in srgb, var(--foreground) 46%, transparent) padding-box;
       }
       &::-webkit-scrollbar-thumb:active {
-        background-color: color-mix(in srgb, var(--foreground) 60%, transparent);
+        background: color-mix(in srgb, var(--foreground) 60%, transparent) padding-box;
       }
     }
   }
@@ -166,7 +176,11 @@
  * never reaching floating chrome) is real padding / a header band.
  */
 @utility scroll-fade-y {
-  mask-image: linear-gradient(to bottom, transparent, black 16px, black calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, black 16px, black calc(100% - 20px), transparent);
+}
+
+@utility scroll-fade-top {
+  mask-image: linear-gradient(to bottom, transparent, black 16px, black 100%);
 }
 
 /* No scrollbar — app-shell scrollports that must not show chrome at all

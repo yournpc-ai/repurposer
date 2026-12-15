@@ -2885,12 +2885,8 @@ const zh: Resources = {
     },
     inspector: {
       emptyTitle: "暂无可检视素材",
-      emptyText: "上传图片、视频或采集网页截图后，可在这里检视画面并框选区域直接引用回对话。",
-      selectRegion: "框选区域",
-      selectingRegion: "正在框选区域",
+      emptyText: "上传图片、视频或采集网页截图后，可在这里预览并引用回对话。",
       citeInChat: "引用到对话",
-      citeRegionInChat: "引用此区域到对话",
-      dragRegionHint: "在画面上拖动框选区域，点击即可引用回输入框。",
       assetsGroup: "项目素材",
       outputsGroup: "已交付视频",
       regionCited: "已引用到输入框",

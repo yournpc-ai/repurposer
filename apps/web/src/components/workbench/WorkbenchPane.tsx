@@ -20,7 +20,6 @@ import {
 import {
   Check,
   Copy,
-  Crop,
   Crosshair,
   Download,
   FileText,
@@ -1871,7 +1870,7 @@ function MarkdownArtifactView({
           {t(copied ? "common.copied" : "common.copy")}
         </Button>
       </div>
-      <div className="flex-1 overflow-y-auto px-7 py-6 thin-scroll">
+      <div className="flex-1 overflow-y-auto px-7 pt-6 pb-12 thin-scroll">
         <article className="ui-th-message ui-markdown max-w-none text-[14px] leading-[1.78] text-foreground [&_h1]:pr-20">
           {!hasLeadingH1 ? <h1>{title}</h1> : null}
           {subtitle && !content.includes(subtitle) ? (
@@ -1969,52 +1968,17 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
     visualAssets[0] ??
     null
 
-  const mediaRef = useRef<HTMLVideoElement | HTMLImageElement | null>(null)
-  const [selecting, setSelecting] = useState(
-    () => activeItem?.mediaType !== "video",
-  )
-  const [region, setRegion] = useState<MediaRegionSelection | null>(null)
-
-  useEffect(() => {
-    setRegion(null)
-    setSelecting(activeItem?.mediaType !== "video")
-  }, [activeItem?.id, activeItem?.mediaType])
-
-  const handleToggleSelect = () => {
-    setSelecting((prev) => {
-      const next = !prev
-      if (
-        next &&
-        mediaRef.current instanceof HTMLVideoElement &&
-        !mediaRef.current.paused
-      ) {
-        mediaRef.current.pause()
-      }
-      if (!next) setRegion(null)
-      return next
+  const handleCite = useCallback(() => {
+    if (!activeItem) return
+    const ok = citeMention({
+      type: "asset",
+      id: activeItem.citeAssetId,
+      label: activeItem.label,
     })
-  }
-
-  const handleCite = useCallback(
-    (includeRegion: boolean) => {
-      if (!activeItem) return
-      const mentionLabel =
-        includeRegion && region
-          ? `${activeItem.label} · ${formatRegionPixelTag(region)}`
-          : activeItem.label
-      const ok = citeMention({
-        type: "asset",
-        id: activeItem.citeAssetId,
-        label: mentionLabel,
-        ...(includeRegion && region ? { region } : {}),
-      })
-      if (ok) {
-        toast.success(t("workbench.inspector.regionCited"))
-        if (includeRegion) setRegion(null)
-      }
-    },
-    [activeItem, citeMention, region, t],
-  )
+    if (ok) {
+      toast.success(t("workbench.inspector.regionCited"))
+    }
+  }, [activeItem, citeMention, t])
 
   const audio = workbench?.assets.find(asset => asset.id === assetId && asset.type === "audio")
   if (audio?.file_url) {
@@ -2046,34 +2010,15 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
           <div className="truncate text-xs font-medium text-foreground">
             {activeItem.label}
           </div>
-          <p className="text-[11px] text-muted-foreground">
-            {t("workbench.inspector.dragRegionHint")}
-          </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button
             size="sm"
-            variant={selecting ? "primary" : "secondary"}
-            icon={<Crop className="size-3.5" />}
-            onClick={handleToggleSelect}
-          >
-            {t(
-              selecting
-                ? "workbench.inspector.selectingRegion"
-                : "workbench.inspector.selectRegion",
-            )}
-          </Button>
-          <Button
-            size="sm"
             variant="secondary"
             icon={<MessageSquarePlus className="size-3.5" />}
-            onClick={() => handleCite(Boolean(region))}
+            onClick={handleCite}
           >
-            {t(
-              region
-                ? "workbench.inspector.citeRegionInChat"
-                : "workbench.inspector.citeInChat",
-            )}
+            {t("workbench.inspector.citeInChat")}
           </Button>
           <a
             href={activeItem.url}
@@ -2092,44 +2037,24 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
         </div>
       </div>
 
-      <div className="relative flex min-h-[240px] w-full flex-1 items-center justify-center overflow-hidden rounded-lg border border-subtle bg-black/90">
+      <div className="relative flex min-h-[240px] w-full flex-1 items-center justify-center overflow-hidden rounded-lg border border-subtle bg-muted/30 p-3">
         {activeItem.mediaType === "video" ? (
           <video
             key={activeItem.id}
-            ref={(el) => {
-              mediaRef.current = el
-            }}
             src={activeItem.url}
-            controls={!selecting}
+            controls
             playsInline
-            className="max-h-[460px] w-full object-contain"
+            className="max-h-full max-w-full rounded object-contain"
           />
         ) : (
           <img
             key={activeItem.id}
-            ref={(el) => {
-              mediaRef.current = el
-            }}
             src={activeItem.url}
             alt={activeItem.label}
             draggable={false}
-            className="max-h-[460px] w-full select-none object-contain"
+            className="max-h-full max-w-full rounded select-none object-contain"
           />
         )}
-        <MediaRegionSelectionOverlay
-          mediaRef={mediaRef}
-          control={{
-            enabled: selecting,
-            value: region,
-            onChange: setRegion,
-            onReselect: () => setRegion(null),
-            onCancel: () => {
-              setRegion(null)
-              setSelecting(false)
-            },
-            onDone: () => handleCite(true),
-          }}
-        />
       </div>
 
       {visualAssets.length > 1 ? (
@@ -2318,9 +2243,6 @@ function FrameArtifactView({
   const { projectId, citeMention } = useWorkbench()
   const [url, setUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
-  const [selecting, setSelecting] = useState(true)
-  const [region, setRegion] = useState<MediaRegionSelection | null>(null)
-  const imageRef = useRef<HTMLImageElement | null>(null)
   const label = title?.trim() || t("mentions.types.proposal_frame")
 
   useEffect(() => {
@@ -2328,7 +2250,6 @@ function FrameArtifactView({
     let objectUrl = ""
     setUrl(null)
     setFailed(false)
-    setRegion(null)
     const path = `/api/v1/chat/projects/${projectId}/style-frames/${snapshotId}`
     void apiFetch(path, { signal: controller.signal, toast: false })
       .then(async (res) => {
@@ -2347,25 +2268,16 @@ function FrameArtifactView({
     }
   }, [projectId, snapshotId])
 
-  const handleCite = useCallback(
-    (includeRegion: boolean) => {
-      const mentionLabel =
-        includeRegion && region
-          ? `${label} · ${formatRegionPixelTag(region)}`
-          : label
-      const ok = citeMention({
-        type: "proposal_frame",
-        id: snapshotId,
-        label: mentionLabel,
-        ...(includeRegion && region ? { region } : {}),
-      })
-      if (ok) {
-        toast.success(t("workbench.inspector.regionCited"))
-        if (includeRegion) setRegion(null)
-      }
-    },
-    [citeMention, label, region, snapshotId, t],
-  )
+  const handleCite = useCallback(() => {
+    const ok = citeMention({
+      type: "proposal_frame",
+      id: snapshotId,
+      label,
+    })
+    if (ok) {
+      toast.success(t("workbench.inspector.regionCited"))
+    }
+  }, [citeMention, label, snapshotId, t])
 
   return (
     <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 thin-scroll">
@@ -2374,40 +2286,15 @@ function FrameArtifactView({
           <div className="truncate text-xs font-medium text-foreground">
             {label}
           </div>
-          <p className="text-[11px] text-muted-foreground">
-            {t("workbench.inspector.dragRegionHint")}
-          </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button
             size="sm"
-            variant={selecting ? "primary" : "secondary"}
-            icon={<Crop className="size-3.5" />}
-            onClick={() => {
-              setSelecting((prev) => {
-                const next = !prev
-                if (!next) setRegion(null)
-                return next
-              })
-            }}
-          >
-            {t(
-              selecting
-                ? "workbench.inspector.selectingRegion"
-                : "workbench.inspector.selectRegion",
-            )}
-          </Button>
-          <Button
-            size="sm"
             variant="secondary"
             icon={<MessageSquarePlus className="size-3.5" />}
-            onClick={() => handleCite(Boolean(region))}
+            onClick={handleCite}
           >
-            {t(
-              region
-                ? "workbench.inspector.citeRegionInChat"
-                : "workbench.inspector.citeInChat",
-            )}
+            {t("workbench.inspector.citeInChat")}
           </Button>
           {url ? (
             <a
@@ -2426,7 +2313,7 @@ function FrameArtifactView({
         </div>
       </div>
 
-      <div className="relative flex min-h-[320px] w-full flex-1 items-center justify-center overflow-hidden rounded-lg border border-subtle bg-black/90 p-3">
+      <div className="relative flex min-h-[320px] w-full flex-1 items-center justify-center overflow-hidden rounded-lg border border-subtle bg-muted/30 p-3">
         {failed ? (
           <EmptyState
             bare
@@ -2435,29 +2322,12 @@ function FrameArtifactView({
             text={label}
           />
         ) : url ? (
-          <>
-            <img
-              ref={imageRef}
-              src={url}
-              alt={label}
-              draggable={false}
-              className="max-h-full max-w-full select-none object-contain"
-            />
-            <MediaRegionSelectionOverlay
-              mediaRef={imageRef}
-              control={{
-                enabled: selecting,
-                value: region,
-                onChange: setRegion,
-                onReselect: () => setRegion(null),
-                onCancel: () => {
-                  setRegion(null)
-                  setSelecting(false)
-                },
-                onDone: () => handleCite(true),
-              }}
-            />
-          </>
+          <img
+            src={url}
+            alt={label}
+            draggable={false}
+            className="max-h-full max-w-full rounded select-none object-contain"
+          />
         ) : (
           <Spinner size={24} label={t("common.loading")} />
         )}

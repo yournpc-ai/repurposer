@@ -80,7 +80,9 @@ export function MessageScrollerViewport({ className, ...props }: DivProps) {
         if (illustrated && illustrated !== pastReply.current) {
           const rect = illustrated.getBoundingClientRect()
           const top = el.getBoundingClientRect().top
-          const target = el.scrollTop + Math.max(rect.top - top - 24, rect.bottom - top - el.clientHeight + 24)
+          const dock = el.querySelector<HTMLElement>("[data-slot=thread-composer-dock]")
+          const visibleHeight = Math.max(120, el.clientHeight - (dock?.offsetHeight ?? 0))
+          const target = el.scrollTop + Math.max(rect.top - top - 24, rect.bottom - top - visibleHeight + 24)
           el.scrollTop = Math.min(el.scrollHeight, target)
         } else el.scrollTop = el.scrollHeight
       }
@@ -94,7 +96,7 @@ export function MessageScrollerViewport({ className, ...props }: DivProps) {
   }, [following, measure, pastReply, viewport])
 
   return <div {...props} ref={viewport} tabIndex={0} data-slot="message-scroller-viewport"
-    className={cn("size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain contain-content", className)}
+    className={cn("size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain", className)}
     onWheel={(event) => {
       intent()
       if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) following.current = false
@@ -121,7 +123,7 @@ export function MessageScrollerItem({ className, ...props }: DivProps) {
   return <div data-slot="message-scroller-item" className={cn("min-w-0 shrink-0", className)} {...props} />
 }
 
-export function MessageScrollerButton() {
+export function MessageScrollerButton({ className }: { className?: string } = {}) {
   const { t } = useTranslation()
   const { away, scrollToEnd } = useMessageScroller()
   if (!away) return null
@@ -136,7 +138,10 @@ export function MessageScrollerButton() {
         ["--radius" as string]: "9999px",
         ["--size" as string]: "32px",
       }}
-      className="inset-s-1/2 bottom-3 z-20 size-8 -translate-x-1/2 rounded-full border border-border bg-background/95 shadow-sm backdrop-blur-sm"
+      className={cn(
+        "inset-s-1/2 bottom-3 z-20 size-8 -translate-x-1/2 rounded-full border border-border bg-background/95 shadow-sm backdrop-blur-sm",
+        className,
+      )}
       onClick={() => scrollToEnd()}
     />
   )

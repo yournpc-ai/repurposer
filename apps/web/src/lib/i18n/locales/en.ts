@@ -2966,12 +2966,8 @@ const en = {
     },
     inspector: {
       emptyTitle: "No media assets yet",
-      emptyText: "Upload images, videos, or capture webpages in chat to inspect frames and annotate regions here.",
-      selectRegion: "Select region",
-      selectingRegion: "Selecting region",
+      emptyText: "Upload images, videos, or capture webpages in chat to inspect and cite them here.",
       citeInChat: "Cite in chat",
-      citeRegionInChat: "Cite region in chat",
-      dragRegionHint: "Drag on the preview to select a region, then cite it in chat.",
       assetsGroup: "Project assets",
       outputsGroup: "Delivered videos",
       regionCited: "Added reference to composer",
