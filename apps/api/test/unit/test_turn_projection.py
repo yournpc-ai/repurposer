@@ -805,3 +805,24 @@ def test_repair_done_after_inline_ask_stays_in_pre_ask_run_and_keeps_ask_active(
     assert after["status"] == "awaiting_user_reply"
     changes = list(turn_changes(before, after))
     assert any(event == "work.item.update" and payload["item"]["id"] == items[1]["id"] for event, payload in changes)
+
+    # Once the user answers 7 minutes later, seq=5 (repairDone created before the answer)
+    # must STILL stay in the pre-ask run instead of spawning a stale post-ask thinking row.
+    answered_at = (EPOCH + timedelta(seconds=450)).isoformat()
+    ask_answered = message(
+        4,
+        10,
+        {"inline": True, "ask": {"prose": ""}},
+        "确认按这份编导稿开机制作吗？",
+        id=ask.id,
+        question={"kind": "question", "question": "确认按这份编导稿开机制作吗？", "options": [{"id": "start", "label": "按稿开工"}]},
+        answer={"kind": "option", "option_id": "start", "answered_at": answered_at},
+    )
+    resumed = project_turn(
+        opening, [opening, note, act, ask_answered, repair], latest=True, outputs={}, jobs={}, feedback={}
+    )
+    resumed_items = resumed["work"]["items"]
+    assert [it["kind"] for it in resumed_items] == ["note", "action_run", "inline_ask"]
+    assert resumed_items[1]["summary"] == "核对创作要求、换了个方式"
+    assert resumed_items[2]["status"] == "answered"
+    assert resumed["status"] == "working"

@@ -241,6 +241,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
     work_finished = None
     run_anchor = str(opening.id)
     last_boundary_seq = opening.seq or 0
+    ask_answered_at: dict[str, int] = {}
     media = {}
     represented = set()
     retry_keys = {}
@@ -295,13 +296,17 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                     represented.add(key)
                 # TerminalAccepted emits repairDone right after ask_user(inline=true)
                 # persists its question row, so the repair receipt can carry a seq
-                # after the unanswered inline_ask. Keep it on the pre-ask run so the
-                # inline_ask remains the live tail ("正在向用户提问").
+                # after the inline_ask (both while unanswered and after the user
+                # answers later). Keep it on the pre-ask run whenever it was
+                # recorded before any answer timestamp.
                 if (
                     frame.get("kind") == "repair"
                     and items
                     and items[-1]["kind"] == "inline_ask"
-                    and items[-1]["status"] == "awaiting_user"
+                    and (
+                        items[-1]["id"] not in ask_answered_at
+                        or at <= ask_answered_at[items[-1]["id"]]
+                    )
                 ):
                     pending_ask = items.pop()
                     lead_note = (
@@ -351,13 +356,15 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                     "status": "awaiting_user",
                 }
                 if row.answer:
+                    answered_ms = milliseconds(row.answer["answered_at"])
+                    ask_answered_at[mid] = answered_ms
                     item.update(
                         status="skipped" if row.answer["kind"] == "bail" else "answered",
                         answer_summary=" · ".join(
                             p["answer"] for p in question_pairs(row.question, row.answer)
                         ),
                     )
-                    waited += max(0, milliseconds(row.answer["answered_at"]) - at)
+                    waited += max(0, answered_ms - at)
                 items.append(item)
                 run_anchor = mid
                 last_boundary_seq = max(last_boundary_seq, row.seq or 0)
