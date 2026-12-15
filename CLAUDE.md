@@ -63,7 +63,7 @@ Use Hugeicons (`@/components/ui/icons` or `@hugeicons/core-free-icons` for affec
 1. **五面一体（统一正交 Clip 语法）**：实拍视频、图片、官网实录、原生文字/图形（统一 `TextObject` 原生 HTML+CSS 渲染管线：纯文字零额外包裹，描边/阴影用 CSS grid 同格分层防啃字），以及确定性 HTML/SVG/D3/Canvas2D/WebGL 代码动效（一等 `ProgramObject`），落到时间线上都是**同一个 Clip**，正交共享同一套轨道、蒙版与跨层 Track Matte、关键帧动效、转场、变速、色彩调色（`set_color_grade`）、全片光学与物理介质后处理（`set_post_process`）、局部调整层（`insert_adjustment`）及四总线音频管线；绝不为动效、音效或特定片种另建分裂的执行、预览或交付链。
 2. **彻底 Agentic 与做减法（Inspire, Don't Constrain）**：信任强 LLM 的导演判断与审美选择。不在代码层暗中硬编码创作偏好（如绝不给旁白字幕硬编码 `karaoke_focus`，由模型按题材、所载 Skill 与用户意图自由选预设或手写样式），不在代码层堆叠隐形门禁、字面校验或平行状态机；彻底禁止恢复 Plan / DAG / Graph 固定流水线。模型管导演判断与视听审美，服务端守确定性工程边界（权限、参数、版本、审计、计费与渲染一致性）。系统提示词与工艺 Skill 只立世界级品位标尺、精准命名平庸敌人，贯彻「真实素材/实录 → 原生代码引擎直出 B-roll/动效 → 付费 AI 生成按需精准兜底」优先级。
 3. **打开 AI 之前（共同过稿 → 默认交付 → 续改直通 → 线性回溯）**：普通新片先取证并带着有态度的推荐回来，有核心分叉经 `ask_user` 讨论；开工前按需试排单张代表性风格帧（单行 ≤120 字图注）并呈交双栏编导稿（左侧简短导读，右侧分行定调 + 横向 `ScriptFlow` + 拍点级分镜）。整稿获批后默认进入 `delivery`：同批冻结账本与批量落轨 → 一次无参整片 `preview()` → 独立审片 `review_video`（继承当前会话思考深度，二审硬伤清零强制收敛）→ 自动 `export_video()` 交付 MP4。已有成片续改（`status="edit"` 且无待审提案）隐藏 `record_creative_decision` 且禁止自撤权限，直接局改预览；任意 user opening 支持「回溯到此节点（Rewind）」线性无损回退（软标 `retracted`，保留历史版本与不可退扣费记录）。
-4. **统一 Markdown 媒介协议与冷静工作台**：全面放开标准 GFM Markdown；风格帧 `![图注](#workbench:frame/<id>)`、成片 `![片名](#workbench:output/<id>)`、草稿与时间点 `[新版预览](#workbench:version/<vid>)`、`[0:34 这一拍](#workbench:version/<vid>?t=34)` 统一由模型在正文自然位置自由落位，前端原位渲染并自动去重。右侧采用 **Workbench Home** 分类首页与编导稿 Tab 原地去重；左侧 Sidebar 冷静单色（`Running`/`Idle` + `Show N More`，无「查看全部项目」，仅运行中与阻塞问答展示图标，静止会话安静显示相对时间）。产品文案与页面 Meta 标题克制自然，不滥用破折号（`—` / `——`）。
+4. **统一 Markdown 媒介协议、冷静工作台与公开分享**：全面放开标准 GFM Markdown；风格帧 `![图注](#workbench:frame/<id>)`、成片 `![片名](#workbench:output/<id>)`、草稿与时间点 `[新版预览](#workbench:version/<vid>)`、`[0:34 这一拍](#workbench:version/<vid>?t=34)` 统一由模型在正文自然位置自由落位，前端原位渲染并自动去重。右侧采用 **Workbench Home** 分类首页与编导稿 Tab 原地去重；成片页（`OutputArtifactView`）与实时预览台（`LiveRuntimeIframePlayer`）彻底统一（同套点选/框选自动引用 + 悬停滑走提示胶囊 + 纯数字分幕节拍带 + 后端 `audio_windows` 真音轨驱动的 Voice Orb/配乐/音效实时可视化 + 一致的下载与「导出并分享」免登录公开页 `/v/$token`）；左侧 Sidebar 冷静单色（`Running`/`Idle` + `Show N More`，未读蓝点与相对时间互斥，切会话后台运行态接力不掉回空闲）。用户上传图片在气泡上方紧凑横向展示，主动 Stop 不回填输入框。产品文案与页面 Meta 标题克制自然，不滥用破折号（`—` / `——`）。
 
 ## Composer、Chat 与产品定位
 
@@ -111,7 +111,7 @@ t("home.allProjects", { count: projects.length })
 
 - `/` is the **public landing page** (no sidebar); the sidebar studio lives under the `_app` **pathless layout route** (`src/routes/_app.tsx` holds `SidebarProvider`/`AppSidebar`/`SidebarInset`). `__root.tsx` keeps only providers + `Toaster`.
 - The studio home is `/home` (`_app.home.tsx`); other app pages keep flat URLs (`_app.projects.tsx` → `/projects`, `_app.projects.$id.tsx` → `/projects/$id`, …).
-- `AuthProvider` public paths: `/` only. Everything under `_app` sits behind the login wall automatically.
+- `AuthProvider` public paths: `/`, `/s/$slug` (public showcase demos), `/v/$token` (public shareable video pages), `/terms`, and `/privacy`. Everything under `_app` sits behind the login wall automatically.
 - **Dynamic links**: TanStack Router enforces literal type constraints on `to`:
 ```tsx
 <Link to="/projects/$id" params={{ id: project.id }} />

@@ -75,9 +75,9 @@ flowchart TD
 
 ## 4. 页面与交互
 
-工作台默认首页采用 **Workbench Home 分类索引**（顶部 Tab 栏常驻极简 Home 键，支持实时搜索、最新成片/草稿与曲库/音色库快捷入口，以及「成片与草稿 / 编导稿 / 项目素材」三分组；音频素材优先显示口播摘录而非内部哈希文件名）。编导稿 Tab 按类型原地去重，始终只占 1 个最新编导稿 Tab 位（旧稿归档在首页「编导稿」分组及历史消息链接中随时可切换）；右侧 `MarkdownArtifactView` 与聊天 `AssistantText` 完整放开标准 GFM Markdown，并内置零依赖横向流程卡片组件 `ScriptFlow` 渲染编导稿中的 `mermaid flowchart LR` 结构总览。
+工作台默认首页采用 **Workbench Home 分类索引**（顶部 Tab 栏常驻极简 Home 键，支持实时搜索、最新成片/草稿与曲库/音色库快捷入口，以及「成片与草稿 / 编导稿 / 项目素材」三分组；音频素材优先显示口播摘录而非内部哈希文件名，采集到的官网截图保留在工作台可随时查阅）。编导稿 Tab 按类型原地去重，始终只占 1 个最新编导稿 Tab 位（旧稿归档在首页「编导稿」分组及历史消息链接中随时可切换）；右侧 `MarkdownArtifactView` 与聊天 `AssistantText` 完整放开标准 GFM Markdown，并内置零依赖横向流程卡片组件 `ScriptFlow` 等比缩放渲染编导稿中的 `mermaid flowchart LR` 结构总览。成片详情（`OutputArtifactView`）与实时预览台（`LiveRuntimeIframePlayer`）彻底统一：共享点选（`Crosshair`）+ 框选（`Scan`）自动带像素坐标引用进 Composer 并弹出全局 Toast、底部选区提示胶囊在指针移入画布时平滑滑走不遮挡画面、纯数字编号分幕节拍带、由后端 `storyboard.audio_windows` 精准门控的 Voice Orb / 配乐 / 音效三路实时声学可视化，以及顶部一致的 MP4 下载与「导出并分享」免登录公开页（`/v/$token`）入口。
 
-左侧 Sidebar 采用 Antigravity 风格分组（`Running` / `Idle` + `Show N More` / `Show Less`，无底部「查看全部项目」），会话项右侧保持极简克制：仅在真正运行中（`working` 动效点）或卡在阻塞式问答/授权（`awaiting_input` 问号与提示点）时展示状态图标，其余静止会话（含交完编导稿、普通空闲或已停止）统一安静显示相对时间（非激活会话后台更新时可叠极简未读点），详细状态留在悬浮卡片。
+左侧 Sidebar 采用 Antigravity 风格分组（`Running` / `Idle` + `Show N More` / `Show Less`，无底部「查看全部项目」），会话项右侧保持极简克制：仅在真正运行中（`working` 动效点）或卡在阻塞式问答/授权（`awaiting_input` 问号与提示点）时展示状态图标，其余静止会话统一安静显示相对时间；非激活会话后台更新时以信号蓝未读点替代相对时间（二者互斥），切走正在运行的会话时经 `handoffConversationBusy` 无缝交接给服务端状态轮询，不掉回 `Idle`。用户上传图片在消息气泡上方右对齐呈紧凑横向缩略图，点击查看原图；新建会话无骨架屏闪烁，长用户气泡首屏直出折叠态不跳动。
 
 「旁白与画面」按实际剪辑时间跳转。旁白取该段录音原文或已有分段文字，画面优先使用工程描述，缺失时可展示该版所用编导稿的画面构思。无法确定来源时省略相应内容。这里只帮助用户读片，不产生审片结论、审批动作或额外模型调用。
 
@@ -134,7 +134,7 @@ ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿�
 
 ## 5. Stop、继续与断线
 
-Stop 在客户端立即冻结活跃行、Steps 和已绘出的正文。POST /api/v1/chat/turns/{id}/stop 在 opening 行锁内截取服务端正文、冻结工作、关闭待决确认并取消关联作业。用户点 Stop 后立即将工作记录和步骤卡折入 Worked，回执和刷新沿用折叠状态。保留已显示的回复，并以正文告知用户已停止本轮对话。收到 turn_stopped 消息后，常规操作栏使用该消息的身份、反馈与时间。主动停止保留已保存的草稿，不追加观看链接或重试按钮。失败后的重试先锁定中断的 opening，再从已有事实恢复。
+Stop 在客户端立即冻结活跃行、Steps 和已绘出的正文。POST /api/v1/chat/turns/{id}/stop 在 opening 行锁内截取服务端正文、冻结工作、关闭待决确认并取消关联作业。用户点 Stop 后立即将工作记录和步骤卡折入 Worked（含尚无工具调用的纯思考阶段也统一显示 `Worked for Xs`，不再显示 `Elapsed`），回执和刷新沿用折叠状态。`ThreadScreen.execute` 在主动中止（`controller.signal.aborted`）或服务端已确认接收（`acknowledged`）时返回 `true`，绝不把已发送的文字与附件退回输入框（仅发前真失败如额度不足或断网未送达时保留草稿）。保留已显示的回复，并以正文告知用户已停止本轮对话。收到 turn_stopped 消息后，常规操作栏使用该消息的身份、反馈与时间。主动停止保留已保存的草稿，不追加观看链接或重试按钮。失败后的重试先锁定中断的 opening，再从已有事实恢复。
 
 **熔断与收口**　`intent_router` 开启 `per_tool_breaker`。单个工具重复失败时仅暂停该工具，多工具熔断或预算接近用尽时进入收口轮。已有时间线写入时，只保留可用的 `export_video` 和 `ask_user`，也可直接用正文说明进展，不能拿脚本代替视频。已有成片回执优先，超时文案不覆盖交付。
 
