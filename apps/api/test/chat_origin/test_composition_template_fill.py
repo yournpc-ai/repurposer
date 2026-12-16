@@ -108,6 +108,7 @@ async def seed_template(db, curator, project):
         "program_kind":"html", "sha256":hashlib.sha256(source.encode()).hexdigest(),
         "source":source, "asset_ids":[str(picture["snapshot_id"])]})), "track_id":"drawing"})
     content = CompositionContent(settings={"width": 160, "height": 90, "channels": 1,
+                                           "fps": {"num": 30, "den": 1},
                                            "style": {"preset_id": "swiss_paper", "accent_color": "#2255EE"}},
                                  sources=[picture, movie, bgm, fx],
                                  scenes=[{"scene_id": "opening", "range": {"start": 0, "end": 30 * FRAME}}],
@@ -252,7 +253,8 @@ def test_unpainted_text_serialization_and_digest():
     title = {"clip_id": "c", "range": window, "scene_id": "s", "object": {
         "kind": "text", "object_id": "o", "text": "Legacy", "style": {"font_size": 32, "color": "#FFFFFF"},
         "layout": {"x": 0, "y": 0, "width": 320, "height": 180}}}
-    content = CompositionContent(settings={"width": 320, "height": 180}, scenes=[{"scene_id": "s", "range": window}],
+    content = CompositionContent(settings={"width": 320, "height": 180, "fps": {"num": 30, "den": 1}},
+                                 scenes=[{"scene_id": "s", "range": window}],
                                  timeline={"tracks": [{"track_id": "a", "kind": "visual", "role": "title",
                                                        "order": 0, "clips": [title]}]})
     # Pin the wire contract for a title without any paint layers.
@@ -279,7 +281,7 @@ def test_source_curve_uses_real_duration_and_declared_windows(out_frame, source_
     movie = clip("film", "video", 0, 4, snapshot=source, trim=(0, 3), obj={"fit": "cover"}, source_time_curve=[
         {"out_frame": 0, "source_ticks": 0}, {"out_frame": out_frame, "source_ticks": source_ticks}])
     with pytest.raises(ValueError, match=error):
-        content = CompositionContent(settings={"width": 160, "height": 90}, sources=[source],
+        content = CompositionContent(settings={"width": 160, "height": 90, "fps": {"num": 30, "den": 1}}, sources=[source],
                                      scenes=[{"scene_id": "opening", "range": {"start": 0, "end": 4*FRAME}}],
                                      timeline={"tracks": [track("main", 0, movie)]})
         validate_content(content, {sid: {"kind": "video", "digest": "a" * 64, "duration_ticks": 3*FRAME}})

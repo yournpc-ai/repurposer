@@ -150,5 +150,5 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
         assert audio["source"]["digest"] == digest and audio["source"]["url"].endswith(
             "sfx/foley_switch.wav"
         )
-        assert audio["start_frame"] == 15 and audio["end_frame"] == 27
+        assert audio["start_frame"] == 30 and audio["end_frame"] == 53
         assert "Short tone burst" not in json.dumps(spec)
