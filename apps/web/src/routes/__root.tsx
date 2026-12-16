@@ -43,6 +43,7 @@ export const Route = createRootRoute({
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: copy.title },
       { name: "description", content: copy.description },
+      { name: "google-site-verification", content: "0ZGVkJx8VbgP4NnBfuaW44is7mVxyqOZizmB57g7Juk" },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
