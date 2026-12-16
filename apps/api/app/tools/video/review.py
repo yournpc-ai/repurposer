@@ -9,7 +9,7 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from fractions import Fraction
@@ -65,6 +65,7 @@ _MAX_SCENE_FRAMES = 16
 _MOTION_SAMPLES_PER_SECOND = 2
 _FRAME_LONG_EDGE = 1280
 _REVIEW_SCHEMA_VERSION = 6
+REVIEW_VIDEO_MAX_BYTES = 12 * 1024 * 1024
 
 
 class ReviewError(ValueError):
@@ -830,6 +831,20 @@ def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
     }
 
 
+def reviewer_supports_video() -> bool:
+    from app.tools.video.agents import video_reviewer
+
+    return getattr(getattr(video_reviewer.client, "capabilities", None), "supports_video_input", False)
+
+
+def review_video_input(video: bytes) -> MediaInput:
+    return MediaInput(
+        type=MediaInputType.VIDEO, mime="video/mp4",
+        data_url="data:video/mp4;base64," + base64.b64encode(video).decode("ascii"),
+        caption="VIDEO · Full MP4 for motion and transition review. Provider sampling is unknown.",
+    )
+
+
 def _media_inputs(
     frames: list[ReviewFrame], pages: list[SheetPage], *, layout: str = "3×3",
 ) -> list[MediaInput]:
@@ -868,11 +883,14 @@ def _build_review_report(
     motion_sampling: dict[str, Any] | None,
 ) -> dict[str, Any]:
     motion_scene_id = motion_sampling.get("scene_id") if motion_sampling else None
-    limitations = [
-        "Findings are based on the listed decoded frames and their actual sampling "
-        "coverage, not continuous motion playback.",
-    ]
-    if motion_scene_id is not None:
+    video_attached = judgment["evidence_scope"]["video_attached"]
+    limitations = []
+    if video_attached:
+        limitations.append(
+            "The full MP4 was supplied for motion review. Provider sampling is unknown "
+            "and individual intermediate frames may be missed."
+        )
+    elif motion_scene_id is not None:
         limitations.append(
             f"Only Scene {motion_scene_id!r} has an ordered discrete-frame motion sequence; "
             "other Scenes and all inter-Scene transitions were not motion-reviewed. "
@@ -880,8 +898,8 @@ def _build_review_report(
         )
     else:
         limitations.append(
-            "No ordered per-Scene motion sequence was decoded; motion between samples "
-            "and inter-Scene transitions were not checked."
+            "Only the listed frames were reviewed. Motion between samples and "
+            "inter-Scene transitions were not checked."
         )
     limitations.extend([
         "Flat or repeated sampled frames are candidates for inspection, not proof of a "
@@ -914,9 +932,7 @@ def _build_review_report(
             "deterministic_output_checks": True,
             "sampled_frame_signals_checked": True,
             "audio_signal_checked": inspection.audio.decode_ok,
-            # Continuous playback and complete transition review remain unchecked;
-            # the fine-grained list below is the actual discrete-motion scope.
-            "motion_and_transitions_checked": False,
+            "motion_and_transitions_checked": video_attached,
             "motion_reviewed_scene_ids": (
                 [motion_scene_id] if motion_scene_id is not None else []
             ),
@@ -1209,18 +1225,24 @@ async def compare_video_frames(
         raise ReviewError("The delivered MP4 could not be decoded for comparison.") from exc
 
 
-def _reviewer_craft_skills() -> str:
-    """Project compact reviewer-relevant craft skill guidance from the single SKILL_REGISTRY source."""
+def _reviewer_craft_skills(active_skills: Sequence[str] = ()) -> str:
+    """Share the review budget across active built-ins and the retention lens."""
     from app.skills import SKILL_REGISTRY
 
-    pack = SKILL_REGISTRY.get("viral-storytelling-craft")
-    if pack is None:
-        return ""
-    # Extract the concise 5-stage lens section so the reviewer stays lightweight and context-selective.
-    body = pack.body.strip()
-    cutoff = body.find("\n## 二、")
-    lens = body[:cutoff].strip() if cutoff != -1 else body
-    return f"[{pack.name}] {pack.description}\n{lens}"
+    retention = "viral-storytelling-craft"
+    names = dict.fromkeys([*active_skills, retention])
+    packs = [SKILL_REGISTRY[name] for name in names if name in SKILL_REGISTRY]
+    limit = 6000 // max(1, len(packs)) - 2
+    sections = []
+    for pack in packs:
+        body = pack.body.strip()
+        if pack.name == retention:
+            body = body.partition("\n## 二、")[0].rstrip()
+        text = f"[{pack.name}] {pack.description}\n{body}"
+        if len(text) > limit:
+            text = text[:limit].rsplit("\n", 1)[0]
+        sections.append(text)
+    return "\n\n".join(sections)
 
 
 async def review_video(
@@ -1230,6 +1252,7 @@ async def review_video(
     project_id: UUID,
     opening_id: UUID,
     args: ReviewVideoArgs,
+    active_skills: Sequence[str] = (),
 ) -> dict[str, Any]:
     output = await _delivered_output(db, owner_id=owner_id, project_id=project_id, output_id=args.output_id)
     video_key = output.files["video"]
@@ -1258,9 +1281,11 @@ async def review_video(
         db, project_id=project_id, owner_id=owner_id, timeline=version.timeline,
         requirements=req_json, pins=source_pins(basis),
     )
-    # Keep private user messages and the approved script out of the persisted quality report.
+    attach_video = args.motion_scene_id is None and len(video) <= REVIEW_VIDEO_MAX_BYTES and reviewer_supports_video()
+    craft_skills = _reviewer_craft_skills(active_skills)
+    # A frame-only report cannot satisfy a video review, or a different craft brief.
     requirements = hashlib.sha256(json.dumps(
-        [dossier, manifest, execution], sort_keys=True, ensure_ascii=False
+        [dossier, manifest, execution, attach_video, craft_skills], sort_keys=True, ensure_ascii=False
     ).encode()).hexdigest()
     execution_digest = (output.payload or {}).get("execution_digest")
     review_dir = f"{storage.get_project_output_dir(project_id, owner_id)}/review"
@@ -1338,12 +1363,14 @@ async def review_video(
 
     index = {f.frame_id: {"time_seconds": f.time_seconds, "frame": f.frame, "scene_id": f.scene_id}
              for f in frames}
-    media, style_scope = append_references(
-        _media_inputs(frames, pages), style_images, dossier, execution, spec, index,
-    )
+    media = _media_inputs(frames, pages)
+    if attach_video:
+        media.insert(0, review_video_input(video))
+        index["VIDEO"] = {}
+    media, style_scope = append_references(media, style_images, dossier, execution, spec, index)
     access = {
         **style_scope,
-        "video_attached": False, "audio_available_to_model": False,
+        "video_attached": attach_video, "audio_available_to_model": False,
         "audio_signal_checked": inspection.audio.decode_ok, "word_count": len(execution["words"]),
         "attachments": attachment_facts(media), "sample_seconds": [f.time_seconds for f in frames],
         "continuous_playback_verified": False,
@@ -1363,7 +1390,7 @@ async def review_video(
             deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
             motion_review=json.dumps({"access": access, "sequence": motion_sampling}, ensure_ascii=False),
             previous_review_facts=json.dumps(_previous_review_facts(previous_report), ensure_ascii=False),
-            craft_skills=_reviewer_craft_skills(),
+            craft_skills=craft_skills,
             frames=media,
         )
     except LLMError as exc:
@@ -1570,6 +1597,7 @@ async def run_preview_director_review(
     visual_evidence_mode: str = "contact_sheet",
     source_materials: dict[str, Any] | None = None,
     review_round: int = 1,
+    active_skills: Sequence[str] = (),
     previous_review_facts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """One independent reviewer request over the explicitly attached media and pinned evidence."""
@@ -1683,7 +1711,7 @@ async def run_preview_director_review(
             previous_review_facts=(
                 json.dumps(previous_review_facts, ensure_ascii=False) if previous_review_facts else "null"
             ),
-            craft_skills=_reviewer_craft_skills(),
+            craft_skills=_reviewer_craft_skills(active_skills),
             frames=list(media),
         )
     except LLMError:

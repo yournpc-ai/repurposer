@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+import structlog
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.agents.tool_loop import TerminalRefusal, ToolObservation
@@ -231,6 +232,20 @@ async def compare_video_frames_seat(*, turn, args: CompareVideoFramesArgs) -> To
     return ToolObservation(json.dumps(facts), images=images)
 
 
+async def _active_review_skills(db, turn) -> list[str]:
+    """Read the latest committed load_skill results, including this turn's."""
+    from sqlalchemy import select
+
+    from app.chat.conversation_context import working_context
+    from app.models.tables import Conversation
+
+    conversation = await db.scalar(select(Conversation).where(
+        Conversation.id == turn.conversation_id, Conversation.user_id == turn.project.user_id,
+        Conversation.project_id == turn.project.id,
+    ))
+    return working_context(conversation).get("active_skills") or []
+
+
 async def _review_saved_draft(turn, args):
     from sqlalchemy import select
 
@@ -238,16 +253,23 @@ async def _review_saved_draft(turn, args):
     from app.editing.service import video_version_read
     from app.editing.store import content_of, get_video_version
     from app.models.database import AsyncSessionLocal
-    from app.models.schemas import VideoRangeScrubTarget
+    from app.models.schemas import MediaInputType, VideoRangeScrubTarget
     from app.models.tables import CompositionVersion, SourceSnapshot
     from app.tools.video.preview import (
         ScrubTargetError,
         composition_diagnostics,
         enrich_video_scrub,
         inspect_preview_frames,
+        render_preview,
         saved_preview_media,
     )
-    from app.tools.video.review import build_draft_review_dossier, run_preview_director_review
+    from app.tools.video.review import (
+        REVIEW_VIDEO_MAX_BYTES,
+        build_draft_review_dossier,
+        review_video_input,
+        reviewer_supports_video,
+        run_preview_director_review,
+    )
     from app.tools.video.review_evidence import changes_since, execution_map, focus_times
 
     base = getattr(turn, "_video_base_ref", None) or {}
@@ -356,6 +378,7 @@ async def _review_saved_draft(turn, args):
                     "media": media,
                     "evidence": evidence,
                 }
+        active_skills = await _active_review_skills(db, turn)
         execution = await execution_map(db, owner, ver, spec)
         issues = previous.get("findings", [])
         if previous and previous["version_id"] != str(version_id):
@@ -363,9 +386,24 @@ async def _review_saved_draft(turn, args):
             if prior and prior.composition_id == work.id:
                 execution["changes"] = changes_since(prior, ver, issues)
 
-    # A video URL has no known per-frame provider sample list. Only label actual PNGs.
+    # A chat model may have produced only a sheet. Keep its labelled pixels and audio
+    # measurements, and cache the full MP4 separately from any round-specific focus.
+    if (not args.at_seconds and duration <= 90.0 and reviewer_supports_video()
+            and not any(item.type == MediaInputType.VIDEO for item in media)):
+        try:
+            video = await render_preview(spec)
+        except Exception as exc:
+            structlog.get_logger().warning("review_video_preview_failed", version_id=str(version_id),
+                                           error=type(exc).__name__)
+        else:
+            if video and len(video) <= REVIEW_VIDEO_MAX_BYTES:
+                media = (review_video_input(video), *media)
+                evidence = {**evidence, "visual_evidence_mode": "native_video_stream"}
+                turn._editor_last_preview_bundle.update(media=media, evidence=evidence)
+
+    # Only labelled images have known sample times, even alongside an MP4.
     mode = evidence.get("visual_evidence_mode", "contact_sheet")
-    times = [] if mode == "native_video_stream" else list(evidence["sample_seconds"])
+    times = list(evidence["sample_seconds"]) if any(m.type == MediaInputType.IMAGE for m in media) else []
     evidence = dict(evidence)
     focus = [] if args.at_seconds else focus_times(spec, execution, dossier, issues)
     if focus:
@@ -411,6 +449,7 @@ async def _review_saved_draft(turn, args):
         evidence=evidence,
         execution=execution,
         source_materials=sources,
+        active_skills=active_skills,
         review_round=review_round,
         previous_review_facts=(
             [{k: previous[k] for k in ("version_id", "findings", "round")}] if previous else None
@@ -506,8 +545,10 @@ async def review_video_seat(
         return ToolObservation("Review the exact selected Output.", ok=False)
     try:
         async with AsyncSessionLocal() as video_db:
-            report = await review_video(video_db, owner_id=turn.project.user_id, project_id=turn.project.id,
-                                        opening_id=turn.turn_id, args=args)
+            report = await review_video(
+                video_db, owner_id=turn.project.user_id, project_id=turn.project.id,
+                opening_id=turn.turn_id, args=args, active_skills=await _active_review_skills(video_db, turn),
+            )
     except ReviewAttemptFailed as exc:
         return TerminalRefusal(
             str(exc),

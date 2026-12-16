@@ -170,7 +170,9 @@ LOG_WEB=/tmp/rep-web.log
 : > "$LOG_API"; : > "$LOG_WORKER"; : > "$LOG_RENDER"; : > "$LOG_WEB"
 
 api_command() {
-  ( cd "$ROOT/apps/api" && uv run uvicorn app.main:app --reload --reload-dir app --host 0.0.0.0 --port 8000 2>&1 | tee -a "$LOG_API" )
+  ( cd "$ROOT/apps/api" && uv run uvicorn app.main:app --reload --reload-dir app \
+      --reload-include '*.py' --reload-include '*.j2' --reload-include '*.md' --reload-include '*.json' \
+      --host 0.0.0.0 --port 8000 2>&1 | tee -a "$LOG_API" )
 }
 worker_command() {
   (
@@ -273,7 +275,7 @@ check_alive() {
 sleep 5
 echo "Service status:"
 DEAD=0
-check_alive "$API_PID"    "API    http://localhost:8000"  "( cd apps/api && uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000 )" || DEAD=1
+check_alive "$API_PID"    "API    http://localhost:8000"  "( cd apps/api && uv run uvicorn app.main:app --reload --reload-dir app --reload-include '*.py' --reload-include '*.j2' --reload-include '*.md' --reload-include '*.json' --host 0.0.0.0 --port 8000 )" || DEAD=1
 check_alive "$WORKER_PID" "worker (job queue)"            "( cd apps/api && uv run python scripts/dev_worker.py )"                                   || DEAD=1
 check_alive "$RENDER_PID" "render http://localhost:3001"  "( cd apps/render && HTTPS_PROXY=http://127.0.0.1:6152 pnpm dev )"                   || DEAD=1
 check_alive "$WEB_PID"    "web    http://localhost:3000"  "( cd apps/web && pnpm dev )"                                                         || DEAD=1

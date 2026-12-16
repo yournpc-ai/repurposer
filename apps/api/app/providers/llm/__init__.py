@@ -19,6 +19,15 @@ def get_llm_client() -> LLMClient:
     return minimax_client
 
 
+def get_video_review_client() -> LLMClient:
+    """Pin a video reviewer on the existing MiniMax deployment when configured."""
+    if settings.llm_provider == "minimax" and (model := settings.review_video_model.strip()):
+        from app.providers.llm.minimax import MiniMaxClient
+
+        return MiniMaxClient(model=model)
+    return get_llm_client()
+
+
 def price_text_tokens(
     prompt_tokens: int,
     completion_tokens: int,

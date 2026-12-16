@@ -266,7 +266,12 @@ def _video_project_tools() -> list[ChatTool]:
           for name,(kind,model) in CATALOG_TOOLS.items()),
         ChatTool(
             name="render_style_frame", terminal=False, params_model=StyleFrameArgs,
-            description="Design one real style frame before production. Render one native still and inspect the image. Attach its frame_id with answer(document, frame_ids, review_scope). No timeline, audio or paid generation.",
+            description=(
+                "Render and inspect one representative style frame intended for the user. "
+                "Never build a material contact sheet here. Use prepare_video_materials to inspect multiple assets. "
+                "Code must export function render(ctx). Attach its frame_id with answer(document, frame_ids, review_scope). "
+                "No timeline, audio or paid generation."
+            ),
             presentation=ToolPresentation(
                 kind="read",
                 active_key="chat.activity.renderStyleFrame",

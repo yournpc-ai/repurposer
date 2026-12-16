@@ -340,8 +340,8 @@ class _MiniMaxToolMarkupStripper:
 _MINIMAX_MAX_COMPLETION_TOKENS = 131072
 
 
-def _generation_options(temperature: float, thinking: bool | None) -> dict:
-    model = minimax_client.model.casefold()
+def _generation_options(model: str, temperature: float, thinking: bool | None) -> dict:
+    model = model.casefold()
     if model in {MINIMAX_FLASH_MODEL.casefold(), "deepseek-flash", "minimax-m4"}:
         # Adaptive thinking models. Preserve the Composer setting on M4; flash tiers
         # drop to low effort when an internal helper opts out of deep thinking.
@@ -459,7 +459,7 @@ class MiniMaxClient:
 
     @property
     def model(self) -> str:
-        return current_chat_model() or settings.minimax_model
+        return self._model or current_chat_model() or settings.minimax_model
 
     # Capability declaration (ADR-077 判词④): M3's ONLY schema-following
     # channel is native tool_calls (spike 2026-09-11/12 — json_schema is
@@ -513,9 +513,11 @@ class MiniMaxClient:
         api_key: str | None = None,
         base_url: str | None = None,
         *,
+        model: str | None = None,
         generation_api_key: str | None = None,
         generation_base_url: str | None = None,
     ) -> None:
+        self._model = model
         self.api_key = settings.minimax_api_key if api_key is None else api_key
         self.generation_api_key = settings.minimax_generation_api_key if generation_api_key is None else generation_api_key
         self.base_url = base_url or settings.minimax_base_url
@@ -551,7 +553,7 @@ class MiniMaxClient:
             "model": self.model,
             "messages": wire_messages,
             "response_format": {"type": "json_object"},
-            **_generation_options(temperature, thinking),
+            **_generation_options(self.model, temperature, thinking),
             # Thinking out of the content channel (see capabilities note).
             "reasoning_split": True,
         }
@@ -659,7 +661,7 @@ class MiniMaxClient:
             "model": self.model,
             "messages": wire_messages,
             "response_format": {"type": "json_object"},
-            **_generation_options(temperature, thinking),
+            **_generation_options(self.model, temperature, thinking),
             "stream": True,
             "stream_options": {"include_usage": True},
             "reasoning_split": True,
@@ -855,7 +857,7 @@ class MiniMaxClient:
             "messages": wire_messages,
             "tools": tools,
             "tool_choice": tool_choice,
-            **_generation_options(temperature, thinking),
+            **_generation_options(self.model, temperature, thinking),
             "reasoning_split": True,
         }
 
@@ -950,7 +952,7 @@ class MiniMaxClient:
             "messages": wire_messages,
             "tools": tools,
             "tool_choice": tool_choice,
-            **_generation_options(temperature, thinking),
+            **_generation_options(self.model, temperature, thinking),
             "stream": True,
             "stream_options": {"include_usage": True},
             "reasoning_split": True,

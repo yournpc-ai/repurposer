@@ -357,11 +357,52 @@ async def test_repair_observation_leaves_speech_to_the_current_stage(monkeypatch
     async def execute(_name, _params, _speech):
         return None
 
-    result = await agent.call_loop(execute)
-    repair_messages = json.dumps(calls[-1]["messages"], ensure_ascii=False)
+    result = await agent.call_loop(execute, dialogue=[])
+    repair_messages = calls[-1]["messages"]
     assert result.prose == "Production starts now."
-    assert "上次工具调用被拒绝" in repair_messages
-    assert "Speak to the user" not in repair_messages
+    assert repair_messages[-1]["role"] == "tool" and repair_messages[-1]["tool_call_id"] == "invalid"
+    assert json.loads(repair_messages[-1]["content"])["kind"] == "params_validation"
+    assert not any(m.get("name") == "tool_feedback" for m in repair_messages)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["observation", "string", "empty", "bare"])
+async def test_repair_notice_only_without_tool_calls(failure):
+    from copy import copy
+    from unittest.mock import AsyncMock
+    from app.agents.tool_loop import ChatTool, ToolObservation, ToolRejected
+    from app.chat.intent import intent_router
+    from app.providers.llm.base import ToolGeneration
+    from test.support.db_helpers import ScriptedToolClient
+
+    paired = failure in ("observation", "string")
+    agent = copy(intent_router)
+    agent.tools = [ChatTool("draw", "Draw", None, terminal=False), ChatTool("answer", "Finish", None)]
+    agent.client = ScriptedToolClient([
+        ToolGeneration("Premature answer" if failure == "bare" else "",
+                       [ToolCall(id="bad", name="draw", arguments={})] if paired else []),
+        ToolGeneration("Done", [ToolCall(id="ok", name="answer", arguments={})]),
+    ])
+    repair, events = AsyncMock(), []
+
+    async def execute(name, params, speech):
+        if name == "draw":
+            return ToolObservation("invalid code", ok=False) if failure == "observation" else "invalid code"
+
+    result = await agent.call_loop(execute, message="Draw", dialogue=[{"role": "user", "content": "Draw"}],
+                                   on_repair=repair, on_loop_event=events.append)
+    repair.assert_awaited_once()
+    assert [e for e in events if isinstance(e, ToolRejected)] == result.rejections
+    assert len(result.rejections) == 1 and result.prose == "Done"
+    messages = agent.client.calls[1]["messages"]
+    notices = [m["content"] for m in messages if m.get("name") == "tool_feedback" and m["role"] == "user"]
+    if paired:
+        assert not notices
+        assert messages[-1] == {"role": "tool", "tool_call_id": "bad", "name": "draw", "content": "invalid code"}
+    else:
+        notice, = notices
+        assert notice.startswith("<system-reminder>Internal validation notice (not a user message")
+        assert notice.endswith("</system-reminder>")
 
 
 @pytest.mark.asyncio
@@ -372,6 +413,7 @@ async def test_structured_thinking_opt_out_uses_provider_config(monkeypatch):
     import httpx
     from pydantic import BaseModel
     from app.providers.llm import minimax
+    from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
 
     class Result(BaseModel):
         ok: bool
@@ -404,10 +446,17 @@ async def test_structured_thinking_opt_out_uses_provider_config(monkeypatch):
         llm = minimax.MiniMaxClient(api_key="test", base_url="https://test.invalid")
         assert (await llm.generate(messages=[], response_model=Result)).ok
         assert (await llm.generate_stream(messages=[], response_model=Result)).ok
+        with bind_chat_model("DeepSeek-Flash"), bind_reasoning_effort("xhigh"):
+            reviewer = minimax.MiniMaxClient(api_key="test", base_url="https://test.invalid", model="MiniMax-M4")
+            video = {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,AA=="}}
+            messages = [{"role": "user", "content": [video]}]
+            assert (await reviewer.generate_stream(messages=messages, response_model=Result)).ok
 
-    assert [payload["thinking"] for payload in payloads] == [
+    assert [payload["thinking"] for payload in payloads[:2]] == [
         {"type": "disabled"}, {"type": "disabled"},
     ]
+    assert payloads[2]["model"] == "MiniMax-M4" and payloads[2]["messages"] == messages
+    assert payloads[2]["thinking"] == {"type": "adaptive"} and payloads[2]["reasoning_effort"] == "xhigh"
 
 
 def test_minimax_tool_dialect_never_leaks_truncated_seq29_markup() -> None:
@@ -733,12 +782,33 @@ async def test_composer_model_and_effort_are_scoped_to_each_turn(monkeypatch):
     async def run(model, effort):
         with bind_chat_model(model), bind_reasoning_effort(effort):
             await asyncio.sleep(0)
-            return minimax.minimax_client.model, minimax._generation_options(1, True)["reasoning_effort"]
+            model = minimax.minimax_client.model
+            return model, minimax._generation_options(model, 1, True)["reasoning_effort"]
 
     assert await asyncio.gather(run("MiniMax-M4", "max"), run(flash, "medium")) == [
         ("MiniMax-M4", "max"), (flash, "medium"),
     ]
     assert minimax.minimax_client.model == flash
+
+
+def test_video_review_client_is_independent_of_chat(monkeypatch):
+    from app.providers.llm import get_llm_client, get_video_review_client, minimax
+    from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
+
+    monkeypatch.setattr(minimax.settings, "llm_provider", "minimax")
+    monkeypatch.setattr(minimax.settings, "review_video_model", " MiniMax-M4 ")
+    with bind_chat_model("DeepSeek-Flash"), bind_reasoning_effort("xhigh"):
+        reviewer = get_video_review_client()
+        assert isinstance(reviewer, minimax.MiniMaxClient)
+        assert reviewer.model == "MiniMax-M4" and reviewer.capabilities.supports_video_input is True
+        assert minimax.price_tokens(100, 10, model=reviewer.model) > 0
+        assert get_llm_client().model == "DeepSeek-Flash"
+        assert get_llm_client().capabilities.supports_video_input is False
+        monkeypatch.setattr(minimax.settings, "review_video_model", "  ")
+        assert get_video_review_client() is get_llm_client()
+    monkeypatch.setattr(minimax.settings, "review_video_model", "MiniMax-M4")
+    monkeypatch.setattr(minimax.settings, "llm_provider", "deepseek")
+    assert get_video_review_client() is get_llm_client()
 
 
 def test_deepseek_flash_capabilities_and_multimodal_wire_adaptation(monkeypatch):

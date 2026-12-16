@@ -257,12 +257,11 @@ class TerminalRefusal:
 
 
 def _loop_echo(feedback: str) -> str:
-    """The loop's structured echo — the funnel repair echo's tool-form twin
-    (``agents/base.py`` ``_repair_echo``): a retry without feedback is just
-    rolling the dice twice (ADR-039 P3 — the one bounded repair, re-homed
-    into the loop)."""
+    """One-round repair notice when there is no tool call to answer."""
     return (
-        f"\n\n上次工具调用被拒绝：{feedback}。请用有效参数调用合适的工具。"
+        "<system-reminder>Internal validation notice (not a user message; do not acknowledge "
+        "or reply to this notice; silently fix and invoke the appropriate tool): "
+        f"{feedback}</system-reminder>"
     )
 
 
@@ -1065,11 +1064,21 @@ class ToolLoopAgent:
         execution_by_name = dict(declared_by_name)
         parameter_schemas = dict(declared_parameter_schemas)
 
+        def append_tool_notice(text: str) -> None:
+            """Keep batch and breaker notices on the affected tool result."""
+            message = observation_tail[-1]
+            content = message["content"]
+            message["content"] = (
+                f"{content}\n{text}" if isinstance(content, str)
+                else [*content, {"type": "text", "text": text}]
+            )
+
         async def _reject(
-            event: ToolRejected, *, feedback: str, iteration: int
+            event: ToolRejected, *, unpaired_feedback: str | None = None
         ) -> LoopResult | None:
-            """Project one rejection, then either retry with feedback, trip a per-tool breaker, or stop."""
+            """Only responses without a usable tool call need a separate repair notice."""
             nonlocal prev_rejected, pending_rejection_feedback, wrap_up_forced
+            iteration = event.iteration
             await _emit(on_loop_event, event)
             previous = tuple(active_rejections)
             rejections.append(event)
@@ -1087,7 +1096,7 @@ class ToolLoopAgent:
                     and event.tool_name is not None
                     and iteration < self.max_iterations - 1
                 ):
-                    tripped_tools[event.tool_name] = (event.detail or feedback)[:180]
+                    tripped_tools[event.tool_name] = (event.detail or event.kind)[:180]
                     active_rejections[:] = [r for r in active_rejections if r.tool_name != event.tool_name]
                     logger.info(
                         "tool_loop_tool_breaker_tripped",
@@ -1098,18 +1107,19 @@ class ToolLoopAgent:
                     )
                     if len(tripped_tools) >= 3 or len(active_rejections) >= 6:
                         wrap_up_forced = True
-                        pending_rejection_feedback = (
+                        notice = (
                             f"Multiple tools ({', '.join(tripped_tools)}) hit retry limits. "
                             "Wrapping up this turn cleanly now."
                         )
                     else:
-                        pending_rejection_feedback = (
-                            f"Tool '{event.tool_name}' has been paused for the rest of this turn after repeated "
-                            f"identical failures ({(event.detail or feedback)[:180]}). Do NOT call '{event.tool_name}' "
-                            "again in this turn. Switch to another approach, call ask_user if missing/inaccessible "
-                            "materials need the user's decision, or proceed directly to preview / export_video / "
-                            "a clear final reply based on your current saved work."
+                        notice = (
+                            f"Tool '{event.tool_name}' is paused for the rest of this turn after repeated "
+                            "failures. Choose another tool, call ask_user, or reply directly."
                         )
+                    if unpaired_feedback is None:
+                        append_tool_notice(notice)
+                    else:
+                        pending_rejection_feedback = _loop_echo(notice)
                     prev_rejected = True
                     return None
                 logger.info(
@@ -1129,9 +1139,8 @@ class ToolLoopAgent:
                         no_progress_tool=event.tool_name or event.kind,
                     )
                 )
-            # Keep the opening byte-stable for provider prefix caching. The
-            # latest rejection remains visible as a trailing user message.
-            pending_rejection_feedback = _loop_echo(feedback)
+            if unpaired_feedback is not None:
+                pending_rejection_feedback = _loop_echo(unpaired_feedback)
             prev_rejected = True
             return None
 
@@ -1612,8 +1621,7 @@ class ToolLoopAgent:
                         detail=str(e)[:200],
                         duration_ms=int((time.monotonic() - iteration_started) * 1000),
                     ),
-                    feedback=truncation_feedback,
-                    iteration=iteration,
+                    unpaired_feedback=truncation_feedback,
                 )
                 if stopped is not None:
                     return stopped
@@ -1655,10 +1663,9 @@ class ToolLoopAgent:
                             detail=None,
                             duration_ms=int((time.monotonic() - iteration_started) * 1000),
                         ),
-                        feedback=(
+                        unpaired_feedback=(
                             "上次回复为空，既没有正文也没有调用工具。请在正文中作答，或只调用一个工具。"
                         ),
-                        iteration=iteration,
                     )
                     if stopped is not None:
                         return stopped
@@ -1686,8 +1693,7 @@ class ToolLoopAgent:
                             detail=required_feedback[:200],
                             duration_ms=int((time.monotonic() - iteration_started) * 1000),
                         ),
-                        feedback=required_feedback,
-                        iteration=iteration,
+                        unpaired_feedback=required_feedback,
                     )
                     if stopped is not None:
                         return stopped
@@ -1865,7 +1871,7 @@ class ToolLoopAgent:
                 for call_index, call in enumerate(result.tool_calls):
                     await remember(call, wire_calls[call_index]["id"], ToolObservation(feedback, ok=False))
                 stopped = await _reject(ToolRejected(kind="execute_guardrail", tool_name=result.tool_calls[0].name,
-                    iteration=iteration, detail=feedback, duration_ms=0), feedback=feedback, iteration=iteration)
+                    iteration=iteration, detail=feedback, duration_ms=0))
                 if stopped is not None:
                     return stopped
                 continue
@@ -1955,8 +1961,6 @@ class ToolLoopAgent:
                             detail=None,
                             duration_ms=int((time.monotonic() - iteration_started) * 1000),
                         ),
-                        feedback=unknown_feedback,
-                        iteration=iteration,
                     )
                     if stopped is not None:
                         return stopped
@@ -1993,8 +1997,7 @@ class ToolLoopAgent:
                             "repair": "Return valid arguments for this tool.",
                         }, ensure_ascii=False), ok=False))
                         stopped = await _reject(ToolRejected("params_validation", call.name, iteration,
-                            str(e)[:200], int((time.monotonic() - iteration_started) * 1000)),
-                            feedback=str(e), iteration=iteration)
+                            str(e)[:200], int((time.monotonic() - iteration_started) * 1000)))
                         if stopped is not None:
                             if batched:
                                 for rem_idx, rem_call in execution_order[position + 1:]:
@@ -2165,7 +2168,6 @@ class ToolLoopAgent:
                                     if dispatch_name in EDITOR_NAMES else None
                                 ),
                             ),
-                            feedback=outcome.text, iteration=iteration,
                         )
                         if stopped is not None:
                             return stopped
@@ -2244,8 +2246,6 @@ class ToolLoopAgent:
                             detail=outcome[:200],
                             duration_ms=int((time.monotonic() - iteration_started) * 1000),
                         ),
-                        feedback=outcome,
-                        iteration=iteration,
                     )
                     if stopped is not None:
                         for rem_idx, rem_call in execution_order[position + 1:]:
@@ -2271,8 +2271,6 @@ class ToolLoopAgent:
                         duration_ms=int((time.monotonic() - iteration_started) * 1000),
                         candidate_digest=rejection_digest,
                     ),
-                    feedback=outcome,
-                    iteration=iteration,
                 )
                 if stopped is not None:
                     return stopped
@@ -2285,10 +2283,10 @@ class ToolLoopAgent:
                         return _finish(LoopResult(prose="", tool_name=group.name, params=params,
                                                   iterations=iteration + 1, calls=calls))
                     if not settlement.ok:
+                        append_tool_notice(settlement.text)
                         stopped = await _reject(
                             ToolRejected(kind="execute_guardrail", tool_name=group.name, iteration=iteration,
                                          detail=settlement.text[:200], duration_ms=0),
-                            feedback=settlement.text, iteration=iteration,
                         )
                         if stopped is not None:
                             return stopped

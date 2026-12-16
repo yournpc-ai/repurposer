@@ -72,7 +72,7 @@ async def chat(database, monkeypatch, film, *, words="Review this output.", sele
     return await scripted_chat(database, monkeypatch, film.owner, film.project, words, [
         tool("review_video", {"output_id": str(film.id), **sampling}),
         tool("answer", {}, "Review complete."),
-    ], mentions=[{"type": "output", "id": str(selected or film.id), "label": "Delivered video"}])
+    ], reasoning_effort="xhigh", mentions=[{"type": "output", "id": str(selected or film.id), "label": "Delivered video"}])
 
 
 async def report(database, film):
@@ -132,6 +132,41 @@ async def test_pages_reach_reviewer_and_receipts_replay(database, film, monkeypa
     await chat(database, monkeypatch, film)
     assert film.model.await_count == 2 and saves.await_count == 3
     assert await storage.exists(saved["contact_sheets"][1]["storage_key"])
+
+
+async def test_delivered_video_replaces_frame_only_cache_and_grounds_motion(database, film, monkeypatch):
+    await chat(database, monkeypatch, film)
+    assert not (await report(database, film))["evidence_scope"]["video_attached"]
+    video_reviewer.client.capabilities = SimpleNamespace(supports_video_input=True)
+    film.model.return_value = review.ContentReviewAnswer(verdict="needs_polish", findings=[{
+        "kind": "aesthetic_suggestion", "category": "upgrade", "frame_id": "VIDEO", "channel": "video",
+        "observed": "The promised push-in cuts straight to a crop.", "recheck_seconds": [2, 4],
+        "suggestion": "Push toward the button continuously.",
+    }])
+    await chat(database, monkeypatch, film)
+    assert film.model.await_count == 2
+    video = await storage.read("delivered.mp4")
+    parts = film.model.await_args.kwargs["messages"][1]["content"]
+    url, = [p["video_url"]["url"] for p in parts if p["type"] == "video_url"]
+    assert url.startswith("data:video/mp4;base64,") and base64.b64decode(url.split(",")[1]) == video
+    images, prompt = reviewer_wire(film)
+    assert images and '"video_attached": true' in prompt
+    saved = await report(database, film)
+    assert saved["scope"]["motion_and_transitions_checked"] and saved["evidence_scope"]["video_attached"]
+    assert saved["verdict"] == "needs_polish" and not saved["evidence_gaps"]
+    upgrade, = saved["director_upgrades"]
+    assert upgrade["frame_id"] == "VIDEO" and upgrade["recheck_seconds"] == [2, 4]
+
+    await chat(database, monkeypatch, film, motion_scene_id="scn_0")
+    assert not (await report(database, film))["evidence_scope"]["video_attached"]
+    assert not any(p["type"] == "video_url" for p in film.model.await_args.kwargs["messages"][1]["content"])
+
+    monkeypatch.setattr(review, "REVIEW_VIDEO_MAX_BYTES", len(video) - 1)
+    await chat(database, monkeypatch, film)
+    fallback = await report(database, film)
+    assert reviewer_wire(film)[0] and not fallback["evidence_scope"]["video_attached"]
+    assert not fallback["director_upgrades"] and fallback["evidence_gaps"]
+    assert not any(p["type"] == "video_url" for p in film.model.await_args.kwargs["messages"][1]["content"])
 
 
 async def test_sampling_and_cache_invalidation(database, film, monkeypatch):
@@ -221,7 +256,7 @@ async def test_visible_hard_issue_merges_quality_and_grounds_object_ids(database
         await db.commit()
 
     async def review_white_background(**kwargs):
-        assert current_reasoning_effort() == "low"
+        assert current_reasoning_effort() == "xhigh"
         # A sibling quality result arrives while the read-only reviewer is running.
         async with database() as db:
             row = await db.get(Output, film.id)

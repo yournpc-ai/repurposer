@@ -161,7 +161,8 @@ def capture_provider(database, monkeypatch, actions):
             yield client
 
     bind_test_database(monkeypatch, database)
-    llm = minimax.MiniMaxClient(api_key="test", base_url="https://test.invalid")
+    # These checks inspect native image parts on the original tool result.
+    llm = minimax.MiniMaxClient(api_key="test", base_url="https://test.invalid", model="MiniMax-M4")
     monkeypatch.setattr(minimax, "_pooled_client", pool)
     monkeypatch.setattr(settings, "llm_trace_path", "")
     monkeypatch.setattr(intent_router, "client", llm)
@@ -660,6 +661,7 @@ async def test_skip_delegates_without_new_upload(database, monkeypatch, tmp_path
             "recommended_id": "a",
             "default_path": "留白",
         },
+        "我建议让最后一幅画面多停留一拍。",
     )
     llm, events = await scripted_chat(
         database,
@@ -693,7 +695,9 @@ async def test_skip_delegates_without_new_upload(database, monkeypatch, tmp_path
         assert not review.can_make and review.basis.limit != "script"
     resumed = llm.calls[3]
     assert "Already sampled" in observation(llm.calls[4], "repeat-after-skip")
-    assert "delegated this choice" in str(llm.calls[5]["messages"])
+    repaired = llm.calls[5]["messages"]
+    assert any(m["role"] == "tool" and "delegated this choice" in m["content"] for m in repaired)
+    assert not any(m.get("name") == "tool_feedback" for m in repaired)
     evidence = project_evidence(resumed)
     assert (
         "opening_attachments" not in evidence

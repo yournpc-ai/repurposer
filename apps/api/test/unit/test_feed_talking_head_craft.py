@@ -349,6 +349,14 @@ def test_viral_storytelling_craft_registered_and_projected_to_reviewer():
     assert "viral-storytelling-craft" in lens
     assert "Stop" in lens and "Finish" in lens
 
+    product = "minimalist-product-ad"
+    active = _reviewer_craft_skills([product, product, "viral-storytelling-craft", "not-a-builtin"])
+    assert active.count(f"[{product}]") == active.count("[viral-storytelling-craft]") == 1
+    assert "set_camera" in active and "60fps" in active and "Finish" in active
+    assert "not-a-builtin" not in active
+    all_skills = _reviewer_craft_skills(list(SKILL_REGISTRY))
+    assert len(all_skills) <= 6000 and "[viral-storytelling-craft]" in all_skills
+
     rendered = jinja_env.get_template("video/reviewer.j2").render(
         requirements="{}",
         source_materials="null",

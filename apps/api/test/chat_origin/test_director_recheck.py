@@ -218,7 +218,7 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
     assert "别动声音" not in str(wire(2)) and "Later copy" not in str(wire(2))
 
 
-async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(database, monkeypatch):
+async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(database, monkeypatch, tmp_path):
     from app.editing.store import apply_composition_edits
     from app.models.tables import SourceSnapshot
     from test.support import db_helpers
@@ -266,8 +266,12 @@ async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(dat
         )
 
     monkeypatch.setattr("app.tools.video.preview._preview_request", render)
+    video = encode_mp4(tmp_path / "preview.mp4", width=160, height=90, fps=30, frames=120).read_bytes()
+    render_video = AsyncMock(return_value=video)
+    monkeypatch.setattr("app.tools.video.preview.render_preview", render_video)
     model = AsyncMock(return_value=ContentReviewAnswer(verdict="ready"))
-    monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=model))
+    caps = SimpleNamespace(supports_video_input=True, understands_video_audio=False)
+    monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=model, capabilities=caps))
     llm, _ = await scripted_chat(
         database,
         monkeypatch,
@@ -275,7 +279,9 @@ async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(dat
         project,
         "Review the wallet action.",
         [
+            tool("load_skill", {"skill_id": "minimalist-product-ad"}),
             tool("review_video", {"at_seconds": [0.5]}),
+            tool("preview", {}),
             tool("review_video", {}),
             tool("answer", {}, "Review complete."),
         ],
@@ -283,7 +289,16 @@ async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(dat
     assert model.await_count == 2, [str(c["messages"][-1])[:500] for c in llm.calls]
     assert len(calls) == 3 and len(calls[0][0]) == 1 and len(calls[1][0]) > 1
     assert calls[2][1]["max_dimension"] == 1280
+    render_video.assert_awaited_once()
+    focused = model.await_args_list[0].kwargs["messages"][1]["content"]
+    assert not any(p["type"] == "video_url" for p in focused)
+    assert '"video_attached": false' in str(focused)
     parts = model.await_args.kwargs["messages"][1]["content"]
+    native, = [p["video_url"]["url"] for p in parts if p["type"] == "video_url"]
+    assert native.startswith("data:video/mp4;base64,") and base64.b64decode(native.split(",")[1]) == video
+    assert '"video_attached": true' in str(parts) and '"audio_available_to_model": false' in str(parts)
+    assert "native_video_stream+microscope_frames" in str(parts) and '"audio_windows"' in str(parts)
+    assert "[minimalist-product-ad]" in str(parts) and "[viral-storytelling-craft]" in str(parts)
     assert len([p for p in parts if p["type"] == "image_url"]) == 1 + len(calls[2][0])
     assert "forty-two" in str(parts) and "2.2" in str(parts) and str(AUDIO_SNAPSHOT) in str(parts)
     assert '"commitments": null' in str(parts)
@@ -311,6 +326,42 @@ def draft_reviewer(monkeypatch):
     model = AsyncMock(return_value=ContentReviewAnswer(verdict="ready"))
     monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=model))
     return model
+
+
+@pytest.mark.parametrize("case", ["failure", "oversize", "empty", "cached"])
+async def test_draft_video_fallback_and_reuse(database, monkeypatch, draft_reviewer, case):
+    from app.tools.video import review
+    from app.tools.video.preview import ScrubTargetError
+    from test.support.db_helpers import _create, _snapshots
+
+    uid = await _user(database)
+    pid = await _project(database, uid)
+    await _snapshots(database, uid)
+    await _create(database, uid, pid)
+    video_reviewer.client.capabilities = SimpleNamespace(supports_video_input=True)
+    render = AsyncMock(return_value=b"mp4")
+    if case == "failure":
+        render.side_effect = ScrubTargetError("Renderer unavailable")
+    elif case == "oversize":
+        render.return_value = bytes(review.REVIEW_VIDEO_MAX_BYTES + 1)
+    elif case == "empty":
+        render.return_value = b""
+    monkeypatch.setattr("app.tools.video.preview.render_preview", render)
+    actions = [tool("review_video", {})]
+    if case == "cached":
+        actions.append(tool("review_video", {}))
+    llm, _ = await scripted_chat(database, monkeypatch, uid, pid, "Review the draft.", [
+        *actions, tool("answer", {}, "Review complete."),
+    ])
+    render.assert_awaited_once()
+    reports = [json.loads(m["content"]) for m in llm.calls[-1]["messages"] if m.get("name") == "review_video"]
+    assert len(reports) == draft_reviewer.await_count == len(actions)
+    for call, report in zip(draft_reviewer.await_args_list, reports, strict=True):
+        parts = call.kwargs["messages"][1]["content"]
+        assert sum(p["type"] == "video_url" for p in parts) == int(case == "cached")
+        assert any(p["type"] == "image_url" for p in parts)
+        assert report["evidence_scope"]["video_attached"] is (case == "cached")
+        assert report["evidence_scope"]["sample_seconds"] == [1.5]
 
 
 async def test_second_whole_review_of_same_cut_stops_polish(database, monkeypatch, draft_reviewer):

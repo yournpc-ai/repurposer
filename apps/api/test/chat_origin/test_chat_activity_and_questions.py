@@ -403,9 +403,16 @@ async def test_typed_dock_choice_and_json_turn_match_history(database, monkeypat
     owner = await _user(database)
     project = await _project(database, owner)
     options = [{"id": "warm", "label": "Warm"}, {"id": "cool", "label": "Cool"}]
-    llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Choose the lighting.", [
-        tool("ask_user", {"inline": inline, "question": "Which lighting?", "options": options}),
-    ])
+    args = {"inline": inline, "question": "Which lighting?", "options": options}
+    attempts = [tool("ask_user", args, call_id="first")]
+    if not inline:
+        attempts.append(tool("ask_user", args, "Warm lighting will soften the shadows."))
+    llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Choose the lighting.", attempts)
+    if not inline:
+        retry = llm.calls[1]["messages"]
+        rejected, = [m for m in retry if m.get("tool_call_id") == "first"]
+        assert rejected["role"] == "tool" and "message content" in rejected["content"]
+        assert not any(m.get("name") == "tool_feedback" for m in retry)
     opening = frames[-1][1]
     llm._generations.extend([tool("load_skill", {"skill_id": "kinetic-typography-craft"}), tool("answer", {}, "Lights ready.")])
     async with database() as db:

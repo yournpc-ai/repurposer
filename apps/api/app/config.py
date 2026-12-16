@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     minimax_video_model: Literal["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite"] = "MiniMax-H3"
     minimax_cny_per_usd: float = Field(default=7.2, gt=0)
     minimax_model: str = DEFAULT_CHAT_MODEL
+    review_video_model: str = "MiniMax-M4"  # Empty uses the current chat model.
     minimax_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "xhigh"
     minimax_base_url: str = "https://api.minimax.io/v1"
     minimax_base_gen_url: str = "https://api.minimax.chat/v1"
