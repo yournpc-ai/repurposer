@@ -137,7 +137,8 @@ flowchart LR
   - `shots` 按时间线绝对秒数 `at_seconds` 排镜。`zoom` 定景别，`focus_xy` 按画布归一化坐标自动换算平移，让目标居中。`rotate_x` / `rotate_y` 调俯仰与侧转，`easing` 控制到下一镜的速度变化。
   - 需要手持感时给 `set_camera` 加 `wiggle`。提交会替换整条镜头轨，续改要保留其他时段的运镜。
 - **让卡片浮起。** 给 `insert_visual` / `update_visual` / `insert_text` 配 `rotate_x` / `rotate_y` 与 `perspective` 做轻微 3D 透视。复杂贴屏才用四点 `corner_pin`。
-  - 高亮圈、说明标签和指示箭头用 `parent_clip_id` 绑定主卡，随它移动、缩放和倾转，省去重复关键帧。
+  - 贴在界面上的说明胶囊、亮点标和指示箭头用 `parent_clip_id` 绑定主卡片，随它同步移动、缩放和倾转。
+- **特写拉开景深。** 推近主卡或局部证据时，可在背景与主角之间用 `insert_adjustment(blur_px=..., exposure=...)` 轻微虚化、压暗背景，按需配 `set_mask` 聚光，保持主角清晰。
 - 画中画、分屏、裁切、圆角、边框、阴影、混合与翻转用 `insert_visual` / `update_visual`。插入可内联 `mask`、`motion_preset`、`color_grade`，静态构图可用 `update_visual` 微调 `x/y/scale/rotation`。
 
 ### 物理动效、错峰与幕间转场
@@ -148,7 +149,8 @@ flowchart LR
   - 保留手持呼吸感用 `handheld_wiggle`，让画面在重拍上短促弹回用 `beat_punch`。
 - **让动作有分量。** 手写关键帧优先用物理弹簧，急停选 `spring_snappy`，平稳收势选 `spring_smooth`，轻快回弹选 `spring_bouncy`。也可用利落的贝塞尔曲线 `bezier`，避免一律套 `ease_in_out`。高速位移或推拉时给运动图层开启 `velocity_blur`，有机微动可给数值属性加 `wiggle`。
 - 多张卡片或要点依次入场时，按阅读顺序排列目标，用 `animate_object(clip_ids=[...], stagger_seconds=0.08, preset_id="scale_reveal")` 一次做出错峰。
-- **让下一幕接住上一幕。** 同一视觉轨的相邻片段用 `set_transition` 衔接。切在动势上可选 `whip_pan` / `whip_pan_up`、`zoom_through` / `zoom_pull` 或 `glitch_slice`。
+- **让下一幕接住上一幕。** 前后幕首尾贴齐，严禁所有叠层同时淡出留下 0.2–0.3 秒的空白闪帧。多轨换幕用 `insert_visual(layout_preset="fullscreen")` 将各幕底板紧贴在同一条 `main` 轨上，用 `set_transition` 衔接。也可用 `set_camera` 在切点急推或急收，给运动图层加 `velocity_blur` 做穿镜匹配剪辑。
+  - 切在动势上可选 `whip_pan` / `whip_pan_up`、`zoom_through` / `zoom_pull` 或 `glitch_slice`。
   - 情绪渐变用 `luma_fade` / `crossfade`，明暗换场用 `dip_to_black` / `dip_to_white` / `film_flash`。片尾淡黑直接用 `dip_to_black` 接黑场，不用全屏黑矩形手写淡出。
   - 顺着门缝、边线或视线焦点揭开下一幕，可选 `split_open` / `wipe_reveal` / `iris_focus`。
   - 想让下一幕的声音先到或上一幕的声音多留一拍，给视频片段设置 J/L-Cut 的 `audio_lead_seconds` / `audio_trail_seconds`。
@@ -175,7 +177,9 @@ flowchart LR
 
 ## 制片与交付
 
-独立取材并行处理。`prepare_video_materials` 默认带回官网 2× 首屏、分屏和关键元素图；需要匹配竖屏、方屏或任意目标画幅时直接传 `viewport` 一次按章节抓齐。获批前和制作中都严禁反复盲滚 `capture_web`，只为明确缺失的交互状态或抠图定点补采，真实交互录屏等开工后再做。相对调整先对照 `already_saved_this_turn`，避免重复叠加。
+独立取材并行处理。`prepare_video_materials` 默认带回官网 2× 首屏、分屏和关键元素图；需要匹配竖屏、方屏或任意目标画幅时直接传 `viewport` 一次按章节抓齐。获批前和制作中都严禁反复盲滚 `capture_web`，只为明确缺失的交互状态或抠图定点补采。相对调整先对照 `already_saved_this_turn`，避免重复叠加。
+
+要展示官网滚动、悬停或点击，开工后用 `capture_web(record_clips=[{clip_id, state_id, duration_seconds, fps: 60, actions: [...]}])` 从指定页面状态录制 1.5–12 秒的 60fps 真实交互。按时间顺序编排 `scroll_to` / `scroll_by` / `click` / `hover` / `wait`，动作时间窗不重叠。取回执中 `capture_kind="recording"` 的 `snapshot_id`，直接用 `insert_visual(source_id=...)` 入轨。
 
 - **0→1 首次成片或整片重构**先一次性合批落轨，只调 1 次不带参数的整片 `preview()`，再调 1 次 `review_video()` 复用同版缓存。严禁连续多次拆零调用 `preview(inspect_seconds=...)` 逐秒巡检。看真实画面和全片诊断，对照批准稿与风格帧，判断视线、故事、情绪和声音是否落在该落的地方。首审通过就 `export_video()` 自动交付成片。
 - **必要时集中精修 1 轮**，合并硬伤和最值得做的改善。改完对新版各做一次整片 `preview()` 和 `review_video()`，复核通过即 `export_video()`。每轮每支作品最多两次整片独立审片，偏好和轻微演出差异不触发返工。二审后仅对确证的事实、技术错误或用户硬要求定点修正，核验最新版预览后直接导出，不再循环审片。

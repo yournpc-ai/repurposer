@@ -1314,7 +1314,8 @@ async def review_video(
     if [file_facts["width"], file_facts["height"]] != [spec.get("width"), spec.get("height")]:
         raise ReviewError("The decoded Output size differs from its executed spec.")
 
-    focus = focus_times(spec, execution, dossier) if _presentation_mode(args) == "contact_sheet_3x3" else []
+    mode = _presentation_mode(args)
+    focus = focus_times(spec, execution, dossier) if mode == "contact_sheet_3x3" else []
     try:
         frames, pages, windows, elapsed_ms = await asyncio.to_thread(_observe, video, spec, args, focus)
     except (av.FFmpegError, OSError) as exc:
@@ -1361,9 +1362,16 @@ async def review_video(
     )
     from app.agents.tool_progress import report_progress
 
+    # Keep decoded samples and sheets for the report, but index only the stills sent.
+    if attach_video and mode == "contact_sheet_3x3":
+        mode = "native_video_stream"
+        review_frames = []
+        media = []
+    else:
+        review_frames = frames
+        media = _media_inputs(frames, pages)
     index = {f.frame_id: {"time_seconds": f.time_seconds, "frame": f.frame, "scene_id": f.scene_id}
-             for f in frames}
-    media = _media_inputs(frames, pages)
+             for f in review_frames}
     if attach_video:
         media.insert(0, review_video_input(video))
         index["VIDEO"] = {}
@@ -1372,7 +1380,7 @@ async def review_video(
         **style_scope,
         "video_attached": attach_video, "audio_available_to_model": False,
         "audio_signal_checked": inspection.audio.decode_ok, "word_count": len(execution["words"]),
-        "attachments": attachment_facts(media), "sample_seconds": [f.time_seconds for f in frames],
+        "attachments": attachment_facts(media), "sample_seconds": [f.time_seconds for f in review_frames],
         "continuous_playback_verified": False,
     }
     try:
@@ -1384,9 +1392,9 @@ async def review_video(
             output_facts=json.dumps({k: output_facts[k] for k in ("output_id", "composition_version_id",
                                                                  "duration_frames", "fps")}),
             storyboard=json.dumps(execution, ensure_ascii=False),
-            presentation_mode=_presentation_mode(args),
+            presentation_mode=mode,
             editorial_rhythm=json.dumps(rhythm, ensure_ascii=False, separators=(",", ":")),
-            frame_facts=_frame_facts(frames, spec),
+            frame_facts=_frame_facts(review_frames, spec) or "[]",
             deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
             motion_review=json.dumps({"access": access, "sequence": motion_sampling}, ensure_ascii=False),
             previous_review_facts=json.dumps(_previous_review_facts(previous_report), ensure_ascii=False),

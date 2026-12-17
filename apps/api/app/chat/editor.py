@@ -403,10 +403,20 @@ class AnimateObjectArgs(BaseModel):
     )
     property: AnimatableProperty | None = Field(
         default=None,
-        description="Target property for custom keyframes (required when preset_id is omitted).",
+        description=(
+            "Use the full property name for custom keyframes, e.g. transform.position, transform.scale, "
+            "transform.rotation, transform.rotate_x, transform.rotate_y, opacity or audio.gain. "
+            "audio.gain takes a linear amplitude multiplier in [0, 4], NOT dB."
+        ),
     )
     mode: Literal["replace", "upsert", "clear"] = "replace"
-    keyframes: list[AnimateKeyframeArg] = Field(default_factory=list, max_length=64)
+    keyframes: list[AnimateKeyframeArg] = Field(
+        default_factory=list, max_length=64,
+        description=(
+            "For audio.gain, use linear values from 0 to 4 (0.0 silent, 1.0 original clip level, "
+            "0.25 ≈ -12 dB). For static gain in dB use edit_audio_clip(gain_db=...)."
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate_motion_target(self):
@@ -1229,7 +1239,10 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
         default=None, min_length=1, max_length=600,
-        description="Direct text content (supports '\\n' for single-clip bilingual subtitles). Mutually exclusive with from_audio_clip_id.",
+        description=(
+            "Direct text content. Use actual line breaks for multi-line titles or bilingual subtitles, "
+            "never literal backslash-n. Mutually exclusive with from_audio_clip_id."
+        ),
     )
 
     @field_validator("text", mode="before")
@@ -1339,7 +1352,10 @@ class EditTextArgs(_EditorTextTreatment):
     )
     text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
         default=None, min_length=1, max_length=600,
-        description="Optional updated text content (scope='clip' only; supports '\\n' for bilingual subtitles). Automatically rebuilds karaoke word animations if active.",
+        description=(
+            "Optional updated text content (scope='clip' only). Use actual line breaks for multi-line titles "
+            "or bilingual subtitles, never literal backslash-n. Automatically rebuilds karaoke word animations if active."
+        ),
     )
 
     @field_validator("text", mode="before")

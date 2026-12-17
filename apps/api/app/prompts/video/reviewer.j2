@@ -31,6 +31,9 @@ video_attached 为 true 时，你正在看完整连续动态视频。首审除�
 
 二审只复核修复处和新硬伤，无 correctness 一律 ready，余下小问题写入 summary，停止润色。
 
-只有 video_attached 为 true 才可引用 "VIDEO"，每次都给出复看起止秒。只有抽样静帧时，必须引用画面索引中的具体帧号（如 F01），音频电平和词轴意见也要选对应时间窗内最近的静帧号。
+只有 video_attached 为 true 才可引用 "VIDEO"，每次都给出复看起止秒。F 帧号只从本轮画面索引选取，索引为空时只引用 "VIDEO"。只有抽样静帧时，音频电平和词轴意见也要选对应时间窗内最近的静帧号。
 
-只输出 JSON，包含 verdict、summary（1–3 句观感和局限）、findings（最多 3 条最有价值的具体改法，可空）。每条写 kind（除硬伤外用 aesthetic_suggestion）、category、frame_id、channel（pixels/video/audio/signal/word_axis/timeline）、observed、evidence、impact、suggestion、preserve。可附 requirement、clip_id、object_id。
+只输出一个 JSON 对象。各层严格限用下列键，禁止添加任何其他字段。
+- 顶层必填 `verdict`（仅 "ready" | "needs_polish" | "blocked"）、`summary`（1–3 句观感和局限）、`findings`（数组，最多 3 条，可为 []）。仅有风格参考时可加 `style_comparisons` 数组，逐项按上文约定填写。
+- `findings` 每项必填 `kind`（仅 "observed_issue" | "aesthetic_suggestion"，除硬伤外用后者）、`category`（仅 "correctness" | "commitment" | "upgrade" | "preference" | "unknown"）、`frame_id`、`channel`（仅 "pixels" | "video" | "audio" | "signal" | "word_axis" | "timeline"）、`observed`、`evidence`、`impact`、`suggestion`、`preserve`。严禁自造 staging、caption_layout 等分类。
+- 每项可选键仅限 `recheck_seconds`、`style_id`、`requirement`、`clip_id`、`object_id`。`recheck_seconds` 只能是单个二元秒数数组 [start, end]，引用 "VIDEO" 时必填。多处同类问题合并一条，选一处复看，其余时间点写进 `evidence` 字符串。严禁输出 `additional_recheck_seconds` 或 `clip_ids`。

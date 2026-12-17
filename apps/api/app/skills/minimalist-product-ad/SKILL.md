@@ -3,7 +3,7 @@ name: minimalist-product-ad
 description: SaaS and App promo films, website launches, product launches, feature demos and walkthroughs. Move from 3D UI to virtual camera close-ups at 60fps with translucent data overlays.
 license: Proprietary
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
   visibility: public
   capabilities: [website_capture, generate_video]
   prompt_placeholder:
@@ -23,17 +23,21 @@ metadata:
 
 ## 60fps 电影级产品片镜头工艺
 
+**活界面优先。** 官网能滚动或交互时，开工后优先用 `capture_web(record_clips=...)` 录一段 3–8 秒的 60fps 真实操作，用 `insert_visual` 入轨做核心演示镜。让观众看见滚动如何停在入口、悬停或点击后界面如何回应。
+
 **让景别跟着问题走。** 别把一串功能剪成「左字右卡」的中景循环。假如实录里点一下「按日」就能看到每天的订单曲线，试试让观众自己找出答案。
 
 - **远景定调。** 一屏密密麻麻的订单退去，大片留白里只剩一行大字「哪天订单最多？」
 - **中景认路。** 用 `insert_visual` 放入真实报表，让 `float_3d_in` 带着轻微倾角把整张界面托起来。也可用小角度 `rotate_y` 配 `perspective` 表现纵深。点击前让卡片正对观众，留一拍认清「按日」在哪儿。
-- **特写给答案。** 用 `set_camera` 推近按钮，点击后沿曲线摇到峰值。周围信息太密时，略压暗底图，给与它对齐的清晰副本加 `set_mask`，只露出峰值和对应的日期、订单数。等观众能把两者读完，再拉回全貌或用 `set_transition` 过渡到品牌落版。
+- **特写给答案。** 用 `set_camera` 推近按钮，点击后沿曲线摇到峰值。周围信息太密时，在底图和对齐的清晰副本之间用 `insert_adjustment` 轻微虚化、压暗背景，给副本加 `set_mask`，只露出峰值和对应的日期、订单数。等观众读完，再拉回全貌或转到品牌落版。
 
 推近、摇移、停留和拉回可以写在同一组 `shots` 里。比如按钮中心在画布的 `[0.64, 0.42]`，可在点击前 0.6 秒（36 帧）起推，起点用 `easing="spring_smooth"`，点下时到达 `zoom=1.8`、`focus_xy=[0.64, 0.42]`。摇到峰值后，在读数起止两拍保持相同的焦点与倍率。拉回时一并还原 `zoom=1` 和 `focus_xy=[0.5, 0.5]`。按实录和气口调整，单个静止特写就能说清时，镜头可以不动。
 
 **让标注跟着证据走。** 高亮框、价格或状态角标、手绘圈和箭头独立落层，用 `parent_clip_id` 绑定主卡片，随它一起移动、缩放和倾转。
 
-曲线峰值、进度条或点击路径需要动态指引时，优先用 `insert_program` 在真实官网截图上叠一层透明 `ProgramObject`。用 `d3` 沿原图定位，用 `motion` 按 `ctx.localTime` 采样，让一条淡淡的扫描线跟随旁白走到峰值，或让落点轻轻脉动一次。保留原始曲线和读数，绝不重画整张假 UI。
+只有静图作证时，沿单个组件边界裁准，绝不把相邻卡片的残边裁进画框。需要指引时，用 `insert_program` 叠一层极轻的透明 `ProgramObject`。用 `d3` 沿原图定位，用 `motion` 按 `ctx.localTime` 采样，让扫线沿曲线走到峰值，或在点击处泛起一圈波纹。保留原始曲线和读数，绝不重画整张假 UI。
+
+**换幕不露空帧。** 各幕全屏底板在同一条 `main` 轨首尾贴齐，用 `set_transition` 衔接。也可在切点用 `set_camera` 急推穿镜，配合运动图层的 `velocity_blur`，让下一幕从同一焦点接住动势。
 
 **让声音落在动作上。** 多张卡片依次入场时，把 `clip_ids` 按阅读顺序交给 `animate_object`，用 `stagger_seconds` 错峰。手写关键帧用 `spring_snappy` 利落停住或 `spring_smooth` 平稳收势，高速位移时适量加 `velocity_blur`。
 

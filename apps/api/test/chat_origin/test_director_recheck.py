@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from app.editing.store import content_of
 from app.editing.video_spec import compile_video_spec
+from app.models.schemas import MediaInputType
 from app.models.tables import Composition, CompositionVersion, Output
 from app.providers import storage
 from app.tools.video.agents import video_reviewer
@@ -272,6 +273,8 @@ async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(dat
     model = AsyncMock(return_value=ContentReviewAnswer(verdict="ready"))
     caps = SimpleNamespace(supports_video_input=True, understands_video_audio=False)
     monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=model, capabilities=caps))
+    review_call = AsyncMock(wraps=video_reviewer.call)
+    monkeypatch.setattr(video_reviewer, "call", review_call)
     llm, _ = await scripted_chat(
         database,
         monkeypatch,
@@ -299,7 +302,19 @@ async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(dat
     assert '"video_attached": true' in str(parts) and '"audio_available_to_model": false' in str(parts)
     assert "native_video_stream+microscope_frames" in str(parts) and '"audio_windows"' in str(parts)
     assert "[minimalist-product-ad]" in str(parts) and "[viral-storytelling-craft]" in str(parts)
-    assert len([p for p in parts if p["type"] == "image_url"]) == 1 + len(calls[2][0])
+    request = review_call.await_args.kwargs
+    mp4, *stills = request["frames"]
+    assert mp4.type == MediaInputType.VIDEO
+    assert len(stills) == sum(p["type"] == "image_url" for p in parts) == len(calls[2][0]) > 0
+    facts = json.loads(request["frame_facts"])
+    access = json.loads(request["motion_review"])["access"]
+    assert access["audio_signal_checked"]
+    assert access["sample_seconds"] == access["focus_returned"] == [f["time_seconds"] for f in facts]
+    assert [f["frame"] for f in facts] == calls[2][0]
+    for i, (image, fact) in enumerate(zip(stills, facts, strict=True), 1):
+        assert image.type == MediaInputType.IMAGE and image.mime == "image/png"
+        assert image.caption.startswith(f"F{i:02d} ") and fact["frame_id"] == f"F{i:02d}"
+        assert f"frame {fact['frame']}" in image.caption
     assert "forty-two" in str(parts) and "2.2" in str(parts) and str(AUDIO_SNAPSHOT) in str(parts)
     assert '"commitments": null' in str(parts)
 
@@ -359,9 +374,9 @@ async def test_draft_video_fallback_and_reuse(database, monkeypatch, draft_revie
     for call, report in zip(draft_reviewer.await_args_list, reports, strict=True):
         parts = call.kwargs["messages"][1]["content"]
         assert sum(p["type"] == "video_url" for p in parts) == int(case == "cached")
-        assert any(p["type"] == "image_url" for p in parts)
+        assert sum(p["type"] == "image_url" for p in parts) == int(case != "cached")
         assert report["evidence_scope"]["video_attached"] is (case == "cached")
-        assert report["evidence_scope"]["sample_seconds"] == [1.5]
+        assert report["evidence_scope"]["sample_seconds"] == ([] if case == "cached" else [1.5])
 
 
 async def test_second_whole_review_of_same_cut_stops_polish(database, monkeypatch, draft_reviewer):

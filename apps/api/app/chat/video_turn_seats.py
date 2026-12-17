@@ -386,8 +386,7 @@ async def _review_saved_draft(turn, args):
             if prior and prior.composition_id == work.id:
                 execution["changes"] = changes_since(prior, ver, issues)
 
-    # A chat model may have produced only a sheet. Keep its labelled pixels and audio
-    # measurements, and cache the full MP4 separately from any round-specific focus.
+    # Cache the MP4 alongside the editor's preview, before adding round-specific focus frames.
     if (not args.at_seconds and duration <= 90.0 and reviewer_supports_video()
             and not any(item.type == MediaInputType.VIDEO for item in media)):
         try:
@@ -401,10 +400,14 @@ async def _review_saved_draft(turn, args):
                 evidence = {**evidence, "visual_evidence_mode": "native_video_stream"}
                 turn._editor_last_preview_bundle.update(media=media, evidence=evidence)
 
-    # Only labelled images have known sample times, even alongside an MP4.
+    # The editor's sheet stays cached. Only stills sent to this reviewer get F numbers.
     mode = evidence.get("visual_evidence_mode", "contact_sheet")
-    times = list(evidence["sample_seconds"]) if any(m.type == MediaInputType.IMAGE for m in media) else []
     evidence = dict(evidence)
+    if video_media := tuple(m for m in media if m.type == MediaInputType.VIDEO):
+        media = video_media
+        times = []
+    else:
+        times = list(evidence["sample_seconds"])
     focus = [] if args.at_seconds else focus_times(spec, execution, dossier, issues)
     if focus:
         evidence["focus_requested"] = focus

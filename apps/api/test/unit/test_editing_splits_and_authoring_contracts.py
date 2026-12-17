@@ -1,6 +1,7 @@
 """Editing splits and authoring — unit contracts."""
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 from uuid import uuid4
@@ -22,6 +23,29 @@ def test_native_create_and_high_level_revision_wires_stay_closed():
     from app.chat.editor import ConfigureTimelineArgs
 
     assert ConfigureTimelineArgs.model_json_schema()["additionalProperties"] is False
+
+
+def test_text_tool_schemas_request_actual_line_breaks():
+    from app.chat.editor import EditTextArgs, InsertTextArgs
+
+    for model in (InsertTextArgs, EditTextArgs):
+        schema = model.model_json_schema()
+        assert r"\\n" not in json.dumps(schema)
+        assert "actual line breaks" in schema["properties"]["text"]["description"]
+
+
+def test_animation_schema_names_full_properties_and_linear_gain_units():
+    from app.chat.editor import AnimateObjectArgs
+
+    fields = AnimateObjectArgs.model_json_schema()["properties"]
+    target = fields["property"]["description"]
+    for name in ("transform.position", "transform.scale", "transform.rotation",
+                 "transform.rotate_x", "transform.rotate_y", "opacity", "audio.gain"):
+        assert name in target
+    assert "linear amplitude multiplier" in target and "[0, 4]" in target and "NOT dB" in target
+    values = fields["keyframes"]["description"]
+    assert "audio.gain" in values and "0.25" in values and "-12 dB" in values
+    assert "edit_audio_clip(gain_db=" in values
 
 
 @pytest.mark.asyncio

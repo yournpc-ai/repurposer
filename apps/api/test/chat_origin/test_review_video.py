@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import io
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -14,6 +15,7 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.editing.store import apply_composition_edits, content_of
 from app.editing.video_spec import compile_video_spec
+from app.models.schemas import MediaInputType
 from app.models.tables import CompositionVersion, ExportJob, Message, Output, User
 from app.providers import storage
 from app.providers.llm.base import LLMSchemaError, current_reasoning_effort
@@ -135,8 +137,11 @@ async def test_pages_reach_reviewer_and_receipts_replay(database, film, monkeypa
 
 
 async def test_delivered_video_replaces_frame_only_cache_and_grounds_motion(database, film, monkeypatch):
+    review_call = AsyncMock(wraps=video_reviewer.call)
+    monkeypatch.setattr(video_reviewer, "call", review_call)
     await chat(database, monkeypatch, film)
-    assert not (await report(database, film))["evidence_scope"]["video_attached"]
+    initial = await report(database, film)
+    assert not initial["evidence_scope"]["video_attached"]
     video_reviewer.client.capabilities = SimpleNamespace(supports_video_input=True)
     film.model.return_value = review.ContentReviewAnswer(verdict="needs_polish", findings=[{
         "kind": "aesthetic_suggestion", "category": "upgrade", "frame_id": "VIDEO", "channel": "video",
@@ -150,9 +155,15 @@ async def test_delivered_video_replaces_frame_only_cache_and_grounds_motion(data
     url, = [p["video_url"]["url"] for p in parts if p["type"] == "video_url"]
     assert url.startswith("data:video/mp4;base64,") and base64.b64decode(url.split(",")[1]) == video
     images, prompt = reviewer_wire(film)
-    assert images and '"video_attached": true' in prompt
+    assert not images and '"video_attached": true' in prompt
+    request = review_call.await_args.kwargs
+    assert [m.type for m in request["frames"]] == [MediaInputType.VIDEO]
+    assert request["presentation_mode"] == "native_video_stream"
+    assert json.loads(request["frame_facts"]) == []
     saved = await report(database, film)
     assert saved["scope"]["motion_and_transitions_checked"] and saved["evidence_scope"]["video_attached"]
+    assert saved["evidence_scope"]["sample_seconds"] == []
+    assert saved["contact_sheets"] == initial["contact_sheets"] and saved["frames"] == initial["frames"]
     assert saved["verdict"] == "needs_polish" and not saved["evidence_gaps"]
     upgrade, = saved["director_upgrades"]
     assert upgrade["frame_id"] == "VIDEO" and upgrade["recheck_seconds"] == [2, 4]
@@ -164,9 +175,31 @@ async def test_delivered_video_replaces_frame_only_cache_and_grounds_motion(data
     monkeypatch.setattr(review, "REVIEW_VIDEO_MAX_BYTES", len(video) - 1)
     await chat(database, monkeypatch, film)
     fallback = await report(database, film)
-    assert reviewer_wire(film)[0] and not fallback["evidence_scope"]["video_attached"]
+    assert not fallback["evidence_scope"]["video_attached"]
+    assert len(reviewer_wire(film)[0]) == len(initial["contact_sheets"]) == 2
+    facts = [json.loads(line) for line in review_call.await_args.kwargs["frame_facts"].splitlines()]
+    assert [f["frame_id"] for f in facts] == [f["frame_id"] for f in fallback["frames"]]
+    assert [f["actual_time_seconds"] for f in facts] == fallback["evidence_scope"]["sample_seconds"]
     assert not fallback["director_upgrades"] and fallback["evidence_gaps"]
     assert not any(p["type"] == "video_url" for p in film.model.await_args.kwargs["messages"][1]["content"])
+
+
+async def test_delivered_video_keeps_individually_requested_frames(database, film, monkeypatch):
+    video_reviewer.client.capabilities = SimpleNamespace(supports_video_input=True)
+    review_call = AsyncMock(wraps=video_reviewer.call)
+    monkeypatch.setattr(video_reviewer, "call", review_call)
+    await chat(database, monkeypatch, film, at_seconds=[.25, 1.5])
+    saved = await report(database, film)
+    request = review_call.await_args.kwargs
+    video, *images = request["frames"]
+    assert video.type == MediaInputType.VIDEO and saved["evidence_scope"]["video_attached"]
+    facts = [json.loads(line) for line in request["frame_facts"].splitlines()]
+    assert [row["actual_time_seconds"] for row in facts] == saved["evidence_scope"]["sample_seconds"]
+    assert len(images) == len(facts) == 2
+    for image, row, frame in zip(images, facts, saved["frames"], strict=True):
+        assert image.type == MediaInputType.IMAGE and image.caption.startswith(row["frame_id"] + " ")
+        assert (row["frame_id"], row["actual_time_seconds"]) == (frame["frame_id"], frame["time_seconds"])
+        assert base64.b64decode(image.data_url.split(",")[1]) == await storage.read(frame["storage_key"])
 
 
 async def test_sampling_and_cache_invalidation(database, film, monkeypatch):
@@ -221,6 +254,12 @@ async def test_failed_evidence_and_failed_recheck_preserve_report(database, film
         assert len(attempts) == 2 and film.model.await_count == 1
         assert not any(p.get("receipt") for p in calls_of(events[-1][1]["turn"]))
     assert await report(database, film) == previous
+    # F01 exists on the stored sheet but cannot be cited when only the MP4 was sent.
+    with monkeypatch.context() as patch:
+        patch.setattr(video_reviewer.client, "capabilities", SimpleNamespace(supports_video_input=True), raising=False)
+        await chat(database, patch, film)
+        assert film.model.await_count == 2 and not reviewer_wire(film)[0]
+        assert await report(database, film) == previous
     film.model.return_value = review.ContentReviewAnswer(findings=[{
         "kind": "observed_issue", "frame_id": "F99", "observed": "Unknown", "suggestion": "Inspect"}])
     await chat(database, monkeypatch, film)
