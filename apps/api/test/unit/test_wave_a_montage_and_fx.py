@@ -275,7 +275,7 @@ def test_insert_visual_accepts_dict_origin_from_extract_subject():
         start_seconds=0.5,
         end_seconds=1.5,
         layout_preset="custom",
-        box={"x": 0.4, "y": 0.0, "width": 0.2, "height": 1.0},
+        box={"x": "40%", "y": 0, "width": "20%", "height": "100%"},
         fit="contain",
         identity="dict-origin-test",
     )

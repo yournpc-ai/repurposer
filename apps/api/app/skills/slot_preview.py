@@ -17,7 +17,7 @@ class SlotManifestItem(BaseModel):
     code: str = Field(min_length=4, max_length=8)
     act_index: int = Field(ge=0)
     act_id: str = Field(min_length=1, max_length=64)
-    block_id: Literal["video", "image", "text", "web"]
+    block_id: Literal["video", "image", "text"]
     slot_key: str = Field(min_length=1, max_length=64)
     kind: Literal["text", "video", "image"]
     label_zh: str = Field(min_length=1, max_length=120)

@@ -32,7 +32,6 @@ from app.editing.schemas import (
     SpeechObject,
     TextObject,
     VideoObject,
-    WebObject,
 )
 from app.editing.caption_timing import is_cjk_char
 from app.editing.timing import SOURCE_TIMEBASE, ticks_to_frames
@@ -69,7 +68,6 @@ def _clip_summary(
     *,
     track_id: str,
     track_role: str,
-    view_facts: dict[tuple[UUID, str], dict[str, Any]],
 ) -> dict[str, Any]:
     settings = content.settings
     timebase = settings.timebase
@@ -138,13 +136,6 @@ def _clip_summary(
         summary["path"] = obj.path
         summary["layout"] = obj.layout.model_dump(mode="json")
         summary["opacity"] = obj.opacity
-    elif isinstance(obj, WebObject):
-        summary["layout"] = obj.layout.model_dump(mode="json")
-        summary["fit"] = obj.fit
-        view = view_facts.get((clip.source.snapshot_id, obj.view_id)) if clip.source else None
-        summary["view_id"] = obj.view_id
-        if view is not None:
-            summary["view"] = view
     elif isinstance(obj, ImageObject):
         summary["layout"] = obj.layout.model_dump(mode="json")
     elif isinstance(obj, VideoObject):
@@ -188,7 +179,6 @@ def _scene_visual_highlights(
     body_clips: list[Clip],
     *,
     source_facts: dict[UUID, dict[str, Any]],
-    view_facts: dict[tuple[UUID, str], dict[str, Any]],
     timebase: int,
 ) -> list[str]:
     highlights: list[str] = []
@@ -208,13 +198,6 @@ def _scene_visual_highlights(
                 add(obj.label)
             else:
                 add("motion_graphics")
-        elif isinstance(obj, WebObject):
-            view = view_facts.get((clip.source.snapshot_id, obj.view_id)) if clip.source else None
-            heading = _clean_str(view.get("heading")) if view else ""
-            if heading and not (heading.startswith("(") and heading.endswith(")")):
-                add(heading)
-            else:
-                add("web_capture")
         elif isinstance(obj, ImageObject):
             facts = source_facts.get(clip.source.snapshot_id) if clip.source else None
             origin = _clean_str((facts.get("meta") or {}).get("origin")) if facts else ""
@@ -243,8 +226,8 @@ def storyboard_payload(
     """The canonical per-scene readout of a saved version.
 
     ``source_facts`` (snapshot rows as plain facts — the read seat resolves
-    them) supplies the material column: kind, canonical URL, per-view
-    headings. Absent facts degrade to ids, never to invention.
+    them) supplies the material kind, canonical URL and beat grid.
+    Absent facts degrade to ids, never to invention.
     """
     source_facts = source_facts or {}
     beat_grids = {key: (facts.get("meta") or {}).get("beat_grid") or {}
@@ -252,23 +235,6 @@ def storyboard_payload(
     settings = content.settings
     timebase = settings.timebase
     fps_num, fps_den = settings.fps.num, settings.fps.den
-
-    view_facts: dict[tuple[UUID, str], dict[str, Any]] = {}
-    for snapshot_id, facts in source_facts.items():
-        for view in (facts.get("meta") or {}).get("views") or []:
-            view_facts[(snapshot_id, str(view.get("view_id")))] = {
-                "view_id": str(view.get("view_id")),
-                "heading": str(view.get("heading") or ""),
-                "width": view.get("width"),
-                "height": view.get("height"),
-                "state_id": view.get("state_id"),
-                "artifact_role": view.get("artifact_role"),
-                "paired_view_id": view.get("paired_view_id"),
-                "target_element_id": view.get("target_element_id"),
-                "source_y": view.get("source_y"),
-                "region_text_truncated": view.get("region_text_truncated"),
-                "region_visually_truncated": view.get("region_visually_truncated"),
-            }
 
     clip_tracks = {}
     for track in content.timeline.tracks:
@@ -346,7 +312,6 @@ def storyboard_payload(
         visual_highlights = _scene_visual_highlights(
             body_clips,
             source_facts=source_facts,
-            view_facts=view_facts,
             timebase=timebase,
         )
         if scene_label and scene_label in visual_highlights:
@@ -378,7 +343,7 @@ def storyboard_payload(
             "clips": [
                 _clip_summary(
                     c, content, track_id=clip_tracks[c.clip_id].track_id,
-                    track_role=clip_tracks[c.clip_id].role, view_facts=view_facts
+                    track_role=clip_tracks[c.clip_id].role
                 )
                 for c in scene_clips
             ],
@@ -475,7 +440,7 @@ def storyboard_payload(
                         for transition in content.timeline.transitions],
         "unassigned_clips": [
             _clip_summary(c, content, track_id=clip_tracks[c.clip_id].track_id,
-                    track_role=clip_tracks[c.clip_id].role, view_facts=view_facts)
+                    track_role=clip_tracks[c.clip_id].role)
             for c in all_clips
             if c.scene_id is None and not any(s.derived for s in content.scenes)
         ],

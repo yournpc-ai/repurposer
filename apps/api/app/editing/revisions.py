@@ -1263,19 +1263,6 @@ def _recolor_karaoke(
     return animations
 
 
-def _normalized_text_layout(width: int, height: int, box: dict[str, float]) -> LayoutBox:
-    bx = max(0.0, min(1.0, float(box["x"])))
-    by = max(0.0, min(1.0, float(box["y"])))
-    bw = max(0.02, min(1.0 - bx, float(box["width"])))
-    bh = max(0.02, min(1.0 - by, float(box["height"])))
-    return LayoutBox(
-        x=round(bx * width, 2),
-        y=round(by * height, 2),
-        width=max(24.0, round(bw * width, 2)),
-        height=max(24.0, round(bh * height, 2)),
-    )
-
-
 def insert_text_ops(
     content: CompositionContent,
     *,
@@ -1288,7 +1275,7 @@ def insert_text_ops(
     role: Literal["title", "caption"] = "title",
     treatment: dict[str, Any] | None = None,
     position: TextPosition | None = None,
-    box: dict[str, float] | None = None,
+    box: LayoutBox | None = None,
     rotation: float | None = None,
     preset_id: TextStylePresetId | None = None,
     font_id: FontId | None = None,
@@ -1316,11 +1303,7 @@ def insert_text_ops(
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a direct native TextObject clip."""
     eff_position = position or ("bottom" if role == "caption" else "center")
-    layout = (
-        _normalized_text_layout(content.settings.width, content.settings.height, box)
-        if box is not None
-        else text_safe_layout(content.settings.width, content.settings.height, eff_position, role=role)
-    )
+    layout = box or text_safe_layout(content.settings.width, content.settings.height, eff_position, role=role)
     text_kwargs = _insert_text_appearance(
         content.settings,
         treatment=treatment,
@@ -1396,7 +1379,7 @@ def insert_aligned_captions_ops(
     id_prefix: str,
     treatment: dict[str, Any] | None = None,
     position: TextPosition | None = None,
-    box: dict[str, float] | None = None,
+    box: LayoutBox | None = None,
     rotation: float | None = None,
     preset_id: TextStylePresetId | None = None,
     font_id: FontId | None = None,
@@ -1429,11 +1412,7 @@ def insert_aligned_captions_ops(
             kind="target_not_found",
         )
     eff_position = position or "bottom"
-    layout = (
-        _normalized_text_layout(content.settings.width, content.settings.height, box)
-        if box is not None
-        else text_safe_layout(content.settings.width, content.settings.height, eff_position, role="caption")
-    )
+    layout = box or text_safe_layout(content.settings.width, content.settings.height, eff_position, role="caption")
     text_kwargs = _insert_text_appearance(
         content.settings,
         treatment=treatment,
@@ -1547,7 +1526,7 @@ def edit_text_ops(
     secondary_line_scale: float | None = None,
     treatment: dict[str, Any] | None = None,
     position: TextPosition | None = None,
-    box: dict[str, float] | None = None,
+    box: LayoutBox | None = None,
     rotation: float | None = None,
     word_timings_by_clip: dict[str, list[dict[str, Any]]] | None = None,
     post_process_bypass: bool | None = None,
@@ -1783,7 +1762,7 @@ def edit_text_ops(
                     promoted_independent += 1
 
         if box is not None:
-            obj_updates["layout"] = _normalized_text_layout(content.settings.width, content.settings.height, box)
+            obj_updates["layout"] = box.model_copy()
             if obj.transform.x != 0.0 or obj.transform.y != 0.0:
                 obj_updates["transform"] = obj.transform.model_copy(update={"x": 0.0, "y": 0.0})
         elif position is not None:

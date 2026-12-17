@@ -34,7 +34,6 @@ from app.editing.schemas import (
     TextSpan,
     TextTreatment,
     VideoObject,
-    WebObject,
     speech_text_digest,
 )
 from app.editing.styles import resolve_style_tokens
@@ -204,17 +203,6 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
         return {
             "kind": "image",
             "object_id": obj.object_id,
-            "layout": obj.layout.model_dump(mode="json"),
-            "fit": obj.fit,
-            "transform": obj.transform.model_dump(mode="json"),
-            "opacity": obj.opacity,
-            **_visual_extras(obj),
-        }
-    if isinstance(obj, WebObject):
-        return {
-            "kind": "web",
-            "object_id": obj.object_id,
-            "view_id": obj.view_id,
             "layout": obj.layout.model_dump(mode="json"),
             "fit": obj.fit,
             "transform": obj.transform.model_dump(mode="json"),
@@ -561,16 +549,6 @@ def _compile_clip(
                 "is not resolved with a matching digest"
             )
         source: dict[str, Any] = {"url": facts["storage_key"], "digest": facts["digest"]}
-        if isinstance(clip.object, WebObject):
-            views = (facts.get("meta") or {}).get("views") or []
-            view = next(
-                (item for item in views if item.get("view_id") == clip.object.view_id), None
-            )
-            if view is None:
-                raise CompileError(
-                    f"clip {clip.clip_id}: unresolved web view {clip.object.view_id}"
-                )
-            source = {"url": view["storage_key"], "digest": view["digest"]}
         if clip.source.source_range is not None:
             source_start = ticks_to_frames(
                 clip.source.source_range.start,

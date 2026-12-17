@@ -157,13 +157,13 @@ function mediaPainter(canvas: HTMLCanvasElement, layout: Size, effects: Effect, 
 
 export function createMedia(clip: VideoClip, spec: VideoSpec, offline: boolean) {
   const obj = clip.object;
-  if (obj.kind !== "image" && obj.kind !== "video" && obj.kind !== "web") throw new Error("Not a media clip");
+  if (obj.kind !== "image" && obj.kind !== "video") throw new Error("Not a media clip");
   if (!clip.source) throw new Error("Missing source for " + clip.clip_id);
   const video = obj.kind === "video" && !offline ? document.createElement("video") : undefined;
   const image = new Image();
   const element = video ?? image;
   element.crossOrigin = "anonymous";
-  const crop = "crop" in obj ? obj.crop : undefined;
+  const crop = obj.crop;
   const fx = obj.visual_fx;
   const composite = clip.primitives?.mirror_tile || clip.primitives?.motion_blur || crop || fx?.chroma_key || fx?.luma_key;
   const canvas = composite && canvasOf(obj.layout.width, obj.layout.height);

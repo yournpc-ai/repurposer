@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+from app.editing.canvas import CanvasBoxArg, resolve_canvas_box
 from app.editing.color_grades import (
     ColorGrade,
     ColorGradePresetId,
@@ -57,7 +58,6 @@ from app.editing.schemas import (
     VisualFrame,
     VisualFx,
     VisualMask,
-    WebObject,
 )
 from app.editing.timing import (
     SOURCE_TIMEBASE,
@@ -152,21 +152,16 @@ def resolve_visual_layout_box(
     canvas_h: int,
     *,
     layout_preset: str | None = None,
-    box: dict[str, float] | None = None,
+    box: CanvasBoxArg | dict | None = None,
     position: str = "top_right",
     width_ratio: float = 0.25,
     media_width: float | None = None,
     media_height: float | None = None,
 ) -> LayoutBox:
-    if layout_preset == "custom" or (layout_preset is None and box is not None):
-        if not box:
-            raise ValueError("layout_preset='custom' requires box={x, y, width, height} in [0, 1].")
-        return LayoutBox(
-            x=round(box["x"] * canvas_w, 2),
-            y=round(box["y"] * canvas_h, 2),
-            width=max(16.0, round(box["width"] * canvas_w, 2)),
-            height=max(16.0, round(box["height"] * canvas_h, 2)),
-        )
+    if box is not None:
+        return resolve_canvas_box(box, canvas_w, canvas_h)
+    if layout_preset == "custom":
+        raise ValueError("layout_preset='custom' requires box={x, y, width, height} in canvas px or '%'.")
     if layout_preset == "fullscreen":
         return LayoutBox(x=0.0, y=0.0, width=float(canvas_w), height=float(canvas_h))
     if layout_preset == "split_left":
@@ -238,7 +233,7 @@ def choose_visual_track_and_order(
             return main.track_id, []
         upper = [t.order for t in visual_tracks if t.role in {"main", "caption", "title"}
                  or (t.overlay_layer and t.overlay_order is None)
-                 or any(c.object.kind in {"image", "video", "web"} for c in t.clips)]
+                 or any(c.object.kind in {"image", "video"} for c in t.clips)]
         order = min(upper, default=next_order)
     elif layer_order is not None:
         at = next((t for t in visual_tracks if reusable(t)), None)
@@ -288,7 +283,7 @@ def build_insert_visual_ops(
     start_seconds: float,
     end_seconds: float,
     layout_preset: str | None = None,
-    box: dict[str, float] | None = None,
+    box: CanvasBoxArg | dict | None = None,
     position: str = "top_right",
     width_ratio: float = 0.25,
     fit: str | None = None,
@@ -372,6 +367,8 @@ def build_insert_visual_ops(
     else:
         clip_source = ClipSource(snapshot_id=source_id, snapshot_digest=source_digest)
 
+    if box is not None:
+        layout_preset = "custom"
     layout = resolve_visual_layout_box(
         settings.width,
         settings.height,
@@ -553,7 +550,7 @@ def build_update_visual_ops(
     clip: Clip,
     *,
     layout_preset: str | None = None,
-    box: dict[str, float] | None = None,
+    box: CanvasBoxArg | dict | None = None,
     fit: str | None = None,
     crop: dict[str, float] | None = None,
     clear_crop: bool = False,
@@ -1186,14 +1183,14 @@ def build_set_visual_fx_ops(
     if clear_chroma_key:
         base_fx.pop("chroma_key", None)
     elif chroma_key is not None:
-        if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
-            raise ValueError("chroma_key applies to video, image, or web clips.")
+        if not isinstance(obj, (VideoObject, ImageObject)):
+            raise ValueError("chroma_key applies to video or image clips.")
         base_fx["chroma_key"] = ChromaKey(**chroma_key).model_dump()
     if clear_luma_key:
         base_fx.pop("luma_key", None)
     elif luma_key is not None:
-        if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
-            raise ValueError("luma_key applies to video, image, or web clips.")
+        if not isinstance(obj, (VideoObject, ImageObject)):
+            raise ValueError("luma_key applies to video or image clips.")
         base_fx["luma_key"] = LumaKey(**luma_key).model_dump()
 
     new_fx = VisualFx(**base_fx)
@@ -1202,8 +1199,8 @@ def build_set_visual_fx_ops(
     if clear_mirror_tile:
         prims.pop("mirror_tile", None)
     elif mirror_tile is not None:
-        if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
-            raise ValueError("mirror_tile applies to video, image, or web clips.")
+        if not isinstance(obj, (VideoObject, ImageObject)):
+            raise ValueError("mirror_tile applies to video or image clips.")
         tx, ty = mirror_tile.get("translation_px", (0.0, 0.0))
         sx, sy = mirror_tile.get("scale", (1.0, 1.0))
         prims["mirror_tile"] = {
@@ -1216,8 +1213,8 @@ def build_set_visual_fx_ops(
     if clear_motion_blur:
         prims.pop("motion_blur", None)
     elif motion_blur is not None:
-        if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
-            raise ValueError("motion_blur primitive applies to video, image, or web clips.")
+        if not isinstance(obj, (VideoObject, ImageObject)):
+            raise ValueError("motion_blur primitive applies to video or image clips.")
         mb_kind = motion_blur["kind"]
         samples = int(motion_blur.get("samples", 9))
         if mb_kind == "radial":

@@ -23,7 +23,6 @@ from app.editing.schemas import (
     SpeechObject,
     LayoutBox,
     VideoObject,
-    WebObject,
 )
 
 

@@ -1309,11 +1309,11 @@ def _layout_checks(spec):
                         "mask_size": list(msize),
                         "hint": (
                             "Small circle/ellipse mask on a fullscreen clip punches a hole instead of scaling the subject into a PiP. "
-                            "Shrink the clip box to a square PiP (e.g. w=0.44, h=0.2475 on 9:16) with fit='cover' and head/shoulder crop, "
+                            "Shrink the clip box to a square PiP (e.g. width='44%', height='24.75%' on 9:16) with fit='cover' and head/shoulder crop, "
                             "then apply corner_radius=500 or mask={shape:'circle', center:[0.5,0.5], size:[1.0,1.0]}."
                         ),
                     })
-            if obj["kind"] not in {"text", "shape", "image", "web"}:
+            if obj["kind"] not in {"text", "shape", "image"}:
                 continue
             box, tr = obj["layout"], obj.get("transform", {})
             x, y, w, h = (box[k] for k in ("x", "y", "width", "height"))
@@ -1325,7 +1325,7 @@ def _layout_checks(spec):
             xs, ys = zip(*corners)
             bounds = left, top, right, bottom = min(xs), min(ys), max(xs), max(ys)
             cid, start, end = clip["clip_id"], clip["start_frame"], clip["end_frame"]
-            if obj["kind"] in {"image", "web"}:
+            if obj["kind"] == "image":
                 if (w, h) != (spec["width"], spec["height"]) and (w * h) < (spec["width"] * spec["height"] * 0.85):
                     cards.append((cid, start, end, bounds))
                     _check_portrait_safe_zone(cid, start, end, bounds)

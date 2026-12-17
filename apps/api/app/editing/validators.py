@@ -30,7 +30,6 @@ from app.editing.schemas import (
     SpeechObject,
     TextObject,
     VideoObject,
-    WebObject,
     speech_text_digest,
 )
 from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, quantize_ticks, source_ticks_to_output_ticks, ticks_to_frames
@@ -212,28 +211,14 @@ def _validate_clip_source(
     if facts["digest"] != src.snapshot_digest:
         _fail(problems, f"clip {clip.clip_id}: source digest does not match the snapshot row")
 
-    if isinstance(obj, (ImageObject, WebObject)):
-        expected_kind = "web" if isinstance(obj, WebObject) else "image"
-        if facts["kind"] != expected_kind:
+    if isinstance(obj, ImageObject):
+        if facts["kind"] != "image":
             _fail(
                 problems,
-                f"clip {clip.clip_id}: {expected_kind} object bound to a {facts['kind']} snapshot",
+                f"clip {clip.clip_id}: image object bound to a {facts['kind']} snapshot",
             )
         if src.source_range is not None:
             _fail(problems, f"clip {clip.clip_id}: static sources must not carry source_range")
-        if isinstance(obj, WebObject):
-            views = (facts.get("meta") or {}).get("views") or []
-            view = next((item for item in views if item.get("view_id") == obj.view_id), None)
-            if view is None:
-                _fail(
-                    problems,
-                    f"clip {clip.clip_id}: web view {obj.view_id} is absent "
-                    "from the bound snapshot",
-                )
-            elif not view.get("storage_key") or len(str(view.get("digest", ""))) != 64:
-                _fail(
-                    problems, f"clip {clip.clip_id}: web view {obj.view_id} lacks immutable bytes"
-                )
         return
 
     if isinstance(obj, (AudioObject, VideoObject)) or (

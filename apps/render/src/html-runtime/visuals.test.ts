@@ -868,6 +868,68 @@ test("camera moves only the world, parent transforms drive hit testing, and velo
   assert.deepEqual(await seek(2), moving);
 });
 
+test("local HTML and SVG program hits respect box bounds and the HTML card follows its 3D parent", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-local-program-"));
+  const width = 960, height = 540;
+  const box = {x: 120, y: 400, width: 480, height: 120};
+  const base = spec.tracks[0].clips[0];
+  const curve = (property: string, values: unknown[]) => ({
+    animation_id: property, target_object_id: "parent", target_text_part_id: null, property,
+    keyframes: values.map((value, at) => ({at, value, easing: {kind: "linear"}})),
+  });
+  const card = programClip("card", "html", `export function render({root, width, height}) {
+    root.style.display = "flex";
+    root.innerHTML = '<div style="width:110%;flex:none;background:white">' + width + 'x' + height + '</div>';
+  }`, 0, 3, box.width, box.height);
+  const badge = programClip("badge", "svg", `export function render(){return '<circle r="4"/>'}`, 0, 3, 80, 80);
+  const overlay = programClip("overlay", "html", "export function render(){}", 0, 3, width, height);
+  const scene = videoSpecSchema.parse({...spec, width, height, tracks: [
+    {...base, primitives: undefined, object: {...base.object, layout: {x: 0, y: 0, width, height}}},
+    {...base, primitives: undefined, clip_id: "parent", object: {...base.object, object_id: "parent", layout: box},
+      animations: [curve("transform.position", [[0, 0], [0, -240], [0, -240]]), curve("transform.rotate_y", [0, 0, 30])]},
+    {...card, parent_clip_id: "parent", object: {...card.object, layout: box}},
+    badge,
+    {...overlay, object: {...overlay.object, post_process_bypass: true}},
+  ].map((clip, order) => ({...spec.tracks[0], track_id: clip.clip_id, order, role: order ? "overlay" : "main",
+    clips: [{...clip, scene_id: "s"}]}))});
+  const manifest = await compileRuntimeBundle(scene, dir, {mode: "preview_live", audioBuses: defaultAudioBuses,
+    scenes: [{scene_id: "s", scene_digest: hash, start_frame: 0, end_frame: 3, heavy_3d: false}],
+    resolveAsset() {throw new Error("Unexpected source");},
+    runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash}});
+  const chrome = await launchChrome(path.join(dir, "profile"));
+  const server = createServer(await bundleHandler(dir, manifest)).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/index.html";
+  const page = await createPage(chrome.endpoint, url, width, height, "");
+  t.after(async () => {
+    await page.close();
+    server.close(); server.closeAllConnections();
+    await chrome.close(); await rm(dir, {recursive: true, force: true});
+  });
+  const sample = (frame: number) => page.evaluate<{card: number[]; parent: number[]; text: string; hits: string[][]}>(`(async () => {
+    const api = window.__ROOKIE_RUNTIME__;
+    await api.seek(${frame});
+    const surface = document.querySelector('[data-clip-id="graphic-card"] > [data-program-surface]');
+    const bounds = el => {const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]};
+    const hits = [[360, 460], [610, 460], [360, 220], [60, 60]].map(([x, y]) => [
+      document.elementFromPoint(x, y)?.closest("[data-clip-id]")?.dataset.clipId,
+      api.hitTest({x: x / ${width}, y: y / ${height}})?.clip_id,
+    ]);
+    return {card: bounds(surface), parent: bounds(document.querySelector('[data-clip-id="parent"]')),
+      text: surface.textContent, hits};
+  })()`);
+  const initial = await sample(0), moved = await sample(1), tilted = await sample(2);
+  const both = (id: string) => [id, id];
+  assert.equal(initial.text, "480x120");
+  assert.deepEqual(initial.card, [120, 400, 480, 120]);
+  assert.deepEqual(initial.hits, [both("graphic-card"), both("shape"), both("shape"), both("graphic-badge")]);
+  assert.deepEqual(moved.card, [120, 160, 480, 120]);
+  assert.deepEqual(moved.hits, [both("shape"), both("shape"), both("graphic-card"), both("graphic-badge")]);
+  assert.deepEqual(tilted.hits, moved.hits);
+  assert.ok(tilted.card[2] < box.width);
+  assert.ok(tilted.card.every((n, i) => Math.abs(n - tilted.parent[i]) < .05), JSON.stringify(tilted));
+});
+
 test("contained media, cropped phone, browser and glass card match pixel-for-pixel live and offline", async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-frames-"));
   const chrome = await launchChrome(path.join(dir, "profile"));

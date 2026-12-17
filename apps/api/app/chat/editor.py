@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
 from app.agents.tool_progress import current_call_id, current_group_id
+from app.editing.canvas import CanvasBoxArg, resolve_canvas_box
 from app.editing.revisions import music_clips_for_window
 from app.editing.sources import snapshot_accessible_in_project, video_has_audio_stream
 from app.editing.catalog import SoundRecipeId, SoundTuneArgs
@@ -147,8 +148,10 @@ class InsertAudioArgs(OnsetWindow):
     fade_out_seconds: float | None = Field(default=None, ge=0, le=10, description="Audio fade-out duration in seconds, including aligned dialogue.")
 
 
-class NormalizedBoxArg(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class CropBoxArg(BaseModel):
+    """Normalized [0..1] source crop."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
     x: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     y: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     width: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
@@ -187,7 +190,7 @@ _BlurAmount = Annotated[float, Field(ge=0, le=1, description="Velocity blur duri
 class InsertShapeArgs(OnsetWindow, _ParentLayer):
     model_config = ConfigDict(extra="forbid")
     geometry: ShapeGeometry
-    layout: LayoutBox
+    layout: CanvasBoxArg
     start_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     layer_order: int | None = Field(default=None, ge=0, description="Visual stack position, zero for a background plate.")
@@ -198,7 +201,7 @@ class EditShapeArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     clip_id: str = Field(min_length=1, max_length=64)
     geometry: ShapePatch | None = Field(default=None, description="Supply changed geometry or paint fields. Pass null for rough or svg_icon to remove it.")
-    layout: LayoutBox | None = None
+    layout: CanvasBoxArg | None = None
 
     def geometry_patch(self) -> dict[str, Any]:
         # Explicit resets (including null) must survive serialization exclusions.
@@ -258,14 +261,14 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     end_seconds: float | None = Field(None, gt=0, allow_inf_nan=False, description="Exclusive composition time (for videos, derived from source window / playback_rate if omitted or matched).")
     position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
     width_ratio: float = Field(default=0.25, gt=0.05, le=1, allow_inf_nan=False,
-                               description="Fraction of canvas width; preserves media proportions.")
+                               description="PiP width as a fraction of canvas width when box is omitted. Preserves media proportions.")
     layout_preset: VisualLayoutPreset | None = Field(
         default=None,
         description="Layout preset: fullscreen, pip_top_right/left, pip_bottom_right/left, split_left/right/top/bottom, or custom.",
     )
-    box: NormalizedBoxArg | None = Field(default=None, description="Normalized [0..1] box when layout_preset='custom'.")
+    box: CanvasBoxArg | None = Field(default=None, description="Canvas px or explicit '%' strings. Overrides layout_preset.")
     fit: Literal["cover", "contain"] | None = None
-    crop: NormalizedBoxArg | None = Field(default=None, description="Optional normalized [0..1] source crop.")
+    crop: CropBoxArg | None = Field(default=None, description="Optional normalized [0..1] source crop.")
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
     border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     border_width: float | None = Field(default=None, ge=0.0, le=32.0, allow_inf_nan=False)
@@ -307,9 +310,9 @@ class UpdateVisualArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     clip_id: str = Field(min_length=1, max_length=64)
     layout_preset: VisualLayoutPreset | None = None
-    box: NormalizedBoxArg | None = None
+    box: CanvasBoxArg | None = Field(default=None, description="Canvas px or explicit '%' strings. Overrides layout_preset.")
     fit: Literal["cover", "contain"] | None = None
-    crop: NormalizedBoxArg | None = None
+    crop: CropBoxArg | None = None
     clear_crop: bool = False
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
     border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
@@ -549,7 +552,7 @@ class BurstSourceItem(BaseModel):
         description="Optional source start second (video snapshots only; omit for still images).",
     )
     fit: Literal["cover", "contain"] | None = None
-    crop: NormalizedBoxArg | None = None
+    crop: CropBoxArg | None = None
 
     @model_validator(mode="after")
     def _one_ref(self):
@@ -573,7 +576,7 @@ class InsertBurstMontageArgs(OnsetWindow):
     sources: list[BurstSourceItem] = Field(min_length=1, max_length=64, description="Ordered visual sources to cut across the burst window.")
     cycle_sources: bool = Field(default=True, description="Loop through sources if there are more cuts than sources.")
     layout_preset: VisualLayoutPreset | None = Field(default="fullscreen")
-    box: NormalizedBoxArg | None = None
+    box: CanvasBoxArg | None = Field(default=None, description="Canvas px or explicit '%' strings. Overrides layout_preset.")
     layer: Literal["above_main", "below_captions", "top"] = "below_captions"
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
     border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
@@ -1290,9 +1293,9 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
         default=None,
         description="Safe-area placement ('bottom', 'top', 'center', 'bottom_left', 'top_left', 'bottom_right', 'top_right'). Defaults to 'bottom' for captions and 'center' for titles.",
     )
-    box: NormalizedBoxArg | None = Field(
+    box: CanvasBoxArg | None = Field(
         default=None,
-        description="Optional normalized [0..1] box (x, y, width, height) to place text anywhere on the frame (e.g. matching a user-selected region); overrides position.",
+        description="Canvas px or explicit '%' strings for x, y, width, height. Overrides position.",
     )
     rotation: float | None = Field(
         default=None,
@@ -1433,9 +1436,9 @@ class EditTextArgs(_EditorTextTreatment):
         default=None,
         description="Optional safe-area position update ('bottom', 'top', 'center', 'bottom_left', 'top_left', 'bottom_right', 'top_right'); updates LayoutBox and resets static transform x/y to 0.",
     )
-    box: NormalizedBoxArg | None = Field(
+    box: CanvasBoxArg | None = Field(
         default=None,
-        description="Optional normalized [0..1] box (x, y, width, height) to reposition text anywhere on the frame; overrides position.",
+        description="Canvas px or explicit '%' strings for x, y, width, height. Overrides position.",
     )
     rotation: float | None = Field(
         default=None,
@@ -1660,10 +1663,10 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_program",
-        "Create or replace audited motion graphics (html/svg/canvas2d/webgl) in place using ctx (localTime/localDuration/localFrame/localProgress, state/onDispose, theme, safeArea, audio, measureText, assetMeta, rand/noise2D). Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update an existing ProgramObject without duplicating tracks or breaking transitions.",
+        "Create or replace audited motion graphics (html/svg/canvas2d/webgl) in place using ctx (localTime/localDuration/localFrame/localProgress, state/onDispose, theme, safeArea, audio, measureText, assetMeta, rand/noise2D). Use layout in canvas px or '%' for a clickable local card and parent_clip_id to follow a visual. Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update an existing ProgramObject without duplicating tracks or breaking transitions.",
         TrackEdit[ProgramArgs], "insertProgram",
     ),
-    _editor_tool("insert_shape", "Place a vector annotation, geometric graphic, or Lucide UI icon in a canvas-pixel box. Set rough for seeded hand drawing. Path coordinates are local pixels.",
+    _editor_tool("insert_shape", "Place a vector annotation, geometric graphic, or Lucide UI icon in a canvas box (px or explicit '%' strings). Set rough for seeded hand drawing. Path coordinates are local pixels.",
                  TrackEdit[InsertShapeArgs], "insertShape"),
     _editor_tool("edit_shape", "Patch a vector shape or UI icon in place. Omitted geometry, paint and layout are preserved.",
                  TrackEdit[EditShapeArgs], "editShape"),
@@ -1758,7 +1761,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_text",
-        "Insert timed native text (spans auto-derive text if omitted) or derive captions from aligned audio. Text box coordinates are fractions (x=0.1, y=0.4, width=0.8, height=0.2), font_size in px, letter_spacing in em (e.g. -0.02). No layer field.",
+        "Insert timed native text (spans auto-derive text if omitted) or derive captions from aligned audio. Text box uses canvas px or explicit percentages (x=120, y='40%', width='80%', height=200), font_size in px, letter_spacing in em (e.g. -0.02). No layer field.",
         TrackEdit[InsertTextArgs], "insertText",
     ),
     _editor_tool(
@@ -2335,7 +2338,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 start_seconds=args.start_seconds,
                 end_seconds=args.end_seconds,
                 layout_preset=args.layout_preset,
-                box=args.box.model_dump() if args.box else None,
+                box=args.box,
                 position=args.position,
                 width_ratio=args.width_ratio,
                 fit=args.fit,
@@ -2521,6 +2524,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
     elif isinstance(args, InsertTextArgs):
         from app.editing.revisions import insert_aligned_captions_ops, insert_text_ops
 
+        layout = resolve_canvas_box(args.box, content.settings.width, content.settings.height) if args.box else None
         if args.from_audio_clip_id is not None:
             audio_target = clips.get(args.from_audio_clip_id)
             if audio_target is None:
@@ -2533,7 +2537,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 id_prefix=identity.hex[:10],
                 treatment=args.treatment_patch(),
                 position=args.position,
-                box=args.box.model_dump() if args.box else None,
+                box=layout,
                 rotation=args.rotation,
                 rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
                 parent_clip_id=args.parent_clip_id,
@@ -2556,7 +2560,6 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 secondary_line_scale=args.secondary_line_scale,
                 post_process_bypass=args.post_process_bypass,
             )
-            extra["text_summary"] = summary
         else:
             assert args.text is not None and args.start_seconds is not None and args.end_seconds is not None
             start = _ticks(args.start_seconds, rate)
@@ -2575,7 +2578,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 role=args.role,
                 treatment=args.treatment_patch(),
                 position=args.position,
-                box=args.box.model_dump() if args.box else None,
+                box=layout,
                 rotation=args.rotation,
                 rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
                 parent_clip_id=args.parent_clip_id,
@@ -2598,7 +2601,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 secondary_line_scale=args.secondary_line_scale,
                 post_process_bypass=args.post_process_bypass,
             )
-            extra["text_summary"] = summary
+        extra["text_summary"] = summary
     elif isinstance(args, AnimateObjectArgs):
         from app.editing.advanced_ops import build_animate_object_ops
         from app.editing.motion_presets import compile_motion_preset_ops
@@ -2688,7 +2691,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             raise ValueError("The shape window must end after it starts.")
         scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
         track_id, ops = choose_visual_track_and_order(content, start=start, end=end, layer=args.layer, identity=identity.hex, layer_order=args.layer_order)
-        obj = ShapeObject(kind="shape", object_id=f"obj_shape_{identity.hex[:12]}", layout=args.layout,
+        layout = resolve_canvas_box(args.layout, content.settings.width, content.settings.height)
+        obj = ShapeObject(kind="shape", object_id=f"obj_shape_{identity.hex[:12]}", layout=layout,
                           **args.geometry.model_dump())
         ops.append(AddClip(op="add_clip", track_id=track_id, clip=Clip(
             clip_id=f"clp_shape_{identity.hex[:12]}", range=TimeRange(start=start, end=end),
@@ -2704,7 +2708,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             content,
             target,
             layout_preset=args.layout_preset,
-            box=args.box.model_dump() if args.box else None,
+            box=args.box,
             fit=args.fit,
             crop=args.crop.model_dump() if args.crop else None,
             clear_crop=args.clear_crop,
@@ -2737,11 +2741,10 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         target = clips.get(args.clip_id)
         if target is None or not isinstance(target.object, ShapeObject):
             raise ValueError("Select an existing native shape or sticker.")
-        updated = ShapeObject.model_validate({
-            **target.object.model_dump(),
-            **args.geometry_patch(),
-            "layout": args.layout or target.object.layout,
-        })
+        patch = args.geometry_patch()
+        if args.layout is not None:
+            patch["layout"] = resolve_canvas_box(args.layout, content.settings.width, content.settings.height)
+        updated = ShapeObject.model_validate({**target.object.model_dump(), **patch})
         if updated != target.object:
             ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
     elif isinstance(args, SetClipSpeedArgs):
@@ -3016,6 +3019,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 else ""
             )
             raise ValueError(f"Clip {args.clip_id} already has text {args.text!r}; no change applied.{hint}")
+        layout = resolve_canvas_box(args.box, content.settings.width, content.settings.height) if args.box else None
         ops, summary = edit_text_ops(
             content,
             scope=args.scope,
@@ -3046,7 +3050,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             align=args.align,
             secondary_line_scale=args.secondary_line_scale,
             position=args.position,
-            box=args.box.model_dump() if args.box else None,
+            box=layout,
             rotation=args.rotation,
             parent_clip_id=args.parent_clip_id,
             post_process_bypass=args.post_process_bypass,
@@ -3276,7 +3280,7 @@ async def timeline_write_context(db, turn, version):
     return provenance, creative_state
 
 
-async def _stage_program(content, item, identity, *, replay):
+async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
     from app.editing.advanced_ops import choose_visual_track_and_order, matches_visual_layer
     from app.editing.scenes import derive_scenes
 
@@ -3324,9 +3328,13 @@ async def _stage_program(content, item, identity, *, replay):
 
     resolved_layer = item.layer or "main"
 
+    layout = resolve_canvas_box(item.layout, settings.width, settings.height) if item.layout is not None else None
+    full_canvas = LayoutBox(x=0, y=0, width=settings.width, height=settings.height)
+
     # Without an explicit clip_id, update an existing ProgramObject in place ONLY when
     # it is in the same layer slot AND aligned to the same [start, end) window (±2 frames)
-    # and matches uniquely — preventing accidental overwrite of intentionally stacked overlays.
+    # and matches uniquely — never overwriting a sibling local card with a different box
+    # or a clip just created earlier in the same batch.
     if existing_clip is None and not replay:
         same_layer_matches = [
             c
@@ -3334,8 +3342,10 @@ async def _stage_program(content, item, identity, *, replay):
             if t.kind == "visual" and matches_visual_layer(t, resolved_layer)
             for c in t.clips
             if isinstance(c.object, ProgramObject)
+            and c.clip_id not in skip_match_ids
             and abs(c.range.start - start) <= snap_tol
             and abs(c.range.end - end) <= snap_tol
+            and (layout is None or c.object.layout == layout or c.object.layout == full_canvas)
         ]
         if len(same_layer_matches) == 1:
             existing_clip = same_layer_matches[0]
@@ -3350,6 +3360,10 @@ async def _stage_program(content, item, identity, *, replay):
         if not replay:
             program = await audited_program(item.model_copy(update={"kind": resolved_kind}))
             existing_clip.object.program_kind = resolved_kind
+            if layout is not None:
+                existing_clip.object.layout = layout
+            if item.parent_clip_id is not None:
+                existing_clip.parent_clip_id = item.parent_clip_id
             if item.label is not None:
                 existing_clip.object.label = item.label
             existing_clip.object.source = item.source
@@ -3400,7 +3414,7 @@ async def _stage_program(content, item, identity, *, replay):
             source=item.source,
             sha256=program["sha256"],
             asset_ids=[str(sid) for sid in (item.asset_ids or [])],
-            layout=LayoutBox(x=0.0, y=0.0, width=float(content.settings.width), height=float(content.settings.height)),
+            layout=layout or LayoutBox(x=0, y=0, width=settings.width, height=settings.height),
             opacity=item.opacity if item.opacity is not None else 1.0,
             blend_mode=item.blend_mode or "normal",
             post_process_bypass=bool(item.post_process_bypass),
@@ -3414,6 +3428,7 @@ async def _stage_program(content, item, identity, *, replay):
                     clip_id=clip_id,
                     range=TimeRange(start=start, end=end),
                     scene_id=scene.scene_id if scene else None,
+                    parent_clip_id=item.parent_clip_id,
                     object=obj,
                 ),
             ),
@@ -3512,6 +3527,7 @@ async def edit_clip(
         items = args.items if isinstance(args, TrackEdit) else [args]
         candidate = content_of(previous) if previous else content.model_copy(deep=True)
         summaries = []
+        batch_created_ids: set[str] = set()
         for index, item in enumerate(items):
             try:
                 if not previous:
@@ -3527,11 +3543,14 @@ async def edit_clip(
                 summary = await _stage_program(
                     candidate, item, uuid5(identity, str(index)),
                     replay=bool(previous),
+                    skip_match_ids=batch_created_ids,
                 )
             except ValueError as exc:
                 if isinstance(args, TrackEdit):
                     raise ValueError(f"items[{index}]: {exc}") from exc
                 raise
+            if not summary.get("updated_in_place"):
+                batch_created_ids.add(summary["clip_id"])
             summaries.append(summary)
         if isinstance(args, TrackEdit):
             extra["programs"] = summaries
@@ -4421,7 +4440,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                         "digest": digest,
                         "dimensions": [width, height],
                         "has_alpha": True,
-                        "insert_hint": "Transparent sticker PNG saved to library; place with insert_visual(source_id=snapshot_id, fit='contain', layout_preset='custom', box=...) and animate with animate_object or track_motion.",
+                        "insert_hint": "Transparent sticker PNG saved to library; place with insert_visual(source_id=snapshot_id, fit='contain', layout_preset='custom', box={x: '10%', y: '20%', width: 240, height: 240}) in canvas px or '%' and animate with animate_object or track_motion.",
                     },
                     ensure_ascii=False,
                 )

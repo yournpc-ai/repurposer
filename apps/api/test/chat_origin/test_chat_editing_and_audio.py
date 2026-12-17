@@ -646,7 +646,10 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
         res4 = await edit_clip(
             db, name="insert_text", project=project, opening_id=opening.id,
             conversation_id=chat.id, call_id="ins_aligned", base=_ref(v4),
-            args=InsertTextArgs(from_audio_clip_id="clp_vo", preset_id="outline", karaoke=True),
+            args=InsertTextArgs(
+                from_audio_clip_id="clp_vo", preset_id="outline", karaoke=True,
+                box={"x": "10%", "y": "75%", "width": "80%", "height": "120px"},
+            ),
         )
         assert res4["text_summary"]["mode"] == "from_audio_clip"
         assert res4["text_summary"]["clips_inserted"] == 2
@@ -658,6 +661,7 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
             if c.clip_id in set(res4["text_summary"]["clip_ids"])
         ]
         assert len(aligned_clips) == 2
+        assert all(c.object.layout == LayoutBox(x=192, y=810, width=1536, height=120) for c in aligned_clips)
         assert all(c.object.caption is not None and c.object.caption.state == "derived" for c in aligned_clips)
         # First sentence (English, 4 words) has exact measured word timings: word 2 starts at 27000 ticks (0.3s = frame 9)
         en_cap = next(c for c in aligned_clips if "Ship" in c.object.text)
@@ -1749,8 +1753,10 @@ process.stdout.write(JSON.stringify(spec.tracks.find(t => t.track_id === "trk_di
         assert [w["gap_before_s"] for w in measured[1:]] == pytest.approx([.225, .3])
 
     for message, tool_name, tool_args in [
-        ("Move this visual right.", "edit_text", {"scope": "clip", "clip_id": visual.clip_id,
-                                               "box": {"x": .2, "y": .35, "width": .75, "height": .3}}),
+        ("Move this visual right.", "edit_text", {
+            "scope": "clip", "clip_id": visual.clip_id,
+            "box": {"x": "20%", "y": "35%", "width": "75%", "height": "30%"},
+        }),
         ("Remove this visual clip.", "remove_clip", {"clip_id": visual.clip_id}),
     ]:
         await edit(message, tool_name, tool_args)
@@ -1831,6 +1837,54 @@ async def test_inspect_word_ruler_for_trimmed_asr_and_aligned_speech(database, m
 
 
 @pytest.mark.asyncio
+async def test_chat_places_burst_and_local_program_in_canvas_pixels(database, monkeypatch):
+    from hashlib import sha256
+
+    from test.support.chat_http import tool_result
+    from test.support.db_helpers import IMG_SNAPSHOT, _snapshots
+
+    async def audit(args):
+        return {"sha256": sha256(args.source.encode()).hexdigest()}
+
+    monkeypatch.setattr("app.chat.editor.audited_program", audit)
+    owner = await _user(database)
+    project = await _project(database, owner)
+    await _snapshots(database, owner, project)
+    crop = {"x": 0.1, "y": 0.2, "width": 0.4, "height": 0.5}
+    burst, frames = await tool_result(
+        database, monkeypatch, owner, project, "Cut two quick flashes.", "insert_burst_montage",
+        {"start_seconds": 0, "end_seconds": 1, "step_frames": 30,
+         "sources": [{"source_id": str(IMG_SNAPSHOT), "crop": crop}],
+         "box": {"x": "10%", "y": "20%", "width": "50%", "height": "270px"}},
+        explicit_operation=True, operation="app.chat.editor.edit_clip",
+    )
+    assert len(burst["created_clips"]) == 2
+    parent_id = burst["created_clips"][0]["clip_id"]
+    box = {"x": 120, "y": 400, "width": 480, "height": 120}
+    result, _ = await tool_result(
+        database, monkeypatch, owner, project, "Follow the first shot with an HTML card.",
+        "insert_program",
+        {"kind": "html", "source": "export function render({root}) {root.textContent='42'}",
+         "start_seconds": 0, "end_seconds": 0.5, "layer": "top", "layout": box,
+         "parent_clip_id": parent_id},
+        conversation_id=frames[-1][1]["conversation_id"], operation="app.chat.editor.edit_clip",
+    )
+
+    async with database() as db:
+        comp, saved = await get_video_version(db, owner_id=owner, version_id=UUID(result["version_id"]))
+        spec = compile_video_spec(content_of(saved), await snapshot_facts(db, {IMG_SNAPSHOT}),
+                                  composition_id=comp.id, version_id=saved.id, content_digest=saved.content_digest)
+    clips = {c["clip_id"]: c for t in spec["tracks"] for c in t["clips"]}
+    for shot in burst["created_clips"]:
+        obj = clips[shot["clip_id"]]["object"]
+        assert obj["layout"] == {"x": 192, "y": 216, "width": 960, "height": 270}
+        assert obj["crop"] == crop
+    card = clips[result["program"]["clip_id"]]
+    assert card["object"]["layout"] == box
+    assert card["parent_clip_id"] == parent_id
+
+
+@pytest.mark.asyncio
 async def test_rich_text_and_shape_tools_commit_replay_and_stop(database, monkeypatch):
     from app.chat.editor import EditShapeArgs, EditTextArgs, InsertShapeArgs, InsertTextArgs
     from app.chat.service import TurnStopped
@@ -1878,7 +1932,7 @@ async def test_rich_text_and_shape_tools_commit_replay_and_stop(database, monkey
         geometry = {"shape": "svg_icon", "svg_icon": {"collection": "lucide", "name": "star"},
                     "fill": "#AA22AA", "rough": {"seed": 102, "roughness": 2, "bowing": 1, "stroke_sketch": False}}
         sticker = await call("insert_shape", "star", InsertShapeArgs(
-            start_seconds=0, end_seconds=1, layout=LayoutBox(x=10, y=30, width=72, height=72), geometry=geometry))
+            start_seconds=0, end_seconds=1, layout={"x": "10px", "y": 30, "width": 72, "height": 72}, geometry=geometry))
         saved = sticker["changed_clips"][0]
         assert saved["geometry"]["rough"] == geometry["rough"]
         change = EditShapeArgs(clip_id=saved["clip_id"], geometry={"fill": "#22AA00"})

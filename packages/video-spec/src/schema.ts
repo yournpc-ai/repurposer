@@ -417,19 +417,6 @@ const imageObjectSchema = z
   })
   .strict();
 
-const webObjectSchema = z
-  .object({
-    kind: z.literal("web"),
-    object_id: z.string().min(1),
-    view_id: z.string().min(1),
-    layout: layoutBoxSchema,
-    fit: z.enum(["cover", "contain"]),
-    transform: transformSchema,
-    opacity: z.number().min(0).max(1),
-    ...bypassableVisualExtras,
-  })
-  .strict();
-
 const videoObjectSchema = z
   .object({
     kind: z.literal("video"),
@@ -533,7 +520,6 @@ const audioObjectSchema = z
 const objectSchema = z.discriminatedUnion("kind", [
   textObjectSchema,
   imageObjectSchema,
-  webObjectSchema,
   videoObjectSchema,
   shapeObjectSchema,
   adjustmentObjectSchema,
@@ -920,7 +906,7 @@ const clipSchema = z
       const kind = clip.object.kind;
       if (kind === "audio" ||
           typography && kind !== "text" || particles && kind !== "shape" ||
-          (mirror_tile || motion_blur) && !["image", "video", "web"].includes(kind))
+          (mirror_tile || motion_blur) && !["image", "video"].includes(kind))
         ctx.addIssue({ code: "custom", path: ["primitives"], message: "Visual primitives must match the target object kind" });
     }
     if (clip.source_time_curve) {
@@ -938,7 +924,7 @@ const clipSchema = z
     if (["audio", "video"].includes(clip.object.kind) && !hasWindow) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "time-based clips need a source window" });
     }
-    if (["image", "web"].includes(clip.object.kind) && hasWindow) {
+    if (clip.object.kind === "image" && hasWindow) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "static sources carry no source window" });
     }
     if (["text", "shape"].includes(clip.object.kind) && clip.source) {

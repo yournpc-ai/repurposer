@@ -7,6 +7,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
+from app.editing.canvas import CanvasBoxArg
 from app.editing.schemas import BlendMode
 
 
@@ -26,6 +27,18 @@ class ProgramArgs(BaseModel):
     kind: Literal["html", "svg", "canvas2d", "webgl"] | None = Field(
         default=None,
         description="Renderer kind. Required when creating; optional when updating an existing ProgramObject in place (inherits current kind).",
+    )
+    layout: CanvasBoxArg | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional local canvas box in px or '%' (defaults to full canvas). Use a local box for self-contained HTML/CSS UI cards, callouts, or gauges so users can click and move them directly.",
+    )
+    parent_clip_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description="Optional visual clip_id whose animated transform this program follows.",
     )
     label: str | None = Field(
         default=None,
@@ -62,7 +75,7 @@ class ProgramArgs(BaseModel):
     source: str = Field(min_length=1, max_length=524288, description=(
         "Export function render(ctx). ctx provides: "
         "localTime (fps-independent seconds), localDuration (seconds), localFrame (0..localDurationFrames-1), localDurationFrames, localProgress (0..1), "
-        "plus global time, frame, durationFrames, progress, fps, width, height; "
+        "plus global time, frame, durationFrames, progress, fps, and local layout width and height in px; "
         "state (persistent per-clip {} for caching WebGLRenderer/Shader/CanvasTexture/D3 layouts across frames) & onDispose(fn) (cleanup hook); "
         "theme ({background, accent, surface, text, muted, primaryFont, aspect}) & safeArea ({top, right, bottom, left} px); "
         "audio ({bpm, beats, onsets, words, rms(t?), speechActive(t?)}, all auto-shifted to clip-local seconds!); "

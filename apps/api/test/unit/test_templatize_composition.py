@@ -72,10 +72,9 @@ def by_clip(spec):
 def cut():
     footage = media(1, "video", "private/face.mp4", meta={"media": {"width": 256, "height": 144}})
     still = media(2, "image", "private/portrait.jpg", meta={"width": 90, "height": 160})
-    web = media(3, "web", "private/capture", meta={"views": [
-        {"view_id": "viewport", "width": 72, "height": 72,
-         "storage_key": "private/page.png", "digest": digest(b"page")},
-    ]})
+    web = media(3, "image", "private/page.png", meta={
+        "origin": "web_view", "view_id": "viewport", "width": 72, "height": 72,
+    })
     camera = scene_clip(
         "camera", 0, 9, "video", source=footage, trim=(6, 24), fit="cover",
         layout={"x": 8, "y": 6, "width": 120, "height": 96},
@@ -100,7 +99,7 @@ def cut():
         track("overlay", "overlay", 1, camera),
         track("main", "main", 0,
               scene_clip("still", 8, 18, "image", source=still, fit="cover"),
-              scene_clip("web", 0, 8, "web", view_id="viewport", source=web, fit="cover")),
+              scene_clip("web", 0, 8, "image", source=web, fit="cover")),
     ]
     audio = []
     for index, (role, old_role) in enumerate(

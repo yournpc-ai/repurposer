@@ -153,7 +153,7 @@ def test_p1_a_web_image_defaults_to_contain_and_tight_card_frame():
         start_seconds=0.0,
         end_seconds=4.0,
         layout_preset="custom",
-        box={"x": 0.42, "y": 0.10, "width": 0.55, "height": 0.78},
+        box={"x": "42%", "y": "10%", "width": "55%", "height": "78%"},
         corner_radius=16,
         shadow="elevated",
     )
@@ -175,7 +175,7 @@ def test_p1_a_web_image_defaults_to_contain_and_tight_card_frame():
         start_seconds=0.0,
         end_seconds=4.0,
         layout_preset="custom",
-        box={"x": 0.42, "y": 0.10, "width": 0.55, "height": 0.78},
+        box={"x": "42%", "y": "10%", "width": "55%", "height": "78%"},
         fit="cover",
     )
     assert "crop_warning" in warn_extra

@@ -119,12 +119,12 @@ async function encode(
   }
 }
 
-// Image and web sources are not necessarily stills (APNG, animated WebP, GIF, SVG).
+// Image sources are not necessarily stills (APNG, animated WebP, GIF, SVG).
 // Only accept known static bytes from the already verified bundle, never a URL suffix.
 async function stillImages(dir: string, spec: VideoSpec, assets: Map<string, string>) {
   const images = new Map<string, string>();
   for (const track of spec.tracks) for (const {object, source} of track.clips) {
-    if ((object.kind === "image" || object.kind === "web") && source && assets.get(source.url) === source.digest)
+    if (object.kind === "image" && source && assets.get(source.url) === source.digest)
       images.set(source.digest, source.url);
   }
   const stills = new Set<string>();

@@ -97,7 +97,7 @@ def test_insert_and_edit_text_support_custom_box_and_rotation():
         end=90,
         clip_id="clp_txt_1",
         object_id="obj_txt_1",
-        box={"x": 0.15, "y": 0.08, "width": 0.7, "height": 0.12},
+        box=LayoutBox(x=162, y=153.6, width=756, height=230.4),
         rotation=-6.0,
     )
     for op in ops:
@@ -111,7 +111,7 @@ def test_insert_and_edit_text_support_custom_box_and_rotation():
         content,
         scope="clip",
         clip_id="clp_txt_1",
-        box={"x": 0.1, "y": 0.72, "width": 0.8, "height": 0.15},
+        box=LayoutBox(x=108, y=1382.4, width=864, height=288),
         rotation=4.5,
     )
     for op in eops:

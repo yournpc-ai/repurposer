@@ -94,7 +94,7 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   if (new Set(clips.map(c => c.clip_id)).size !== clips.length) throw new Error("Duplicate runtime clip ID");
   for (const c of clips) {
     const obj = c.object;
-    if ((obj.kind === "image" || obj.kind === "web") && !c.source) throw new Error("Missing media source for "+c.clip_id);
+    if (obj.kind === "image" && !c.source) throw new Error("Missing media source for "+c.clip_id);
     if (obj.kind === "text" && !spec.fonts.some(f => f.font_id === obj.style.font.font_id && f.font_set_digest === obj.style.font.digest))
       throw new Error("Missing pinned font set for "+c.clip_id);
     for (const a of c.animations) if (a.target_object_id !== obj.object_id ||
@@ -178,7 +178,10 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<style>*{box-sizing:border-box}body,html{margin:0;width:100%;height:100%;overflow:hidden;background:black}' +
     'main{position:absolute;overflow:hidden;isolation:isolate;transform-origin:top left}section{position:absolute;inset:0;overflow:hidden}' +
-    '[data-object-kind="program"] div > *,[data-object-kind="program"] svg > *{pointer-events:auto}[hidden]{display:none!important}canvas,img,video,svg{display:block}</style></head><body><main></main>' +
+    '[data-object-kind="program"] div > *,[data-object-kind="program"] svg > *{pointer-events:auto}' +
+    // Only the local surface is selectable, even if a child paints beyond its bounds.
+    '[data-object-kind="program"] [data-program-surface] *{pointer-events:none!important}' +
+    '[hidden]{display:none!important}canvas,img,video,svg{display:block}</style></head><body><main></main>' +
     '<script type="application/json" id="config">' + json(config) + '</script><script>' + executable + '</script></body></html>';
   await write("index.html", html);
   const manifest = runtimeManifestSchema.parse({

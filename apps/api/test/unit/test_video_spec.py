@@ -273,10 +273,11 @@ def test_speech_cues_slice_rich_spans_across_bilingual_repeated_phrases():
 
 
 @pytest.mark.parity
-def test_both_schemas_reject_unrenderable_treatments():
+def test_both_schemas_reject_unsupported_objects_and_treatments():
     sample = compile_sample(rich=True)
     title = next(c for t in valid_content().timeline.tracks for c in t.clips if c.object.kind == "text")
     changes = [
+        ("image", {"kind": "web", "view_id": "hero"}),
         ("text", {"text_path": "M0 2 Q4"}),
         ("text", {"strokes": [{"color": "#ABABAB", "width": 2, "opacity": 1.1}]}),
         ("text", {"strokes": [{"color": "#ABABAB", "width": 2, "opacity": "0.5"}]}),
@@ -294,7 +295,11 @@ def test_both_schemas_reject_unrenderable_treatments():
     shape = next(c["object"] for t in sample["tracks"] for c in t["clips"] if c["object"]["kind"] == "shape")
     for kind, patch in changes:
         with pytest.raises(ValidationError):
-            if kind == "text":
+            if kind == "image":
+                clip = valid_content().timeline.tracks[0].clips[0].model_dump()
+                clip["object"].update(patch)
+                Clip.model_validate(clip)
+            elif kind == "text":
                 TextObject.model_validate({**title.object.model_dump(), **patch})
             else:
                 ShapeObject.model_validate({**shape, **patch})

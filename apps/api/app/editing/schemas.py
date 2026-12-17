@@ -3,7 +3,7 @@
 The four JSONB columns of a ``composition_versions`` row (settings / sources
 / scenes / timeline) serialize from ``CompositionContent`` — this module is
 the single shape law for what a version may carry. Current scope: Text /
-Shape / Image / Web / Video / Audio / Speech objects over visual + audio
+Shape / Image / Video / Adjustment / Program / Audio / Speech objects over visual + audio
 tracks; centered transitions connect adjacent opaque fixed-media clips.
 Pending Speech carries its reviewed
 script and voice, never fabricated source media.
@@ -566,24 +566,6 @@ class ImageObject(BaseModel):
     post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
-class WebObject(BaseModel):
-    """不可变网页快照的一个静态视图。运镜与其他视觉对象采用相同的变换动画，不为视图编造源时间窗。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["web"]
-    object_id: str = _ID
-    view_id: str = _ID
-    layout: LayoutBox
-    fit: Literal["cover", "contain"] = "cover"
-    transform: Transform = Transform()
-    opacity: float = _OPACITY
-    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
-    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
-    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
-    post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
-
-
 class VideoObject(BaseModel):
     """一个真实视频片段及其同步原声。画面和原声共用此 Clip 的源和成片时间窗，静音不会增删第二个音频片段。"""
 
@@ -775,7 +757,7 @@ class SpeechObject(BaseModel):
 
 
 Object = Annotated[
-    TextObject | ShapeObject | AdjustmentObject | ProgramObject | ImageObject | WebObject | VideoObject
+    TextObject | ShapeObject | AdjustmentObject | ProgramObject | ImageObject | VideoObject
     | AudioObject | SpeechObject,
     Field(discriminator="kind"),
 ]
@@ -1160,10 +1142,10 @@ class Clip(BaseModel):
         if self.audio_override is not None and kind not in {"audio", "video"}:
             raise ValueError("audio override requires an audio or video clip")
         if self.primitives is not None:
-            if (kind not in {"video", "image", "web", "text", "shape", "program"}
+            if (kind not in {"video", "image", "text", "shape", "program"}
                     or "typography" in self.primitives and kind != "text"
                     or "particles" in self.primitives and kind != "shape"
-                    or {"mirror_tile", "motion_blur"} & self.primitives.keys() and kind not in {"video", "image", "web"}):
+                    or {"mirror_tile", "motion_blur"} & self.primitives.keys() and kind not in {"video", "image"}):
                 raise ValueError("visual primitives must match the target object kind")
         if self.source_time_curve is not None:
             if kind not in {"audio", "video"} or "playback_rate" in self.model_fields_set:

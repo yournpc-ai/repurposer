@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 from app.editing.edits import Op  # noqa: E402
 from app.editing.schemas import CompositionContent, TextObject  # noqa: E402
+from app.editing.sources import register_web_view_snapshot  # noqa: E402
 from app.providers.storage import snapshot_dir
 from app.tools.video.preparation import (  # noqa: E402
     ensure_font_resources,
@@ -347,6 +348,12 @@ async def _build_sample(
             )
             for ref, material in fixture.sources.items()
         }
+        for ref, material in fixture.sources.items():
+            if isinstance(material, WebMaterial):
+                for view in material.views:
+                    snapshots[f"{ref}.{view.view_id}"] = await register_web_view_snapshot(
+                        db, owner_id=owner_id, web_snapshot=snapshots[ref], view_id=view.view_id,
+                    )
         await db.commit()
 
     fixture_digest = canonical_json_hash(fixture.model_dump(mode="json"))
@@ -429,7 +436,7 @@ async def _build_sample(
         "sources": {
             ref: {
                 "snapshot_id": str(snapshot.id),
-                "asset_id": str(snapshot.asset_id),
+                "asset_id": str(snapshot.asset_id) if snapshot.asset_id else None,
                 "kind": snapshot.kind,
                 "digest": snapshot.digest,
                 "storage_key": snapshot.storage_key,

@@ -73,7 +73,7 @@ export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: numbe
       const { object, primitives, clip_id } = clip;
       if (object.kind === "program" || primitives?.particles || primitives?.typography) return false;
       if (object.kind === "video" && !current.some(row => row.clip_id === clip_id)) return false;
-      if ((object.kind === "image" || object.kind === "web") && !stillImages.has(clip.source!.digest)) return false;
+      if (object.kind === "image" && !stillImages.has(clip.source!.digest)) return false;
       if ("color_grade" in object && object.color_grade?.grain) return false;
       if (object.kind === "text" && (object.style.finish === "neon" || frame <= motionEnds.get(clip_id)!)) return false;
       // Without an explicit progress animation the primitive uses elapsed clip time.

@@ -665,8 +665,8 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
   const text = obj.kind === "text" && textLayer(obj,clip,spec.fps,spec.fonts
     .filter(f => f.font_id === obj.style.font.font_id && f.font_set_digest === obj.style.font.digest)
     .map(f => JSON.stringify(f.family)).join(","));
-  const media = ["image","web","video"].includes(obj.kind) && createMedia(clip,spec,offline);
-  const framed = media && "frame" in obj && obj.frame ? framedMedia(media, obj.frame, obj.layout) : undefined;
+  const media = (obj.kind === "image" || obj.kind === "video") && createMedia(clip,spec,offline);
+  const framed = media && obj.frame ? framedMedia(media, obj.frame, obj.layout) : undefined;
   const particle = clip.primitives?.particles;
   const canvas = particle && canvasOf(obj.layout.width,obj.layout.height);
   const cloud = canvas && particles(canvas);
@@ -690,9 +690,9 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
         obj.scrub?.offset),
       paint,
     );
-    root.style.pointerEvents = "none";
+    const isLocalBox = obj.layout.width * obj.layout.height < spec.width * spec.height * 0.9;
     programEl.style.pointerEvents = "none";
-    if (programEl instanceof HTMLCanvasElement) {
+    if (isLocalBox || programEl instanceof HTMLCanvasElement) {
       programEl.dataset.programSurface = "";
       programEl.style.pointerEvents = "auto";
     }
@@ -850,7 +850,11 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     }
     if (mask) await mask.draw(local,progress,frame);
     if (innerMask) await innerMask.draw(local,progress,frame);
-    if (programDraw && obj.kind === "program") await programDraw(frame + (obj.scrub?.offset ?? 0));
+    if (programDraw && obj.kind === "program") {
+      // HUD mounting enables pointer events on layer roots. Keep transparent overlays pass-through.
+      root.style.pointerEvents = "none";
+      await programDraw(frame + (obj.scrub?.offset ?? 0));
+    }
     if (text) text.draw(frame,local,progress);
     if (media) {
       await media.draw(frame,override);

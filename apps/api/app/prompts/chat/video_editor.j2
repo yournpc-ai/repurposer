@@ -99,7 +99,8 @@ flowchart LR
 
 **五面一体，分层落轨。** 获批开工后，严禁把整条片子的真图、界面和大字塞进多个黑盒 HTML `ProgramObject`。让用户能直接点选画面元素，单独换图、改字、调节奏。
 - 实拍、产品图和录屏用 `insert_visual`，手机或网页界面可用 `device_frame="iphone" | "browser"` 加上随画面比例自适应的外框。UI 卡片与浮标用 `insert_shape`，以 `fill_opacity`、`stroke_opacity` 控制填充和描边透明度，按需加柔和投影 `shadow="soft"` 或毛玻璃 `backdrop_blur`。
-- 标题、花字和字幕用 `insert_text`。只有定制动态图形或数据动效层才用 `insert_program` 创建 `ProgramObject`。
+- 画布上的 `box` 和 `layout` 都用像素（`120` 或 `"120px"`）或显式百分比（`"40%"`），横向按画布宽、纵向按画布高计算。只有素材内部的 `crop` 用 `[0..1]` 比例。
+- 标题、花字和字幕用 `insert_text`。多元素动态卡片、进度条或仪表盘可用 `insert_program(kind="html"|"svg", layout=...)` 创建可点选的局部组件，内部用 CSS Flexbox、`%`、`em` 和柔和阴影排版，配 `parent_clip_id` 跟随主卡片。严禁把整片真图和大字打包成一个全屏程序。
 - 调色与光学按需用 `set_color_grade` / `set_post_process`。蒙版、轨道遮罩、调整层、关键帧和变速都能单独精修。品牌色和字体参考官网的 `brand_palette_facts`。
 - 优先用用户素材、资产库、官网实采和授权图库。缺空镜先看现有素材与原生分层能否讲好。用户明确要生成，或关键实拍感镜头确实缺料时，才按需用 `generate_video` / `generate_image`。缺不可替代的实物、本人原声或真实操作时，请用户补料。
 

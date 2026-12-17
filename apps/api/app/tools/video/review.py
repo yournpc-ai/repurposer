@@ -356,7 +356,7 @@ def _editorial_rhythm(spec: dict[str, Any], windows: list[SceneWindow]) -> dict[
                 if role == "main":
                     picture_spans.extend(spans)
                 box = obj.get("layout") or {}
-                if role == "overlay" and obj["kind"] in {"image", "video", "web"}:
+                if role == "overlay" and obj["kind"] in {"image", "video"}:
                     if 0 < box.get("width", 0) < spec["width"] and 0 < box.get("height", 0) < spec["height"]:
                         inset_spans.extend(spans)
             if obj["kind"] == "video" and not obj.get("muted", False):

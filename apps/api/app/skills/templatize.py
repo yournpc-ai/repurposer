@@ -36,7 +36,6 @@ from app.editing.schemas import (
     TextObject,
     VersionSettings,
     VideoObject,
-    WebObject,
 )
 from app.editing.store import CompositionNotFound, PermissionDenied, content_of, get_video_version
 from app.editing.timing import DEFAULT_TIMEBASE, SOURCE_TIMEBASE
@@ -172,8 +171,8 @@ def _movie_frames(clip, source, fps):
 def _slot_paths(clip):
     obj = clip["object"]
     kind = obj["kind"]
-    if kind in {"video", "image", "web"}:
-        yield ("source",), "video" if kind == "video" else "image"
+    if kind in {"video", "image"}:
+        yield ("source",), kind
     elif kind == "text":
         yield ("object", "text"), "text"
 
@@ -354,8 +353,6 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
     for fact in facts.values():
         meta = fact.get("meta") or {}
         dimensions_by_digest[fact["digest"]] = meta.get("media") or meta
-        for view in meta.get("views") or []:
-            dimensions_by_digest[view["digest"]] = view
     demo = deepcopy(spec)
     fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
     grouped = {}
@@ -452,8 +449,6 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
         clip.pop("audio_override", None)
         if kind == "video":
             clip["object"]["muted"] = True
-        elif clip["object"]["kind"] == "web":
-            clip["object"]["view_id"] = f"view-{number:02d}"
     for clip_id, scene_id, slot_path, ref in _program_images(demo):
         number = len(slots) + 1
         code = f"[{number:02d}]"
@@ -626,7 +621,7 @@ def audit_template(spec, slots, files, facts):
     clip_fields = {"clip_id", "scene_id", "start_frame", "end_frame", "source", "object", "animations", "primitives",
                    "playback_rate", "preserve_pitch", "source_time_curve", "audio_override"}
     native = {k: model for k, model in (("text", TextObject), ("video", VideoObject), ("image", ImageObject),
-                                        ("shape", ShapeObject), ("web", WebObject), ("audio", AudioObject),
+                                        ("shape", ShapeObject), ("audio", AudioObject),
                                         ("adjustment", AdjustmentObject), ("program", ProgramObject))}
     by_media = {(f["storage_key"], f["digest"]): f for f in facts.values()}
     slot_by_clip = {}
@@ -1049,20 +1044,6 @@ def build_template_composition(
                         dur = max(1, int(sr["end"]))
                     meta = {"width": dims.get("width"), "height": dims.get("height"), "content_type": "video/mp4", "has_audio": False}
                     obj["muted"] = True
-                elif kind == "web":
-                    src_kind = "web"
-                    dur = None
-                    view_id = f"view-{slot['slot_number']:02d}"
-                    obj["view_id"] = view_id
-                    meta = {
-                        "views": [{
-                            "view_id": view_id,
-                            "width": dims.get("width"),
-                            "height": dims.get("height"),
-                            "storage_key": f"template-media/{Path(path).name}",
-                            "digest": slot["media_sha256"],
-                        }],
-                    }
                 else:
                     src_kind = "image"
                     dur = None
@@ -1327,10 +1308,6 @@ def _apply_user_media_to_clip(clip: dict, snapshot: SourceSnapshot) -> None:
             clip.pop("playback_rate", None)
             clip.pop("preserve_pitch", None)
             clip.pop("source_time_curve", None)
-        elif cur_kind == "web":
-            keep = {k: obj[k] for k in ("object_id", "layout", "transform", "opacity", "fit", "crop", "frame",
-                                        "mask", "blend_mode", "color_grade", "visual_fx", "post_process_bypass") if k in obj}
-            clip["object"] = {"kind": "image", **keep}
         clip["source"] = new_src
         clip.pop("audio_override", None)
     else:
