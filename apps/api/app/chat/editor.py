@@ -1692,7 +1692,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "animate_object",
-        "Animate one clip or cascade clip_ids with stagger_seconds. Use a preset, custom keys with spring or Bezier easing, seeded wiggle, or velocity_blur.",
+        "Animate one clip or cascade clip_ids with stagger_seconds. Use a preset, custom keys (spring/Bezier), seeded wiggle, or velocity_blur; pass mode='upsert' to add exit or mid-clip keyframes without replacing existing animations.",
         TrackEdit[AnimateObjectArgs], "animateObject",
     ),
     _editor_tool(
