@@ -19,7 +19,7 @@ from app.models import database as database_module
 import json
 from app.models.tables import Conversation, Message, MessageSeqCounter, Project, User
 from app.providers.llm.base import ToolCall, ToolGeneration
-from test.support.chat_http import scripted_chat
+from test.support.chat_http import bare_reply, tool, scripted_chat
 from test.support.db_helpers import _project, _user, prepared_document_args
 
 pytestmark = pytest.mark.chat_origin
@@ -85,7 +85,7 @@ async def test_update_steps_parallel_batch_sanitization_and_persistence(database
         ),
         ToolGeneration(
             content="素材已盘点完毕，可以开始制作。",
-            tool_calls=[ToolCall(id="report", name="answer", arguments={})],
+            tool_calls=[],
         ),
     ]
     llm, frames = await scripted_chat(database, monkeypatch, owner, project_id, "先盘点素材再做三幕短片", generations)
@@ -109,6 +109,44 @@ async def test_update_steps_parallel_batch_sanitization_and_persistence(database
     assert len(assistant_msg.intent["eval_meta"]["system_prompt_sha256"]) == 64
 
     assert "eval_meta" not in json.dumps(frames[-1][1]["turn"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("announcement", ["素材已核对，接着看分镜。", ""])
+async def test_stage_changes_seal_work_before_the_next_batch(database, monkeypatch, announcement):
+    owner = await _user(database)
+    project = await _project(database, owner)
+    steps = [{"title": "核对素材", "status": "in_progress"}, {"title": "检查分镜", "status": "pending"}]
+    advance = {"updates": [{"step": 1, "status": "done"}, {"step": 2, "status": "in_progress"}]}
+    first, second = (
+        await prepared_document_args(database, project), await prepared_document_args(database, project),
+    )
+    opening = "我先看素材，再核对分镜。"
+    llm, events = await scripted_chat(database, monkeypatch, owner, project, "帮我检查材料。", [
+        tool("update_steps", {"steps": steps}, opening),
+        tool("prepare_video_materials", first),
+        ToolGeneration(content=announcement, tool_calls=[
+            ToolCall(id="next", name="update_steps", arguments=advance),
+            ToolCall(id="materials", name="prepare_video_materials", arguments=second),
+        ]),
+        tool("update_steps", advance),
+        bare_reply("两份材料都看过了。"),
+    ])
+    assert len(llm.calls) == 5
+    envelope = events[-1][1]
+    items = envelope["turn"]["work"]["items"]
+    if announcement:
+        assert [item["kind"] for item in items] == ["note", "action_run", "note", "action_run"]
+        assert [items[0]["text"], items[2]["text"]] == [opening, announcement]
+        assert items[1]["id"] != items[3]["id"] and items[1]["status"] == "done"
+    else:
+        assert [item["kind"] for item in items] == ["note", "action_run"]
+        assert [item["text"] for item in items if item["kind"] == "note"] == [opening]
+    from test.support.db_helpers import full_api_client
+
+    async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
+        history = await client.get("/api/v1/chat/conversations/" + envelope["conversation_id"])
+    assert history.json()["turns"][-1]["work"]["items"] == items
 
 
 async def _seed_pending_media_permission(db):
@@ -182,9 +220,8 @@ async def _seed_pending_media_permission(db):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("use_answer_tool", [True, False])
 async def test_side_question_with_pending_approval_answers_naturally_and_preserves_card(
-    database, monkeypatch, use_answer_tool
+    database, monkeypatch
 ):
     async with database() as db:
         user, project, conv, pending_card, _act_row = await _seed_pending_media_permission(db)
@@ -194,14 +231,10 @@ async def test_side_question_with_pending_approval_answers_naturally_and_preserv
         "导出 1080p 短片通常需要 15–30 秒，导出前字体、颜色和位置随时都能调整。"
         "如果你确认要生成刚才那张封面图，可以直接点卡片上的「允许」，不想生图的话告诉我跳过就行。"
     )
-    tool_calls = (
-        [ToolCall(id="c1", name="answer", arguments={"pending_disposition": "none"})]
-        if use_answer_tool
-        else []
-    )
-    generations = [ToolGeneration(content=reply_text, tool_calls=tool_calls)]
+    generations = [bare_reply(reply_text)]
     client, frames = await scripted_chat(database, monkeypatch, user_id, project_id, "顺便问一下，导出 1080p 要多久？导出前还能改字体吗？", generations,
                                          conversation_id=str(conv_id))
+    assert "resolve_pending_question" in {item["function"]["name"] for item in client.calls[0]["tools"]}
     terminal = frames[-1][1]
     async with database() as db:
         assistant_msg = await db.get(Message, UUID(terminal["turn"]["final_reply"]["message_id"]))
@@ -226,13 +259,14 @@ async def test_explicit_pivot_skip_cleanly_declines_pending_media_permission(dat
 
     reply_text = "好，已跳过封面图生成，接下来直接帮你做成动态文字短片。"
     generations = [
-        ToolGeneration(
-            content=reply_text,
-            tool_calls=[ToolCall(id="c1", name="answer", arguments={"pending_disposition": "skip"})],
-        )
+        tool("resolve_pending_question", {"disposition": "skip"}),
+        bare_reply(reply_text),
     ]
     client, frames = await scripted_chat(database, monkeypatch, user_id, project_id, "明白，先不用生成那张图了，直接做成文字动画吧", generations,
                                          conversation_id=str(conv_id))
+    assert "resolve_pending_question" in {item["function"]["name"] for item in client.calls[0]["tools"]}
+    assert len(client.calls) == 2
+    assert "resolve_pending_question" not in {item["function"]["name"] for item in client.calls[1]["tools"]}
     terminal = frames[-1][1]
     async with database() as db:
         assistant_msg = await db.get(Message, UUID(terminal["turn"]["final_reply"]["message_id"]))
@@ -257,13 +291,12 @@ async def test_pending_disposition_answer_never_auto_approves_paid_media_permiss
         user_id, project_id, conv_id, pending_id = user.id, project.id, conv.id, pending_card.id
 
     generations = [
-        ToolGeneration(
-            content="请点击上方授权卡片上的「允许」按钮确认扣费后我再开始生成。",
-            tool_calls=[ToolCall(id="c1", name="answer", arguments={"pending_disposition": "answer"})],
-        )
+        tool("resolve_pending_question", {"disposition": "answer"}),
+        bare_reply("请点击上方授权卡片上的「允许」按钮确认扣费后我再开始生成。"),
     ]
     client, frames = await scripted_chat(database, monkeypatch, user_id, project_id, "可以，生吧", generations,
                                          conversation_id=str(conv_id))
+    assert "resolve_pending_question" in {item["function"]["name"] for item in client.calls[0]["tools"]}
     terminal = frames[-1][1]
     async with database() as db:
         assistant_msg = await db.get(Message, UUID(terminal["turn"]["final_reply"]["message_id"]))

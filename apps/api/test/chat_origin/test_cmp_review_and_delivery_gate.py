@@ -20,7 +20,7 @@ from app.pipeline import export_jobs
 from app.platform.billing import settled_job_amounts
 from app.providers import storage
 from app.tools.video import review
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, scripted_chat, tool
 from test.support.db_helpers import ScriptedToolClient, _project, _user, full_api_client
 from test.support.media_helpers import encode_mp4
 
@@ -59,7 +59,7 @@ async def _cmp_chat(database, monkeypatch, owner, project, args):
     llm, events = await scripted_chat(
         database, monkeypatch, owner, project, "Compare these exact frames.",
         [tool("compare_video_frames", args, "I am comparing these frames now.", call_id="cmp_call"),
-         tool("answer", {}, "Here are the differences.")],
+         bare_reply("Here are the differences.")],
         mentions=[{"type": "output", "id": oid, "label": "Film"} for oid in ids],
     )
     assert any(i.get("text") == "I am comparing these frames now." for i in events[-1][1]["turn"]["work"]["items"])
@@ -148,7 +148,7 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
     _, created = await scripted_chat(database, monkeypatch, owner, pid, words, [
         tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
         tool("insert_text", {"text":"Opening","start_seconds":0,"end_seconds":5}),
-        tool("answer", {}, "草稿已保存。"),
+        bare_reply("草稿已保存。"),
     ])
     thread = created[-1][1]["conversation_id"]
     init = ScriptedToolClient.__init__
@@ -198,9 +198,9 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
     monkeypatch.setattr(editor_media, "wait_for_media_result", drive_worker)
 
     await scripted_chat(database, monkeypatch, owner, pid, "先看这一秒。", [
-        tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("answer", {}, "看这一秒。")
+        tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), bare_reply("看这一秒。")
     ], conversation_id=thread)
-    actions = [tool("export_video", {}), tool("answer", {}, "我检查了这一秒画面。")]
+    actions = [tool("export_video", {}), bare_reply("我检查了这一秒画面。")]
     if blocked:
         actions.insert(1, tool("export_video", {}))  # Same pinned call must replay the first result.
     llm, events = await scripted_chat(database, monkeypatch, owner, pid, "导出这版。", actions, conversation_id=thread)

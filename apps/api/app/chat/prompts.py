@@ -398,6 +398,22 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             "[0:14 这一拍](#workbench:output/<output_id>?t=14). Omit draft links."
         )
     if review := facts.get("creative_review"):
+        # Keep bare_production_feedback active on iteration 0 of an authorized delivery
+        # turn so the model cannot stop on an empty "starting now" promise; clear it
+        # when production is not authorized or after at least one tool has run.
+        if bare_production_feedback and not confirmation:
+            if review.can_make and not facts.get("iteration"):
+                context["delivery_scope"] = (
+                    "Finish the requested MP4 before closing. Start production tools now; "
+                    "do not close on a progress promise."
+                )
+            else:
+                if review.can_make:
+                    context["delivery_scope"] = (
+                        "Finish the requested MP4 before closing. If blocked, report the exact obstacle "
+                        "and what is actually saved. Do not close on a progress update."
+                    )
+                bare_production_feedback = None
         creative = facts["creative_facts"]
         history = creative["user_history"]
         context["creative_review"] = {
@@ -438,6 +454,20 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 ("从中断处继续，沿用已取素材、技能和用户决定，不重复调研或重建计划。" if resumed else "")
                 + "核对实际进度。阶段完成或切换时，同批调用 update_steps(updates=...)，"
                 "已完成项标 done，新阶段随首个工具标 in_progress，并在该轮正文附一句简短自然的阶段播报（刚完成的结果 + 下一步）。"
+            ),
+        }
+    submitted = facts.get("submitted_proposal")
+    if submitted:
+        bare_production_feedback = None
+        context.pop("delivery_scope", None)
+        context.get("creative_review", {}).pop("next_step", None)
+        context["submitted_proposal"] = {
+            "document_id": submitted["doc_id"],
+            "document_link": submitted["document_link"],
+            "awaiting_approval": submitted["params"].awaiting_approval,
+            "next_step": (
+                "稿件已提交。用用户的语言直接写简短正文，自然带入返回的文稿链接，按需嵌入风格帧。"
+                "等待确认时邀请用户反馈。不要复贴全文，不要再调用工具。"
             ),
         }
     trace = {}

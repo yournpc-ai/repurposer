@@ -2,6 +2,7 @@
 import json
 from uuid import uuid4
 
+from test.support.chat_http import bare_reply
 import pytest
 from sqlalchemy import select
 
@@ -61,7 +62,7 @@ async def test_launch_from_free_text_through_saved_template(database, monkeypatc
         call("load_skill", {"skill_id": "minimalist-product-ad"}),
         call("record_creative_decision", {"kind": "skip_review", "quote": words}),
         call("insert_text", {"items": items}),
-        call("answer", {}, "初稿已保存。"),
+        bare_reply("初稿已保存。"),
     ], streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
@@ -111,8 +112,8 @@ async def test_external_package_reads_require_binding_at_opening(database, monke
         await db.commit()
     llm = ScriptedToolClient([
         call("load_skill", {"skill_id": foreign_id}), call("load_skill", {"skill_id": "my-method"}),
-        call("answer", {}, "Direction is ready."),
-        call("read_skill_reference", {"path": "references/cuts.md"}), call("answer", {}, "Read."),
+        bare_reply("Direction is ready."),
+        call("read_skill_reference", {"path": "references/cuts.md"}), bare_reply("Read."),
     ], streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)

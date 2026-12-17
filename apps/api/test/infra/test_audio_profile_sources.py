@@ -13,7 +13,7 @@ from app.models.tables import Asset, User
 from app.pipeline.asset_processing import ProcessResult, _audio_profile_processor
 from app.providers import storage
 from app.tools.video.preparation import canonical_resource, snapshot_audio_asset, snapshot_video_asset
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, scripted_chat, tool
 from test.support.db_helpers import _project, _user, full_api_client
 
 MEDIA = Path(__file__).resolve().parents[1] / "fixtures/video_project/media"
@@ -91,7 +91,7 @@ async def test_inspect_clip_and_reload_project_pinned_profile(database, monkeypa
         user = await db.get(User, owner)
     llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Inspect the rhythm of this clip.", [
         tool("inspect_clip", {"clip_id": "bed", "audio_start_s": 1, "audio_end_s": 4}),
-        tool("answer", {}, "Inspected the music."),
+        bare_reply("Inspected the music."),
     ])
     obs = next(json.loads(m["content"]) for m in llm.calls[-1]["messages"] if m.get("name") == "inspect_clip")
     summary = obs["audio_profile"]

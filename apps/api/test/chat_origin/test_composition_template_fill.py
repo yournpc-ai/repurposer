@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+from test.support.chat_http import bare_reply, submit_and_reply
 import pytest
 from PIL import Image
 from sqlalchemy import select
@@ -146,7 +147,7 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
             arguments={"kind": "skip_review", "quote": body["message"]})]),
         ToolGeneration(content="", tool_calls=[ToolCall(id="create", name="insert_text",
             arguments={"items": items})]),
-        ToolGeneration(content="Both shots are ready.", tool_calls=[ToolCall(id="done", name="answer", arguments={})]),
+        ToolGeneration(content="Both shots are ready.", tool_calls=[]),
     ])
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
@@ -184,7 +185,7 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
         second = await _project(database, editor)
         llm._generations.extend([
             tool("instantiate_template", {}),
-            tool("answer", {"awaiting_approval": True, "document": {
+            *submit_and_reply({"awaiting_approval": True, "document": {
                 "title": "Velocity", "content": "Hold Velocity over the film clip for one second with piano."
             }}, "Please approve this film."),
             ToolGeneration(content="", tool_calls=[
@@ -193,7 +194,7 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
                     "text": "Velocity", "start_seconds": 0, "end_seconds": 1,
                 }),
             ]),
-            tool("answer", {}, "Template applied."),
+            bare_reply("Template applied."),
         ])
         proposed = await client.post("/api/v1/chat", json={**body, "project_id": str(second), "message": "Make a film."})
         assert proposed.status_code == 201

@@ -1625,20 +1625,22 @@ class ProposalFrame(BaseModel):
     input_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class PlanAnswerArgs(BaseModel):
-    """方案阶段的 answer 参数，只提供信息。答复本身在消息正文中，相关附带数据随本次调用提交。"""
+class SubmitProposalArgs(BaseModel):
+    """提交工作台文稿与可核验的素材回执。"""
 
     model_config = ConfigDict(extra="forbid")
 
     @model_validator(mode="before")
     @classmethod
     def _read_tolerance(cls, data: Any) -> Any:
-        return _drop_bad_brief(
-            tolerate_null_keys(
-                data, "material_text", "material_urls", "pending_disposition", "document"
-            )
+        return tolerate_null_keys(
+            data, "review_scope", "frame_ids", "evidence_ids", "unresolved",
+            "feedback", "awaiting_approval", "pending_disposition",
         )
 
+    document: DirectorDocument = Field(
+        description="独立风格帧只附简短镜头构想。完整编导稿在审阅栏展开，不重复贴进对话正文。",
+    )
     review_scope: Literal["script", "style"] = "script"
     frame_ids: list[UUID] = Field(default_factory=list, max_length=8, description="Current render_style_frame receipts, in display order. Normally one.")
     evidence_ids: list[UUID] = Field(default_factory=list, max_length=64, description="Fixed source snapshot IDs supporting the proposal.")
@@ -1651,26 +1653,18 @@ class PlanAnswerArgs(BaseModel):
         ),
     )
     feedback: CreativeDecision | None = Field(default=None, description="Partial acceptance or changes in this reply, with exact quotes.")
-    awaiting_approval: bool = Field(default=False, description="呈交独立风格帧或整稿等待用户确认时填 true。只要脚本时填 false。")
-    document: DirectorDocument | None = Field(
-        default=None,
-        description="独立风格帧只附简短镜头构想。完整编导稿在审阅栏展开。正文用对话语言讲发现和推荐，自然带入 [稿名](#workbench:document/current)，邀请用户就具体画面反馈并说清下一步。",
-    )
-    brief: SkipJsonSchema[Brief | None] = Field(
-        default=None,
-        description="本轮 Brief 更新（如有），规则与其他工具一致。",
-    )
-    material_text: SkipJsonSchema[str | None] = Field(
-        default=None,
-        description="用户本轮明确声明为自有素材的逐字原文，其他情况填 null。",
-    )
-    material_urls: SkipJsonSchema[list[str] | None] = Field(
-        default=None,
-        description="用户此轮明确作为制作素材提供的网页 URL。逐字复制各 URL，系统会采集为项目素材。仅供讨论的链接不计入。其他情况填 null。",
-    )
+    awaiting_approval: bool = Field(default=True, description="呈交独立风格帧或整稿等待用户确认时填 true。只要脚本时填 false。")
     pending_disposition: Literal["answer", "skip", "none"] = Field(
         default="none",
         description="有待回答问题时，'answer' 表示用户回答、讨论选项或将选择交给你，用用户原话结清问题；'skip' 表示明确拒答；'none' 表示明显无关的插话，问题继续待答。",
+    )
+
+
+class ResolvePendingQuestionArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    disposition: Literal["answer", "skip"] = Field(
+        description="仅当有待答问题或授权卡且本轮无需其他工具时使用。answer 结清用户已回答的问题，skip 跳过明确拒绝的事项。无关插话不调用，付费授权只能通过卡片确认。",
     )
 
 
@@ -1711,24 +1705,6 @@ class ChatAskArgs(BaseModel):
         default="none",
         description="有待回答问题时，'answer' 表示用户回答、讨论选项或将选择交给你，用用户原话结清问题；'skip' 表示明确拒答；'none' 表示明显无关的插话，问题继续待答。",
     )
-
-
-class ChatAnswerArgs(BaseModel):
-    """对话阶段的 answer 参数，采用 AnswerProposal 的结构，回答文本写进消息正文。若有待回答的问题，其处理方式也随本调用提交。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _read_tolerance(cls, data: Any) -> Any:
-        return tolerate_null_keys(data, "pending_disposition")
-
-    pending_disposition: Literal["answer", "skip", "none"] = Field(
-        default="none",
-        description="有待回答问题时，'answer' 表示用户回答、讨论选项或将选择交给你，用用户原话结清问题；'skip' 表示明确拒答；'none' 表示明显无关的插话，问题继续待答。",
-    )
-
-
 
 
 class ChatTurnStopRequest(BaseModel):

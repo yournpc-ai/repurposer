@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
+from test.support.chat_http import bare_reply
 import pytest
 import pytest_asyncio
 from sqlalchemy import func, select, update
@@ -445,7 +446,7 @@ async def test_worker_recovery_returns_blocked_evidence_to_editor_once(database,
     for event in (renderer.allow_prepare, renderer.allow_put, renderer.allow_reply):
         event.set()
     await export_jobs.execute_export(*await claim(database))
-    client = ScriptedToolClient([tool("answer", {}, "The picture is frozen. I can repair the draft.")])
+    client = ScriptedToolClient([bare_reply("The picture is frozen. I can repair the draft.")])
     client.capabilities.supports_tool_result_images = True
     monkeypatch.setattr(intent_router, "client", client)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: client)

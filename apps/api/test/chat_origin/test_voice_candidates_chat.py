@@ -10,6 +10,7 @@ import wave
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+from test.support.chat_http import bare_reply
 import pytest
 
 pytestmark = pytest.mark.chat_origin
@@ -252,7 +253,7 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
                 {"id": "voice", "label": "OxValue", "audio_ref": {"kind": "voice", "id": str(v_private_a_id)}},
                 {"id": "music", "label": "Pulse", "audio_ref": {"kind": "music", "id": str(bgm_row.id)}},
             ]}, "Compare these samples.")
-        return tool("answer", {}, "You chose OxValue.")
+        return bare_reply("You chose OxValue.")
 
     llm = _ScriptedClient(_turn1_handler)
     monkeypatch.setattr(intent_router, "client", llm)

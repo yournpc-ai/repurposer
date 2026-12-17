@@ -14,7 +14,7 @@ from app.models.tables import Asset, CompositionVersion, ExportJob, MediaJob, Me
 from app.skills import SKILL_REGISTRY
 from app.skills.resolution import get_builtin_skill_option
 from scripts.eval_directing import CASES, FIXTURES, SUITE, inspect_turn
-from test.support.chat_http import post_chat, scripted_chat, tool
+from test.support.chat_http import bare_reply, submit_and_reply, post_chat, scripted_chat, tool
 from test.support.db_helpers import (
     ScriptedToolClient,
     _project,
@@ -73,8 +73,8 @@ async def test_director_document_roundtrip(database, monkeypatch, tmp_path, case
         generations.append(tool("load_skill", {"skill_id": skill}))
     for key in examples:
         sample = samples[key]
-        generations.append(
-            tool("answer", {k: v for k, v in sample.items() if k != "prose"}, sample["prose"])
+        generations.extend(
+            submit_and_reply({k: v for k, v in sample.items() if k != "prose"}, sample["prose"])
         )
     llm = ScriptedToolClient(generations, streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
@@ -164,7 +164,7 @@ async def test_complete_material_can_still_need_a_creative_choice(database, monk
     reply = CASES["creative_decided"]
     llm, frames = await scripted_chat(
         database, monkeypatch, uid, pid, reply["input"],
-        [tool("answer", {
+        [*submit_and_reply({
             "document": {"title": "一个数字的来处", "content":
                 "0–3 秒　“这个数字从哪来？”（画面停在估值上。）\n\n"
                 "3–6 秒　“依据在这里。”（点击数字，展开出处，音乐停一拍。）"},
@@ -215,7 +215,7 @@ async def test_clarifying_identity_still_requires_review(database, monkeypatch, 
         uid,
         pid,
         reply["input"],
-        [tool("answer", sample, prose)],
+        [*submit_and_reply(sample, prose)],
         conversation_id=envelope["conversation_id"],
     )
     check_handoff(tmp_path, frames[-1][1], reply)
@@ -249,7 +249,7 @@ async def test_executable_final_script_can_go_straight_to_draft(database, monkey
                 ]
             },
         ),
-        tool("answer", {}, "六秒草稿已保存。"),
+        bare_reply("六秒草稿已保存。"),
     ]
     story = CASES["final"]
     _, frames = await scripted_chat(database, monkeypatch, uid, pid, story["input"], actions)
@@ -281,11 +281,11 @@ async def test_mixed_evidence_and_review_share_one_chat(database, monkeypatch, t
                 {"material_asset_ids": list(ids.values())},
                 call_id="nine",
             ),
-            tool("answer", sample, prose),
+            *submit_and_reply(sample, prose),
         ],
     )
-    assert len(llm.calls) == 2
-    parts = observation(llm.calls[-1], "nine")
+    assert len(llm.calls) == 3
+    parts = observation(llm.calls[1], "nine")
     check_takes(json.loads(parts[0]["text"])["resources"], ids)
     assert sum(part["type"] == "image_url" for part in parts) == 5
     envelope = frames[-1][1]

@@ -1,6 +1,5 @@
 """HTTP boundaries for untrusted drawings and immutable, private proposal attachments."""
 
-from dataclasses import replace
 from uuid import UUID, uuid4
 
 import pytest
@@ -19,7 +18,7 @@ from app.models.tables import (
     User,
 )
 from app.providers import storage
-from test.support.chat_http import post_chat, tool
+from test.support.chat_http import bare_reply, post_chat, tool
 from test.support.db_helpers import (
     ScriptedToolClient,
     _project,
@@ -34,7 +33,7 @@ pytestmark = [pytest.mark.chat_origin, pytest.mark.asyncio]
 
 def invite(scope="script"):
     return tool(
-        "answer",
+        "submit_proposal",
         {
             "document": {
                 "title": "Sun",
@@ -44,7 +43,6 @@ def invite(scope="script"):
             "review_scope": scope,
             "frame_ids": ["receipt"],
         },
-        "Watch the last ray of light. What do you think?",
     )
 
 
@@ -64,7 +62,7 @@ async def test_approval_checks_frame_bytes_without_requiring_visibility(database
     other = await _project(database, owner)
     stranger = await _user(database)
     fake_png(monkeypatch, tmp_path)
-    llm = setup(database, monkeypatch, drawing(), invite())
+    llm = setup(database, monkeypatch, drawing(), invite(), bare_reply("Watch the last ray of light. What do you think?"))
     async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
         request_id = str(uuid4())
         events = await post_chat(
@@ -95,7 +93,7 @@ async def test_approval_checks_frame_bytes_without_requiring_visibility(database
                 "client_request_id": request_id,
             },
         )
-        assert replay.status_code == 409 and len(llm.calls) == 2
+        assert replay.status_code == 409 and len(llm.calls) == 3
         if missing:
             for ms in (101, 102):
                 assert (
@@ -111,7 +109,7 @@ async def test_approval_checks_frame_bytes_without_requiring_visibility(database
         llm._generations.extend(
             [
                 tool("insert_text", {"text": "Sun", "start_seconds": 0, "end_seconds": 3}),
-                tool("answer", {}, "The picture is missing." if missing else "The opening is saved."),
+                bare_reply("The picture is missing." if missing else "The opening is saved."),
             ]
         )
         events = await post_chat(client, project, "可以")
@@ -160,14 +158,14 @@ async def test_failed_render_and_foreign_source_leave_only_discussion(
         drawing(asset=sid),
         drawing(),
         tool(
-            "answer",
+            "submit_proposal",
             {
                 "review_scope": "style",
                 "document": {"title": "Sun", "content": "The sun fills the entire window."},
             },
             "Please approve.",
         ),
-        tool("answer", {}, "The image failed. We can still discuss the light."),
+        bare_reply("The image failed. We can still discuss the light."),
     )
     async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
         events = await post_chat(client, project, "Please propose the opening.")
@@ -194,8 +192,8 @@ async def test_bare_text_cannot_lose_frame_and_multiple_revisions_keep_old_image
         monkeypatch,
         drawing(),
         ToolGeneration(content="Here is the picture.", tool_calls=[]),
-        tool("answer", {}, "Here it is."),
         invite("style"),
+        bare_reply("What do you think of the light?"),
     )
     async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
 
@@ -225,6 +223,7 @@ async def test_bare_text_cannot_lose_frame_and_multiple_revisions_keep_old_image
                     drawing(color=color),
                     stale,
                     new,
+                    bare_reply("What do you think of this version?"),
                 ]
             )
             events = await post_chat(
@@ -234,8 +233,8 @@ async def test_bare_text_cannot_lose_frame_and_multiple_revisions_keep_old_image
                 mentions=[{"type": "proposal_frame", "id": ids[-1], "label": "Frame"}],
             )
             ids.append(receipt(events))
-            assert "reference_only" in str(llm.calls[-3]["messages"])
-            assert "frame prepared for this proposal" in str(llm.calls[-1]["messages"])
+            assert "reference_only" in str(llm.calls[-4]["messages"])
+            assert "frame prepared for this proposal" in str(llm.calls[-2]["messages"])
         assert len(set(ids)) == len(renders) == 3
         assert "Keep the curve" in str(llm.calls[-1])
         for sid in ids:
@@ -327,6 +326,7 @@ async def test_stop_offering_redraw_after_three_candidates(database, monkeypatch
         drawing(color="#224466"),
         drawing(color="#777777"),
         invite("style"),
+        bare_reply("What do you think of the light?"),
     )
     async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
         events = await post_chat(client, project, "Try a shot.")
@@ -338,7 +338,7 @@ async def test_stop_offering_redraw_after_three_candidates(database, monkeypatch
 
         assert "render_style_frame" in names(llm.calls[2])
         assert "render_style_frame" not in names(llm.calls[3])
-        assert "answer" in names(llm.calls[3])
+        assert "submit_proposal" in names(llm.calls[3])
 
 
 @pytest.mark.parametrize("variant", ["joint", "blocker", "style"])
@@ -356,14 +356,14 @@ async def test_frame_and_invitation_submitted_once(database, monkeypatch, tmp_pa
     elif variant == "style":
         words = "Please propose the opening style first."
         prose = "How does this light feel for [Sun](#workbench:document/current)? I'll draft the script next."
-    llm = setup(database, monkeypatch, drawing(), replace(proposal, content=prose))
+    llm = setup(database, monkeypatch, drawing(), proposal, bare_reply(prose))
     async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
         events = await post_chat(client, project, words)
         turn = events[-1][1]["turn"]
         entry, = turn["delivery"]["blocks"]
         block = entry["block"]
         expected = prose.replace("document/current", "document/" + block["id"])
-        assert len(llm.calls) == 2 and len(renders) == len(block["frames"]) == 1
+        assert len(llm.calls) == 3 and len(renders) == len(block["frames"]) == 1
         assert block["content"] == args["document"]["content"]
         assert turn["final_reply"]["text"] == expected
         row = await db.get(Message, UUID(entry["message_id"]))
@@ -379,14 +379,14 @@ async def test_malformed_document_still_needs_final_prose(database, monkeypatch,
     fake_png(monkeypatch, tmp_path)
     owner = await _user(database)
     project = await _project(database, owner)
-    invalid = tool("answer", {
+    invalid = tool("submit_proposal", {
         "awaiting_approval": True, "document": {"content": "缺少标题"},
     }, "无效重试。")
-    retry = replace(invite(), content="")
-    final = replace(invite(), content=(
+    retry = invite()
+    final = bare_reply(
         "我把最后一道光写进了[完整编导稿](#workbench:document/current)。"
         "这一拍你觉得合适，我就按稿剪完交片。想让光多停一会儿也可以告诉我。"
-    ))
+    )
     setup(database, monkeypatch, drawing(), invalid, retry, final)
     async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
         events = await post_chat(client, project, "给品牌做宣传片。")

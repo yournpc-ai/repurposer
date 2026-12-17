@@ -18,7 +18,7 @@ from app.models.tables import Composition, CompositionVersion, Output
 from app.providers import storage
 from app.tools.video.agents import video_reviewer
 from app.tools.video.review import ContentReviewAnswer
-from test.support.chat_http import calls_of, scripted_chat, tool
+from test.support.chat_http import bare_reply, submit_and_reply, calls_of, scripted_chat, tool
 from test.support.db_helpers import ScriptedToolClient, _project, _user
 from test.support.media_helpers import encode_mp4
 
@@ -26,8 +26,7 @@ pytestmark = [pytest.mark.chat_origin, pytest.mark.asyncio]
 
 
 def proposal(content, **fields):
-    return tool(
-        "answer",
+    return submit_and_reply(
         {
             "awaiting_approval": True,
             "document": {
@@ -109,11 +108,11 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
     )
     model = AsyncMock(side_effect=[first, second, ContentReviewAnswer(), ContentReviewAnswer()])
     monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=model))
-    await send("做一支能让人安心的宣传片，只看预览。", proposal("废弃的提案：悬疑开场。"))
+    await send("做一支能让人安心的宣传片，只看预览。", *proposal("废弃的提案：悬疑开场。"))
     feedback = "片头别紧张，价格保留 $24。"
     await send(
         feedback,
-        proposal(
+        *proposal(
             "先给收据，付款确认停留。",
             feedback={
                 "kind": "revise",
@@ -123,7 +122,7 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
             },
         ),
     )
-    done = tool("answer", {}, "做好了。")
+    done = bare_reply("做好了。")
     llm, events = await send(
         "可以",
         tool(
@@ -286,7 +285,7 @@ async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(dat
             tool("review_video", {"at_seconds": [0.5]}),
             tool("preview", {}),
             tool("review_video", {}),
-            tool("answer", {}, "Review complete."),
+            bare_reply("Review complete."),
         ],
     )
     assert model.await_count == 2, [str(c["messages"][-1])[:500] for c in llm.calls]
@@ -366,7 +365,7 @@ async def test_draft_video_fallback_and_reuse(database, monkeypatch, draft_revie
     if case == "cached":
         actions.append(tool("review_video", {}))
     llm, _ = await scripted_chat(database, monkeypatch, uid, pid, "Review the draft.", [
-        *actions, tool("answer", {}, "Review complete."),
+        *actions, bare_reply("Review complete."),
     ])
     render.assert_awaited_once()
     reports = [json.loads(m["content"]) for m in llm.calls[-1]["messages"] if m.get("name") == "review_video"]
@@ -393,7 +392,7 @@ async def test_second_whole_review_of_same_cut_stops_polish(database, monkeypatc
     }])
     llm, _ = await scripted_chat(database, monkeypatch, uid, pid, "Review the cut.", [
         tool("review_video", {}), tool("review_video", {"refresh": True}),
-        tool("answer", {}, "The cards are easy to follow."),
+        bare_reply("The cards are easy to follow."),
     ])
     first, second = [json.loads(m["content"]) for m in llm.calls[-1]["messages"] if m.get("name") == "review_video"]
     assert first["composition_version_id"] == second["composition_version_id"]
@@ -425,7 +424,7 @@ async def test_export_cannot_substitute_previous_review_after_edits(database, mo
             tool("preview", {}),
             tool("export_video", {}),
             tool("review_video", {}),
-            tool("answer", {}, "Checked."),
+            bare_reply("Checked."),
         ],
     )
     assert model.await_count == 2, [str(c["messages"][-1])[:240] for c in llm.calls]
@@ -483,7 +482,7 @@ async def test_export_after_second_review_uses_latest_spot_preview(database, mon
             tool("edit_text", {**title, "text": "$24"}),
             tool("export_video", {}),
             tool("preview", {"ranges": [{"start_seconds": 1, "end_seconds": 3}]}),
-            tool("export_video", {}), tool("answer", {}, "Corrected and delivered."),
+            tool("export_video", {}), bare_reply("Corrected and delivered."),
         ],
     )
     assert draft_reviewer.await_count == 2
@@ -517,7 +516,7 @@ async def test_failed_review_followed_by_inspection_keeps_failure_and_real_draft
     _, events = await scripted_chat(database, monkeypatch, uid, pid, "请审片，检查当前草稿。", [
         tool("review_video", {}),
         tool("inspect_timeline", {}),
-        tool("answer", {}, "独立审片已通过。[查看](#workbench:version/fake)"),
+        bare_reply("独立审片已通过。[查看](#workbench:version/fake)"),
     ])
     failed.assert_awaited_once()
     turn = events[-1][1]["turn"]

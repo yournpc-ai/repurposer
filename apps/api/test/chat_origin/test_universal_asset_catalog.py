@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
+from test.support.chat_http import bare_reply
 import pytest
 from sqlalchemy import select
 
@@ -31,7 +32,7 @@ pytestmark = [pytest.mark.chat_origin, pytest.mark.asyncio]
 
 def call(tool, **args):
     return ToolGeneration(
-        content="Done" if tool == "answer" else "",
+        content="",
         tool_calls=[ToolCall(id=str(uuid4()), name=tool, arguments=args)],
     )
 
@@ -100,9 +101,9 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
             call(
                 "insert_text", text="Console", start_seconds=0, end_seconds=3,
             ),
-            call("answer"),
+            bare_reply("Done"),
             call("insert_audio", sfx_slug="foley_switch", start_seconds=0.5, gain_db=-10),
-            call("answer"),
+            bare_reply("Done"),
         ],
         streaming=True,
     )

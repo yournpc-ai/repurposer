@@ -248,8 +248,6 @@ async def test_p1_c_status_paired_batch_executes_export_video():
 
     async def fake_exec(name, _params, _speech):
         executed.append(name)
-        if name == "answer":
-            return None
         return ToolObservation(json.dumps({"ok": True, "tool": name}), ok=True, context_lifetime="call", persist=False)
 
     calls_seq = [
@@ -262,7 +260,7 @@ async def test_p1_c_status_paired_batch_executes_export_video():
         ),
         ToolGeneration(
             content="已导出。",
-            tool_calls=[ToolCall(id="c3", name="answer", arguments={"pending_disposition": "none"})],
+            tool_calls=[],
         ),
     ]
 
@@ -279,5 +277,5 @@ async def test_p1_c_status_paired_batch_executes_export_video():
     agent = copy(intent_router)
     agent.client = FakeClient()
     res = await agent.call_loop(fake_exec, message="开始导出")
-    assert executed == ["update_steps", "export_video", "answer"]
+    assert executed == ["update_steps", "export_video"]
     assert res.prose == "已导出。"

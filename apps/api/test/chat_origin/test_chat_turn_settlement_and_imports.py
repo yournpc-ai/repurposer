@@ -13,7 +13,7 @@ from app.models.tables import (
     Wallet,
 )
 
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, scripted_chat, tool
 
 pytestmark = pytest.mark.chat_origin
 
@@ -52,7 +52,7 @@ async def test_unbound_opening_has_native_creation_without_skill_context(databas
         first.turn_state = "settled"
         await db.commit()
         llm, frames = await scripted_chat(database, monkeypatch, uid, project.id, "制作一个产品宣传片 promo-video",
-                                          [tool("answer", {}, "Ready.")], conversation_id=str(conversation.id))
+                                          [bare_reply("Ready.")], conversation_id=str(conversation.id))
         opening = await db.get(Message, UUID(frames[-1][1]["turn_id"]))
         assert not (opening.intent or {}).get("skill")
         declared = {t["function"]["name"] for t in llm.calls[0]["tools"]}
@@ -80,7 +80,7 @@ async def test_provider_refusal_after_tool_is_normal_prose_and_never_replayed(da
     call_id = "amber-music-search"
     llm = ScriptedToolClient([
         tool("search_music", {"mood": "warm"}, note, call_id=call_id),
-        tool("answer", {}, "The next cut is ready."),
+        bare_reply("The next cut is ready."),
     ], streaming=True)
     generate = llm.generate_with_tools
 

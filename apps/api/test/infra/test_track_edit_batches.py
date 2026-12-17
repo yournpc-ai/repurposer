@@ -18,7 +18,7 @@ from app.models.tables import Asset, CompositionVersion, Conversation, Message, 
 from app.providers import storage
 from app.tools.video.preparation import snapshot_audio_asset, snapshot_video_asset
 from app.tools.video.preview import compile_video_scrub
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, scripted_chat, tool
 from test.support.db_helpers import _project, _user, full_api_client
 
 MEDIA = Path(__file__).resolve().parents[1] / "fixtures/video_project/media"
@@ -104,7 +104,7 @@ async def test_dense_onset_edit_compiles_previews_and_replays(database, monkeypa
     llm, frames = await scripted_chat(database, monkeypatch, owner, pid, "Cut and caption this montage to the music.", [
         tool("inspect_clip", {"clip_id": "bed"}),
         *(tool(name, {"items": items}, call_id=name) for name, items in calls),
-        tool("answer", {}, "Saved the beat cuts, titles and accents."),
+        bare_reply("Saved the beat cuts, titles and accents."),
     ])
     messages = llm.calls[-1]["messages"]
     for name, items in calls:

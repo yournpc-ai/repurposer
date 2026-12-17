@@ -12,7 +12,7 @@ from app.chat.intent import intent_router
 from app.models.schemas import MediaInput
 from app.models.tables import CompositionVersion, CreditTransaction, ExportJob, Message, Output, User, Wallet
 from scripts.eval_chat_e2e import parse_sse_frames
-from test.support.chat_http import tool
+from test.support.chat_http import bare_reply, tool
 from test.support.db_helpers import (
     ScriptedToolClient, _create, _project, _snapshots, _user, bind_test_database, full_api_client,
 )
@@ -42,7 +42,7 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
         tool("edit_audio_clip", {"clip_id": "clp_bed", "gain_db": -24}),
         tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
         tool("export_video", {}),
-        tool("answer", {}, "The export was stopped."),
+        bare_reply("The export was stopped."),
     ], streaming=True)
     monkeypatch.setattr(intent_router, "client", client)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: client)
@@ -116,7 +116,7 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
         (media,), {"sheet_sha256": hashlib.sha256(bytes(1)).hexdigest(), "sample_seconds": [0], "audio_available_to_model": False},
     )))
     _, preview = await scripted_chat(database, monkeypatch, owner, project, "Preview this edit.", [
-        tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("answer", {}, "Preview ready."),
+        tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), bare_reply("Preview ready."),
     ])
     cid = UUID(preview[-1][1]["conversation_id"])
     async with database() as db:
@@ -138,7 +138,7 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
         tool("update_steps", {"steps": [{"title": "Preview", "status": "done"}, {"title": "Export and deliver", "status": "in_progress"}]}),
         tool("export_video", {}),
         tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
-        tool("answer", {}, "Your export is ready."),
+        bare_reply("Your export is ready."),
     ], conversation_id=str(cid))
     import json
     assert len({json.dumps(c["tools"], ensure_ascii=False).encode() for c in llm.calls}) == 1
@@ -204,7 +204,7 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
         tool("inspect_timeline", {}), tool("prepare_video_materials", {"material_urls": [url]}),
         tool("insert_text", work), tool("inspect_timeline", {}),
         tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("export_video", {}),
-        tool("answer", {}, "Delivered."),
+        bare_reply("Delivered."),
     ])
     assert len(llm.calls) == 8
     production_tools = [t for t in llm.calls[0]["tools"] if t["function"]["name"] != "render_style_frame"]

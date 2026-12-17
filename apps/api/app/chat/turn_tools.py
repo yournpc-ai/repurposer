@@ -19,7 +19,8 @@ from app.models.schemas import (
     ProbeReferenceVideoArgs,
     SearchStockMediaArgs,
     LoadSkillArgs,
-    PlanAnswerArgs,
+    ResolvePendingQuestionArgs,
+    SubmitProposalArgs,
     PlanAskArgs,
     AlignRecordingArgs,
     ReviewVideoArgs,
@@ -269,7 +270,7 @@ def _video_project_tools() -> list[ChatTool]:
             description=(
                 "Render and inspect one representative style frame intended for the user. "
                 "Never build a material contact sheet here. Use prepare_video_materials to inspect multiple assets. "
-                "Code must export function render(ctx). Attach its frame_id with answer(document, frame_ids, review_scope). "
+                "Code must export function render(ctx). Attach its frame_id with submit_proposal(document, frame_ids, review_scope). "
                 "No timeline, audio or paid generation."
             ),
             presentation=ToolPresentation(
@@ -318,13 +319,24 @@ PLAN_TOOLS = [
         params_model=PlanAskArgs,
     ),
     ChatTool(
-        name="answer",
+        name="submit_proposal",
+        terminal=False,
+        batchable=False,
         presentation=NATIVE_PRESENTATION,
         description=(
-            "【终态工具：调用后本轮立刻结束，不会再有后续回合】本条响应的消息正文就是发给用户的最终回复，切勿写「接下来我来写编导稿」这类过程预告。"
-            "呈稿或改稿须在同一次响应里把完整长稿放在 document（右侧工作台展开），消息正文简短交代创作要点、自然嵌入 [稿名](#workbench:document/current)（不要贴完整全文），当 awaiting_approval=true 时在正文结尾明确告诉用户回复确认即可开工或指出想调整之处。保留认可部分，整稿过稿用 review_scope=script 和 awaiting_approval=true；待审稿只讨论时用 feedback 说明 partial 或 clarify。"
+            "向右侧工作台提交或更新导演提案、编导分镜稿及风格帧回执，返回真实 document_id 和 [稿名](#workbench:document/doc-...) 链接。"
+            "提交不结束本轮，成功后直接用简短自然的对话正文收尾，带入返回的链接，不复贴长稿。"
+            "只讨论或局部认可时直接回复，需要记录取舍时用 record_creative_decision。"
         ),
-        params_model=PlanAnswerArgs,
+        params_model=SubmitProposalArgs,
+    ),
+    ChatTool(
+        name="resolve_pending_question",
+        terminal=False,
+        batchable=True,
+        presentation=NATIVE_PRESENTATION,
+        description="本轮无需其他工具时结清待答问题或跳过用户拒绝的卡片，随后直接回复。无关插话保留待答事项，不调用本工具。",
+        params_model=ResolvePendingQuestionArgs,
     ),
 ]
 
@@ -395,7 +407,7 @@ UPDATE_STEPS_TOOL = ChatTool(
     terminal=False,
     batchable=True,
     description=(
-        "建立或推进面向用户的阶段路线图（2–10 步）。正式开工时传 steps 建立路线图；后续推进进度传 updates（按 1-based 序号改状态，不重写标题），与该阶段首个真实工具并行调用，并在该轮正文里附一句简短自然的阶段播报（说明刚完成的结果与下一步要做什么），让每阶段形成独立清晰的状态行。"
+        "建立或推进面向用户的阶段路线图（2–10 步）。正式开工时传 steps 建立路线图，同时在正文先用一句简短自然的话接住用户的确认并说明马上开始什么；后续推进进度传 updates（按 1-based 序号改状态，不重写标题），与该阶段首个真实工具并行调用，并在该轮正文附一句简短自然的阶段播报（说明刚完成的结果与下一步要做什么），让每阶段形成独立清晰的状态行。"
     ),
     params_model=UpdateStepsArgs,
     presentation=ToolPresentation(kind="steps", active_key="chat.activity.steps"),

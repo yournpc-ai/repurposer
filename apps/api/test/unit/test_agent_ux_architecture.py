@@ -178,13 +178,9 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
     class EmptyArgs(BaseModel):
         pass
 
-    class AnswerArgs(BaseModel):
-        text: str = "done"
-
     sfx_tool = ChatTool(name="insert_sfx", description="sfx", params_model=EmptyArgs, terminal=False)
     preview_tool = ChatTool(name="preview_range", description="preview", params_model=EmptyArgs, terminal=False)
     edit_tool = ChatTool(name="edit_text", description="edit", params_model=EmptyArgs, terminal=False)
-    answer_tool = ChatTool(name="answer", description="done", params_model=AnswerArgs, terminal=True)
 
     observed_requests: list[list[dict]] = []
 
@@ -203,7 +199,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
                 return ToolGeneration(content="", tool_calls=[ToolCall(id="c2", name="preview_range", arguments={})])
             if self.step == 3:
                 return ToolGeneration(content="", tool_calls=[ToolCall(id="c3", name="edit_text", arguments={})])
-            return ToolGeneration(content="ok", tool_calls=[ToolCall(id="c4", name="answer", arguments={"text": "ok"})])
+            return ToolGeneration(content="ok", tool_calls=[])
 
     current_version = ["composition:v1:d1"]
 
@@ -239,7 +235,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
         system="chat/video_editor.j2",
         prompt="chat/user.j2",
         assemble=lambda **_kw: ({}, None),
-        tools=[sfx_tool, preview_tool, edit_tool, answer_tool],
+        tools=[sfx_tool, preview_tool, edit_tool],
         max_iterations=6,
         client=FakeClient(),
     )
@@ -249,14 +245,14 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
             execute,
             refresh_context=refresh_context,
             round_assembler=lambda **_kw: RoundAssembly(
-                tools=[sfx_tool, preview_tool, edit_tool, answer_tool],
+                tools=[sfx_tool, preview_tool, edit_tool],
                 system="sys",
             ),
         )
     finally:
         AGENTS.pop(agent_name, None)
 
-    assert result.tool_name == "answer"
+    assert result.tool_name is None and result.prose == "ok"
     # On step 4 (after v3 saved), inspect what the model saw in tool messages:
     final_msgs = observed_requests[-1]
     tool_msgs = {m["tool_call_id"]: m for m in final_msgs if m.get("role") == "tool"}

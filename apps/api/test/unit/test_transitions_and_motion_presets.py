@@ -27,6 +27,7 @@ from app.editing.schemas import (
     CompositionContent,
     ImageObject,
     LayoutBox,
+    ShapeObject,
     SourceBinding,
     TextObject,
     TextStyle,
@@ -103,6 +104,27 @@ def _two_clip_content(kind: TransitionKind = "crossfade", clip_seconds: float = 
             ],
         ),
     )
+
+
+@pytest.mark.parametrize("kind", get_args(TransitionKind))
+def test_adjacent_solid_backdrops_compile_without_source_handles(kind):
+    from app.editing.video_spec import compile_video_spec
+
+    content = _two_clip_content(kind)
+    content.sources = []
+    for clip, color in zip(content.timeline.tracks[0].clips, ("#331900", "#FFFAEF"), strict=True):
+        clip.source = None
+        clip.object = ShapeObject(
+            kind="shape", shape="rect", fill=color, object_id=clip.object.object_id, layout=clip.object.layout,
+        )
+    validate_content(content, {})
+    expected = [{
+        "transition_id": "trn_1", "kind": kind, "from_clip_id": "clp_a", "to_clip_id": "clp_b",
+        "start_frame": 170, "cut_frame": 180, "end_frame": 191,
+    }]
+    assert transition_windows(content, {}) == expected
+    spec = compile_video_spec(content, {}, composition_id=uuid4(), version_id=uuid4(), content_digest="a" * 64)
+    assert spec["transitions"] == expected
 
 
 def _video_clip_content(with_transition: bool = False) -> tuple[CompositionContent, dict]:

@@ -19,7 +19,7 @@ from app.models.tables import Composition, CompositionVersion, Output, SourceSna
 from app.providers import storage
 from app.tools.video.agents import video_reviewer
 from app.tools.video.review import ContentReviewAnswer, build_draft_review_dossier
-from test.support.chat_http import post_chat, scripted_chat, tool
+from test.support.chat_http import bare_reply, submit_and_reply, post_chat, scripted_chat, tool
 from test.support.db_helpers import (
     ScriptedToolClient,
     _project,
@@ -33,7 +33,7 @@ from test.support.style_frames import drawing, echo_frame_id
 pytestmark = [pytest.mark.chat_origin, pytest.mark.asyncio]
 
 SCRIPT_BEAT = "Receipt（画面 · 收据在右侧，左边留白。）"
-DONE = tool("answer", {}, "完成。")
+DONE = bare_reply("完成。")
 
 
 class MediaClient(ScriptedToolClient):
@@ -43,8 +43,7 @@ class MediaClient(ScriptedToolClient):
 
 
 def invite(scope, feedback=None):
-    return tool(
-        "answer",
+    return submit_and_reply(
         {
             "document": {
                 "title": "Payment",
@@ -102,7 +101,7 @@ async def test_approved_png_and_actual_shot_on_review_wire(database, monkeypatch
         return data
 
     monkeypatch.setattr("app.chat.style_frames.render_png", draw)
-    llm = ScriptedToolClient([drawing(intent="00:01 · Receipt"), invite(scope)], streaming=True)
+    llm = ScriptedToolClient([drawing(intent="00:01 · Receipt"), *invite(scope)], streaming=True)
     echo_frame_id(monkeypatch, llm)
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
@@ -128,7 +127,7 @@ async def test_approved_png_and_actual_shot_on_review_wire(database, monkeypatch
                     [
                         tool("read_style_frame", {"snapshot_id": ids[-1]}),
                         drawing(color=color, intent="00:01 · Receipt"),
-                        invite(scope, "@Frame " + text),
+                        *invite(scope, "@Frame " + text),
                     ]
                 )
                 ids.append(
@@ -149,8 +148,7 @@ async def test_approved_png_and_actual_shot_on_review_wire(database, monkeypatch
         await send(
             "可以",
             read,
-            tool(
-                "answer",
+            *submit_and_reply(
                 {"document": {"title": "Payment", "content": SCRIPT_BEAT}, "awaiting_approval": True},
                 "完整稿 [Payment](#workbench:document/current)。",
             ),
@@ -319,7 +317,7 @@ async def test_correct_v5_delivery_scope(database, monkeypatch, tmp_path, formal
     bind_test_database(monkeypatch, database)
     monkeypatch.setattr("test.support.db_helpers.ScriptedToolClient", MediaClient)
     frames = fake_png(monkeypatch, tmp_path)
-    client = ScriptedToolClient([drawing(), invite("style")], streaming=True)
+    client = ScriptedToolClient([drawing(), *invite("style")], streaming=True)
     echo_frame_id(monkeypatch, client)
     monkeypatch.setattr(intent_router, "client", client)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: client)
@@ -348,10 +346,10 @@ async def test_correct_v5_delivery_scope(database, monkeypatch, tmp_path, formal
         "可以。", read,
         ToolGeneration(content=link, tool_calls=[]),
         ToolGeneration(content=link + "\n" + shots, tool_calls=[]),
-        tool("answer", {"document": {"title": "Arc", "content": SCRIPT_BEAT}, "awaiting_approval": True},
+        *submit_and_reply({"document": {"title": "Arc", "content": SCRIPT_BEAT}, "awaiting_approval": True},
              "完整稿 [Arc](#workbench:document/current)。确认后做预览。"),
     )
-    assert any(m["role"] == "assistant" and shots in str(m["content"]) for m in repair.calls[-1]["messages"])
+    assert any(m["role"] == "assistant" and shots in str(m["content"]) for m in repair.calls[-2]["messages"])
     assert "document/current" not in str(script) and shots not in str(script)
     assert script[-1][1]["turn"]["delivery"]["blocks"][0]["block"]["content"] == SCRIPT_BEAT
     async with database() as db:

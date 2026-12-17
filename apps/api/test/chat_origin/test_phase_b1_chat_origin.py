@@ -20,7 +20,7 @@ from app.editing.timing import SOURCE_TIMEBASE
 from app.models.schemas import AssetStatus, AssetType
 from app.models.tables import Asset, Project, SourceSnapshot, User, VisualPreset
 from pydantic import TypeAdapter
-from test.support.chat_http import scripted_chat, tool, tool_result
+from test.support.chat_http import bare_reply, scripted_chat, tool, tool_result
 from test.support.db_helpers import full_api_client
 
 pytestmark = pytest.mark.chat_origin
@@ -176,7 +176,7 @@ async def test_phase_b1_chat_origin_editing_inspect_fusion_and_color_grade_api(d
                     "muted": True,
                 },
             ),
-            tool("answer", {}, "已添加右上角圆角视频画中画。"),
+            bare_reply("已添加右上角圆角视频画中画。"),
         ],
     )
     conversation_id = turn1_frames[-1][1]["conversation_id"]
@@ -230,7 +230,7 @@ async def test_phase_b1_chat_origin_editing_inspect_fusion_and_color_grade_api(d
             tool("set_layer_order", {"clip_id": pip_clip_id, "position": "below_captions"}),
             tool("inspect_clip", {"clip_id": pip_clip_id}),
             tool("inspect_timeline", {}),
-            tool("answer", {}, "已将画中画圆角调至 36、速度设为 0.75x、富士胶片滤镜强度淡至 0.5，并添加了圆形入场蒙版。"),
+            bare_reply("已将画中画圆角调至 36、速度设为 0.75x、富士胶片滤镜强度淡至 0.5，并添加了圆形入场蒙版。"),
         ],
         conversation_id=conversation_id,
     )
@@ -398,7 +398,7 @@ async def test_inspect_source_frames_pre_composition_via_chat_http(database, mon
         "先帮我看看这段实拍视频的构图中心在哪里。",
         [
             tool("inspect_source_frames", {"source_id": str(video_asset_id), "timestamps_seconds": [0.2, 1.2]}),
-            tool("answer", {}, "已抽帧检查了构图与主体中心。"),
+            bare_reply("已抽帧检查了构图与主体中心。"),
         ],
     )
 
@@ -552,7 +552,7 @@ async def test_interrupted_turn_without_committed_edits_freezes_steps_and_writes
         user_id,
         project_id,
         "继续",
-        [tool("answer", {}, "已接着刚才的进度继续推进。")],
+        [bare_reply("已接着刚才的进度继续推进。")],
         conversation_id=str(conv_id),
     )
     resume_wire = llm_resume.calls[0]["messages"]
@@ -615,6 +615,6 @@ async def test_new_edit_does_not_advertise_an_inactive_checklist(database, monke
                        content="编排镜头", turn_state="failed",
                        intent={"steps": [{"title": "编排镜头", "status": "stopped"}]}))
     llm, _ = await scripted_chat(database, monkeypatch, user, project, "只讨论怎样配色",
-                                 [tool("answer", {}, "可以用暖黄色突出重点。")], conversation_id=str(conversation))
+                                 [bare_reply("可以用暖黄色突出重点。")], conversation_id=str(conversation))
     evidence = [m["content"] for m in llm.calls[0]["messages"] if m.get("name") == "project_evidence"]
     assert evidence and all('"current_roadmap"' not in str(content) for content in evidence)

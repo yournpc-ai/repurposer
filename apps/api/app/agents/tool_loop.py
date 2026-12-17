@@ -204,7 +204,7 @@ class LoopResult:
 
     ``tool_name=None`` + ``exhausted=False`` + no ``ended_by`` /
     ``no_progress_tool`` = the bare final reply (the model spoke without
-    calling a tool — read as the answer call, the read-tolerant floor).
+    calling a tool).
     ``exhausted=True`` = the iteration cap was hit
     before a terminal answer; successful observations and rejection facts
     remain available to the caller for a truthful incomplete-work response.
@@ -260,7 +260,7 @@ def _loop_echo(feedback: str) -> str:
     """One-round repair notice when there is no tool call to answer."""
     return (
         "<system-reminder>Internal validation notice (not a user message; do not acknowledge "
-        "or reply to this notice; silently fix and invoke the appropriate tool): "
+        "or reply to this notice; silently correct the response): "
         f"{feedback}</system-reminder>"
     )
 
@@ -302,11 +302,12 @@ class RoundSpeech:
     _list = re.compile(r"(?:^|\n)\s*(?:[-*+] |\d+\. )")
     _link_target = re.compile(r"\]\(#workbench:[^\s)]*$")
 
-    def __init__(self, *, working, project, emit, on_tool, note=None, tools=(), sensitive=(), guarded=False):
+    def __init__(self, *, working, project, emit, on_tool, note=None, tools=(), sensitive=(), guarded=False, project_final=None):
         self.working = working
         # Only an unguarded tool-free round is unambiguously final on its
         # first fragment. Documents, questions and working notes need a seat.
-        self.final = not tools and not guarded
+        self.final = (not tools and not guarded) or project_final is not None
+        self.project_final = project_final
         self.project = project
         self.emit = emit
         self.on_tool = on_tool
@@ -344,6 +345,8 @@ class RoundSpeech:
     async def _release(self, end=False):
         prefix = self._safe_prefix(end)
         safe = self.project(prefix) if self.project else prefix
+        if self.project_final:
+            safe = self.project_final(safe, end)
         if safe.startswith(self.emitted) and len(safe) > len(self.emitted):
             await _emit(self.emit, safe[len(self.emitted):])
             self.emitted = safe
@@ -357,7 +360,7 @@ class RoundSpeech:
 
     async def tool(self, name):
         self.has_tool = True
-        if name in self.reads and self.text.strip() and self.note and not self.seated:
+        if name in self.reads and name != "submit_proposal" and self.text.strip() and self.note and not self.seated:
             self.seated = True
             await _emit(self.note, (self.project(self.text) if self.project else self.text).strip())
         await _emit(self.on_tool, name)
@@ -387,6 +390,7 @@ class RoundAssembly:
     enforce_offered_tools: bool = False
     sensitive_tokens: tuple[str, ...] = ()
     project_reply: Callable[[str], str] | None = None
+    project_final: Callable[[str, bool], str] | None = None
     # When true, non-empty prose with no tool calls settles cleanly as a direct reply.
     allow_bare_reply: bool = False
     trace: dict = field(default_factory=dict)
@@ -1084,7 +1088,7 @@ class ToolLoopAgent:
             rejections.append(event)
             active_rejections.append(event)
             if (
-                (event.tool_name is not None or event.kind == "schema_truncation")
+                (event.tool_name is not None or event.kind in {"schema_truncation", "execute_guardrail"})
                 and should_stop_rejection is not None
                 and should_stop_rejection(event, previous)
             ):
@@ -1149,7 +1153,11 @@ class ToolLoopAgent:
         trace = turn_trace.collector()
         deadline = (asyncio.get_running_loop().time() + self.turn_timeout_seconds
                     if self.turn_timeout_seconds is not None else None)
-        for iteration in range(self.max_iterations):
+        # A handoff on the last tool iteration still needs one tool-free reply.
+        for iteration in range(self.max_iterations + 1):
+            closing_reply = iteration == self.max_iterations and observation_results[-1:] == [("submit_proposal", True)]
+            if iteration == self.max_iterations and not closing_reply:
+                break
             if trace is not None:
                 trace.iterations = iteration + 1
             if iteration and prev_rejected and on_repair is not None:
@@ -1285,17 +1293,17 @@ class ToolLoopAgent:
             # Soft-landing wrap-up on the final iteration, Red-Zone deadline (<=60s left),
             # or multi-tool breaker escalation: retain only terminal handoff tools
             # with a dedicated 60s grace window so the model always writes a real director handoff.
-            soft_landing = bool(round_tools) and (
+            soft_landing = closing_reply or ((bool(round_tools) or assembled.project_final is not None) and (
                 wrap_up_forced
                 or deadline_red
                 or (self.max_iterations >= 8 and iteration == self.max_iterations - 1)
-            )
+            ))
             caller = assembled.caller_state or {}
             has_timeline = bool(
                 version_saved or caller.get("recent_edit") or (caller.get("video_target") or {}).get("clip_count")
             )
             if soft_landing and (self.per_tool_breaker or has_timeline):
-                closing_tools = ("export_video", "ask_user") if has_timeline else ("answer", "ask_user", "export_video")
+                closing_tools = ("export_video", "ask_user") if has_timeline else ("submit_proposal", "ask_user", "export_video")
                 round_tools = [
                     t for t in round_tools
                     if t.name in closing_tools and t.name not in tripped_tools
@@ -1329,7 +1337,7 @@ class ToolLoopAgent:
                     )
                 else:
                     wrap_hint += (
-                        "Use answer with the complete document for a script handoff. "
+                        "For a script handoff call submit_proposal with the complete document, then reply directly. "
                         "Call ask_user only if missing materials require the user's decision. "
                     )
                 wrap_hint += (
@@ -1347,7 +1355,7 @@ class ToolLoopAgent:
                     execution_by_name[tool.name] = tool
                     if tool.params_model is not None:
                         parameter_schemas[tool.name] = tool.params_model.model_json_schema()
-            by_name = {t.name: t for t in round_tools} if assembled.enforce_offered_tools else execution_by_name
+            by_name = {t.name: t for t in round_tools} if closing_reply or assembled.enforce_offered_tools else execution_by_name
             round_specs = specs if round_tools == active_tools else [tool_spec(t) for t in round_tools]
             # Keep refreshed evidence outside the stable history/observation prefix.
             if dialogue is not None:
@@ -1519,6 +1527,7 @@ class ToolLoopAgent:
                                 speech = RoundSpeech(
                                     working=getattr(on_delta, "work_started", lambda: bool(accepted_reads))(),
                                     project=assembled.project_reply,
+                                    project_final=assembled.project_final,
                                     note=None if note_emitted else on_interim_prose,
                                     tools=round_tools,
                                     guarded=bool(
@@ -1641,9 +1650,7 @@ class ToolLoopAgent:
                 invitation = None
             if not result.tool_calls:
                 if not prose.strip():
-                    # 空裸回复护栏 (2026-10-06, live 取证 96a86172 起 — the
-                    # empty-prose guardrails' third sibling, after answer
-                    # and ask_user): an empty, tool-less response is a
+                    # An empty, tool-less response is a
                     # malformed turn, never a bare reply — fed back and
                     # retried within the iteration budget, so a provider
                     # flake gets a repair round instead of lying down as
@@ -1675,7 +1682,7 @@ class ToolLoopAgent:
                     rejected_draft = prose[:8000]
                 if not required_feedback and not soft_landing:
                     required_feedback = assembled.missing_tool_feedback
-                has_terminal_tool = any(t.terminal for t in round_tools)
+                has_terminal_tool = any(t.terminal and t.name != "ask_user" for t in round_tools)
                 editor_can_finish = (
                     assembled.allow_bare_reply
                     or soft_landing
@@ -1688,7 +1695,7 @@ class ToolLoopAgent:
                     stopped = await _reject(
                         ToolRejected(
                             kind="execute_guardrail",
-                            tool_name="answer",
+                            tool_name=None,
                             iteration=iteration,
                             detail=required_feedback[:200],
                             duration_ms=int((time.monotonic() - iteration_started) * 1000),
@@ -1698,9 +1705,7 @@ class ToolLoopAgent:
                     if stopped is not None:
                         return stopped
                     continue
-                # Bare final reply — the read-tolerant answer call unless the
-                # caller still requires a terminal decision (any kept
-                # read-iteration speech composes in front of it).
+                # Only unseated speech can precede the final reply.
                 return _finish(
                     LoopResult(
                         prose=_compose_speech([*speech_parts, prose]),
@@ -1732,7 +1737,7 @@ class ToolLoopAgent:
             if defer_export:
                 prose = ""
             status_tools = {"update_steps", "update_focus"}
-            terminals = {"ask_user", "answer"}
+            terminals = {"ask_user"}
             collaboration_batch = (batched and sum(c.name in terminals for c in result.tool_calls) == 1
                                    and all(c.name in terminals | status_tools for c in result.tool_calls))
             non_status_calls = [c for c in result.tool_calls if c.name not in status_tools]
@@ -1744,7 +1749,7 @@ class ToolLoopAgent:
                 and not by_name[non_status_calls[0].name].terminal
                 and not by_name[non_status_calls[0].name].batchable
             )
-            response_prose = prose
+            response_prose = "" if any(c.name == "submit_proposal" for c in result.tool_calls) else prose
             prose_handled = False
             wire_calls = [
                 {"id": call.id or f"call_{iteration}_{index}", "type": "function",
@@ -2011,15 +2016,18 @@ class ToolLoopAgent:
                     if previous is not None:
                         await remember(call, call_id, previous)
                         continue
-                # Read speech lands before execution. Terminal speech belongs to its
-                # answer/card. Pure status updates (focus/steps) emit no activity row,
-                # so skip standalone interim_prose to prevent back-to-back duplicate notes.
+                # A proposal's accompanying prose is never a stage note or a final reply.
+                if dispatch_name == "submit_proposal":
+                    prose = ""
+                # Routine status changes stay quiet. A standalone roadmap
+                # change can carry its own opening or stage announcement.
                 is_status_only = getattr(getattr(tool, "presentation", None), "kind", None) in ("focus", "steps")
                 if not is_status_only:
                     prose_handled = True
                 interim_prose_route = (
                     not tool.terminal
-                    and not is_status_only
+                    and dispatch_name != "submit_proposal"
+                    and (not is_status_only or (dispatch_name == "update_steps" and not non_status_calls))
                     and bool(prose.strip())
                     and on_interim_prose is not None
                 )
@@ -2290,13 +2298,14 @@ class ToolLoopAgent:
                         )
                         if stopped is not None:
                             return stopped
-        await _emit(on_loop_event, LoopExhausted(iterations=self.max_iterations))
+        iterations = self.max_iterations + int(closing_reply)
+        await _emit(on_loop_event, LoopExhausted(iterations=iterations))
         return _finish(
             LoopResult(
                 prose="",
                 tool_name=None,
                 params=None,
-                iterations=self.max_iterations,
+                iterations=iterations,
                 calls=calls,
                 exhausted=True,
             )

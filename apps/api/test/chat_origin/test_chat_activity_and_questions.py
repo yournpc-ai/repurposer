@@ -18,7 +18,7 @@ from app.models.schemas import (
     seal_creative_state,
 )
 from app.models.tables import Conversation, Message, Project, SourceSnapshot, User
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, scripted_chat, tool
 from test.support.db_helpers import full_api_client
 from test.support.media_helpers import (
     group_payload,
@@ -294,12 +294,14 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
             assert wire[0] == original_system and "working_context" not in str(wire[0])
             replayed_observations.extend(m for m in wire if m["role"] == "tool")
             assert shared["active_goal"]["wants_delivery"]
-            return tool("answer", {"awaiting_approval": True, "document": {
+            return tool("submit_proposal", {"awaiting_approval": True, "document": {
                 "title": "Opening", "content": "0–3s. Product title over a soft piano bed. Hold the title through the chord."
-            }}, "Please review the opening script.")
+            }})
         if len(continued) == 2:
+            return bare_reply("Please review the opening script.")
+        if len(continued) == 3:
             return tool("insert_audio", {"music_id":pick["value"],"start_seconds":0,"duration_seconds":3}, "开头留给钢琴，标题随后出现。")
-        return tool("answer", {}, "The opening is saved.")
+        return bare_reply("The opening is saved.")
 
     monkeypatch.setattr(intent_router.client, "generate_with_tools", choose_from_context)
     async with full_api_client(database, user) as client:
@@ -360,7 +362,7 @@ async def test_stop_or_paid_action_after_creative_question(database, monkeypatch
         llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Let's discuss visual directions.", [
             tool("ask_user", {"inline": True, "question": "Which look?", "options": [{"id": "amber", "label": "Amber"}]}),
             tool("generate_image", {"shots": [{"subject": "An amber circle", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}]}),
-            tool("answer", {}, "Amber selected."),
+            bare_reply("Amber selected."),
         ])
         result = frames[-1][1]
         question = result["turn"]["active_dock"]
@@ -414,7 +416,7 @@ async def test_typed_dock_choice_and_json_turn_match_history(database, monkeypat
         assert rejected["role"] == "tool" and "message content" in rejected["content"]
         assert not any(m.get("name") == "tool_feedback" for m in retry)
     opening = frames[-1][1]
-    llm._generations.extend([tool("load_skill", {"skill_id": "kinetic-typography-craft"}), tool("answer", {}, "Lights ready.")])
+    llm._generations.extend([tool("load_skill", {"skill_id": "kinetic-typography-craft"}), bare_reply("Lights ready.")])
     async with database() as db:
         user = await db.get(User, owner)
     async with full_api_client(database, user) as client:

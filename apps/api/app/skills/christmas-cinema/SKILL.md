@@ -43,8 +43,8 @@ Immediately inspect any uploaded photos/clips (via `prepare_video_materials`—a
 4. **Aspect Ratio & Length** *(only if not already specified)*:
    - `16:9` widescreen (16–18s, family TV / WhatsApp / interactive `/s/` envelope share page) vs `9:16` vertical (15–18s, Reels / Shorts / Stories).
 
-### Gate 2 — Show Complete English Arrangement & Formally Pause (`answer(awaiting_approval=true)`)
-After Gate 1 is answered—and **BEFORE** calling `freeze_director_ledger`, `configure_timeline`, `insert_program`, `insert_visual`, `insert_text`, or `insert_audio`—present the **complete, concrete English Act-by-Act Edit Blueprint** in one clean Markdown table:
+### Gate 2 — Show Complete English Arrangement & Formally Pause (`submit_proposal(awaiting_approval=true)`)
+After Gate 1 is answered—and **BEFORE** calling `freeze_director_ledger`, `configure_timeline`, `insert_program`, `insert_visual`, `insert_text`, or `insert_audio`—present the **complete, concrete English Act-by-Act Edit Blueprint** via `submit_proposal(awaiting_approval=true, document={title, subtitle, content})`:
 
 | Act | Timing & Beat | Visual & Optical Craft | Exact On-Screen Copy (Editable Native Text) | Music, Transition & SFX |
 | :--- | :--- | :--- | :--- | :--- |
@@ -55,10 +55,9 @@ Directly beneath the table, summarize in 3 compact bullets:
 - **Selected European Score & Beat Anchors**
 - **Editable Text & Media Slots Confirmation**
 
-**CRITICAL GATE 2 TOOL PROTOCOL (CONCISE TABLE + MANDATORY `answer` CALL)**:
+**CRITICAL GATE 2 TOOL PROTOCOL (`submit_proposal` + CONCISE HANDOFF REPLY)**:
 1. Do **NOT** call `freeze_director_ledger` or any timeline write tool during Gate 2 (save `freeze_director_ledger` for Turn 3 after approval).
-2. Keep the Gate 2 Markdown table and 3-bullet summary **crisp and compact (under 900 characters total—short scannable phrases per cell)** so you cleanly finish with the approval question (*"Does this arrangement, wording, and pacing look right? Reply 'Go ahead' and I'll build, review, and export it."*) **AND immediately emit the tool call `answer({"awaiting_approval": true})` in the SAME response**.
-3. **NEVER** end Gate 2 with a bare text reply—AND **NEVER** emit an empty-prose `answer` call! Always write your compact Markdown table + 3 bullets + approval question **in the exact same assistant turn** alongside `answer({"awaiting_approval": true})` so the UI enters formal approval state (`review_pause: true`).
+2. Submit the complete arrangement blueprint via `submit_proposal(awaiting_approval=true, document=...)` first; after receiving its `document_link`, write a crisp, conversational reply (under 900 characters) highlighting the key creative choices, naturally linking the returned `document_link`, and inviting confirmation (*"Does this arrangement, wording, and pacing look right? Reply 'Go ahead' and I'll build, review, and export it."*) so the UI enters formal approval state (`review_pause: true`).
 
 ---
 

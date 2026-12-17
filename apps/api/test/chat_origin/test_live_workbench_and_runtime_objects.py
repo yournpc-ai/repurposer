@@ -3,6 +3,7 @@
 from uuid import UUID, uuid4
 
 import httpx
+from test.support.chat_http import bare_reply
 import pytest
 from fastapi import FastAPI
 
@@ -40,8 +41,8 @@ async def test_chat_runtime_selection_reaches_only_dynamic_context_and_replays(d
     selected = [target, background]
     body = prose + "\n\n" + json.dumps({"runtime_objects": selected}, separators=(",", ":"))
     verified = [{**hit, "composition_id": str(composition.id)} for hit in selected]
-    llm = ScriptedToolClient([tool("answer", {}, "Ready."), tool("inspect_clip", {"clip_id": "clp_title"}),
-                              tool("answer", {}, "The title is selected.")], streaming=True)
+    llm = ScriptedToolClient([bare_reply("Ready."), tool("inspect_clip", {"clip_id": "clp_title"}),
+                              bare_reply("The title is selected.")], streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
     async with database() as db:

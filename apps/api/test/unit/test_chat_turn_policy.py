@@ -27,6 +27,28 @@ from app.providers.llm.minimax import (
 )
 
 
+def test_video_editor_protected_sections_match_head():
+    from pathlib import Path
+    from subprocess import check_output
+
+    root = Path(__file__).resolve().parents[4]
+    if not (root / ".git").exists():
+        pytest.skip("This comparison needs the checkout's HEAD")
+    prompt = Path("apps/api/app/prompts/chat/video_editor.j2")
+    previous = check_output(["git", "show", f"HEAD:{prompt.as_posix()}"], cwd=root)
+    current = (root / prompt).read_bytes()
+
+    def protected(data):
+        lines = data.splitlines(keepends=True)[:68]
+        assert len(lines) == 68
+        start = data.index(b"<cinema_motion_taste>")
+        tag = b"</cinema_motion_taste>"
+        end = data.index(tag, start) + len(tag)
+        return [line for n, line in enumerate(lines, 1) if n not in {4, 6, 66}], data[start:end]
+
+    assert protected(current) == protected(previous)
+
+
 def _fragment(idx: int, name: str | None = None, args: str | None = None,
               call_id: str | None = None) -> dict:
     """One ``delta.tool_calls[]`` entry as the provider streams it."""
@@ -239,7 +261,7 @@ async def test_final_video_provider_request_clears_pending_and_keeps_historical_
                     id="split-1", name="split_clip",
                     arguments={"clip_id": "title-second", "time": 1},
                 )])
-            return ToolGeneration("Saved", [ToolCall(id="answer-1", name="answer", arguments={})])
+            return ToolGeneration("Saved", [])
 
     class Template:
         def render(self, **_kwargs):
@@ -284,7 +306,7 @@ async def test_final_video_provider_request_clears_pending_and_keeps_historical_
         ],
         round_assembler=assemble, on_delta=(lambda _text: _immediate(None)) if streaming else None,
     )
-    assert result.tool_name == "answer"
+    assert result.tool_name is None
     assert len(calls) == 2
     first, second = calls
     first_text = json.dumps(first["messages"], ensure_ascii=False)
@@ -599,9 +621,7 @@ async def test_observed_version_wire_allows_clarification_without_recreating_wor
 
         async def generate_with_tools(self, **kwargs):
             self.wires.append(kwargs["tools"])
-            return ToolGeneration(content="Done", tool_calls=[
-                ToolCall(id="finish", name="answer", arguments={"pending_disposition": "none"}),
-            ])
+            return ToolGeneration(content="Done", tool_calls=[])
 
     client = Client()
     agent = copy(intent_router)
@@ -616,7 +636,7 @@ async def test_observed_version_wire_allows_clarification_without_recreating_wor
 
     result = await agent.call_loop(execute, round_assembler=assemble,
                                   message="预览当前版本 0–3 秒，不要正式导出。")
-    assert result.calls == ["answer"]
+    assert result.calls == [] and result.prose == "Done"
     assert len(client.wires) == 1
     names = {tool["function"]["name"] for tool in client.wires[0]}
     assert "ask_user" in names and "configure_timeline" in names
@@ -647,7 +667,7 @@ async def test_soft_landing_keeps_script_handoff_only_before_editing(timeline):
     assert result.prose == "当前进度已保存。"
     wire, = agent.client.calls
     offered = {item["function"]["name"] for item in wire["tools"]}
-    assert offered == ({"answer", "ask_user", "export_video"} if timeline == "empty" else {"ask_user", "export_video"})
+    assert offered == ({"submit_proposal", "ask_user", "export_video"} if timeline == "empty" else {"ask_user", "export_video"})
     assert ("script handoff" in wire["messages"][-1]["content"]) == (timeline == "empty")
 
 
@@ -775,7 +795,7 @@ async def test_multistep_video_edit_emits_sanitized_interim_prose_without_raw_cl
         ),
         ToolGeneration(
             content="已完成 clp_intro_01 的检查并更新。",
-            tool_calls=[ToolCall(id="c2", name="answer", arguments={"pending_disposition": "none"})],
+            tool_calls=[],
         ),
     ]
 
@@ -813,7 +833,7 @@ async def test_multistep_video_edit_emits_sanitized_interim_prose_without_raw_cl
 
     async def execute(name, _params, _speech):
         executed.append(name)
-        return ToolObservation('{"clip_id": "clp_intro_01"}') if name != "answer" else None
+        return ToolObservation('{"clip_id": "clp_intro_01"}')
 
     result = await agent.call_loop(
         execute,
@@ -825,7 +845,7 @@ async def test_multistep_video_edit_emits_sanitized_interim_prose_without_raw_cl
     # on_delta stays disabled while editor_labels is non-empty so raw clip_ids never leak mid-stream
     assert "clp_intro_01" not in "".join(deltas)
     assert interim and all("clp_intro_01" not in note for note in interim)
-    assert executed == ["inspect_clip", "answer"]
+    assert executed == ["inspect_clip"]
     assert "0–4 秒的片段" in result.prose and "clp_intro_01" not in result.prose
 
 
@@ -1000,7 +1020,7 @@ async def test_stage_speech_precedes_activity_and_silent_calls_can_continue(monk
         ToolGeneration("", [call("c", "analyze_brand")], assistant_message=original),
         ToolGeneration("", [call("again", "analyze_brand")]),
         *(ToolGeneration(f"查看素材 {i}。", [call(i, "read")]) for i in range(6)),
-        ToolGeneration("已完成。", [call("end", "answer")]),
+        ToolGeneration("已完成。", []),
     ]
     provider = Provider(requests)
     monkeypatch.setattr(intent_router, "client", provider)
@@ -1008,13 +1028,12 @@ async def test_stage_speech_precedes_activity_and_silent_calls_can_continue(monk
 
     async def execute(name, params, speech):
         events.append(name)
-        return ToolObservation("observed") if name != "answer" else None
+        return ToolObservation("observed")
 
     result = await intent_router.call_loop(
         execute, tools=[
             ChatTool(name="analyze_brand", description="Read the brand", params_model=None, terminal=False),
             ChatTool(name="read", description="Read", params_model=None, terminal=False, batchable=True),
-            ChatTool(name="answer", description="Reply", params_model=None),
         ],
         message="给 https://www.legitevi.com/en 做一只宣传片",
         speech_language_hint="zh",
@@ -1023,7 +1042,7 @@ async def test_stage_speech_precedes_activity_and_silent_calls_can_continue(monk
     )
     assert original in provider.wires[2]
     assert events[:5] == ["同时检查两项。", "read", "read", "analyze_brand", "analyze_brand"]
-    assert [name for name in events[5:] if name in {"read", "answer"}] == ["read"] * 6 + ["answer"]
+    assert events[5:].count("read") == 6
     assert result.prose == "已完成。"
 
 
@@ -1046,8 +1065,8 @@ async def test_mixed_terminal_and_invalid_member_keep_the_valid_sibling(monkeypa
     from app.chat.editor import ClipArgs
 
     provider = FakeToolProvider([
-        [("answer", {}), ("inspect_clip", {}), ("inspect_clip", {"clip_id": "known"})],
-        ("answer", {}),
+        [("ask_user", {}), ("inspect_clip", {}), ("inspect_clip", {"clip_id": "known"})],
+        ("ask_user", {}),
     ])
     monkeypatch.setattr(intent_router, "client", provider)
     accepted = []
@@ -1058,11 +1077,11 @@ async def test_mixed_terminal_and_invalid_member_keep_the_valid_sibling(monkeypa
 
     await intent_router.call_loop(
         execute,
-        tools=[ChatTool("answer", "Reply", None),
+        tools=[ChatTool("ask_user", "Ask", None),
                ChatTool("inspect_clip", "Read one clip", ClipArgs, terminal=False, batchable=True)],
         message="Inspect the clip",
     )
-    assert accepted == ["inspect_clip", "answer"]
+    assert accepted == ["inspect_clip", "ask_user"]
     replies = [m for m in provider.wires[1]["messages"] if m["role"] == "tool"]
     assert [r["tool_call_id"] for r in replies] == ["call-1-0", "call-1-1", "call-1-2"]
     assert "Not executed" in replies[0]["content"]
@@ -1172,6 +1191,7 @@ async def test_bare_reply_storyboard_infers_review_pause_and_settles_creative_pe
     turn.outcome = None
     turn.settled_pending = None
     turn.pending_q = SimpleNamespace(question={"kind": "question"}, intent={})
+    turn._submitted_proposal = None
     turn._last_eval_meta = {}
     turn._latest_steps = [{"title": "测重拍", "status": "done"}, {"title": "铺轨制作", "status": "pending"}]
     turn._video_presentation_pending = None
@@ -1196,6 +1216,7 @@ async def test_bare_reply_storyboard_infers_review_pause_and_settles_creative_pe
     turn2.outcome = None
     turn2.settled_pending = None
     turn2.pending_q = SimpleNamespace(question={"kind": "question"}, intent={"media_permission": True})
+    turn2._submitted_proposal = None
     turn2._last_eval_meta = {}
     turn2._latest_steps = None
     turn2._video_presentation_pending = None

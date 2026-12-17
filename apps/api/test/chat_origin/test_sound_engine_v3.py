@@ -16,7 +16,7 @@ from app.config import settings
 from app.editing.store import content_of
 from app.models.tables import CompositionVersion, SourceSnapshot, User
 from scripts.eval_chat_e2e import parse_sse_frames
-from test.support.chat_http import tool
+from test.support.chat_http import bare_reply, tool
 from test.support.db_helpers import ScriptedToolClient, _project, _user, bind_test_database, full_api_client
 
 pytestmark = [pytest.mark.chat_origin, pytest.mark.asyncio]
@@ -69,10 +69,10 @@ async def test_peak_placement_through_chat(database, monkeypatch, tmp_path, soun
     llm = ScriptedToolClient([
         tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
         tool("insert_text", {"text": "Code Terminal", "start_seconds": 0, "end_seconds": 3}),
-        tool("answer", {}, "Draft ready."),
+        bare_reply("Draft ready."),
         tool("search_sfx_library", {"domain": "video", "category": "transitions"}),
         batch,
-        tool("answer", {}, "Placed the effect."),
+        bare_reply("Placed the effect."),
     ], streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
@@ -136,7 +136,7 @@ async def test_bad_graph_repair_and_placed_version_recovery(database, monkeypatc
         tool("insert_sfx", {"items": [{"recipe_id": "select_tick", "place_at_seconds": 0}, bad]}),
         tool("insert_sfx", good, call_id="sound"),
         tool("insert_sfx", good, call_id="sound"),
-        tool("inspect_timeline", {}), tool("answer", {}, "Draft saved."),
+        tool("inspect_timeline", {}), bare_reply("Draft saved."),
     ])
     rejected = next(m for m in llm.calls[3]["messages"] if m.get("role") == "tool" and m.get("name") == "insert_sfx")
     assert "items[1].graph.reverb" in str(rejected["content"])
@@ -182,7 +182,7 @@ async def test_resume_after_placed_effect_replays_v5_then_reviews_v6(database, m
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
     uid = await _user(database, settings={"confirm_execution": "ask", "confirm_credits": "ask"})
     pid = await _project(database, uid)
-    await send(database, monkeypatch, uid, pid, "做一支宣传片，只看预览。", present())
+    await send(database, monkeypatch, uid, pid, "做一支宣传片，只看预览。", *present())
     placement = {"recipe_id": "select_tick", "place_at_seconds": 0.1}
     review, envelope, llm = await send(
         database, monkeypatch, uid, pid, "可以。",

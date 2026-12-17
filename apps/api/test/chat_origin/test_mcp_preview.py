@@ -16,7 +16,7 @@ from app.platform.auth import create_access_token
 from app.providers import storage
 from app.tools.video import preview
 from test.support import db_helpers
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, scripted_chat, tool
 from test.support.db_helpers import _project, _user
 from test.unit.test_recording_preview import recording
 
@@ -150,7 +150,7 @@ async def test_same_version_window_and_inline_playback(database, monkeypatch, tm
         "Play the transition.",
         [
             tool("preview", {"ranges": [window], "emit_clip": True}),
-            tool("answer", {}, "Here is that transition."),
+            bare_reply("Here is that transition."),
         ],
     )
     (block,) = [b["block"] for b in events[-1][1]["turn"]["delivery"]["blocks"]]

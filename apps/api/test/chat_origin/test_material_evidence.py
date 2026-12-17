@@ -17,7 +17,7 @@ from app.config import settings
 from app.models.schemas import AssetStatus, AssetType
 from app.models.tables import Asset, SourceSnapshot, User
 from app.providers import storage
-from test.support.chat_http import post_chat, scripted_chat, tool
+from test.support.chat_http import bare_reply, post_chat, scripted_chat, tool
 from test.support.db_helpers import _project, _user, bind_test_database, full_api_client
 
 pytestmark = pytest.mark.chat_origin
@@ -142,7 +142,7 @@ def capture_provider(database, monkeypatch, actions):
         calls.append(json.loads(request.content))
         call_id, name, args = next(actions)
         delta = {
-            "content": "已经查看。" if name == "answer" else "",
+            "content": "已经查看。" if name is None else "",
             "tool_calls": [
                 {
                     "index": 0,
@@ -150,9 +150,9 @@ def capture_provider(database, monkeypatch, actions):
                     "type": "function",
                     "function": {"name": name, "arguments": json.dumps(args)},
                 }
-            ],
+            ] if name else [],
         }
-        chunk = {"choices": [{"delta": delta, "finish_reason": "tool_calls"}]}
+        chunk = {"choices": [{"delta": delta, "finish_reason": "tool_calls" if name else "stop"}]}
         return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
 
     @asynccontextmanager
@@ -187,7 +187,7 @@ async def test_nine_sources_reach_provider(database, monkeypatch, tmp_path, orde
         [
             ("all", "prepare_video_materials", {"material_asset_ids": list(ids.values())}),
             ("repeat", "prepare_video_materials", {"material_asset_ids": [ids["old"], ids["new"]]}),
-            ("done", "answer", {}),
+            ("done", None, {}),
         ]
     )
 
@@ -268,7 +268,7 @@ async def test_nine_sources_reach_provider(database, monkeypatch, tmp_path, orde
                 },
                 call_id="frozen",
             ),
-            tool("answer", {}, "已核对。"),
+            bare_reply("已核对。"),
         ],
         conversation_id=conversation,
     )
@@ -363,7 +363,7 @@ async def test_text_windows_roles_versions_and_permissions(database, monkeypatch
             read("denied", {"asset_id": str(denied)}),
             read("foreign", {"asset_id": str(foreign)}),
             read("private", {"snapshot_id": str(denied_snapshot)}),
-            tool("answer", {}, "已核对。"),
+            bare_reply("已核对。"),
         ],
         attachments=[{"id": str(ref), "type": "video", "name": "source"}],
         mentions=[
@@ -461,7 +461,7 @@ async def test_catalog_paging_and_pdf_page_bytes(database, monkeypatch, tmp_path
                 {"material_reads": [{"asset_id": str(pdf), "layer": "page"}]},
                 call_id="pdf",
             ),
-            tool("answer", {}, "已核对。"),
+            bare_reply("已核对。"),
         ],
         attachments=[{"id": str(pdf), "type": "file", "name": "Deck"}],
     )
@@ -533,7 +533,7 @@ async def test_web_snapshots_and_matching_speech_remain_independent(database, mo
                 {"material_reads": [{"snapshot_id": str(s)} for s in (old, new)]},
                 call_id="versions",
             ),
-            tool("answer", {}, "已查看两版。"),
+            bare_reply("已查看两版。"),
         ],
     )
     first = project_evidence(llm.calls[0])
@@ -591,7 +591,7 @@ async def test_frame_recall_and_reinspection(database, monkeypatch, tmp_path):
             inspect("person", "person"),
             inspect("plan", "repeat"),
             inspect("plan", "detail", recheck_reason="Verify small print."),
-            tool("answer", {}, "Checked."),
+            bare_reply("Checked."),
         ],
     )
     held = observation(llm.calls[2], "plan")
@@ -606,7 +606,7 @@ async def test_frame_recall_and_reinspection(database, monkeypatch, tmp_path):
                 await client.post(f"/api/v1/chat/conversations/{cid}/compact")
             ).status_code == 200
     replay, _ = await scripted_chat(
-        database, monkeypatch, uid, pid, "Compare them.", [tool("answer", {}, "OK")]
+        database, monkeypatch, uid, pid, "Compare them.", [bare_reply("OK")]
     )
     notes = project_evidence(replay.calls[0])["creative_review"]["prior_director_notes"]
     assert {
@@ -675,7 +675,7 @@ async def test_skip_delegates_without_new_upload(database, monkeypatch, tmp_path
             ask,
             tool("inspect_source_frames", sample, call_id="repeat-after-skip"),
             ask,
-            tool("answer", {}, "准备把结尾留给画面。"),
+            bare_reply("准备把结尾留给画面。"),
         ],
         attachments=[{"id": aid, "type": "video", "name": "plan.mp4"}],
     )
@@ -747,7 +747,7 @@ async def test_clean_provider_frame(database, monkeypatch, tmp_path, size):
         monkeypatch,
         [
             ("edge", "inspect_source_frames", {"source_id": str(sid), "timestamps_seconds": [0]}),
-            ("ok", "answer", {}),
+            ("ok", None, {}),
         ],
     )
     async with database() as db:

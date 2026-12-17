@@ -7,7 +7,7 @@ import pytest
 
 from app.models.tables import MessageSeqCounter, Project, User
 from app.skills.resolution import get_builtin_skill_option
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, scripted_chat, tool
 from test.support.db_helpers import _create, _project, _snapshots, _user
 
 pytestmark = pytest.mark.chat_origin
@@ -56,7 +56,7 @@ async def test_new_opening_does_not_inherit_historical_skill(database, monkeypat
         db.add(MessageSeqCounter(conversation_id=conversation.id, last_seq=3))
         await db.commit()
         llm, frames = await scripted_chat(database, monkeypatch, owner, project, "save the draft",
-                                          [tool("answer", {}, "Ready.")], conversation_id=str(conversation.id))
+                                          [bare_reply("Ready.")], conversation_id=str(conversation.id))
         opening = await db.get(Message, UUID(frames[-1][1]["turn_id"]))
         assert not (opening.intent or {}).get("skill")
         assert "read_skill_reference" not in {t["function"]["name"] for t in llm.calls[0]["tools"]}
@@ -134,7 +134,7 @@ async def test_scene_ripple_removes_two_acts_in_one_version_and_moves_a_whole_sc
     import json
 
     llm, inspected = await scripted_chat(database, monkeypatch, owner, project, "Inspect the timeline.", [
-        tool("inspect_timeline", {"offset": 24}), tool("answer", {}, "Eight acts."),
+        tool("inspect_timeline", {"offset": 24}), bare_reply("Eight acts."),
     ])
     summary = json.loads(next(m["content"] for m in llm.calls[-1]["messages"]
                               if m.get("role") == "tool" and m.get("name") == "inspect_timeline"))

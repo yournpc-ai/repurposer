@@ -25,7 +25,7 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
 
         async def generate_with_tools(self, *, messages, tools, **kwargs):
             iteration = current_model_prompt()["iteration"]
-            name = "configure_timeline" if iteration == 0 else "answer"
+            name = "configure_timeline" if iteration == 0 else "ask_user"
             call = {"id": name, "name": name, "arguments": "{}"}
             usage = {"prompt_tokens": 400, "prompt_tokens_details": {"cached_tokens": iteration * 200},
                      "completion_tokens": 10}
@@ -66,13 +66,13 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
         run = intent_router.call_loop(execute, message="make a video", refresh_context=refresh,
                                      round_assembler=assemble, tools=[
             ChatTool(name="configure_timeline", description="Configure", params_model=ClipArgs if fail == "validation" else None, terminal=False),
-            ChatTool(name="answer", description="Finish", params_model=None),
+            ChatTool(name="ask_user", description="Finish", params_model=None),
         ])
         if fail is True:
             with pytest.raises(KeyError, match="missing timeline"):
                 await run
         else:
-            assert (await run).tool_name == "answer"
+            assert (await run).tool_name == "ask_user"
 
     path = tmp_path / "turns" / str(conversation) / f"{turn}.jsonl"
     events = [json.loads(line) for line in path.read_text().splitlines()]
@@ -81,7 +81,7 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
         "chat/video_editor.j2",
     }
     assert "bound_skill_method" not in assembly["context_sources"]
-    assert assembly["offered_tools"] == ["configure_timeline", "answer"]
+    assert assembly["offered_tools"] == ["configure_timeline", "ask_user"]
     assert assembly["project_resources"]["resource_counts"] == {"composition": 0}
     assert exchange["cached_tokens"] == 0 and exchange["prompt_tokens"] == 400
     assert exchange["tool_calls"] == [{"id": "configure_timeline", "name": "configure_timeline"}]
@@ -104,7 +104,7 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
         assert span["produced_version"] == {"version": 1, "version_id": "v1"}
         assert span["produced_output_id"] == "output-a"
         assert events[3]["project_resources"]["versions"] == {"work": "v1"}
-        assert events[4]["tool_calls"] == [{"id": "answer", "name": "answer"}]
+        assert events[4]["tool_calls"] == [{"id": "ask_user", "name": "ask_user"}]
         assert "cached_tokens=200" in summary and "iter 1" in summary
 
 
@@ -147,12 +147,12 @@ def test_disabled_or_unwritable_diagnostics_do_not_interrupt_provider(tmp_path, 
 def test_resumed_turn_summary_keeps_prior_attempt_and_latest_outcome(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "llm_trace_path", str(tmp_path / "wire.jsonl"))
     conversation, turn = uuid4(), uuid4()
-    for outcome, count in (("KeyError", 2), ("answer", 3)):
+    for outcome, count in (("KeyError", 2), ("completed", 3)):
         with bind_conversation_turn(conversation_id=conversation, turn_id=turn):
             turn_trace.finalize_turn_trace(outcome=outcome, total_iterations=count)
     summary = (tmp_path / "turns" / str(conversation) / f"{turn}.summary.md").read_text()
-    assert "outcome: answer" in summary and "total_iterations: 5" in summary
-    assert summary.index("End: KeyError") < summary.index("End: answer")
+    assert "outcome: completed" in summary and "total_iterations: 5" in summary
+    assert summary.index("End: KeyError") < summary.index("End: completed")
 
 
 async def test_dynamic_project_context_trails_dialogue_and_observations_for_prompt_cache(monkeypatch):
@@ -168,7 +168,7 @@ async def test_dynamic_project_context_trails_dialogue_and_observations_for_prom
             iteration = current_model_prompt()["iteration"]
             if iteration == 0:
                 return ToolGeneration("", [ToolCall(id="c1", name="edit_step", arguments={})])
-            return ToolGeneration("done", [ToolCall(id="c2", name="answer", arguments={})])
+            return ToolGeneration("done", [])
 
     monkeypatch.setattr(intent_router, "client", Provider())
     version = 1
@@ -205,7 +205,6 @@ async def test_dynamic_project_context_trails_dialogue_and_observations_for_prom
         round_assembler=assemble,
         tools=[
             ChatTool(name="edit_step", description="Edit", params_model=None, terminal=False),
-            ChatTool(name="answer", description="Answer", params_model=None, terminal=True),
         ],
     )
 

@@ -28,7 +28,7 @@ from app.models.tables import (
     User,
 )
 from app.providers import stock_media, storage
-from test.support.chat_http import post_chat, tool
+from test.support.chat_http import bare_reply, submit_and_reply, post_chat, tool
 from test.support.db_helpers import (
     ScriptedToolClient,
     _project,
@@ -77,6 +77,8 @@ class DirectorClient(ScriptedToolClient):
 
     async def generate_with_tools(self, **request):
         generation = await super().generate_with_tools(**request)
+        if not generation.tool_calls:
+            return generation
         name = generation.tool_calls[0].name
         self.requested.append(name)
         if name == "import_stock_media":
@@ -174,7 +176,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
         [
             tool("probe_reference_video", {"snapshot_id": str(reference_id)}),
             tool("ask_user", question, opening_prose),
-            tool("answer", {"awaiting_approval": True, "document": {
+            *submit_and_reply({"awaiting_approval": True, "document": {
                 "title": "山口", "content": "0–2 秒山口远景。山脊剪影在画面上方，静音留白，慢切。"
             }}, "请确认这份山口开场稿。"),
             tool("freeze_director_ledger", ledger, kickoff),
@@ -194,8 +196,8 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
             ),
             tool("import_stock_media", {}),
             tool("insert_visual", {}),
-            tool("answer", {}, closing),
-            tool("answer", {}, "山口全景用两秒。"),
+            bare_reply(closing),
+            bare_reply("山口全景用两秒。"),
         ],
         streaming=True,
     )
@@ -296,7 +298,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
     assert json.loads(wire[-1]["content"])["director_ledger"] == ledger
     assert observation(wire, "import_stock_media")["snapshot_id"] == imported["snapshot_id"]
     prefixes = []
-    for rounds in (llm.calls[:3], llm.calls[3:-1]):
+    for rounds in (llm.calls[:3], llm.calls[4:-1]):
         assert all(
             call["tools"] == rounds[0]["tools"] and call["messages"][0] == rounds[0]["messages"][0]
             for call in rounds
@@ -313,14 +315,12 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
     assert llm.requested == [
         "probe_reference_video",
         "ask_user",
-        "answer",
+        "submit_proposal",
         "freeze_director_ledger",
         "update_steps",
         "search_stock_media",
         "import_stock_media",
         "insert_visual",
-        "answer",
-        "answer",
     ]
     lookup.assert_awaited_once_with("mountain pass", "image")
     refresh.assert_awaited_once_with(candidate)
@@ -383,7 +383,7 @@ async def test_draft_observes_its_ledger_in_a_native_batch(database, monkeypatch
         owner,
         project_id,
         "跳过审稿直接做两秒黑白草稿。",
-        [tool("record_creative_decision", {"kind": "skip_review", "quote": "跳过审稿直接做两秒黑白草稿。"}), batch, tool("answer", {}, "先把慢切的节奏定下来了。")],
+        [tool("record_creative_decision", {"kind": "skip_review", "quote": "跳过审稿直接做两秒黑白草稿。"}), batch, bare_reply("先把慢切的节奏定下来了。")],
     )
     async with database() as db:
         pending = ProjectBrief.model_validate((await db.get(Project, project_id)).pending_brief)

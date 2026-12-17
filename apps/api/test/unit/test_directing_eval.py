@@ -25,7 +25,7 @@ def review():
         },
     }
     events = [
-        {"turn_id": "t", "event": "tool_span", "tool_name": "answer", "ok": True},
+        {"turn_id": "t", "event": "tool_span", "tool_name": "submit_proposal", "ok": True},
         {"turn_id": "t", "event": "turn_summary", "tool_count": 1},
     ]
     return turn, events

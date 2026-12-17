@@ -701,7 +701,7 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
             ),
             ToolGeneration(
                 content="已为你生成 13 秒三幕深色发布动效初稿，你可以在右侧工作台预览或继续微调。",
-                tool_calls=[ToolCall(id="c_ans_1", name="answer", arguments={"pending_disposition": "none"})],
+                tool_calls=[],
             ),
         ],
         streaming=True,

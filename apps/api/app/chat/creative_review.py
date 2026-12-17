@@ -822,7 +822,7 @@ def production_error(turn, name, args):
             and name not in {"freeze_director_ledger", "export_video"}):
         return
     return (
-        "The timeline is empty or production is not authorized. Present the complete script "
-        "with answer and wait. For an explicit exception or a specific user operation use "
+        "The timeline is empty or production is not authorized. Use submit_proposal "
+        "for the full script, then invite approval. For an explicit exception or a specific user operation use "
         "record_creative_decision."
     )

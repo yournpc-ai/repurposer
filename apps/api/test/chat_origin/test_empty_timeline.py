@@ -21,7 +21,7 @@ from app.models.tables import (
     User,
 )
 from app.pipeline.export_jobs import _finish
-from test.support.chat_http import scripted_chat, tool, tool_result
+from test.support.chat_http import bare_reply, scripted_chat, tool, tool_result
 from test.support.db_helpers import _user, bind_test_database, full_api_client
 
 pytestmark = [pytest.mark.chat_origin, pytest.mark.asyncio]
@@ -59,7 +59,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
             tool("inspect_timeline", {}),
             tool("preview", {}),
             tool("export_video", {}),
-            tool("answer", {}, "Empty."),
+            bare_reply("Empty."),
         ],
     )
     observations = {
@@ -259,7 +259,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
     monkeypatch.setattr("app.tools.video.preview.source_framing", AsyncMock(return_value=(None, None)))
     for quick in ({"ranges": [{"start_seconds": 0, "end_seconds": 1}]}, {"emit_clip": True}):
         _, frames = await scripted_chat(database, monkeypatch, owner, project, "Preview the saved cut.", [
-            tool("preview", quick), tool("answer", {}, "Preview ready."),
+            tool("preview", quick), bare_reply("Preview ready."),
         ])
         assert frames[-1][1]["turn"]["status"] == "completed"
         reviewer.assert_not_awaited()
@@ -269,7 +269,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
         owner,
         project,
         "Review and export the MP4.",
-        [tool("preview", {}), tool("export_video", {}), tool("answer", {}, "Delivered.")],
+        [tool("preview", {}), tool("export_video", {}), bare_reply("Delivered.")],
     )
     assert any(
         m.get("name") == "export_video" and "delivered_to_chat" in str(m["content"])

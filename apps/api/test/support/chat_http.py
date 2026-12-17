@@ -11,6 +11,14 @@ def tool(name, arguments, content="", *, call_id=None):
     ])
 
 
+def bare_reply(content):
+    return ToolGeneration(content=content, tool_calls=[])
+
+
+def submit_and_reply(arguments, content):
+    return tool("submit_proposal", arguments), bare_reply(content)
+
+
 def calls_of(turn):
     return [call for item in (turn.get("work") or {}).get("items", []) if item["kind"] == "action_run" for call in item["calls"]]
 
@@ -67,7 +75,7 @@ async def tool_result(database, monkeypatch, owner_id, project_id, message, name
 
     with monkeypatch.context() as patch:
         patch.setattr(module, attribute, record)
-        actions = [tool(name, args, call_id=call_id), tool("answer", {}, "Done.")]
+        actions = [tool(name, args, call_id=call_id), bare_reply("Done.")]
         if explicit_operation:
             actions.insert(0, tool("record_creative_decision", {"kind": "operation", "operation": name, "quote": message}))
         llm, frames = await scripted_chat(

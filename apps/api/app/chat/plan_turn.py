@@ -53,7 +53,8 @@ from app.models.schemas import (
     CreativeState,
     MaterialUnderstanding,
     ProjectBrief,
-    PlanAnswerArgs,
+    ResolvePendingQuestionArgs,
+    SubmitProposalArgs,
     PlanAskArgs,
     AlignRecordingArgs,
     QuestionPayload,
@@ -217,12 +218,12 @@ async def resolve_runtime_selection(
 _DOCUMENT_TARGET = re.compile(r"#workbench:(?:document|script)/([^\s)\]]*)", re.I)
 _SHOT_LINE = re.compile(r"(?m)^.{0,10}\d{1,2}(?::\d{2})?\s*[-—–~至]\s*\d{1,2}(?::\d{2})?.{8,}")
 _DOCUMENT_REPAIR = (
-    "No new script was delivered. For a revision submit answer(document={title, content}, "
+    "No new script was delivered. Call submit_proposal(document={title, content}, "
     "awaiting_approval=true) with the complete changed script, preserving agreed material. "
     "For a script-only commission keep awaiting_approval=false. "
-    "Use [actual title](#workbench:document/current) in new prose. "
-    "Only for discussion without edits, answer with feedback.kind=clarify or partial, "
-    "quote the user and do not claim a delivery or ask approval."
+    "After success reply directly with the returned link. For discussion without edits, "
+    "use record_creative_decision with kind=clarify or partial and quote the user, "
+    "or reply directly without claiming a delivery or asking for approval."
 )
 
 
@@ -310,6 +311,8 @@ class PlanTurn:
         self.material_asset: Asset | None = None
         self.merged_brief: Brief | None = None
         self.settled_pending: Message | None = None
+        self._submitted_proposal: dict[str, Any] | None = None
+        self.document_ids: set[str] = set()
         self.outcome: PlanTurnOutcome | None = None
         self.saw_rootless_rejection = False
         self.echo_override: str | None = None
@@ -419,8 +422,7 @@ class PlanTurn:
         # 插话支持 (ADR-053 R2): a still-open plain question rides the router's
         # context explicitly (the pending block) — a user-stated proposal for
         # ITS slot is the answer (code settles the row in the absorb below),
-        # anything else is an interjection (the question stays open and the
-        # answer tool's reply gets the reminder tail).
+        # an unrelated interjection leaves the question open.
         pending_q = await latest_pending_question(db, self.conversation_id)
         if pending_q is not None and (pending_q.question or {}).get("kind") != "question":
             pending_q = None
@@ -758,11 +760,16 @@ class PlanTurn:
         from app.chat.editor import EDITOR_NAMES, WRITE_TOOLS, execute_editor
 
         delivered = bool((getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"))
-        if delivered and name not in {"answer", "update_steps"}:
+        if delivered and name != "update_steps":
             return ToolObservation("The MP4 is attached. Close this turn.", ok=False)
+        if getattr(self, "_submitted_proposal", None) is not None and name != "submit_proposal":
+            return ToolObservation(
+                "The proposal is already submitted. Write your brief user-facing reply directly without calling tools.",
+                ok=False,
+            )
         confirmation = getattr(self, "video_confirmation", None) or {}
-        if not delivered and confirmation.get("action") in {"wait", "stale", "existing_export"} and name not in {"ask_user", "answer"}:
-            return ToolObservation("Report the confirmation status before taking another action.", ok=False)
+        if not delivered and confirmation.get("action") in {"wait", "stale", "existing_export"} and name != "ask_user":
+            return ToolObservation("Report the confirmation status directly in the reply, without calling another tool.", ok=False)
         if getattr(self, "creative_review", None):
             from app.chat.creative_review import production_error, record_decision
             if name in {"render_style_frame", "read_style_frame"}:
@@ -1000,9 +1007,10 @@ class PlanTurn:
         if name == "ask_user":
             assert isinstance(params, PlanAskArgs)
             return await self._ask_user(params, prose)
-        if name == "answer":
-            assert isinstance(params, PlanAnswerArgs)
-            return await self._answer(params, prose)
+        if name == "submit_proposal":
+            return await self._submit_proposal(params)
+        if name == "resolve_pending_question":
+            return await self._resolve_pending_question(params)
         return f"unknown tool {name!r}"  # unreachable — the driver gates names
 
     async def _settle_pending_by_disposition(self, disposition: str) -> None:
@@ -1225,7 +1233,7 @@ class PlanTurn:
             group_items = hydrated_group
             group_digest = question_group_digest(group_items, merged_brief)
         if not params.question.strip():
-            return "问题内容不能为空。请提供具体问题，或改用 answer 直接回复用户。"
+            return "问题内容不能为空。请提供具体问题，或直接回复用户。"
         # Keep the original question until the user answers or dismisses it.
         if self.pending_q is not None:
             return (
@@ -1333,104 +1341,108 @@ class PlanTurn:
         return None
 
 
-    def _document_feedback(self, prose: str, params: PlanAnswerArgs | None = None) -> str | None:
-        error = self._document_error(prose, params)
+    def _document_feedback(self, prose: str) -> str | None:
+        error = self._document_error(prose)
         if not error:
+            self._missing_document = False
             return None
-        if params and params.document:
-            self._missing_document = True
-        # Differentiate a new shot sequence from a repeated delivery claim.
-        # This only informs repair. Plain prose can never become a signed draft.
-        if params is None and getattr(self, "_missing_document", False):
-            if len(set(_SHOT_LINE.findall(prose))) > 1:
-                self._shot_outline = True
-            if getattr(self, "_shot_outline", False):
-                return ("Your shot sequence is still an unsent draft. Preserve the action, timing and sound "
-                        "in answer.document.content. Send the short invitation as prose alongside that tool. " + error)
+        if self._submitted_proposal is not None:
+            return error
+        # Preserve a rejected outline for repair without making it an approval.
+        self._missing_document = True
+        if len(set(_SHOT_LINE.findall(prose))) > 1:
+            self._shot_outline = True
+        if getattr(self, "_shot_outline", False):
+            return ("Your shot sequence is still an unsent draft. Preserve the action, timing and sound "
+                    "in submit_proposal's document.content. Invite feedback after success. " + error)
         return error
 
-    def _document_error(self, prose, params):
+    def _document_error(self, prose: str) -> str | None:
         from app.chat.video_turn_seats import asks_for_new_video
 
+        targets = _DOCUMENT_TARGET.findall(prose)
+        if proposal := self._submitted_proposal:
+            if any(t not in self.document_ids and t.lower() not in {"current", "latest"} for t in targets):
+                return f"The draft is already submitted. Reply directly using {proposal['document_link']}."
+            return None
+        if getattr(self, "unpublished_frame", None):
+            return (
+                "正文和链接不会交付图片。请先调用 submit_proposal，带 document、frame_ids、"
+                "review_scope、awaiting_approval=true。独立风格帧用 style 和简短镜头构想，整稿用 script。"
+            )
         review = getattr(self, "creative_review", None)
-        if getattr(self, "unpublished_frame", None) and not (params and params.frame_ids):
-            if params:
-                return (
-                    f"answer omitted frame_ids. The latest rendered ID is {self.unpublished_frame}. "
-                    "Attach your selected frame IDs with the document and a short user-facing reply."
-                )
-            return (
-                "正文和链接不会交付图片。请写面向用户的简短正文并同时调用 answer，"
-                "带 document、frame_ids、review_scope、awaiting_approval=true。"
-                "独立风格帧用 style 和简短镜头构想，整稿用 script。"
-            )
-        if getattr(self, "frame_failed", False) and params and (params.frame_ids or params.review_scope == "style"):
-            return "The still failed. Present the complete written script without a frame or style approval."
-        if (review and review.status == "style" and review.basis.style_by == self.turn_id
-                and not (params and params.document and params.review_scope == "script"
-                         and (params.awaiting_approval or review.basis.limit == "script"))):
-            self._missing_document = True
-            return (
-                "The user approved the visual direction only. Present the complete script now. "
-                "Include conversational prose and call answer(document={title, content}, "
-                "review_scope='script', awaiting_approval=true). Keep the approved style. "
-                "Do not reuse old frame IDs or begin production."
-            )
+        if review and review.status == "style" and review.basis.style_by == self.turn_id:
+            return ("The user approved the visual direction only. Use submit_proposal for the full script now. "
+                    "Keep the approved style without resending old frame IDs or starting production.")
         current = (getattr(self, "creative_facts", None) or {}).get("pending")
         pending = current and current["scope"] == "script"
-        decision = (params and params.feedback) or (review and review.decision)
+        decision = review and review.decision
         revision = decision and (decision.kind == "revise" or (decision.kind != "approve" and decision.change))
-        targets = _DOCUMENT_TARGET.findall(prose)
-        new_video = asks_for_new_video(getattr(self, "text", ""))
-        if params and params.document:
-            if any(t.lower() not in {"current", "latest"} for t in targets):
-                self._missing_document = True
-                return "Use only #workbench:document/current for the new draft."
-            if _DOCUMENT_TARGET.search(params.document.content) or _DOCUMENT_TARGET.search(params.document.title):
-                return "The document itself needs the actual script. Put its link only in the accompanying reply."
-            if params.review_scope == "style":
-                if not params.awaiting_approval or (new_video and not re.search(
-                    r"(?:先|单独|只|首先).{0,25}(?:风格|方向|画面|样张|效果|看图|一帧|分镜|视觉|构图|海报|定帧)|"
-                    r"\b(?:first|only|before (?:the )?script)\b.{0,55}\b(?:frame|still|style|look|direction)\b|"
-                    r"\b(?:frame|still|style|look|direction)\b.{0,25}\b(?:first|only|before (?:the )?script)\b",
-                    self.text, re.I,
-                )):
-                    return "Present the frame with the full script for joint approval. " + _DOCUMENT_REPAIR
-                return None
-            if review and review.basis.limit == "script" and params.awaiting_approval:
-                return "This is a script-only request. Submit the document without production approval."
-            if (review and new_video and not params.awaiting_approval and review.basis.limit != "script"
-                    and not (review.can_make and getattr(self, "_timeline_has_clips", False)
-                             and getattr(self, "_editor_recent", None))):
-                return _DOCUMENT_REPAIR
-            previous = current or (getattr(self, "creative_facts", None) or {}).get("revision_source")
-            if previous and previous["scope"] == "script":
-                unchanged = "".join(previous["document"]["content"].split()) == "".join(params.document.content.split())
-                if unchanged and (revision or not params.frame_ids):
-                    self._missing_document = True
-                    return "The submitted script is unchanged. " + _DOCUMENT_REPAIR
-                if not params.awaiting_approval and review.basis.limit != "script":
-                    self._missing_document = True
-                    return _DOCUMENT_REPAIR
-            return None
         discussion = decision and decision.kind in {"partial", "clarify"} and not revision
-        unknown_target = any(t not in self.document_ids for t in targets)
-        # Written beats on a new commission are a proposal attempt. Keep a
-        # normal question or chat reply free of document and approval state.
         written_proposal = (
-            review and new_video and review.status == "discussion" and not discussion
+            review and asks_for_new_video(self.text) and review.status == "discussion" and not discussion
             and (getattr(self, "frame_failed", False) or len(set(_SHOT_LINE.findall(prose))) > 1
                  or (getattr(self, "_unapproved_edit", False) and not getattr(self, "_editor_recent", None)))
         )
-        if (written_proposal or unknown_target or revision or (params and params.awaiting_approval)
+        if (written_proposal or any(t not in self.document_ids for t in targets) or revision
                 or (getattr(self, "_missing_document", False) and not discussion)
                 or (pending and not discussion and not review.decision and not review.unresolved)):
-            self._missing_document = True
             return _DOCUMENT_REPAIR
         return None
 
+    def _document_error_for_proposal(self, params: SubmitProposalArgs) -> str | None:
+        from app.chat.video_turn_seats import asks_for_new_video
+
+        review = getattr(self, "creative_review", None)
+        if getattr(self, "frame_failed", False) and (params.frame_ids or params.review_scope == "style"):
+            return "The still failed. Present the complete written script without a frame or style approval."
+        if getattr(self, "unpublished_frame", None) and not params.frame_ids:
+            return (f"submit_proposal omitted frame_ids. The latest rendered ID is {self.unpublished_frame}. "
+                    "Attach your selected frame IDs with the document.")
+        if not review and (params.frame_ids or params.evidence_ids or params.review_scope == "style"):
+            return "Attach the frames and evidence to this work's document."
+        if params.feedback and params.feedback.kind not in {"partial", "revise", "clarify"}:
+            return "Use record_creative_decision for an explicit approval."
+        if any(_DOCUMENT_TARGET.search(value or "") for value in (
+            params.document.content, params.document.title, params.document.subtitle,
+        )):
+            return "The document itself needs the actual script. Put its link only in the subsequent reply."
+        if (review and review.status == "style" and review.basis.style_by == self.turn_id
+                and not (params.review_scope == "script" and (params.awaiting_approval or review.basis.limit == "script"))):
+            return "Only the visual direction was approved. Submit the full script with the approved style."
+        new_video = asks_for_new_video(self.text)
+        if params.review_scope == "style":
+            if not params.awaiting_approval or (new_video and not re.search(
+                r"(?:先|单独|只|首先).{0,25}(?:风格|方向|画面|样张|效果|看图|一帧|分镜|视觉|构图|海报|定帧)|"
+                r"\b(?:first|only|before (?:the )?script)\b.{0,55}\b(?:frame|still|style|look|direction)\b|"
+                r"\b(?:frame|still|style|look|direction)\b.{0,25}\b(?:first|only|before (?:the )?script)\b",
+                self.text, re.I,
+            )):
+                return "Present the frame with the full script for joint approval. " + _DOCUMENT_REPAIR
+            return None
+        if review and review.basis.limit == "script" and params.awaiting_approval:
+            return "This is a script-only request. Submit the document without production approval."
+        if (review and new_video and not params.awaiting_approval and review.basis.limit != "script"
+                and not (review.can_make and getattr(self, "_timeline_has_clips", False)
+                         and getattr(self, "_editor_recent", None))):
+            return _DOCUMENT_REPAIR
+        facts = getattr(self, "creative_facts", None) or {}
+        previous = facts.get("pending") or facts.get("revision_source")
+        if previous and previous["scope"] == "script":
+            decision = params.feedback or review.decision
+            revision = decision and (decision.kind == "revise" or (decision.kind != "approve" and decision.change))
+            unchanged = "".join(previous["document"]["content"].split()) == "".join(params.document.content.split())
+            if unchanged and (revision or not params.frame_ids):
+                return "The submitted script is unchanged. " + _DOCUMENT_REPAIR
+            if not params.awaiting_approval and review.basis.limit != "script":
+                return _DOCUMENT_REPAIR
+        return None
+
     def _defer_prose(self, text, calls):
-        # No partial row should outlive a rejected terminal call, or precede its bound document.
+        if any(c.name == "submit_proposal" for c in calls):
+            return True
+        if self._submitted_proposal:
+            return bool(calls or self._document_error(text))
         if (getattr(self, "_unapproved_edit", False) or getattr(self, "unpublished_frame", None) or getattr(self, "_missing_document", False)
                 or getattr(self, "_editor_recent", None) or getattr(self, "_editor_export", None)
                 or getattr(self, "_draft_review_failed", False) or getattr(self, "_editor_draft_review_history", None)):
@@ -1438,122 +1450,90 @@ class PlanTurn:
         if (_DOCUMENT_TARGET.search(text or "") or getattr(self, "frame_failed", False)
                 or _SHOT_LINE.search(text or "")):
             return True
-        if any(
-            c.name == "answer" and isinstance(c.arguments, dict)
-            and any(c.arguments.get(k) for k in ("document", "awaiting_approval", "feedback"))
-            for c in calls
-        ):
-            return True
         review = self.creative_review
         return bool(review and (review.pending or review.basis.style_by == self.turn_id
                                 or (review.decision and review.decision.kind == "revise")))
 
-    async def _answer(self, params: PlanAnswerArgs, prose: str) -> str | None:
-        """answer → a plain assistant message; the stored plan stays
-        untouched. The envelope seats still absorb (an answer can carry the
-        user's declared material)."""
-        await self._absorb(
-            params.brief,
-            params.material_text,
-            getattr(params, "material_urls", None),
+    async def _resolve_pending_question(self, params: ResolvePendingQuestionArgs) -> ToolObservation:
+        await self._settle_pending_by_disposition(params.disposition)
+        return ToolObservation(
+            json.dumps({"ok": True, "disposition": params.disposition}, ensure_ascii=False),
+            context_lifetime="turn", persist=False,
         )
-        if not prose.strip():
-            if params.document or params.awaiting_approval:
-                self._missing_document = True
-                return (
-                    "Your assistant message content outside the tool call was empty, so nothing was sent to the user. "
-                    "Write a short, natural user-facing reply in the message text itself (in the user's language, "
-                    "highlighting key choices, linking [title](#workbench:document/current), and inviting approval) "
-                    "alongside calling answer(document=...)."
-                )
-            return "Your assistant message content outside the tool call was empty. Write the reply in the message text in the user's language alongside calling answer."
+
+    async def _submit_proposal(self, params: SubmitProposalArgs) -> ToolObservation:
+        """Validate once. The next direct reply and this document are published together."""
+        from app.chat.creative_review import ensure_current_opening, proposal_material, record_decision
+
+        await self._absorb(None, None, None)
         review = getattr(self, "creative_review", None)
-        if (not review or not params.document) and (error := self._document_feedback(prose, params)):
-            return error
-        if (params.frame_ids or params.review_scope == "style") and not (review and params.document):
-            return "Attach the frames to this work's document."
-        if review:
-            from app.chat.creative_review import present, proposal_material, record_decision
-            if params.awaiting_approval and not params.document:
-                return "Attach the complete document to the invitation."
-            if params.document and review.status == "ambiguous":
-                return "Select a single current work before presenting a proposal."
-            try:
-                if params.document:
-                    base = getattr(self, "_video_base_ref", None)
-                    if base:
-                        if review.composition_id and str(review.composition_id) != base["composition_id"]:
-                            return "The selected work changed before presentation."
-                        review.composition_id = review.basis.composition_id = UUID(base["composition_id"])
-                        review.version_id = UUID(base["composition_version_id"])
-                    from app.chat.creative_review import ensure_current_opening
-                    await ensure_current_opening(self.db, await self.db.get(Message, self.turn_id))
-                    material = await proposal_material(self.db, self.project, self.turn_id, review, params)
-                    if error := self._document_feedback(prose, params):
-                        return error
-                if params.feedback:
-                    if params.feedback.kind not in {"partial", "revise", "clarify"}:
-                        return "Use record_creative_decision for an explicit approval."
-                    await record_decision(self, params.feedback)
-                    review = self.creative_review
-            except ValueError as exc:
-                if params.document and not (getattr(self, "frame_failed", False) and params.review_scope == "style"):
-                    self._missing_document = True
-                return str(exc)
+        material = {"frames": [], "evidence": {}}
+        try:
+            if review:
+                if review.status == "ambiguous":
+                    raise ValueError("Select a single current work before presenting a proposal.")
+                if base := getattr(self, "_video_base_ref", None):
+                    if review.composition_id and str(review.composition_id) != base["composition_id"]:
+                        raise ValueError("The selected work changed before presentation.")
+                    review.composition_id = review.basis.composition_id = UUID(base["composition_id"])
+                    review.version_id = UUID(base["composition_version_id"])
+                await ensure_current_opening(self.db, await self.db.get(Message, self.turn_id))
+                material = await proposal_material(self.db, self.project, self.turn_id, review, params)
+            if error := self._document_error_for_proposal(params):
+                raise ValueError(error)
+            if review and params.feedback:
+                await record_decision(self, params.feedback)
+        except ValueError as exc:
+            if not (getattr(self, "frame_failed", False) and params.review_scope == "style"):
+                self._missing_document = True
+            return ToolObservation(str(exc), ok=False, persist=False)
         await self._settle_pending_by_disposition(params.pending_disposition)
-        blocks: list[dict[str, Any]] | None = None
-        rendered_prose = prose
-        if params.document is not None:
-            doc_id = f"doc-{uuid4().hex[:10]}"
-            doc_title = params.document.title.strip()
-            doc_subtitle = (params.document.subtitle or "").strip() or None
-            doc_content = params.document.content.strip()
-            rendered_prose = re.sub(
-                r"#workbench:(?:document|script)/(?:current|latest)\b",
-                f"#workbench:document/{doc_id}",
-                prose,
-                flags=re.IGNORECASE,
-            )
-            doc_href = f"#workbench:document/{doc_id}"
-            link_title = re.sub(r"[\[\]\r\n]", " ", doc_title).strip() or "📄"
-            rendered_prose = rendered_prose.replace(f"[稿名]({doc_href})", f"[{link_title}]({doc_href})")
-            if not re.search(r"\[[^\]\n]+\]\(" + re.escape(doc_href) + r"\)", rendered_prose):
-                from app.chat.service import _prefers_zh
+        doc_id = f"doc-{uuid4().hex[:10]}"
+        doc_title = params.document.title.strip()
+        link_title = re.sub(r"[\[\]\r\n]", " ", doc_title).strip() or "📄"
+        link = f"[{link_title}](#workbench:document/{doc_id})"
+        block = {
+            "kind": "director_script", "id": doc_id, "title": doc_title,
+            "subtitle": (params.document.subtitle or "").strip() or None,
+            "content": params.document.content.strip(), "awaiting_approval": params.awaiting_approval,
+        }
+        self.document_ids.add(doc_id)
+        self._submitted_proposal = {
+            "doc_id": doc_id, "doc_title": doc_title, "document_link": link,
+            "block": block, "params": params, "material": material,
+        }
+        self.unpublished_frame = None
+        self._missing_document = False
+        return ToolObservation(json.dumps({
+            "ok": True, "document_id": doc_id, "document_link": link,
+            "awaiting_approval": params.awaiting_approval, "review_scope": params.review_scope,
+            "frame_count": len(material["frames"]),
+        }, ensure_ascii=False), context_lifetime="turn", persist=False)
 
-                rendered_prose = rendered_prose.replace(doc_href, "").strip()
-                link_md = f"[{link_title}]({doc_href})"
-                zh = _prefers_zh(rendered_prose or getattr(self, "text", ""))
-                lead = f"完整方案已整理好：{link_md}" if zh else f"Here’s the full script: {link_md}"
-                rendered_prose = f"{rendered_prose}\n\n{lead}" if rendered_prose else lead
-            if getattr(self, "frame_failed", False) and not params.frame_ids:
-                from app.chat.service import _prefers_zh
+    def _proposal_reply(self, prose: str, end: bool = True) -> str:
+        """Resolve link aliases before streaming and signing the presentation."""
+        from app.chat.service import _prefers_zh
 
-                note = ("本次试画未成功，随稿没有附图，请按文字判断。"
-                        if _prefers_zh(self.text) else
-                        "The still could not be rendered. This draft is text only.")
-                rendered_prose = f"{rendered_prose}\n\n{note}"
-            blocks = [
-                {
-                    "kind": "director_script",
-                    "id": doc_id,
-                    "title": doc_title,
-                    "subtitle": doc_subtitle,
-                    "content": doc_content,
-                    "awaiting_approval": bool(params.awaiting_approval),
-                }
-            ]
-        assistant_message = await _create_message(
-            self.db,
-            self.conversation_id,
-            "assistant",
-            rendered_prose,
-            intent={"review_pause": True} if params.awaiting_approval else None,
-            blocks=blocks,
-        )
-        if review and blocks:
-            present(review, assistant_message, params, material)
-        self.outcome = (assistant_message, self.settled_pending)
-        return None
+        proposal = self._submitted_proposal
+        href = f"#workbench:document/{proposal['doc_id']}"
+        link = proposal["document_link"]
+        if not prose.strip() or (not end and self._document_error(prose)):
+            return ""
+        prose = prose.strip()
+        text = re.sub(r"#workbench:(?:document|script)/(?:current|latest)(?=[\s)\]]|$)", href, prose, flags=re.I)
+        text = text.replace(f"[稿名]({href})", link)
+        if not re.search(r"\[[^\]\n]+\]\(" + re.escape(href) + r"\)", text):
+            if not end:
+                # Keep incomplete Markdown private until we know it targets this submission.
+                return ""
+            text = text.replace(href, "").strip()
+            lead = f"完整方案已整理好：{link}" if _prefers_zh(self.text) else f"Here’s the full script: {link}"
+            text = f"{text}\n\n{lead}"
+        if end and getattr(self, "frame_failed", False) and not proposal["params"].frame_ids:
+            note = ("本次试画未成功，随稿没有附图，请按文字判断。"
+                    if _prefers_zh(self.text) else "The still could not be rendered. This draft is text only.")
+            text = f"{text}\n\n{note}"
+        return text
 
     async def _persist_live_steps(self, steps: list[dict[str, str]]) -> None:
         """Persist mid-turn checklist updates on an independent short transaction so refreshes keep live progress."""
@@ -1728,7 +1708,22 @@ class PlanTurn:
             await self._stamp_presentation(self.outcome[0])
             await self._stamp_turn_metadata(self.outcome[0], completed=normal_completion)
             return self.outcome
-        if getattr(self, "unpublished_frame", None) or getattr(self, "_missing_document", False):
+        if normal_completion and self._submitted_proposal is not None and result.prose.strip():
+            from app.chat.creative_review import present
+
+            proposal = self._submitted_proposal
+            params = proposal["params"]
+            message = await _create_message(
+                self.db, self.conversation_id, "assistant", self._proposal_reply(result.prose.strip()),
+                intent={"review_pause": True} if params.awaiting_approval else None,
+                blocks=[proposal["block"]],
+            )
+            if review := getattr(self, "creative_review", None):
+                present(review, message, params, proposal["material"])
+            await self._stamp_presentation(message)
+            await self._stamp_turn_metadata(message, completed=True)
+            return message, self.settled_pending
+        if self._submitted_proposal or getattr(self, "unpublished_frame", None) or getattr(self, "_missing_document", False):
             from app.chat.service import _prefers_zh
 
             text = ("这次未能交付新的完整编导稿。已有稿件不会被替换，这次没有新版需要你确认。"
@@ -1818,8 +1813,6 @@ class PlanTurn:
             await self._stamp_turn_metadata(assistant_message, completed=False)
             return assistant_message, self.settled_pending
         if not result.exhausted:
-            # The bare final reply (no tool called) — the read-tolerant
-            # answer floor: the prose IS the reply.
             content = result.prose.strip() or (
                 _design_no_progress_text(
                     self.text, version_saved=True, video_read=self._video_presentation_pending,
@@ -2213,11 +2206,15 @@ async def run_plan_turn(
             "creative_state": scoped_state(turn.creative_review, creative_state_for_pending(current_pending), saved_state),
             "creative_review": turn.creative_review,
             "creative_facts": turn.creative_facts,
+            "submitted_proposal": turn._submitted_proposal,
             "compact_summary": compact_summary,
             "current_steps": turn._latest_steps,
             "resumed_from_interrupted": turn._resumed_from_interrupted,
         })
-        assembly = replace(assembly, validate_bare_reply=turn._document_feedback, defer_prose=turn._defer_prose)
+        assembly = replace(
+            assembly, validate_bare_reply=turn._document_feedback, defer_prose=turn._defer_prose,
+            project_final=turn._proposal_reply if turn._submitted_proposal else None,
+        )
         if turn.creative_review and turn.creative_review.pending and turn.creative_review.unresolved:
             from app.chat.video_turn_seats import approves_review
 
@@ -2226,7 +2223,7 @@ async def run_plan_turn(
             if approves_review(request.message) and not (request.attachments or request.mentions):
                 assembly = replace(
                     assembly,
-                    tools=[tool for tool in assembly.tools if tool.name in {"answer", "ask_user"}],
+                    tools=[tool for tool in assembly.tools if tool.name in {"submit_proposal", "ask_user"}],
                     missing_tool_feedback=None,
                     allow_bare_reply=True,
                 )
@@ -2237,6 +2234,8 @@ async def run_plan_turn(
         turn._video_base_ref = target.get("base_ref")
         turn._timeline_has_clips = bool(target.get("clip_count"))
         hidden_tools: set[str] = set()
+        if turn.pending_q is None:
+            hidden_tools.add("resolve_pending_question")
         if (turn._timeline_has_clips or (turn.creative_review and turn.creative_review.can_make)
                 or len(getattr(turn, "frame_candidates", ())) >= 3):
             hidden_tools.add("render_style_frame")

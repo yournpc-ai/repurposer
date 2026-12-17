@@ -19,7 +19,7 @@ from app.models.tables import (
     Project,
     User,
 )
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, scripted_chat, tool
 from test.support.db_helpers import _create, _project, _snapshots, _user, full_api_client
 
 pytestmark = pytest.mark.chat_origin
@@ -51,7 +51,7 @@ async def test_unrequested_paid_image_uses_exact_quote(database, monkeypatch, wo
         args = GenerateImageArgs(shots=[{"subject": "A small amber circle", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}])
         _, frames = await scripted_chat(database, monkeypatch, owner, project_id, words,
             [tool("generate_image", args.model_dump(mode="json"), call_id="unrequested-image"),
-             tool("answer", {}, "No image generated.")], conversation_id=str(convo.id))
+             bare_reply("No image generated.")], conversation_id=str(convo.id))
         assert not frames[-1][1]["turn"]["active_dock"]
         assert not await db.scalar(select(MediaJob.id))
         user.settings = {"confirm_execution": "ask", "confirm_credits": "ask"}
@@ -94,7 +94,7 @@ async def test_existing_media_instruction_rejects_generation_before_any_receipt(
         db.add(convo)
         await db.commit()
         words = "Edit the footage. No new media or export."
-        llm, frames = await scripted_chat(database, monkeypatch, owner, pid, words, [tool("generate_image", {"shots": [{"subject": "A circle", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}]}), tool("answer", {}, "Understood.")],
+        llm, frames = await scripted_chat(database, monkeypatch, owner, pid, words, [tool("generate_image", {"shots": [{"subject": "A circle", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}]}), bare_reply("Understood.")],
                                           conversation_id=str(convo.id))
         assert "excluded new media" in str(llm.calls[1]["messages"])
         assert "generate_image" in {t["function"]["name"] for t in llm.calls[0]["tools"]}
@@ -115,7 +115,7 @@ async def test_presentation_ack_pins_display_and_never_submits_production(databa
     pid = await _project(database, owner)
     await _snapshots(database, owner)
     _, frames = await scripted_chat(database, monkeypatch, owner, pid, "Show the reviewed storyboard.",
-                                    [tool("answer", {}, "Here is the storyboard.")])
+                                    [bare_reply("Here is the storyboard.")])
     rows = []
     async with database() as db:
         conversation = await db.get(Conversation, UUID(frames[-1][1]["conversation_id"]))

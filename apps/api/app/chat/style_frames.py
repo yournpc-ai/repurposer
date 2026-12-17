@@ -265,8 +265,8 @@ async def execute_style_frame(turn, args):
                 "intent": frame.intent,
                 "markdown_embed": f"![{frame.intent}](#workbench:frame/{frame.snapshot_id})",
                 "delivery": (
-                    "Pass frame_ids in answer(document, frame_ids, review_scope, awaiting_approval=true) "
-                    "and place the markdown_embed right inside your prose where you introduce this visual direction. "
+                    "Pass frame_ids in submit_proposal(document, frame_ids, review_scope, awaiting_approval=true). "
+                    "After success, place the markdown_embed right inside your reply where you introduce this visual direction. "
                     "For style only, use a brief shot note as document."
                 ),
             }

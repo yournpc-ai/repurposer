@@ -1,6 +1,7 @@
 """Chat-origin tests for composition styles, native text and captions, audio edits and atomic SFX placement."""
 
 from __future__ import annotations
+from test.support.chat_http import bare_reply
 import pytest
 
 pytestmark = pytest.mark.chat_origin
@@ -989,7 +990,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
         "Inspect the timeline and Chinese caption, then highlight the opening title.", [
             tool("inspect_timeline", {"offset": 0}), tool("inspect_clip", {"clip_id": "clp_cap_zh"}),
             tool("edit_text", {"scope": "clip", "clip_id": "clp_title", "preset_id": "label_strip"}),
-            tool("answer", {}, "Updated the opening title."),
+            bare_reply("Updated the opening title."),
         ])
     def observation(index, name):
         messages = llm.calls[index]["messages"]
@@ -1492,7 +1493,7 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
             ),
             ToolGeneration(
                 content="已创建 5 秒初稿。",
-                tool_calls=[ToolCall(id="c_ans_1", name="answer", arguments={"pending_disposition": "none"})],
+                tool_calls=[],
             ),
         ],
         streaming=True,
@@ -1541,7 +1542,7 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
                 ),
                 ToolGeneration(
                     content="已切换成 vox_editorial 风格并加上主标题「一分钟出片」。",
-                    tool_calls=[ToolCall(id="c_ans_2", name="answer", arguments={"pending_disposition": "none"})],
+                    tool_calls=[],
                 ),
             ],
             streaming=True,
@@ -1607,14 +1608,14 @@ async def test_audio_edit_preview_replays_the_saved_gain_without_export(database
     edit = tool("edit_audio_clip", {"clip_id": "voice_two", "gain_db": -10})
     edit.tool_calls.extend(tool("preview", {"ranges": [window], "emit_clip": True}).tool_calls)
     _, frames = await scripted_chat(database, monkeypatch, owner, project, "把第二幕旁白压低一点。", [
-        edit, tool("answer", {}, "听听这段的旁白。"),
+        edit, bare_reply("听听这段的旁白。"),
     ])
     block, = [b["block"] for b in frames[-1][1]["turn"]["delivery"]["blocks"]]
     assert block["version"] == 2 and block["scrub"] == {"kind": "range", **window}
     _, later = await scripted_chat(database, monkeypatch, owner, project, "Lower it again.", [
         tool("preview", {"ranges": [window], "emit_clip": True}),
         tool("edit_audio_clip", {"clip_id": "voice_two", "gain_db": -12}),
-        tool("answer", {}, "Saved."),
+        bare_reply("Saved."),
     ], conversation_id=frames[-1][1]["conversation_id"])
     assert not (later[-1][1]["turn"].get("delivery") or {}).get("blocks")
     async with database() as db:
@@ -1673,7 +1674,7 @@ async def test_chat_global_dialogue_word_ruler_survives_visual_replacement_and_r
     _, frames = await scripted_chat(database, monkeypatch, owner, project, words, [
         tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
         tool("insert_text", {"items":[{"text": text, "start_seconds": start, "end_seconds": end}
-                                     for text,start,end in [("Hook",0,3),("In",3,4.25),("Out",4.25,6),("Hold",6,8.5),("End",8.5,12)]]}), tool("answer", {}, "Draft saved.")])
+                                     for text,start,end in [("Hook",0,3),("In",3,4.25),("Out",4.25,6),("Hold",6,8.5),("End",8.5,12)]]}), bare_reply("Draft saved.")])
     chat = {"conversation_id": frames[-1][1]["conversation_id"]}
 
     async def head():
@@ -1688,7 +1689,7 @@ async def test_chat_global_dialogue_word_ruler_survives_visual_replacement_and_r
 
     async def read_or_reject(message, name, args):
         llm, _ = await scripted_chat(database, monkeypatch, owner, project, message, [
-            tool(name, args), tool("answer", {}, "Checked.")], **chat)
+            tool(name, args), bare_reply("Checked.")], **chat)
         return next(m["content"] for m in reversed(llm.calls[-1]["messages"])
                     if m.get("role") == "tool" and m.get("name") == name)
 
@@ -1819,7 +1820,7 @@ async def test_inspect_word_ruler_for_trimmed_asr_and_aligned_speech(database, m
         await apply_composition_edits(db, owner_id=owner, origin_project_id=project, content=content)
         await db.commit()
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, "Read the podcast word timings.", [
-        tool("inspect_clip", {"clip_id": "podcast", "include_word_timings": True}), tool("answer", {}, "Read.")])
+        tool("inspect_clip", {"clip_id": "podcast", "include_word_timings": True}), bare_reply("Read.")])
     raw = next(m["content"] for m in llm.calls[-1]["messages"] if m.get("role") == "tool" and m.get("name") == "inspect_clip")
     ruler = json.loads(raw)["word_timings"]
     visible = [w for sentence in ruler["sentences"] for w in sentence["words"]]
@@ -1904,7 +1905,7 @@ async def test_rich_text_and_shape_tools_commit_replay_and_stop(database, monkey
     llm, _ = await scripted_chat(database, monkeypatch, owner, project_id, "Keep the green star and restyle the canvas.", [
         tool("edit_shape", {"clip_id": saved["clip_id"], "geometry": {"fill": "#22AA00"}}),
         tool("configure_timeline", style), tool("configure_timeline", style),
-        tool("answer", {}, "Updated the canvas.")])
+        bare_reply("Updated the canvas.")])
     receipts = {m["name"]: json.loads(m["content"]) for m in llm.calls[-1]["messages"]
                 if m.get("role") == "tool" and m["name"] in {"edit_shape", "configure_timeline"}}
     assert receipts["edit_shape"]["status"] == "unchanged"
@@ -1940,7 +1941,7 @@ async def test_chat_clamps_video_tail_and_places_its_audio_independently(databas
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, "Place the location sound.", [
         tool("insert_audio", {"source_id": str(silent_id), "start_seconds": 1, "duration_seconds": 2}),
         tool("insert_audio", {"source_id": str(source_id), "start_seconds": 1, "duration_seconds": 2}),
-        tool("answer", {}, "Placed.")], **chat)
+        bare_reply("Placed.")], **chat)
     receipts = [m["content"] for m in llm.calls[-1]["messages"]
                 if m.get("role") == "tool" and m.get("name") == "insert_audio"]
     assert "no confirmed audio stream" in receipts[0]

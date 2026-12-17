@@ -25,15 +25,14 @@ from app.models.tables import (
     User,
 )
 from app.platform.conversation_context import latest_pending_question
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, submit_and_reply, scripted_chat, tool
 from test.support.db_helpers import _project, _user, bind_test_database, full_api_client
 
 pytestmark = [pytest.mark.chat_origin, pytest.mark.asyncio]
 
 
 def proposal(title):
-    return tool(
-        "answer",
+    return submit_and_reply(
         {
             "awaiting_approval": True,
             "document": {
@@ -50,7 +49,7 @@ def insert(title, start=0):
 
 
 def done():
-    return tool("answer", {}, "收到。")
+    return bare_reply("收到。")
 
 
 @pytest.mark.parametrize("restore", [True, False])
@@ -61,7 +60,7 @@ async def test_rewind_preview_history_and_next_edit(database, monkeypatch, resto
         owner = await db.get(User, uid)
         work, blank = await project_timeline(db, await db.get(Project, pid))
     _, first = await scripted_chat(
-        database, monkeypatch, uid, pid, "制作宣传片。", [proposal("第一稿")]
+        database, monkeypatch, uid, pid, "制作宣传片。", [*proposal("第一稿")]
     )
     cid = UUID(first[-1][1]["conversation_id"])
     path = f"/api/v1/chat/conversations/{cid}"
@@ -78,7 +77,7 @@ async def test_rewind_preview_history_and_next_edit(database, monkeypatch, resto
         uid,
         pid,
         "撤回专用修改，结尾加字再给一稿。",
-        [insert("End", 2), proposal("字幕改版")],
+        [insert("End", 2), *proposal("字幕改版")],
     )
     end_id = UUID(third[-1][1]["turn_id"])
     doc_id = third[-1][1]["turn"]["delivery"]["blocks"][0]["block"]["id"]
@@ -241,7 +240,7 @@ async def test_rewind_rechecks_admission_and_paid_receipts(database, monkeypatch
         owner = await db.get(User, uid)
         _, blank = await project_timeline(db, await db.get(Project, pid))
     _, frames = await scripted_chat(
-        database, monkeypatch, uid, pid, "制作宣传片。", [proposal("提案")]
+        database, monkeypatch, uid, pid, "制作宣传片。", [*proposal("提案")]
     )
     cid, tid = UUID(frames[-1][1]["conversation_id"]), UUID(frames[-1][1]["turn_id"])
     link = f"/api/v1/chat/conversations/{cid}/turns/{tid}/rewind"
@@ -398,7 +397,7 @@ async def test_rewind_multiple_works_and_competing_confirmations(database, monke
 async def test_first_approval_after_rewind_to_implicit_blank(database, monkeypatch):
     uid = await _user(database)
     pid = await _project(database, uid)
-    await scripted_chat(database, monkeypatch, uid, pid, "制作宣传片。", [proposal("第一稿")])
+    await scripted_chat(database, monkeypatch, uid, pid, "制作宣传片。", [*proposal("第一稿")])
     _, frames = await scripted_chat(
         database, monkeypatch, uid, pid, "可以", [insert("Opening"), done()]
     )

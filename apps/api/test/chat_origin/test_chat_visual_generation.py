@@ -11,7 +11,7 @@ from app.pipeline import media_jobs
 from app.providers.llm.minimax import minimax_client
 from app.providers import storage
 from test.support.media_helpers import encode_mp4
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import bare_reply, scripted_chat, tool
 from test.support.db_helpers import _create, _project, _snapshots, _user, full_api_client
 
 pytestmark = pytest.mark.chat_origin
@@ -35,7 +35,7 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
         tool("record_creative_decision", {"kind": "operation", "operation": "generate_video", "quote": "Make two travel clips."}),
         tool("generate_video", {"shots": [first, second]}),
         tool("generate_video", {"shots": [revised, second]}),
-        tool("answer", {}, "The ferry shot is ready. The presenter shot failed."),
+        bare_reply("The ferry shot is ready. The presenter shot failed."),
     ])
     question = frames[-1][1]["turn"]["active_dock"]
     assert "2 shots" in question["question"]["question"]
@@ -138,7 +138,7 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
         tool("prepare_video_materials", {"material_asset_ids": [str(asset.id)]}),
         tool("insert_visual", {"source_id": str(snapshot.id), "source_start_seconds":0,"source_end_seconds":5,
                                "start_seconds":0,"end_seconds":5,"layout_preset":"fullscreen"}),
-        tool("answer", {}, "Saved the ferry draft."),
+        bare_reply("Saved the ferry draft."),
     ], mentions=[{"type": "asset", "id": str(asset.id), "label": asset.title}])
     async with database() as db:
         draft = await db.scalar(select(CompositionVersion).join(
@@ -150,7 +150,7 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
     llm, new_frames = await scripted_chat(database, monkeypatch, owner, other_project, "Insert the selected shot.", [
         tool("insert_visual", {"asset_id": str(asset.id), "start_seconds": 0, "end_seconds": 2,
                               "layout_preset": "fullscreen", "source_start_seconds": 0, "source_end_seconds": 2}),
-        tool("answer", {}, "Inserted the ferry shot."),
+        bare_reply("Inserted the ferry shot."),
     ], mentions=[{"type": "asset", "id": str(asset.id), "label": asset.title}])
     assert new_frames[-1][1]["conversation_id"] != frames[-1][1]["conversation_id"]
     assert revised["camera"] in str(llm.calls[0]["messages"])
@@ -191,7 +191,7 @@ async def test_first_message_can_cut_a_mounted_video_after_source_project_deleti
         tool("prepare_video_materials", {"material_asset_ids": [asset_id]}),
         tool("insert_visual", {"source_id": str(snapshot_id), "source_start_seconds": 0, "source_end_seconds": 2,
                                "start_seconds": 0, "end_seconds": 2, "layout_preset": "fullscreen"}),
-        tool("answer", {}, "Inserted the opening shot."),
+        bare_reply("Inserted the opening shot."),
     ], first_message=True, attachments=[{"type": "video", "id": asset_id, "name": "coast.mp4"}],
        mentions=[{"type": "asset", "id": asset_id, "label": "coast.mp4"}])
     assert asset_id in str(llm.calls[0]["messages"])
@@ -213,7 +213,7 @@ async def test_reference_from_another_owner_rejected_before_quote(database, monk
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, "Animate this first frame.", [
         tool("record_creative_decision", {"kind": "operation", "operation": "generate_video", "quote": "Animate this first frame."}),
         tool("generate_video", {"shots": [{**shot("Ferry"), "first_frame_id": str(frame.id)}]}),
-        tool("answer", {}, "Please choose an image from your library."),
+        bare_reply("Please choose an image from your library."),
     ])
     assert "Select a reference image" in str(llm.calls[2]["messages"])
     async with database() as db:

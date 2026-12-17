@@ -21,7 +21,7 @@ from app.providers import storage
 from app.providers.llm.base import LLMSchemaError, current_reasoning_effort
 from app.tools.video import review
 from app.tools.video.agents import video_reviewer
-from test.support.chat_http import calls_of, scripted_chat, tool
+from test.support.chat_http import bare_reply, calls_of, scripted_chat, tool
 from test.support.db_helpers import _project, _user, full_api_client
 from test.support.media_helpers import encode_mp4
 
@@ -73,7 +73,7 @@ async def film(database, monkeypatch, tmp_path):
 async def chat(database, monkeypatch, film, *, words="Review this output.", selected=None, **sampling):
     return await scripted_chat(database, monkeypatch, film.owner, film.project, words, [
         tool("review_video", {"output_id": str(film.id), **sampling}),
-        tool("answer", {}, "Review complete."),
+        bare_reply("Review complete."),
     ], reasoning_effort="xhigh", mentions=[{"type": "output", "id": str(selected or film.id), "label": "Delivered video"}])
 
 

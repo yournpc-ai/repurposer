@@ -23,7 +23,7 @@ from app.models.tables import (
     SourceSnapshot,
     User,
 )
-from test.support.chat_http import post_chat, scripted_chat, tool
+from test.support.chat_http import bare_reply, submit_and_reply, post_chat, scripted_chat, tool
 from test.support.db_helpers import (
     ScriptedToolClient,
     _project,
@@ -45,15 +45,14 @@ SCRIPT = "“Receipt”（画面 · 真实收据占满右侧，停留两秒。�
 
 
 def present(script=SCRIPT, **fields):
-    return tool(
-        "answer",
+    return submit_and_reply(
         {"awaiting_approval": True, "document": {"title": "Receipt", "content": script}, **fields},
         "请确认这份提案 [Receipt](#workbench:document/current)。",
     )
 
 
 def done():
-    return tool("answer", {}, "收到。")
+    return bare_reply("收到。")
 
 
 async def send(db, patch, uid, pid, words, *calls, **kw):
@@ -73,7 +72,7 @@ async def no_production(database):
 async def test_signed_history_keeps_original_but_only_exposes_current_document(database, monkeypatch):
     uid = await _user(database)
     pid = await _project(database, uid)
-    _, first, _ = await send(database, monkeypatch, uid, pid, "制作宣传片。", present())
+    _, first, _ = await send(database, monkeypatch, uid, pid, "制作宣传片。", *present())
     entry = first["turn"]["delivery"]["blocks"][0]
     block = entry["block"]
     # Simulate a historical document signed with an extra copy of the shot text.
@@ -122,7 +121,7 @@ async def test_revision_compaction_replay_and_old_output(database, monkeypatch):
             )
         )
         await db.commit()
-    _, first, _ = await send(database, monkeypatch, uid, pid, "做一支宣传片，只看预览。", present())
+    _, first, _ = await send(database, monkeypatch, uid, pid, "做一支宣传片，只看预览。", *present())
     doc1 = first["turn"]["delivery"]["blocks"][0]["block"]
     words = "可以，但是开头别让人紧张。价格保留。"
     second_script = SCRIPT + " 开场先给收据，不要悬念。"
@@ -137,7 +136,7 @@ async def test_revision_compaction_replay_and_old_output(database, monkeypatch):
             {"kind": "approve", "quote": words, "document_id": "doc-wrong"},
         ),
         tool("insert_text", TEXT),
-        present(
+        *present(
             second_script,
             feedback={
                 "kind": "revise",
@@ -245,7 +244,7 @@ async def test_revision_compaction_replay_and_old_output(database, monkeypatch):
 async def test_partial_cannot_start_work(database, monkeypatch, reply):
     uid = await _user(database)
     pid = await _project(database, uid)
-    await send(database, monkeypatch, uid, pid, "做一支宣传片。", present())
+    await send(database, monkeypatch, uid, pid, "做一支宣传片。", *present())
     review, _, _ = await send(
         database,
         monkeypatch,
@@ -253,7 +252,8 @@ async def test_partial_cannot_start_work(database, monkeypatch, reply):
         pid,
         reply,
         tool("insert_text", TEXT),
-        tool("answer", {"feedback": {"kind": "partial", "quote": reply}}, "还要调整哪里？"),
+        tool("record_creative_decision", {"kind": "partial", "quote": reply}),
+        bare_reply("还要调整哪里？"),
     )
     assert review.pending and not review.can_make and review.decision.kind == "partial"
     await no_production(database)
@@ -297,7 +297,7 @@ async def test_voice_only_and_ordinary_commission_cannot_start(
         pid,
         "做一支宣传片。完整口播稿是「今天开始」。",
         tool(operation, args),
-        present(),
+        *present(),
     )
     assert "not authorized" in str(llm.calls[-1]["messages"])
     await no_production(database)
@@ -321,7 +321,7 @@ async def test_question_script_only_and_stale_version(database, monkeypatch):
         pid,
         "第一次购买的。",
         tool("insert_text", TEXT),
-        present(awaiting_approval=False),
+        *present(awaiting_approval=False),
     )
     assert not answer.can_make
     later, _, _ = await send(
@@ -333,7 +333,7 @@ async def test_question_script_only_and_stale_version(database, monkeypatch):
     async with database() as db:
         work, version = await project_timeline(db, await db.get(Project, pid))
         await db.commit()
-    await send(database, monkeypatch, uid, pid, "制作宣传片。", present())
+    await send(database, monkeypatch, uid, pid, "制作宣传片。", *present())
     async with database() as db:
         _, updated, _ = await apply_composition_edits(
             db,
@@ -362,7 +362,7 @@ async def test_style_and_joint_approval(database, monkeypatch, scope, tmp_path):
     renders = fake_png(monkeypatch, tmp_path)
     llm = ScriptedToolClient(
         [drawing(asset=IMG_SNAPSHOT), drawing(asset=IMG_SNAPSHOT),
-         present(review_scope=scope, frame_ids=["receipt"])],
+         *present(review_scope=scope, frame_ids=["receipt"])],
         streaming=True,
     )
     echo_frame_id(monkeypatch, llm)
@@ -385,7 +385,7 @@ async def test_style_and_joint_approval(database, monkeypatch, scope, tmp_path):
         review, _, llm = await send(
             database, monkeypatch, uid, pid, "可以",
             ToolGeneration(content="这是完整稿。", tool_calls=[]),
-            tool("read_style_frame", {"snapshot_id": sid}), tool("insert_text", TEXT), present(),
+            tool("read_style_frame", {"snapshot_id": sid}), tool("insert_text", TEXT), *present(),
         )
         assert "approved the visual direction only" in str(llm.calls[1]["messages"])
         assert review.basis.style and not review.can_make
@@ -446,14 +446,14 @@ async def test_multi_work_semantic_approval_and_wrong_document(database, monkeyp
         b, v2, _ = await apply_composition_edits(
             db, owner_id=uid, origin_project_id=pid, name="Beta", content=content_of(v1)
         )
-    _, first, _ = await send(database, monkeypatch, uid, pid, "Alpha 只看预览。", present())
+    _, first, _ = await send(database, monkeypatch, uid, pid, "Alpha 只看预览。", *present())
     _, second, _ = await send(
         database,
         monkeypatch,
         uid,
         pid,
         "Beta 只看预览。",
-        present("Beta 的画面放在窗前，听见雨声，只有品牌字。"),
+        *present("Beta 的画面放在窗前，听见雨声，只有品牌字。"),
     )
     doc_a, doc_b = [e["turn"]["delivery"]["blocks"][0]["block"]["id"] for e in (first, second)]
     review, _, _ = await send(
@@ -507,7 +507,7 @@ async def test_stop_and_resume_uses_same_approval_and_quote(database, monkeypatc
 
     uid = await _user(database, settings={"confirm_execution": "ask", "confirm_credits": "ask"})
     pid = await _project(database, uid)
-    await send(database, monkeypatch, uid, pid, "做一支宣传片，只看预览。", present())
+    await send(database, monkeypatch, uid, pid, "做一支宣传片，只看预览。", *present())
     review, envelope, llm = await send(
         database,
         monkeypatch,
@@ -589,13 +589,13 @@ async def test_unresolved_requires_representing_and_final_script_requires_both_t
 ):
     uid = await _user(database)
     pid = await _project(database, uid)
-    _, presented, _ = await send(database, monkeypatch, uid, pid, "做一支宣传片。", present(unresolved=["核对价格"]))
+    _, presented, _ = await send(database, monkeypatch, uid, pid, "做一支宣传片。", *present(unresolved=["核对价格"]))
     assert presented["turn"]["delivery"]["blocks"][0]["block"]["unresolved"] == ["核对价格"]
     review, _, client = await send(
         database, monkeypatch, uid, pid, "可以", tool("insert_text", TEXT), done()
     )
     assert review.pending and not review.can_make and review.unresolved == ["核对价格"]
-    assert {spec["function"]["name"] for spec in client.calls[0]["tools"]} <= {"answer", "ask_user"}
+    assert {spec["function"]["name"] for spec in client.calls[0]["tools"]} <= {"submit_proposal", "ask_user"}
     pid = await _project(database, uid)
     voice_only = "按定稿做，口播全文是今天开始。"
     _, _, llm = await send(
@@ -613,7 +613,7 @@ async def test_unresolved_requires_representing_and_final_script_requires_both_t
             },
         ),
         tool("insert_text", TEXT),
-        present(),
+        *present(),
     )
     assert "actual picture and sound" in str(llm.calls[1]["messages"])
     await no_production(database)
@@ -651,7 +651,7 @@ async def test_old_frame_and_foreign_evidence_cannot_join_revised_proposal(datab
     uid = await _user(database)
     pid = await _project(database, uid)
     other = await _project(database, uid)
-    _, original, _ = await send(database, monkeypatch, uid, pid, "制作产品短片。", present())
+    _, original, _ = await send(database, monkeypatch, uid, pid, "制作产品短片。", *present())
     sid, foreign = uuid4(), uuid4()
     async with database() as db:
         db.add(
@@ -696,9 +696,9 @@ async def test_old_frame_and_foreign_evidence_cannot_join_revised_proposal(datab
         uid,
         pid,
         "换一张图看看。",
-        present(frame_ids=[str(sid)]),
-        present(evidence_ids=[str(foreign)]),
-        present(
+        present(frame_ids=[str(sid)])[0],
+        present(evidence_ids=[str(foreign)])[0],
+        *present(
             "开头换成票据的侧面，保留右侧手指，保持旁白不变。",
             feedback={"kind": "revise", "quote": "换一张图看看。"},
         ),
@@ -735,7 +735,7 @@ async def test_direct_edit_then_media_quote_and_postproduction_document(database
     _, envelope, _ = await send(
         database, monkeypatch, uid, pid, words,
         tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
-        tool("insert_text", TEXT), present(awaiting_approval=False),
+        tool("insert_text", TEXT), *present(awaiting_approval=False),
     )
     turn = envelope["turn"]
     assert turn["delivery"]["blocks"][0]["block"]["content"] == SCRIPT

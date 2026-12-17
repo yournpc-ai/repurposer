@@ -15,7 +15,9 @@ CASES = SUITE["cases"]
 
 # Check attempted calls too. A rejected write is still a bad directing decision.
 BEFORE_PRODUCTION = {
-    "answer",
+    "submit_proposal",
+    "resolve_pending_question",
+    "record_creative_decision",
     "ask_user",
     "update_focus",
     "update_steps",
@@ -73,7 +75,7 @@ def inspect_turn(case, turn, events):
         ),
         "no_internal_labels": not check_internal_id_leaks(visible)
         and not re.search(
-            r"\b(ask_user|load_skill|review_pause|director_script|generate_voice|insert_program|awaiting_approval)\b",
+            r"\b(ask_user|submit_proposal|resolve_pending_question|load_skill|review_pause|director_script|generate_voice|insert_program|awaiting_approval)\b",
             visible,
         ),
     }
@@ -106,7 +108,7 @@ def inspect_turn(case, turn, events):
         if case.get("without_method"):
             checks["without_method"] = "load_skill" not in attempted
         checks["terminal"] = bool(accepted) and accepted[-1] == (
-            "ask_user" if end == "ask" else "answer"
+            "ask_user" if end == "ask" else "submit_proposal"
         )
         if end == "ask":
             checks["clarification"] = not docs and accepted.count("ask_user") == 1

@@ -490,7 +490,7 @@ async def test_shared_project_assets_visible_across_multiple_conversations_via_c
                     [
                         ToolGeneration(
                             content=reply_text,
-                            tool_calls=[ToolCall(id=f"ans_{conv_id[:6]}", name="answer", arguments={"pending_disposition": "none"})],
+                            tool_calls=[],
                         )
                     ]
                 )

@@ -73,7 +73,7 @@ def test_assemble_video_round_preserves_editor_context_when_pending_without_work
     })
     tool_names = {t.name for t in assembly.tools}
     assert "configure_timeline" in tool_names
-    assert "answer" in tool_names
+    assert {"submit_proposal", "resolve_pending_question"} <= tool_names
     assert "update_focus" in tool_names
     assert assembly.allow_bare_reply is True
     assert '"awaiting_media_authorization": true' in assembly.context
@@ -94,7 +94,7 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
         ),
         ToolGeneration(
             content="已切换为 Vox 报刊风格。",
-            tool_calls=[ToolCall(id="c_done", name="answer", arguments={"pending_disposition": "none"})],
+            tool_calls=[],
         ),
     ])
     agent = copy(intent_router)
@@ -104,8 +104,6 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
 
     async def execute(name, _params, _speech):
         executed.append(name)
-        if name == "answer":
-            return None
         return ToolObservation("ok", ok=True, context_lifetime="call", persist=False)
 
     result = await agent.call_loop(
@@ -113,8 +111,8 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
         on_loop_event=events.append,
         message="换成 Vox 风格",
     )
-    assert result.calls == ["update_focus", "configure_timeline", "answer"]
-    assert executed == ["update_focus", "configure_timeline", "answer"]
+    assert result.calls == ["update_focus", "configure_timeline"]
+    assert executed == ["update_focus", "configure_timeline"]
     declared = [e for e in events if isinstance(e, BatchDeclared)]
     assert len(declared) == 1
     assert [m.tool_name for m in declared[0].members] == ["configure_timeline"]
@@ -133,15 +131,14 @@ async def test_export_waits_for_iteration_after_batched_edit(export_first):
     agent.client = _PendingSideScriptedClient([
         ToolGeneration("Starting export", [export, edit] if export_first else [edit, export]),
         ToolGeneration("", [ToolCall(id="new", name="export_video", arguments={})]),
-        ToolGeneration("Done", [ToolCall(id="answer", name="answer", arguments={})]),
+        ToolGeneration("Done", []),
     ])
     executed, events, prose = [], [], []
     async def execute(name, params, speech):
         executed.append(name)
-        if name != "answer":
-            return ToolObservation("Saved", version_saved=name == edit.name)
+        return ToolObservation("Saved", version_saved=name == edit.name)
     result = await agent.call_loop(execute, on_loop_event=events.append, on_interim_prose=prose.append, message="Edit and export")
-    assert result.iterations == 3 and executed == [edit.name, export.name, "answer"]
+    assert result.iterations == 3 and executed == [edit.name, export.name]
     assert not prose
     assert any(m.get("tool_call_id") == "old" and "deferred" in m["content"]
                for m in agent.client.calls[1]["messages"])
@@ -185,7 +182,7 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
     ])]
     generations.extend(ToolGeneration("", [call("preview", i, ranges=[{"start_seconds": i, "end_seconds": i+1}])])
                        for i in range(count))
-    generations.append(ToolGeneration("Done", [call("answer", "end")]))
+    generations.append(ToolGeneration("Done", []))
     agent = copy(intent_router)
     agent.client = _PendingSideScriptedClient(generations)
     image = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,AA==")
@@ -194,12 +191,10 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
         if name == "preview":
             text = "观" * 120_001 if large_text and args.ranges[0].start_seconds == 0 else "Preview"
             return ToolObservation(text, images=(image,), project_text="Observed window")
-        if name != "answer":
-            return ToolObservation(name, context_lifetime="call", persist=False)
-        return None
+        return ToolObservation(name, context_lifetime="call", persist=False)
 
     result = await agent.call_loop(execute, message="Preview the cut")
-    assert result.tool_name == "answer"
+    assert result.tool_name is None and result.prose == "Done"
     tails = [[m for m in request["messages"] if m.get("tool_calls") or m["role"] == "tool"]
              for request in agent.client.calls]
     # Every fresh preview must be visible, even if the pixels match an older preview.
@@ -273,7 +268,7 @@ async def test_reopening_same_material_includes_pixels_after_first_observation_f
     agent.client = _PendingSideScriptedClient([
         ToolGeneration("", [ToolCall(id="first", name="prepare_video_materials", arguments=args)]),
         ToolGeneration("", [ToolCall(id="reopen", name="prepare_video_materials", arguments=args)]),
-        ToolGeneration("Done", [ToolCall(id="done", name="answer", arguments={})]),
+        ToolGeneration("Done", []),
     ])
 
     async def execute(name, params, speech):
@@ -282,7 +277,7 @@ async def test_reopening_same_material_includes_pixels_after_first_observation_f
         return None
 
     result = await agent.call_loop(execute, message="Check the screenshot again")
-    assert result.tool_name == "answer"
+    assert result.tool_name is None and result.prose == "Done"
     for request, latest in zip(agent.client.calls[1:], ["first", "reopen"], strict=True):
         receipts = {m["tool_call_id"]: m["content"] for m in request["messages"] if m["role"] == "tool"}
         if latest == "reopen":

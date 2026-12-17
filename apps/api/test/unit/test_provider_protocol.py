@@ -255,11 +255,11 @@ async def test_simple_tool_loop_uses_low_latency_thinking(monkeypatch, streaming
 
         async def generate_with_tools(self, **kwargs):
             calls.append(kwargs)
-            return ToolGeneration("done", [ToolCall(id="call-1", name="answer", arguments={})])
+            return ToolGeneration("done", [])
 
         async def generate_stream_with_tools(self, **kwargs):
             calls.append(kwargs)
-            return ToolGeneration("done", [ToolCall(id="call-1", name="answer", arguments={})])
+            return ToolGeneration("done", [])
 
     class Template:
         def render(self, **_kwargs):
@@ -275,7 +275,7 @@ async def test_simple_tool_loop_uses_low_latency_thinking(monkeypatch, streaming
         prompt="unused.j2",
         system="test",
         assemble=lambda **_kwargs: ({}, None),
-        tools=[tool_loop.ChatTool(name="answer", description="Finish", params_model=None)],
+        tools=[tool_loop.ChatTool(name="ask_user", description="Ask", params_model=None)],
         client=Client(),
     )
 
@@ -286,7 +286,7 @@ async def test_simple_tool_loop_uses_low_latency_thinking(monkeypatch, streaming
         return None
 
     result = await agent.call_loop(execute, on_delta=delta if streaming else None)
-    assert result.tool_name == "answer"
+    assert result.tool_name is None and result.prose == "done"
     assert len(calls) == 1 and calls[0]["thinking"] is False
 
 
@@ -334,9 +334,9 @@ async def test_repair_observation_leaves_speech_to_the_current_stage(monkeypatch
             calls.append(kwargs)
             if len(calls) == 1:
                 return ToolGeneration("I'll start production.", [ToolCall(
-                    id="invalid", name="answer", arguments={"title": "internal correction"},
+                    id="invalid", name="ask_user", arguments={"title": "internal correction"},
                 )])
-            return ToolGeneration("Production starts now.", [ToolCall(id="valid", name="answer", arguments={})])
+            return ToolGeneration("Production starts now.", [])
 
     class Template:
         def render(self, **_kwargs):
@@ -350,7 +350,7 @@ async def test_repair_observation_leaves_speech_to_the_current_stage(monkeypatch
     agent = tool_loop.ToolLoopAgent(
         name="repair-speech-seat", prompt="unused.j2", system="test",
         assemble=lambda **_kwargs: ({}, None),
-        tools=[tool_loop.ChatTool(name="answer", description="Finish", params_model=Args)],
+        tools=[tool_loop.ChatTool(name="ask_user", description="Ask", params_model=Args)],
         client=Client(),
     )
 
@@ -370,18 +370,18 @@ async def test_repair_observation_leaves_speech_to_the_current_stage(monkeypatch
 async def test_repair_notice_only_without_tool_calls(failure):
     from copy import copy
     from unittest.mock import AsyncMock
-    from app.agents.tool_loop import ChatTool, ToolObservation, ToolRejected
+    from app.agents.tool_loop import ChatTool, RoundAssembly, ToolObservation, ToolRejected
     from app.chat.intent import intent_router
     from app.providers.llm.base import ToolGeneration
     from test.support.db_helpers import ScriptedToolClient
 
     paired = failure in ("observation", "string")
     agent = copy(intent_router)
-    agent.tools = [ChatTool("draw", "Draw", None, terminal=False), ChatTool("answer", "Finish", None)]
+    agent.tools = [ChatTool("draw", "Draw", None, terminal=False), ChatTool("ask_user", "Ask", None)]
     agent.client = ScriptedToolClient([
         ToolGeneration("Premature answer" if failure == "bare" else "",
                        [ToolCall(id="bad", name="draw", arguments={})] if paired else []),
-        ToolGeneration("Done", [ToolCall(id="ok", name="answer", arguments={})]),
+        ToolGeneration("Done", []),
     ])
     repair, events = AsyncMock(), []
 
@@ -390,7 +390,11 @@ async def test_repair_notice_only_without_tool_calls(failure):
             return ToolObservation("invalid code", ok=False) if failure == "observation" else "invalid code"
 
     result = await agent.call_loop(execute, message="Draw", dialogue=[{"role": "user", "content": "Draw"}],
-                                   on_repair=repair, on_loop_event=events.append)
+                                   on_repair=repair, on_loop_event=events.append,
+                                   round_assembler=lambda tools, iteration, **_: RoundAssembly(
+                                       tools=tools, system="test",
+                                       missing_tool_feedback="Draw first." if not iteration else None,
+                                   ))
     repair.assert_awaited_once()
     assert [e for e in events if isinstance(e, ToolRejected)] == result.rejections
     assert len(result.rejections) == 1 and result.prose == "Done"
