@@ -318,3 +318,29 @@ test("camera and numeric motion have closed, disjoint targets and bounded parame
   assert.equal(videoSpecSchema.safeParse({...spec, tracks: [{...spec.tracks[0],
     clips: [follower, {...clip, parent_clip_id: "other"}]}]}).success, false);
 });
+
+test("device frames and shape paint are optional, bounded and closed", () => {
+  const base = textSpec(), track = base.tracks[0], clip = track.clips[0];
+  const {object_id, layout, transform, opacity} = clip.object;
+  const visual = {object_id, layout, transform, opacity};
+  const parse = (object: object) => videoSpecSchema.safeParse({...base, tracks: [{...track, clips: [
+    {...clip, animations: [], object, source: "fit" in object ? {url: "ui.png", digest: "a".repeat(64)} : null},
+  ]}]});
+  const media = (device_frame: string) => parse({...visual, kind: "image", fit: "contain", frame: {device_frame}});
+  for (const name of ["none", "iphone", "browser"]) assert.ok(media(name).success);
+  assert.equal(media("tablet").success, false);
+
+  const shape = {...visual, kind: "shape", shape: "rect", fill: "#FFFFFF", stroke: "#334455",
+    stroke_width: 2, corner_radius: 16, path: null};
+  const plain = parse(shape);
+  assert.ok(plain.success);
+  const paint = {fill_opacity: 0, stroke_opacity: 1, shadow: "elevated", backdrop_blur: 40};
+  for (const key of Object.keys(paint)) assert.ok(!(key in plain.data.tracks[0].clips[0].object));
+  assert.ok(parse({...shape, ...paint}).success);
+  assert.ok(parse({...shape, shadow: "soft", backdrop_blur: 0}).success);
+  for (const invalid of [{fill_opacity: -0.1}, {fill_opacity: 1.1}, {stroke_opacity: NaN},
+    {stroke_opacity: -1}, {stroke_opacity: 1.01}, {shadow: "hard"}, {backdrop_blur: -1},
+    {backdrop_blur: 41}, {backdrop_blur: Infinity}]) {
+    assert.equal(parse({...shape, ...invalid}).success, false);
+  }
+});

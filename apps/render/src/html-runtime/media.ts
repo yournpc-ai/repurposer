@@ -97,7 +97,15 @@ function applyKeying(ctx: CanvasRenderingContext2D, width: number, height: numbe
   ctx.putImageData(img, 0, 0);
 }
 
-function mediaPainter(canvas: HTMLCanvasElement, effects: Effect, fit: "cover" | "contain",
+type Size = {width: number; height: number};
+
+function fittedBox(layout: Size, sw: number, sh: number, fit: "cover" | "contain") {
+  const scale = (fit === "cover" ? Math.max : Math.min)(layout.width / sw, layout.height / sh);
+  const width = sw * scale, height = sh * scale;
+  return {left: (layout.width - width) / 2, top: (layout.height - height) / 2, width, height};
+}
+
+function mediaPainter(canvas: HTMLCanvasElement, layout: Size, effects: Effect, fit: "cover" | "contain",
   crop?: {x:number;y:number;width:number;height:number}, fx?: VideoVisualFx) {
   const { width, height } = canvas;
   const tile = effects.mirror_tile && mirrorTile({ ...effects.mirror_tile, canvas: [width, height] });
@@ -109,10 +117,12 @@ function mediaPainter(canvas: HTMLCanvasElement, effects: Effect, fit: "cover" |
     const h = image instanceof HTMLVideoElement ? image.videoHeight : image.naturalHeight;
     const c = crop ?? { x: 0, y: 0, width: 1, height: 1 };
     const sw = w * c.width, sh = h * c.height;
-    const scale = (fit === "cover" ? Math.max : Math.min)(width / sw, height / sh);
+    const box = fittedBox(layout, sw, sh, fit);
     const sc = source.getContext("2d")!;
     sc.clearRect(0, 0, width, height);
-    sc.drawImage(image, w * c.x, h * c.y, sw, sh, (width-sw*scale)/2, (height-sh*scale)/2, sw*scale, sh*scale);
+    // Layout pixels can be fractional while the canvas backing store must be integral.
+    const sx = width / layout.width, sy = height / layout.height;
+    sc.drawImage(image, w * c.x, h * c.y, sw, sh, box.left*sx, box.top*sy, box.width*sx, box.height*sy);
     if (fx?.chroma_key || fx?.luma_key) applyKeying(sc, width, height, fx);
     let plane = source;
     if (tile) {
@@ -157,7 +167,7 @@ export function createMedia(clip: VideoClip, spec: VideoSpec, offline: boolean) 
   const fx = obj.visual_fx;
   const composite = clip.primitives?.mirror_tile || clip.primitives?.motion_blur || crop || fx?.chroma_key || fx?.luma_key;
   const canvas = composite && canvasOf(obj.layout.width, obj.layout.height);
-  const paint = canvas && mediaPainter(canvas, clip.primitives ?? {}, obj.fit, crop, fx);
+  const paint = canvas && mediaPainter(canvas, obj.layout, clip.primitives ?? {}, obj.fit, crop, fx);
   let loaded: Promise<void> | undefined;
   if (video) {
     video.preload = "auto"; video.muted = true; video.playsInline = true;
@@ -165,10 +175,18 @@ export function createMedia(clip: VideoClip, spec: VideoSpec, offline: boolean) 
   } else if (obj.kind !== "video") { image.src = clip.source.url; loaded = image.decode(); }
   if (paint && loaded) loaded = loaded.then(() => checkReadable(element));
   const style = (canvas || element).style;
-  Object.assign(style, { width: "100%", height: "100%", objectFit: obj.fit });
+  Object.assign(style, { width: "100%", height: "100%", objectFit: canvas ? "fill" : obj.fit });
   let previous: string | undefined;
   return {
     element: canvas || element,
+    isCanvas: Boolean(canvas),
+    contentBox() {
+      const {width, height} = obj.layout;
+      const sw = (video ? video.videoWidth : image.naturalWidth) * (crop?.width ?? 1);
+      const sh = (video ? video.videoHeight : image.naturalHeight) * (crop?.height ?? 1);
+      return obj.fit === "contain" && sw && sh ? fittedBox(obj.layout, sw, sh, obj.fit)
+        : {left: 0, top: 0, width, height};
+    },
     async draw(frame: number, override?: string) {
       if (loaded) await loaded;
       if (video) {

@@ -3,7 +3,7 @@ name: minimalist-product-ad
 description: SaaS and App promo films, website launches, product launches, feature demos and walkthroughs. Move from 3D UI to virtual camera close-ups at 60fps with translucent data overlays.
 license: Proprietary
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   visibility: public
   capabilities: [website_capture, generate_video]
   prompt_placeholder:
@@ -23,7 +23,9 @@ metadata:
 
 ## 60fps 电影级产品片镜头工艺
 
-**活界面优先。** 官网能滚动或交互时，开工后优先用 `capture_web(record_clips=...)` 录一段 3–8 秒的 60fps 真实操作，用 `insert_visual` 入轨做核心演示镜。让观众看见滚动如何停在入口、悬停或点击后界面如何回应。
+**先挑官网原生素材。** 优先用 `prepare_video_materials` 自动提取的 `<video>` 真实演示片、`<img>` 透明 UI 切图和 `<svg>` 官方商店徽章。缺少关键动作时，用 `capture_web(record_clips=...)` 录一段 3–8 秒的 60fps 真实操作，留住点击后的反馈。
+
+**让界面有层次。** 手机或网页画面优先用 `insert_visual` 的 `device_frame="iphone" | "browser"` 加自适应外框。特性卡、步骤条用 `insert_shape` 配柔和投影 `shadow="soft"`，用 `fill_opacity` 调整通透度，背景繁杂时适量加 `backdrop_blur`。按阅读顺序错峰入场。
 
 **让景别跟着问题走。** 别把一串功能剪成「左字右卡」的中景循环。假如实录里点一下「按日」就能看到每天的订单曲线，试试让观众自己找出答案。
 
@@ -35,12 +37,12 @@ metadata:
 
 **让标注跟着证据走。** 高亮框、价格或状态角标、手绘圈和箭头独立落层，用 `parent_clip_id` 绑定主卡片，随它一起移动、缩放和倾转。
 
-只有静图作证时，沿单个组件边界裁准，绝不把相邻卡片的残边裁进画框。需要指引时，用 `insert_program` 叠一层极轻的透明 `ProgramObject`。用 `d3` 沿原图定位，用 `motion` 按 `ctx.localTime` 采样，让扫线沿曲线走到峰值，或在点击处泛起一圈波纹。保留原始曲线和读数，绝不重画整张假 UI。
+只有整页截图可用时，沿单个组件边界裁准，绝不把相邻卡片的残边裁进画框。需要指引时，用 `insert_program` 叠一层极轻的透明 `ProgramObject`。用 `d3` 沿原图定位，用 `motion` 按 `ctx.localTime` 采样，让扫线沿曲线走到峰值，或在点击处泛起一圈波纹。保留原始曲线和读数，绝不重画整张假 UI。
 
-**换幕不露空帧。** 各幕全屏底板在同一条 `main` 轨首尾贴齐，用 `set_transition` 衔接。也可在切点用 `set_camera` 急推穿镜，配合运动图层的 `velocity_blur`，让下一幕从同一焦点接住动势。
+**沿视线换幕。** 默认硬切或短柔溶（`crossfade`），用局部推拉和元素错峰接力。比如镜头推近按钮，点击时硬切到同一位置的结果，读数落稳后再带出说明。别让主体提前退光，留下空底板做全屏特效。
 
-**让声音落在动作上。** 多张卡片依次入场时，把 `clip_ids` 按阅读顺序交给 `animate_object`，用 `stagger_seconds` 错峰。手写关键帧用 `spring_snappy` 利落停住或 `spring_smooth` 平稳收势，高速位移时适量加 `velocity_blur`。
+多张卡片依次入场时，把 `clip_ids` 按阅读顺序交给 `animate_object`，用 `stagger_seconds` 错峰。手写关键帧用 `spring_snappy` 利落停住或 `spring_smooth` 平稳收势，高速位移时适量加 `velocity_blur`。
 
-焦点落位时，可用 `insert_sfx` 把一声触碰对准点击，或让一声轻呼的峰值对准停镜，增益从 `-16 ~ -20 dB` 试起。实录里已有清楚的反馈声就保留原声。
+**让声音落在动作上。** 焦点落位时，可用 `insert_sfx` 把一声触碰对准点击，或让一声轻呼的峰值对准停镜，增益从 `-16 ~ -20 dB` 试起。实录里已有清楚的反馈声就保留原声。
 
 **守住 1px 界面锐度。** 按画面明暗和底纹选字幕。白底用 `clean`，自动呈现零阴影深墨字。明暗交错时可用 `glass` 毛玻璃胶囊，避开按钮和读数。极简白底、SaaS 界面与高密度数据表严禁调用 `set_post_process`。

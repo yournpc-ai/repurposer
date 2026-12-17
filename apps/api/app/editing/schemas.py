@@ -213,6 +213,7 @@ class VisualFrame(BaseModel):
     border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None)
     border_width: float = Field(default=0.0, ge=0.0, le=32.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     shadow: Literal["none", "soft", "elevated"] = Field(default="none", exclude_if=lambda v: v == "none")
+    device_frame: Literal["none", "iphone", "browser"] = Field(default="none", exclude_if=lambda v: v == "none")
 
 
 class ChromaKey(BaseModel):
@@ -621,6 +622,10 @@ class ShapePatch(BaseModel):
     fill: str | None = Field(default="#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
     stroke: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     stroke_width: float = Field(default=0.0, ge=0, le=200)
+    fill_opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 1.0)
+    stroke_opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 1.0)
+    shadow: Literal["none", "soft", "elevated"] = Field(default="none", exclude_if=lambda v: v == "none")
+    backdrop_blur: float = Field(default=0.0, ge=0.0, le=40.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     corner_radius: float = Field(default=0.0, ge=0, le=1000)
     path: PathData | None = Field(default=None, max_length=4096)
 
@@ -1184,6 +1189,9 @@ class Track(BaseModel):
     kind: TrackKind
     role: TrackRole = Field(description="语义角色。多个轨道可共享角色，同时出现的视觉对象需要独立轨道。")
     order: int = Field(ge=0)
+    # Authoring intent survives order shifts. Untagged overlays cannot safely be repacked.
+    overlay_layer: Literal["above_main", "below_captions", "top"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    overlay_order: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
     clips: list[Clip] = Field(default_factory=list, description="一条时序轨道内各片段的范围不得重叠。要同时展示视觉对象，使用不同轨道并指定不同 order。")
 
     @field_validator("clips", mode="before")

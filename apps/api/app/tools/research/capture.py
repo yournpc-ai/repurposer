@@ -33,6 +33,7 @@ import tempfile
 import contextlib
 import hashlib
 import ipaddress
+import io
 import re
 import shutil
 import socket
@@ -46,6 +47,7 @@ from uuid import UUID
 
 import httpx
 import structlog
+from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import settings
@@ -1065,9 +1067,15 @@ _JS_ELEMENTS = r"""() => {
     }
     for (const m of document.querySelectorAll('img,video,canvas,svg,picture')) {
         if (m.closest('svg') && m.tagName.toLowerCase() !== 'svg' || m.tagName === 'IMG' && m.closest('picture')) continue;
-        const r = m.getBoundingClientRect();
-        if (!vis(m, r) || r.width * r.height < W * H * 0.02) continue;
-        out.push({kind: m.tagName === 'VIDEO' ? 'video' : 'image', text: m.getAttribute('alt') || m.getAttribute('aria-label') || '', selector: selectorOf(m), main: !!m.closest('main'), ...box(r), ...(covered(m, r) ? {covered: true} : {})});
+        const img = m.querySelector('img') || m;
+        const r = img.getBoundingClientRect();
+        const label = img.alt || m.getAttribute('aria-label') || img.getAttribute('aria-label') || '';
+        const named = /badge|logo|icon|app[-_ ]?store|google[-_ ]?play|widget/i.test(
+            [label, img.currentSrc, img.src, m.id, m.closest('button,a')?.getAttribute('aria-label')].join(' '));
+        if (!vis(img, r)) continue;
+        if (m.tagName === 'CANVAS' ? r.width * r.height < W * H * 0.02
+            : !named && (r.width < 28 || r.height < 28)) continue;
+        out.push({kind: m.tagName === 'VIDEO' ? 'video' : 'image', text: label, selector: selectorOf(m), main: !!m.closest('main'), ...box(r), ...(covered(m, r) ? {covered: true} : {})});
     }
     return out.sort((a, b) => a.y - b.y || a.x - b.x);
 }"""
@@ -1219,7 +1227,10 @@ class CaptureOutput(BaseModel):
     output_id: str = Field(pattern=_CAPTURE_ID)
     state_id: str = Field(pattern=_CAPTURE_ID)
     kind: Literal["page", "elements", "blank_plate"]
-    target_ids: list[str] = Field(default_factory=list, max_length=_CAPTURE_MAX_TARGETS)
+    target_ids: list[str] = Field(
+        default_factory=list, max_length=_CAPTURE_MAX_TARGETS,
+        description='kind="elements" 必须且仅传 1 个 target_id，多个元素拆成多条 outputs。kind="blank_plate" 可传 1–8 个 target_ids。kind="page" 不传。',
+    )
     coverage: Literal["viewport", "full"] = "viewport"
     scale: Literal[2, 4] = 2
     transparent: bool = False
@@ -1496,9 +1507,11 @@ def bind_capture_plan(
             if not selectors:
                 present = any(element.get("id") == target.element_id
                               for view in meta.get("views") or [] for element in view.get("elements") or [])
-                if present:
-                    raise ValueError(f"target {target.target_id!r} element {target.element_id!r} is captured but lacks a DOM selector for recapture")
-                raise ValueError(f"target {target.target_id!r} names an uncaptured element")
+                if not present:
+                    raise ValueError(f"target {target.target_id!r} names an uncaptured element")
+                # The frozen box is usable locally. Only a browser recapture needs a selector.
+                targets.append(target.model_copy(update={"selector": None}))
+                continue
             if len(set(selectors)) != 1:
                 raise ValueError(f"target {target.target_id!r} is ambiguous across captured views")
             target = target.model_copy(update={"selector": selectors[0]})
@@ -1629,6 +1642,18 @@ class ShotCapture:
 
 
 @dataclass
+class NativeMediaAsset:
+    media_id: str
+    role: str
+    title: str
+    png: bytes
+    width: int
+    height: int
+    has_alpha: bool
+    source_url: str
+
+
+@dataclass
 class BrowserCapture:
     """The enhanced products of one settled browser session."""
 
@@ -1638,6 +1663,8 @@ class BrowserCapture:
     element_images: dict[str, bytes]
     discovered: list[str]
     css_facts: dict[str, Any] | None = None
+    recordings: dict[str, bytes] = field(default_factory=dict)
+    native_media: list[NativeMediaAsset] = field(default_factory=list)
 
 
 _JS_CSS_FACTS = r"""() => {
@@ -2012,11 +2039,135 @@ async def _preload(page: Any) -> int:
     return await page.evaluate("() => document.documentElement.scrollHeight")
 
 
+_JS_NATIVE_MEDIA = r"""() => {
+    const videos = new Set(), images = new Map();
+    for (const video of document.querySelectorAll('video')) {
+        const urls = [video.currentSrc, video.src, ...Array.from(video.querySelectorAll('source[src]'), s => s.src)]
+            .filter(url => /^https?:/i.test(url));
+        const url = urls.find(u => /\.mp4(?:[?#]|$)/i.test(u)) || urls[0];
+        if (url) videos.add(url);
+        if (videos.size === 4) break;
+    }
+    const nodes = document.querySelectorAll('img,svg');
+    for (const [index, el] of nodes.entries()) {
+        const inline = el.localName === 'svg';
+        if (inline && el.ownerSVGElement) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 5 || r.height < 5 || !el.checkVisibility({opacityProperty:true, visibilityProperty:true})) continue;
+        const url = inline ? location.href.split('#')[0] + '#svg-' + index : el.currentSrc || el.src;
+        if (!/^https?:/i.test(url) || images.has(url)) continue;
+        const svg = inline || /\.svg(?:[?#]|$)/i.test(url);
+        if (svg) {
+            if (!inline && (!el.complete || !el.naturalWidth)) continue;
+            if (r.width < 28 || r.height < 20 || r.width > 640 || r.height > 640) continue;
+        } else if (el.naturalWidth < 48 || el.naturalHeight < 24) continue;
+        const label = (el.alt || el.getAttribute('aria-label') || el.querySelector('title')?.textContent || '').trim();
+        const hint = [label, url, el.id, el.closest('a,button')?.getAttribute('aria-label')].join(' ');
+        const badge = /badge|app[-_ ]?store|google[-_ ]?play/i.test(hint);
+        const icon = /icon|logo/i.test(hint);
+        const ui = /widget|screen|mockup|hero|island|activity|quicklog|session/i.test(hint);
+        const role = badge ? 'badge' : (icon || inline) ? 'icon' : ui || !/\.jpe?g(?:[?#]|$)/i.test(url) ? 'ui_asset' : 'photo';
+        const priority = badge ? 4 : (ui || icon) ? 3 : r.width * r.height >= 16000 ? 2 : 1;
+        images.set(url, {url, index, svg, role, priority, title: label.slice(0, 120)});
+    }
+    return {videos: [...videos], images: [...images.values()].sort((a,b) => b.priority - a.priority).slice(0,16)};
+}"""
+
+
+async def _native_bytes(page: Any, url: str, *, timeout: int, limit: int) -> bytes:
+    # Keep the browser context proxy and validate redirects before following them.
+    for _ in range(_MAX_REDIRECTS + 1):
+        check_url_policy(url)
+        response = await page.context.request.get(url, timeout=timeout, max_redirects=0)
+        try:
+            if response.status in (301, 302, 303, 307, 308):
+                url = urljoin(url, response.headers["location"])
+                continue
+            if response.ok:
+                data = await response.body()
+                if 0 < len(data) <= limit:
+                    return data
+            raise CaptureError("native media response invalid or over budget")
+        finally:
+            await response.dispose()
+    raise CaptureError("too many native media redirects")
+
+
+def _native_png(data: bytes, item: dict[str, Any]) -> NativeMediaAsset:
+    with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as image:
+        w, h = image.size
+        if w < 48 or h < 24 or w * h > 24_000_000:
+            raise ValueError("invalid native image dimensions")
+        alpha = "A" in image.getbands() or "transparency" in image.info
+        buf = io.BytesIO()
+        image.convert("RGBA" if alpha else "RGB").save(buf, format="PNG")
+    url = item["url"]
+    return NativeMediaAsset(
+        media_id="native-" + hashlib.sha256(url.encode()).hexdigest()[:16],
+        role=item["role"], title=item["title"] or Path(unquote(urlparse(url).path)).stem[:120] or item["role"],
+        png=buf.getvalue(), width=w, height=h, has_alpha=alpha, source_url=url,
+    )
+
+
+async def _capture_native_media(page: Any, recordings: dict[str, bytes], images: list[NativeMediaAsset]) -> None:
+    candidates = await page.evaluate(_JS_NATIVE_MEDIA)
+    downloads = asyncio.Semaphore(4)
+    svg_lock = asyncio.Lock()
+    decodes = asyncio.Semaphore(2)
+    limit = 8 * 1024 * 1024
+
+    async def video(index: int, url: str) -> None:
+        try:
+            async with downloads:
+                data = await _native_bytes(page, url, timeout=15000, limit=25 * 1024 * 1024)
+            if len(data) >= 1024 and b"ftyp" in data[:64]:
+                stem = Path(unquote(urlparse(url).path)).stem
+                recordings[f"video-{index}-{stem[:80]}"] = data
+        except Exception as exc:
+            logger.debug("web_native_video_skipped", error=str(exc))
+
+    async def image(item: dict[str, Any]) -> None:
+        try:
+            if item["svg"]:
+                # Only one isolation stylesheet can be active on the settled 2x page.
+                async with svg_lock:
+                    check_url_policy(item["url"])
+                    node = page.locator("img,svg").nth(item["index"])
+                    await node.evaluate(_JS_ISOLATE_CUTOUT, timeout=2000)
+                    try:
+                        data = await node.screenshot(
+                            omit_background=True, animations="disabled", scale="device", timeout=3000,
+                            style="[data-repurposer-capture-cutout]{background:transparent!important;"
+                                  "box-shadow:none!important;filter:none!important}",
+                        )
+                    finally:
+                        await page.evaluate(_JS_RESTORE_CUTOUT)
+            else:
+                async with downloads:
+                    data = await _native_bytes(page, item["url"], timeout=12000, limit=limit)
+            async with decodes:
+                asset = await asyncio.to_thread(_native_png, data, item)
+            if len(asset.png) <= limit:
+                images.append(asset)
+        except Exception as exc:
+            logger.debug("web_native_image_skipped", error=str(exc))
+
+    order = {item["url"]: i for i, item in enumerate(candidates["images"])}
+    try:
+        await asyncio.gather(
+            *(video(i, url) for i, url in enumerate(candidates["videos"][:4])),
+            *(image(item) for item in candidates["images"][:16]),
+        )
+    finally:
+        images.sort(key=lambda asset: order[asset.source_url])
+
+
 async def _capture_visuals_with_policy(
     url: str, chrome: str, *, viewport: tuple[int, int] | None = None
 ) -> BrowserCapture:
     """Capture settled DOM copy, 2× page/view images and camera candidates
     behind the policy proxy, in a throwaway credential-free context."""
+    deadline = asyncio.get_running_loop().time() + settings.web_capture_timeout_seconds
     vp_width, vp_height = viewport or (WINDOW_WIDTH, WINDOW_HEIGHT)
     proxy = _PolicyProxy(
         max_requests=settings.web_capture_max_requests,
@@ -2146,7 +2297,17 @@ async def _capture_visuals_with_policy(
                     )
                 if discovered:
                     logger.info("web_capture_discovered", url=url, pages=discovered)
+                recordings: dict[str, bytes] = {}
+                native_media: list[NativeMediaAsset] = []
+                # Optional downloads must never consume the deadline for returning settled shots.
+                try:
+                    async with asyncio.timeout_at(deadline - 2):
+                        await _capture_native_media(page, recordings, native_media)
+                except Exception as exc:
+                    logger.warning("web_native_media_incomplete", error=str(exc))
                 return BrowserCapture(
+                    recordings=dict(sorted(recordings.items())),
+                    native_media=native_media,
                     research=research,
                     shots=shots,
                     page=page_capture,
@@ -3032,6 +3193,7 @@ class CaptureOutcome:
     capture_issue_count: int = 0
     capture_issues_truncated: bool = False
     css_facts: dict[str, Any] | None = None
+    native_media: list[NativeMediaAsset] = field(default_factory=list)
 
 
 async def capture_shots(plan: CapturePlan) -> CaptureOutcome:
@@ -3108,6 +3270,8 @@ async def capture_page(
     page_capture: PageCapture | None = None
     element_images: dict[str, bytes] = {}
     css_facts: dict[str, Any] | None = None
+    recordings: dict[str, bytes] = {}
+    native_media: list[NativeMediaAsset] = []
     chrome = resolve_chrome_path()
     if chrome is None:
         logger.warning("web_capture_chrome_missing", url=url)
@@ -3127,6 +3291,8 @@ async def capture_page(
             page_capture = browser_capture.page
             element_images = browser_capture.element_images
             css_facts = browser_capture.css_facts
+            recordings = browser_capture.recordings
+            native_media = browser_capture.native_media
         except Exception as e:  # noqa: BLE001 — the visuals half degrades
             logger.warning("web_capture_screenshot_failed", url=url, error=str(e))
             shots, discovered = [], []
@@ -3145,6 +3311,8 @@ async def capture_page(
         page=page_capture,
         element_images=element_images,
         css_facts=css_facts,
+        recordings=recordings,
+        native_media=native_media,
     )
 
 

@@ -769,3 +769,89 @@ async def test_clean_provider_frame(database, monkeypatch, tmp_path, size):
 
     assert actual != jpeg(labelled)
     assert actual == jpeg(clean)
+
+
+async def test_native_web_resources_and_tight_cutout(database, monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    from app.editing.advanced_ops import build_insert_visual_ops
+    from app.models.schemas import PrepareVideoMaterialsArgs
+    from app.pipeline import web_capture
+    from app.tools.research.capture import CaptureOutcome, NativeMediaAsset, ShotCapture, extract_research
+    from app.tools.video import design, preparation
+    from test.support.composition_fixtures import base_content
+
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
+    bind_test_database(monkeypatch, database)
+    owner = await _user(database)
+    project = await _project(database, owner)
+    url = "https://store.example.test/"
+    asset = Asset(id=uuid4(), user_id=owner, project_id=project, type=AssetType.WEB_PAGE,
+                  processing_status=AssetStatus.COMPLETED, title="Store", meta={"capture_url": url})
+
+    def png(image):
+        buf = io.BytesIO()
+        image.save(buf, "PNG")
+        return buf.getvalue()
+
+    fold = png(screen("plan"))
+    badge = png(Image.new("RGBA", (120, 40), (80, 0, 0, 120)))
+    movie = clip("new")
+    outcome = CaptureOutcome(
+        research=extract_research("<title>Store</title>", url), final_url=url, screenshot=fold, text="Store",
+        shots=[ShotCapture(y=0, heading="Store", png=fold),
+               ShotCapture(y=0, heading="Logo", png=badge, view_id="logo", artifact_role="cutout",
+                           transparent=True, output_id="logo")],
+        native_media=[NativeMediaAsset("app", "badge", "App Store", badge, 120, 40, True, url + "app.svg"),
+                      NativeMediaAsset("extra", "icon", "Extra", fold, 768, 384, False, url + "extra.png")],
+        recordings={"demo": movie},
+    )
+    monkeypatch.setattr(web_capture, "capture_page", AsyncMock(return_value=outcome))
+    monkeypatch.setattr(settings, "web_capture_max_bytes", len(fold) + len(movie) + 2 * len(badge))
+    asset.meta = (await web_capture.web_capture_processor(asset, None)).meta
+    assert len(asset.meta["native_media"]) == 1
+    async with database() as db:
+        db.add(asset)
+        await db.commit()
+
+    video_bytes = AsyncMock(wraps=preparation._snapshot_video_bytes)
+    monkeypatch.setattr(preparation, "_snapshot_video_bytes", video_bytes)
+    result, images = await design.prepare_video_materials(
+        owner_id=owner, project_id=project, args=PrepareVideoMaterialsArgs(material_asset_ids=[asset.id]),
+    )
+    assert video_bytes.await_args.kwargs["allow_transcription"] is False
+    assert len(images) == result["media_files"] == 1
+    web, view, cutout, video, native = result["resources"]
+    assert video["kind"] == "video" and video["clip_source"]["source_range"]["end"] > 0
+    assert native["origin"] == "web_native_media" and native["role"] == "badge"
+    assert native["title"] == "App Store" and native["has_alpha"] is True
+    assert native["web_snapshot_id"] == video["web_snapshot_id"] == web["snapshot_id"]
+    assert len({r["snapshot_id"] for r in result["resources"]}) == 5
+    assert cutout["transparent"] and cutout["coordinate_space"] == "cutout_pixels"
+    assert view["consumption"] == "image_resource"
+    for row in (cutout, native):
+        assert row["consumption"] == "image_resource" and (row["width"], row["height"]) == (120, 40)
+        assert await storage.read(row["fixed_resource"]["path"]) == badge
+    async with database() as db:
+        for row in (native, cutout, video):
+            snapshot = await db.get(SourceSnapshot, UUID(row["snapshot_id"]))
+            assert snapshot.origin_project_id == project and snapshot.owner_id == owner
+            assert snapshot.digest == row["digest"] and snapshot.kind == row["kind"]
+            ops, _ = build_insert_visual_ops(
+                base_content(), source_id=snapshot.id, source_kind=snapshot.kind,
+                source_digest=snapshot.digest, source_meta=snapshot.meta,
+                source_duration_ticks=snapshot.duration_ticks, identity=snapshot.id.hex,
+                start_seconds=0, end_seconds=1, layout_preset="fullscreen",
+                **({"source_start_seconds": 0, "source_end_seconds": 1} if row is video else {}),
+            )
+            assert ops[-1].clip.source.snapshot_id == snapshot.id
+            assert ops[-1].clip.object.crop is None
+
+    llm, _ = await scripted_chat(
+        database, monkeypatch, owner, project, "查看商店徽章。",
+        [tool("prepare_video_materials", {"material_reads": [{"snapshot_id": native["snapshot_id"]}]},
+              call_id="badge"), bare_reply("已查看。")],
+    )
+    parts = observation(llm.calls[1], "badge")
+    assert len([part for part in parts if part["type"] == "image_url"]) == 1
+    assert native["snapshot_id"] in parts[0]["text"]

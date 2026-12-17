@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
+import json
 import math
 import re
 import time
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
-from uuid import UUID
+from urllib.parse import urlparse
+from uuid import UUID, uuid5
 
 import structlog
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +32,7 @@ from app.tools.research.capture import (
     CaptureRequest,
     capture_plan_digest,
     compile_capture_request,
+    css_pixel_box,
 )
 from app.tools.video.preparation import (
     snapshot_audio_asset,
@@ -35,6 +41,10 @@ from app.tools.video.preparation import (
     snapshot_video_asset,
     snapshot_video_output,
     snapshot_web_asset,
+    snapshot_web_image_resources,
+    snapshot_web_native_media,
+    snapshot_web_recordings,
+    store_source_bytes,
 )
 
 logger = structlog.get_logger()
@@ -645,6 +655,104 @@ async def _fixed_media_inputs(
     return items
 
 
+async def _try_local_crop_capture_plan(
+    db: AsyncSession, *, owner_id: UUID, project_id: UUID, source: SourceSnapshot,
+    request: CaptureRequest, plan: CapturePlan,
+) -> SourceSnapshot | None:
+    """Derive static outputs from a single frozen full-page PNG, or defer the whole plan."""
+    from app.editing.sources import register_snapshot
+    from app.providers import storage
+
+    meta = source.meta or {}
+    page = meta.get("page")
+    if (request.record_clips or not request.outputs or any(state.actions for state in request.states)
+            or not isinstance(page, dict) or not isinstance(page.get("storage_key"), str)
+            or not page["storage_key"].strip()
+            or (request.route or "/") != (urlparse(meta.get("canonical_url") or "").path or "/")):
+        return None
+
+    dpr = page.get("device_scale_factor")
+    if not isinstance(dpr, (float, int)) or not math.isfinite(dpr) or dpr <= 0:
+        return None
+    targets = {t.target_id: t for t in plan.targets}
+    artifacts = {a.output_id: a for a in plan.artifacts if a.output_id}
+    views = []
+    boxes = []
+    for output in request.outputs:
+        if (output.kind != "elements" or output.transparent or output.scale > dpr
+                or len(output.target_ids) != 1):
+            return None
+        target = targets[output.target_ids[0]]
+        if target.all or not target.element_id:
+            return None
+        matches = [e for v in meta.get("views") or [] for e in v.get("elements") or []
+                   if e.get("id") == target.element_id]
+        if len(matches) != 1:
+            return None
+        element = matches[0]
+        css = element.get("css_box")
+        if not isinstance(css, dict) or not all(
+            type(css.get(k)) in (int, float) and math.isfinite(css[k] * dpr)
+            for k in ("x", "y", "width", "height")
+        ):
+            return None
+        pixels = css_pixel_box(css, dpr)
+        x, y = pixels["x"], pixels["y"]
+        left, top = round(x), round(y)
+        right, bottom = round(x + pixels["width"]), round(y + pixels["height"])
+        if css["x"] < 0 or css["y"] < 0 or left >= right or top >= bottom:
+            return None
+        boxes.append((left, top, right, bottom))
+        views.append({
+            "view_id": output.output_id, "output_id": output.output_id, "state_id": output.state_id,
+            "artifact_role": "cutout", "paired_view_id": artifacts[output.output_id].paired_view_id,
+            "target_id": target.target_id, "target_ids": output.target_ids, "target_element_id": target.element_id,
+            "transparent": False, "width": right - left, "height": bottom - top,
+            "device_scale_factor": dpr, "route": plan.route, "actions": [],
+            "region_text": element.get("text") or "", "region_text_truncated": len(element.get("text") or "") >= 90,
+            "elements": [{**element, "pixel_box": pixels, "target_id": target.target_id}],
+        })
+
+    def crop(data: bytes) -> list[bytes]:
+        if page.get("digest") and hashlib.sha256(data).hexdigest() != page["digest"]:
+            raise ValueError("frozen page digest mismatch")
+        crops = []
+        with Image.open(io.BytesIO(data), formats=("PNG",)) as image:
+            for view, box in zip(views, boxes):
+                if box[2] > image.width or box[3] > image.height:
+                    raise ValueError("crop extends beyond frozen page")
+                buf = io.BytesIO()
+                image.crop(box).save(buf, format="PNG")
+                crops.append(buf.getvalue())
+                view["page_height"] = round(image.height / dpr)
+        return crops
+
+    directory = storage.snapshot_dir(owner_id, project_id)
+    try:
+        pngs = await asyncio.to_thread(crop, await storage.read(page["storage_key"]))
+        for view, data in zip(views, pngs):
+            view["storage_key"], view["digest"] = await store_source_bytes(
+                data, ".png", "image/png", directory=directory,
+            )
+        manifest = {
+            "schema_version": 1, "canonical_url": meta["canonical_url"], "views": views,
+            "lines": meta.get("lines") or [], "capture_plan": plan.model_dump(mode="json"),
+            "capture_plan_digest": capture_plan_digest(plan),
+        }
+        key, digest = await store_source_bytes(
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode(),
+            ".json", "application/json", directory=directory,
+        )
+    except Exception as exc:
+        logger.warning("web_local_crop_unavailable", error=str(exc))
+        return None
+    return await register_snapshot(
+        db, owner_id=owner_id, asset=None, origin_project_id=project_id,
+        identity=uuid5(source.id, str(project_id)), kind="web", captured_at=source.captured_at,
+        storage_key=key, digest=digest, duration_ticks=None, meta=manifest,
+    )
+
+
 async def _execute_capture_plan(
     db: AsyncSession,
     *,
@@ -655,6 +763,12 @@ async def _execute_capture_plan(
     """Create only the final Asset here; the existing worker owns all I/O."""
     from app.pipeline.assets import create_capture_plan_asset_committed
 
+    for target in plan.targets:
+        if not target.selector:
+            raise DesignError(
+                f"target {target.target_id!r} element {target.element_id!r} is captured "
+                "but lacks a DOM selector for recapture"
+            )
     asset_id = await create_capture_plan_asset_committed(project_id, owner_id, plan)
     deadline = time.monotonic() + _CAPTURE_SETTLE_WAIT_S
     while True:
@@ -690,7 +804,7 @@ async def prepare_video_materials(
     from app.editing.timing import SOURCE_TIMEBASE
     from app.pipeline.assets import create_web_page_assets_committed_from_urls
     from app.tools.material_evidence import DOCUMENTS, accessible_asset, asset_record, snapshot_evidence, word_window
-    from app.tools.video.preparation import canonical_resource, read_material_evidence, snapshot_web_image_resources
+    from app.tools.video.preparation import canonical_resource, read_material_evidence
 
     async with AsyncSessionLocal() as db:
         if getattr(args, "material_reads", None) or getattr(args, "asset_offset", None) is not None:
@@ -793,6 +907,10 @@ async def prepare_video_materials(
             snapshots.extend(await snapshot_web_image_resources(
                 db, owner_id=owner_id, web_snapshot=web_snapshot,
             ))
+            if (asset.meta or {}).get("recordings"):
+                snapshots.extend(await snapshot_web_recordings(db, asset, web_snapshot, owner_id=owner_id))
+            if (asset.meta or {}).get("native_media"):
+                snapshots.extend(await snapshot_web_native_media(db, asset, web_snapshot, owner_id=owner_id))
         reference_documents: list[dict[str, Any]] = []
         document_count = sum(a.type in DOCUMENTS for a in referenced_assets)
         for asset in referenced_assets:
@@ -884,9 +1002,13 @@ async def prepare_video_materials(
             omitted=omitted,
             targets=targets or None,
         )
+        # Automatically discovered media belongs in the catalog until explicitly requested.
+        selected_ids = {target.snapshot_id for target in targets}
         images.extend(await _fixed_media_inputs([
             snapshot for snapshot in snapshots
-            if not (snapshot.kind == "image" and (snapshot.meta or {}).get("origin") == "web_view")
+            if (snapshot.meta or {}).get("origin") != "web_view"
+            and (snapshot.id in selected_ids
+                 or (snapshot.meta or {}).get("origin") not in ("web_native_media", "web_recording"))
         ],
             omitted=omitted,
             continuous_video=getattr(args, "video_observation", "representative_frames") == "continuous",
@@ -948,7 +1070,7 @@ async def capture_video_web(
     request: CaptureRequest,
 ) -> tuple[dict[str, Any], list[Any]]:
     """Bind and mechanically compile a generic CaptureRequest, then return partials."""
-    from app.tools.video.preparation import canonical_resource, snapshot_web_image_resources, snapshot_web_recordings
+    from app.tools.video.preparation import canonical_resource
 
     async with AsyncSessionLocal() as db:
         source = await db.get(SourceSnapshot, request.source_snapshot_id)
@@ -963,16 +1085,21 @@ async def capture_video_web(
                 "meta": source.meta or {},
             }],
         )
-        _asset, snapshot = await _execute_capture_plan(
-            db, owner_id=owner_id, project_id=project_id, plan=bound,
+        snapshot = await _try_local_crop_capture_plan(
+            db, owner_id=owner_id, project_id=project_id, source=source, request=request, plan=bound,
         )
+        capture_asset = None
+        if snapshot is None:
+            capture_asset, snapshot = await _execute_capture_plan(
+                db, owner_id=owner_id, project_id=project_id, plan=bound,
+            )
         derivation_issues: list[dict[str, str]] = []
         snapshots = [snapshot]
         snapshots.extend(await snapshot_web_image_resources(
             db, owner_id=owner_id, web_snapshot=snapshot, issues=derivation_issues,
         ))
-        if bound.record_clips:
-            snapshots.extend(await snapshot_web_recordings(db, _asset, snapshot, owner_id=owner_id))
+        if capture_asset is not None and bound.record_clips:
+            snapshots.extend(await snapshot_web_recordings(db, capture_asset, snapshot, owner_id=owner_id))
         await db.commit()
         omitted: list[dict[str, str]] = []
         views = _view_facts([snapshot])
@@ -1022,7 +1149,7 @@ async def capture_video_web(
             "source_snapshot_id": str(source.id),
             "snapshot_id": str(snapshot.id),
             "snapshot_digest": snapshot.digest,
-            "refreshed": True,
+            "refreshed": capture_asset is not None,
             "partial": bool(all_issues),
             "issues": issues,
             "issue_count": issue_count,

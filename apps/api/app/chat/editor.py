@@ -7,6 +7,7 @@ from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID, uuid5
 
 from pydantic import AliasChoices, StringConstraints, BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
+from pydantic_core import to_jsonable_python
 from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
@@ -199,6 +200,12 @@ class EditShapeArgs(BaseModel):
     geometry: ShapePatch | None = Field(default=None, description="Supply changed geometry or paint fields. Pass null for rough or svg_icon to remove it.")
     layout: LayoutBox | None = None
 
+    def geometry_patch(self) -> dict[str, Any]:
+        # Explicit resets (including null) must survive serialization exclusions.
+        if self.geometry is None:
+            return {}
+        return to_jsonable_python({key: getattr(self.geometry, key) for key in self.geometry.model_fields_set})
+
 
 class InlineMaskArg(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -223,6 +230,16 @@ class InlineMaskArg(BaseModel):
     matte_mode: MatteMode | None = Field(default=None, description="Matte channel when shape='matte': 'alpha', 'luma', or 'alpha_inverted'.")
     wipe_in_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
     wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
+
+
+_DeviceFrame = Annotated[Literal["none", "iphone", "browser"] | None, Field(
+    default=None, exclude_if=lambda v: v is None,
+    description='Optional clean CSS hardware bezel ("iphone" titanium phone frame or "browser" minimal window frame) wrapping the media tightly.',
+)]
+_Tracking = Annotated[float | None, Field(
+    default=None, ge=-0.2, le=0.5, allow_inf_nan=False,
+    description="Tracking in em (range -0.2 to 0.5; e.g. -0.03 for display headlines, 0.12 for uppercase eyebrows).",
+)]
 
 
 class InsertVisualArgs(OnsetWindow, _SpatialLayer):
@@ -253,6 +270,7 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     border_width: float | None = Field(default=None, ge=0.0, le=32.0, allow_inf_nan=False)
     shadow: Literal["none", "soft", "elevated"] | None = None
+    device_frame: _DeviceFrame
     blend_mode: BlendMode = "normal"
     flip_x: bool = False
     flip_y: bool = False
@@ -297,6 +315,7 @@ class UpdateVisualArgs(BaseModel):
     border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     border_width: float | None = Field(default=None, ge=0.0, le=32.0, allow_inf_nan=False)
     shadow: Literal["none", "soft", "elevated"] | None = None
+    device_frame: _DeviceFrame
     clear_frame: bool = False
     blend_mode: BlendMode | None = None
     x: float | None = Field(default=None, allow_inf_nan=False, description="Static transform X offset in canvas px.")
@@ -1288,7 +1307,7 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
     )
     font_size: int | None = Field(default=None, gt=0, le=400, description="Optional font size in canvas pixels.")
     weight: Literal[400, 500, 600, 700, 800, 900] | None = Field(default=None, description="Optional font weight (400..900).")
-    letter_spacing: float | None = Field(default=None, ge=-0.2, le=0.5, allow_inf_nan=False, description="Optional letter-spacing in em [-0.2..0.5].")
+    letter_spacing: _Tracking
     line_height: float | None = Field(default=None, gt=0.5, le=3.0, allow_inf_nan=False, description="Optional line-height multiplier (e.g. 1.15).")
     text_transform: Literal["none", "uppercase"] | None = None
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional text fill hex color override.")
@@ -1381,7 +1400,7 @@ class EditTextArgs(_EditorTextTreatment):
         description="Optional font size override in canvas pixels.",
     )
     weight: Literal[400, 500, 600, 700, 800, 900] | None = None
-    letter_spacing: float | None = Field(default=None, ge=-0.2, le=0.5, allow_inf_nan=False)
+    letter_spacing: _Tracking
     line_height: float | None = Field(default=None, gt=0.5, le=3.0, allow_inf_nan=False)
     text_transform: Literal["none", "uppercase"] | None = None
     background: str | None = Field(
@@ -1650,7 +1669,7 @@ EDITOR_TOOLS = (
                  TrackEdit[EditShapeArgs], "editShape"),
     _editor_tool(
         "insert_visual",
-        "Place a fixed project image OR video snapshot for a timeline window (PiP/split/fullscreen/custom box, crop, rounded corners/border/shadow, blend_mode, flip, playback_rate, post_process_bypass, plus optional inline mask, motion_preset, color_grade).",
+        "Place a fixed project image OR video snapshot for a timeline window (PiP/split/fullscreen/custom box, crop, rounded corners/border/shadow/device_frame, blend_mode, flip, playback_rate, post_process_bypass, plus optional inline mask, motion_preset, color_grade).",
         TrackEdit[InsertVisualArgs], "insertVisual",
     ),
     _editor_tool(
@@ -1660,7 +1679,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "update_visual",
-        "Patch appearance or static transform (layout_preset/box, crop, corner_radius/border/shadow, blend_mode, post_process_bypass, x/y/scale/rotation, flip_x/flip_y, opacity, fit, or video muted/gain_db) on existing visual clips in place.",
+        "Patch appearance or static transform (layout_preset/box, crop, corner_radius/border/shadow/device_frame, blend_mode, post_process_bypass, x/y/scale/rotation, flip_x/flip_y, opacity, fit, or video muted/gain_db) on existing visual clips in place.",
         TrackEdit[UpdateVisualArgs], "updateVisual",
     ),
     _editor_tool(
@@ -2268,6 +2287,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             args.border_color is not None,
             args.border_width is not None,
             args.shadow is not None,
+            args.device_frame not in (None, "none"),
             args.blend_mode != "normal",
             args.flip_x,
             args.flip_y,
@@ -2324,6 +2344,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 border_color=args.border_color,
                 border_width=args.border_width,
                 shadow=args.shadow,
+                device_frame=args.device_frame,
                 blend_mode=args.blend_mode,
                 flip_x=args.flip_x,
                 flip_y=args.flip_y,
@@ -2691,6 +2712,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             border_color=args.border_color,
             border_width=args.border_width,
             shadow=args.shadow,
+            device_frame=args.device_frame,
             clear_frame=args.clear_frame,
             blend_mode=args.blend_mode,
             x=args.x,
@@ -2715,13 +2737,9 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         target = clips.get(args.clip_id)
         if target is None or not isinstance(target.object, ShapeObject):
             raise ValueError("Select an existing native shape or sticker.")
-        geo_patch: dict[str, Any] = {}
-        if args.geometry is not None:
-            dumped = args.geometry.model_dump(mode="json", exclude_unset=True)
-            geo_patch = {key: dumped.get(key) for key in args.geometry.model_fields_set}
         updated = ShapeObject.model_validate({
             **target.object.model_dump(),
-            **geo_patch,
+            **args.geometry_patch(),
             "layout": args.layout or target.object.layout,
         })
         if updated != target.object:
@@ -3259,7 +3277,7 @@ async def timeline_write_context(db, turn, version):
 
 
 async def _stage_program(content, item, identity, *, replay):
-    from app.editing.advanced_ops import choose_visual_track_and_order
+    from app.editing.advanced_ops import choose_visual_track_and_order, matches_visual_layer
     from app.editing.scenes import derive_scenes
 
     rate = content.settings.timebase
@@ -3305,16 +3323,15 @@ async def _stage_program(content, item, identity, *, replay):
         raise ValueError("end_seconds must exceed start_seconds.")
 
     resolved_layer = item.layer or "main"
-    target_role = "main" if resolved_layer == "main" else "overlay"
 
     # Without an explicit clip_id, update an existing ProgramObject in place ONLY when
-    # it is on the same layer role AND aligned to the same [start, end) window (±2 frames)
+    # it is in the same layer slot AND aligned to the same [start, end) window (±2 frames)
     # and matches uniquely — preventing accidental overwrite of intentionally stacked overlays.
     if existing_clip is None and not replay:
         same_layer_matches = [
             c
             for t in content.timeline.tracks
-            if t.kind == "visual" and t.role == target_role
+            if t.kind == "visual" and matches_visual_layer(t, resolved_layer)
             for c in t.clips
             if isinstance(c.object, ProgramObject)
             and abs(c.range.start - start) <= snap_tol
@@ -3469,12 +3486,13 @@ async def edit_clip(
     prior = next((c for c in commits if c["request"] == str(identity)), None)
     wire_args = args.model_dump(mode="json")
     if isinstance(args, EditShapeArgs) and args.geometry is not None:
-        patch = args.geometry.model_dump(mode="json", exclude_unset=True)
-        wire_args["geometry"] = {key: patch.get(key) for key in args.geometry.model_fields_set}
+        wire_args["geometry"] = args.geometry_patch()
     if isinstance(args, EditTextArgs):
         wire_args.update({key: None for key, value in args.treatment_patch().items() if value is None})
     if isinstance(args, TrackEditItems):
         for item, wire in zip(args.items, wire_args["items"], strict=True):
+            if isinstance(item, EditShapeArgs) and item.geometry is not None:
+                wire["geometry"] = item.geometry_patch()
             if isinstance(item, EditTextArgs):
                 wire.update({key: None for key, value in item.treatment_patch().items() if value is None})
     if isinstance(args, InsertAudioArgs):

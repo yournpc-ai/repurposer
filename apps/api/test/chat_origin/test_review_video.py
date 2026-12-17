@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.editing.store import apply_composition_edits, content_of
 from app.editing.video_spec import compile_video_spec
-from app.models.schemas import MediaInputType
+from app.models.schemas import MediaInput, MediaInputType
 from app.models.tables import CompositionVersion, ExportJob, Message, Output, User
 from app.providers import storage
 from app.providers.llm.base import LLMSchemaError, current_reasoning_effort
@@ -182,6 +182,54 @@ async def test_delivered_video_replaces_frame_only_cache_and_grounds_motion(data
     assert [f["actual_time_seconds"] for f in facts] == fallback["evidence_scope"]["sample_seconds"]
     assert not fallback["director_upgrades"] and fallback["evidence_gaps"]
     assert not any(p["type"] == "video_url" for p in film.model.await_args.kwargs["messages"][1]["content"])
+
+
+async def test_delivered_style_comparison_requires_the_attached_mp4(database, film, monkeypatch):
+    buf = io.BytesIO()
+    Image.new("RGB", (320, 180), (40, 60, 80)).save(buf, "PNG")
+    png = buf.getvalue()
+
+    async def references(db, owner_id, dossier, **kwargs):
+        dossier["commitments"] = {"approved": {"frames": [{"intent": "Opening", "sources": []}]}}
+        dossier["style_references"] = [{
+            "style_id": "R01", "scope": "approved", "document_frame_index": 0,
+            "planned_seconds": 0.5, "status": "attached", "sent_sha256": hashlib.sha256(png).hexdigest(),
+        }]
+        return [MediaInput(type="image", mime="image/png", caption="R01 approved",
+                           data_url="data:image/png;base64," + base64.b64encode(png).decode())]
+
+    monkeypatch.setattr(review, "load_references", references)
+    video_reviewer.client.capabilities = SimpleNamespace(supports_video_input=True)
+    film.model.return_value = review.ContentReviewAnswer(style_comparisons=[{
+        "style_id": "R01", "result": "retained", "frame_id": "VIDEO",
+        "match_reason": "Opening at 0.5s", "observation": "Same blue background.",
+    }])
+    await chat(database, monkeypatch, film)
+    saved = await report(database, film)
+    assert reviewer_wire(film)[0] == [png]
+    assert saved["evidence_scope"]["visual_evidence_mode"] == "native_video_stream"
+    assert saved["evidence_scope"]["sample_seconds"] == []
+    assert saved["style_comparisons"][0]["result"] == "retained"
+    assert saved["verification_incomplete"] is False
+
+    # An older video report cannot establish how its style comparison was checked.
+    async with database() as db:
+        row = await db.get(Output, film.id)
+        saved["evidence_scope"].pop("visual_evidence_mode")
+        saved["style_comparisons"] = [{"style_id": "R01", "result": "unknown"}]
+        saved["verification_incomplete"] = True
+        row.quality = {**row.quality, "content_review": saved}
+        await db.commit()
+    await chat(database, monkeypatch, film)
+    assert film.model.await_count == 2
+    assert (await report(database, film))["verification_incomplete"] is False
+
+    video_reviewer.client.capabilities.supports_video_input = False
+    await chat(database, monkeypatch, film)
+    fallback = await report(database, film)
+    assert not fallback["evidence_scope"]["video_attached"]
+    assert fallback["style_comparisons"] == [{"style_id": "R01", "result": "unknown"}]
+    assert fallback["verification_incomplete"] is True
 
 
 async def test_delivered_video_keeps_individually_requested_frames(database, film, monkeypatch):

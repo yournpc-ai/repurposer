@@ -42,7 +42,8 @@ function unchanged(animations: VideoAnimation[], local: number, fps: VideoSpec["
 export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: number}[],
   overrides: Record<number, FrameOverrides>, stillImages: ReadonlySet<string>) {
   const clips = spec.tracks.filter(t => t.kind === "visual").flatMap(t => t.clips.filter(c => c.object.kind !== "audio"));
-  // Between these boundaries the active IDs and their direct/matte roles are invariant.
+  // sceneKey includes each complete visual object (including frame and shape paint).
+  // Within a bundle those static properties can only change at clip boundaries.
   const boundaries = new Set(scenes.map(s => s.start_frame));
   const motionEnds = new Map<string, number>();
   const byId = new Map(clips.map(c => [c.clip_id, c]));

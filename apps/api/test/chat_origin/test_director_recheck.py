@@ -1,6 +1,7 @@
 """Independent reviewer wire, actual media indexing and triage through Chat HTTP."""
 
 import base64
+import hashlib
 import io
 import json
 from types import SimpleNamespace
@@ -340,6 +341,63 @@ def draft_reviewer(monkeypatch):
     model = AsyncMock(return_value=ContentReviewAnswer(verdict="ready"))
     monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=model))
     return model
+
+
+@pytest.mark.parametrize(
+    "video, frame_id, result, expected, incomplete",
+    [
+        (True, "VIDEO", "retained", "retained", False),
+        (True, "VIDEO", "drifted", "drifted", False),
+        (True, "VIDEO", "departure", "departure", False),
+        (True, "F01", "retained", "unknown", True),
+        (False, "VIDEO", "retained", "unknown", True),
+        (False, "F99", "retained", "unknown", True),
+        (False, "F01", "retained", "retained", True),  # Requested focus still missing.
+    ],
+)
+async def test_style_comparison_uses_attached_film_evidence(
+    database, monkeypatch, draft_reviewer, video, frame_id, result, expected, incomplete,
+):
+    from app.models.schemas import MediaInput
+    from test.support.db_helpers import _create, _snapshots
+
+    uid = await _user(database)
+    pid = await _project(database, uid)
+    await _snapshots(database, uid)
+    await _create(database, uid, pid)
+
+    async def references(db, owner_id, dossier, **kwargs):
+        dossier["commitments"] = {"approved": {"frames": [{"intent": "Opening", "sources": []}]}}
+        dossier["style_references"] = [{
+            "style_id": "R01", "scope": "approved", "document_frame_index": 0,
+            "planned_seconds": 0.5, "status": "attached",
+            "sent_sha256": hashlib.sha256(b"ref").hexdigest(),
+        }]
+        return [MediaInput(type="image", mime="image/png", caption="R01 approved",
+                           data_url="data:image/png;base64,cmVm")]
+
+    monkeypatch.setattr("app.tools.video.review.load_references", references)
+    monkeypatch.setattr("app.tools.video.preview.render_preview", AsyncMock(return_value=b"mp4"))
+    video_reviewer.client.capabilities = SimpleNamespace(supports_video_input=video)
+    draft_reviewer.return_value = ContentReviewAnswer(
+        summary="Opening checked.",
+        style_comparisons=[{
+            "style_id": "R01", "frame_id": frame_id, "result": result,
+            "match_reason": "Opening title at 0.5s", "observation": "Title occupies the left third.",
+        }],
+    )
+    llm, _ = await scripted_chat(database, monkeypatch, uid, pid, "Review the draft.", [
+        tool("review_video", {}), bare_reply("Review complete."),
+    ])
+    report, = [json.loads(m["content"]) for m in llm.calls[-1]["messages"] if m.get("name") == "review_video"]
+    access = report["evidence_scope"]
+    assert access["video_attached"] is video and access["focus_returned"] == []
+    assert access["focus_requested"] and access["sample_seconds"] == ([] if video else [1.5])
+    assert report["style_comparisons"][0]["result"] == expected
+    assert report["verification_incomplete"] is incomplete
+    if not incomplete:
+        assert report["summary"] == "Opening checked."
+        assert report["style_comparisons"][0]["frame_id"] == "VIDEO"
 
 
 @pytest.mark.parametrize("case", ["failure", "oversize", "empty", "cached"])

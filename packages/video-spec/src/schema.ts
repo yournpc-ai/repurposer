@@ -95,6 +95,7 @@ const visualFrameSchema = z
     border_color: hexColor.optional(),
     border_width: z.number().finite().min(0).max(32).optional(),
     shadow: z.enum(["none", "soft", "elevated"]).optional(),
+    device_frame: z.enum(["none", "iphone", "browser"]).optional(),
   })
   .strict();
 
@@ -463,6 +464,10 @@ const shapeObjectSchema = z
     fill: hexColor.nullable(),
     stroke: hexColor.nullable(),
     stroke_width: z.number().finite().min(0).max(200),
+    fill_opacity: z.number().finite().min(0).max(1).optional(),
+    stroke_opacity: z.number().finite().min(0).max(1).optional(),
+    shadow: z.enum(["none", "soft", "elevated"]).optional(),
+    backdrop_blur: z.number().finite().min(0).max(40).optional(),
     corner_radius: z.number().finite().min(0).max(1000),
     path: z.string().min(1).max(4096).nullable(),
     transform: transformSchema,

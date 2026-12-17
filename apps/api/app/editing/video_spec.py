@@ -187,7 +187,9 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "kind": "shape",
             "object_id": obj.object_id,
             "shape": obj.shape,
-            **obj.model_dump(mode="json", include={"rough", "svg_icon"}, exclude_none=True),
+            **obj.model_dump(mode="json", exclude_none=True, include={
+                "rough", "svg_icon", "fill_opacity", "stroke_opacity", "shadow", "backdrop_blur",
+            }),
             "layout": obj.layout.model_dump(mode="json"),
             "fill": obj.fill,
             "stroke": obj.stroke,

@@ -226,7 +226,7 @@ brand_profile_agent: Agent[BrandProfileExtraction] = Agent(
     schema=BrandProfileExtraction,
     system=(
         "你负责分析品牌证据。每个事实陈述都要有可引用的原文行和实际附上的页面图片作依据。区分来源事实、视觉推断及未知信息。"
-        "逐字保留引用的品牌宣言，不得只凭像素认定 CSS 字体。只输出有效 JSON。"
+        "逐字保留引用的品牌宣言，照抄 citable_lines 中的完整 line_id，保留页面前缀。不得只凭像素认定 CSS 字体。只输出有效 JSON。"
     ),
     temperature=0.2,
     assemble=_assemble_brand_profile,

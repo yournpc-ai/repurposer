@@ -203,6 +203,14 @@ def resolve_visual_layout_box(
     return LayoutBox(x=round(x, 2), y=round(y, 2), width=max(16.0, w), height=max(16.0, h))
 
 
+def matches_visual_layer(track: Track, layer: str, layer_order: int | None = None) -> bool:
+    if layer == "main":
+        return track.role == "main"
+    return (track.role == "overlay" and track.overlay_layer == layer
+            and track.overlay_order == layer_order
+            and (layer_order is None or track.order == layer_order))
+
+
 def choose_visual_track_and_order(
     content: CompositionContent,
     *,
@@ -216,81 +224,56 @@ def choose_visual_track_and_order(
         (t for t in content.timeline.tracks if t.kind == "visual"),
         key=lambda t: t.order,
     )
-    caption_tracks = [t for t in visual_tracks if t.role == "caption"]
-    lowest_caption_order = min((t.order for t in caption_tracks), default=None)
 
-    def _free(track: Track) -> bool:
+    def free(track: Track) -> bool:
         return all(c.range.end <= start or end <= c.range.start for c in track.clips)
 
+    def reusable(track: Track) -> bool:
+        return matches_visual_layer(track, layer, layer_order) and free(track)
+
+    next_order = visual_tracks[-1].order + 1 if visual_tracks else 0
     if layer == "main":
-        main = next((t for t in visual_tracks if t.role == "main" and _free(t)), None)
+        main = next((t for t in visual_tracks if reusable(t)), None)
         if main:
             return main.track_id, []
         upper = [t.order for t in visual_tracks if t.role in {"main", "caption", "title"}
+                 or (t.overlay_layer and t.overlay_order is None)
                  or any(c.object.kind in {"image", "video", "web"} for c in t.clips)]
-        order = min(upper, default=max((t.order for t in visual_tracks), default=-1) + 1)
-        ops = [SetTrackOrder(op="set_track_order", track_id=t.track_id, order=t.order + 1)
-               for t in reversed(visual_tracks) if t.order >= order]
-        track_id = f"main_{identity[:12]}"
-        ops.append(AddTrack(op="add_track", track=Track(track_id=track_id, kind="visual", role="main", order=order)))
-        return track_id, ops
-    if layer_order is not None:
-        at = next((t for t in visual_tracks if t.order == layer_order), None)
-        if at and at.role == "overlay" and _free(at):
+        order = min(upper, default=next_order)
+    elif layer_order is not None:
+        at = next((t for t in visual_tracks if reusable(t)), None)
+        if at:
             return at.track_id, []
-        ops = [SetTrackOrder(op="set_track_order", track_id=t.track_id, order=t.order + 1)
-               for t in reversed(visual_tracks) if t.order >= layer_order]
-        track_id = f"overlay_{identity[:8]}"
-        ops.append(AddTrack(op="add_track", track=Track(track_id=track_id, kind="visual", role="overlay", order=layer_order)))
-        return track_id, ops
-    if layer == "top":
-        if visual_tracks and visual_tracks[-1].role == "overlay" and _free(visual_tracks[-1]):
+        order = layer_order
+    elif layer == "top":
+        if visual_tracks and reusable(visual_tracks[-1]):
             return visual_tracks[-1].track_id, []
-        new_order = (visual_tracks[-1].order + 1) if visual_tracks else 0
-        track_id = f"overlay_{identity[:8]}"
-        return track_id, [AddTrack(op="add_track", track=Track(track_id=track_id, kind="visual", role="overlay", order=new_order, clips=[]))]
-
-    # above_main or below_captions: monotonic Painter's Order on overlapping windows —
-    # strictly above any existing main/overlay clip overlapping [start, end], and
-    # strictly below captions if captions exist.
-    main_max = max((t.order for t in visual_tracks if t.role == "main"), default=-1)
-    overlap_floor = max(
-        (
-            t.order
-            for t in visual_tracks
-            if t.role in {"main", "overlay"}
-            and (lowest_caption_order is None or t.order < lowest_caption_order)
-            and not _free(t)
-        ),
-        default=main_max,
-    )
-    reusable = [
-        t for t in visual_tracks
-        if t.role == "overlay"
-        and t.order > overlap_floor
-        and (lowest_caption_order is None or t.order < lowest_caption_order)
-        and _free(t)
-    ]
-    if reusable:
-        return reusable[0].track_id, []
-
-    ops: list[Any] = []
-    if lowest_caption_order is not None:
-        insert_order = lowest_caption_order
-        # Shift caption & higher tracks up by 1 (in reverse order to avoid collisions).
-        to_shift = [t for t in visual_tracks if t.order >= insert_order]
-        for t in reversed(to_shift):
-            ops.append(SetTrackOrder(op="set_track_order", track_id=t.track_id, order=t.order + 1))
+        order = next_order
     else:
-        insert_order = (visual_tracks[-1].order + 1) if visual_tracks else 0
-    track_id = f"overlay_{identity[:8]}"
-    ops.append(
-        AddTrack(
-            op="add_track",
-            track=Track(track_id=track_id, kind="visual", role="overlay", order=insert_order, clips=[]),
-        )
-    )
-    return track_id, ops
+        # Keep new overlays below higher semantic layers even before captions exist.
+        higher = {"top", "below_captions"} if layer == "above_main" else {"top"}
+        order = min((t.order for t in visual_tracks if t.role == "caption"
+                     or (t.overlay_order is None and t.overlay_layer in higher)), default=next_order)
+        # Overlapping clips retain painter's order within their slot.
+        floor = max((t.order for t in visual_tracks if t.order < order and (
+            t.role == "main" or (t.role == "overlay" and not free(t))
+            or (t.overlay_layer == "above_main" and layer == "below_captions" and t.overlay_order is None)
+        )), default=-1)
+        for track in visual_tracks:
+            if floor < track.order < order and reusable(track):
+                return track.track_id, []
+
+    ops: list[Any] = [
+        SetTrackOrder(op="set_track_order", track_id=t.track_id, order=t.order + 1)
+        for t in reversed(visual_tracks) if t.order >= order
+    ]
+    if layer == "main":
+        track = Track(track_id=f"main_{identity[:12]}", kind="visual", role="main", order=order)
+    else:
+        track = Track(track_id=f"overlay_{identity[:8]}", kind="visual", role="overlay", order=order,
+                      overlay_layer=layer, overlay_order=layer_order)
+    ops.append(AddTrack(op="add_track", track=track))
+    return track.track_id, ops
 
 
 def build_insert_visual_ops(
@@ -314,6 +297,7 @@ def build_insert_visual_ops(
     border_color: str | None = None,
     border_width: float | None = None,
     shadow: str | None = None,
+    device_frame: str | None = None,
     blend_mode: BlendMode = "normal",
     flip_x: bool = False,
     flip_y: bool = False,
@@ -399,12 +383,13 @@ def build_insert_visual_ops(
         media_height=source_meta.get("height"),
     )
     frame_obj: VisualFrame | None = None
-    if any(v is not None for v in (corner_radius, border_color, border_width, shadow)):
+    if device_frame not in (None, "none") or any(v is not None for v in (corner_radius, border_color, border_width, shadow)):
         frame_obj = VisualFrame(
             corner_radius=corner_radius or 0.0,
             border_color=border_color,
             border_width=border_width or 0.0,
             shadow=shadow or "none",
+            device_frame=device_frame or "none",
         )
     crop_obj = CropBox(**crop) if crop is not None else None
     pin_tuple = tuple((float(p[0]), float(p[1])) for p in corner_pin) if corner_pin is not None else None
@@ -576,6 +561,7 @@ def build_update_visual_ops(
     border_color: str | None = None,
     border_width: float | None = None,
     shadow: str | None = None,
+    device_frame: str | None = None,
     clear_frame: bool = False,
     blend_mode: BlendMode | None = None,
     x: float | None = None,
@@ -654,9 +640,9 @@ def build_update_visual_ops(
             raise ValueError("crop is supported only on video and image clips.")
         obj.crop = None if clear_crop else CropBox(**crop)
         changed.append("crop")
-    if clear_frame or any(v is not None for v in (corner_radius, border_color, border_width, shadow)):
+    if clear_frame or any(v is not None for v in (corner_radius, border_color, border_width, shadow, device_frame)):
         if not isinstance(obj, (VideoObject, ImageObject)):
-            raise ValueError("frame (corner_radius/border/shadow) is supported only on video and image clips.")
+            raise ValueError("frame (corner_radius/border/shadow/device_frame) is supported only on video and image clips.")
         if clear_frame:
             obj.frame = None
         else:
@@ -669,6 +655,8 @@ def build_update_visual_ops(
                 existing["border_width"] = border_width
             if shadow is not None:
                 existing["shadow"] = shadow
+            if device_frame is not None:
+                existing["device_frame"] = device_frame
             obj.frame = VisualFrame(**existing)
         changed.append("frame")
     if any(v is not None for v in (muted, gain_db, audio_lead_seconds, audio_trail_seconds)):

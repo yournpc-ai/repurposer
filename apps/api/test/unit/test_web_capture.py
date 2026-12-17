@@ -1,29 +1,18 @@
 """Layer 0 pure contracts: HTML/rendered extraction, SSRF IP truth table, and capture request compiler."""
 
 from __future__ import annotations
-import pytest
 
 import io
-
-
+from hashlib import sha256
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
-
 import pytest
-
-
 from PIL import Image
 
-
 from app.models.schemas import AssetType
-
-
 from app.models.tables import Asset, SourceSnapshot
-
-
 from app.tools.research import capture as capture_module
-
-
 from app.tools.research.capture import (
     CaptureBlocked,
     CaptureError,
@@ -40,11 +29,7 @@ from app.tools.research.capture import (
     extract_research,
     render_manifest_text,
 )
-
-
 from app.tools.video import preparation
-
-
 from app.tools.video.design import ViewFact, _view_media_inputs
 
 
@@ -459,6 +444,8 @@ def test_capture_request_wire_has_no_execution_plan_fields():
             for child in value:
                 yield from property_names(child)
 
+    description = schema["$defs"]["CaptureOutput"]["properties"]["target_ids"]["description"]
+    assert 'kind="elements"' in description and "仅传 1" in description and "1–8" in description
     names = set(property_names(schema))
     assert {"states", "targets", "outputs", "source_snapshot_id"}.issubset(names)
     assert not {"artifacts", "artifact_id", "artifact_role", "paired_view_id", "role", "shot_id", "arc"} & names
@@ -710,7 +697,7 @@ def test_opaque_and_transparent_element_resources_have_real_fixed_consumption():
     raw_alpha = preparation.canonical_resource(SourceSnapshot(**base, meta={**common["meta"], "transparent": True}))
     canvas_alpha = preparation.canonical_resource(SourceSnapshot(**base, meta={**common["meta"], "transparent": True, "full_canvas": True}))
     assert opaque["consumption"] == "image_resource" and opaque["fixed_resource"]["path"].endswith(".png")
-    assert raw_alpha["consumption"] == "lineage_only" and "fixed_resource" not in raw_alpha
+    assert raw_alpha["consumption"] == "image_resource" and raw_alpha["fixed_resource"]["path"] == common["storage_key"]
     assert canvas_alpha["consumption"] == "image_resource" and canvas_alpha["fixed_resource"]
 
 
@@ -929,3 +916,147 @@ def test_asset_digest_ignores_derived_capture_plan_assets():
     assert asset_digest([base]) == asset_digest([base, derived])
 
 
+
+
+@pytest.mark.skipif(not capture_module.resolve_chrome_path(), reason="local Chrome required for DOM rasterization")
+async def test_capture_page_native_media_offline(monkeypatch):
+    from playwright.async_api import APIRequestContext, Page
+
+    url = "https://example.com/"
+    html = """<title>Store</title><body style="background:gray;display:flex">
+        <picture style="display:inline-block"><source srcset="/hero.png">
+            <img alt="hero" width="56" height="28" src="/fallback.png"></picture>
+        <img src="/hero.png" width="28" height="28" id="small">
+        <img src="/app-store.svg" width="64" height="20" id="badge">
+        <svg id="icon" width="28" height="28"><circle cx="14" cy="14" r="8"/></svg>
+        <svg id="tiny" width="16" height="16"><circle cx="8" cy="8" r="5"/></svg>
+        <img src="/dot.png" width="1" height="1">
+        <img src="/hidden.png" style="display:none">
+        <video preload="none"><source src="/movie.webm"><source src="/demo.mp4"></video>
+        <video preload="none" src="/demo.mp4"></video>
+        <video preload="none" src="http://127.0.0.1/private.mp4"></video>
+        <video preload="none" src="/bad.mp4"></video></body>"""
+    buf = io.BytesIO()
+    Image.new("RGBA", (112, 56), (13, 40, 55, 77)).save(buf, "PNG")
+    png = buf.getvalue()
+    mp4 = b"0000ftyp" + bytes(1024)
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="20"><circle cx="12" cy="10" r="8"/></svg>'
+
+    async def respond(route):
+        path = route.request.url
+        if path == url:
+            await route.fulfill(content_type="text/html", body=html)
+        elif path.endswith(".svg"):
+            await route.fulfill(content_type="image/svg+xml", body=svg)
+        elif path.endswith(".png"):
+            await route.fulfill(content_type="image/png", body=_png(1, 1) if path.endswith("dot.png") else png)
+        else:
+            await route.abort()
+
+    goto = Page.goto
+
+    async def offline(page, *args, **kwargs):
+        await page.route("**/*", respond)
+        return await goto(page, *args, **kwargs)
+
+    calls = []
+
+    async def get(context, address, *, timeout, max_redirects):
+        calls.append((address, timeout, max_redirects))
+        data = {url + "hero.png": png, url + "demo.mp4": mp4}.get(address, b"X" * 1100)
+        return MagicMock(ok=True, status=200, body=AsyncMock(return_value=data), dispose=AsyncMock())
+
+    monkeypatch.setattr(capture_module, "_fetch_html", AsyncMock(return_value=(html, url)))
+    monkeypatch.setattr(capture_module._PolicyProxy, "_dial", AsyncMock(side_effect=CaptureBlocked("offline")))
+    monkeypatch.setattr(Page, "goto", offline)
+    monkeypatch.setattr(APIRequestContext, "get", get)
+    outcome = await capture_module.capture_page(url)
+    assert not outcome.warnings
+    selectors = {e.get("selector") for e in outcome.shots[0].elements}
+    assert {"#small", "#badge", "#icon"} <= selectors and "#tiny" not in selectors
+    assert sorted(calls) == [(url + "bad.mp4", 15000, 0), (url + "demo.mp4", 15000, 0),
+                             (url + "hero.png", 12000, 0)]
+    assert list(outcome.recordings.values()) == [mp4]
+    assert len(outcome.native_media) == 3
+    badge, hero, icon = outcome.native_media
+    assert badge.role == "badge" and (badge.width, badge.height) == (128, 40)
+    assert icon.role == "icon" and (icon.width, icon.height) == (56, 56)
+    for item in (badge, icon):
+        assert item.has_alpha and Image.open(io.BytesIO(item.png)).getpixel((0, 0))[3] == 0
+    assert hero.title == "hero" and (hero.width, hero.height) == (112, 56)
+    assert Image.open(io.BytesIO(hero.png)).getpixel((0, 0)) == (13, 40, 55, 77)
+
+
+@pytest.mark.parametrize("mode", ["local", "no_selector", "actions", "transparent", "scale", "route", "box", "collection"])
+async def test_capture_video_web_local_crops_and_browser_fallback(mode, monkeypatch, tmp_path):
+    from app.config import settings
+    from app.editing.validators import _validate_capture_snapshot
+    from app.tools.video import design
+
+    monkeypatch.setattr(settings, "s3_endpoint_url", "local://" + str(tmp_path))
+    owner, project = uuid4(), uuid4()
+    page = Image.new("RGB", (160, 300), "black")
+    page.paste("red", (10, 100, 60, 120))
+    buf = io.BytesIO()
+    page.save(buf, "PNG")
+    data = buf.getvalue()
+    await preparation.storage.save("page.png", data, content_type="image/png")
+    box = {"x": 5, "y": 50, "width": 25, "height": 10}
+    source = SourceSnapshot(
+        id=uuid4(), owner_id=owner, origin_project_id=project, kind="web", digest="a" * 64,
+        meta={"canonical_url": "https://example.com/",
+              "page": {"storage_key": "page.png", "digest": sha256(data).hexdigest(), "device_scale_factor": 2},
+              "views": [{"elements": [{"id": "e1", "selector": None if mode == "no_selector" else "#first", "css_box": box},
+                                      {"id": "e2", "selector": "#second",
+                                       "css_box": {} if mode == "box" else {**box, "x": 30}}]}]},
+    )
+    request = _request(
+        source_snapshot_id=source.id, route="/other" if mode == "route" else "/",
+        states=[{"state_id": "settled", "actions": [{"kind": "wait", "milliseconds": 50}] if mode == "actions" else []}],
+        targets=[{"target_id": "a", "element_id": "e1"},
+                 {"target_id": "b", "element_id": "e2", "all": mode == "collection", "max_items": 2 if mode == "collection" else 32}],
+        outputs=[{"output_id": "first", "state_id": "settled", "kind": "elements", "target_ids": ["a"]},
+                 {"output_id": "second", "state_id": "settled", "kind": "elements", "target_ids": ["b"],
+                  "transparent": mode == "transparent", "scale": 4 if mode == "scale" else 2}],
+    )
+    session = MagicMock()
+    db = session.__aenter__.return_value
+    db.get = AsyncMock(side_effect=lambda cls, key: source if key == source.id else None)
+    db.begin_nested = MagicMock()
+    db.add = MagicMock()
+    browser = AsyncMock(side_effect=RuntimeError("browser invoked"))
+    monkeypatch.setattr(design, "AsyncSessionLocal", lambda: session)
+    monkeypatch.setattr(design, "_execute_capture_plan", browser)
+    read = AsyncMock(wraps=preparation.storage.read)
+    monkeypatch.setattr(preparation.storage, "read", read)
+    call = design.capture_video_web(owner_id=owner, project_id=project, request=request)
+    if mode not in ("local", "no_selector"):
+        with pytest.raises(RuntimeError, match="browser invoked"):
+            await call
+        browser.assert_awaited_once()
+        read.assert_not_awaited()
+        return
+
+    result, _ = await call
+    browser.assert_not_awaited()
+    assert sum(c.args == ("page.png",) for c in read.await_args_list) == 1
+    derived = db.add.call_args_list[0].args[0]
+    problems = []
+    _validate_capture_snapshot(derived.id, {"meta": derived.meta}, problems)
+    assert not problems and not result["partial"] and not result["refreshed"]
+    crops = [r for r in result["resources"] if r["consumption"] == "image_resource"]
+    assert [r["output_id"] for r in crops] == ["first", "second"]
+    for crop, color in zip(crops, [(255, 0, 0), (0, 0, 0)]):
+        content = await read(crop["fixed_resource"]["path"])
+        with Image.open(io.BytesIO(content)) as image:
+            assert image.size == (50, 20) and image.getcolors() == [(1000, color)]
+
+
+async def test_native_download_rechecks_redirect_before_request():
+    page = MagicMock()
+    response = MagicMock(status=302, headers={"location": "http://127.0.0.1/video.mp4"}, dispose=AsyncMock())
+    page.context.request.get = AsyncMock(return_value=response)
+    with pytest.raises(CaptureBlocked):
+        await capture_module._native_bytes(page, "https://example.com/demo", timeout=15000, limit=1024)
+    page.context.request.get.assert_awaited_once_with("https://example.com/demo", timeout=15000, max_redirects=0)
+    response.dispose.assert_awaited_once()

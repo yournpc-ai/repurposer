@@ -17,6 +17,7 @@ from uuid import UUID, uuid5
 from typing import Any
 
 import av
+import structlog
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -184,14 +185,8 @@ async def snapshot_web_image_resources(
         if role == "hero":
             continue
         try:
-            snapshot = await (
-                snapshot_web_cutout_canvas(
-                    db, owner_id=owner_id, web_snapshot=web_snapshot, view_id=view["view_id"],
-                )
-                if role == "cutout" and view.get("transparent") is not False
-                else register_web_view_snapshot(
-                    db, owner_id=owner_id, web_snapshot=web_snapshot, view_id=view["view_id"],
-                )
+            snapshot = await register_web_view_snapshot(
+                db, owner_id=owner_id, web_snapshot=web_snapshot, view_id=view["view_id"],
             )
             if canonical_resource(snapshot)["consumption"] == "image_resource":
                 resources.append(snapshot)
@@ -333,12 +328,13 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
     if snapshot.kind == "image" and meta.get("origin") == "web_view":
         role = str(meta.get("artifact_role") or "view")
         full_canvas = bool(meta.get("full_canvas"))
-        raw_cutout = role in {"cutout", "hero"} and not full_canvas and meta.get("transparent") is not False
+        raw_cutout = role == "hero" and not full_canvas and meta.get("transparent") is not False
         resource.update({
             "consumption": "lineage_only" if raw_cutout else "image_resource",
             "coordinate_space": (
                 "raw_cutout_pixels" if raw_cutout
                 else "full_canvas_pixels" if full_canvas
+                else "cutout_pixels" if role == "cutout"
                 else "captured_view_pixels"
             ),
             "state_id": meta.get("state_id"),
@@ -356,15 +352,18 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
             "cutout_digest": meta.get("cutout_digest"),
             "paired_view_digest": meta.get("paired_view_digest"),
         })
-        if not raw_cutout:
-            resource["fixed_resource"] = {
-                "path": snapshot.storage_key,
-                "snapshot_id": str(snapshot.id),
-                "snapshot_digest": snapshot.digest,
-                "content_type": meta.get("content_type") or "image/png",
-            }
+    elif snapshot.kind == "image" and meta.get("origin") == "web_native_media":
+        resource.update({key: meta[key] for key in ("title", "role", "has_alpha", "web_snapshot_id")})
+        resource["consumption"] = "image_resource"
     else:
         resource["consumption"] = f"{snapshot.kind}_object"
+    if resource["consumption"] == "image_resource":
+        resource["fixed_resource"] = {
+            "path": snapshot.storage_key,
+            "snapshot_id": str(snapshot.id),
+            "snapshot_digest": snapshot.digest,
+            "content_type": meta.get("content_type") or "image/png",
+        }
     if "audio_profile" in meta:
         profile = meta["audio_profile"]
         duration_s = float(profile.get("duration_s") or 0.0)
@@ -434,6 +433,16 @@ async def read_material_evidence(db, *, owner_id: UUID, project_id: UUID, args):
                 row["audio_available_to_model"] = False
             if read.layer == "words":
                 row["asr"] = word_window(snapshot, read.offset)
+            elif snapshot.kind == "image" and (snapshot.meta or {}).get("origin") == "web_native_media":
+                row = canonical_resource(snapshot)
+                image = await media_input_for_image(
+                    snapshot.storage_key, max_px=1280, include_dimensions=True,
+                    caption=f"Web image {snapshot.id} ({row['title']})",
+                )
+                if image is not None:
+                    images.append(image)
+                else:
+                    result["media_omitted"].append({"snapshot_id": str(snapshot.id), "reason": "image unreadable"})
             else:
                 row["evidence"] = snapshot_evidence(snapshot, limit=3000, offset=read.offset)
         else:
@@ -866,16 +875,44 @@ async def snapshot_video_asset(
     )
 
 
+async def snapshot_web_native_media(db, asset: Asset, web_snapshot: SourceSnapshot, *, owner_id: UUID):
+    if (asset.user_id != owner_id or web_snapshot.owner_id != owner_id
+            or web_snapshot.asset_id != asset.id or web_snapshot.kind != "web"):
+        raise ValueError("Native media needs its project webpage snapshot")
+    result = []
+    for row in (asset.meta or {}).get("native_media") or []:
+        frozen = await _freeze_png(row["key"], asset_snapshot_dir(asset))
+        if frozen["digest"] != row["digest"]:
+            raise ValueError("Native image bytes differ from the capture")
+        result.append(await register_snapshot(
+            db, owner_id=owner_id, asset=asset, kind="image", duration_ticks=None,
+            identity=uuid5(web_snapshot.id, row["media_id"]), captured_at=web_snapshot.captured_at,
+            storage_key=frozen["storage_key"], digest=frozen["digest"],
+            meta={
+                "origin": "web_native_media", "web_snapshot_id": str(web_snapshot.id),
+                "content_type": "image/png", "width": frozen["width"], "height": frozen["height"],
+                **{key: row[key] for key in ("media_id", "title", "role", "has_alpha", "source_url")},
+            },
+        ))
+    return result
+
+
 async def snapshot_web_recordings(db, asset: Asset, web: SourceSnapshot, *, owner_id: UUID):
     if asset.user_id != owner_id or web.owner_id != owner_id or web.asset_id != asset.id or web.kind != "web":
         raise ValueError("Recording needs its project webpage snapshot")
     result = []
     for row in (asset.meta or {}).get("recordings", []):
-        video = await _snapshot_video_bytes(
-            db, owner_id=owner_id, asset=asset, directory=asset_snapshot_dir(asset), storage_key=row["key"],
-            identity=uuid5(web.id, row["clip_id"]), captured_at=web.captured_at,
-            meta={"title": row["clip_id"], "origin": "web_recording", "web_snapshot_id": str(web.id)},
-        )
+        try:
+            video = await _snapshot_video_bytes(
+                db, owner_id=owner_id, asset=asset, directory=asset_snapshot_dir(asset), storage_key=row["key"],
+                identity=uuid5(web.id, row["clip_id"]), captured_at=web.captured_at, allow_transcription=False,
+                meta={"title": row["clip_id"], "origin": "web_recording", "web_snapshot_id": str(web.id)},
+            )
+        except av.FFmpegError as exc:
+            if (asset.meta or {}).get("capture_plan"):
+                raise
+            structlog.get_logger().warning("web_native_video_unreadable", clip_id=row["clip_id"], error=str(exc))
+            continue
         if video.digest != row["digest"]:
             raise ValueError("Web recording bytes differ from the capture")
         result.append(video)
@@ -949,8 +986,10 @@ async def _snapshot_video_bytes(
         container.close()
 
     if media["has_audio"]:
-        meta["audio_profile"] = await _source_audio_profile(db, asset, data, digest)
-        if asset is not None:
+        # A webpage's digest belongs to its text, never to a video's audio stream.
+        audio_owner = None if meta.get("origin") == "web_recording" else asset
+        meta["audio_profile"] = await _source_audio_profile(db, audio_owner, data, digest)
+        if audio_owner is not None:
             if allow_transcription and "words" not in (asset.meta or {}) and duration_ticks <= 300 * SOURCE_TIMEBASE:
                 # Generated library clips and long talking-head uploads may not yet have ASR words cached.
                 from tempfile import NamedTemporaryFile

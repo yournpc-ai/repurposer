@@ -2,10 +2,33 @@ import rough from "roughjs";
 import type { VideoClip } from "@rookie/video-spec";
 import { iconPaths } from "./lucide/paths";
 import { svg } from "./media";
+import { hexWithOpacity } from "./text-paint";
 
 type Shape = Extract<VideoClip["object"], {kind: "shape"}>;
 
+export const boxShadows = {
+  none: "none",
+  soft: "0 10px 28px rgba(15, 23, 42, 0.08), 0 2px 8px rgba(15, 23, 42, 0.04)",
+  elevated: "0 24px 56px rgba(15, 23, 42, 0.15), 0 8px 20px rgba(15, 23, 42, 0.07)",
+};
+
 export function shapeLayer(obj: Shape) {
+  if (obj.shape !== "rect" || obj.rough || obj.svg_icon) return svgShapeLayer(obj);
+  const element = document.createElement("div");
+  const blur = obj.backdrop_blur ? `blur(${obj.backdrop_blur}px) saturate(1.2)` : "";
+  Object.assign(element.style, {
+    width: "100%", height: "100%", boxSizing: "border-box", pointerEvents: "auto",
+    backgroundColor: obj.fill ? hexWithOpacity(obj.fill, obj.fill_opacity ?? 1) : "transparent",
+    border: obj.stroke && obj.stroke_width > 0
+      ? `${obj.stroke_width}px solid ${hexWithOpacity(obj.stroke, obj.stroke_opacity ?? 1)}` : "",
+    borderRadius: obj.corner_radius + "px", boxShadow: boxShadows[obj.shadow ?? "none"],
+    backdropFilter: blur, webkitBackdropFilter: blur,
+  });
+  return {element, paths: []};
+}
+
+// Chromium needs SVG geometry even for rectangles when used inside an SVG mask.
+export function svgShapeLayer(obj: Shape) {
   const element = svg("svg");
   const {width, height} = obj.layout;
   const icon = obj.svg_icon;
@@ -14,6 +37,11 @@ export function shapeLayer(obj: Shape) {
   element.setAttribute("viewBox", icon ? "0 0 24 24" : `0 0 ${width} ${height}`);
   element.setAttribute("stroke-linecap", "round");
   element.setAttribute("stroke-linejoin", "round");
+  if (obj.shadow && obj.shadow !== "none") {
+    element.style.filter = obj.shadow === "soft"
+      ? "drop-shadow(0 10px 14px rgba(15, 23, 42, 0.08)) drop-shadow(0 2px 4px rgba(15, 23, 42, 0.04))"
+      : "drop-shadow(0 24px 28px rgba(15, 23, 42, 0.15)) drop-shadow(0 8px 10px rgba(15, 23, 42, 0.07))";
+  }
   const sketch = obj.rough && rough.svg(element);
   const options = {
     seed: obj.rough?.seed, roughness: obj.rough?.roughness, bowing: obj.rough?.bowing,
@@ -53,6 +81,8 @@ export function shapeLayer(obj: Shape) {
     add(`M${r} 0H${width-r}Q${width} 0 ${width} ${r}V${height-r}Q${width} ${height} ${width-r} ${height}H${r}Q0 ${height} 0 ${height-r}V${r}Q0 0 ${r} 0Z`);
   }
   for (const path of paths) {
+    path.setAttribute("fill-opacity", String(obj.fill_opacity ?? 1));
+    path.setAttribute("stroke-opacity", String(obj.stroke_opacity ?? 1));
     path.setAttribute("pathLength", "1");
     path.style.pointerEvents = "visiblePainted";
   }

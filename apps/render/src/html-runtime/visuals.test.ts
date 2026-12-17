@@ -867,3 +867,94 @@ test("camera moves only the world, parent transforms drive hit testing, and velo
   assert.deepEqual(sharp.box, ["dot", "label", "parent"]);
   assert.deepEqual(await seek(2), moving);
 });
+
+test("contained media, cropped phone, browser and glass card match pixel-for-pixel live and offline", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-frames-"));
+  const chrome = await launchChrome(path.join(dir, "profile"));
+  t.after(async () => { await chrome.close(); await rm(dir, {recursive: true, force: true}); });
+  const {ffmpeg} = await mediaBinaries();
+  const png = path.join(dir, "ui.png");
+  await promisify(execFile)(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=160x80", "-frames:v", "1", png]);
+  const source = {url: "ui.png", digest: createHash("sha256").update(await readFile(png)).digest("hex")};
+  const image = {kind: "image", fit: "contain"};
+  const rect = {kind: "shape", shape: "rect", fill: "#000000", stroke: null, stroke_width: 0, corner_radius: 0, path: null};
+  const objects = [
+    {...image, object_id: "card", layout: {x: 30, y: 10, width: 160, height: 340},
+      frame: {corner_radius: 24, shadow: "elevated"}},
+    {...image, object_id: "phone", layout: {x: 230, y: 40, width: 220, height: 280},
+      crop: {x: 0.25, y: 0, width: 0.25, height: 1}, frame: {device_frame: "iphone"}},
+    {...image, object_id: "browser", layout: {x: 500, y: 65, width: 190, height: 95},
+      frame: {device_frame: "browser"}},
+    {...rect, object_id: "back", layout: {x: 480, y: 190, width: 110, height: 140}},
+    {...rect, object_id: "glass", layout: {x: 510, y: 210, width: 160, height: 100},
+      fill: "#FFFFFF", fill_opacity: 0.4, stroke: "#FF0000", stroke_width: 4, stroke_opacity: 0.5,
+      corner_radius: 16, backdrop_blur: 10, shadow: "soft"},
+    {...rect, object_id: "ellipse", shape: "ellipse", layout: {x: 20, y: 40, width: 40, height: 40},
+      fill_opacity: 0.5, stroke: "#000000", stroke_width: 4, stroke_opacity: 0.5, shadow: "soft"},
+  ];
+  const scene = videoSpecSchema.parse({...spec, width: 740, height: 360, background: "#FFFFFF",
+    tracks: objects.map((obj, order) => ({track_id: obj.object_id, kind: "visual", role: "overlay", order,
+      clips: [{clip_id: obj.object_id, scene_id: "s", start_frame: 0, end_frame: 3, animations: [],
+        source: obj.kind === "image" ? source : null,
+        object: {...obj, opacity: 1, transform: {x: 0, y: 0, scale: 1, rotation: 0, origin: "center"}}}]}))});
+  const windows = describeRuntimeScenes(scene);
+  const scenes = windows.map(({seed, ...s}) => ({...s, scene_digest: hash}));
+  const runtime = {contract_version: 1 as const, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash};
+  const {sceneKey} = await import("../video/scene-cache");
+  const key = await sceneKey(scene, windows[0], runtime);
+  for (const [id, patch] of [["phone", {frame: {device_frame: "browser", corner_radius: 0}}],
+    ["glass", {fill_opacity: 1}], ["glass", {stroke_opacity: 1}], ["glass", {shadow: "none"}],
+    ["glass", {backdrop_blur: 0}]] as const) {
+    const changed = structuredClone(scene);
+    Object.assign(changed.tracks.find(track => track.track_id === id)!.clips[0].object, patch);
+    assert.notEqual(await sceneKey(changed, windows[0], runtime), key);
+  }
+
+  let live: Buffer | undefined;
+  for (const mode of ["preview_live", "export_offline"] as const) {
+    const out = path.join(dir, mode);
+    const manifest = await compileRuntimeBundle(scene, out, {
+      mode, scenes, audioBuses: defaultAudioBuses, resolveAsset: () => png, runtime,
+    });
+    const server = createServer(await bundleHandler(out, manifest)).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/index.html`;
+      const page = await createPage(chrome.endpoint, url, scene.width, scene.height, `window.__ROOKIE_EXPORT__=${mode === "export_offline"}`);
+      try {
+        await page.evaluate("window.__ROOKIE_RUNTIME__.seek(1)");
+        const bounds = await page.evaluate<number[][]>(`["card", "phone", "browser"].map(id => {
+          const el = document.querySelector('[data-object-id="' + id + '"]');
+          const rect = el.firstElementChild.getBoundingClientRect();
+          return [rect.x, rect.y, rect.width, rect.height];
+        })`);
+        assert.deepEqual(bounds, [[30, 140, 160, 80], [266, 36, 148, 288], [499, 40, 192, 121]]);
+        assert.equal(await page.evaluate("window.__ROOKIE_RUNTIME__.hitTest({x:0.8,y:0.75})?.object_id"), "glass");
+        const file = path.join(out, "frame.png");
+        await writeFile(file, await page.screenshot());
+        const {stdout: rgb} = await promisify(execFile)(ffmpeg,
+          ["-v", "error", "-i", file, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"});
+        if (live) assert.ok(live.equals(rgb), "every RGB pixel matches");
+        else live = rgb;
+        const pixel = (x: number, y: number) => [...rgb.subarray((y*scene.width+x)*3, (y*scene.width+x)*3+3)];
+        const blue = (x: number, y: number) => assert.ok(pixel(x,y)[2] > 245 && pixel(x,y)[0] < 5, "screen at " + [x,y]);
+        assert.deepEqual(pixel(110, 10), [255,255,255]);
+        assert.deepEqual(pixel(110, 350), [255,255,255]);
+        assert.ok(pixel(31, 141)[0] > 215, "rounded corner clips the actual image");
+        blue(110, 140);
+        assert.ok(pixel(110, 235)[0] < 245, "elevated shadow follows the image");
+        blue(271, 180);
+        blue(408, 180);
+        assert.ok(pixel(267, 180)[2] < 100 && pixel(264, 110)[2] < 100, "bezel and side button");
+        assert.deepEqual(pixel(600, 53), [245,245,244]);
+        assert.deepEqual(pixel(516, 53), [255,95,87]);
+        blue(600, 65);
+        assert.ok(Math.abs(pixel(540, 260)[0] - 102) <= 2, "40% white on black");
+        assert.ok(pixel(511, 260)[0] - pixel(511, 260)[1] > 120, "translucent red stroke");
+        assert.ok(pixel(587, 260)[0] > 135 && pixel(593, 260)[0] < 225, "blur crosses the backdrop edge");
+        assert.ok(pixel(640, 315)[0] < 255, "soft card shadow");
+        assert.ok(pixel(40, 60)[0] > 115 && pixel(40, 60)[0] < 128, "half-transparent SVG over its own shadow");
+      } finally { await page.close(); }
+    } finally { server.close(); }
+  }
+});

@@ -69,7 +69,7 @@ async def _matching_web_snapshots(
                         (SourceSnapshot.origin_project_id == project_id)
                         | (Asset.project_id == project_id),
                     )
-                    .order_by(SourceSnapshot.captured_at)
+                    .order_by(SourceSnapshot.captured_at, SourceSnapshot.id)
                 )
             ).all()
         )
@@ -83,8 +83,18 @@ async def _matching_web_snapshots(
     return current_web_snapshots(matched)
 
 
-def _source_ref(snapshot: SourceSnapshot, views: list[dict[str, Any]]) -> BrandSourceRef:
-    lines = frozen_source_lines(snapshot)
+def _brand_lines(snapshots: list[SourceSnapshot]) -> list[list[dict[str, Any]]]:
+    """Scope page-local IDs in the same order as the profile's source_refs."""
+    pages = [frozen_source_lines(snapshot) for snapshot in snapshots]
+    if len(pages) > 1:
+        for number, lines in enumerate(pages, 1):
+            for line in lines:
+                line["line_id"] = f"w{number}:{line['line_id']}"
+    return pages
+
+
+def _source_ref(snapshot: SourceSnapshot, lines: list[dict[str, Any]]) -> BrandSourceRef:
+    views = _readable_views(snapshot)
     return BrandSourceRef(
         snapshot_id=str(snapshot.id),
         digest=snapshot.digest,
@@ -281,18 +291,35 @@ def build_brand_profile(
 ) -> BrandProfile:
     """Server-owned identity and evidence checks around the model's extraction."""
     extraction = extraction.model_copy(deep=True)
-    lines_by_id = {
-        str(line["line_id"]): str(line["text"])
-        for snapshot in snapshots
-        for line in frozen_source_lines(snapshot)
-    }
+    lines_by_id = {}
+    candidates: dict[str, list[str]] = {}
+    for page in _brand_lines(snapshots):
+        for line in page:
+            key = line["line_id"]
+            lines_by_id[key] = line["text"]
+            if len(snapshots) > 1:
+                candidates.setdefault(key.partition(":")[2], []).append(key)
+
+    def citations(refs: list[str], text: str) -> list[str]:
+        resolved = []
+        for ref in refs:
+            if ref in lines_by_id:
+                resolved.append(ref)
+            elif options := candidates.get(ref):
+                # Legacy bare IDs prefer matching copy, then the first page.
+                quote = re.sub(r"\W+", "", text.casefold())
+                matching = (
+                    key for key in options if re.sub(r"\W+", "", lines_by_id[key].casefold()) == quote
+                )
+                resolved.append(next(matching, options[0]))
+        return list(dict.fromkeys(resolved))
+
     for tagline in extraction.taglines:
-        cited = [line_id for line_id in tagline.line_ids if line_id in lines_by_id]
-        tagline.line_ids = cited
-        if len(cited) == 1:
-            tagline.text = lines_by_id[cited[0]]
+        tagline.line_ids = citations(tagline.line_ids, tagline.text)
+        if len(tagline.line_ids) == 1:
+            tagline.text = lines_by_id[tagline.line_ids[0]]
     for claim in extraction.claims:
-        claim.line_ids = [line_id for line_id in claim.line_ids if line_id in lines_by_id]
+        claim.line_ids = citations(claim.line_ids, claim.text)
         if claim.kind == "fact" and not claim.line_ids:
             claim.kind = "inferred"
     for snapshot in snapshots:
@@ -340,8 +367,9 @@ async def analyze_brand(
     snapshots = await _matching_web_snapshots(
         owner_id=owner_id, project_id=project_id, user_text=user_text
     )
-    for snapshot in snapshots:
-        if not frozen_source_lines(snapshot):
+    pages = _brand_lines(snapshots)
+    for snapshot, lines in zip(snapshots, pages, strict=True):
+        if not lines:
             raise BrandEvidenceError("the website snapshot has no citable body lines")
         if not _readable_views(snapshot):
             raise BrandEvidenceError("the website snapshot has no readable required PNG view")
@@ -353,7 +381,9 @@ async def analyze_brand(
         raise BrandEvidenceError(
             "the required PNG bytes could not be read; no BrandProfile was formed"
         )
-    source_refs = [_source_ref(snapshot, _readable_views(snapshot)) for snapshot in snapshots]
+    source_refs = [
+        _source_ref(snapshot, lines) for snapshot, lines in zip(snapshots, pages, strict=True)
+    ]
     color_evidence = _dominant_color_evidence(images)
     evidence = {
         "source_refs": [ref.model_dump(mode="json") for ref in source_refs],
@@ -361,7 +391,7 @@ async def analyze_brand(
             {
                 "snapshot_id": str(snapshot.id),
                 "canonical_url": (snapshot.meta or {}).get("canonical_url"),
-                "citable_lines": frozen_source_lines(snapshot),
+                "citable_lines": lines,
                 "views": [
                     {
                         key: view.get(key)
@@ -386,7 +416,7 @@ async def analyze_brand(
                     else {}
                 ),
             }
-            for snapshot in snapshots
+            for snapshot, lines in zip(snapshots, pages, strict=True)
         ],
         "dominant_color_evidence": color_evidence,
     }
@@ -412,6 +442,6 @@ async def analyze_brand(
         "brand_profile": profile.model_dump(mode="json"),
         **({"brand_palette_facts": brand_palette_facts} if brand_palette_facts else {}),
         "media_files": len(images),
-        "citable_line_count": sum(len(frozen_source_lines(snapshot)) for snapshot in snapshots),
+        "citable_line_count": sum(map(len, pages)),
         "source_snapshots_unchanged": True,
     }

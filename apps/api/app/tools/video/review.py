@@ -732,6 +732,7 @@ def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
     duration = spec["duration_frames"] / fps
     findings = []
     comparisons = assessed_styles(answer, access, index, dossier)
+    video_compared = any(r.get("frame_id") == "VIDEO" for r in comparisons.values())
     unverified = any(r["result"] == "unknown" for r in comparisons.values())
     summary = answer.summary or ""
     # Catch explicit perception claims even in legacy replies without a modality label.
@@ -777,7 +778,8 @@ def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
         reference = comparisons.get(item.style_id, {})
         unsupported = (
             item.style_id is not None and (
-                reference.get("result") != "departure" or reference.get("frame_id") != item.frame_id
+                reference.get("result") not in {"departure", "drifted"}
+                or reference.get("frame_id") != item.frame_id
             )
             or unsupported_claim(item.observed + " " + (item.evidence or ""))
             or item.channel == "audio" and not access["audio_available_to_model"]
@@ -827,7 +829,9 @@ def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
         "hard_defects": defects, "director_upgrades": upgrades[:3],
         "evidence_gaps": gaps, "evidence_scope": access,
         **({"style_comparisons": list(comparisons.values())} if comparisons else {}),
-        "verification_incomplete": bool(unverified or unsupported_summary or gaps or access.get("focus_missing")),
+        "verification_incomplete": bool(
+            unverified or unsupported_summary or gaps or (access.get("focus_missing") and not video_compared)
+        ),
     }
 
 
@@ -1003,6 +1007,11 @@ def _reusable_report(
         or saved.get("requirements_sha256") != requirements
         or saved.get("schema_version") != _REVIEW_SCHEMA_VERSION
         or not isinstance(saved.get("evidence_scope"), dict)
+        or (
+            saved.get("style_comparisons")
+            and saved["evidence_scope"].get("video_attached")
+            and not saved["evidence_scope"].get("visual_evidence_mode")
+        )
         or saved.get("verdict") not in ("ready", "needs_polish", "blocked")
         or "execution_digest" not in saved or saved["execution_digest"] != execution_digest
         or not _complete_presentation(saved, _presentation_mode(args), review_dir)
@@ -1378,6 +1387,7 @@ async def review_video(
     media, style_scope = append_references(media, style_images, dossier, execution, spec, index)
     access = {
         **style_scope,
+        "visual_evidence_mode": mode,
         "video_attached": attach_video, "audio_available_to_model": False,
         "audio_signal_checked": inspection.audio.decode_ok, "word_count": len(execution["words"]),
         "attachments": attachment_facts(media), "sample_seconds": [f.time_seconds for f in review_frames],
@@ -1643,6 +1653,7 @@ async def run_preview_director_review(
         # The preview plan never establishes which frames a video provider decoded.
         windows = [{k: v for k, v in w.items() if k != "sample_seconds"} for w in windows]
     access = {
+        "visual_evidence_mode": visual_evidence_mode,
         "video_attached": video,
         "picture_source": "saved_version_server_preview",
         "workbench_playback_verified": False,

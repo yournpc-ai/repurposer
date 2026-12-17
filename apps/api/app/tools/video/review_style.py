@@ -24,7 +24,7 @@ class StyleComparison(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     style_id: str
-    result: Literal["retained", "departure", "unknown", "waived"]
+    result: Literal["retained", "departure", "drifted", "unknown", "waived"]
     frame_id: str | None = None
     match_reason: str = Field(default="", max_length=300)
     observation: str = Field(default="", max_length=400)
@@ -219,6 +219,7 @@ def append_references(media, images, dossier, execution, spec, index):
 
 def assessed_styles(answer, access, index, dossier):
     """Fail closed on missing images, invented sample ids and unsupported equivalence."""
+    native_video = access.get("video_attached") and access.get("visual_evidence_mode") == "native_video_stream"
     by_id = {item.style_id: item for item in answer.style_comparisons}
     entries = ((dossier or {}).get("commitments") or {}).get("user_history", [])
     history = [e["id"] for e in entries]
@@ -245,9 +246,9 @@ def assessed_styles(answer, access, index, dossier):
             continue
         if (
             ref["status"] == "attached"
-            and item.result in {"retained", "departure"}
+            and item.result in {"retained", "departure", "drifted"}
             and item.frame_id in index
-            and item.frame_id != "VIDEO"
+            and (item.frame_id != "VIDEO" or native_video)
             and item.match_reason.strip()
             and item.observation.strip()
         ):

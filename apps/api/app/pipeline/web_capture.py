@@ -191,12 +191,12 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
             "device_scale_factor": page.device_scale_factor,
         }
 
+    stored_bytes = 0
     if outcome.shots:
         if asset.project_id is None:
             raise ValueError("web_page asset without project_id")
         out_dir = get_project_output_dir(asset.project_id, asset.user_id)
         shots_meta: list[dict] = []
-        stored_bytes = 0
         issue_count = outcome.capture_issue_count
 
         def record_issue(shot: Any, error: Any) -> None:
@@ -306,14 +306,45 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
                 outcome.capture_issues_truncated or issue_count > len(outcome.capture_issues)
             )
 
+    if outcome.page is not None:
+        stored_bytes += len(outcome.page.png)
     if outcome.recordings:
         directory = get_project_output_dir(asset.project_id, asset.user_id)
         meta["recordings"] = []
         for clip_id, data in outcome.recordings.items():
+            if plan is None and stored_bytes + len(data) > settings.web_capture_max_bytes:
+                continue
             digest = hashlib.sha256(data).hexdigest()
             key = f"{directory}/web-recordings/{digest}.mp4"
-            await save(key, data, content_type="video/mp4")
+            try:
+                await save(key, data, content_type="video/mp4")
+            except Exception as exc:
+                if plan is not None:
+                    raise
+                logger.warning("web_native_storage_failed", clip_id=clip_id, error=str(exc))
+                continue
+            stored_bytes += len(data)
             meta["recordings"].append({"clip_id": clip_id, "key": key, "digest": digest})
+
+    if outcome.native_media:
+        directory = get_project_output_dir(asset.project_id, asset.user_id)
+        meta["native_media"] = []
+        for media in outcome.native_media:
+            if stored_bytes + len(media.png) > settings.web_capture_max_bytes:
+                continue
+            digest = hashlib.sha256(media.png).hexdigest()
+            key = f"{directory}/web-native/{digest}.png"
+            try:
+                await save(key, media.png, content_type="image/png")
+            except Exception as exc:
+                logger.warning("web_native_storage_failed", media_id=media.media_id, error=str(exc))
+                continue
+            stored_bytes += len(media.png)
+            meta["native_media"].append({
+                "media_id": media.media_id, "role": media.role, "title": media.title,
+                "width": media.width, "height": media.height, "has_alpha": media.has_alpha,
+                "source_url": media.source_url, "key": key, "digest": digest,
+            })
 
     # Contract check on our own writeback (the meta schema's seat):
     WebPageMeta.model_validate(meta)

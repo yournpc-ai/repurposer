@@ -393,6 +393,61 @@ async def _async_value(value):
     return value
 
 
+@pytest.mark.asyncio
+async def test_analyze_brand_keeps_page_local_citations(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.models.schemas import MediaInput
+    from app.models.tables import SourceSnapshot
+    from app.tools.video.brand import analyze_brand
+    from app.tools.video.brand_agent import BrandProfileExtraction, brand_profile_agent
+
+    slogan = "Good times, well measured."
+    review = "Yeah. I’d pay again."
+    owner = uuid4()
+    pages = [
+        SourceSnapshot(
+            id=uuid4(), owner_id=owner, kind="web", digest=digest * 64,
+            meta={"canonical_url": url, "views": snapshot()["views"],
+                  "lines": [{"line_id": "line_0002", "text": text}]},
+        )
+        for digest, url, text in [
+            ("a", "https://abvy.app", slogan),
+            ("b", "https://apps.apple.com/app/abvy", review),
+        ]
+    ]
+    monkeypatch.setattr("app.tools.video.brand._matching_web_snapshots", AsyncMock(return_value=pages))
+    png = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,iVBORw0KGgo=")
+    monkeypatch.setattr("app.tools.video.design._view_media_inputs", AsyncMock(return_value=[png, png]))
+    generate = AsyncMock(return_value=BrandProfileExtraction(
+        taglines=[
+            {"text": "Paraphrase", "line_ids": ["w1:line_0002"]},
+            {"text": slogan, "line_ids": ["line_0002"]},
+            {"text": "Another paraphrase", "line_ids": ["w2:line_0002"]},
+        ],
+        claims=[
+            {"text": review, "kind": "fact", "line_ids": ["line_0002"]},
+            {"text": "Unsupported claim", "kind": "fact", "line_ids": ["w3:line_0002"]},
+        ],
+    ))
+    monkeypatch.setattr(brand_profile_agent, "client", SimpleNamespace(generate_stream=generate))
+    profile, _ = await analyze_brand(
+        owner_id=owner, project_id=uuid4(), brief=Brief(),
+        user_text="介绍 https://abvy.app 和 https://apps.apple.com/app/abvy",
+    )
+    prompt = generate.await_args.kwargs["messages"][1]["content"][-1]["text"]
+    assert '"line_id": "w1:line_0002"' in prompt and '"line_id": "w2:line_0002"' in prompt
+    assert [ref.line_ids for ref in profile.source_refs] == [["w1:line_0002"], ["w2:line_0002"]]
+    assert [t.text for t in profile.taglines] == [slogan, slogan, review]
+    assert [t.line_ids for t in profile.taglines] == [
+        ["w1:line_0002"], ["w1:line_0002"], ["w2:line_0002"],
+    ]
+    assert profile.claims[0].line_ids == ["w2:line_0002"] and profile.claims[0].kind == "fact"
+    assert profile.claims[1].line_ids == [] and profile.claims[1].kind == "inferred"
+    assert all(page.meta["lines"][0]["line_id"] == "line_0002" for page in pages)
+
+
 def test_unrelated_single_snapshot_and_obsolete_extractor_never_ready():
     unrelated = compute_source_readiness(
         user_text="给 https://new.example/ 做一只宣传片",
