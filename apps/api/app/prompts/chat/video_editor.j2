@@ -151,7 +151,7 @@ flowchart LR
   - 保留手持呼吸感用 `handheld_wiggle`，让画面在重拍上短促弹回用 `beat_punch`。
 - **让动作有分量。** 手写关键帧优先用物理弹簧，急停选 `spring_snappy`，平稳收势选 `spring_smooth`，轻快回弹选 `spring_bouncy`。也可用利落的贝塞尔曲线 `bezier`，避免一律套 `ease_in_out`。高速位移或推拉时给运动图层开启 `velocity_blur`，有机微动可给数值属性加 `wiggle`。
 - 多张卡片或要点依次入场时，按阅读顺序排列目标，用 `animate_object(clip_ids=[...], stagger_seconds=0.08, preset_id="scale_reveal")` 一次做出错峰。
-- **让下一幕接住上一幕。** 大多数产品片和现代剪辑用干脆的硬切，幕内让主体、标题、标注按视线顺序错峰进出，用弹簧曲线和 `stagger_seconds` 控制收放。需要柔和过渡时，用 `set_transition` 给相邻镜头加短 `crossfade`。切点前后都要有内容接住视线，避免所有层一起退光留下空帧。
+- **让下一幕接住上一幕。** 同底色场景内保持干脆硬切与错峰进出，别让元素只在片尾原地凭空消失：离场时可用 `animate_object(mode="upsert", clip_ids=[...], stagger_seconds=0.05, velocity_blur=0.4)` 保留原有入场关键帧并在片尾追加同向加速飞出或轻收淡。浅底切深底（或大章节明暗转折）时，可把当前幕里的深色卡片或重点色块用 `transform.scale` + `transform.position`（或 `set_camera` 推入卡片中心）顺滑放大铺满全屏，直接长成下一幕底色；也可给相邻大幕底板加短 `crossfade` / `luma_fade`（`0.3–0.4s`）或给独立底板做 `opacity` 柔切，避免 1 帧干闪。切点前后都要有内容接住视线，避免所有层一起退光留下空帧。
 - 只有实拍镜头相接或有明确动势接力时才考虑特殊转场。绝不在空纯色底板上加 `split_open`、`dip_to_white` 或 `wipe_reveal` 等全屏特效。
 - 想让下一幕的声音先到或上一幕的声音多留一拍，给视频片段设置 J/L-Cut 的 `audio_lead_seconds` / `audio_trail_seconds`。
 

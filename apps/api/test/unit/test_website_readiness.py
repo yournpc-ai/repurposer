@@ -853,3 +853,24 @@ async def test_prepare_video_materials_preserves_succeeded_urls_when_another_fai
         await design_mod.prepare_video_materials(
             owner_id=owner_id, project_id=project_id, args=args,
         )
+
+
+def test_native_png_trims_transparent_outer_margin_preserving_alpha():
+    import io
+
+    from PIL import Image
+
+    from app.tools.research.capture import _native_png
+
+    im = Image.new("RGBA", (200, 100), (200, 220, 230, 0))
+    for x in range(8, 192):
+        for y in range(8, 92):
+            im.putpixel((x, y), (20, 16, 14, 255))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    asset = _native_png(buf.getvalue(), {"url": "https://example.com/widget.webp", "role": "ui_asset", "title": "Widget"})
+    assert asset.has_alpha is True
+    assert (asset.width, asset.height) == (184, 84)
+    decoded = Image.open(io.BytesIO(asset.png))
+    assert decoded.size == (184, 84)
+    assert decoded.getpixel((0, 0))[3] == 255

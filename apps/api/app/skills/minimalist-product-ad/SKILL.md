@@ -41,9 +41,9 @@ metadata:
 
 只有整页截图可用时，沿单个组件边界裁准，绝不把相邻卡片的残边裁进画框。需要指引时，用 `insert_program` 叠一层极轻的透明 `ProgramObject`。用 `d3` 沿原图定位，用 `motion` 按 `ctx.localTime` 采样，让扫线沿曲线走到峰值，或在点击处泛起一圈波纹。保留原始曲线和读数，绝不重画整张假 UI。
 
-**沿视线换幕。** 默认硬切或短柔溶（`crossfade`），用局部推拉和元素错峰接力。比如镜头推近按钮，点击时硬切到同一位置的结果，读数落稳后再带出说明。别让主体提前退光，留下空底板做全屏特效。
+**沿视线与动势换幕。** 同底色节奏段用干脆硬切与局部推拉接力；大幕切换别让所有卡片原地消失或 1 帧明暗干闪。离场元素可用 `animate_object(mode="upsert", clip_ids=[...], stagger_seconds=0.05, velocity_blur=0.4)` 在保留入场动画的基础上追加成组向左/向下飞出；由浅底转入深底章节时，可把画面中的深色卡片通过 `transform.scale` + `transform.position`（或 `set_camera` 推穿卡片）放大铺满全屏直接接出深色新幕，或给相邻章节底板加 `0.3–0.4s` 的 `crossfade` / `luma_fade`（或独立底板 `opacity` 淡入淡出）。绝不让主体提前退光留下空纯色底板做全屏特效。
 
-多张卡片依次入场时，把 `clip_ids` 按阅读顺序交给 `animate_object`，用 `stagger_seconds` 错峰。手写关键帧用 `spring_snappy` 利落停住或 `spring_smooth` 平稳收势，高速位移时适量加 `velocity_blur`。
+多张卡片依次入场或成组离场时，把 `clip_ids` 按阅读顺序交给 `animate_object`，用 `stagger_seconds` 错峰。手写关键帧用 `spring_snappy` 利落停住或 `spring_smooth` 平稳收势，高速位移时适量加 `velocity_blur`。
 
 **让声音落在动作上。** 焦点落位时，可用 `insert_sfx` 把一声触碰对准点击，或让一声轻呼的峰值对准停镜，增益从 `-16 ~ -20 dB` 试起。实录里已有清楚的反馈声就保留原声。
 

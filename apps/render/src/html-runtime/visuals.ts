@@ -3,7 +3,7 @@ import { deriveTextParts, evaluateProperty, type VideoClip, type VideoSpec, type
 import { canvasOf, createMedia, svg } from "./media";
 import { computeCornerPinMatrix3d } from "./homography";
 import { hexWithOpacity, textPaint, type Inline } from "./text-paint";
-import { boxShadows, shapeLayer, svgShapeLayer } from "./shapes";
+import { boxShadows, dropShadows, shapeLayer, svgShapeLayer } from "./shapes";
 import { gradeLayer } from "./grade";
 import { authoredDraw, buildProgramTiming, type AuthoredDrawHandle, type Paint, type Surface } from "./programs/pen";
 import type { particleLayer } from "./particles";
@@ -570,10 +570,16 @@ type MediaFrame = NonNullable<Extract<VideoClip["object"], {kind: "image"}>["fra
 function framedMedia(media: ReturnType<typeof createMedia>, frame: MediaFrame, layout: {width: number; height: number}) {
   const frameHost = document.createElement("div");
   const phone = frame.device_frame === "iphone", browser = frame.device_frame === "browser";
-  const shadow = boxShadows[frame.shadow ?? "none"];
+  const shadowKey = frame.shadow ?? "none";
+  const shadow = boxShadows[shadowKey];
+  // Plain media without a device shell or border uses alpha-aware drop-shadow so transparent
+  // rounded widgets, pills, stickers, and cutouts never cast a rectangular box halo.
+  const useAlphaShadow = !phone && !browser && !frame.border_width && shadowKey !== "none";
   // Grow the shell outwards so the media keeps its exact size and position.
   Object.assign(frameHost.style, {
-    position: "absolute", boxSizing: "content-box", borderRadius: px(frame.corner_radius), boxShadow: shadow,
+    position: "absolute", boxSizing: "content-box", borderRadius: px(frame.corner_radius),
+    boxShadow: useAlphaShadow ? "none" : shadow,
+    filter: useAlphaShadow ? dropShadows[shadowKey] : "",
   });
   const screen = document.createElement("div");
   Object.assign(screen.style, {

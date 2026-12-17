@@ -1020,3 +1020,65 @@ test("contained media, cropped phone, browser and glass card match pixel-for-pix
     } finally { server.close(); }
   }
 });
+
+test("transparent rounded PNG shadow follows alpha silhouette without rectangular box halo", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-alpha-shadow-"));
+  const chrome = await launchChrome(path.join(dir, "profile"));
+  t.after(async () => { await chrome.close(); await rm(dir, {recursive: true, force: true}); });
+  const {ffmpeg} = await mediaBinaries();
+  // Create a 200x100 RGBA PNG: transparent outer 20px border + solid dark inner 160x60 box.
+  const png = path.join(dir, "pill.png");
+  await promisify(execFile)(ffmpeg, [
+    "-v", "error", "-f", "lavfi",
+    "-i", "color=c=0x14100E:s=160x60,format=rgba,pad=200:100:20:20:color=0x00000000",
+    "-frames:v", "1", png,
+  ]);
+  const source = {url: "pill.png", digest: createHash("sha256").update(await readFile(png)).digest("hex")};
+  const scene = videoSpecSchema.parse({
+    ...spec, width: 320, height: 220, background: "#FAFAF9",
+    tracks: [{
+      track_id: "pill", kind: "visual", role: "overlay", order: 0,
+      clips: [{
+        clip_id: "pill", scene_id: "s", start_frame: 0, end_frame: 2, animations: [], source,
+        object: {
+          kind: "image", object_id: "pill", fit: "contain", opacity: 1,
+          layout: {x: 60, y: 40, width: 200, height: 100},
+          transform: {x: 0, y: 0, scale: 1, rotation: 0, origin: "center"},
+          frame: {corner_radius: 0, shadow: "elevated"},
+        },
+      }],
+    }],
+  });
+  const windows = describeRuntimeScenes(scene);
+  const scenes = windows.map(({seed, ...s}) => ({...s, scene_digest: hash}));
+  const runtime = {contract_version: 1 as const, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash};
+  let live: Buffer | undefined;
+  for (const mode of ["preview_live", "export_offline"] as const) {
+    const out = path.join(dir, mode);
+    const manifest = await compileRuntimeBundle(scene, out, {
+      mode, scenes, audioBuses: defaultAudioBuses, resolveAsset: () => png, runtime,
+    });
+    const server = createServer(await bundleHandler(out, manifest)).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/index.html`;
+      const page = await createPage(chrome.endpoint, url, scene.width, scene.height, `window.__ROOKIE_EXPORT__=${mode === "export_offline"}`);
+      try {
+        await page.evaluate("window.__ROOKIE_RUNTIME__.seek(0)");
+        const file = path.join(out, "frame.png");
+        await writeFile(file, await page.screenshot());
+        const {stdout: rgb} = await promisify(execFile)(ffmpeg,
+          ["-v", "error", "-i", file, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"});
+        if (live) assert.ok(live.equals(rgb), "live and offline alpha drop-shadow match");
+        else live = rgb;
+        const pixel = (x: number, y: number) => [...rgb.subarray((y * scene.width + x) * 3, (y * scene.width + x) * 3 + 3)];
+        // Top-left transparent corner inside the 200x100 DOM box (62, 42) must stay clean ivory (no rectangular halo).
+        assert.ok(pixel(62, 42)[0] >= 248 && pixel(62, 42)[1] >= 248, "no rectangular corner shadow: " + pixel(62, 42));
+        // Outer edge just left of the empty 20px border (56, 50) must stay clean ivory (shadow does not start at DOM rect edge).
+        assert.ok(pixel(56, 50)[0] >= 248, "no shadow outside transparent margin: " + pixel(56, 50));
+        // Directly below the real dark inner box (y=120 -> y=132, x=160) must receive the elevated drop-shadow.
+        assert.ok(pixel(160, 132)[0] < 238, "drop-shadow hugs real opaque content: " + pixel(160, 132));
+      } finally { await page.close(); }
+    } finally { server.close(); }
+  }
+});

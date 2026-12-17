@@ -2099,8 +2099,16 @@ def _native_png(data: bytes, item: dict[str, Any]) -> NativeMediaAsset:
         if w < 48 or h < 24 or w * h > 24_000_000:
             raise ValueError("invalid native image dimensions")
         alpha = "A" in image.getbands() or "transparency" in image.info
+        out = image.convert("RGBA" if alpha else "RGB")
+        if alpha and not item.get("svg"):
+            bbox = out.getchannel("A").getbbox()
+            if bbox and bbox != (0, 0, w, h):
+                cropped = out.crop(bbox)
+                cw, ch = cropped.size
+                if cw >= 24 and ch >= 16:
+                    out, w, h = cropped, cw, ch
         buf = io.BytesIO()
-        image.convert("RGBA" if alpha else "RGB").save(buf, format="PNG")
+        out.save(buf, format="PNG")
     url = item["url"]
     return NativeMediaAsset(
         media_id="native-" + hashlib.sha256(url.encode()).hexdigest()[:16],

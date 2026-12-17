@@ -12,6 +12,12 @@ export const boxShadows = {
   elevated: "0 24px 56px rgba(15, 23, 42, 0.15), 0 8px 20px rgba(15, 23, 42, 0.07)",
 };
 
+export const dropShadows = {
+  none: "",
+  soft: "drop-shadow(0 10px 14px rgba(15, 23, 42, 0.08)) drop-shadow(0 2px 4px rgba(15, 23, 42, 0.04))",
+  elevated: "drop-shadow(0 24px 28px rgba(15, 23, 42, 0.15)) drop-shadow(0 8px 10px rgba(15, 23, 42, 0.07))",
+};
+
 export function shapeLayer(obj: Shape) {
   if (obj.shape !== "rect" || obj.rough || obj.svg_icon) return svgShapeLayer(obj);
   const element = document.createElement("div");
@@ -38,9 +44,7 @@ export function svgShapeLayer(obj: Shape) {
   element.setAttribute("stroke-linecap", "round");
   element.setAttribute("stroke-linejoin", "round");
   if (obj.shadow && obj.shadow !== "none") {
-    element.style.filter = obj.shadow === "soft"
-      ? "drop-shadow(0 10px 14px rgba(15, 23, 42, 0.08)) drop-shadow(0 2px 4px rgba(15, 23, 42, 0.04))"
-      : "drop-shadow(0 24px 28px rgba(15, 23, 42, 0.15)) drop-shadow(0 8px 10px rgba(15, 23, 42, 0.07))";
+    element.style.filter = dropShadows[obj.shadow];
   }
   const sketch = obj.rough && rough.svg(element);
   const options = {
