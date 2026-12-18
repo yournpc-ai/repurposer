@@ -107,7 +107,7 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
             }
         ],
     )
-    model = AsyncMock(side_effect=[first, second, ContentReviewAnswer(), ContentReviewAnswer()])
+    model = AsyncMock(side_effect=[first, second, second, second, ContentReviewAnswer()])
     monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=model))
     await send("做一支能让人安心的宣传片，只看预览。", *proposal("废弃的提案：悬疑开场。"))
     feedback = "片头别紧张，价格保留 $24。"
@@ -140,11 +140,13 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
         tool("insert_text", {"text": "$42", "start_seconds": 0, "end_seconds": 1}),
         tool("preview", {}),
         tool("review_video", {}),
+        tool("review_video", {}),
+        tool("review_video", {}),
         tool("review_video", {"refresh": True}),
         done,
     )
-    assert model.await_count == 2, [str(c["messages"][-1])[:600] for c in llm.calls]
-    assert len(rendered) == 3 and rendered[0][0] != rendered[1][0] == rendered[2][0]
+    assert model.await_count == 4, [str(c["messages"][-1])[:600] for c in llm.calls]
+    assert len(rendered) == 5 and rendered[0][0] != rendered[1][0] == rendered[2][0]
 
     def wire(n):
         return model.await_args_list[n].kwargs["messages"][1]["content"]
@@ -161,10 +163,10 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
         assert "relative_to_voice_lu" in prompt and "peak_dbfs" in prompt
     assert "Missing payment confirmation" in str(wire(1)) and "Original voice" in str(wire(1))
     assert "$42" in str(wire(1)) and "$42" not in str(wire(0))
-    assert len([m for m in wire(1) if m["type"] == "image_url"]) == 1 + len(rendered[-1][1])
+    assert len([m for m in wire(1) if m["type"] == "image_url"]) == 1 + len(rendered[2][1])
     assert "Wrong price $42" in str(llm.calls[-1]["messages"])
     reviews = [c for c in calls_of(events[-1][1]["turn"]) if c.get("tool_name") == "review_video"]
-    assert len(reviews) == 3 and all(not c.get("receipt") for c in reviews)
+    assert len(reviews) == 5 and all(not c.get("receipt") for c in reviews)
     assert reviews[-1]["status"] == "failed"
     assert "Whole review limit reached" in str(llm.calls[-1]["messages"])
     async with database() as db:
@@ -214,9 +216,9 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
         done,
         mentions=[{"type": "output", "id": str(output.id), "label": "Delivered video"}],
     )
-    assert model.await_count == 3
-    assert str(version.id) in str(wire(2)) and "先给收据，付款确认停留。" in str(wire(2))
-    assert "别动声音" not in str(wire(2)) and "Later copy" not in str(wire(2))
+    assert model.await_count == 5
+    assert str(version.id) in str(wire(4)) and "先给收据，付款确认停留。" in str(wire(4))
+    assert "别动声音" not in str(wire(4)) and "Later copy" not in str(wire(4))
 
 
 async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(database, monkeypatch, tmp_path):
@@ -460,14 +462,29 @@ async def test_second_whole_review_of_same_cut_stops_polish(database, monkeypatc
     assert draft_reviewer.await_count == 2
 
 
-async def test_export_cannot_substitute_previous_review_after_edits(database, monkeypatch, draft_reviewer):
-    from app.models.tables import ExportJob
+async def test_export_allowed_after_audio_edit_and_recheck_reports_audio_change(
+    database, monkeypatch, draft_reviewer
+):
+    from app.models.tables import ExportJob, Message, Project, Wallet
+    from app.pipeline.export_jobs import _finish
     from test.support.db_helpers import _create, _snapshots
 
-    uid = await _user(database)
+    uid = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
     pid = await _project(database, uid)
     await _snapshots(database, uid)
     _, original, _ = await _create(database, uid, pid)
+    async with database.begin() as db:
+        db.add(Wallet(user_id=uid, balance=1000))
+
+    async def finish_render(receipt, **kwargs):
+        async with database.begin() as db:
+            job = await db.get(ExportJob, UUID(receipt.intent["export_job"]))
+            await _finish(db, job, await db.get(Project, pid), "succeeded",
+                          files={"video": "local://audio-fixed.mp4", "video_sha256": "b" * 64},
+                          gate={"status": "passed", "video_sha256": "b" * 64})
+            return await db.get(Message, receipt.id, populate_existing=True)
+
+    monkeypatch.setattr("app.chat.editor_media.wait_for_media_result", finish_render)
     model = draft_reviewer
     llm, events = await scripted_chat(
         database,
@@ -480,13 +497,13 @@ async def test_export_cannot_substitute_previous_review_after_edits(database, mo
             tool("review_video", {}),
             tool("edit_audio_clip", {"clip_id": "clp_bed", "gain_db": -24}),
             tool("preview", {}),
-            tool("export_video", {}),
             tool("review_video", {}),
-            bare_reply("Checked."),
+            tool("export_video", {}),
+            bare_reply("Checked and delivered."),
         ],
     )
     assert model.await_count == 2, [str(c["messages"][-1])[:240] for c in llm.calls]
-    assert any(
+    assert not any(
         "Recheck the edited draft" in str(m["content"])
         for c in llm.calls
         for m in c["messages"]
@@ -494,9 +511,9 @@ async def test_export_cannot_substitute_previous_review_after_edits(database, mo
     )
     async with database() as db:
         current = (await db.scalars(select(Composition))).one().current_version_id
-        assert current != original.id and await db.scalar(select(ExportJob.id)) is None
-        final = events[-1][1]["turn"]["final_reply"]["text"]
-        assert "has not been delivered" in final and f"#workbench:version/{current}" in final
+        assert current != original.id
+        job = (await db.scalars(select(ExportJob))).one()
+        assert job.status == "succeeded" and job.version_id == current
     wire = str(model.await_args.kwargs["messages"])
     assert (
         str(current) in wire and str(original.id) in wire and '"audio_edit_changed": true' in wire
@@ -538,7 +555,6 @@ async def test_export_after_second_review_uses_latest_spot_preview(database, mon
             tool("edit_text", {**title, "text": "$42"}),
             tool("preview", {}), tool("review_video", {}),
             tool("edit_text", {**title, "text": "$24"}),
-            tool("export_video", {}),
             tool("preview", {"ranges": [{"start_seconds": 1, "end_seconds": 3}]}),
             tool("export_video", {}), bare_reply("Corrected and delivered."),
         ],
@@ -548,7 +564,7 @@ async def test_export_after_second_review_uses_latest_spot_preview(database, mon
     first, second = [json.loads(m["content"]) for m in messages if m.get("name") == "review_video"]
     assert [first["review_round"], second["review_round"]] == [1, 2]
     assert second["verdict"] == "blocked" and "export_video" in second["next"]
-    assert "Inspect actual preview evidence" in str(messages)
+    assert "Inspect actual preview evidence" not in str(messages)
     async with database() as db:
         latest = (await db.get(Composition, work.id)).current_version_id
         assert str(latest) not in {str(original.id), second["composition_version_id"]}

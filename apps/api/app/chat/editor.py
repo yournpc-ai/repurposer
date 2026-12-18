@@ -348,6 +348,7 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     blend_mode: BlendMode = "normal"
     flip_x: bool = False
     flip_y: bool = False
+    rotation: float = Field(default=0.0, ge=-360.0, le=360.0, allow_inf_nan=False, description="Static transform rotation in degrees.")
     opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
     layer: Literal["above_main", "below_captions", "top"] = "below_captions"
     source_start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Video source in-point in seconds. Defaults to zero with end_onset_index.")
@@ -2418,7 +2419,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             args.flip_x,
             args.flip_y,
             args.corner_pin is not None,
-            args.rotate_x, args.rotate_y, args.perspective != 1200,
+            args.rotation, args.rotate_x, args.rotate_y, args.perspective != 1200,
             args.parent_clip_id, args.velocity_blur, args.post_process_bypass,
             args.opacity != 1.0,
             args.layer != "below_captions",
@@ -2477,7 +2478,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 flip_x=args.flip_x,
                 flip_y=args.flip_y,
                 corner_pin=args.corner_pin,
-                rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+                rotation=args.rotation, rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
                 parent_clip_id=args.parent_clip_id, velocity_blur=args.velocity_blur or 0.0,
                 opacity=args.opacity,
                 layer=args.layer,

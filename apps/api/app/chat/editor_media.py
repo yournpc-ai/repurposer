@@ -458,24 +458,7 @@ async def _prepare_media_submission(
         from app.tools.video.export import fixed_export_spec
 
         preview = getattr(turn, "_editor_last_preview", None) or {}
-        work_id = str(composition.id)
-        whole_reviews = [r for r in getattr(turn, "_editor_draft_review_history", [])
-                         if r["composition_id"] == work_id and not r["focused"]]
-        if whole_reviews:
-            whole = whole_reviews[-1]
-            attempts = max(len(whole_reviews), getattr(turn, "_whole_review_attempts", {}).get(work_id, 0))
-            changed = whole["version_id"] != version_id or whole["content_digest"] != version.content_digest
-            # After the final whole review, verify the fix against the fresh preview below.
-            if (changed and attempts < 2) or (current_group_id() and whole["decision"] == current_group_id()):
-                raise ValueError("Recheck the edited draft before deciding to export this version.")
         spec, missing = await fixed_export_spec(db, project, composition, version)
-        if not missing and (
-            preview.get("composition_version_id") != version_id
-            or preview.get("content_digest") != version.content_digest
-            or not preview.get("sheet_sha256")
-            or current_group_id() and preview.get("decision") == current_group_id()
-        ):
-            raise ValueError("Inspect actual preview evidence for this version before deciding to export it.")
         return _PreparedMediaSubmission(params=raw_params, spec=spec, preview=preview, missing=missing)
     if name in {"generate_image", "generate_video"}:
         if name == "generate_video":

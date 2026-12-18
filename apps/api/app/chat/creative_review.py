@@ -804,12 +804,6 @@ def production_error(turn, name, args):
         return "Resolve the open question before production."
     if name == "export_video" and review.basis.limit != "delivery":
         return "Formal export is not authorized for this request."
-    if name == "generate_voice":
-        approved = turn.creative_facts.get("approved") or {}
-        script = (approved.get("document") or {}).get("content", "")
-        notes = re.findall(r"[（(]([^（）()\n]{4,})[）)]", script)
-        if any(note in args.text for note in notes):
-            return "Read only the spoken lines. Omit translations and picture or sound directions."
     if (
         review.decision
         and review.decision.kind == "operation"

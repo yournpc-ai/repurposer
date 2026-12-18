@@ -319,6 +319,7 @@ def build_insert_visual_ops(
     blend_mode: BlendMode = "normal",
     flip_x: bool = False,
     flip_y: bool = False,
+    rotation: float = 0.0,
     rotate_x: float = 0.0,
     rotate_y: float = 0.0,
     perspective: float = 1200.0,
@@ -418,7 +419,7 @@ def build_insert_visual_ops(
     crop_obj = CropBox(**crop) if crop is not None else None
     pin_tuple = resolve_corner_pin(corner_pin, settings.width, settings.height) if corner_pin is not None else None
     transform = Transform(flip_x=flip_x, flip_y=flip_y, corner_pin=pin_tuple,
-                          rotate_x=rotate_x, rotate_y=rotate_y, perspective=perspective)
+                          rotation=rotation, rotate_x=rotate_x, rotate_y=rotate_y, perspective=perspective)
     origin_val = source_meta.get("origin")
     origin_kind = origin_val.get("kind") if isinstance(origin_val, dict) else origin_val
     is_web_image = not is_video and bool(

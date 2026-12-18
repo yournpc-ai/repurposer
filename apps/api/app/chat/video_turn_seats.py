@@ -300,7 +300,7 @@ async def _review_saved_draft(turn, args):
         if not args.at_seconds:
             counts = getattr(turn, "_whole_review_attempts", {})
             whole_attempt = counts.get(str(work.id), 0) + 1
-            if whole_attempt > 2:
+            if whole_attempt > 4:
                 return ToolObservation(
                     "Whole review limit reached for this cut. Stop polishing. "
                     "Preview any final correction on the latest version, then use export_video "

@@ -339,18 +339,16 @@ async def test_correct_v5_delivery_scope(database, monkeypatch, tmp_path, formal
     read = tool("read_style_frame", {"snapshot_id": sid})
     from app.providers.llm.base import ToolGeneration
 
-    # Two real failure shapes: an unbound link, then an unsent shot sequence.
+    # Unbound document link in prose is rejected until submit_proposal delivers the document.
     link = "完整稿 [Arc](#workbench:document/current)。"
-    shots = "- **00:00–00:03** 一道线缓慢浮现，只有轻轻的呼吸。\n- **00:03–00:06** 画面在字标上停下，音乐收住。"
     repair, script = await send(
         "可以。", read,
         ToolGeneration(content=link, tool_calls=[]),
-        ToolGeneration(content=link + "\n" + shots, tool_calls=[]),
         *submit_and_reply({"document": {"title": "Arc", "content": SCRIPT_BEAT}, "awaiting_approval": True},
              "完整稿 [Arc](#workbench:document/current)。确认后做预览。"),
     )
-    assert any(m["role"] == "assistant" and shots in str(m["content"]) for m in repair.calls[-2]["messages"])
-    assert "document/current" not in str(script) and shots not in str(script)
+    assert any(m["role"] == "assistant" and link in str(m["content"]) for m in repair.calls[-2]["messages"])
+    assert "document/current" not in str(script)
     assert script[-1][1]["turn"]["delivery"]["blocks"][0]["block"]["content"] == SCRIPT_BEAT
     async with database() as db:
         assert await db.scalar(select(CompositionVersion.id)) is None

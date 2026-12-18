@@ -326,17 +326,16 @@ async def test_invitation_needs_a_real_link_body_and_scope(database, monkeypatch
     assert "未邀请" not in str(events) and "document/current" not in str(events)
 
 
-async def test_first_timed_proposal_without_link_needs_delivery_but_chat_does_not(database, monkeypatch):
+async def test_timed_prose_without_broken_link_is_not_regex_blocked(database, monkeypatch):
     uid = await _user(database)
     pid = await _project(database, uid)
     timing = "0–2 秒 先留室内声，字标亮起。\n2–5 秒 收据在镜头里静静停留。"
     llm, events = await scripted_chat(database, monkeypatch, uid, pid, "做一支宣传片。", [
-        ToolGeneration(content=timing, tool_calls=[]), *draft(NEW),
+        ToolGeneration(content=timing, tool_calls=[]),
     ])
-    assert len(llm.calls) == 3
-    assert timing not in str(events)
-    assert any(m["role"] == "assistant" and timing in str(m["content"]) for m in llm.calls[-2]["messages"])
-    assert events[-1][1]["turn"]["delivery"]["blocks"][0]["block"]["content"] == NEW
+    assert len(llm.calls) == 1
+    turn = events[-1][1]["turn"]
+    assert turn["final_reply"]["text"] == timing and not turn.get("delivery")
     pid = await _project(database, uid)
     _, events = await scripted_chat(database, monkeypatch, uid, pid, "解释这两段节奏。", [
         ToolGeneration(content=timing, tool_calls=[]),

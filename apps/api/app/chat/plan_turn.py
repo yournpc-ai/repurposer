@@ -215,7 +215,6 @@ async def resolve_runtime_selection(
 
 
 _DOCUMENT_TARGET = re.compile(r"#workbench:(?:document|script)/([^\s)\]]*)", re.I)
-_SHOT_LINE = re.compile(r"(?m)^.{0,10}\d{1,2}(?::\d{2})?\s*[-—–~至]\s*\d{1,2}(?::\d{2})?.{8,}")
 _DOCUMENT_REPAIR = (
     "No new script was delivered. Call submit_proposal(document={title, content}, "
     "awaiting_approval=true) with the complete changed script, preserving agreed material. "
@@ -758,7 +757,7 @@ class PlanTurn:
         delivered = bool((getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"))
         if delivered and name != "update_steps":
             return ToolObservation("The MP4 is attached. Close this turn.", ok=False)
-        if getattr(self, "_submitted_proposal", None) is not None and name != "submit_proposal":
+        if getattr(self, "_submitted_proposal", None) is not None and name not in {"submit_proposal", "update_steps", "update_focus"}:
             return ToolObservation(
                 "The proposal is already submitted. Write your brief user-facing reply directly without calling tools.",
                 ok=False,
@@ -1209,11 +1208,19 @@ class PlanTurn:
             if audio_err:
                 return audio_err
             params = params.model_copy(update={"options": hydrated_opts})
+        from app.models.schemas import BRIEF_QUESTION_SLOTS
         group_items = []
         group_digest = None
         if params.items:
+            user_settled_brief = merged_brief.model_copy(
+                update={
+                    slot: BriefSlot()
+                    for slot in BRIEF_QUESTION_SLOTS
+                    if getattr(merged_brief, slot).source != BriefSlotSource.USER_STATED
+                }
+            )
             try:
-                group_items = missing_brief_question_items(params.items, merged_brief)
+                group_items = missing_brief_question_items(params.items, user_settled_brief)
             except ValueError as exc:
                 return str(exc)
             if not group_items:
@@ -1236,7 +1243,6 @@ class PlanTurn:
                 "当前已有一张待用户确认的问题卡。请直接用用户的语言自然回答用户刚发的消息，"
                 "并在结尾温和提醒原待确认事项，不要再发起第二个问题。"
             )
-        from app.models.schemas import BRIEF_QUESTION_SLOTS
         if group_items:
             merged_brief.asked = list(dict.fromkeys([
                 *merged_brief.asked, *(item.slot for item in group_items if item.slot in BRIEF_QUESTION_SLOTS)
@@ -1346,11 +1352,6 @@ class PlanTurn:
             return error
         # Preserve a rejected outline for repair without making it an approval.
         self._missing_document = True
-        if len(set(_SHOT_LINE.findall(prose))) > 1:
-            self._shot_outline = True
-        if getattr(self, "_shot_outline", False):
-            return ("Your shot sequence is still an unsent draft. Preserve the action, timing and sound "
-                    "in submit_proposal's document.content. Invite feedback after success. " + error)
         return error
 
     def _document_error(self, prose: str) -> str | None:
@@ -1377,7 +1378,7 @@ class PlanTurn:
         discussion = decision and decision.kind in {"partial", "clarify"} and not revision
         written_proposal = (
             review and asks_for_new_video(self.text) and review.status == "discussion" and not discussion
-            and (getattr(self, "frame_failed", False) or len(set(_SHOT_LINE.findall(prose))) > 1
+            and (getattr(self, "frame_failed", False)
                  or (getattr(self, "_unapproved_edit", False) and not getattr(self, "_editor_recent", None)))
         )
         if (written_proposal or any(t not in self.document_ids for t in targets) or revision
@@ -1408,13 +1409,8 @@ class PlanTurn:
             return "Only the visual direction was approved. Submit the full script with the approved style."
         new_video = asks_for_new_video(self.text)
         if params.review_scope == "style":
-            if not params.awaiting_approval or (new_video and not re.search(
-                r"(?:先|单独|只|首先).{0,25}(?:风格|方向|画面|样张|效果|看图|一帧|分镜|视觉|构图|海报|定帧)|"
-                r"\b(?:first|only|before (?:the )?script)\b.{0,55}\b(?:frame|still|style|look|direction)\b|"
-                r"\b(?:frame|still|style|look|direction)\b.{0,25}\b(?:first|only|before (?:the )?script)\b",
-                self.text, re.I,
-            )):
-                return "Present the frame with the full script for joint approval. " + _DOCUMENT_REPAIR
+            if not params.awaiting_approval:
+                return "Style review proposals require awaiting_approval=true."
             return None
         if review and review.basis.limit == "script" and params.awaiting_approval:
             return "This is a script-only request. Submit the document without production approval."
@@ -1443,8 +1439,7 @@ class PlanTurn:
                 or getattr(self, "_editor_recent", None) or getattr(self, "_editor_export", None)
                 or getattr(self, "_draft_review_failed", False) or getattr(self, "_editor_draft_review_history", None)):
             return True
-        if (_DOCUMENT_TARGET.search(text or "") or getattr(self, "frame_failed", False)
-                or _SHOT_LINE.search(text or "")):
+        if _DOCUMENT_TARGET.search(text or "") or getattr(self, "frame_failed", False):
             return True
         review = self.creative_review
         return bool(review and (review.pending or review.basis.style_by == self.turn_id

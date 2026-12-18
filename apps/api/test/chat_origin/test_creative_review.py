@@ -514,10 +514,8 @@ async def test_stop_and_resume_uses_same_approval_and_quote(database, monkeypatc
         uid,
         pid,
         "可以",
-        tool("generate_voice", {**VOICE, "text": SCRIPT}),
         tool("generate_voice", VOICE, call_id="voice"),
     )
-    assert "Omit translations" in str(llm.calls[1]["messages"])
     assert review.basis.approved and envelope["turn"]["active_dock"]["approval"]
     receipt_id = UUID(envelope["turn"]["active_dock"]["id"])
     async with database() as db:
