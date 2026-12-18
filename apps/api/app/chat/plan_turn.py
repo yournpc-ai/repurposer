@@ -1393,9 +1393,6 @@ class PlanTurn:
         review = getattr(self, "creative_review", None)
         if getattr(self, "frame_failed", False) and (params.frame_ids or params.review_scope == "style"):
             return "The still failed. Present the complete written script without a frame or style approval."
-        if getattr(self, "unpublished_frame", None) and not params.frame_ids:
-            return (f"submit_proposal omitted frame_ids. The latest rendered ID is {self.unpublished_frame}. "
-                    "Attach your selected frame IDs with the document.")
         if not review and (params.frame_ids or params.evidence_ids or params.review_scope == "style"):
             return "Attach the frames and evidence to this work's document."
         if params.feedback and params.feedback.kind not in {"partial", "revise", "clarify"}:
@@ -1469,6 +1466,12 @@ class PlanTurn:
                     review.composition_id = review.basis.composition_id = UUID(base["composition_id"])
                     review.version_id = UUID(base["composition_version_id"])
                 await ensure_current_opening(self.db, await self.db.get(Message, self.turn_id))
+                if (
+                    getattr(self, "unpublished_frame", None)
+                    and not params.frame_ids
+                    and not getattr(self, "frame_failed", False)
+                ):
+                    params = params.model_copy(update={"frame_ids": [self.unpublished_frame]})
                 material = await proposal_material(self.db, self.project, self.turn_id, review, params)
             if error := self._document_error_for_proposal(params):
                 raise ValueError(error)
@@ -1495,11 +1498,14 @@ class PlanTurn:
         }
         self.unpublished_frame = None
         self._missing_document = False
-        return ToolObservation(json.dumps({
+        receipt = {
             "ok": True, "document_id": doc_id, "document_link": link,
             "awaiting_approval": params.awaiting_approval, "review_scope": params.review_scope,
             "frame_count": len(material["frames"]),
-        }, ensure_ascii=False), context_lifetime="turn", persist=False)
+        }
+        if material["frames"]:
+            receipt["frame_ids"] = [f["snapshot_id"] for f in material["frames"]]
+        return ToolObservation(json.dumps(receipt, ensure_ascii=False), context_lifetime="turn", persist=False)
 
     def _proposal_reply(self, prose: str, end: bool = True) -> str:
         """Resolve link aliases before streaming and signing the presentation."""

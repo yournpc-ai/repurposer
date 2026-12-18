@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import Literal
 from uuid import UUID
 
@@ -200,8 +199,11 @@ def present(review, row, args, material):
 def decide(review, decision, opening, *, version=None):
     """Record the model's semantic interpretation of the current user opening."""
     words = opening.content or ""
-    if not (decision.quote or "").strip():
+    quote = (decision.quote or "").strip() or words.strip()[:240].strip()
+    if not quote:
         raise ValueError("Summarize or cite the user's decision from this opening.")
+    if quote != decision.quote:
+        decision = decision.model_copy(update={"quote": quote})
     ref = review.pending
     if decision.document_id and (not ref or ref.document_id != decision.document_id):
         raise ValueError("This is not the current proposal.")
@@ -223,12 +225,10 @@ def decide(review, decision, opening, *, version=None):
         ):
             raise ValueError("Resolve outstanding questions or present a current draft first.")
         if decision.kind == "approve":
-            if (
-                not ref
-                or decision.document_id != ref.document_id
-                or (ref.base_version_id != review.version_id and not _initial_base(review, version))
-            ):
+            if not ref or (ref.base_version_id != review.version_id and not _initial_base(review, version)):
                 raise ValueError("Approval requires the exact current invitation and version.")
+            if not decision.document_id:
+                decision = decision.model_copy(update={"document_id": ref.document_id})
             if ref.scope == "style":
                 basis.style, basis.style_by = ref, opening.id
                 review.status = "style"
@@ -246,8 +246,6 @@ def decide(review, decision, opening, *, version=None):
                 and decision.picture != decision.sound
             ):
                 raise ValueError("Cite the user's actual picture and sound design.")
-            if decision.kind == "skip_review" and len(decision.quote.strip()) < 2:
-                raise ValueError("Cite an explicit delegation, not an acknowledgement.")
             basis.exception, basis.exception_by = decision.kind, opening.id
             review.pending, review.status = None, "direct"
     if decision.limit:
@@ -293,30 +291,9 @@ def _initial_base(review, version):
     )
 
 
-async def begin_review(db, project, opening, history, hint, *, question=False):
-    """Bind before dispatch. Historical links, compacted prose and billing never select a draft."""
-    from app.chat.style_frames import ready_for_approval
+def _resolve_target_work(works, words, hint, *, last, visible, question):
     from app.chat.video_turn_seats import approves_review, is_continuation_utterance
 
-    words = opening.content or ""
-    history = [
-        m for m in history
-        if m.seq is not None and m.seq < opening.seq and m.turn_state not in {"refused", "retracted"}
-    ]
-    prior = next((m for m in reversed(history) if m.role == "user"), None)
-    visible = next(
-        (m for m in reversed(history) if m.role == "assistant" and (m.content or m.question)), None
-    )
-    last = from_message(prior)
-    works = (
-        await db.scalars(
-            select(Composition).where(
-                Composition.origin_project_id == project.id,
-                Composition.owner_id == project.user_id,
-            )
-        )
-    ).all()
-    hint = hint or {}
     target = hint.get("composition_id")
     if not hint:
         named = [w for w in works if str(w.id) in words or (w.name and w.name in words)]
@@ -324,61 +301,92 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
             target = str(named[0].id)
         elif len(works) == 1:
             target = str(works[0].id)
-        elif (
-            not named
-            and last
-            and (
-                question
-                or approves_review(words)
-                or is_continuation_utterance(words)
-                or (visible and (visible.intent or {}).get("proposal"))
-            )
+        elif not named and last and (
+            question or approves_review(words) or is_continuation_utterance(words)
+            or (visible and (visible.intent or {}).get("proposal"))
         ):
             target = str(last.composition_id)
-    work = next((w for w in works if str(w.id) == target), None)
-    version = await db.get(CompositionVersion, work.current_version_id) if work else None
+    return next((w for w in works if str(w.id) == target), None)
+
+
+async def _restore_basis(db, project, opening, history, work, version):
     saved = (version.creative_state or {}).get("commitments") if version else None
+    if saved and (saved.get("composition_id") != str(work.id) or saved.get("project_id") != str(project.id)):
+        raise ValueError("Unrelated creative record.")
     # A project with no initialized timeline has a single provisional work.
     key = UUID(saved["work_id"]) if saved else work.id if work else project.id
     previous = next(
         (
-            from_message(m)
-            for m in reversed(history)
-            if ((m.intent or {}).get("creative_review") or {}).get("status") != "ambiguous"
-            and ((m.intent or {}).get("creative_review") or {}).get("basis", {}).get("work_id")
-            == str(key)
+            from_message(m) for m in reversed(history)
+            if (cr := (m.intent or {}).get("creative_review") or {}).get("status") != "ambiguous"
+            and cr.get("basis", {}).get("work_id") == str(key)
         ),
         None,
     )
     # Keeping a cut keeps its immutable provenance, not the withdrawn grant.
-    withdrawn = saved and await _has_retracted_requests(
-        db, [UUID(mid) for mid in saved.get("user_messages", [])]
-    )
-    basis = (
-        previous.basis.model_copy(deep=True)
-        if previous
-        else (
-            CreativeCommitments.model_validate(saved)
-            if saved and not withdrawn
-            else CreativeCommitments(
-                project_id=project.id, conversation_id=opening.conversation_id, work_id=key
-            )
-        )
-    )
-    review = Review(
-        basis=basis,
-        composition_id=work.id if work else None,
-        version_id=version.id if version else None,
-    )
-    if saved and (
-        saved.get("composition_id") != str(work.id) or saved.get("project_id") != str(project.id)
-    ):
-        raise ValueError("Unrelated creative record.")
+    withdrawn = bool(saved and await _has_retracted_requests(db, [UUID(mid) for mid in saved.get("user_messages", [])]))
+    if previous:
+        basis = previous.basis.model_copy(deep=True)
+    elif saved and not withdrawn:
+        basis = CreativeCommitments.model_validate(saved)
+    else:
+        basis = CreativeCommitments(project_id=project.id, conversation_id=opening.conversation_id, work_id=key)
     basis.conversation_id = opening.conversation_id
-    basis.composition_id = review.composition_id
+    basis.composition_id = work.id if work else None
+    return basis, previous, key, withdrawn
+
+
+async def _apply_pending_proposal(
+    db, project, opening, history, review, version, *, prior, visible, hint, question, withdrawn
+):
+    from app.chat.style_frames import ready_for_approval
+    from app.chat.video_turn_seats import approves_review
+
+    words, ref = opening.content or "", review.pending
+    row = next((m for m in history if m.id == ref.message_id), None)
+    try:
+        proposal = _proposal(row, ref, review.basis)
+        if proposal["frames"]:
+            opening.intent = {**(opening.intent or {}), "frame_feedback": {
+                "message_id": str(row.id), "at": opening.created_at.isoformat(),
+                "frame_ids": [f["snapshot_id"] for f in proposal["frames"]],
+            }}
+        initial = withdrawn and _initial_base(review, version)
+        review.status = "pending" if ref.base_version_id == review.version_id or initial else "stale"
+    except ValueError:
+        review.status = "stale"
+        return
     if (
-        hint.get("unavailable")
-        or (not work and (works or hint))
+        review.status == "pending" and not question and not review.unresolved
+        and visible is row and prior and row.turn_id == prior.id and prior.turn_state == "settled"
+        and not (opening.mentions or opening.attachments or hint)
+        and approves_review(words) and await ready_for_approval(db, project, proposal)
+    ):
+        decide(review, CreativeDecision(kind="approve", document_id=ref.document_id, quote=words), opening, version=version)
+
+
+async def begin_review(db, project, opening, history, hint, *, question=False):
+    """Bind before dispatch. Historical links, compacted prose and billing never select a draft."""
+    from app.chat.video_turn_seats import approves_review, asks_for_new_video, is_continuation_utterance
+
+    words = opening.content or ""
+    history = [
+        m for m in history
+        if m.seq is not None and m.seq < opening.seq and m.turn_state not in {"refused", "retracted"}
+    ]
+    prior = next((m for m in reversed(history) if m.role == "user"), None)
+    visible = next((m for m in reversed(history) if m.role == "assistant" and (m.content or m.question)), None)
+    last = from_message(prior)
+    works = (await db.scalars(
+        select(Composition).where(Composition.origin_project_id == project.id, Composition.owner_id == project.user_id)
+    )).all()
+    hint = hint or {}
+    work = _resolve_target_work(works, words, hint, last=last, visible=visible, question=question)
+    version = await db.get(CompositionVersion, work.current_version_id) if work else None
+    basis, previous, key, withdrawn = await _restore_basis(db, project, opening, history, work, version)
+    review = Review(basis=basis, composition_id=work.id if work else None, version_id=version.id if version else None)
+    if (
+        hint.get("unavailable") or (not work and (works or hint))
         or (hint.get("version_id") and str(review.version_id) != hint["version_id"])
     ):
         review.status = "ambiguous"
@@ -386,93 +394,38 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
     basis.limit = _limit(words, basis.limit)
     if previous:
         review.pending, review.unresolved = previous.pending, previous.unresolved
-        review.goal = previous.goal
-        review.revision_source = previous.revision_source
-    has_clips = version and any(t.get("clips") for t in version.timeline.get("tracks", []))
+        review.goal, review.revision_source = previous.goal, previous.revision_source
+    has_clips = bool(version and any(t.get("clips") for t in version.timeline.get("tracks", [])))
     if withdrawn and has_clips and review.pending and review.pending.base_version_id != version.id:
         # Chat-only rewind. The earlier invitation is readable, but cannot
         # authorize the different cut that the user chose to keep.
         review.revision_source, review.pending = review.pending, None
     if review.pending:
-        ref = review.pending
-        row = next((m for m in history if m.id == ref.message_id), None)
-        try:
-            proposal = _proposal(row, ref, basis)
-            if proposal["frames"]:
-                opening.intent = {**(opening.intent or {}), "frame_feedback": {
-                    "message_id": str(row.id), "at": opening.created_at.isoformat(),
-                    "frame_ids": [f["snapshot_id"] for f in proposal["frames"]],
-                }}
-            initial = withdrawn and _initial_base(review, version)
-            review.status = "pending" if ref.base_version_id == review.version_id or initial else "stale"
-        except ValueError:
-            review.status = "stale"
-        if (
-            review.status == "pending"
-            and not question
-            and not review.unresolved
-            and visible is row
-            and prior
-            and row.turn_id == prior.id
-            and prior.turn_state == "settled"
-            and not (opening.mentions or opening.attachments or hint)
-            and approves_review(words)
-            and await ready_for_approval(db, project, proposal)
-        ):
-            decide(
-                review,
-                CreativeDecision(kind="approve", document_id=ref.document_id, quote=words),
-                opening,
-                version=version,
-            )
+        await _apply_pending_proposal(
+            db, project, opening, history, review, version,
+            prior=prior, visible=visible, hint=hint, question=question, withdrawn=withdrawn,
+        )
     elif has_clips and (
         not previous
-        or previous.status not in {"stale", "style"}
-        and not (previous.decision and previous.decision.kind == "revise")
+        or previous.status not in {"stale", "style"} and not (previous.decision and previous.decision.kind == "revise")
     ):
         review.status = "edit"
-    elif (
-        previous and previous.status in {"direct", "approved"} and is_continuation_utterance(words)
-    ):
+    elif previous and previous.status in {"direct", "approved"} and is_continuation_utterance(words):
         review.status = previous.status
     elif previous and previous.status == "style":
         review.status = "style"
     if (
-        not review.decision
-        and last
-        and last.basis.work_id == key
-        and last.decision
-        and prior.content == words
-        and not review.pending
-        and not opening.mentions
+        not review.decision and last and last.basis.work_id == key and last.decision
+        and prior.content == words and not review.pending and not opening.mentions
         and last.decision.kind in {"approve", "skip_review", "final_script"}
     ):
         review.status = "duplicate"
-    if not question and review.status == "discussion" and not previous:
-        # Unambiguous legacy time-coded, silent user final. Other scripts use the semantic tool.
-        silent = re.search(r"静音|\bsilent\b", words, re.I)
-        shots = re.findall(
-            r"\d+\s*[-–—]\s*\d+\s*(?:秒|s)\s*[^。；.\n]*?(?:底|画面|镜头|切|白字|黑字|shot|background)",
-            words,
-            re.I,
-        )
-        if silent and len(shots) >= 2 and re.match(r"按定稿|use (?:the )?final", words, re.I):
-            decide(
-                review,
-                CreativeDecision(
-                    kind="final_script", quote=words, picture=shots[0], sound=silent[0]
-                ),
-                opening,
-            )
     if review.status == "edit" and not hint:
-        from app.chat.video_turn_seats import asks_for_new_video
-
-        if asks_for_new_video(words):
-            review.status = "discussion"
-    if review.status == "edit" and approves_review(words) and not hint:
-        # No visible invitation. A short assent alone cannot commission new work.
-        if not (opening.intent or {}).get("video_confirmation") and not is_continuation_utterance(
-            words
+        # No visible invitation. A new-film request or short assent alone cannot commission work.
+        if asks_for_new_video(words) or (
+            approves_review(words)
+            and not (opening.intent or {}).get("video_confirmation")
+            and not is_continuation_utterance(words)
         ):
             review.status = "discussion"
     if review.status != "duplicate":
@@ -713,6 +666,20 @@ async def review_facts(db, project, review):
     return facts
 
 
+def _is_same_decision(existing: CreativeDecision, incoming: CreativeDecision, review: Review) -> bool:
+    if existing == incoming:
+        return True
+    if existing.kind != incoming.kind or (
+        incoming.limit and incoming.limit != (existing.limit or review.basis.limit)
+    ):
+        return False
+    if existing.kind == "approve":
+        return not incoming.document_id or incoming.document_id == existing.document_id
+    if existing.kind == "operation":
+        return incoming.operation == existing.operation
+    return existing.kind in {"skip_review", "final_script"}
+
+
 async def record_decision(turn, decision):
     from app.chat.service import _lock_turn_for_transcript_write
     from app.models.database import AsyncSessionLocal
@@ -723,7 +690,7 @@ async def record_decision(turn, decision):
         if not review or opening.conversation_id != turn.conversation_id:
             raise ValueError("Creative opening unavailable.")
         if review.decision:
-            if review.decision != decision:
+            if not _is_same_decision(review.decision, decision, review):
                 raise ValueError("This opening already has a creative decision.")
             return
         from app.chat.video_turn_seats import approves_review

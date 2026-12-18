@@ -229,6 +229,14 @@ async def test_executable_final_script_can_go_straight_to_draft(database, monkey
     uid = await _user(database)
     pid = await _project(database, uid)
     actions = [
+        tool(
+            "record_creative_decision",
+            {
+                "kind": "final_script",
+                "picture": "0–3 秒白底，中央黑字“早安”静止，3–6 秒切黑底白字“弧光”",
+                "sound": "全程静音",
+            },
+        ),
         tool("configure_timeline", {"background": "#FFFFFF"}),
         tool(
             "insert_shape",

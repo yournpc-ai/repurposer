@@ -947,14 +947,21 @@ class PlanAskArgs(BaseModel):
     )
     options: list[Option] = Field(
         default_factory=list,
-        description="根据真实素材和可行的创作方向给出具体选项，使用界面语言。每项在 description 中附一行理由。没有合理选项时可留空供自由回答；有选项时也始终允许自由输入。",
+        description=(
+            "根据真实素材和可行的创作方向给出具体选项，使用界面语言。每项在 description 中附一行理由。"
+            "若选项对应 BGM 或音色试听，可附 audio_ref: {kind: 'music'|'voice', id}（来自 search_music / search_voices），"
+            "前端会在卡片内直接提供试听按钮。没有合理选项时可留空供自由回答；有选项时也始终允许自由输入。"
+        ),
     )
     _index_items = field_validator("items", mode="before")(_index_topics)
 
     items: list[BriefQuestionItem] = Field(
         default_factory=list,
         max_length=13,
-        description="创意取舍优先用单题。确需一起决定的方向或澄清事项才合并。每项用独立的主题键，不用来补齐所有空字段。服务端会滤除已知值并签发 group_digest。",
+        description=(
+            "需要一次对齐 1–3 个高价值创意决定时（如情绪切入 + BGM/音色试听）合并在 items 中，每项用独立主题键；"
+            "严禁用来堆砌繁琐参数问卷（逐项补齐空字段）。服务端会滤除用户已明确陈述的字段并签发 group_digest。"
+        ),
     )
     allow_freeform: bool = True
     recommended_id: str | None = Field(
@@ -1599,7 +1606,10 @@ class CreativeDecision(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     kind: Literal["approve", "skip_review", "final_script", "operation", "partial", "revise", "clarify"]
-    quote: str = Field(min_length=1, description="Exact user words supporting this decision.")
+    quote: str = Field(
+        default="",
+        description="Exact user words supporting this decision (optional; defaults to this opening).",
+    )
     document_id: str | None = None
     limit: Literal["script", "preview", "delivery"] | None = Field(default=None, description="Only when the user explicitly changes the requested stage.")
     operation: str | None = Field(default=None, description="One explicitly requested tool, not a film commission.")
