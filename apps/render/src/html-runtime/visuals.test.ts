@@ -1272,3 +1272,81 @@ test("corner_pin honors scale and rotation around quad centroid and rejects Eule
   assert.deepEqual(pxAt(2, 84, 54), [0, 0, 0], "rotation=45 clears old unrotated corner (84,54)");
   assert.deepEqual(pxAt(2, 170, 90), [0, 255, 0], "rotation=45 extends diamond tip past (170,90)");
 });
+
+test("handheld camera wiggle at zoom=1 never exposes canvas background edge slivers", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-wiggle-edge-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const W = 240, H = 180;
+  const spec = videoSpecSchema.parse({
+    family: "video", format: 1, sample_rate: 48000,
+    width: W, height: H, fps: {num: 30, den: 1}, duration_frames: 15, background: "#FCFCFB",
+    provenance: {
+      composition_id: "11111111-1111-4111-8111-111111111111",
+      composition_version_id: "22222222-2222-4222-8222-222222222222",
+      content_digest: hash,
+    },
+    fonts: [],
+    camera: {
+      perspective: 1200,
+      animations: [
+        {
+          animation_id: "cam_pan",
+          target_object_id: "camera",
+          target_text_part_id: null,
+          property: "camera.pan",
+          keyframes: [{at: 0, value: [0, 0], easing: {kind: "linear"}}],
+          wiggle: {frequency: 1.8, amplitude: 8, seed: 17},
+        },
+        {
+          animation_id: "cam_zoom",
+          target_object_id: "camera",
+          target_text_part_id: null,
+          property: "camera.zoom",
+          keyframes: [{at: 0, value: 1, easing: {kind: "linear"}}],
+        },
+      ],
+    },
+    tracks: [{
+      track_id: "t1", kind: "visual", role: "main", order: 0,
+      clips: [{
+        clip_id: "dark_bg", scene_id: null, source: null, start_frame: 0, end_frame: 15,
+        object: {
+          kind: "shape", object_id: "dark_obj", shape: "rect", fill: "#111111",
+          stroke: null, stroke_width: 0, corner_radius: 0, path: null,
+          layout: {x: 0, y: 0, width: W, height: H},
+          transform: {x: 0, y: 0, scale: 1, rotation: 0, origin: "center"},
+          opacity: 1,
+        },
+        animations: [],
+      }],
+    }],
+  });
+  const scenes = describeRuntimeScenes(spec).map(({seed, ...s}) => ({...s, scene_digest: hash}));
+  const manifest = await compileRuntimeBundle(spec, dir, {
+    mode: "export_offline",
+    scenes,
+    audioBuses: defaultAudioBuses,
+    resolveAsset() { throw new Error("Unexpected source"); },
+    runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash},
+  });
+  const render = await createCdpRenderer(dir, manifest, spec);
+  const sampleFrames = [0, 3, 6, 9, 12];
+  try {
+    await render.capture(sampleFrames, (f, bytes) => writeFile(path.join(dir, `w-${f}.png`), bytes));
+  } finally { await render.close(); }
+  const {ffmpeg} = await mediaBinaries();
+  for (const f of sampleFrames) {
+    const rgb = (await promisify(execFile)(ffmpeg,
+      ["-v", "error", "-i", path.join(dir, `w-${f}.png`), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"})).stdout;
+    const pxAt = (x: number, y: number) => [...rgb.subarray((y * W + x) * 3, (y * W + x) * 3 + 3)];
+    for (const [x, y, edge] of [
+      [0, Math.floor(H / 2), "left"],
+      [W - 1, Math.floor(H / 2), "right"],
+      [Math.floor(W / 2), 0, "top"],
+      [Math.floor(W / 2), H - 1, "bottom"],
+    ] as const) {
+      const [r, g, b] = pxAt(x, y);
+      assert.ok(r < 30 && g < 30 && b < 30, `frame ${f} ${edge} edge flashed bright background: rgb(${r},${g},${b})`);
+    }
+  }
+});

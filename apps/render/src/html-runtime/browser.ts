@@ -32,7 +32,8 @@ hudStage.dataset.rookieStage = "hud";
 const canvasBg = spec.style?.canvas_bg ?? spec.background;
 Object.assign(root.style,{width:px(spec.width),height:px(spec.height),background:canvasBg});
 Object.assign(worldStage.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",isolation:"isolate"});
-Object.assign(worldContent.style,{transformOrigin:"center center",position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",background:canvasBg});
+// Keep overflow visible on worldContent so scaled bleed margins survive camera pan/wiggle; worldStage clips the viewport.
+Object.assign(worldContent.style,{transformOrigin:"center center",position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"visible",background:canvasBg});
 Object.assign(hudStage.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",pointerEvents:"none"});
 const backdropStyle = spec.style?.backdrop_style ?? "clean";
 if (backdropStyle !== "clean") {

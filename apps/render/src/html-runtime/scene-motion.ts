@@ -114,7 +114,16 @@ export function sceneMotion(spec: VideoSpec, clips: VideoClip[], isHud: (clip: V
     if (camera) {
       const get = (key: string) => evaluateProperty(camera.animations, "camera", "camera." + key, frame, spec.fps);
       const [x, y] = (get("pan") ?? [0, 0]) as Vec2;
-      const zoom = Math.max(0.001, numberValue(get("zoom"), 1));
+      let zoom = Math.max(0.001, numberValue(get("zoom"), 1));
+      const panAnim = camera.animations.find(a => a.property === "camera.pan" && a.wiggle && a.wiggle.amplitude > 0);
+      if (panAnim?.wiggle) {
+        const range = panAnim.wiggle_range;
+        if (!range || (frame >= range[0] && frame < range[1])) {
+          const minEdge = Math.min(spec.width, spec.height);
+          const overscan = 1 + (2 * (panAnim.wiggle.amplitude * 1.25 + 1)) / Math.max(1, minEdge);
+          if (zoom < overscan) zoom = overscan;
+        }
+      }
       const rx = numberValue(get("rotate_x"), 0), ry = numberValue(get("rotate_y"), 0), roll = numberValue(get("rotation"), 0);
       cameraCss = (rx || ry ? `perspective(${camera.perspective}px) rotateX(${rx}deg) rotateY(${ry}deg) ` : "") +
         `rotate(${roll}deg) translate3d(${x}px,${y}px,0) scale(${zoom})`;
