@@ -304,14 +304,17 @@ def transition_windows(content, snapshots):
     frame = lambda ticks: ticks_to_frames(ticks, settings.timebase, settings.fps.num, settings.fps.den)
     rows = []
     used_pairs = set()
+    visual_clips = {
+        c.clip_id: c
+        for track in content.timeline.tracks
+        if track.kind == "visual"
+        for c in track.clips
+    }
     for transition in content.timeline.transitions:
-        track = next((track for track in content.timeline.tracks
-                      if any(c.clip_id == transition.from_clip_id for c in track.clips)
-                      and any(c.clip_id == transition.to_clip_id for c in track.clips)), None)
-        if track is None or track.kind != "visual":
-            raise ValueError("transition needs two clips on the same visual track")
-        a = next(c for c in track.clips if c.clip_id == transition.from_clip_id)
-        b = next(c for c in track.clips if c.clip_id == transition.to_clip_id)
+        a = visual_clips.get(transition.from_clip_id)
+        b = visual_clips.get(transition.to_clip_id)
+        if a is None or b is None or a.clip_id == b.clip_id:
+            raise ValueError("transition needs two distinct visual clips")
         if a.range.end != b.range.start:
             raise ValueError("transition needs adjacent clips; it does not move their cut")
         cut, duration = frame(a.range.end), frame(transition.duration)

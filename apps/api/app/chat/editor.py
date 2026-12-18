@@ -572,7 +572,7 @@ class SetMaskArgs(BaseModel):
         "stepped_blinds", "diagonal_wipe", "iris_circle", "inset_pill", "svg_path_morph", "none",
     ] = Field(description=(
         "Spotlight a detail with iris_circle, inset_pill, circle, ellipse, rect or pill. "
-        "Reveal motion with diagonal_wipe, linear_wipe or stepped_blinds. "
+        "Reveal motion cleanly (instead of plain opacity fades) with diagonal_wipe, linear_wipe, iris_circle or stepped_blinds + wipe_in_seconds (auto-generates mask.progress keyframes). "
         "Cut through another layer with a text or object matte. Morph with polygon or svg_path_morph. Clear with none."
     ))
     center: tuple[float, float] | None = Field(default=None, description="Normalized [x, y] center inside this clip's own layout box (0.5, 0.5 = box center).")
@@ -1233,8 +1233,8 @@ class TransitionPatch(BaseModel):
 
 class SetTransitionArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    from_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Outgoing clip_id for a single transition.")
-    to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Adjacent incoming clip_id for a single transition.")
+    from_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Outgoing visual clip_id (may be on a different visual track from to_clip_id as long as they meet at the cut).")
+    to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Adjacent incoming visual clip_id meeting from_clip_id at the cut.")
     kind: TransitionKind = Field(
         default="crossfade",
         description=_TRANSITION_DESCRIPTION,
@@ -3930,10 +3930,10 @@ async def edit_clip(
             to_rng = snapped_ranges.get(to_c.clip_id, to_c.range)
             delta = to_rng.start - from_end
             if delta != 0 and abs(delta) <= snap_tol and to_rng.end > from_end:
-                # Close sub-2-frame rounding gaps (e.g. 3 ticks / 0.03ms) between adjacent clips on the same visual track.
+                # Close sub-2-frame rounding gaps between adjacent visual clips (same or cross-track).
                 from_track = next((t for t in content.timeline.tracks if any(c.clip_id == from_c.clip_id for c in t.clips)), None)
                 to_track = next((t for t in content.timeline.tracks if any(c.clip_id == to_c.clip_id for c in t.clips)), None)
-                if from_track is not None and to_track is not None and from_track.track_id == to_track.track_id:
+                if from_track is not None and to_track is not None and from_track.kind == "visual" and to_track.kind == "visual":
                     new_to_rng = TimeRange(start=from_end, end=to_rng.end)
                     snapped_ranges[to_c.clip_id] = new_to_rng
                     snap_update: dict[str, Any] = {"range": new_to_rng}

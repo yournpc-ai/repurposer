@@ -81,7 +81,8 @@ def test_transition_allows_ken_burns_scale_keyframes_and_transforms():
     windows = transition_windows(content, {})
     assert len(windows) == 1
     assert windows[0]["kind"] == "iris_focus"
-    assert (windows[0]["start_frame"], windows[0]["cut_frame"], windows[0]["end_frame"]) == (84, 90, 96)
+    w0 = windows[0]
+    assert (w0["start_frame"], w0["cut_frame"], w0["end_frame"]) == (84, 90, 96)
 
 
 def test_insert_and_edit_text_support_custom_box_and_rotation():
@@ -120,3 +121,88 @@ def test_insert_and_edit_text_support_custom_box_and_rotation():
     assert updated.object.layout.x == 108.0
     assert updated.object.layout.y == 1382.4
     assert updated.object.transform.rotation == 4.5
+
+
+def test_cross_track_visual_transition_validates_and_compiles():
+    import hashlib
+    from uuid import uuid4
+
+    from app.editing.schemas import ProgramObject, ShapeObject
+    from app.editing.validators import validate_content
+    from app.editing.video_spec import compile_video_spec
+
+    settings = VersionSettings(width=1920, height=1080, fps=Fps(num=30, den=1), timebase=30)
+    src = "export function render(ctx){ ctx.root.innerHTML = '<div>act2</div>'; }"
+    content = CompositionContent(
+        settings=settings,
+        timeline=Timeline(
+            tracks=[
+                Track(
+                    track_id="trk_main",
+                    kind="visual",
+                    role="main",
+                    order=0,
+                    clips=[
+                        Clip(
+                            clip_id="clp_act1",
+                            range=TimeRange(start=0, end=90),
+                            object=ShapeObject(
+                                kind="shape",
+                                object_id="obj_act1",
+                                shape="rect",
+                                fill="#111111",
+                                layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                            ),
+                        )
+                    ],
+                ),
+                Track(
+                    track_id="trk_overlay",
+                    kind="visual",
+                    role="overlay",
+                    order=1,
+                    clips=[
+                        Clip(
+                            clip_id="clp_act2",
+                            range=TimeRange(start=90, end=180),
+                            object=ProgramObject(
+                                kind="program",
+                                object_id="obj_act2",
+                                program_kind="html",
+                                source=src,
+                                sha256=hashlib.sha256(src.encode()).hexdigest(),
+                                layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                            ),
+                        )
+                    ],
+                ),
+            ],
+            transitions=[
+                Transition(
+                    transition_id="trn_cross_track",
+                    from_clip_id="clp_act1",
+                    to_clip_id="clp_act2",
+                    kind="luma_fade",
+                    duration=12,
+                )
+            ],
+        ),
+    )
+    validate_content(content, {})
+    windows = transition_windows(content, {})
+    assert len(windows) == 1
+    w0 = windows[0]
+    assert (w0["start_frame"], w0["cut_frame"], w0["end_frame"]) == (84, 90, 96)
+
+    spec = compile_video_spec(
+        content,
+        snapshots={},
+        composition_id=uuid4(),
+        version_id=uuid4(),
+        content_digest="a" * 64,
+    )
+    assert len(spec["transitions"]) == 1
+    assert spec["transitions"][0]["kind"] == "luma_fade"
+    by_id = {c["clip_id"]: c for t in spec["tracks"] for c in t["clips"]}
+    assert by_id["clp_act1"]["end_frame"] == 96
+    assert by_id["clp_act2"]["start_frame"] == 84
