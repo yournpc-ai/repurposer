@@ -11,7 +11,7 @@ import { defaultAudioBuses } from "../video/audio-plan";
 import { programClip, sha256 } from "./acceptance-fixture";
 import { createCdpRenderer, pageLimit, type CdpObserver } from "./cdp-renderer";
 import { compileRuntimeBundle, describeRuntimeScenes } from "./compiler";
-import { frameReuse } from "./frame-state";
+import { frameReuse, isStaticProgramSource } from "./frame-state";
 
 const hash = "0".repeat(64);
 const frames = (length: number) => Array.from({length}, (_, i) => i);
@@ -212,4 +212,80 @@ test("camera, spring, wiggle, ancestors and the last shutter trail guard adjacen
   const inactive = {...parent, end_frame: 1, animations: [{...slide, wiggle}]};
   const middle = clip("middle", 0, 1, rect, {parent_clip_id: "parent"});
   assert.deepEqual(reuse(film(10, [{...child, parent_clip_id: "middle"}, middle, inactive])), []);
+});
+
+test("isStaticProgramSource classifies pure HTML/SVG backdrops vs dynamic or non-DOM programs", () => {
+  const staticHtml = `export function render({ root }) {
+    root.innerHTML = '<div style="width:100%;height:100%;background:#FBF8F5;background-image:radial-gradient(circle at 30% 20%, rgba(241,91,40,0.12), transparent 60%)"></div>';
+  }`;
+  const staticSvg = `export function render({ root, width, height }) {
+    root.innerHTML = '<rect width="' + width + '" height="' + height + '" fill="#FBF8F5"/>';
+  }`;
+  assert.equal(isStaticProgramSource(staticHtml, "html"), true);
+  assert.equal(isStaticProgramSource(staticSvg, "svg"), true);
+  assert.equal(isStaticProgramSource(staticHtml, "canvas2d"), false);
+  assert.equal(isStaticProgramSource(staticHtml, "webgl"), false);
+
+  for (const dynamicSource of [
+    "export function render(ctx){ ctx.root.innerHTML = '<div>' + ctx.localTime + '</div>'; }",
+    "export function render(ctx){ ctx.root.innerHTML = '<div>' + ctx.time + '</div>'; }",
+    "export function render({root, frame}){ root.innerHTML = '<div>' + frame + '</div>'; }",
+    "export function render({root, progress}){ root.innerHTML = '<div>' + progress + '</div>'; }",
+    "export function render(ctx){ ctx.root.innerHTML = '<div>' + ctx.duration + '</div>'; }",
+    "export function render(ctx){ ctx.root.innerHTML = '<div>' + ctx.fps + '</div>'; }",
+    "export function render({root}){ const elapsed = 1; root.innerHTML = '<div>' + elapsed + '</div>'; }",
+    "export function render({root}){ root.innerHTML = '<div>' + Date.now() + '</div>'; }",
+    "export function render({root}){ root.innerHTML = '<div>' + performance.now() + '</div>'; }",
+    "export function render({root}){ root.innerHTML = '<div>' + Math.random() + '</div>'; }",
+    "export function render({root}){ requestAnimationFrame(() => {}); root.innerHTML = '<div/>'; }",
+    "export function render({root}){ setInterval(() => {}, 10); root.innerHTML = '<div/>'; }",
+    "export function render({root}){ setTimeout(() => {}, 10); root.innerHTML = '<div/>'; }",
+    "import { easeOut } from 'motion'; export function render({root}){ root.innerHTML = '<div>' + easeOut(0.5) + '</div>'; }",
+    "export function render(ctx){ void ctx.libs.motion; ctx.root.innerHTML = '<div/>'; }",
+    "export function render({root}){ void THREE; root.innerHTML = '<div/>'; }",
+    "import * as d3 from 'd3'; export function render({root}){ void d3; root.innerHTML = '<div/>'; }",
+    "export function render({root}){ root.innerHTML = '<style>@keyframes pulse{from{opacity:0}to{opacity:1}}</style><div style=\"animation:pulse 1s\"></div>'; }",
+    "export function render({root}){ root.innerHTML = '<div style=\"transition:opacity 0.3s\"></div>'; }",
+    "export function render({root}){ root.animate([], 100); root.innerHTML = '<div/>'; }",
+    "export function render(ctx){ root.innerHTML = '<img src=\"' + ctx.assets.a + '\"/>'; }",
+    "export function render({root}){ root.innerHTML = '<video></video>'; }",
+    "export function render(ctx){ ctx.root.innerHTML = '<div>' + ctx.audio.rms() + '</div>'; }",
+  ]) {
+    assert.equal(isStaticProgramSource(dynamicSource, "html"), false, "expected dynamic: " + dynamicSource);
+  }
+});
+
+test("static HTML ProgramObject reuses stationary frames, dynamic programs never reuse, and fades reuse once settled", async t => {
+  const staticBackdrop = `export function render({ root }) {
+    root.innerHTML = '<div style="width:100%;height:100%;background:#FBF8F5;background-image:radial-gradient(circle at 25% 25%, rgba(241,91,40,0.35), transparent 65%)"></div>';
+  }`;
+  const dynamicHtml = `export function render({ root, localTime }) {
+    const x = Math.round(localTime * 120);
+    root.innerHTML = '<div style="width:100%;height:100%;background:#18181b"><div style="width:16px;height:16px;background:#f15b28;transform:translateX(' + x + 'px)"></div></div>';
+  }`;
+  const key = (at: number, value: number) => ({ at, value, easing: { kind: "linear" } });
+  const fadingStatic = {
+    ...programClip("fade", "html", staticBackdrop, 20, 30, 128, 64),
+    animations: [{
+      animation_id: "fade-in",
+      target_object_id: "drawing-fade",
+      target_text_part_id: null,
+      property: "opacity",
+      keyframes: [key(0, 0), key(4, 1)],
+    }],
+  };
+  const spec = film(30, [
+    programClip("still", "html", staticBackdrop, 0, 10, 128, 64),
+    programClip("moving", "html", dynamicHtml, 10, 20, 128, 64),
+    fadingStatic,
+  ]);
+  const { renderer, output, pages, file } = await setup(t, spec);
+  await renderer.renderRange(0, 30, file, { frameFormat: "png" });
+  const captured = frames(30).filter(f => output[f] !== output[f - 1]);
+  assert.deepEqual(captured, [0, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+  assert.equal(pages[0].capturedFrames, captured.length);
+  assert.equal(pages[0].reusedFrames, 30 - captured.length);
+  await renderer.capture(frames(30), (f, png) => {
+    assert.ok(png.equals(output[f]), "frame " + f + " differs from a real PNG capture");
+  }, { sample: new Set(frames(30)) });
 });

@@ -7,7 +7,6 @@ assets (the capture half of the "URL → asset" recipe).
 """
 
 import hashlib
-import re
 from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
@@ -321,60 +320,6 @@ async def create_capture_plan_asset_committed(
         asset_id = UUID(str(asset.id))
         await session.commit()
         return asset_id
-
-
-# Direction-turn capture priming (2026-10-17 用户拍板): the website-film
-# direction beat lawfully ends in a bare reply — NO tool seat runs, so the
-# model's material_urls declaration may never happen and the capture would
-# start cold at the design beat (the 2026-10-17 f5743045 incident: 151s of
-# the design budget burned on waiting). The plan path IS the production
-# planning phase, so a URL the user's own message carries there is the
-# work's subject: birth its capture asset at turn assembly and the capture
-# runs in the background through the direction conversation. The extraction
-# is mechanical; the read tool's 「discussion link is not material」 law is
-# untouched (it governs what get_web_page's READ implies, not what the plan
-# path primes).
-_URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'】」)\]，。；：！？、]+")
-# Sentence punctuation that trails a pasted link is never part of it.
-_URL_TRAILING_STRIP = "\"'<>)]}.,;:!?…。，、；：！？"
-
-
-def urls_in_text(text: str) -> list[str]:
-    """The message's URLs — order-kept, deduped, trailing punctuation
-    stripped. Pure (the priming seat's one testable half)."""
-    urls: list[str] = []
-    for raw in _URL_IN_TEXT_RE.findall(text or ""):
-        url = raw.rstrip(_URL_TRAILING_STRIP)
-        if url and url not in urls:
-            urls.append(url)
-    return urls
-
-
-async def prime_web_page_captures_from_text(
-    project_id: UUID,
-    user_id: UUID,
-    text: str,
-    *,
-    turn_id: UUID | None = None,
-) -> list[UUID]:
-    """Birth committed WEB_PAGE capture assets for the message's URLs (the
-    direction-turn priming seat above). Idempotent per capture_url through
-    the singular creation seat; best-effort per URL — a policy-blocked link
-    logs and skips here (the point-of-use absorb speaks the refusal when
-    the URL is actually used). Returns the newborn ids."""
-    from app.tools.research.capture import CaptureBlocked  # deferred: tool seam
-
-    created: list[UUID] = []
-    for url in urls_in_text(text):
-        try:
-            created.extend(
-                await create_web_page_assets_committed_from_urls(
-                    project_id, user_id, [url], turn_id=turn_id
-                )
-            )
-        except CaptureBlocked as e:
-            logger.info("web_capture_prime_blocked", url=url, error=str(e))
-    return created
 
 
 async def project_source_language(db: AsyncSession, project) -> str | None:

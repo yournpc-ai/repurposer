@@ -71,7 +71,6 @@ from app.pipeline.asset_processing import has_any_text_material
 from app.pipeline.assets import (
     create_transcript_asset_from_text,
     create_web_page_assets_committed_from_urls,
-    prime_web_page_captures_from_text,
 )
 from app.platform.project_context import resolve_default_persona
 from app.tools.material_evidence import accessible_asset
@@ -428,9 +427,6 @@ class PlanTurn:
             pending_q = None
         self.pending_q = pending_q
 
-        await prime_web_page_captures_from_text(
-            UUID(str(project.id)), self.user_id, text, turn_id=self.turn_id
-        )
         assets = list(
             (
                 await db.execute(

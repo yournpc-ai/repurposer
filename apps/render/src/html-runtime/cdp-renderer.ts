@@ -10,7 +10,7 @@ import type { VideoSpec } from "@rookie/video-spec";
 import { mediaBinaries, runFfmpeg } from "../ffmpeg";
 import { bundleHandler } from "./bundle-server";
 import { createPage, launchChrome, type FrameFormat } from "./cdp";
-import { frameReuse } from "./frame-state";
+import { frameReuse, isStaticProgramSource } from "./frame-state";
 import { frameIndexPath, type FrameIndex } from "./source-frames";
 export { resolveChrome } from "./cdp";
 
@@ -139,6 +139,25 @@ async function stillImages(dir: string, spec: VideoSpec, assets: Map<string, str
   return stills;
 }
 
+// Only verified HTML/SVG programs whose source references no clock, randomness,
+// animation, or external asset/media APIs can reuse static frames.
+function staticProgramPaths(spec: VideoSpec, assets: Map<string, string>) {
+  const paths = new Set<string>();
+  for (const track of spec.tracks) for (const { object } of track.clips) {
+    if (
+      object.kind === "program" &&
+      object.asset_path &&
+      assets.has(object.asset_path) &&
+      !object.scrub &&
+      !object.asset_ids?.length &&
+      isStaticProgramSource(object.source, object.program_kind)
+    ) {
+      paths.add(object.asset_path);
+    }
+  }
+  return paths;
+}
+
 export async function createCdpRenderer(bundleDir: string, manifest: RuntimeManifest, spec: VideoSpec, observe: CdpObserver = {}) {
   if (manifest.mode !== "export_offline" || manifest.duration_frames !== spec.duration_frames) throw new Error("Offline bundle required");
   const handler = await bundleHandler(bundleDir, manifest);
@@ -195,7 +214,13 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
     // Compare the exact normalized spec embedded in this page, independent of caller mutations.
     if (!assets.has("assets/spec.json")) return () => false;
     const pinned: VideoSpec = JSON.parse(await fs.readFile(path.join(bundleDir, "assets/spec.json"), "utf8"));
-    return frameReuse(pinned, manifest.scenes, overrides, await stillImages(bundleDir, pinned, assets));
+    return frameReuse(
+      pinned,
+      manifest.scenes,
+      overrides,
+      await stillImages(bundleDir, pinned, assets),
+      staticProgramPaths(pinned, assets),
+    );
   }
   let reusePlan: ReturnType<typeof planReuse> | undefined;
   async function captureWindows(frames: readonly number[], receive: (frame: number, bytes: Buffer) => void | Promise<void>,

@@ -38,9 +38,26 @@ function unchanged(animations: VideoAnimation[], local: number, fps: VideoSpec["
   });
 }
 
+const DYNAMIC_PROGRAM_JS_RE =
+  /\b(?:localTime|localFrame|localProgress|localDuration|localDurationFrames|durationFrames|time|frame|progress|duration|fps|elapsed|Date|performance|requestAnimationFrame|setInterval|setTimeout|motion|three|THREE|d3|roughjs|libs|audio|rms|speechActive|assets|assetMeta)\b|\bMath\s*\.\s*random\b/;
+const DYNAMIC_PROGRAM_MARKUP_RE =
+  /@keyframes\b|\b(?:animate|animateTransform|animateMotion|animateColor|animation|transition|video)\b/i;
+
+/**
+ * Conservative static analyzer for ProgramObject sources.
+ * Only HTML/SVG programs that reference no time, frame, progress, randomness,
+ * audio-reactivity, animation, or external asset/media APIs qualify.
+ */
+export function isStaticProgramSource(source: string, programKind: string): boolean {
+  if (programKind !== "html" && programKind !== "svg") return false;
+  if (!source) return false;
+  return !DYNAMIC_PROGRAM_JS_RE.test(source) && !DYNAMIC_PROGRAM_MARKUP_RE.test(source);
+}
+
 /** Compare adjacent frames of one immutable, verified bundle. No cross-page state. */
 export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: number}[],
-  overrides: Record<number, FrameOverrides>, stillImages: ReadonlySet<string>) {
+  overrides: Record<number, FrameOverrides>, stillImages: ReadonlySet<string>,
+  staticProgramPaths: ReadonlySet<string> = new Set()) {
   const clips = spec.tracks.filter(t => t.kind === "visual").flatMap(t => t.clips.filter(c => c.object.kind !== "audio"));
   // sceneKey includes each complete visual object (including frame and shape paint).
   // Within a bundle those static properties can only change at clip boundaries.
@@ -71,7 +88,8 @@ export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: numbe
     for (const id of matteSources) if (!visible.some(c => c.clip_id === id)) return false;
     for (const clip of visible) {
       const { object, primitives, clip_id } = clip;
-      if (object.kind === "program" || primitives?.particles || primitives?.typography) return false;
+      if ((object.kind === "program" && !staticProgramPaths.has(object.asset_path ?? "")) ||
+          primitives?.particles || primitives?.typography) return false;
       if (object.kind === "video" && !current.some(row => row.clip_id === clip_id)) return false;
       if (object.kind === "image" && !stillImages.has(clip.source!.digest)) return false;
       if ("color_grade" in object && object.color_grade?.grain) return false;

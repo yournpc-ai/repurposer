@@ -608,14 +608,10 @@ async def _process_asset(asset_id: UUID, token: UUID) -> None:
             # 期 1 素材理解前移: once the whole project set is COMPLETED, the
             # understanding materializes before any run asks (the warm itself
             # re-checks set completeness). Fire-and-forget so the tick moves
-            # on; persona-bound assets (project_id=None) and derived capture_plan
-            # visual crops never re-warm semantic understanding.
-            is_capture_plan = (
-                asset.type == AssetType.WEB_PAGE
-                and isinstance((asset.meta or {}).get("origin"), dict)
-                and (asset.meta or {}).get("origin", {}).get("kind") == "capture_plan"
-            )
-            if asset.project_id is not None and not is_capture_plan:
+            # on; persona-bound assets (project_id=None) and WEB_PAGE assets
+            # never trigger warm_understanding (chat reads web pages directly
+            # via prepare_video_materials / get_web_page).
+            if asset.project_id is not None and asset.type != AssetType.WEB_PAGE:
                 from app.pipeline.understanding import (
                     warm_understanding,  # deferred: runtime-only edge
                 )
