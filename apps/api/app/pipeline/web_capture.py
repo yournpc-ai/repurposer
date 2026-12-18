@@ -11,6 +11,7 @@ can't run at the chain head here — a web_page is born with no file and no
 text, so this processor stamps ``meta.content_sha256`` from its own yield.
 """
 
+import asyncio
 import hashlib
 import io
 import ipaddress
@@ -37,6 +38,36 @@ from app.tools.research.capture import (
 )
 
 logger = structlog.get_logger()
+
+_UPLOAD_CONCURRENCY = 8
+
+
+async def _save_concurrent(
+    uploads: list[tuple[str, bytes, str]],
+    *,
+    concurrency: int = _UPLOAD_CONCURRENCY,
+) -> dict[str, Exception | None]:
+    """Upload unique storage keys with bounded concurrency; return per-key error (or None)."""
+    unique_by_key: dict[str, tuple[bytes, str]] = {}
+    for key, data, content_type in uploads:
+        if key not in unique_by_key:
+            unique_by_key[key] = (data, content_type)
+    if not unique_by_key:
+        return {}
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def _one(key: str, data: bytes, content_type: str) -> tuple[str, Exception | None]:
+        async with sem:
+            try:
+                await save(key, data, content_type=content_type)
+            except Exception as exc:
+                return key, exc
+            return key, None
+
+    pairs = await asyncio.gather(
+        *(_one(key, data, content_type) for key, (data, content_type) in unique_by_key.items())
+    )
+    return dict(pairs)
 
 
 def _www_fallback_url(url: str) -> str | None:
@@ -217,9 +248,13 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
             else:
                 outcome.capture_issues_truncated = True
 
+        # Phase 1: deterministic budget acceptance & key planning in original order.
+        planned_bytes = stored_bytes
+        planned_shots: list[dict[str, Any]] = []
+        pending_uploads: list[tuple[str, bytes, str]] = []
         for i, shot in enumerate(outcome.shots):
-            if stored_bytes + len(shot.png) > settings.web_capture_max_bytes:
-                record_issue(shot, "captured image storage budget exceeded")
+            if planned_bytes + len(shot.png) > settings.web_capture_max_bytes:
+                planned_shots.append({"shot": shot, "status": "budget_exceeded"})
                 continue
             try:
                 if plan is not None:
@@ -233,33 +268,107 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
                     shot_key = meta["screenshot_key"]
                 else:
                     shot_key = f"{out_dir}/web-capture-{asset.id}-s{i}.png"
-                if plan is not None or i > 0:
-                    await save(shot_key, shot.png, content_type="image/png")
+            except Exception as exc:
+                planned_shots.append({"shot": shot, "status": "plan_error", "error": exc})
+                continue
+
+            needs_shot_upload = plan is not None or i > 0
+            if needs_shot_upload:
+                pending_uploads.append((shot_key, shot.png, "image/png"))
+            planned_bytes += len(shot.png)
+
+            planned_elements: list[dict[str, Any]] = []
+            for raw_element in shot.elements:
+                image = outcome.element_images.get(str(raw_element.get("id")))
+                if image is None:
+                    planned_elements.append({"raw_element": raw_element, "image": None})
+                elif planned_bytes + len(image) > settings.web_capture_max_bytes:
+                    planned_elements.append({
+                        "raw_element": raw_element,
+                        "image": image,
+                        "status": "budget_exceeded",
+                    })
+                else:
+                    try:
+                        if plan is not None:
+                            img_hash = hashlib.sha256(image).hexdigest()[:12]
+                            image_key = f"{out_dir}/web-capture-{asset.id}-{raw_element['id']}-{img_hash}.png"
+                        else:
+                            image_key = f"{out_dir}/web-capture-{asset.id}-{raw_element['id']}.png"
+                    except Exception as exc:
+                        planned_elements.append({
+                            "raw_element": raw_element,
+                            "image": image,
+                            "status": "plan_error",
+                            "error": exc,
+                        })
+                    else:
+                        pending_uploads.append((image_key, image, "image/png"))
+                        planned_bytes += len(image)
+                        planned_elements.append({
+                            "raw_element": raw_element,
+                            "image": image,
+                            "status": "upload",
+                            "image_key": image_key,
+                        })
+
+            planned_shots.append({
+                "shot": shot,
+                "status": "ok",
+                "shot_key": shot_key,
+                "needs_shot_upload": needs_shot_upload,
+                "planned_elements": planned_elements,
+            })
+
+        # Phase 2: bounded concurrent upload of all accepted shot & element PNGs.
+        upload_errors = await _save_concurrent(pending_uploads)
+
+        # Phase 3: deterministic assembly & issue recording in exact original order.
+        for item in planned_shots:
+            shot = item["shot"]
+            status = item["status"]
+            if status == "budget_exceeded":
+                record_issue(shot, "captured image storage budget exceeded")
+                continue
+            if status == "plan_error":
+                record_issue(shot, f"captured view storage failed: {item['error']}")
+                continue
+
+            shot_key = item["shot_key"]
+            if item["needs_shot_upload"]:
+                shot_err = upload_errors.get(shot_key)
+                if shot_err is not None:
+                    record_issue(shot, f"captured view storage failed: {shot_err}")
+                    continue
+
+            try:
                 stored_bytes += len(shot.png)
                 elements: list[dict] = []
-                for raw_element in shot.elements:
-                    element = dict(raw_element)
+                for elem_item in item["planned_elements"]:
+                    element = dict(elem_item["raw_element"])
                     css_box = element.get("css_box")
                     if isinstance(css_box, dict):
                         element["device_scale_factor"] = shot.device_scale_factor
                         element["pixel_box"] = css_pixel_box(css_box, shot.device_scale_factor)
-                    image = outcome.element_images.get(str(element.get("id")))
+                    image = elem_item["image"]
                     if image is not None:
-                        if stored_bytes + len(image) > settings.web_capture_max_bytes:
+                        elem_status = elem_item["status"]
+                        if elem_status == "budget_exceeded":
                             record_issue(shot, "element image storage budget exceeded")
+                        elif elem_status == "plan_error":
+                            record_issue(shot, f"element image storage failed: {elem_item['error']}")
                         else:
-                            try:
-                                if plan is not None:
-                                    img_hash = hashlib.sha256(image).hexdigest()[:12]
-                                    image_key = f"{out_dir}/web-capture-{asset.id}-{element['id']}-{img_hash}.png"
-                                else:
-                                    image_key = f"{out_dir}/web-capture-{asset.id}-{element['id']}.png"
-                                await save(image_key, image, content_type="image/png")
-                                stored_bytes += len(image)
-                                element["image_key"] = image_key
-                                element["image_width"], element["image_height"] = _png_size(image)
-                            except Exception as exc:
-                                record_issue(shot, f"element image storage failed: {exc}")
+                            image_key = elem_item["image_key"]
+                            elem_err = upload_errors.get(image_key)
+                            if elem_err is not None:
+                                record_issue(shot, f"element image storage failed: {elem_err}")
+                            else:
+                                try:
+                                    element["image_width"], element["image_height"] = _png_size(image)
+                                    element["image_key"] = image_key
+                                    stored_bytes += len(image)
+                                except Exception as exc:
+                                    record_issue(shot, f"element image storage failed: {exc}")
                     elements.append(element)
                 shot_meta = {
                     "key": shot_key,
@@ -311,17 +420,24 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
     if outcome.recordings:
         directory = get_project_output_dir(asset.project_id, asset.user_id)
         meta["recordings"] = []
+        planned_bytes = stored_bytes
+        planned_recordings: list[tuple[str, bytes, str, str]] = []
         for clip_id, data in outcome.recordings.items():
-            if plan is None and stored_bytes + len(data) > settings.web_capture_max_bytes:
+            if plan is None and planned_bytes + len(data) > settings.web_capture_max_bytes:
                 continue
+            planned_bytes += len(data)
             digest = hashlib.sha256(data).hexdigest()
             key = f"{directory}/web-recordings/{digest}.mp4"
-            try:
-                await save(key, data, content_type="video/mp4")
-            except Exception as exc:
+            planned_recordings.append((clip_id, data, digest, key))
+        rec_errors = await _save_concurrent(
+            [(key, data, "video/mp4") for _, data, _, key in planned_recordings]
+        )
+        for clip_id, data, digest, key in planned_recordings:
+            err = rec_errors.get(key)
+            if err is not None:
                 if plan is not None:
-                    raise
-                logger.warning("web_native_storage_failed", clip_id=clip_id, error=str(exc))
+                    raise err
+                logger.warning("web_native_storage_failed", clip_id=clip_id, error=str(err))
                 continue
             stored_bytes += len(data)
             meta["recordings"].append({"clip_id": clip_id, "key": key, "digest": digest})
@@ -329,15 +445,22 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
     if outcome.native_media:
         directory = get_project_output_dir(asset.project_id, asset.user_id)
         meta["native_media"] = []
+        planned_bytes = stored_bytes
+        planned_media: list[tuple[Any, str, str]] = []
         for media in outcome.native_media:
-            if stored_bytes + len(media.png) > settings.web_capture_max_bytes:
+            if planned_bytes + len(media.png) > settings.web_capture_max_bytes:
                 continue
+            planned_bytes += len(media.png)
             digest = hashlib.sha256(media.png).hexdigest()
             key = f"{directory}/web-native/{digest}.png"
-            try:
-                await save(key, media.png, content_type="image/png")
-            except Exception as exc:
-                logger.warning("web_native_storage_failed", media_id=media.media_id, error=str(exc))
+            planned_media.append((media, digest, key))
+        media_errors = await _save_concurrent(
+            [(key, media.png, "image/png") for media, _, key in planned_media]
+        )
+        for media, digest, key in planned_media:
+            err = media_errors.get(key)
+            if err is not None:
+                logger.warning("web_native_storage_failed", media_id=media.media_id, error=str(err))
                 continue
             stored_bytes += len(media.png)
             meta["native_media"].append({

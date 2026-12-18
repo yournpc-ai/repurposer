@@ -68,6 +68,7 @@ class SearchMusicParams(CatalogFilters):
         default=True,
         description="默认 true（只搜索无人声纯音乐，避免与旁白打架）。",
     )
+    limit: int = Field(default=10, ge=1, le=50)
 
 
 class SearchVoicesParams(CatalogFilters):
@@ -222,7 +223,7 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         tags=tags,
         query=query or None,
         instrumental_only=instrumental_only, genre=params.genre, energy=params.energy, bpm=params.bpm,
-        limit=max(10, len(params.ids)), queries=params.queries, categories=params.categories, ids=params.ids,
+        limit=max(int(getattr(params, "limit", 10) or 10), len(params.ids)), queries=params.queries, categories=params.categories, ids=params.ids,
     )
     if not matches:
         catalog = await list_music(db, user_id=project.user_id)

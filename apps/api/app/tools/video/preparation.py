@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
@@ -116,6 +117,26 @@ async def _freeze_png(source_key: str, directory: str) -> dict[str, Any]:
             raise ValueError(f"web capture {source_key} is not a PNG")
         width, height = image.size
     return {"storage_key": key, "digest": digest, "width": width, "height": height}
+
+
+async def _freeze_pngs_concurrent(
+    source_keys: Iterable[str],
+    directory: str,
+    *,
+    concurrency: int = 8,
+) -> dict[str, dict[str, Any]]:
+    """Freeze unique captured PNG keys concurrently while preserving key order."""
+    unique_keys = list(dict.fromkeys(source_keys))
+    if not unique_keys:
+        return {}
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def _one(key: str) -> tuple[str, dict[str, Any]]:
+        async with sem:
+            return key, await _freeze_png(key, directory)
+
+    pairs = await asyncio.gather(*(_one(key) for key in unique_keys))
+    return dict(pairs)
 
 
 def align_cutout_png(data: bytes, paired_view: dict[str, Any], target_id: str) -> bytes:
@@ -492,8 +513,9 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
         raise ValueError("web snapshot requires a canonical URL and captured views")
 
     captured_at = _captured_at(asset.created_at)
-    views: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+    validated_shots: list[tuple[str, str, dict[str, Any]]] = []
+    png_keys: list[str] = []
     for index, shot in enumerate(shots):
         view_id = str(shot.get("view_id") or f"view-{index}")
         if not view_id or len(view_id) > 64 or view_id in seen_ids:
@@ -502,7 +524,27 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
         source_key = shot.get("key")
         if not isinstance(source_key, str) or not source_key:
             raise ValueError(f"web view {view_id} has no captured image")
-        frozen = await _freeze_png(source_key, directory)
+        validated_shots.append((view_id, source_key, shot))
+        png_keys.append(source_key)
+        for raw_element in shot.get("elements") or []:
+            element_image_key = raw_element.get("image_key")
+            if isinstance(element_image_key, str) and element_image_key:
+                png_keys.append(element_image_key)
+
+    source_page = source_meta.get("page")
+    page_source_key = (
+        source_page["key"]
+        if isinstance(source_page, dict) and isinstance(source_page.get("key"), str)
+        else None
+    )
+    if page_source_key is not None:
+        png_keys.append(page_source_key)
+
+    frozen_by_key = await _freeze_pngs_concurrent(png_keys, directory)
+
+    views: list[dict[str, Any]] = []
+    for view_id, source_key, shot in validated_shots:
+        frozen = frozen_by_key[source_key]
         elements: list[dict[str, Any]] = []
         for raw_element in shot.get("elements") or []:
             element = dict(raw_element)
@@ -510,7 +552,7 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
             element.pop("image_height", None)
             element_image_key = element.pop("image_key", None)
             if isinstance(element_image_key, str) and element_image_key:
-                element_image = await _freeze_png(element_image_key, directory)
+                element_image = frozen_by_key[element_image_key]
                 element["storage_key"] = element_image["storage_key"]
                 element["digest"] = element_image["digest"]
                 element["image_width"] = element_image["width"]
@@ -573,9 +615,8 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
     # snapshots legitimately have no fact here; absence must stay unknown.
     if isinstance(research, dict) and isinstance(research.get("body_truncated"), bool):
         manifest["body_truncated"] = research["body_truncated"]
-    source_page = source_meta.get("page")
-    if isinstance(source_page, dict) and isinstance(source_page.get("key"), str):
-        frozen_page = await _freeze_png(source_page["key"], directory)
+    if page_source_key is not None:
+        frozen_page = frozen_by_key[page_source_key]
         manifest["page"] = {
             key: value for key, value in source_page.items() if key != "key"
         } | frozen_page
@@ -879,9 +920,16 @@ async def snapshot_web_native_media(db, asset: Asset, web_snapshot: SourceSnapsh
     if (asset.user_id != owner_id or web_snapshot.owner_id != owner_id
             or web_snapshot.asset_id != asset.id or web_snapshot.kind != "web"):
         raise ValueError("Native media needs its project webpage snapshot")
+    rows = (asset.meta or {}).get("native_media") or []
+    if not rows:
+        return []
+    frozen_by_key = await _freeze_pngs_concurrent(
+        (row["key"] for row in rows),
+        asset_snapshot_dir(asset),
+    )
     result = []
-    for row in (asset.meta or {}).get("native_media") or []:
-        frozen = await _freeze_png(row["key"], asset_snapshot_dir(asset))
+    for row in rows:
+        frozen = frozen_by_key[row["key"]]
         if frozen["digest"] != row["digest"]:
             raise ValueError("Native image bytes differ from the capture")
         result.append(await register_snapshot(
