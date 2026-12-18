@@ -20,13 +20,17 @@ export function particles(canvas: HTMLCanvasElement): ReturnType<typeof particle
 
 let nextBlurId = 0;
 
+export interface VisualLayerHandle extends LayerHandle {
+  draw(frame: number, override?: string, slotOverrides?: Record<string, string>): Promise<void>;
+}
+
 export function createLayer(
   clip: VideoClip,
   spec: VideoSpec,
   parent: HTMLElement,
   offline: boolean,
   motion: SceneMotion,
-): LayerHandle {
+): VisualLayerHandle {
   const prop = propertyReader(spec.fps);
   const obj = clip.object;
   if (obj.kind === "audio") throw new Error("Invalid visual layer");
@@ -68,8 +72,10 @@ export function createLayer(
         spec, obj.layout.width, obj.layout.height,
         obj.scrub?.start ?? clip.start_frame, obj.scrub?.end ?? clip.end_frame,
         obj.asset_ids ?? [], obj.scrub?.duration, obj.scrub?.offset,
+        obj.video_slots ?? [],
       ),
       paint,
+      offline,
     );
     const isLocalBox = obj.layout.width * obj.layout.height < spec.width * spec.height * 0.9;
     programEl.style.pointerEvents = "none";
@@ -124,7 +130,7 @@ export function createLayer(
 
   return {
     root,
-    async draw(frame: number, override?: string) {
+    async draw(frame: number, override?: string, slotOverrides?: Record<string, string>) {
       const local = frame - clip.start_frame;
       const progress = unit(local / Math.max(1, clip.end_frame - clip.start_frame - 1));
       const tr = evaluateTransitions(spec, clip, frame);
@@ -179,7 +185,7 @@ export function createLayer(
       if (programDraw && obj.kind === "program") {
         // HUD mounting enables pointer events on layer roots. Keep transparent overlays pass-through.
         root.style.pointerEvents = "none";
-        await programDraw(frame + (obj.scrub?.offset ?? 0));
+        await programDraw(frame + (obj.scrub?.offset ?? 0), slotOverrides);
       }
       if (text) text.draw(frame, local, progress);
       if (media) {

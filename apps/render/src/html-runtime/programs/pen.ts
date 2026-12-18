@@ -1,7 +1,7 @@
 import * as motion from "./motion";
-import type { VideoSpec } from "@rookie/video-spec";
+import { SOURCE_TICKS_PER_SECOND, type VideoSpec } from "@rookie/video-spec";
 import rough from "roughjs";
-import { canvasOf, checkReadable } from "../media";
+import { canvasOf, checkReadable, mediaEvent } from "../media";
 
 declare const ROOKIE_HEAVY: boolean;
 const d3 = require("./d3.js");
@@ -53,14 +53,34 @@ export type AssetMetaEntry = {
   image: HTMLImageElement;
 };
 
+export type ProgramVideoEntry = {
+  url: string;
+  width: number;
+  height: number;
+  source: HTMLImageElement | HTMLVideoElement;
+  currentTime: number;
+};
+
+export type ProgramVideoSlotSpec = {
+  name: string;
+  url: string;
+  digest: string;
+  start_frame: number;
+  end_frame?: number;
+  playback_rate: number;
+  loop: boolean;
+};
+
 type Timing = {
   width: number;
   height: number;
   fps: number;
+  fpsRat?: { num: number; den: number };
   durationFrames: number;
   sceneStartFrame?: number;
   sceneEndFrame?: number;
   assets: Record<string, string>;
+  videoSlots?: readonly ProgramVideoSlotSpec[];
   theme?: ProgramTheme;
   rhythm?: VideoSpec["rhythm"];
   audioOffset?: number;
@@ -85,6 +105,7 @@ export type ProgramContext = Timing & {
   safeArea: SafeArea;
   audio: ProgramAudio;
   assetMeta: Record<string, AssetMetaEntry>;
+  videos: Record<string, ProgramVideoEntry>;
   measureText(text: string, opts?: TextMeasureOptions): TextMetricsBox;
   rand(seed?: number): () => number;
   noise2D(x: number, y: number, seed?: number): number;
@@ -93,7 +114,7 @@ export type ProgramContext = Timing & {
 
 export type Paint = (ctx: ProgramContext) => void | string | Promise<void | string>;
 
-export type AuthoredDrawHandle = ((frame: number) => Promise<void>) & { dispose(): void };
+export type AuthoredDrawHandle = ((frame: number, slotOverrides?: Record<string, string>) => Promise<void>) & { dispose(): void };
 
 export function createSeededRng(seed: number): () => number {
   let s = (seed >>> 0) || 0x9e3779b9;
@@ -169,16 +190,19 @@ export function buildProgramTiming(
   assetIds: readonly string[] = [],
   durationFrames?: number,
   offset = 0,
+  videoSlots: readonly ProgramVideoSlotSpec[] = [],
 ): Timing {
   const seconds = offset * spec.fps.den / spec.fps.num;
   return {
     width,
     height,
     fps: spec.fps.num / spec.fps.den,
+    fpsRat: spec.fps,
     durationFrames: durationFrames ?? spec.duration_frames,
     sceneStartFrame,
     sceneEndFrame,
     assets: Object.fromEntries(assetIds.map(id => [id, spec.program_assets![id].url])),
+    ...(videoSlots.length ? { videoSlots } : {}),
     theme: deriveProgramTheme(spec),
     rhythm: spec.rhythm,
     audioOffset: seconds,
@@ -267,7 +291,13 @@ function buildLocalAudio(
   };
 }
 
-export function authoredDraw(surface: Surface, kind: string, timing: Timing, render: Paint): AuthoredDrawHandle {
+export function authoredDraw(
+  surface: Surface,
+  kind: string,
+  timing: Timing,
+  render: Paint,
+  offline = false,
+): AuthoredDrawHandle {
   const canvas = surface instanceof HTMLCanvasElement ? surface : undefined;
   const gpu = kind === "webgl" ? canvasOf(timing.width, timing.height) : undefined;
   const context = canvas?.getContext("2d") ?? undefined;
@@ -281,6 +311,38 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
     checkReadable(image);
     assetMeta[id] = { url, width: image.naturalWidth || 0, height: image.naturalHeight || 0, image };
   }));
+  const slots = timing.videoSlots ?? [];
+  const plateCache = new Map<string, HTMLImageElement>();
+  const liveVideos: Array<{ slot: ProgramVideoSlotSpec; video: HTMLVideoElement; loaded: Promise<void> }> = [];
+  if (!offline && slots.length > 0) {
+    for (const slot of slots) {
+      const video = document.createElement("video");
+      video.crossOrigin = "anonymous";
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "auto";
+      const loaded = mediaEvent(video, "loadeddata", () => { video.src = slot.url; })
+        .then(() => checkReadable(video));
+      liveVideos.push({ slot, video, loaded });
+    }
+  }
+  const fpsNum = timing.fpsRat?.num ?? timing.fps;
+  const fpsDen = timing.fpsRat?.den ?? 1;
+  async function loadPlate(url: string): Promise<HTMLImageElement> {
+    const cached = plateCache.get(url);
+    if (cached) return cached;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = url;
+    await img.decode();
+    checkReadable(img);
+    if (plateCache.size >= 64) {
+      const oldest = plateCache.keys().next().value;
+      if (oldest !== undefined) plateCache.delete(oldest);
+    }
+    plateCache.set(url, img);
+    return img;
+  }
   const sceneStart = timing.sceneStartFrame ?? 0;
   const sceneDur = Math.max(1, (timing.sceneEndFrame ?? timing.durationFrames) - sceneStart);
   const clipStartS = sceneStart / timing.fps - (timing.audioOffset ?? 0);
@@ -300,7 +362,7 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
   const audio = buildLocalAudio(timing.rhythm, clipStartS, clipDurS, () => currentLocalTime);
   const defaultSeed = (sceneStart * 2654435761 + 0x9e3779b9) >>> 0;
 
-  const draw = (async (frame: number) => {
+  const draw = (async (frame: number, slotOverrides?: Record<string, string>) => {
     await images;
     context?.reset();
     // Use a fresh DOM root so frame-specific attributes, styles and children cannot leak.
@@ -316,6 +378,67 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
     const localProgress = Math.max(0, Math.min(1, localFrame / Math.max(1, sceneDur - 1)));
     const time = frame / timing.fps;
     currentLocalTime = localFrame / timing.fps;
+
+    const videos: Record<string, ProgramVideoEntry> = {};
+    if (slots.length > 0) {
+      await Promise.all(slots.map(async (slot, idx) => {
+        const startTicks = Math.round(slot.start_frame * SOURCE_TICKS_PER_SECOND * fpsDen / fpsNum);
+        const elapsedTicks = Math.round(localFrame * slot.playback_rate * SOURCE_TICKS_PER_SECOND * fpsDen / fpsNum);
+        const overrideUrl = slotOverrides?.[slot.name];
+        if (overrideUrl || offline) {
+          if (!overrideUrl) throw new Error("Missing verified video slot frame override for " + slot.name);
+          const img = await loadPlate(overrideUrl);
+          const declaredEndTicks = slot.end_frame !== undefined
+            ? Math.round(slot.end_frame * SOURCE_TICKS_PER_SECOND * fpsDen / fpsNum)
+            : undefined;
+          let targetTicks = startTicks + elapsedTicks;
+          if (declaredEndTicks !== undefined) {
+            const spanTicks = Math.max(1, declaredEndTicks - startTicks);
+            targetTicks = slot.loop
+              ? startTicks + (elapsedTicks % spanTicks)
+              : Math.min(startTicks + elapsedTicks, Math.max(startTicks, declaredEndTicks - 1));
+          }
+          videos[slot.name] = {
+            url: overrideUrl,
+            width: img.naturalWidth || 0,
+            height: img.naturalHeight || 0,
+            source: img,
+            currentTime: targetTicks / SOURCE_TICKS_PER_SECOND,
+          };
+          return;
+        }
+        const live = liveVideos[idx];
+        await live.loaded;
+        const video = live.video;
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        const mediaDurTicks = dur > 0 ? Math.round(dur * SOURCE_TICKS_PER_SECOND) : 0;
+        const declaredEndTicks = slot.end_frame !== undefined
+          ? Math.round(slot.end_frame * SOURCE_TICKS_PER_SECOND * fpsDen / fpsNum)
+          : mediaDurTicks;
+        const endTicks = mediaDurTicks > 0 ? Math.min(mediaDurTicks, declaredEndTicks) : declaredEndTicks;
+        const spanTicks = Math.max(1, endTicks - startTicks);
+        const maxTick = Math.max(startTicks, Math.min(mediaDurTicks > 0 ? mediaDurTicks - 1 : endTicks - 1, endTicks - 1));
+        const rawTick = slot.loop
+          ? startTicks + (elapsedTicks % spanTicks)
+          : (endTicks > 0 ? Math.min(startTicks + elapsedTicks, maxTick) : startTicks + elapsedTicks);
+        const tick = Math.max(0, mediaDurTicks > 0 ? Math.min(rawTick, Math.max(0, mediaDurTicks - 1)) : rawTick);
+        const rawSeconds = tick / SOURCE_TICKS_PER_SECOND;
+        const maxPlayable = dur > 0 ? Math.max(0, dur - 1e-3) : rawSeconds;
+        const seconds = Math.max(0, Math.min(rawSeconds, maxPlayable));
+        const target = seconds === 0 ? 0 : (dur > 0 ? Math.min(seconds + 1e-6, dur - 1e-6) : seconds + 1e-6);
+        if (Math.abs(video.currentTime - target) > 1.1e-6) {
+          await mediaEvent(video, "seeked", () => { video.currentTime = target; });
+        }
+        videos[slot.name] = {
+          url: slot.url,
+          width: video.videoWidth || 0,
+          height: video.videoHeight || 0,
+          source: video,
+          currentTime: seconds,
+        };
+      }));
+    }
+
     const out = await render({
       ...timing,
       root,
@@ -336,6 +459,7 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
       safeArea,
       audio,
       assetMeta,
+      videos,
       measureText: browserMeasureText,
       rand: (seed?: number) => createSeededRng(seed ?? defaultSeed),
       noise2D: (x: number, y: number, seed?: number) => deterministicNoise2D(x, y, seed ?? defaultSeed),
@@ -351,6 +475,29 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
         child.innerHTML = trimmed;
       }
     }
+    if (kind === "html" && slots.length > 0) {
+      const mountTargets = Array.from(surface.querySelectorAll<HTMLElement>("[data-video-slot]"));
+      for (const host of mountTargets) {
+        const slotName = host.dataset.videoSlot;
+        if (!slotName || !Object.hasOwn(videos, slotName)) continue;
+        const entry = videos[slotName];
+        if (entry.source instanceof HTMLImageElement) {
+          const img = document.createElement("img");
+          img.crossOrigin = "anonymous";
+          img.src = entry.url;
+          img.style.cssText = "display:block;width:100%;height:100%;object-fit:inherit;object-position:inherit";
+          host.replaceChildren(img);
+        } else {
+          const c = canvasOf(entry.width || host.clientWidth || 1, entry.height || host.clientHeight || 1);
+          const c2d = c.getContext("2d");
+          if (c2d && entry.width > 0 && entry.height > 0) {
+            c2d.drawImage(entry.source, 0, 0, c.width, c.height);
+          }
+          c.style.cssText = "display:block;width:100%;height:100%;object-fit:inherit;object-position:inherit";
+          host.replaceChildren(c);
+        }
+      }
+    }
     for (const animation of surface.getAnimations({ subtree: true })) {
       animation.pause();
       animation.currentTime = localFrame * 1000 / timing.fps;
@@ -360,6 +507,13 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
   }) as AuthoredDrawHandle;
 
   draw.dispose = () => {
+    for (const { video } of liveVideos) {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    }
+    liveVideos.length = 0;
+    plateCache.clear();
     for (const fn of disposers.splice(0)) {
       try { fn(); } catch { /* ignore cleanup errors during unmount */ }
     }

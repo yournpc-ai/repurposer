@@ -1,14 +1,36 @@
 """Audited, deterministic drawings on the visual timeline."""
+from __future__ import annotations
+
 import hashlib
 from uuid import UUID
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.config import settings
 from app.editing.canvas import CanvasBoxArg
 from app.editing.schemas import BlendMode
+
+
+class ProgramVideoSlotArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(
+        pattern=r"^[a-zA-Z0-9_-]{1,32}$",
+        description="Slot identifier mounted as ctx.videos[name] and <div data-video-slot='name'> in HTML.",
+    )
+    source_id: UUID = Field(description="Fixed video snapshot ID accessible to this project.")
+    start_seconds: float = Field(default=0.0, ge=0.0, allow_inf_nan=False, description="Trim start in source video seconds.")
+    end_seconds: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Optional trim end in source video seconds.")
+    playback_rate: float = Field(default=1.0, gt=0.0, le=8.0, allow_inf_nan=False, description="Playback speed multiplier (default 1.0).")
+    loop: bool = Field(default=False, description="Loop the trimmed source range when the program outlasts it.")
+
+    @model_validator(mode="after")
+    def _ordered_bounds(self) -> ProgramVideoSlotArg:
+        if self.end_seconds is not None and self.end_seconds <= self.start_seconds:
+            raise ValueError("video slot end_seconds must exceed start_seconds")
+        return self
 
 
 class ProgramArgs(BaseModel):
@@ -49,6 +71,12 @@ class ProgramArgs(BaseModel):
     )
     asset_ids: list[UUID] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None,
                                         description="Fixed image snapshot IDs available as ctx.assets[id] (URL) and ctx.assetMeta[id] ({url, width, height, image}).")
+    video_slots: list[ProgramVideoSlotArg] | None = Field(
+        default=None,
+        max_length=6,
+        exclude_if=lambda v: v is None,
+        description="Named video snapshot slots mounted frame-exact as ctx.videos[name] ({url, width, height, source, currentTime}) and <div data-video-slot='name'> in HTML.",
+    )
     layer: Literal["main", "above_main", "below_captions", "top"] | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
@@ -82,7 +110,7 @@ class ProgramArgs(BaseModel):
         "measureText(text, {font: 'Inter', size: 44, weight: 600, letterSpacing: 0}) -> {width, height, ascent, descent} in px; "
         "clip any scrolling/bounded viewport with ctx.save()/ctx.rect()/ctx.clip() (or HTML overflow:hidden) so moving items never bleed into headers or safeArea, and place curve/chart labels via measureText() on the clear side with >=24px clearance from paths; "
         "rand(seed?) & noise2D(x, y, seed?) (deterministic RNG/noise); "
-        "assets (URL map), assetMeta ({url, width, height, image}), libs {motion, rough, d3, THREE (webgl only)}, el, and ctx2d. "
+        "assets (URL map), assetMeta ({url, width, height, image}), videos (named frame-synced video slots: ctx.videos[name] = {url, width, height, source, currentTime}; HTML programs also auto-mount <div data-video-slot=\"name\">), libs {motion, rough, d3, THREE (webgl only)}, el, and ctx2d. "
         "Note: for canvas2d, ctx.root === ctx.ctx2d and ctx.canvas is the HTMLCanvasElement; for html/svg, ctx.root is the element; for webgl, ctx.root is the canvas. "
         "Audited with a 3-frame smoke test on save. Never use Math.random/Date/performance/fetch; use ctx.rand()/ctx.noise2D() and ctx.localTime/ctx.localFrame. "
         "Prefer Motion for all animation: import { transform, spring, easeOut } from 'motion' or use ctx.libs.motion. "

@@ -150,6 +150,7 @@ function staticProgramPaths(spec: VideoSpec, assets: Map<string, string>) {
       assets.has(object.asset_path) &&
       !object.scrub &&
       !object.asset_ids?.length &&
+      !object.video_slots?.length &&
       isStaticProgramSource(object.source, object.program_kind)
     ) {
       paths.add(object.asset_path);

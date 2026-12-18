@@ -188,13 +188,78 @@ async function prunePlates(root: string) {
   }
 }
 
+async function probeVideoDurationTicks(source: string): Promise<number> {
+  const probe = await runFfprobe([
+    "-v", "error", "-select_streams", "v:0",
+    "-show_entries", "stream=time_base,start_pts,duration_ts:format=duration",
+    "-of", "json", source,
+  ]);
+  const data: {
+    streams?: { time_base?: string; duration_ts?: number }[];
+    format?: { duration?: string };
+  } = JSON.parse(probe.stdout);
+  const stream = data.streams?.[0];
+  if (stream?.time_base && /^[1-9]\d*\/[1-9]\d*$/.test(stream.time_base) &&
+      typeof stream.duration_ts === "number" && Number.isSafeInteger(stream.duration_ts) && stream.duration_ts > 0) {
+    const [num, den] = stream.time_base.split("/").map(BigInt);
+    const ticks = Number((BigInt(stream.duration_ts) * num * BigInt(SOURCE_TICKS_PER_SECOND)) / den);
+    if (Number.isSafeInteger(ticks) && ticks > 0) return ticks;
+  }
+  const fmtDur = Number(data.format?.duration);
+  if (Number.isFinite(fmtDur) && fmtDur > 0) {
+    return Math.max(1, Math.floor(fmtDur * SOURCE_TICKS_PER_SECOND));
+  }
+  throw new Error("Could not determine video duration for program video slot: " + source);
+}
+
 /** Include every used override in manifest.assets before sealing the bundle. PNG bytes are shared by content hash. */
 export async function prepareSourceFrames(bundleDir: string, spec: VideoSpec, assets: readonly Asset[], sampleFrames?: readonly number[]): Promise<Asset[]> {
   const index: FrameIndex = {};
   const added = new Map<string, Asset>();
   const files = new Map(assets.map(a => [a.path, a.sha256]));
   const requested = new Map<string, { source: string; digest: string; refs: { frame: number; clipId: string; tick: number }[] }>();
+  const durationCache = new Map<string, number>();
   for (const track of spec.tracks) for (const clip of track.clips) {
+    if (clip.object.kind === "program" && clip.object.video_slots?.length) {
+      const scrub = clip.object.scrub;
+      const scrubOffset = scrub?.offset ?? 0;
+      const sceneStart = scrub?.start ?? clip.start_frame;
+      for (const slot of clip.object.video_slots) {
+        if (!slot.url.startsWith("assets/") || slot.url.split("/").includes("..") || files.get(slot.url) !== slot.digest)
+          throw new Error("Unlisted program video slot source " + slot.url);
+        const group = requested.get(slot.digest) ?? { source: slot.url, digest: slot.digest, refs: [] };
+        requested.set(slot.digest, group);
+        const fullPath = path.join(bundleDir, slot.url);
+        let mediaDurTicks = durationCache.get(fullPath);
+        if (mediaDurTicks === undefined) {
+          mediaDurTicks = await probeVideoDurationTicks(fullPath);
+          durationCache.set(fullPath, mediaDurTicks);
+        }
+        const startTicks = Math.round(slot.start_frame * SOURCE_TICKS_PER_SECOND * spec.fps.den / spec.fps.num);
+        const declaredEndTicks = slot.end_frame !== undefined
+          ? Math.round(slot.end_frame * SOURCE_TICKS_PER_SECOND * spec.fps.den / spec.fps.num)
+          : mediaDurTicks;
+        const endTicks = Math.min(mediaDurTicks, declaredEndTicks);
+        const spanTicks = Math.max(1, endTicks - startTicks);
+        const maxTick = Math.max(startTicks, Math.min(mediaDurTicks - 1, endTicks - 1));
+        const syntheticClipId = `${clip.clip_id}::slot::${slot.name}`;
+        const addSlot = (frame: number) => {
+          const localFrame = Math.max(0, frame + scrubOffset - sceneStart);
+          const elapsedTicks = Math.round(localFrame * slot.playback_rate * SOURCE_TICKS_PER_SECOND * spec.fps.den / spec.fps.num);
+          const rawTick = slot.loop
+            ? startTicks + (elapsedTicks % spanTicks)
+            : Math.min(startTicks + elapsedTicks, maxTick);
+          const tick = Math.max(0, Math.min(rawTick, Math.max(0, mediaDurTicks! - 1)));
+          group.refs.push({ frame, clipId: syntheticClipId, tick });
+        };
+        if (sampleFrames) {
+          for (const frame of sampleFrames) if (clip.start_frame <= frame && frame < clip.end_frame) addSlot(frame);
+        } else {
+          for (let frame = Math.max(0, clip.start_frame); frame < Math.min(spec.duration_frames, clip.end_frame); frame++) addSlot(frame);
+        }
+      }
+      continue;
+    }
     if (clip.object.kind !== "video") continue;
     const source = clip.source!;
     if (!source.url.startsWith("assets/") || source.url.split("/").includes("..") || files.get(source.url) !== source.digest)

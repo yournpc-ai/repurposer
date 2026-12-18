@@ -39,9 +39,9 @@ function unchanged(animations: VideoAnimation[], local: number, fps: VideoSpec["
 }
 
 const DYNAMIC_PROGRAM_JS_RE =
-  /\b(?:localTime|localFrame|localProgress|localDuration|localDurationFrames|durationFrames|time|frame|progress|duration|fps|elapsed|Date|performance|requestAnimationFrame|setInterval|setTimeout|motion|three|THREE|d3|roughjs|libs|audio|rms|speechActive|assets|assetMeta)\b|\bMath\s*\.\s*random\b/;
+  /\b(?:localTime|localFrame|localProgress|localDuration|localDurationFrames|durationFrames|time|frame|progress|duration|fps|elapsed|Date|performance|requestAnimationFrame|setInterval|setTimeout|motion|three|THREE|d3|roughjs|libs|audio|rms|speechActive|assets|assetMeta|videos)\b|\bMath\s*\.\s*random\b/;
 const DYNAMIC_PROGRAM_MARKUP_RE =
-  /@keyframes\b|\b(?:animate|animateTransform|animateMotion|animateColor|animation|transition|video)\b/i;
+  /@keyframes\b|\b(?:animate|animateTransform|animateMotion|animateColor|animation|transition|video)\b|data-video-slot/i;
 
 /**
  * Conservative static analyzer for ProgramObject sources.
@@ -88,7 +88,7 @@ export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: numbe
     for (const id of matteSources) if (!visible.some(c => c.clip_id === id)) return false;
     for (const clip of visible) {
       const { object, primitives, clip_id } = clip;
-      if ((object.kind === "program" && !staticProgramPaths.has(object.asset_path ?? "")) ||
+      if ((object.kind === "program" && (Boolean(object.video_slots?.length) || !staticProgramPaths.has(object.asset_path ?? ""))) ||
           primitives?.particles || primitives?.typography) return false;
       if (object.kind === "video" && !current.some(row => row.clip_id === clip_id)) return false;
       if (object.kind === "image" && !stillImages.has(clip.source!.digest)) return false;

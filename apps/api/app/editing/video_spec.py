@@ -161,7 +161,56 @@ def _visual_extras(obj: Any) -> dict[str, Any]:
     return extras
 
 
-def _compile_object(clip: Clip) -> dict[str, Any]:
+def _compile_program_video_slots(
+    clip: Clip,
+    content: CompositionContent,
+    snapshots: dict[UUID, dict],
+) -> list[dict[str, Any]]:
+    obj = clip.object
+    assert isinstance(obj, ProgramObject)
+    if not obj.video_slots:
+        return []
+    settings = content.settings
+    bindings = {b.snapshot_id: b.snapshot_digest for b in content.sources}
+    seen_names: set[str] = set()
+    compiled: list[dict[str, Any]] = []
+    for slot in obj.video_slots:
+        if slot.name in seen_names:
+            raise CompileError(f"Program clip {clip.clip_id} has duplicate video_slot {slot.name!r}")
+        seen_names.add(slot.name)
+        facts = snapshots.get(slot.source_id)
+        if not facts or facts.get("kind") != "video" or not facts.get("storage_key") or not facts.get("digest"):
+            raise CompileError(
+                f"Program clip {clip.clip_id} video_slot {slot.name!r} has an unresolved video snapshot {slot.source_id}"
+            )
+        bound_digest = bindings.get(slot.source_id)
+        if bound_digest is not None and bound_digest != facts["digest"]:
+            raise CompileError(
+                f"Program clip {clip.clip_id} video_slot {slot.name!r} digest does not match version binding"
+            )
+        start_ticks = round(slot.start_seconds * SOURCE_TIMEBASE)
+        start_frame = ticks_to_frames(start_ticks, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den)
+        entry: dict[str, Any] = {
+            "name": slot.name,
+            "url": facts["storage_key"],
+            "digest": facts["digest"],
+            "start_frame": start_frame,
+            "playback_rate": slot.playback_rate,
+            "loop": slot.loop,
+        }
+        if slot.end_seconds is not None:
+            end_ticks = round(slot.end_seconds * SOURCE_TIMEBASE)
+            end_frame = ticks_to_frames(end_ticks, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den)
+            entry["end_frame"] = max(start_frame + 1, end_frame)
+        compiled.append(entry)
+    return compiled
+
+
+def _compile_object(
+    clip: Clip,
+    content: CompositionContent | None = None,
+    snapshots: dict[UUID, dict] | None = None,
+) -> dict[str, Any]:
     obj = clip.object
     if isinstance(obj, TextObject):
         kinds = {anim.text_part.kind for anim in clip.animations if anim.text_part is not None}
@@ -221,6 +270,11 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             **_visual_extras(obj),
         }
     if isinstance(obj, ProgramObject):
+        video_slots = (
+            _compile_program_video_slots(clip, content, snapshots)
+            if obj.video_slots and content is not None and snapshots is not None
+            else []
+        )
         return {
             "kind": "program",
             "object_id": obj.object_id,
@@ -228,6 +282,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "source": obj.source,
             "sha256": obj.sha256,
             **({"asset_ids": list(obj.asset_ids)} if obj.asset_ids else {}),
+            **({"video_slots": video_slots} if video_slots else {}),
             "layout": obj.layout.model_dump(mode="json"),
             "transform": obj.transform.model_dump(mode="json"),
             "opacity": obj.opacity,
@@ -519,7 +574,7 @@ def _compile_clip(
         "end_frame": _quantize_frames(clip.range.end, content),
         "scene_id": clip.scene_id,
         "source": None,
-        "object": _compile_object(clip),
+        "object": _compile_object(clip, content, snapshots),
         "animations": _compile_animations(clip, content),
         **clip.model_dump(mode="json", include={"primitives", "source_time_curve", "parent_clip_id", "velocity_blur"}),
         **(

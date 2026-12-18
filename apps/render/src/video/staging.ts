@@ -98,10 +98,24 @@ export async function stageVideoSpecSources(
               audioOverride = await ensureSpeedAudioOverride(stagedSource, clip, spec.fps);
             }
 
-            if (stagedSource !== clip.source || audioOverride !== clip.audio_override) {
+            let stagedObject = clip.object;
+            if (clip.object.kind === "program" && clip.object.video_slots?.length) {
+              stagedObject = {
+                ...clip.object,
+                video_slots: await Promise.all(
+                  clip.object.video_slots.map(async (slot) => ({
+                    ...slot,
+                    url: await stageFn(slot.url, undefined, slot.digest),
+                  })),
+                ),
+              };
+            }
+
+            if (stagedSource !== clip.source || audioOverride !== clip.audio_override || stagedObject !== clip.object) {
               return {
                 ...clip,
                 source: stagedSource,
+                object: stagedObject,
                 ...(audioOverride ? { audio_override: audioOverride } : {}),
               };
             }

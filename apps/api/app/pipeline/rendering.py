@@ -45,6 +45,11 @@ def absolutize_video(spec: dict[str, Any]) -> dict[str, Any]:
             for source in (clip.get("source"), clip.get("audio_override")):
                 if isinstance(source, dict) and isinstance(source.get("url"), str):
                     source["url"] = _resolve_url(source["url"])
+            obj = clip.get("object")
+            if isinstance(obj, dict):
+                for slot in obj.get("video_slots") or []:
+                    if isinstance(slot, dict) and isinstance(slot.get("url"), str):
+                        slot["url"] = _resolve_url(slot["url"])
     return spec
 
 

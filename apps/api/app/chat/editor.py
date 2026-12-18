@@ -33,6 +33,7 @@ from app.editing.schemas import (
     LayoutBox,
     MatteMode,
     ProgramObject,
+    ProgramVideoSlot,
     ShapeGeometry,
     ShapePatch,
     ShapeObject,
@@ -2309,7 +2310,9 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
             if isinstance(obj, AdjustmentObject)
             else {}
         ),
-        **({"program_kind": obj.program_kind, "asset_ids": obj.asset_ids, "sha256": obj.sha256} if isinstance(obj, ProgramObject) else {}),
+        **({"program_kind": obj.program_kind, "asset_ids": obj.asset_ids, "sha256": obj.sha256,
+            **({"video_slots": [s.model_dump(mode="json") for s in obj.video_slots]} if obj.video_slots else {})}
+           if isinstance(obj, ProgramObject) else {}),
         "animated_properties": sorted({a.property for a in clip.animations if a.text_part is None}),
         **(
             {
@@ -3634,6 +3637,15 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             existing_clip.object.sha256 = program["sha256"]
             if item.asset_ids is not None:
                 existing_clip.object.asset_ids = [str(sid) for sid in item.asset_ids]
+            if item.video_slots is not None:
+                seen_slot_names: set[str] = set()
+                parsed_slots: list[ProgramVideoSlot] = []
+                for slot in item.video_slots:
+                    if slot.name in seen_slot_names:
+                        raise ValueError(f"Duplicate program video_slot name {slot.name!r}.")
+                    seen_slot_names.add(slot.name)
+                    parsed_slots.append(ProgramVideoSlot.model_validate(slot.model_dump()))
+                existing_clip.object.video_slots = parsed_slots
             if item.opacity is not None:
                 existing_clip.object.opacity = item.opacity
             if item.blend_mode is not None:
@@ -3700,6 +3712,13 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             perspective=getattr(item, "perspective", None) if getattr(item, "perspective", None) is not None else 1200.0,
             corner_pin=pin_tuple,
         )
+        parsed_slots: list[ProgramVideoSlot] = []
+        seen_slot_names: set[str] = set()
+        for slot in item.video_slots or []:
+            if slot.name in seen_slot_names:
+                raise ValueError(f"Duplicate program video_slot name {slot.name!r}.")
+            seen_slot_names.add(slot.name)
+            parsed_slots.append(ProgramVideoSlot.model_validate(slot.model_dump()))
         obj = ProgramObject(
             kind="program",
             object_id=object_id,
@@ -3708,6 +3727,7 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             source=item.source,
             sha256=program["sha256"],
             asset_ids=[str(sid) for sid in (item.asset_ids or [])],
+            video_slots=parsed_slots,
             layout=layout or LayoutBox(x=0, y=0, width=settings.width, height=settings.height),
             transform=prog_transform,
             opacity=item.opacity if item.opacity is not None else 1.0,
@@ -3835,6 +3855,13 @@ async def edit_clip(
                             raise ValueError("Select a fixed image snapshot accessible to this project.")
                         if sid not in {binding.snapshot_id for binding in candidate.sources}:
                             apply_op_in_place(candidate, BindSource(op="bind_source", snapshot_id=sid), {sid: snapshot.digest})
+                    for slot in item.video_slots or []:
+                        snapshot = await db.get(SourceSnapshot, slot.source_id)
+                        if not snapshot_accessible_in_project(snapshot, owner_id=project.user_id, project_id=project.id,
+                                                              kind="video") or not snapshot.storage_key:
+                            raise ValueError(f"Video slot {slot.name!r}: select a fixed video snapshot accessible to this project.")
+                        if slot.source_id not in {binding.snapshot_id for binding in candidate.sources}:
+                            apply_op_in_place(candidate, BindSource(op="bind_source", snapshot_id=slot.source_id), {slot.source_id: snapshot.digest})
                 summary = await _stage_program(
                     candidate, item, uuid5(identity, str(index)),
                     replay=bool(previous),
@@ -5389,8 +5416,15 @@ async def execute_editor(turn, name, args, *, statements=()):
                         await meta_db.scalars(select(_PreviewSnapshot).where(_PreviewSnapshot.id.in_(bound_ids)))
                     ).all()
                     source_metas = {str(s.id): dict(s.meta or {}) for s in snap_rows}
-            diagnostics = composition_diagnostics(content, previews[0]["video_spec"], source_metas=source_metas)
+            diagnostics = composition_diagnostics(
+                content,
+                previews[0]["video_spec"],
+                source_metas=source_metas,
+                pixel_checks=evidence.get("pixel_checks"),
+            )
             evidence["layout_checks"] = diagnostics["layout_checks"]
+            if "pixel_checks" in diagnostics:
+                evidence["pixel_checks"] = diagnostics["pixel_checks"]
             evidence["diagnostics"] = diagnostics
             # Cache full-film preview artifacts on the turn so a follow-up review_video()
             # on the same version runs the independent Director Review with zero redundant render.

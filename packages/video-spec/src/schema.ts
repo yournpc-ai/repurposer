@@ -498,6 +498,27 @@ const adjustmentObjectSchema = z
   })
   .strict();
 
+export const programVideoSlotSchema = z
+  .object({
+    name: z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/),
+    url: z.string().min(1),
+    digest: z.string().regex(/^[0-9a-f]{64}$/),
+    start_frame: z.number().int().nonnegative().default(0),
+    end_frame: z.number().int().positive().optional(),
+    playback_rate: z.number().finite().positive().max(8).default(1),
+    loop: z.boolean().default(false),
+  })
+  .strict()
+  .superRefine((slot, ctx) => {
+    if (slot.end_frame !== undefined && slot.end_frame <= slot.start_frame) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["end_frame"],
+        message: "video slot end_frame must exceed start_frame",
+      });
+    }
+  });
+
 const programObjectSchema = z
   .object({
     kind: z.literal("program"),
@@ -510,6 +531,7 @@ const programObjectSchema = z
     source: z.string().min(1).max(524288),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
     asset_ids: z.array(z.string().min(1)).max(8).optional(),
+    video_slots: z.array(programVideoSlotSchema).max(6).optional(),
     asset_path: z.string().min(1).optional(),
     layout: layoutBoxSchema,
     transform: transformSchema,
@@ -911,6 +933,19 @@ const clipSchema = z
     if (clip.object.kind === "text" && clip.object.spans &&
         clip.object.spans.map(span => span.text).join("") !== clip.object.text)
       ctx.addIssue({ code: "custom", path: ["object", "spans"], message: "spans must reproduce the complete text" });
+    if (clip.object.kind === "program" && clip.object.video_slots?.length) {
+      const seenSlots = new Set<string>();
+      clip.object.video_slots.forEach((slot, idx) => {
+        if (seenSlots.has(slot.name)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["object", "video_slots", idx, "name"],
+            message: `duplicate video slot name: ${slot.name}`,
+          });
+        }
+        seenSlots.add(slot.name);
+      });
+    }
     if (clip.primitives) {
       const { typography, particles, mirror_tile, motion_blur } = clip.primitives;
       const kind = clip.object.kind;
@@ -1156,3 +1191,4 @@ export type VideoAnimation = VideoClip["animations"][number];
 export type VideoKeyframe = VideoAnimation["keyframes"][number];
 export type VideoTextObject = Extract<VideoClip["object"], { kind: "text" }>;
 export type VideoTextPart = VideoTextObject["parts"][number];
+export type ProgramVideoSlot = z.infer<typeof programVideoSlotSchema>;

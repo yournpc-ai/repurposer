@@ -16,6 +16,11 @@ function visualClip(clip: VideoClip) {
   if (object.kind === "video") {
     const { gain_db, muted, audio_lead_seconds, audio_trail_seconds, ...visual } = object;
     painted = visual;
+  } else if (object.kind === "program" && object.video_slots?.length) {
+    painted = {
+      ...object,
+      video_slots: object.video_slots.map(({ url: _url, ...slot }) => slot),
+    };
   }
   const pinned = source && { digest: source.digest, start_frame: source.start_frame, end_frame: source.end_frame };
   return { ...timing, source: pinned, object: painted, animations: animations.filter(a => a.property !== "audio.gain") };
@@ -45,6 +50,7 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
       if (clip.object.kind === "audio" || (!intersects(clip) && !neighbors.has(clip.clip_id))) continue;
       if (clip.object.kind === "program") {
         for (const id of clip.object.asset_ids ?? []) programImages.add(id);
+        for (const slot of clip.object.video_slots ?? []) digests.add(slot.digest);
       }
       if (clip.source) digests.add(clip.source.digest);
       const linked = transitions.filter(t => t.from_clip_id === clip.clip_id || t.to_clip_id === clip.clip_id);

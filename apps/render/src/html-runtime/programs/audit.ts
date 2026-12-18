@@ -310,6 +310,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
       el,
       assets: new Proxy({}, { get: () => "data:image/png;base64," }),
       assetMeta: new Proxy({}, { get: () => ({ url: "data:image/png;base64,", width: 1280, height: 720, image: new ImageMock() }) }),
+      videos: new Proxy({}, { get: () => ({ url: "data:image/png;base64,", width: 1280, height: 720, source: new ImageMock(), currentTime: localTime }) }),
       libs,
     };
     try {

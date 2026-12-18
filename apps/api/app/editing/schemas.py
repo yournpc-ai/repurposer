@@ -667,6 +667,25 @@ class AdjustmentObject(BaseModel):
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
 
+class ProgramVideoSlot(BaseModel):
+    """Named video snapshot slot mounted frame-exact inside a ProgramObject."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,32}$")
+    source_id: UUID
+    start_seconds: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    end_seconds: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+    playback_rate: float = Field(default=1.0, gt=0.0, le=8.0, allow_inf_nan=False)
+    loop: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def _ordered_bounds(self) -> ProgramVideoSlot:
+        if self.end_seconds is not None and self.end_seconds <= self.start_seconds:
+            raise ValueError("video slot end_seconds must exceed start_seconds")
+        return self
+
+
 class ProgramObject(BaseModel):
     """First-class audited HTML/SVG/Canvas2D/WebGL clip participating fully in masks, layer order, grades & transitions."""
 
@@ -679,6 +698,7 @@ class ProgramObject(BaseModel):
     source: str = Field(min_length=1, max_length=524288)
     sha256: str = Field(min_length=64, max_length=64)
     asset_ids: list[str] = Field(default_factory=list, max_length=8, exclude_if=lambda v: not v)
+    video_slots: list[ProgramVideoSlot] = Field(default_factory=list, max_length=6, exclude_if=lambda v: not v)
     layout: LayoutBox
     transform: Transform = Transform()
     opacity: float = _OPACITY

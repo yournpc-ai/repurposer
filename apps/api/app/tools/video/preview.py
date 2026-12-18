@@ -633,6 +633,206 @@ def preview_sample_frames(intervals):
     return sorted(samples)
 
 
+def _decode_mp4_sample_frames(
+    video_bytes: bytes,
+    indices: list[int],
+    fps: Fraction,
+    window_start: float,
+) -> list[tuple[Any, float, int]]:
+    if not video_bytes or not indices:
+        return []
+    wanted = set(indices)
+    max_idx = max(wanted)
+    out: list[tuple[Any, float, int]] = []
+    try:
+        with av.open(io.BytesIO(video_bytes)) as container:
+            if not container.streams.video:
+                return []
+            for frame_idx, frame in enumerate(container.decode(video=0)):
+                if frame_idx in wanted:
+                    sec = round(window_start + float(frame_idx / fps), 6)
+                    out.append((frame.to_image().convert("RGB"), sec, frame_idx))
+                    if len(out) >= len(wanted):
+                        break
+                if frame_idx >= max_idx:
+                    break
+    except (av.FFmpegError, OSError, ValueError):
+        return []
+    return out
+
+
+def _is_non_background_visual_clip(clip: dict[str, Any], width: float, height: float) -> bool:
+    obj = clip.get("object") or {}
+    kind = obj.get("kind")
+    if kind not in {"image", "video", "text", "shape", "program"}:
+        return False
+    if float(obj.get("opacity", 1.0)) <= 0.0:
+        return False
+    if kind == "shape":
+        shape_kind = obj.get("shape")
+        stroke_w = float(obj.get("stroke_width") or 0.0)
+        if shape_kind == "rect" and stroke_w <= 0.0 and not obj.get("rough") and not obj.get("mask"):
+            lay = obj.get("layout") or {}
+            x = float(lay.get("x", 0.0))
+            y = float(lay.get("y", 0.0))
+            w = float(lay.get("width", 0.0))
+            h = float(lay.get("height", 0.0))
+            if width > 0 and height > 0 and w >= width * 0.98 and h >= height * 0.98 and x <= width * 0.02 and y <= height * 0.02:
+                return False
+    return True
+
+
+def _animation_changes_in_span(anim: dict[str, Any], local_start: int, local_end: int) -> bool:
+    prop = str(anim.get("property") or "")
+    if prop == "audio.gain":
+        return False
+    if anim.get("wiggle"):
+        wr = anim.get("wiggle_range")
+        if not wr or (wr[0] <= local_end and wr[1] >= local_start):
+            return True
+    keyframes = sorted(anim.get("keyframes") or [], key=lambda kf: int(kf.get("at", 0)))
+    if len(keyframes) < 2:
+        return False
+    offset = int(anim.get("sample_offset") or 0)
+    lo = local_start + offset
+    hi = local_end + offset
+    for prev_kf, next_kf in zip(keyframes, keyframes[1:]):
+        if prev_kf.get("value") == next_kf.get("value"):
+            continue
+        t0 = int(prev_kf.get("at", 0))
+        t1 = int(next_kf.get("at", 0))
+        easing_kind = ((prev_kf.get("easing") or {}).get("kind") or "linear")
+        if easing_kind == "hold":
+            if lo < t1 <= hi:
+                return True
+        else:
+            if t0 < hi and t1 > lo:
+                return True
+    return False
+
+
+def pixel_readchecks(
+    frames: list[Any],
+    spec: dict[str, Any],
+    *,
+    window_start_seconds: float = 0.0,
+) -> list[dict[str, Any]]:
+    """Pure deterministic visual readchecks on already-rendered frames (blank_frame & frozen_span)."""
+    from PIL import Image, ImageChops, ImageStat
+
+    if not frames:
+        return []
+    fps_spec = spec.get("fps") or {}
+    fps = float(fps_spec.get("num") or 30) / float(fps_spec.get("den") or 1)
+    width = float(spec.get("width") or 0)
+    height = float(spec.get("height") or 0)
+    duration_frames = int(spec.get("duration_frames") or 0)
+
+    visual_clips: list[dict[str, Any]] = [
+        clip
+        for track in spec.get("tracks") or []
+        if track.get("kind", "visual") == "visual"
+        for clip in track.get("clips") or []
+    ]
+
+    decoded: list[tuple[Any, float, int]] = []
+    for item in frames:
+        if isinstance(item, dict):
+            raw_img = item["image"]
+            sec = float(item["seconds"])
+            f_idx = int(item["frame"]) if item.get("frame") is not None else round((sec - window_start_seconds) * fps)
+        elif len(item) >= 3:
+            raw_img, sec, f_idx = item[0], float(item[1]), int(item[2])
+        else:
+            raw_img, sec = item[0], float(item[1])
+            f_idx = round((sec - window_start_seconds) * fps)
+        if isinstance(raw_img, (bytes, bytearray, memoryview)):
+            with Image.open(io.BytesIO(raw_img)) as opened:
+                img = opened.convert("RGB")
+        else:
+            img = raw_img.convert("RGB")
+        decoded.append((img, sec, max(0, f_idx)))
+
+    checks: list[dict[str, Any]] = []
+
+    # 1. blank_frame: near-solid uniform frame while at least one non-background visual clip is active.
+    for img, sec, f_idx in decoded:
+        stat = ImageStat.Stat(img)
+        max_std = max(stat.stddev) if stat.stddev else 0.0
+        if max_std < 1.5:
+            check_f = min(f_idx, max(0, duration_frames - 1)) if duration_frames > 0 else f_idx
+            active_clip_ids = [
+                str(clip["clip_id"])
+                for clip in visual_clips
+                if int(clip.get("start_frame", 0)) <= check_f < int(clip.get("end_frame", 0))
+                and _is_non_background_visual_clip(clip, width, height)
+            ]
+            if active_clip_ids:
+                checks.append({
+                    "kind": "blank_frame",
+                    "seconds": sec,
+                    "frame": f_idx,
+                    "std_dev": round(float(max_std), 4),
+                    "active_clip_ids": active_clip_ids,
+                })
+
+    # 2. frozen_span: 3+ consecutive sampled frames with mean abs pixel diff < 0.25 over active video/animated clip.
+    if len(decoded) >= 3:
+        run_start = 0
+
+        def _flush_run(lo_idx: int, hi_idx: int) -> None:
+            count = hi_idx - lo_idx + 1
+            if count < 3:
+                return
+            span_start_f = decoded[lo_idx][2]
+            span_end_f = decoded[hi_idx][2]
+            if span_end_f <= span_start_f:
+                return
+            moving_clip_ids: list[str] = []
+            for clip in visual_clips:
+                c_start = int(clip.get("start_frame", 0))
+                c_end = int(clip.get("end_frame", 0))
+                if not (c_start <= span_start_f and c_end >= span_end_f and c_end > span_start_f):
+                    continue
+                obj = clip.get("object") or {}
+                if float(obj.get("opacity", 1.0)) <= 0.0:
+                    continue
+                kind = obj.get("kind")
+                is_video_driven = kind == "video" or (kind == "program" and bool(obj.get("video_slots")))
+                local_lo = span_start_f - c_start
+                local_hi = span_end_f - c_start
+                is_animated = any(
+                    _animation_changes_in_span(anim, local_lo, local_hi)
+                    for anim in (clip.get("animations") or [])
+                )
+                if is_video_driven or is_animated:
+                    moving_clip_ids.append(str(clip["clip_id"]))
+            if moving_clip_ids:
+                checks.append({
+                    "kind": "frozen_span",
+                    "start_seconds": decoded[lo_idx][1],
+                    "end_seconds": decoded[hi_idx][1],
+                    "frame_count": count,
+                    "clip_ids": moving_clip_ids,
+                })
+
+        for i in range(1, len(decoded)):
+            prev_img = decoded[i - 1][0]
+            curr_img = decoded[i][0]
+            if prev_img.size != curr_img.size:
+                curr_cmp = curr_img.resize(prev_img.size)
+            else:
+                curr_cmp = curr_img
+            diff = ImageChops.difference(prev_img, curr_cmp)
+            mean_abs_diff = sum(ImageStat.Stat(diff).mean) / 3.0
+            if mean_abs_diff >= 0.25:
+                _flush_run(run_start, i - 1)
+                run_start = i
+        _flush_run(run_start, len(decoded) - 1)
+
+    return checks
+
+
 def sampled_frame_facts(frames, *, background):
     from PIL import Image, ImageChops
 
@@ -718,6 +918,8 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
                         has_audio = bool(container.streams.audio)
                 except av.FFmpegError:
                     pass
+                decoded_samples = _decode_mp4_sample_frames(video_bytes, indices, fps, float(bounds["start"]))
+                pixel_checks = pixel_readchecks(decoded_samples, spec, window_start_seconds=float(bounds["start"]))
                 video_sha = hashlib.sha256(video_bytes).hexdigest()
                 video_media = MediaInput(
                     type=MediaInputType.VIDEO,
@@ -733,6 +935,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
                     "windows": [{"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": audio_levels}],
                     "window_count": 1,
                     "sample_seconds": sampled_seconds,
+                    "pixel_checks": pixel_checks,
                     "video_has_audio_stream": has_audio,
                     "audio_available_to_model": has_audio and bool(getattr(caps, "understands_video_audio", False)),
                     "sheet_sha256": video_sha,
@@ -740,7 +943,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
                 }
                 return (video_media,), evidence
 
-    frames, windows = [], []
+    frames, windows, pixel_checks = [], [], []
     for i, preview in enumerate(previews):
         spec = preview["video_spec"]
         bounds = preview["scope"]["source_range_seconds"]
@@ -750,10 +953,14 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
             raise ScrubTargetError("Renderer returned different review frames than requested.")
         fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
         sampled_seconds = []
+        window_frames = []
         for row in result["frames"]:
             seconds = round(bounds["start"] + float(row["frame"] / fps), 6)
-            frames.append((base64.b64decode(row["png"], validate=True), seconds))
+            png_bytes = base64.b64decode(row["png"], validate=True)
+            frames.append((png_bytes, seconds))
+            window_frames.append((png_bytes, seconds, int(row["frame"])))
             sampled_seconds.append(seconds)
+        pixel_checks.extend(pixel_readchecks(window_frames, spec, window_start_seconds=float(bounds["start"])))
         windows.append({"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": result["audio"]})
 
     evidence = {
@@ -762,6 +969,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
         "window_count": len(windows),
         "sample_seconds": [s for _, s in frames],
         "sample_frames": sampled_frame_facts(frames, background=previews[-1]["video_spec"]["background"]),
+        "pixel_checks": pixel_checks,
         "audio_available_to_model": False,
     }
 
@@ -828,12 +1036,14 @@ async def inspect_preview_frames(
     if [row["frame"] for row in result["frames"]] != indices:
         raise ScrubTargetError("Renderer returned different microscope frames than requested.")
     raw_frames: list[tuple[bytes, float]] = []
+    indexed_frames: list[tuple[bytes, float, int]] = []
     media_items: list[MediaInput] = []
     hasher = hashlib.sha256()
     for row in result["frames"]:
         png = base64.b64decode(row["png"], validate=True)
         sec = round(float(bounds["start"]) + float(row["frame"] / fps), 4)
         raw_frames.append((png, sec))
+        indexed_frames.append((png, sec, int(row["frame"])))
         hasher.update(png)
         media_items.append(MediaInput(
             type=MediaInputType.IMAGE,
@@ -848,6 +1058,7 @@ async def inspect_preview_frames(
         "window_count": 1,
         "sample_seconds": sampled_seconds,
         "sample_frames": sampled_frame_facts(raw_frames, background=spec["background"]),
+        "pixel_checks": pixel_readchecks(indexed_frames, spec, window_start_seconds=float(bounds["start"])),
         "audio_available_to_model": False,
         "sheet_sha256": hasher.hexdigest(),
         "visual_evidence_mode": "microscope_frames",
@@ -1089,6 +1300,7 @@ def composition_diagnostics(
     spec: dict[str, Any],
     *,
     source_metas: dict[str, dict[str, Any]] | None = None,
+    pixel_checks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Pure deterministic visual/audio/compositing facts handed directly to the main model and Director Reviewer."""
     layout_checks = _layout_checks(spec)
@@ -1143,6 +1355,7 @@ def composition_diagnostics(
     occlusions = _partial_occlusion_checks(content)
     return {
         "layout_checks": layout_checks,
+        **({"pixel_checks": list(pixel_checks)} if pixel_checks is not None else {}),
         "rhythm_summary": rhythm_summary,
         **({"av_sync_deltas": av_sync} if av_sync else {}),
         **({"track_anchor_drift": anchor_drifts} if anchor_drifts else {}),
@@ -1250,6 +1463,81 @@ def _partial_occlusion_checks(content) -> list[dict[str, Any]]:
     return findings[:8]
 
 
+def _is_cjk_char(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        0x4E00 <= code <= 0x9FFF
+        or 0x3400 <= code <= 0x4DBF
+        or 0x3000 <= code <= 0x303F
+        or 0x3040 <= code <= 0x30FF
+        or 0xAC00 <= code <= 0xD7AF
+        or 0xFF00 <= code <= 0xFFEF
+    )
+
+
+def _text_box_overflow_check(clip: dict[str, Any]) -> dict[str, Any] | None:
+    obj = clip.get("object") or {}
+    if obj.get("kind") != "text":
+        return None
+    raw_text = obj.get("text")
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return None
+    style = obj.get("style") or {}
+    font_size = float(style.get("font_size") or 0)
+    if font_size <= 0:
+        return None
+    layout = obj.get("layout") or {}
+    box_w = float(layout.get("width") or 0)
+    box_h = float(layout.get("height") or 0)
+    if box_w <= 0 or box_h <= 0:
+        return None
+
+    line_height = float(style.get("line_height") or 1.2)
+    letter_spacing_em = float(style.get("letter_spacing") or 0.0)
+    secondary_scale = float(style.get("secondary_line_scale") or 1.0)
+    bg = style.get("background")
+    bg_mode = style.get("background_mode") or "box"
+    pad_x, pad_y = 0.0, 0.0
+    raw_pad = style.get("background_padding")
+    if bg and bg_mode in {"box", "pill"} and isinstance(raw_pad, (list, tuple)) and len(raw_pad) == 2:
+        pad_x = max(0.0, float(raw_pad[0]))
+        pad_y = max(0.0, float(raw_pad[1]))
+
+    usable_w = max(font_size, box_w - 2.0 * pad_x)
+    paragraphs = raw_text.splitlines() or [""]
+    total_height = 2.0 * pad_y
+    for idx, para in enumerate(paragraphs):
+        eff_size = font_size * secondary_scale if idx > 0 else font_size
+        eff_spacing = max(0.0, letter_spacing_em) * eff_size
+        if not para:
+            lines = 1
+        else:
+            para_width = 0.0
+            for ch in para:
+                if _is_cjk_char(ch):
+                    para_width += eff_size * 1.0 + eff_spacing
+                elif ch.isspace():
+                    para_width += eff_size * 0.30 + eff_spacing
+                else:
+                    para_width += eff_size * 0.58 + eff_spacing
+            lines = max(1, math.ceil(para_width / usable_w))
+        total_height += lines * eff_size * line_height
+
+    if total_height > box_h * 1.15:
+        return {
+            "kind": "text_box_overflow",
+            "clip_id": clip["clip_id"],
+            "frames": [clip["start_frame"], clip["end_frame"]],
+            "estimated_height_px": round(total_height, 1),
+            "box_height_px": round(box_h, 1),
+            "hint": (
+                f"Estimated text height ({round(total_height, 1)}px) exceeds box height ({round(box_h, 1)}px). "
+                "Increase layout height/width, tighten copy, or reduce font_size."
+            ),
+        }
+    return None
+
+
 def _layout_checks(spec):
     """Compare native static layout boxes in their visible half-open frame windows."""
     checks, texts, cards = [], [], []
@@ -1336,6 +1624,9 @@ def _layout_checks(spec):
                 checks.append({"kind":"out_of_bounds", "clip_id":cid, "frames":[start,end], "bbox":bounds})
             if obj["kind"] == "text":
                 _check_portrait_safe_zone(cid, start, end, bounds)
+                overflow = _text_box_overflow_check(clip)
+                if overflow is not None:
+                    checks.append(overflow)
                 for other, lo, hi, (l,t,r,b), _ in texts:
                     a, z = max(start,lo), min(end,hi)
                     ix = min(right, r) - max(left, l)

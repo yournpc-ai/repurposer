@@ -159,7 +159,26 @@ def _validate_clip_source(
     if isinstance(obj, (TextObject, ShapeObject, AdjustmentObject, ProgramObject)):
         if src is not None:
             _fail(problems, f"clip {clip.clip_id}: {obj.kind} objects take no media source")
-        if isinstance(obj, (ShapeObject, AdjustmentObject, ProgramObject)):
+        if isinstance(obj, ProgramObject):
+            seen_slots: set[str] = set()
+            for slot in obj.video_slots:
+                if slot.name in seen_slots:
+                    _fail(problems, f"clip {clip.clip_id}: duplicate program video_slot name {slot.name!r}")
+                seen_slots.add(slot.name)
+                slot_facts = snapshots.get(slot.source_id)
+                if slot_facts is None:
+                    _fail(
+                        problems,
+                        f"clip {clip.clip_id}: video_slot {slot.name!r} snapshot {slot.source_id} does not exist",
+                    )
+                    continue
+                if slot_facts.get("kind") != "video":
+                    _fail(
+                        problems,
+                        f"clip {clip.clip_id}: video_slot {slot.name!r} requires a video snapshot, got {slot_facts.get('kind')!r}",
+                    )
+            return
+        if isinstance(obj, (ShapeObject, AdjustmentObject)):
             return
         if obj.segmentation_version != SEGMENTATION_VERSION:
             _fail(problems, f"clip {clip.clip_id}: unsupported text segmentation version")

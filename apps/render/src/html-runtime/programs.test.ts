@@ -1,6 +1,156 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import type { AudioBusGroup } from "@rookie/html-runtime-contract";
+import { videoSpecSchema } from "@rookie/video-spec";
+import { mediaBinaries, runFfmpeg } from "../ffmpeg";
+import { bundleHandler } from "./bundle-server";
+import { createPage, launchChrome } from "./cdp";
+import { createCdpRenderer } from "./cdp-renderer";
+import { compileRuntimeBundle, describeRuntimeScenes } from "./compiler";
+import { frameReuse, isStaticProgramSource } from "./frame-state";
 import { auditProgram, compileProgram } from "./programs/audit";
+
+const execFileAsync = promisify(execFile);
+const HASH = "0".repeat(64);
+const BUSES: AudioBusGroup[] = (["voice", "music", "sfx", "foley"] as const).map(
+  bus => ({ bus, fx_chain: { version: 1, nodes: [] } }),
+);
+
+/** Build a 6-frame, 30fps, 64x64 all-intra BT.709 MP4 with 6 unmistakably distinct solid colors. */
+async function generateColorSequenceVideo(dir: string): Promise<{ file: string; digest: string }> {
+  const colors = ["#e02020", "#20d020", "#2040e0", "#e0d020", "#20d0e0", "#d020d0"];
+  const inputs: string[] = [];
+  const concatInputs: string[] = [];
+  colors.forEach((hex, idx) => {
+    inputs.push("-f", "lavfi", "-i", `color=c=${hex}:s=64x64:r=30:d=0.1`);
+    concatInputs.push(`[${idx}:v]format=rgb24,trim=end_frame=1,setpts=PTS-STARTPTS[v${idx}]`);
+  });
+  const filter = `${concatInputs.join(";")};${colors.map((_, i) => `[v${i}]`).join("")}concat=n=${colors.length}:v=1:a=0,setpts=N/(30*TB),scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[out]`;
+  const file = path.join(dir, "colors.mp4");
+  await runFfmpeg([
+    "-v", "error", "-y",
+    ...inputs,
+    "-filter_complex", filter,
+    "-map", "[out]",
+    "-c:v", "libx264", "-g", "1", "-bf", "0", "-crf", "16", "-preset", "ultrafast",
+    "-pix_fmt", "yuv420p",
+    "-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "iec61966-2-1", "-colorspace", "bt709",
+    "-fps_mode", "cfr", "-r", "30", "-frames:v", String(colors.length),
+    file,
+  ]);
+  const digest = createHash("sha256").update(await readFile(file)).digest("hex");
+  return { file, digest };
+}
+
+let pngSeq = 0;
+async function pngToRgb(dir: string, pngBytes: Buffer): Promise<Buffer> {
+  const file = path.join(dir, `frame-${pngSeq++}.png`);
+  await writeFile(file, pngBytes);
+  const { ffmpeg } = await mediaBinaries();
+  const { stdout } = await execFileAsync(
+    ffmpeg,
+    ["-v", "error", "-i", file, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+    { encoding: "buffer", maxBuffer: 8 * 1024 * 1024 },
+  );
+  return stdout as unknown as Buffer;
+}
+
+function maxChannelDelta(a: Buffer, b: Buffer): number {
+  assert.equal(a.length, b.length, "RGB buffer sizes must match");
+  let worst = 0;
+  for (let i = 0; i < a.length; i++) {
+    const d = Math.abs(a[i] - b[i]);
+    if (d > worst) worst = d;
+  }
+  return worst;
+}
+
+function rgbAt(rgb: Buffer, width: number, x: number, y: number): [number, number, number] {
+  const idx = (y * width + x) * 3;
+  return [rgb[idx], rgb[idx + 1], rgb[idx + 2]];
+}
+
+async function captureLiveAndOffline(
+  dir: string,
+  spec: ReturnType<typeof videoSpecSchema.parse>,
+  videoFile: string,
+  framesToCheck: number[],
+) {
+  const scenes = describeRuntimeScenes(spec).map(({ seed: _seed, ...s }) => ({ ...s, scene_digest: HASH }));
+  const runtime = { contract_version: 1 as const, runtime_digest: HASH, compiler_digest: HASH, renderer_digest: HASH };
+
+  const liveDir = path.join(dir, "live");
+  const liveManifest = await compileRuntimeBundle(spec, liveDir, {
+    mode: "preview_live",
+    audioBuses: BUSES,
+    scenes,
+    resolveAsset: () => videoFile,
+    runtime,
+  });
+  const liveRgb = new Map<number, Buffer>();
+  const server = createServer(await bundleHandler(liveDir, liveManifest)).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const chrome = await launchChrome(path.join(dir, "live-profile"));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/index.html`;
+    const page = await createPage(chrome.endpoint, url, spec.width, spec.height, "window.__ROOKIE_EXPORT__=false;");
+    try {
+      for (const f of framesToCheck) {
+        await page.evaluate(`window.__ROOKIE_RUNTIME__.seek(${f})`);
+        const png = await page.screenshot();
+        liveRgb.set(f, await pngToRgb(dir, png));
+      }
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await chrome.close();
+    server.close();
+    server.closeAllConnections();
+  }
+
+  const offDir = path.join(dir, "offline");
+  const offManifest = await compileRuntimeBundle(spec, offDir, {
+    mode: "export_offline",
+    audioBuses: BUSES,
+    scenes,
+    resolveAsset: () => videoFile,
+    runtime,
+  });
+  const shuffled = [...framesToCheck].reverse();
+  const offRgbShuffled = new Map<number, Buffer>();
+  const offPngForward = new Map<number, Buffer>();
+  const offPngShuffled = new Map<number, Buffer>();
+  const renderer = await createCdpRenderer(offDir, offManifest, spec);
+  try {
+    await renderer.capture(framesToCheck, async (f, bytes) => {
+      offPngForward.set(f, bytes);
+    });
+    await renderer.capture(shuffled, async (f, bytes) => {
+      offPngShuffled.set(f, bytes);
+      offRgbShuffled.set(f, await pngToRgb(dir, bytes));
+    });
+  } finally {
+    await renderer.close();
+  }
+
+  for (const f of framesToCheck) {
+    assert.ok(
+      offPngForward.get(f)!.equals(offPngShuffled.get(f)!),
+      `offline shuffled seek must be byte-identical to forward seek at frame ${f}`,
+    );
+  }
+  return { liveRgb, offRgbShuffled };
+}
 
 test("scene modules accept frame-driven JavaScript and reject external effects", () => {
   const wrap = (statement:string) => "export function render({root, frame}){" + statement + "}";
@@ -46,4 +196,234 @@ test("the renderer's internal math library is not an authoring API", async () =>
     "import { speedGraph } from '@rookie/motion-math'; export function render(){}"}), /Unavailable program import/);
   await smokeTestProgram(auditProgram({kind:"canvas2d", source:
     "export function render({libs}){if ('motionMath' in libs || !libs.motion) throw Error('Wrong animation API')}"}));
+});
+
+test("HTML ProgramObject with <div data-video-slot='screen'> renders advancing frames identically in live and shuffled offline export", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-prog-vslot-html-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { file: videoFile, digest } = await generateColorSequenceVideo(dir);
+  const source = `export function render() {
+    return '<div style="width:100%;height:100%;padding:8px;background:#101010">'
+      + '<div data-video-slot="screen" style="width:48px;height:48px;object-fit:cover;overflow:hidden"></div>'
+      + '</div>';
+  }`;
+  const audited = auditProgram({ kind: "html", source });
+  const spec = videoSpecSchema.parse({
+    family: "video",
+    format: 1,
+    width: 64,
+    height: 64,
+    duration_frames: 6,
+    background: "#000000",
+    fonts: [],
+    sample_rate: 48000,
+    fps: { num: 30, den: 1 },
+    provenance: {
+      composition_id: "4d32b964-15c4-4698-9cd8-b44105cc4651",
+      composition_version_id: "dfa47897-c356-47e9-a6fb-b0511c29e42a",
+      content_digest: HASH,
+    },
+    tracks: [{
+      track_id: "main",
+      order: 0,
+      role: "main",
+      kind: "visual",
+      clips: [{
+        clip_id: "prog_html",
+        scene_id: "s1",
+        start_frame: 0,
+        end_frame: 6,
+        source: null,
+        animations: [],
+        object: {
+          kind: "program",
+          object_id: "obj_prog_html",
+          program_kind: "html",
+          source: audited.source,
+          sha256: audited.sha256,
+          video_slots: [{
+            name: "screen",
+            url: "colors.mp4",
+            digest,
+            start_frame: 0,
+            playback_rate: 1,
+            loop: false,
+          }],
+          layout: { x: 0, y: 0, width: 64, height: 64 },
+          transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+          opacity: 1,
+        },
+      }],
+    }],
+  });
+
+  const frames = [0, 1, 2, 3, 4, 5];
+  const { liveRgb, offRgbShuffled } = await captureLiveAndOffline(dir, spec, videoFile, frames);
+  const centers: Array<[number, number, number]> = [];
+  for (const f of frames) {
+    const live = liveRgb.get(f)!;
+    const off = offRgbShuffled.get(f)!;
+    const delta = maxChannelDelta(live, off);
+    assert.ok(
+      delta <= 4,
+      `HTML live vs offline pixel delta too high at frame ${f}: ${delta} (live=${rgbAt(live, 64, 32, 32)} off=${rgbAt(off, 64, 32, 32)})`,
+    );
+    // Border pixel stays dark frame (#101010)
+    assert.deepEqual(rgbAt(off, 64, 2, 2), [16, 16, 16]);
+    centers.push(rgbAt(off, 64, 32, 32));
+  }
+  // Verify frames advance cleanly across the 6 distinct color frames (R, G, B, Y, C, M)
+  assert.ok(centers[0][0] > 180 && centers[0][1] < 80 && centers[0][2] < 80, `frame 0 should be red, got ${centers[0]}`);
+  assert.ok(centers[1][1] > 170 && centers[1][0] < 80 && centers[1][2] < 80, `frame 1 should be green, got ${centers[1]}`);
+  assert.ok(centers[2][2] > 180 && centers[2][0] < 80 && centers[2][1] < 100, `frame 2 should be blue, got ${centers[2]}`);
+  assert.ok(centers[3][0] > 180 && centers[3][1] > 170 && centers[3][2] < 80, `frame 3 should be yellow, got ${centers[3]}`);
+  assert.ok(centers[4][1] > 170 && centers[4][2] > 180 && centers[4][0] < 80, `frame 4 should be cyan, got ${centers[4]}`);
+  assert.ok(centers[5][0] > 170 && centers[5][2] > 170 && centers[5][1] < 80, `frame 5 should be magenta, got ${centers[5]}`);
+});
+
+test("Canvas2D ProgramObject drawing ctx.videos.screen.source renders advancing frames identically in live and offline export", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-prog-vslot-c2d-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { file: videoFile, digest } = await generateColorSequenceVideo(dir);
+  const source = `export function render(ctx) {
+    const g = ctx.ctx2d;
+    g.fillStyle = "#181818";
+    g.fillRect(0, 0, ctx.width, ctx.height);
+    const v = ctx.videos.screen;
+    if (v && v.source) {
+      g.drawImage(v.source, 8, 8, 48, 48);
+    }
+  }`;
+  const audited = auditProgram({ kind: "canvas2d", source });
+  const spec = videoSpecSchema.parse({
+    family: "video",
+    format: 1,
+    width: 64,
+    height: 64,
+    duration_frames: 6,
+    background: "#000000",
+    fonts: [],
+    sample_rate: 48000,
+    fps: { num: 30, den: 1 },
+    provenance: {
+      composition_id: "4d32b964-15c4-4698-9cd8-b44105cc4651",
+      composition_version_id: "dfa47897-c356-47e9-a6fb-b0511c29e42a",
+      content_digest: HASH,
+    },
+    tracks: [{
+      track_id: "main",
+      order: 0,
+      role: "main",
+      kind: "visual",
+      clips: [{
+        clip_id: "prog_c2d",
+        scene_id: "s1",
+        start_frame: 0,
+        end_frame: 6,
+        source: null,
+        animations: [],
+        object: {
+          kind: "program",
+          object_id: "obj_prog_c2d",
+          program_kind: "canvas2d",
+          source: audited.source,
+          sha256: audited.sha256,
+          video_slots: [{
+            name: "screen",
+            url: "colors.mp4",
+            digest,
+            start_frame: 0,
+            playback_rate: 1,
+            loop: false,
+          }],
+          layout: { x: 0, y: 0, width: 64, height: 64 },
+          transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+          opacity: 1,
+        },
+      }],
+    }],
+  });
+
+  const frames = [0, 1, 2, 3, 4, 5];
+  const { liveRgb, offRgbShuffled } = await captureLiveAndOffline(dir, spec, videoFile, frames);
+  const centers: Array<[number, number, number]> = [];
+  for (const f of frames) {
+    const live = liveRgb.get(f)!;
+    const off = offRgbShuffled.get(f)!;
+    const delta = maxChannelDelta(live, off);
+    assert.ok(
+      delta <= 4,
+      `Canvas2D live vs offline pixel delta too high at frame ${f}: ${delta} (live=${rgbAt(live, 64, 32, 32)} off=${rgbAt(off, 64, 32, 32)})`,
+    );
+    assert.deepEqual(rgbAt(off, 64, 2, 2), [24, 24, 24]);
+    centers.push(rgbAt(off, 64, 32, 32));
+  }
+  assert.ok(centers[0][0] > 180 && centers[0][1] < 80, `frame 0 should be red, got ${centers[0]}`);
+  assert.ok(centers[1][1] > 170 && centers[1][0] < 80, `frame 1 should be green, got ${centers[1]}`);
+  assert.ok(centers[2][2] > 180 && centers[2][0] < 80, `frame 2 should be blue, got ${centers[2]}`);
+  assert.ok(centers[5][0] > 170 && centers[5][2] > 170, `frame 5 should be magenta, got ${centers[5]}`);
+});
+
+test("ProgramObject with video_slots is never classified as static in frame-state.ts", () => {
+  const slotHtml = 'export function render() { return \'<div data-video-slot="screen"></div>\'; }';
+  const videosJs = "export function render(ctx) { return String(ctx.videos.screen.url); }";
+  assert.equal(isStaticProgramSource(slotHtml, "html"), false);
+  assert.equal(isStaticProgramSource(videosJs, "html"), false);
+
+  const assetPath = "assets/programs/" + "a".repeat(64) + ".mjs";
+  const spec = videoSpecSchema.parse({
+    family: "video",
+    format: 1,
+    width: 64,
+    height: 64,
+    duration_frames: 4,
+    background: "#000000",
+    fonts: [],
+    sample_rate: 48000,
+    fps: { num: 30, den: 1 },
+    provenance: {
+      composition_id: "4d32b964-15c4-4698-9cd8-b44105cc4651",
+      composition_version_id: "dfa47897-c356-47e9-a6fb-b0511c29e42a",
+      content_digest: HASH,
+    },
+    tracks: [{
+      track_id: "main",
+      order: 0,
+      role: "main",
+      kind: "visual",
+      clips: [{
+        clip_id: "prog_vslot",
+        scene_id: "s1",
+        start_frame: 0,
+        end_frame: 4,
+        source: null,
+        animations: [],
+        object: {
+          kind: "program",
+          object_id: "obj_prog_vslot",
+          program_kind: "html",
+          source: "export function render() { return '<div>plain</div>'; }",
+          sha256: HASH,
+          asset_path: assetPath,
+          video_slots: [{
+            name: "screen",
+            url: "assets/v.mp4",
+            digest: HASH,
+            start_frame: 0,
+            playback_rate: 1,
+            loop: false,
+          }],
+          layout: { x: 0, y: 0, width: 64, height: 64 },
+          transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+          opacity: 1,
+        },
+      }],
+    }],
+  });
+
+  // Even if overrides were identical and staticProgramPaths mistakenly included assetPath,
+  // frameReuse MUST return false for any ProgramObject carrying video_slots.
+  const reuse = frameReuse(spec, [{ start_frame: 0 }], {}, new Set(), new Set([assetPath]));
+  assert.equal(reuse(1), false);
+  assert.equal(reuse(2), false);
 });

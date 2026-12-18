@@ -132,6 +132,9 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   for (const t of spec.tracks) for (const c of t.clips) {
     if (c.source) await pin(c.source);
     if (c.audio_override) await pin(c.audio_override);
+    if (c.object.kind === "program" && c.object.video_slots?.length) {
+      for (const slot of c.object.video_slots) await pin(slot);
+    }
   }
   const { scenes, audioBuses } = options;
   const declarations = describeRuntimeScenes(spec);

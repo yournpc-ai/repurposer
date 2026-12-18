@@ -192,7 +192,15 @@ async function paint(frame:number, supplied?:FrameOverrides) {
       layer.root.style.zIndex=String(2*(clips.indexOf(clip)+1));
       if (hud && clip.object.kind!=="shape") layer.root.style.pointerEvents="auto";
     }
-    work.push(layer.draw(frame,overrides.get(clip.clip_id)));
+    let slotOverrides: Record<string, string> | undefined;
+    if (offline && clip.object.kind === "program" && clip.object.video_slots?.length) {
+      slotOverrides = {};
+      for (const slot of clip.object.video_slots) {
+        const plate = overrides.get(`${clip.clip_id}::slot::${slot.name}`);
+        if (plate) slotOverrides[slot.name] = plate;
+      }
+    }
+    work.push(layer.draw(frame,overrides.get(clip.clip_id),slotOverrides));
   }
   globalGrade?.draw(frame);
   await Promise.all(work);
