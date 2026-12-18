@@ -18,6 +18,11 @@ export const dropShadows = {
   elevated: "drop-shadow(0 24px 28px rgba(15, 23, 42, 0.15)) drop-shadow(0 8px 10px rgba(15, 23, 42, 0.07))",
 };
 
+export function glowDrops(color: string, radiusPx: number): string {
+  const inner = Math.max(1, Math.round(radiusPx * 0.25));
+  return `drop-shadow(0 0 ${inner}px ${color}) drop-shadow(0 0 ${radiusPx}px ${color})`;
+}
+
 export function shapeLayer(obj: Shape) {
   if (obj.shape !== "rect" || obj.rough || obj.svg_icon) return svgShapeLayer(obj);
   const element = document.createElement("div");

@@ -1082,3 +1082,193 @@ test("transparent rounded PNG shadow follows alpha silhouette without rectangula
     } finally { server.close(); }
   }
 });
+
+test("transparent PNG cutout with glow_color + glow_px casts alpha contour glow without rectangular box halo", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-contour-glow-"));
+  const chrome = await launchChrome(path.join(dir, "profile"));
+  t.after(async () => { await chrome.close(); await rm(dir, {recursive: true, force: true}); });
+  const {ffmpeg} = await mediaBinaries();
+  // 200x100 RGBA PNG: transparent outer 30px margin + opaque dark 140x40 center cutout.
+  const png = path.join(dir, "cutout.png");
+  await promisify(execFile)(ffmpeg, [
+    "-v", "error", "-f", "lavfi",
+    "-i", "color=c=0x1A1A1A:s=140x40,format=rgba,pad=200:100:30:30:color=0x00000000",
+    "-frames:v", "1", png,
+  ]);
+  const source = {url: "cutout.png", digest: createHash("sha256").update(await readFile(png)).digest("hex")};
+  const scene = videoSpecSchema.parse({
+    ...spec, width: 320, height: 220, background: "#0B0D12",
+    tracks: [{
+      track_id: "cutout", kind: "visual", role: "overlay", order: 0,
+      clips: [{
+        clip_id: "cutout", scene_id: "s", start_frame: 0, end_frame: 2, animations: [], source,
+        object: {
+          kind: "image", object_id: "cutout", fit: "contain", opacity: 1,
+          layout: {x: 60, y: 60, width: 200, height: 100},
+          transform: {x: 0, y: 0, scale: 1, rotation: 0, origin: "center"},
+          frame: {corner_radius: 0, shadow: "soft", glow_color: "#FF6B2B", glow_px: 18},
+        },
+      }],
+    }],
+  });
+  const windows = describeRuntimeScenes(scene);
+  const scenes = windows.map(({seed, ...s}) => ({...s, scene_digest: hash}));
+  const runtime = {contract_version: 1 as const, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash};
+  let live: Buffer | undefined;
+  for (const mode of ["preview_live", "export_offline"] as const) {
+    const out = path.join(dir, mode);
+    const manifest = await compileRuntimeBundle(scene, out, {
+      mode, scenes, audioBuses: defaultAudioBuses, resolveAsset: () => png, runtime,
+    });
+    const server = createServer(await bundleHandler(out, manifest)).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/index.html`;
+      const page = await createPage(chrome.endpoint, url, scene.width, scene.height, `window.__ROOKIE_EXPORT__=${mode === "export_offline"}`);
+      try {
+        await page.evaluate("window.__ROOKIE_RUNTIME__.seek(0)");
+        const filterStr = await page.evaluate<string>(`document.querySelector('[data-object-id="cutout"]').firstElementChild.style.filter`);
+        assert.match(filterStr, /drop-shadow\(rgba\(15, 23, 42, 0\.08\) 0px 10px 14px\)/, "preserves soft alpha drop-shadow alongside glow");
+        assert.match(filterStr, /drop-shadow\(rgb\(255, 107, 43\) 0px 0px 5px\)/, "applies inner contour glow radius");
+        assert.match(filterStr, /drop-shadow\(rgb\(255, 107, 43\) 0px 0px 18px\)/, "applies outer contour glow radius");
+        const file = path.join(out, "frame.png");
+        await writeFile(file, await page.screenshot());
+        const {stdout: rgb} = await promisify(execFile)(ffmpeg,
+          ["-v", "error", "-i", file, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"});
+        if (live) assert.ok(live.equals(rgb), "live and offline contour glow match");
+        else live = rgb;
+        const pixel = (x: number, y: number) => [...rgb.subarray((y * scene.width + x) * 3, (y * scene.width + x) * 3 + 3)];
+        // 6px above opaque inner box (y=90 -> y=84, x=160) receives warm orange contour glow.
+        const aboveGlow = pixel(160, 84);
+        assert.ok(aboveGlow[0] > 90 && aboveGlow[0] > aboveGlow[1] + 20 && aboveGlow[1] > aboveGlow[2] + 10,
+          "expected orange contour glow above cutout at (160,84), got " + JSON.stringify(aboveGlow));
+        // 6px left of opaque inner box (x=90 -> x=84, y=110) receives warm orange contour glow.
+        const leftGlow = pixel(84, 110);
+        assert.ok(leftGlow[0] > 90 && leftGlow[0] > leftGlow[1] + 20,
+          "expected orange contour glow left of cutout at (84,110), got " + JSON.stringify(leftGlow));
+        // Transparent outer corner inside the 200x100 DOM box (62, 62) stays clean dark bg (no rectangular box halo).
+        const domCorner = pixel(62, 62);
+        assert.ok(domCorner[0] < 24 && domCorner[1] < 24 && domCorner[2] < 30,
+          "no rectangular box halo at transparent DOM corner (62,62), got " + JSON.stringify(domCorner));
+        // Far outside DOM box stays pure background #0B0D12.
+        assert.deepEqual(pixel(20, 110), [11, 13, 18]);
+      } finally { await page.close(); }
+    } finally { server.close(); }
+  }
+});
+
+test("corner_pin honors scale and rotation around quad centroid and rejects Euler 3D tilt in schema", async t => {
+  // VideoSpec schema enforces mutual exclusion between corner_pin and non-zero rotate_x/rotate_y.
+  assert.throws(() => videoSpecSchema.parse({
+    ...spec,
+    tracks: [{
+      ...spec.tracks[0],
+      clips: [{
+        ...spec.tracks[0].clips[0],
+        primitives: undefined,
+        object: {
+          ...spec.tracks[0].clips[0].object,
+          transform: {
+            x: 0, y: 0, scale: 1, rotation: 0, origin: "center",
+            rotate_x: 15,
+            corner_pin: [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]],
+          },
+        },
+      }],
+    }],
+  }), /corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x\/rotate_y/);
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-corner-scale-rot-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const W = 240, H = 180;
+  const pinSpec = videoSpecSchema.parse({
+    ...spec,
+    width: W,
+    height: H,
+    duration_frames: 3,
+    background: "#000000",
+    tracks: [{
+      track_id: "main",
+      order: 0,
+      role: "main",
+      kind: "visual",
+      clips: [{
+        clip_id: "pinned",
+        scene_id: "s",
+        start_frame: 0,
+        end_frame: 3,
+        source: null,
+        object: {
+          kind: "shape",
+          object_id: "pinned",
+          shape: "rect",
+          fill: "#00FF00",
+          stroke: null,
+          stroke_width: 0,
+          corner_radius: 0,
+          path: null,
+          layout: {x: 0, y: 0, width: 80, height: 80},
+          transform: {
+            x: 0, y: 0, scale: 1, rotation: 0, origin: "center",
+            // 40x40 quad centered at (120, 90)
+            corner_pin: [[100 / W, 70 / H], [140 / W, 70 / H], [140 / W, 110 / H], [100 / W, 110 / H]],
+          },
+          opacity: 1,
+        },
+        animations: [
+          {
+            animation_id: "scale_pin",
+            target_object_id: "pinned",
+            target_text_part_id: null,
+            property: "transform.scale",
+            keyframes: [
+              {at: 0, value: 1, easing: {kind: "hold"}},
+              {at: 1, value: 2, easing: {kind: "hold"}},
+              {at: 2, value: 2, easing: {kind: "hold"}},
+            ],
+          },
+          {
+            animation_id: "rot_pin",
+            target_object_id: "pinned",
+            target_text_part_id: null,
+            property: "transform.rotation",
+            keyframes: [
+              {at: 0, value: 0, easing: {kind: "hold"}},
+              {at: 1, value: 0, easing: {kind: "hold"}},
+              {at: 2, value: 45, easing: {kind: "hold"}},
+            ],
+          },
+        ],
+      }],
+    }],
+  });
+  const scenes = describeRuntimeScenes(pinSpec).map(({seed, ...s}) => ({...s, scene_digest: hash}));
+  const manifest = await compileRuntimeBundle(pinSpec, dir, {
+    mode: "export_offline",
+    scenes,
+    audioBuses: defaultAudioBuses,
+    resolveAsset() { throw new Error("Unexpected source"); },
+    runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash},
+  });
+  const render = await createCdpRenderer(dir, manifest, pinSpec);
+  try {
+    await render.capture([0, 1, 2], (f, bytes) => writeFile(path.join(dir, `pin-${f}.png`), bytes));
+  } finally { await render.close(); }
+  const {ffmpeg} = await mediaBinaries();
+  const frames = await Promise.all([0, 1, 2].map(async f => (await promisify(execFile)(ffmpeg,
+    ["-v", "error", "-i", path.join(dir, `pin-${f}.png`), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"})).stdout));
+  const pxAt = (f: number, x: number, y: number) => [...frames[f].subarray((y * W + x) * 3, (y * W + x) * 3 + 3)];
+
+  // Frame 0: unscaled 40x40 quad [100..140] x [70..110]
+  assert.deepEqual(pxAt(0, 120, 90), [0, 255, 0], "quad center is green at scale=1");
+  assert.deepEqual(pxAt(0, 150, 90), [0, 0, 0], "outside 40x40 quad is black at scale=1");
+
+  // Frame 1: scale=2 expands quad around centroid (120,90) to 80x80 [80..160] x [50..130]
+  assert.deepEqual(pxAt(1, 150, 90), [0, 255, 0], "scale=2 reaches (150,90)");
+  assert.deepEqual(pxAt(1, 84, 54), [0, 255, 0], "scale=2 reaches top-left corner (84,54)");
+  assert.deepEqual(pxAt(1, 170, 90), [0, 0, 0], "unrotated scale=2 stops at x=160");
+
+  // Frame 2: scale=2 + rotation=45 rotates quad into diamond extending to 120 +- 56.57 along axes
+  assert.deepEqual(pxAt(2, 84, 54), [0, 0, 0], "rotation=45 clears old unrotated corner (84,54)");
+  assert.deepEqual(pxAt(2, 170, 90), [0, 255, 0], "rotation=45 extends diamond tip past (170,90)");
+});

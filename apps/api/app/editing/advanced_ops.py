@@ -10,12 +10,13 @@ import asyncio
 import copy
 import io
 import math
+from collections.abc import Sequence
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from app.editing.canvas import CanvasBoxArg, resolve_canvas_box
+from app.editing.canvas import CanvasBoxArg, resolve_canvas_box, resolve_corner_pin
 from app.editing.color_grades import (
     ColorGrade,
     ColorGradePresetId,
@@ -103,6 +104,22 @@ def _key_easing(raw: dict[str, Any]) -> Easing:
     return resolve_easing(raw.get("bezier") or raw.get("easing"))
 
 
+def _clip_focus_xy(content: CompositionContent, clip_id: str) -> tuple[float, float]:
+    clip = next(
+        (c for t in content.timeline.tracks for c in t.clips if c.clip_id == clip_id),
+        None,
+    )
+    if clip is None:
+        raise ValueError(f"Camera focus_clip_id {clip_id!r} was not found in the composition.")
+    if isinstance(clip.object, (AudioObject, SpeechObject)):
+        raise ValueError(f"Camera focus_clip_id {clip_id!r} refers to an audio clip; select a visual clip.")
+    layout = clip.object.layout
+    tf = clip.object.transform
+    cx = (layout.x + tf.x + layout.width / 2.0) / content.settings.width
+    cy = (layout.y + tf.y + layout.height / 2.0) / content.settings.height
+    return (cx, cy)
+
+
 def build_camera_track(
     content: CompositionContent, shots: list[dict[str, Any]], *, perspective: float = 1200,
     wiggle: WiggleParams | None = None, wiggle_seconds: tuple[float, float] | None = None,
@@ -119,7 +136,11 @@ def build_camera_track(
     state = {"zoom": 1.0, "focus_xy": (0.5, 0.5), "rotation": 0.0, "rotate_x": 0.0, "rotate_y": 0.0}
     curves: dict[str, list[Keyframe]] = {}
     for shot in shots:
+        if shot.get("focus_clip_id") is not None and shot.get("focus_xy") is not None:
+            raise ValueError("Provide either focus_xy or focus_clip_id on a camera shot, not both.")
         at = seconds_to_ticks(shot["at_seconds"], rate)
+        if shot.get("focus_clip_id") is not None:
+            state["focus_xy"] = _clip_focus_xy(content, shot["focus_clip_id"])
         state.update({k: shot[k] for k in state if shot.get(k) is not None})
         x, y = state["focus_xy"]
         zoom = state["zoom"]
@@ -293,6 +314,8 @@ def build_insert_visual_ops(
     border_width: float | None = None,
     shadow: str | None = None,
     device_frame: str | None = None,
+    glow_color: str | None = None,
+    glow_px: float | None = None,
     blend_mode: BlendMode = "normal",
     flip_x: bool = False,
     flip_y: bool = False,
@@ -301,7 +324,7 @@ def build_insert_visual_ops(
     perspective: float = 1200.0,
     parent_clip_id: str | None = None,
     velocity_blur: float = 0.0,
-    corner_pin: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
+    corner_pin: Sequence[Sequence[float | str]] | None = None,
     opacity: float = 1.0,
     layer: str = "below_captions",
     source_start_seconds: float | None = None,
@@ -380,16 +403,20 @@ def build_insert_visual_ops(
         media_height=source_meta.get("height"),
     )
     frame_obj: VisualFrame | None = None
-    if device_frame not in (None, "none") or any(v is not None for v in (corner_radius, border_color, border_width, shadow)):
+    if device_frame not in (None, "none") or any(
+        v is not None for v in (corner_radius, border_color, border_width, shadow, glow_color, glow_px)
+    ):
         frame_obj = VisualFrame(
             corner_radius=corner_radius or 0.0,
             border_color=border_color,
             border_width=border_width or 0.0,
             shadow=shadow or "none",
             device_frame=device_frame or "none",
+            glow_color=glow_color,
+            glow_px=glow_px or 0.0,
         )
     crop_obj = CropBox(**crop) if crop is not None else None
-    pin_tuple = tuple((float(p[0]), float(p[1])) for p in corner_pin) if corner_pin is not None else None
+    pin_tuple = resolve_corner_pin(corner_pin, settings.width, settings.height) if corner_pin is not None else None
     transform = Transform(flip_x=flip_x, flip_y=flip_y, corner_pin=pin_tuple,
                           rotate_x=rotate_x, rotate_y=rotate_y, perspective=perspective)
     origin_val = source_meta.get("origin")
@@ -559,6 +586,8 @@ def build_update_visual_ops(
     border_width: float | None = None,
     shadow: str | None = None,
     device_frame: str | None = None,
+    glow_color: str | None = None,
+    glow_px: float | None = None,
     clear_frame: bool = False,
     blend_mode: BlendMode | None = None,
     x: float | None = None,
@@ -567,7 +596,7 @@ def build_update_visual_ops(
     rotation: float | None = None,
     flip_x: bool | None = None,
     flip_y: bool | None = None,
-    corner_pin: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
+    corner_pin: Sequence[Sequence[float | str]] | None = None,
     clear_corner_pin: bool = False,
     rotate_x: float | None = None,
     rotate_y: float | None = None,
@@ -595,7 +624,9 @@ def build_update_visual_ops(
             media_height=obj.layout.height,
         )
         changed.append("layout")
-    if fit is not None and hasattr(obj, "fit"):
+    if fit is not None:
+        if not isinstance(obj, (VideoObject, ImageObject)):
+            raise ValueError("fit is supported only on video and image clips.")
         obj.fit = fit
         changed.append("fit")
     if opacity is not None:
@@ -625,21 +656,27 @@ def build_update_visual_ops(
         tf_updates["flip_x"] = flip_x
     if flip_y is not None:
         tf_updates["flip_y"] = flip_y
+    if clear_corner_pin and corner_pin is not None:
+        raise ValueError("Provide either corner_pin or clear_corner_pin=True, not both.")
     if clear_corner_pin:
         tf_updates["corner_pin"] = None
     elif corner_pin is not None:
-        tf_updates["corner_pin"] = tuple((float(p[0]), float(p[1])) for p in corner_pin)
+        tf_updates["corner_pin"] = resolve_corner_pin(corner_pin, content.settings.width, content.settings.height)
     if tf_updates:
-        obj.transform = obj.transform.model_copy(update=tf_updates)
+        obj.transform = Transform.model_validate({**obj.transform.model_dump(), **tf_updates})
         changed.append("transform")
     if clear_crop or crop is not None:
         if not isinstance(obj, (VideoObject, ImageObject)):
             raise ValueError("crop is supported only on video and image clips.")
         obj.crop = None if clear_crop else CropBox(**crop)
         changed.append("crop")
-    if clear_frame or any(v is not None for v in (corner_radius, border_color, border_width, shadow, device_frame)):
+    if clear_frame or any(
+        v is not None for v in (corner_radius, border_color, border_width, shadow, device_frame, glow_color, glow_px)
+    ):
         if not isinstance(obj, (VideoObject, ImageObject)):
-            raise ValueError("frame (corner_radius/border/shadow/device_frame) is supported only on video and image clips.")
+            raise ValueError(
+                "frame (corner_radius/border/shadow/device_frame/glow) is supported only on video and image clips."
+            )
         if clear_frame:
             obj.frame = None
         else:
@@ -654,6 +691,10 @@ def build_update_visual_ops(
                 existing["shadow"] = shadow
             if device_frame is not None:
                 existing["device_frame"] = device_frame
+            if glow_color is not None:
+                existing["glow_color"] = glow_color
+            if glow_px is not None:
+                existing["glow_px"] = glow_px
             obj.frame = VisualFrame(**existing)
         changed.append("frame")
     if any(v is not None for v in (muted, gain_db, audio_lead_seconds, audio_trail_seconds)):

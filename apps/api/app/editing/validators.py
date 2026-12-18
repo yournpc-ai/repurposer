@@ -604,6 +604,21 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
                 _validate_animation(
                     clip, anim, content, problems, animation_index=animation_index
                 )
+            if not isinstance(clip.object, (AudioObject, SpeechObject)):
+                tf = clip.object.transform
+                has_corner_pin = tf.corner_pin is not None or any(
+                    a.property.startswith("transform.corner_") for a in clip.animations
+                )
+                has_euler_tilt = (tf.rotate_x != 0 or tf.rotate_y != 0) or any(
+                    a.text_part is None and a.property in {"transform.rotate_x", "transform.rotate_y"}
+                    for a in clip.animations
+                )
+                if has_corner_pin and has_euler_tilt:
+                    _fail(
+                        problems,
+                        f"clip {clip.clip_id}: corner_pin defines an explicit 3D perspective quad "
+                        "and cannot be combined with rotate_x/rotate_y",
+                    )
 
     checked: set[str] = set()
     for clip in clips_by_id.values():

@@ -51,7 +51,15 @@ const transformSchema = z
     flip_y: z.boolean().optional(),
     corner_pin: cornerPinSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((tf, ctx) => {
+    if (tf.corner_pin && ((tf.rotate_x ?? 0) !== 0 || (tf.rotate_y ?? 0) !== 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y",
+      });
+    }
+  });
 
 export const blendModes = ["normal", "screen", "multiply", "overlay", "lighten"] as const;
 export const maskShapes = ["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "matte"] as const;
@@ -96,6 +104,8 @@ const visualFrameSchema = z
     border_width: z.number().finite().min(0).max(32).optional(),
     shadow: z.enum(["none", "soft", "elevated"]).optional(),
     device_frame: z.enum(["none", "iphone", "browser"]).optional(),
+    glow_color: hexColor.optional(),
+    glow_px: z.number().finite().min(0).max(120).optional(),
   })
   .strict();
 

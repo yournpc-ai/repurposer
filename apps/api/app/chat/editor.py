@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
 from app.agents.tool_progress import current_call_id, current_group_id
-from app.editing.canvas import CanvasBoxArg, resolve_canvas_box
+from app.editing.canvas import CanvasBoxArg, CornerPinArg, resolve_canvas_box, resolve_corner_pin
 from app.editing.revisions import music_clips_for_window
 from app.editing.sources import snapshot_accessible_in_project, video_has_audio_stream
 from app.editing.catalog import SoundRecipeId, SoundTuneArgs
@@ -36,10 +36,12 @@ from app.editing.schemas import (
     ShapeGeometry,
     ShapePatch,
     ShapeObject,
+    TextObject,
     TextTreatment,
     EditTarget,
     SpeechObject,
     TimeRange,
+    Transform,
     Transition,
     TransitionKind,
     VideoObject,
@@ -178,16 +180,51 @@ class _ParentLayer(BaseModel):
 
 
 class _SpatialLayer(_ParentLayer):
-    rotate_x: float = Field(default=0, ge=-180, le=180, description="Pitch in degrees. Use with rotate_y for a tilted card.")
-    rotate_y: float = Field(default=0, ge=-180, le=180, description="Yaw in degrees. A corner_pin takes precedence.")
+    rotate_x: float = Field(default=0, ge=-180, le=180, description="Pitch in degrees. Use with rotate_y for a tilted card. Mutually exclusive with corner_pin.")
+    rotate_y: float = Field(default=0, ge=-180, le=180, description="Yaw in degrees. Mutually exclusive with corner_pin.")
     perspective: float = Field(default=1200, ge=200, le=5000, description="Perspective distance in px. Smaller exaggerates depth.")
+    corner_pin: CornerPinArg | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left]. Each coordinate accepts normalized canvas floats in [-1, 2] (e.g. from track_motion), explicit percentages ('25%'), or canvas pixels ('320px'). Mutually exclusive with non-zero rotate_x/rotate_y.",
+    )
+
+    @model_validator(mode="after")
+    def _check_spatial_3d(self):
+        if self.corner_pin is not None and (self.rotate_x != 0 or self.rotate_y != 0):
+            raise ValueError(
+                "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y"
+            )
+        return self
 
 
 _EditParent = Annotated[str, Field(max_length=64, description="Follow a visual clip by ID. Pass an empty string to detach.")]
 _BlurAmount = Annotated[float, Field(ge=0, le=1, description="Velocity blur during fast moves. Try 0.35–0.7, or 0 for sharp motion.")]
 
 
-class InsertShapeArgs(OnsetWindow, _ParentLayer):
+class InsertProgramArgs(ProgramArgs):
+    rotate_x: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Pitch in degrees. Mutually exclusive with corner_pin.")
+    rotate_y: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Yaw in degrees. Mutually exclusive with corner_pin.")
+    perspective: float | None = Field(default=None, ge=200, le=5000, exclude_if=lambda v: v is None, description="Perspective distance in px.")
+    corner_pin: CornerPinArg | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized [-1, 2], '25%', or '320px'. Mutually exclusive with non-zero rotate_x/rotate_y.",
+    )
+    clear_corner_pin: bool = Field(default=False, exclude_if=lambda v: not v)
+
+    @model_validator(mode="after")
+    def _check_program_3d(self):
+        if self.clear_corner_pin and self.corner_pin is not None:
+            raise ValueError("Provide either corner_pin or clear_corner_pin=True, not both.")
+        if self.corner_pin is not None and ((self.rotate_x or 0) != 0 or (self.rotate_y or 0) != 0):
+            raise ValueError(
+                "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y"
+            )
+        return self
+
+
+class InsertShapeArgs(OnsetWindow, _SpatialLayer):
     model_config = ConfigDict(extra="forbid")
     geometry: ShapeGeometry
     layout: CanvasBoxArg
@@ -202,6 +239,25 @@ class EditShapeArgs(BaseModel):
     clip_id: str = Field(min_length=1, max_length=64)
     geometry: ShapePatch | None = Field(default=None, description="Supply changed geometry or paint fields. Pass null for rough or svg_icon to remove it.")
     layout: CanvasBoxArg | None = None
+    rotate_x: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Pitch in degrees. Mutually exclusive with corner_pin.")
+    rotate_y: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Yaw in degrees. Mutually exclusive with corner_pin.")
+    perspective: float | None = Field(default=None, ge=200, le=5000, exclude_if=lambda v: v is None, description="Perspective distance in px.")
+    corner_pin: CornerPinArg | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Set 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized [-1, 2], '25%', or '320px'. Mutually exclusive with non-zero rotate_x/rotate_y.",
+    )
+    clear_corner_pin: bool = Field(default=False, exclude_if=lambda v: not v)
+
+    @model_validator(mode="after")
+    def _check_shape_3d(self):
+        if self.clear_corner_pin and self.corner_pin is not None:
+            raise ValueError("Provide either corner_pin or clear_corner_pin=True, not both.")
+        if self.corner_pin is not None and ((self.rotate_x or 0) != 0 or (self.rotate_y or 0) != 0):
+            raise ValueError(
+                "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y"
+            )
+        return self
 
     def geometry_patch(self) -> dict[str, Any]:
         # Explicit resets (including null) must survive serialization exclusions.
@@ -274,13 +330,23 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     border_width: float | None = Field(default=None, ge=0.0, le=32.0, allow_inf_nan=False)
     shadow: Literal["none", "soft", "elevated"] | None = None
     device_frame: _DeviceFrame
+    glow_color: str | None = Field(
+        default=None,
+        pattern=r"^#[0-9a-fA-F]{6}$",
+        exclude_if=lambda v: v is None,
+        description="Alpha-following contour glow hex color (#RRGGBB) for cutouts and transparent media.",
+    )
+    glow_px: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=120.0,
+        allow_inf_nan=False,
+        exclude_if=lambda v: v is None,
+        description="Alpha-following contour glow radius in px (0..120). Combine with glow_color.",
+    )
     blend_mode: BlendMode = "normal"
     flip_x: bool = False
     flip_y: bool = False
-    corner_pin: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]] | None = Field(
-        default=None,
-        description="Optional 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized canvas coordinates [-1, 2] (e.g. pinning UI onto a tilted phone/laptop screen or angled document).",
-    )
     opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
     layer: Literal["above_main", "below_captions", "top"] = "below_captions"
     source_start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Video source in-point in seconds. Defaults to zero with end_onset_index.")
@@ -319,6 +385,20 @@ class UpdateVisualArgs(BaseModel):
     border_width: float | None = Field(default=None, ge=0.0, le=32.0, allow_inf_nan=False)
     shadow: Literal["none", "soft", "elevated"] | None = None
     device_frame: _DeviceFrame
+    glow_color: str | None = Field(
+        default=None,
+        pattern=r"^#[0-9a-fA-F]{6}$",
+        exclude_if=lambda v: v is None,
+        description="Alpha-following contour glow hex color (#RRGGBB) for cutouts and transparent media.",
+    )
+    glow_px: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=120.0,
+        allow_inf_nan=False,
+        exclude_if=lambda v: v is None,
+        description="Alpha-following contour glow radius in px (0..120). Combine with glow_color.",
+    )
     clear_frame: bool = False
     blend_mode: BlendMode | None = None
     x: float | None = Field(default=None, allow_inf_nan=False, description="Static transform X offset in canvas px.")
@@ -327,9 +407,9 @@ class UpdateVisualArgs(BaseModel):
     rotation: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False, description="Static transform rotation in degrees.")
     flip_x: bool | None = None
     flip_y: bool | None = None
-    corner_pin: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]] | None = Field(
+    corner_pin: CornerPinArg | None = Field(
         default=None,
-        description="Set 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized canvas coordinates [-1, 2].",
+        description="Set 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left]. Each coordinate accepts normalized canvas floats in [-1, 2], explicit percentages ('25%'), or canvas pixels ('320px'). Mutually exclusive with non-zero rotate_x/rotate_y.",
     )
     clear_corner_pin: bool = False
     opacity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
@@ -341,6 +421,16 @@ class UpdateVisualArgs(BaseModel):
         default=None,
         description="Toggle HUD-stage post-processing bypass on this clip (true lifts this clip onto the topmost HUD stage above all non-bypass world-stage clips).",
     )
+
+    @model_validator(mode="after")
+    def _check_update_3d(self):
+        if self.clear_corner_pin and self.corner_pin is not None:
+            raise ValueError("Provide either corner_pin or clear_corner_pin=True, not both.")
+        if self.corner_pin is not None and ((self.rotate_x or 0) != 0 or (self.rotate_y or 0) != 0):
+            raise ValueError(
+                "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y"
+            )
+        return self
 
 
 class SetLayerOrderArgs(BaseModel):
@@ -381,10 +471,23 @@ _Focus = Annotated[float, Field(ge=0, le=1)]
 class CameraShot(_EasedPoint):
     at_seconds: float = Field(ge=0, description="Absolute timeline seconds. A later first shot starts from the default wide frame at 0.")
     zoom: float | None = Field(default=None, gt=0, description="1 shows the canvas, 1.8 pushes into detail.")
-    focus_xy: tuple[_Focus, _Focus] | None = Field(default=None, description="Normalized [x,y] to center. Top left is [0,0].")
+    focus_xy: tuple[_Focus, _Focus] | None = Field(default=None, description="Normalized [x,y] to center. Top left is [0,0]. Mutually exclusive with focus_clip_id.")
+    focus_clip_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description="Optional visual clip_id whose canvas center becomes the focal point. Mutually exclusive with focus_xy.",
+    )
     rotation: float | None = Field(default=None, description="Roll in degrees.")
     rotate_x: float | None = Field(default=None, ge=-180, le=180)
     rotate_y: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def _one_focus(self):
+        if self.focus_xy is not None and self.focus_clip_id is not None:
+            raise ValueError("Provide either focus_xy or focus_clip_id, not both.")
+        return self
 
 
 class SetCameraArgs(BaseModel):
@@ -1447,6 +1550,15 @@ class EditTextArgs(_EditorTextTreatment):
         allow_inf_nan=False,
         description="Optional static text tilt/rotation in degrees.",
     )
+    rotate_x: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Pitch in degrees. Mutually exclusive with corner_pin.")
+    rotate_y: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Yaw in degrees. Mutually exclusive with corner_pin.")
+    perspective: float | None = Field(default=None, ge=200, le=5000, exclude_if=lambda v: v is None, description="Perspective distance in px.")
+    corner_pin: CornerPinArg | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Set 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized [-1, 2], '25%', or '320px'. Mutually exclusive with non-zero rotate_x/rotate_y.",
+    )
+    clear_corner_pin: bool = Field(default=False, exclude_if=lambda v: not v)
     post_process_bypass: bool | None = Field(
         default=None,
         description="Toggle HUD-stage post-processing bypass on targeted text clips.",
@@ -1462,6 +1574,12 @@ class EditTextArgs(_EditorTextTreatment):
             self.spans = _repair_text_spans(self.text, self.spans)
         if self.clear_background and self.background is not None:
             raise ValueError("Provide either background or clear_background=True, not both.")
+        if self.clear_corner_pin and self.corner_pin is not None:
+            raise ValueError("Provide either corner_pin or clear_corner_pin=True, not both.")
+        if self.corner_pin is not None and ((self.rotate_x or 0) != 0 or (self.rotate_y or 0) != 0):
+            raise ValueError(
+                "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y"
+            )
         return self
 
 
@@ -1664,7 +1782,7 @@ EDITOR_TOOLS = (
     _editor_tool(
         "insert_program",
         "Create or replace audited motion graphics (html/svg/canvas2d/webgl) in place using ctx (localTime/localDuration/localFrame/localProgress, state/onDispose, theme, safeArea, audio, measureText, assetMeta, rand/noise2D). Use layout in canvas px or '%' for a clickable local card and parent_clip_id to follow a visual. Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update an existing ProgramObject without duplicating tracks or breaking transitions.",
-        TrackEdit[ProgramArgs], "insertProgram",
+        TrackEdit[InsertProgramArgs], "insertProgram",
     ),
     _editor_tool("insert_shape", "Place a vector annotation, geometric graphic, or Lucide UI icon in a canvas box (px or explicit '%' strings). Set rough for seeded hand drawing. Path coordinates are local pixels.",
                  TrackEdit[InsertShapeArgs], "insertShape"),
@@ -1672,7 +1790,7 @@ EDITOR_TOOLS = (
                  TrackEdit[EditShapeArgs], "editShape"),
     _editor_tool(
         "insert_visual",
-        "Place a fixed project image OR video snapshot for a timeline window (PiP/split/fullscreen/custom box, crop, rounded corners/border/shadow/device_frame, blend_mode, flip, playback_rate, post_process_bypass, plus optional inline mask, motion_preset, color_grade).",
+        "Place a fixed project image OR video snapshot for a timeline window (PiP/split/fullscreen/custom box, crop, rounded corners/border/shadow/device_frame/glow_color+glow_px, blend_mode, flip, 3D rotate_x/rotate_y or corner_pin, playback_rate, post_process_bypass, plus optional inline mask, motion_preset, color_grade).",
         TrackEdit[InsertVisualArgs], "insertVisual",
     ),
     _editor_tool(
@@ -1682,7 +1800,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "update_visual",
-        "Patch appearance or static transform (layout_preset/box, crop, corner_radius/border/shadow/device_frame, blend_mode, post_process_bypass, x/y/scale/rotation, flip_x/flip_y, opacity, fit, or video muted/gain_db) on existing visual clips in place.",
+        "Patch appearance or static transform (layout_preset/box, x/y/scale/rotation, rotate_x/rotate_y/perspective or corner_pin, flip_x/flip_y, opacity, blend_mode, parent_clip_id, velocity_blur, post_process_bypass on any visual clip; plus crop, corner_radius/border/shadow/device_frame/glow_color+glow_px, fit, or video muted/gain_db on media clips) in place.",
         TrackEdit[UpdateVisualArgs], "updateVisual",
     ),
     _editor_tool(
@@ -1697,7 +1815,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_camera",
-        "Pan, zoom, roll or tilt the world around normalized focus points. Captions and HUD stay fixed. Use shots in timeline seconds, optional handheld wiggle, or clear.",
+        "Pan, zoom, roll or tilt the world around normalized focus_xy points or a target visual clip (focus_clip_id). Captions and HUD stay fixed. Use shots in timeline seconds, optional handheld wiggle, or clear.",
         SetCameraArgs, "setCamera",
     ),
     _editor_tool(
@@ -2291,6 +2409,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             args.border_width is not None,
             args.shadow is not None,
             args.device_frame not in (None, "none"),
+            args.glow_color is not None,
+            args.glow_px is not None,
             args.blend_mode != "normal",
             args.flip_x,
             args.flip_y,
@@ -2348,6 +2468,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 border_width=args.border_width,
                 shadow=args.shadow,
                 device_frame=args.device_frame,
+                glow_color=args.glow_color,
+                glow_px=args.glow_px,
                 blend_mode=args.blend_mode,
                 flip_x=args.flip_x,
                 flip_y=args.flip_y,
@@ -2601,6 +2723,28 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 secondary_line_scale=args.secondary_line_scale,
                 post_process_bypass=args.post_process_bypass,
             )
+        if args.corner_pin is not None:
+            resolved_pin = resolve_corner_pin(args.corner_pin, content.settings.width, content.settings.height)
+            ops = [
+                AddClip(
+                    op="add_clip",
+                    track_id=op.track_id,
+                    clip=op.clip.model_copy(
+                        update={
+                            "object": op.clip.object.model_copy(
+                                update={
+                                    "transform": Transform.model_validate(
+                                        {**op.clip.object.transform.model_dump(), "corner_pin": resolved_pin}
+                                    )
+                                }
+                            )
+                        }
+                    ),
+                )
+                if isinstance(op, AddClip)
+                else op
+                for op in ops
+            ]
         extra["text_summary"] = summary
     elif isinstance(args, AnimateObjectArgs):
         from app.editing.advanced_ops import build_animate_object_ops
@@ -2692,8 +2836,19 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
         track_id, ops = choose_visual_track_and_order(content, start=start, end=end, layer=args.layer, identity=identity.hex, layer_order=args.layer_order)
         layout = resolve_canvas_box(args.layout, content.settings.width, content.settings.height)
+        pin_tuple = (
+            resolve_corner_pin(args.corner_pin, content.settings.width, content.settings.height)
+            if args.corner_pin is not None
+            else None
+        )
+        transform = Transform(
+            rotate_x=args.rotate_x,
+            rotate_y=args.rotate_y,
+            perspective=args.perspective,
+            corner_pin=pin_tuple,
+        )
         obj = ShapeObject(kind="shape", object_id=f"obj_shape_{identity.hex[:12]}", layout=layout,
-                          **args.geometry.model_dump())
+                          transform=transform, **args.geometry.model_dump())
         ops.append(AddClip(op="add_clip", track_id=track_id, clip=Clip(
             clip_id=f"clp_shape_{identity.hex[:12]}", range=TimeRange(start=start, end=end),
             parent_clip_id=args.parent_clip_id,
@@ -2717,6 +2872,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             border_width=args.border_width,
             shadow=args.shadow,
             device_frame=args.device_frame,
+            glow_color=args.glow_color,
+            glow_px=args.glow_px,
             clear_frame=args.clear_frame,
             blend_mode=args.blend_mode,
             x=args.x,
@@ -2744,6 +2901,23 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         patch = args.geometry_patch()
         if args.layout is not None:
             patch["layout"] = resolve_canvas_box(args.layout, content.settings.width, content.settings.height)
+        tf_updates: dict[str, Any] = {
+            k: v
+            for k, v in (
+                ("rotate_x", args.rotate_x),
+                ("rotate_y", args.rotate_y),
+                ("perspective", args.perspective),
+            )
+            if v is not None
+        }
+        if args.clear_corner_pin:
+            tf_updates["corner_pin"] = None
+        elif args.corner_pin is not None:
+            tf_updates["corner_pin"] = resolve_corner_pin(
+                args.corner_pin, content.settings.width, content.settings.height
+            )
+        if tf_updates:
+            patch["transform"] = Transform.model_validate({**target.object.transform.model_dump(), **tf_updates})
         updated = ShapeObject.model_validate({**target.object.model_dump(), **patch})
         if updated != target.object:
             ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
@@ -2993,6 +3167,24 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                     raise
                 effective_text = joined_spans
                 treatment["spans"] = args.spans
+        has_3d_patch = any(
+            v is not None for v in (args.rotate_x, args.rotate_y, args.perspective, args.corner_pin)
+        ) or args.clear_corner_pin
+        has_core_text_patch = (
+            effective_text is not None
+            or bool(treatment)
+            or args.clear_background
+            or any(
+                getattr(args, field) is not None
+                for field in (
+                    "preset_id", "font_id", "color", "karaoke", "highlight_color", "font_size", "weight",
+                    "letter_spacing", "line_height", "text_transform", "background",
+                    "background_mode", "background_opacity", "background_radius",
+                    "background_padding", "align", "secondary_line_scale",
+                    "position", "box", "rotation", "parent_clip_id", "post_process_bypass",
+                )
+            )
+        )
         if (
             args.scope == "clip"
             and target is not None
@@ -3000,6 +3192,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             and args.text is not None
             and args.text == target.object.text
             and not treatment
+            and not has_3d_patch
             and all(
                 getattr(args, field) is None
                 for field in (
@@ -3019,42 +3212,113 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 else ""
             )
             raise ValueError(f"Clip {args.clip_id} already has text {args.text!r}; no change applied.{hint}")
-        layout = resolve_canvas_box(args.box, content.settings.width, content.settings.height) if args.box else None
-        ops, summary = edit_text_ops(
-            content,
-            scope=args.scope,
-            clip_id=args.clip_id,
-            clip_ids=args.clip_ids,
-            scene_ids=args.scene_ids,
-            track_id=args.track_id,
-            text=effective_text,
-            keep_derived=args.keep_derived,
-            word_timings_by_clip=await _caption_edit_timings(db, project, content, entries, args, effective_text),
-            treatment=treatment,
-            preset_id=args.preset_id,
-            font_id=args.font_id,
-            color=args.color,
-            karaoke=args.karaoke,
-            highlight_color=args.highlight_color,
-            font_size=args.font_size,
-            weight=args.weight,
-            letter_spacing=args.letter_spacing,
-            line_height=args.line_height,
-            text_transform=args.text_transform,
-            background=args.background,
-            clear_background=args.clear_background,
-            background_mode=args.background_mode,
-            background_opacity=args.background_opacity,
-            background_radius=args.background_radius,
-            background_padding=args.background_padding,
-            align=args.align,
-            secondary_line_scale=args.secondary_line_scale,
-            position=args.position,
-            box=layout,
-            rotation=args.rotation,
-            parent_clip_id=args.parent_clip_id,
-            post_process_bypass=args.post_process_bypass,
-        )
+        tf_3d_updates: dict[str, Any] = {
+            k: v
+            for k, v in (
+                ("rotate_x", args.rotate_x),
+                ("rotate_y", args.rotate_y),
+                ("perspective", args.perspective),
+            )
+            if v is not None
+        }
+        if args.clear_corner_pin:
+            tf_3d_updates["corner_pin"] = None
+        elif args.corner_pin is not None:
+            tf_3d_updates["corner_pin"] = resolve_corner_pin(
+                args.corner_pin, content.settings.width, content.settings.height
+            )
+        if has_core_text_patch or not has_3d_patch:
+            layout = resolve_canvas_box(args.box, content.settings.width, content.settings.height) if args.box else None
+            ops, summary = edit_text_ops(
+                content,
+                scope=args.scope,
+                clip_id=args.clip_id,
+                clip_ids=args.clip_ids,
+                scene_ids=args.scene_ids,
+                track_id=args.track_id,
+                text=effective_text,
+                keep_derived=args.keep_derived,
+                word_timings_by_clip=await _caption_edit_timings(db, project, content, entries, args, effective_text),
+                treatment=treatment,
+                preset_id=args.preset_id,
+                font_id=args.font_id,
+                color=args.color,
+                karaoke=args.karaoke,
+                highlight_color=args.highlight_color,
+                font_size=args.font_size,
+                weight=args.weight,
+                letter_spacing=args.letter_spacing,
+                line_height=args.line_height,
+                text_transform=args.text_transform,
+                background=args.background,
+                clear_background=args.clear_background,
+                background_mode=args.background_mode,
+                background_opacity=args.background_opacity,
+                background_radius=args.background_radius,
+                background_padding=args.background_padding,
+                align=args.align,
+                secondary_line_scale=args.secondary_line_scale,
+                position=args.position,
+                box=layout,
+                rotation=args.rotation,
+                parent_clip_id=args.parent_clip_id,
+                post_process_bypass=args.post_process_bypass,
+            )
+            if tf_3d_updates:
+                ops = [
+                    op.model_copy(
+                        update={
+                            "object": op.object.model_copy(
+                                update={
+                                    "transform": Transform.model_validate(
+                                        {**op.object.transform.model_dump(), **tf_3d_updates}
+                                    )
+                                }
+                            )
+                        }
+                    )
+                    if isinstance(op, UpdateClip) and isinstance(op.object, TextObject)
+                    else op
+                    for op in ops
+                ]
+        else:
+            effective_scope = "clips" if args.scope == "clip" and not args.clip_id and args.clip_ids else args.scope
+            matched: list[Clip] = []
+            if effective_scope == "clip":
+                if not args.clip_id or args.clip_id not in clips or not isinstance(clips[args.clip_id].object, TextObject):
+                    raise ValueError(f"Text clip {args.clip_id!r} was not found.")
+                matched = [clips[args.clip_id]]
+            elif effective_scope == "clips":
+                for cid in args.clip_ids or []:
+                    if cid not in clips or not isinstance(clips[cid].object, TextObject):
+                        raise ValueError(f"Text clip {cid!r} was not found.")
+                    matched.append(clips[cid])
+            elif effective_scope == "scenes":
+                scene_set = set(args.scene_ids or [])
+                matched = [c for _, c in entries if isinstance(c.object, TextObject) and c.scene_id in scene_set]
+            elif effective_scope == "track":
+                matched = [c for t, c in entries if t.track_id == args.track_id and isinstance(c.object, TextObject)]
+            elif effective_scope == "all_derived_captions":
+                matched = [
+                    c for t, c in entries
+                    if t.role == "caption" and isinstance(c.object, TextObject)
+                    and c.object.caption is not None and c.object.caption.state == "derived"
+                ]
+            if not matched:
+                raise ValueError(f"No matching text clips found for scope={effective_scope!r}.")
+            ops = [
+                UpdateClip(
+                    op="update_clip",
+                    clip_id=c.clip_id,
+                    object=c.object.model_copy(
+                        update={
+                            "transform": Transform.model_validate({**c.object.transform.model_dump(), **tf_3d_updates})
+                        }
+                    ),
+                )
+                for c in matched
+            ]
+            summary = {"scope": effective_scope, "updated_clip_ids": [c.clip_id for c in matched]}
         target = clips.get(args.clip_id)
         extra["text_summary"] = summary
     elif isinstance(args, TrimClipArgs):
@@ -3376,6 +3640,25 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
                 existing_clip.object.blend_mode = item.blend_mode
             if item.post_process_bypass is not None:
                 existing_clip.object.post_process_bypass = item.post_process_bypass
+            tf_updates: dict[str, Any] = {
+                k: v
+                for k, v in (
+                    ("rotate_x", getattr(item, "rotate_x", None)),
+                    ("rotate_y", getattr(item, "rotate_y", None)),
+                    ("perspective", getattr(item, "perspective", None)),
+                )
+                if v is not None
+            }
+            if getattr(item, "clear_corner_pin", False):
+                tf_updates["corner_pin"] = None
+            elif getattr(item, "corner_pin", None) is not None:
+                tf_updates["corner_pin"] = resolve_corner_pin(
+                    item.corner_pin, settings.width, settings.height
+                )
+            if tf_updates:
+                existing_clip.object.transform = Transform.model_validate(
+                    {**existing_clip.object.transform.model_dump(), **tf_updates}
+                )
             if item.start_seconds is not None and item.end_seconds is not None:
                 if abs(existing_clip.range.start - start) > snap_tol or abs(existing_clip.range.end - end) > snap_tol:
                     existing_clip.range = TimeRange(start=start, end=end)
@@ -3406,6 +3689,17 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
         for op in track_ops:
             apply_op_in_place(content, op, {})
         scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+        pin_tuple = (
+            resolve_corner_pin(item.corner_pin, settings.width, settings.height)
+            if getattr(item, "corner_pin", None) is not None
+            else None
+        )
+        prog_transform = Transform(
+            rotate_x=getattr(item, "rotate_x", None) or 0.0,
+            rotate_y=getattr(item, "rotate_y", None) or 0.0,
+            perspective=getattr(item, "perspective", None) if getattr(item, "perspective", None) is not None else 1200.0,
+            corner_pin=pin_tuple,
+        )
         obj = ProgramObject(
             kind="program",
             object_id=object_id,
@@ -3415,6 +3709,7 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             sha256=program["sha256"],
             asset_ids=[str(sid) for sid in (item.asset_ids or [])],
             layout=layout or LayoutBox(x=0, y=0, width=settings.width, height=settings.height),
+            transform=prog_transform,
             opacity=item.opacity if item.opacity is not None else 1.0,
             blend_mode=item.blend_mode or "normal",
             post_process_bypass=bool(item.post_process_bypass),

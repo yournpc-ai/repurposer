@@ -176,6 +176,10 @@ class Transform(BaseModel):
     @model_validator(mode="after")
     def _validate_corner_pin(self) -> Transform:
         if self.corner_pin is not None:
+            if self.rotate_x != 0 or self.rotate_y != 0:
+                raise ValueError(
+                    "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y"
+                )
             for pt in self.corner_pin:
                 if not (-1.0 <= pt[0] <= 2.0 and -1.0 <= pt[1] <= 2.0):
                     raise ValueError("corner_pin points must stay in [-1, 2] normalized canvas coordinates")
@@ -205,7 +209,7 @@ class CropBox(BaseModel):
 
 
 class VisualFrame(BaseModel):
-    """画中画与媒体浮窗的结构化外框（圆角、边框、阴影）。"""
+    """画中画与媒体浮窗的结构化外框（圆角、边框、阴影、轮廓发光）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -214,6 +218,8 @@ class VisualFrame(BaseModel):
     border_width: float = Field(default=0.0, ge=0.0, le=32.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     shadow: Literal["none", "soft", "elevated"] = Field(default="none", exclude_if=lambda v: v == "none")
     device_frame: Literal["none", "iphone", "browser"] = Field(default="none", exclude_if=lambda v: v == "none")
+    glow_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None)
+    glow_px: float = Field(default=0.0, ge=0.0, le=120.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
 
 
 class ChromaKey(BaseModel):
