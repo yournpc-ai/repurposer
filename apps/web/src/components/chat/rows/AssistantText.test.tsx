@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react"
+import { act, cleanup, render } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { AssistantText } from "./AssistantText"
@@ -12,6 +12,7 @@ vi.mock("react-i18next", () => ({
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
 })
 
 const WIDE_TABLE_MD = [
@@ -62,7 +63,11 @@ describe("AssistantText breakout tables", () => {
   })
 
   it("renders the same breakout table wrapper while streaming", () => {
+    vi.useFakeTimers()
     const { container } = render(<AssistantText text={WIDE_TABLE_MD} streaming />)
+    act(() => {
+      vi.advanceTimersByTime(3000)
+    })
 
     const breakout = container.querySelector('[data-breakout-table="true"]')
     expect(breakout).toBeTruthy()
@@ -122,5 +127,57 @@ describe("AssistantText inline workbench media embeds", () => {
 
     const hydrated = render(<AssistantText text="Opening cut is ready now." hydrated />)
     expect(hydrated.container.querySelectorAll("[data-sd-animate]")).toHaveLength(0)
+  })
+
+  it("paces bursty multi-item streaming lists sequentially with zero CSS stagger", () => {
+    vi.useFakeTimers()
+    const visibleCounts: number[] = []
+    const burstMd = [
+      "整支片子的想法，简单说三点：",
+      "",
+      "- **故事线**：`16:9` 英文横屏，约 48 秒，全片没有旁白。开场只用一句大字停住两秒，手机出现显示实时会话屏，接着用真实录屏讲清两拍记录，最后回到暖白收住。",
+      "- **画面气质**：沿用官网的暖白纸底和赤陶棕，深可可色重字重标题；界面全部用真实录屏与官方切图。",
+      "- **节奏与声音**：一问一答式的快慢变化；一条暖色配乐贯穿，只在关键节点放很轻的提示音。",
+    ].join("\n")
+
+    const { container, rerender } = render(
+      <AssistantText
+        text={burstMd}
+        streaming
+        onVisibleCharsChange={(n) => visibleCounts.push(n)}
+      />,
+    )
+
+    // Early frames reveal only the opening / first item; later items are not in the DOM yet.
+    act(() => {
+      vi.advanceTimersByTime(120)
+    })
+    expect(container.textContent).toContain("整支片子的想法")
+    expect(container.textContent).not.toContain("节奏与声音")
+
+    // Streaming animations use blurIn with stagger: 0 (no --sd-delay backlog).
+    const animated = Array.from(container.querySelectorAll("[data-sd-animate]"))
+    expect(animated.length).toBeGreaterThan(0)
+    for (const el of animated) {
+      const style = el.getAttribute("style") ?? ""
+      expect(style).toContain("sd-blurIn")
+      expect(style).not.toContain("--sd-delay:")
+    }
+
+    // Even if streaming flips to false while catching up, the pacer finishes smoothly.
+    rerender(
+      <AssistantText
+        text={burstMd}
+        streaming={false}
+        onVisibleCharsChange={(n) => visibleCounts.push(n)}
+      />,
+    )
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(container.textContent).toContain("故事线")
+    expect(container.textContent).toContain("画面气质")
+    expect(container.textContent).toContain("节奏与声音")
+    expect(visibleCounts[visibleCounts.length - 1]).toBe(Array.from(burstMd).length)
   })
 })

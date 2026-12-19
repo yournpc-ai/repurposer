@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { useTranslation } from "react-i18next"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
@@ -78,6 +78,7 @@ function FinalReply({
     ? !!reply.message_id && !!reply.text.trim() && (turn.status === "awaiting_user_reply" || turn.status === "completed")
     : (reply.role === "final" && turn.status === "completed") || (stopped && !!reply.message_id)
   const shown = streamSafeText(reply.text, streaming)
+  const [visibleChars, setVisibleChars] = useState<number | null>(null)
   const replyScripts = useMemo(
     () =>
       (turn.delivery?.blocks ?? []).filter(
@@ -106,13 +107,16 @@ function FinalReply({
   if (reply.role === "error")
     return <FailureCheckpointCard text={reply.text} checkpoint={reply.error_checkpoint} onRetry={onRetry} />
   const embeddedFrames = embeddedWorkbenchIds(reply.text, "frame")
+  const shownCount = Array.from(shown).length
+  const reportedVisibleChars = streaming && visibleChars !== null ? Math.min(visibleChars, shownCount) : shownCount
   return (
-    <div className="min-w-0" data-reply-id={reply.message_id} data-visible-chars={Array.from(shown).length}>
+    <div className="min-w-0" data-reply-id={reply.message_id} data-visible-chars={reportedVisibleChars}>
       <AssistantText
         text={shown}
         hydrated={hydrated}
         streaming={streaming}
         inlineMedia={inlineMedia}
+        onVisibleCharsChange={streaming ? setVisibleChars : undefined}
       />
       {!preview && reply.role === "final" && replyScripts.map(({ block }) => {
         const remainingFrames = (block.frames ?? []).filter((f) => !embeddedFrames.has(f.snapshot_id))

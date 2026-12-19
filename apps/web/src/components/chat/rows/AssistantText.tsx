@@ -2,7 +2,7 @@
  * incomplete markdown safely mid-stream, so the live preview and the settled
  * message share one renderer. */
 
-import { isValidElement, useEffect, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from "react"
+import { isValidElement, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react"
 import { FileText, Film, Image as ImageIcon, Play, SlidersHorizontal, Sparkles } from "@/components/ui/icons"
 import { defaultUrlTransform, Streamdown, type Components, type UrlTransform } from "streamdown"
 import { useTranslation } from "react-i18next"
@@ -36,28 +36,92 @@ function prefersReducedMotion(): boolean {
   )
 }
 
-/** Pure GPU-composited Streamdown word/char blurIn stagger — gives both live
- * SSE chunks and newly arrived whole blocks a silky, typewriter-like cadence
- * without JS rAF loops or repeated Markdown re-parsing. */
-function animationFor(text: string, streaming: boolean) {
-  const isCjk = CJK_RE.test(text)
-  if (streaming) {
-    return {
-      options: {
-        animation: "blurIn" as const,
-        duration: 150,
-        easing: "ease-out",
-        sep: isCjk ? ("char" as const) : ("word" as const),
-        stagger: isCjk ? 8 : 12,
-      },
-      totalMs: 0,
+/** Live streaming uses a single rAF reveal cursor (zero CSS stagger) so fast
+ * or bursty models (e.g. paragraph-at-a-time SSE) never animate multiple list
+ * items or blocks in parallel. */
+const STREAM_BLUR_OPTIONS = {
+  animation: "blurIn" as const,
+  duration: 120,
+  easing: "ease-out",
+  sep: "char" as const,
+  stagger: 0,
+}
+
+const PACE_STEP_MS = 32
+
+function useSmoothedStreamText(text: string, streaming: boolean, hydrated: boolean) {
+  const chars = useMemo(() => Array.from(text), [text])
+  const total = chars.length
+  const paceEligible = !hydrated && !prefersReducedMotion()
+  const everStreamedRef = useRef(streaming)
+  if (streaming) everStreamedRef.current = true
+
+  const [visibleCount, setVisibleCount] = useState(() =>
+    streaming && paceEligible ? 0 : total,
+  )
+  const visibleRef = useRef(visibleCount)
+  visibleRef.current = visibleCount
+
+  // Snap immediately when hydration / reduced-motion takes over or text shrinks (e.g. Stop truncation).
+  const effectiveCount = !paceEligible || !everStreamedRef.current
+    ? total
+    : Math.min(visibleCount, total)
+
+  useEffect(() => {
+    if (!paceEligible || !everStreamedRef.current) {
+      if (visibleRef.current !== total) setVisibleCount(total)
+      return
     }
-  }
+    if (visibleRef.current > total) {
+      setVisibleCount(total)
+      return
+    }
+    if (visibleRef.current >= total) return
+
+    let rafId = 0
+    let lastTick = performance.now()
+    const isCjk = CJK_RE.test(text)
+    const baseRate = streaming ? (isCjk ? 45 : 90) : (isCjk ? 70 : 140)
+    const catchUpFactor = streaming ? 3.5 : 6.0
+
+    const tick = (now: number) => {
+      const elapsedMs = now - lastTick
+      if (elapsedMs >= PACE_STEP_MS) {
+        const dtSec = Math.min(elapsedMs, 120) / 1000
+        lastTick = now
+        const backlog = total - visibleRef.current
+        if (backlog <= 0) return
+        const rate = Math.max(baseRate, backlog * catchUpFactor)
+        const step = Math.max(1, Math.min(backlog, Math.round(rate * dtSec)))
+        const next = Math.min(total, visibleRef.current + step)
+        visibleRef.current = next
+        setVisibleCount(next)
+        if (next >= total) return
+      }
+      rafId = window.requestAnimationFrame(tick)
+    }
+
+    rafId = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [total, streaming, paceEligible, text])
+
+  const isPacing = paceEligible && everStreamedRef.current && effectiveCount < total
+  const revealedText = useMemo(
+    () => (effectiveCount >= total ? text : chars.slice(0, effectiveCount).join("")),
+    [effectiveCount, total, text, chars],
+  )
+  return { revealedText, visibleCount: effectiveCount, isPacing }
+}
+
+/** Pure GPU-composited Streamdown word/char blurIn stagger for newly arrived
+ * whole blocks (non-streaming stage notes & settled replies). */
+function entranceAnimationFor(text: string) {
+  const isCjk = CJK_RE.test(text)
   const units = isCjk
     ? Math.max(1, text.replace(/\s+/g, "").length)
     : Math.max(1, text.trim().split(/\s+/).length)
   const maxStagger = isCjk ? 12 : 18
-  const stagger = Math.max(3, Math.min(maxStagger, Math.round(520 / units)))
+  const stagger = Math.max(1, Math.min(maxStagger, Math.round(520 / units)))
   return {
     options: {
       animation: "blurIn" as const,
@@ -66,7 +130,7 @@ function animationFor(text: string, streaming: boolean) {
       sep: isCjk ? ("char" as const) : ("word" as const),
       stagger,
     },
-    totalMs: Math.min(750, units * stagger + 190),
+    totalMs: Math.min(950, units * stagger + 190),
   }
 }
 
@@ -170,12 +234,14 @@ export function AssistantText({
   hydrated,
   stageNote,
   inlineMedia,
+  onVisibleCharsChange,
 }: {
   text: string
   streaming?: boolean
   hydrated?: boolean
   stageNote?: boolean
   inlineMedia?: InlineWorkbenchMedia
+  onVisibleCharsChange?: (count: number) => void
 }) {
   const workbench = useOptionalWorkbench()
   const components = useMemo<Components>(() => {
@@ -236,11 +302,24 @@ export function AssistantText({
     }
   }, [])
 
-  const preparedText = streaming
-    ? text.replace(/\[([^\[\]\n]*)\]$/, "$1")
+  const { revealedText, visibleCount, isPacing } = useSmoothedStreamText(
+    text,
+    Boolean(streaming),
+    Boolean(hydrated),
+  )
+  useEffect(() => {
+    onVisibleCharsChange?.(visibleCount)
+  }, [onVisibleCharsChange, visibleCount])
+
+  const liveActive = Boolean(streaming) || isPacing
+  const preparedText = liveActive
+    ? revealedText
+        .replace(/!\[[^\]\n]*(?:\]\([^\s)]*)?$/, "")
+        .replace(/(\[[^\]\n]*\])\([^\s)]*$/, "$1")
+        .replace(/\[([^\[\]\n]*)\]$/, "$1")
         .replace(/(^|\n)\d{1,3}\.?$/, "$1")
         .replace(/(?<!\\)\*{1,2}$/, "")
-    : text
+    : revealedText
   const segments = useMemo(() => splitWorkbenchEmbeds(preparedText), [preparedText])
   const framesById = useMemo(
     () => new Map((inlineMedia?.frames ?? []).map((f) => [f.snapshot_id, f])),
@@ -254,7 +333,7 @@ export function AssistantText({
     () => !hydrated && !streaming && !prefersReducedMotion(),
   )
   const entranceAnim = useMemo(
-    () => (entering ? animationFor(preparedText, false) : null),
+    () => (entering ? entranceAnimationFor(preparedText) : null),
     // Lock initial wave timing on mount so a settled block never restarts mid-wave.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [entering],
@@ -265,12 +344,7 @@ export function AssistantText({
     return () => window.clearTimeout(timer)
   }, [entering, entranceAnim])
 
-  const streamAnim = useMemo(
-    () => (streaming && !prefersReducedMotion() ? animationFor(preparedText, true).options : null),
-    // Re-evaluate only if streaming state or script family (CJK vs Latin) changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [streaming, CJK_RE.test(preparedText)],
-  )
+  const streamAnim = liveActive && !prefersReducedMotion() ? STREAM_BLUR_OPTIONS : null
   const streamClassName = "ui-markdown text-sm leading-relaxed"
 
   return (
@@ -301,12 +375,12 @@ export function AssistantText({
           )
         }
         const isLast = idx === segments.length - 1
-        const liveStream = Boolean(streaming && isLast && streamAnim)
+        const liveStream = Boolean(liveActive && isLast && streamAnim)
         const activeAnim = liveStream ? streamAnim : entering ? entranceAnim?.options : undefined
         return (
           <Streamdown
             key={`md-${idx}`}
-            mode={streaming && isLast ? "streaming" : "static"}
+            mode={liveActive && isLast ? "streaming" : "static"}
             isAnimating={Boolean(activeAnim)}
             animated={activeAnim ?? false}
             remend={{ linkMode: "text-only" }}
