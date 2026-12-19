@@ -1783,7 +1783,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_program",
-        "Create or replace audited motion graphics (html/svg/canvas2d/webgl) in place using ctx (localTime/localDuration/localFrame/localProgress, state/onDispose, theme, safeArea, audio, measureText, assetMeta, rand/noise2D). Use layout in canvas px or '%' for a clickable local card and parent_clip_id to follow a visual. Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update an existing ProgramObject without duplicating tracks or breaking transitions.",
+        "Create or replace audited motion graphics (html/svg/canvas2d/webgl) in place — either a full-canvas scene stage (omit layout) or a clickable local component (layout in canvas px or '%', optional parent_clip_id) — using ctx (localTime/localDuration/localFrame/localProgress, state/onDispose, theme, safeArea, audio, measureText, assets/assetMeta via asset_ids, frame-synced videos via video_slots / <div data-video-slot>, libs {motion, d3, rough, THREE}, rand/noise2D). Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update in place.",
         TrackEdit[InsertProgramArgs], "insertProgram",
     ),
     _editor_tool("insert_shape", "Place a vector annotation, geometric graphic, or Lucide UI icon in a canvas box (px or explicit '%' strings). Set rough for seeded hand drawing. Path coordinates are local pixels.",
