@@ -20,7 +20,7 @@ export interface DesktopPickerModel {
   name: string
   description?: string
   group: string
-  groupMeta?: string
+  sourceLabel?: string
   costLabel?: string
   contextLabel?: string
   speed?: number
@@ -303,11 +303,11 @@ export function DesktopModelPicker({
   }, [open])
 
   // Group models preserving insertion order.
-  const groups: Array<{ name: string; meta?: string; items: DesktopPickerModel[] }> = []
+  const groups: Array<{ name: string; items: DesktopPickerModel[] }> = []
   for (const m of models) {
     let g = groups.find((x) => x.name === m.group)
     if (!g) {
-      g = { name: m.group, meta: m.groupMeta, items: [] }
+      g = { name: m.group, items: [] }
       groups.push(g)
     }
     g.items.push(m)
@@ -364,7 +364,14 @@ export function DesktopModelPicker({
             >
               <style>{CLOUD_BARS_CSS}</style>
               <div className="rounded-2xl border border-subtle bg-popover text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]">
-                {/* Clean grouped model list — Rookie Cloud keeps affectUI animated SPEED/QUALITY/COST bars */}
+                {/* Clean top menu title */}
+                <div className="flex items-center justify-between border-b border-subtle px-3.5 py-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    {t("composer.modelPicker.desktopHeader")}
+                  </span>
+                </div>
+
+                {/* Clean grouped model list — Local vs Rookie Cloud (with animated SPEED/QUALITY/COST bars) */}
                 <div className="max-h-[290px] overflow-y-auto p-1.5">
                   {groups.map((g, gIdx) => {
                     const hasRatedRows = g.items.some(
@@ -372,16 +379,14 @@ export function DesktopModelPicker({
                     )
                     return (
                       <div key={g.name} className={cn(gIdx > 0 && "mt-1.5 border-t border-subtle pt-1.5")}>
-                        <div className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] text-muted-foreground">
-                          <span className="font-medium">{g.name}</span>
+                        <div className="flex items-center justify-between gap-2 px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+                          <span>{g.name}</span>
                           {hasRatedRows ? (
                             <span className="grid shrink-0 grid-cols-[repeat(3,36px)] gap-[7px] text-center text-[9.5px] font-medium uppercase tracking-wider text-muted-foreground/80">
                               <span>{t("composer.modelPicker.speed")}</span>
                               <span>{t("composer.modelPicker.quality")}</span>
                               <span>{t("composer.modelPicker.cost")}</span>
                             </span>
-                          ) : g.meta ? (
-                            <span className="text-[10.5px] opacity-75">{g.meta}</span>
                           ) : null}
                         </div>
                         <div className="flex flex-col gap-0.5">
@@ -538,7 +543,7 @@ export function DesktopModelPicker({
                             {activeHovered.name}
                           </span>
                           <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                            {activeHovered.group}
+                            {activeHovered.sourceLabel ?? activeHovered.group}
                           </span>
                         </div>
                         {activeHovered.description ? (

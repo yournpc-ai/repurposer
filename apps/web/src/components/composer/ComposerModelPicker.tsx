@@ -98,14 +98,15 @@ export function ComposerModelPicker({
     const cleanLocalDesc = (desc: string) =>
       desc.replace(/^(?:Antigravity|Claude Code)\s+subscription\s*·\s*/i, "").trim() || desc
 
+    const localGroupLabel = t("composer.modelPicker.localBadge")
     const desktopCliItems: DesktopPickerModel[] = localModels
       .filter((item) => item.kind === "cli" || item.id.startsWith("cli:"))
       .map((item) => ({
         id: item.id,
         name: item.name,
         description: cleanLocalDesc(item.description),
-        group: item.providerName,
-        groupMeta: t("composer.modelPicker.localFreeMeta"),
+        group: localGroupLabel,
+        sourceLabel: item.providerName,
         costLabel: t("composer.modelPicker.freeChatCredits"),
         contextLabel: contextLabelFor(item.model),
         quota: item.quota,
@@ -117,8 +118,8 @@ export function ComposerModelPicker({
         id: item.id,
         name: item.name,
         description: item.description,
-        group: t("composer.modelPicker.localGroup"),
-        groupMeta: t("composer.modelPicker.localFreeMeta"),
+        group: localGroupLabel,
+        sourceLabel: item.providerName,
         costLabel: t("composer.modelPicker.freeChatCredits"),
         contextLabel: contextLabelFor(item.model),
         isLocalCli: false,
@@ -139,7 +140,7 @@ export function ComposerModelPicker({
         name: profile?.name ?? id,
         description: profile ? t(profile.descKey) : undefined,
         group: t("composer.modelPicker.cloudGroup"),
-        groupMeta: t("composer.modelPicker.cloudCreditsMeta"),
+        sourceLabel: t("composer.modelPicker.cloudGroup"),
         costLabel,
         contextLabel: contextLabelFor(id),
         speed: profile?.speed,
