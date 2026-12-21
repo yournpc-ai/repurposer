@@ -44,6 +44,21 @@ def _flatten_content(content: Any) -> str:
     return str(content or "")
 
 
+def _summarize_tool_params(params: Any) -> str:
+    if not isinstance(params, dict):
+        return "{}"
+    props = params.get("properties")
+    if not isinstance(props, dict) or not props:
+        return "{}"
+    required = set(params.get("required") or [])
+    parts = []
+    for key, spec in list(props.items())[:12]:
+        t = spec.get("type", "any") if isinstance(spec, dict) else "any"
+        mark = "*" if key in required else ""
+        parts.append(f"{key}{mark}:{t}")
+    return "{" + ", ".join(parts) + "}"
+
+
 def _render_messages_prompt(messages: list[dict], *, tools: list[dict] | None = None) -> str:
     sections: list[str] = []
     if tools:
@@ -51,13 +66,14 @@ def _render_messages_prompt(messages: list[dict], *, tools: list[dict] | None = 
         for t in tools[:32]:
             fn = t.get("function") if isinstance(t, dict) else None
             if isinstance(fn, dict) and fn.get("name"):
-                desc = str(fn.get("description") or "").splitlines()[0][:180]
-                tool_summaries.append(f"- {fn['name']}: {desc}")
+                desc = str(fn.get("description") or "").splitlines()[0][:160]
+                sig = _summarize_tool_params(fn.get("parameters"))
+                tool_summaries.append(f"- {fn['name']}{sig}: {desc}")
         if tool_summaries:
             sections.append(
                 "[AVAILABLE ROOKIE TOOLS]\n"
-                "Answer directly in natural prose when the user is asking a question or discussing ideas.\n"
-                "If you must invoke Rookie tools, respond with ONLY a JSON block:\n"
+                "Answer directly in natural prose when replying, greeting, or discussing ideas.\n"
+                "If you need to invoke one or more Rookie tools, reply with ONLY a JSON object:\n"
                 '{"tool_calls": [{"name": "<tool_name>", "arguments": { ... }}]}\n'
                 + "\n".join(tool_summaries)
             )
@@ -68,6 +84,11 @@ def _render_messages_prompt(messages: list[dict], *, tools: list[dict] | None = 
         if role == "ASSISTANT" and msg.get("tool_calls"):
             calls_json = json.dumps(msg["tool_calls"], ensure_ascii=False)
             body = f"{body}\n[Tool calls: {calls_json}]".strip()
+        if role == "TOOL":
+            tool_name = msg.get("name") or msg.get("tool_call_id") or "tool"
+            if body:
+                sections.append(f"### TOOL RESULT ({tool_name})\n{body}")
+            continue
         if body:
             sections.append(f"### {role}\n{body}")
     return "\n\n".join(sections)
@@ -113,7 +134,7 @@ class LocalCliClient:
         self.provider = cli
         self._model = model
         self.capabilities = ProviderCapabilities(
-            supports_native_tools=False,
+            supports_native_tools=True,
             supports_json_schema=True,
             reasoning_dialect=None,
             supports_constrained_decoding=False,
@@ -228,13 +249,44 @@ class LocalCliClient:
     ) -> ToolGeneration:
         del temperature, thinking, tool_choice, on_reasoning, on_tool_call
         prompt = _render_messages_prompt(messages, tools=tools)
+
+        # Buffer leading deltas if the reply starts with '{' or '`' so JSON tool calls never
+        # leak into visible user prose; plain prose streams immediately after the first character.
+        buf: list[str] = []
+        mode: list[str] = ["pending"]  # "pending" | "stream" | "hold"
+
+        async def _guarded_delta(chunk: str) -> None:
+            if on_delta is None or not chunk:
+                return
+            if mode[0] == "stream":
+                res = on_delta(chunk)
+                if hasattr(res, "__await__"):
+                    await res
+                return
+            if mode[0] == "hold":
+                buf.append(chunk)
+                return
+            buf.append(chunk)
+            joined = "".join(buf)
+            stripped = joined.lstrip()
+            if not stripped:
+                return
+            if tools and stripped[0] in {"{", "`"}:
+                mode[0] = "hold"
+                return
+            mode[0] = "stream"
+            buf.clear()
+            res = on_delta(joined)
+            if hasattr(res, "__await__"):
+                await res
+
         result = await desktop_relay_hub.run_cli_turn(
             self._user_id,
             cli=self.provider,
             model=self._model,
             prompt=prompt,
             effort=current_reasoning_effort(),
-            on_delta=on_delta,
+            on_delta=_guarded_delta if on_delta is not None else None,
             timeout_s=240.0,
         )
         await self._meter(result.get("usage"))
@@ -243,12 +295,25 @@ class LocalCliClient:
         usage = result.get("usage") if isinstance(result.get("usage"), dict) else None
         prompt_tokens = int(usage.get("inputTokens") or 0) if usage else None
         if parsed_calls:
+            wire_calls = [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {"name": tc.name, "arguments": json.dumps(tc.arguments, ensure_ascii=False)},
+                }
+                for tc in parsed_calls
+            ]
             return ToolGeneration(
                 content="",
                 tool_calls=parsed_calls,
-                assistant_message={"role": "assistant", "content": ""},
+                assistant_message={"role": "assistant", "content": "", "tool_calls": wire_calls},
                 prompt_tokens=prompt_tokens,
             )
+        if on_delta is not None and mode[0] != "stream" and text:
+            flush_text = "".join(buf) or text
+            res = on_delta(flush_text)
+            if hasattr(res, "__await__"):
+                await res
         return ToolGeneration(
             content=text,
             tool_calls=[],
