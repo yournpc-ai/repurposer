@@ -71,8 +71,9 @@ class StyleFrameArgs(BaseModel):
 
 
 class StoredStyleFrame(StyleFrameArgs):
-    """Read older drawings with their original caption intact for digest checks."""
+    """Read persisted drawings (including forward-compatible metadata fields) for digest checks."""
 
+    model_config = ConfigDict(extra="allow", str_strip_whitespace=True)
     intent: str = Field(min_length=1, max_length=500)
 
 
