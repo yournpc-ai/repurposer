@@ -1,5 +1,6 @@
 {
   "name": "@rookie/desktop",
+  "productName": "Rookie",
   "version": "0.0.1",
   "private": true,
   "description": "Rookie Desktop — Electron remote shell around apps/web with local agent bridges.",
@@ -10,7 +11,7 @@
     "start": "electron .",
     "smoke": "node scripts/build.mjs && node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/*/*.test.ts"
+    "test": "tsx --test 'src/**/*.test.ts'"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

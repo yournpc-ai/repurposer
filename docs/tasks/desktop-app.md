@@ -55,8 +55,8 @@ flowchart LR
 | `commentDraft` | 辅助评论草稿（§5.2） |
 | `visualAngle`、`composerPrompt` | 一键开拍预填 Rookie Composer |
 
-- **存储**：本地 SQLite（Electron 内置 Node 的 `node:sqlite`，WAL + `busy_timeout`），文件位于应用数据目录。主进程与台账 MCP 子进程并发写入由 SQLite 事务保证不丢。
-- **线索写入**：桌面端自带一个 stdio MCP（`rookie-desktop-ledger`，以 `ELECTRON_RUN_AS_NODE=1` 由 Electron 自身运行），提供 `save_leads`（参数同 `save_daily_leads`）。任务运行时把它挂载给本机 CLI，CLI 在结束前调用它写线索；同日重复写入保留已完成动作。
+- **存储**：本地 SQLite（Electron 内置 Node 的 `node:sqlite`，WAL + `busy_timeout`），文件位于应用数据目录（`~/Library/Application Support/Rookie/desktop.db`，`0600`）。
+- **线索写入**：任务运行时附带 lead JSON Schema，本机 CLI 在非交互模式下按 `--json-schema` 校验最终答案（agy 与 Claude Code 均支持）。主进程对结果再做一次规范化（去重、只接受 http(s) 链接、限量）后写库。**主进程是台账唯一写入者**，无需台账 MCP。同日同一原帖重复写入时刷新草稿、保留已完成动作。
 - **动作记账**：Automations 页面以 lead 为单位展示「开拍」「辅助评论」「标记完成」，完成后由主进程直接写台账（`videoCreated` / `commented` / `actualComment` / `commentUrl`），每日复盘按日期汇总。
 
 ### 1.2 一键开拍与做片
@@ -112,7 +112,7 @@ flowchart LR
 | 能力域 | Phase 1（本合同） | Phase 2（预留） |
 |---|---|---|
 | 壳与平台 | Electron 远程外壳，**macOS 先行**（团队自用 + 种子用户），预留 Windows 适配层 | Windows 打包、签名/公证与自动更新 |
-| 本机模型 | 任务运行器：**P0 Claude Code + Codex**，P1 Gemini CLI；做片：方案 A（API Key 转发）→ 方案 B（CLI 订阅），见 §4.8 | DSH、Ollama |
+| 本机模型 | 任务运行器：**P0 agy（Antigravity CLI，团队主力）+ Claude Code**，Codex 安装后接入；做片：方案 A（API Key 转发）→ 方案 B（CLI 订阅），见 §4.8 | DSH、Ollama |
 | 宣发闭环 | 手动运行任务 + 桌面端自有台账 + 一键开拍 + 辅助评论 + 发布交接；Cron 随后补上 | 按真实痛点补去重记忆、夜间自动出草稿、外部推送 |
 | 对话与工作台 | 本地 SQLite + 同构 `TurnView` + 右侧 Studio 热刷 | — |
 | 素材与渲染 | 工程、预览与正式导出在云端；预览抽帧本地落盘 | `apps/render` 下沉本地渲染 |
@@ -184,26 +184,29 @@ flowchart TD
 
 - **BYOS 合规**：只以子进程调用官方 CLI，不读取或托管第三方 OAuth 凭据；启动前剥离无关 `*KEY*` / `*SECRET*` / `*TOKEN*` / `*PASSWORD*`；Stop 或退出回收整棵进程树。
 - **PATH 解析**：从 Finder 启动的应用只有系统默认 PATH，用户的 CLI 常装在 `~/.bun/bin`、`/opt/homebrew/bin`、nvm 目录。运行器启动时用登录 shell（`$SHELL -ilc`）解析一次 PATH 并缓存。
-- **最小权限**：任务运行只开放联网搜索/抓取与挂载的 MCP 工具，不开放 shell 与文件写入；各 CLI 使用其非交互模式的显式工具白名单。
+- **最小权限（`research` 配置）**：任务只能联网搜索与读网页，在每次运行新建的空临时目录中执行，结束后删除。agy 经一次性 `--settings` 拒绝 `command(*)`、`write_file(*)`、`execute_url(*)`、`download_url(*)`，只放行 `read_url(*)`；Claude Code 使用 `--strict-mcp-config`，只放行 `WebSearch`/`WebFetch`，禁用 `Bash`/`Write`/`Edit`/`NotebookEdit`。子进程环境变量按白名单传递（会话基础变量、代理、`LC_*` 与该供应商自己的前缀），应用里无关的密钥不会传给 CLI。
 - **统一接口 `LocalAgentAdapter`**：`detect()`、`runTurn(input, emit)`、`cancel(turnId)`、`dispose()`。任务与做片共用同一运行器，区别只在挂载哪些 MCP 与是否投影到 `TurnView`。
-- **按任务挂载 MCP**：做片会话注入 Rookie 工程级 MCP；任务运行挂载 `rookie-desktop-ledger`（§1.1），不携带任何 Rookie 工程密钥。
+- **按任务挂载 MCP**：做片会话注入 Rookie 工程级 MCP；任务运行不挂载任何 MCP，也不携带 Rookie 密钥。
 - **工程级 Key 自动签发**：建项走桌面端登录态；首次为某 `project_id` 启动 CLI 时查 Keychain，未命中由主进程以 `auth.setSession` 交来的 Bearer token 调 `POST /api/v1/api-keys`（`mcp_project_id`）并经 `safeStorage` 加密保存；明文不进提示词或日志；`401` 清缓存重签，登出清空并吊销。
 - **本机 MCP 代理 `rookie-local-mcp-proxy`**：透传云端 `/api/v1/mcp`，把预览/抽帧图片落盘到会话专属 `0700` 目录并附本地路径，避免部分 CLI 吞图。候选实现为独立 Rust 静态二进制，桌面端内置并可单独分发给 Web `Open in Agent` 用户。
 
 ### 4.6 本地任务（Automations）
 
-M1 只做**手动运行**与运行历史；Cron、唤醒补跑在手动运行跑顺后补上，表结构提前预留。本地两张 SQLite 表：
+M1 只做**手动运行**与运行历史；Cron、唤醒补跑在手动运行跑顺后补上，表结构提前预留。本地三张 SQLite 表：
 
-- `automations`：`id`, `name`, `enabled`, `cron_expr`, `timezone`, `catch_up_on_wake`, `provider_id`, `prompt`, `skill_path`, `mcp_servers_json`, `workspace_dir`, `timeout_sec`（默认 900）, `next_run_at`, `created_at`, `updated_at`。
-- `automation_runs`：`id`, `task_id`, `trigger`（`cron` | `wake_catchup` | `manual`）, `status`（`queued` | `running` | `succeeded` | `failed` | `cancelled` | `skipped_overlap` | `timed_out`）, `window_key`, `started_at`, `finished_at`, `output_md`, `leads_json`, `error_message`。
+- `automations`：`id`, `name`, `kind`（M1 只有 `leads`）, `provider_id`, `prompt`, `model`, `timeout_sec`（默认 900），以及为 Cron 预留的 `enabled`, `cron_expr`, `timezone`, `catch_up_on_wake`, `next_run_at`。
+- `automation_runs`：`id`, `task_id`, `trigger`（`manual` | `cron` | `wake_catchup`）, `status`（`running` | `succeeded` | `failed` | `cancelled` | `timed_out`）, `provider_id`, `started_at`, `finished_at`, `output_text`, `error`, `usage_json`, `conversation_id`。
+- `leads`：§1.1 字段加动作字段（`video_created`, `commented`, `skipped`, `actual_comment`, `comment_url`, `project_id`, `notes`），唯一键 `(day, post_url)`。
 
-`leads_json` 采用 §1.1 lead 字段。运行纪律：
+运行纪律：
 
 - 关窗驻留托盘。Cron 上线后监听 `powerMonitor`（`resume` / `unlock-screen`）与冷启动，错过触发点合并补跑**至多 1 次**；Mac 合盖期间任务不运行。
-- 同任务互斥（`skipped_overlap`），全局并发默认 `2`，超时强杀进程树，崩溃重启把遗留 `running` 收敛为 `failed`。
-- 首批内置两个任务模板：**每日推广线索**（产出对齐 §1.1 lead 字段）与**选题/竞品动态**；均可编辑 `prompt`、`skill_path`。
+- 同任务互斥（已在运行时拒绝新运行），全局并发默认 `2`，超时与取消强杀整棵进程树，崩溃重启把遗留 `running` 收敛为 `failed`，退出应用前取消并等待所有运行入账。
+- 内置任务模板：**每日推广线索**（默认 agy，产出 §1.1 lead）。可编辑不可删除。「选题/竞品动态」需要自己的输出结构，放在 M1 之后。
 
 ### 4.7 IPC 契约（`window.rookieDesktop`）
+
+现役实现以 [protocol.ts](../../apps/desktop/src/shared/protocol.ts) 为准（M1 已有 `env`、`agents.listProviders`、`automations.*`、`leads.*`）。下列为目标形态，其余部分随里程碑补齐。
 
 ```ts
 export interface RookieDesktopBridge {
@@ -311,7 +314,7 @@ export interface RookieDesktopBridge {
 
 | 里程碑 | 范围 | 必过验收条件（真实运行证据） |
 |---|---|---|
-| **M1 · 自用宣发最小闭环** | `apps/desktop` 接入 workspace；Electron 远程外壳与安全基线；托盘常驻；本机 CLI 运行器（Claude Code + Codex）；手动运行任务与历史；桌面端自有台账；一键开拍 | ① macOS 加载 Web 并用邮箱登录，Live 预览与框选无回归，预览 iframe、离线页与第三方页面拿不到 `window.rookieDesktop`；② 「每日推广线索」任务用本机 Claude Code 或 Codex 手动跑完并写入桌面端台账，全程 0 Rookie 模型调用；③ 取消与超时回收整棵进程树；④ 从 lead 一键建项并预填 `composerPrompt`，团队用 Rookie 完成至少一条宣发成片 |
+| **M1 · 自用宣发最小闭环** | `apps/desktop` 接入 workspace；Electron 远程外壳与安全基线；托盘常驻；本机 CLI 运行器（Claude Code + Codex）；手动运行任务与历史；桌面端自有台账；一键开拍 | ① macOS 加载 Web 并用邮箱登录，Live 预览与框选无回归，预览 iframe、离线页与第三方页面拿不到 `window.rookieDesktop`；② 「每日推广线索」任务用本机 agy 或 Claude Code 手动跑完并写入桌面端台账，全程 0 Rookie 模型调用；③ 取消与超时回收整棵进程树；④ 从 lead 一键建项并预填 `composerPrompt`，团队用 Rookie 完成至少一条宣发成片 |
 | **M2 · 辅助评论、发布交接与 Cron** | §5.2 辅助窗口与草稿串联、台账记账；§5.3 官方接口发布（权限就绪的平台）与无接口平台兜底；§4.6 Cron 与唤醒补跑 | ① 连续 7 天用桌面端完成线索 → 辅助评论 → 记账，每日汇总完整；② 辅助窗口与主窗口会话隔离，未发生任何自动发送；③ 至少一个平台走通「Studio 确认 → 发布 → 记账」；④ 合盖跨触发点后唤醒仅补跑 1 次 |
 | **M3 · 方案 A：本机 API Key 做片** | §4.8 方案 A：Keychain 存 Key、桌面端白名单转发器、API 反向通道、Chat 接口本机模型选项、本机来源计量 | ① 用本机 MiniMax 或 DeepSeek Key 在 Rookie Chat 内完成一条作品，过稿、工具、`TurnView` 与云端一致；② 服务器日志、数据库与 Trace 中无 Key；③ 对话推理 0 积分、媒体与导出按原规则计费；④ 合盖或断网时本轮按超时可重试地失败，不改用服务器 Key |
 | **M4 · 方案 B：本机 CLI 订阅做片** | 工程级 Key 自动签发入 Keychain、本机 MCP 代理、`TurnProjector`、工作台热刷、Composer 本机 Agent 分组；把 Chat 工具注册表整体转接为 MCP 工具 | ① 零手动配 Key，用本机 CLI 在 Rookie 工作台内完成新建/编辑作品；② 写入后右侧自动刷新；③ 云端 Chat / Studio 手改 / 本机 CLI 三向接力不丢修改、旧基线被拒；④ 0 Rookie 推理调用、0 积分、0 明文密钥泄露 |
@@ -345,8 +348,8 @@ export interface RookieDesktopBridge {
 | 步骤 | 内容 | 状态 |
 |---|---|---|
 | 1 | 桌面壳：`apps/desktop` 接入 workspace，远程加载 `apps/web`，托盘常驻，受信 Origin 与顶层框架校验，外链交系统浏览器，断网重试页，权限默认拒绝，单实例 | 已落码。类型检查与 6 项安全单测通过；`pnpm --dir apps/desktop smoke` 对线上站点实机启动通过（顶层页有桥且冻结、无 Node 全局、弹窗被拒、不受信导航被拦）。**未运行**：登录后 Live 预览 iframe 与离线页的桥隔离、邮箱登录与框选回归 |
-| 2 | 本机 CLI 运行器：Claude Code（本机已安装）与 Codex（本机未安装，需安装登录后验证）、PATH 解析、进程树回收、台账 MCP | 未开始 |
-| 3 | 桌面端台账（SQLite）与手动运行任务 | 未开始 |
-| 4 | Automations 页面与一键开拍、登录态交接（`auth.setSession`） | 未开始 |
+| 2 | 本机 CLI 运行器：agy 与 Claude Code 适配、登录 shell 环境解析、环境变量白名单、进程树回收、超时与并发上限 | 已落码。**agy 实测通过**：`research` 权限下一次真实线索任务用时 146 秒、50,525 tokens，返回 2 条昨天的真实 Show HN 线索并通过校验。Claude Code 的解析与权限参数有单测，但**本机实测未通过**：本机 Claude Code 配置的模型 `k3.1-pro` 无法识别，需用户在 Claude Code 里改回可用模型。Codex 未安装，未接入 |
+| 3 | 桌面端台账（SQLite）、任务服务、内置「每日推广线索」、IPC 与入参校验 | 已落码。单测 33 项通过；`pnpm --dir apps/desktop smoke` 在模拟 Finder 启动的最小 PATH 下实机 14 项通过（找到 agy 与 Claude Code、内置任务已写入、每日汇总可读、非法入参被拒、内置任务不可删）。**未运行**：在桌面端里经 IPC 触发一次真实任务并入账 |
+| 4 | Automations 页面与一键开拍（由网页用自己的登录态建项并预填 Composer，M1 不把登录凭证交给主进程） | 未开始 |
 
 本地开发：在 `.worktrees/desktop` 执行 `pnpm --dir apps/desktop dev`（默认加载 `http://localhost:3000/home`）；用 `ROOKIE_DESKTOP_URL=https://rookie.neuronworks.co.uk/home` 指向线上。网络经代理时，Electron 安装脚本的 `fetch` 不走系统代理，可按 `node_modules/electron/checksums.json` 校验后手动放置官方发布包。

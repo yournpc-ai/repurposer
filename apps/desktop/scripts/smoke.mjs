@@ -2,7 +2,9 @@
 // Usage: pnpm --dir apps/desktop smoke [startUrl]
 // Uses plain-HTTP targets for the negative checks so nothing opens in the system browser.
 import { spawn } from "node:child_process"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -10,13 +12,23 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const electron = createRequire(import.meta.url)("electron")
 const startUrl = process.argv[2] ?? "https://rookie.neuronworks.co.uk/home"
 const port = 9333 + Math.floor(Math.random() * 500)
+const userData = mkdtempSync(join(tmpdir(), "rookie-smoke-"))
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const results = []
 const check = (name, ok, detail = "") => results.push({ name, ok: Boolean(ok), detail })
 
+// Mimic a Finder launch: launchd gives apps only the system PATH, so CLI discovery
+// must come from the login shell, not from this terminal's environment.
+const finderEnv = {
+  HOME: process.env.HOME,
+  USER: process.env.USER,
+  SHELL: process.env.SHELL,
+  TMPDIR: process.env.TMPDIR,
+  PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+}
 const app = spawn(electron, [root, `--remote-debugging-port=${port}`], {
-  env: { ...process.env, ROOKIE_DESKTOP_URL: startUrl },
+  env: { ...finderEnv, ROOKIE_DESKTOP_URL: startUrl, ROOKIE_DESKTOP_USER_DATA: userData },
   stdio: ["ignore", "ignore", "pipe"],
 })
 let stderr = ""
@@ -80,6 +92,18 @@ try {
     const after = await s.evaluate("location.href")
     check("navigation to an untrusted origin is blocked", loaded && after === before, `${before} -> ${after}`)
 
+    const providers = JSON.parse(await s.evaluate("rookieDesktop.agents.listProviders().then((p) => JSON.stringify(p))"))
+    check("local CLIs are found from a Finder-style launch", Array.isArray(providers) && providers.some((p) => p.installed),
+      providers.map((p) => `${p.id}=${p.installed ? p.version ?? "installed" : "missing"}`).join(", "))
+    const tasks = await s.evaluate("rookieDesktop.automations.list().then((t) => t.map((x) => x.id).join(','))")
+    check("built-in daily leads task is seeded", tasks?.includes("builtin-daily-leads"), tasks)
+    const summary = await s.evaluate("rookieDesktop.leads.summary().then((x) => JSON.stringify(x))")
+    check("ledger answers a daily summary", JSON.parse(summary ?? "null")?.leads === 0, summary)
+    const rejected = await s.evaluate("rookieDesktop.automations.runNow('../etc').then(() => 'accepted', (e) => String(e.message))")
+    check("malformed IPC input is rejected", rejected !== "accepted", rejected)
+    const protectedBuiltin = await s.evaluate("rookieDesktop.automations.remove('builtin-daily-leads').then(() => 'removed', () => 'refused')")
+    check("built-in task cannot be removed", protectedBuiltin === "refused")
+
     const frames = (await targets()).filter((t) => t.type === "iframe")
     for (const frame of frames) {
       const fs = session(frame.webSocketDebuggerUrl)
@@ -92,6 +116,9 @@ try {
   }
 } finally {
   app.kill("SIGTERM")
+  await sleep(1500)
+  check("ledger file created in the isolated data dir", existsSync(join(userData, "desktop.db")))
+  rmSync(userData, { recursive: true, force: true })
 }
 
 for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}${r.detail ? `  (${r.detail})` : ""}`)

@@ -1,0 +1,377 @@
+import { randomUUID } from "node:crypto"
+import { DatabaseSync } from "node:sqlite"
+
+import type { AgentRunStatus, AgentUsage, ProviderId } from "../agents/types"
+import type { Lead } from "../tasks/leads"
+
+// The desktop's own ledger. The main process is its only writer: tasks return structured
+// leads to main, so no other process opens this file.
+
+export type TaskKind = "leads"
+export type RunTrigger = "manual" | "cron" | "wake_catchup"
+export type RunStatus = "running" | AgentRunStatus
+
+export interface Automation {
+  id: string
+  name: string
+  kind: TaskKind
+  providerId: ProviderId
+  prompt: string
+  model: string | null
+  timeoutSec: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AutomationInput {
+  id?: string
+  name: string
+  kind: TaskKind
+  providerId: ProviderId
+  prompt: string
+  model?: string | null
+  timeoutSec?: number
+}
+
+export interface AutomationRun {
+  id: string
+  taskId: string
+  trigger: RunTrigger
+  status: RunStatus
+  providerId: ProviderId
+  startedAt: string
+  finishedAt: string | null
+  outputText: string | null
+  error: string | null
+  usage: AgentUsage | null
+  leadCount: number
+}
+
+export interface LeadRecord extends Lead {
+  id: string
+  day: string
+  runId: string | null
+  videoCreated: boolean
+  commented: boolean
+  skipped: boolean
+  actualComment: string | null
+  commentUrl: string | null
+  projectId: string | null
+  notes: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface LeadPatch {
+  videoCreated?: boolean
+  commented?: boolean
+  skipped?: boolean
+  actualComment?: string | null
+  commentUrl?: string | null
+  projectId?: string | null
+  notes?: string | null
+}
+
+export interface DaySummary {
+  day: string
+  leads: number
+  videos: number
+  comments: number
+  skipped: number
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS automations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  model TEXT,
+  timeout_sec INTEGER NOT NULL DEFAULT 900,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  cron_expr TEXT,
+  timezone TEXT,
+  catch_up_on_wake INTEGER NOT NULL DEFAULT 1,
+  next_run_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS automation_runs (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+  trigger TEXT NOT NULL,
+  status TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  output_text TEXT,
+  error TEXT,
+  usage_json TEXT,
+  conversation_id TEXT
+);
+CREATE INDEX IF NOT EXISTS automation_runs_task ON automation_runs(task_id, started_at DESC);
+CREATE TABLE IF NOT EXISTS leads (
+  id TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  post_url TEXT NOT NULL,
+  run_id TEXT REFERENCES automation_runs(id) ON DELETE SET NULL,
+  product_name TEXT NOT NULL,
+  platform TEXT,
+  website_url TEXT,
+  published_at TEXT,
+  comment_count INTEGER,
+  visual_angle TEXT,
+  comment_draft TEXT NOT NULL,
+  composer_prompt TEXT NOT NULL,
+  video_created INTEGER NOT NULL DEFAULT 0,
+  commented INTEGER NOT NULL DEFAULT 0,
+  skipped INTEGER NOT NULL DEFAULT 0,
+  actual_comment TEXT,
+  comment_url TEXT,
+  project_id TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(day, post_url)
+);
+`
+
+type Row = Record<string, unknown>
+const str = (v: unknown) => (typeof v === "string" ? v : null)
+const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "bigint" ? Number(v) : 0)
+const opt = <T>(v: T | null | undefined) => (v === null || v === undefined ? undefined : v)
+
+/** Calendar day in the machine's timezone, e.g. 2026-12-21. */
+export function localDay(date = new Date()): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, "0")
+  const d = String(date.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
+
+export class Ledger {
+  private readonly db: DatabaseSync
+
+  constructor(path: string, private readonly now: () => Date = () => new Date()) {
+    this.db = new DatabaseSync(path)
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;")
+    this.db.exec(SCHEMA)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+
+  private stamp(): string {
+    return this.now().toISOString()
+  }
+
+  private tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      const out = fn()
+      this.db.exec("COMMIT")
+      return out
+    } catch (err) {
+      this.db.exec("ROLLBACK")
+      throw err
+    }
+  }
+
+  // --- automations -------------------------------------------------------
+
+  listAutomations(): Automation[] {
+    return (this.db.prepare("SELECT * FROM automations ORDER BY created_at").all() as Row[]).map(toAutomation)
+  }
+
+  getAutomation(id: string): Automation | null {
+    const row = this.db.prepare("SELECT * FROM automations WHERE id = ?").get(id) as Row | undefined
+    return row ? toAutomation(row) : null
+  }
+
+  upsertAutomation(input: AutomationInput): Automation {
+    const now = this.stamp()
+    const id = input.id ?? randomUUID()
+    this.db
+      .prepare(
+        `INSERT INTO automations (id, name, kind, provider_id, prompt, model, timeout_sec, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind, provider_id = excluded.provider_id,
+           prompt = excluded.prompt, model = excluded.model, timeout_sec = excluded.timeout_sec, updated_at = excluded.updated_at`,
+      )
+      .run(id, input.name, input.kind, input.providerId, input.prompt, input.model ?? null, input.timeoutSec ?? 900, now, now)
+    return this.getAutomation(id)!
+  }
+
+  removeAutomation(id: string): void {
+    this.db.prepare("DELETE FROM automations WHERE id = ?").run(id)
+  }
+
+  /** Insert built-in templates once, never overwriting user edits. */
+  seed(templates: AutomationInput[]): void {
+    const insert = this.db.prepare(
+      `INSERT OR IGNORE INTO automations (id, name, kind, provider_id, prompt, model, timeout_sec, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    const now = this.stamp()
+    for (const t of templates) insert.run(t.id!, t.name, t.kind, t.providerId, t.prompt, t.model ?? null, t.timeoutSec ?? 900, now, now)
+  }
+
+  // --- runs --------------------------------------------------------------
+
+  /** Returns null when the task already has a running run (one at a time per task). */
+  startRun(taskId: string, providerId: ProviderId, trigger: RunTrigger): AutomationRun | null {
+    return this.tx(() => {
+      const busy = this.db.prepare("SELECT 1 FROM automation_runs WHERE task_id = ? AND status = 'running'").get(taskId)
+      if (busy) return null
+      const id = randomUUID()
+      this.db
+        .prepare("INSERT INTO automation_runs (id, task_id, trigger, status, provider_id, started_at) VALUES (?, ?, ?, 'running', ?, ?)")
+        .run(id, taskId, trigger, providerId, this.stamp())
+      return this.getRun(id)
+    })
+  }
+
+  finishRun(id: string, result: { status: AgentRunStatus; text?: string; error?: string; usage?: AgentUsage; conversationId?: string }): void {
+    this.db
+      .prepare(
+        `UPDATE automation_runs SET status = ?, finished_at = ?, output_text = ?, error = ?, usage_json = ?, conversation_id = ?
+         WHERE id = ? AND status = 'running'`,
+      )
+      .run(result.status, this.stamp(), result.text ?? null, result.error ?? null, result.usage ? JSON.stringify(result.usage) : null, result.conversationId ?? null, id)
+  }
+
+  /** After a crash or forced quit, nothing is still running. */
+  recoverStaleRuns(): number {
+    const out = this.db
+      .prepare("UPDATE automation_runs SET status = 'failed', finished_at = ?, error = 'app_restarted' WHERE status = 'running'")
+      .run(this.stamp())
+    return num(out.changes)
+  }
+
+  getRun(id: string): AutomationRun | null {
+    const row = this.db.prepare(`${RUN_SELECT} WHERE r.id = ?`).get(id) as Row | undefined
+    return row ? toRun(row) : null
+  }
+
+  listRuns(taskId?: string, limit = 20): AutomationRun[] {
+    const rows = taskId
+      ? this.db.prepare(`${RUN_SELECT} WHERE r.task_id = ? ORDER BY r.started_at DESC LIMIT ?`).all(taskId, limit)
+      : this.db.prepare(`${RUN_SELECT} ORDER BY r.started_at DESC LIMIT ?`).all(limit)
+    return (rows as Row[]).map(toRun)
+  }
+
+  // --- leads -------------------------------------------------------------
+
+  /** Upsert by (day, postUrl). Refreshes drafts but keeps every action already taken. */
+  saveLeads(runId: string | null, leads: Lead[], day = localDay(this.now())): number {
+    const now = this.stamp()
+    const stmt = this.db.prepare(
+      `INSERT INTO leads (id, day, post_url, run_id, product_name, platform, website_url, published_at, comment_count,
+         visual_angle, comment_draft, composer_prompt, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(day, post_url) DO UPDATE SET run_id = excluded.run_id, product_name = excluded.product_name,
+         platform = excluded.platform, website_url = excluded.website_url, published_at = excluded.published_at,
+         comment_count = excluded.comment_count, visual_angle = excluded.visual_angle,
+         comment_draft = excluded.comment_draft, composer_prompt = excluded.composer_prompt, updated_at = excluded.updated_at`,
+    )
+    return this.tx(() => {
+      for (const l of leads) {
+        stmt.run(randomUUID(), day, l.postUrl, runId, l.productName, l.platform ?? null, l.websiteUrl ?? null, l.publishedAt ?? null,
+          l.commentCount ?? null, l.visualAngle ?? null, l.commentDraft, l.composerPrompt, now, now)
+      }
+      return leads.length
+    })
+  }
+
+  listLeads(day = localDay(this.now())): LeadRecord[] {
+    return (this.db.prepare("SELECT * FROM leads WHERE day = ? ORDER BY created_at, product_name").all(day) as Row[]).map(toLead)
+  }
+
+  updateLead(id: string, patch: LeadPatch): LeadRecord | null {
+    const fields: Array<[string, unknown]> = []
+    if (patch.videoCreated !== undefined) fields.push(["video_created", patch.videoCreated ? 1 : 0])
+    if (patch.commented !== undefined) fields.push(["commented", patch.commented ? 1 : 0])
+    if (patch.skipped !== undefined) fields.push(["skipped", patch.skipped ? 1 : 0])
+    if (patch.actualComment !== undefined) fields.push(["actual_comment", patch.actualComment])
+    if (patch.commentUrl !== undefined) fields.push(["comment_url", patch.commentUrl])
+    if (patch.projectId !== undefined) fields.push(["project_id", patch.projectId])
+    if (patch.notes !== undefined) fields.push(["notes", patch.notes])
+    if (fields.length) {
+      const sets = fields.map(([col]) => `${col} = ?`).join(", ")
+      this.db.prepare(`UPDATE leads SET ${sets}, updated_at = ? WHERE id = ?`).run(...fields.map(([, v]) => v as never), this.stamp(), id)
+    }
+    const row = this.db.prepare("SELECT * FROM leads WHERE id = ?").get(id) as Row | undefined
+    return row ? toLead(row) : null
+  }
+
+  summary(day = localDay(this.now())): DaySummary {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS leads, COALESCE(SUM(video_created), 0) AS videos, COALESCE(SUM(commented), 0) AS comments,
+           COALESCE(SUM(skipped), 0) AS skipped FROM leads WHERE day = ?`,
+      )
+      .get(day) as Row
+    return { day, leads: num(row.leads), videos: num(row.videos), comments: num(row.comments), skipped: num(row.skipped) }
+  }
+}
+
+const RUN_SELECT = `SELECT r.*, (SELECT COUNT(*) FROM leads l WHERE l.run_id = r.id) AS lead_count FROM automation_runs r`
+
+function toAutomation(r: Row): Automation {
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    kind: r.kind as TaskKind,
+    providerId: r.provider_id as ProviderId,
+    prompt: String(r.prompt),
+    model: str(r.model),
+    timeoutSec: num(r.timeout_sec),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }
+}
+
+function toRun(r: Row): AutomationRun {
+  const usage = str(r.usage_json)
+  return {
+    id: String(r.id),
+    taskId: String(r.task_id),
+    trigger: r.trigger as RunTrigger,
+    status: r.status as RunStatus,
+    providerId: r.provider_id as ProviderId,
+    startedAt: String(r.started_at),
+    finishedAt: str(r.finished_at),
+    outputText: str(r.output_text),
+    error: str(r.error),
+    usage: usage ? (JSON.parse(usage) as AgentUsage) : null,
+    leadCount: num(r.lead_count),
+  }
+}
+
+function toLead(r: Row): LeadRecord {
+  return {
+    id: String(r.id),
+    day: String(r.day),
+    runId: str(r.run_id),
+    productName: String(r.product_name),
+    postUrl: String(r.post_url),
+    platform: opt(str(r.platform)),
+    websiteUrl: opt(str(r.website_url)),
+    publishedAt: opt(str(r.published_at)),
+    commentCount: r.comment_count === null ? undefined : num(r.comment_count),
+    visualAngle: opt(str(r.visual_angle)),
+    commentDraft: String(r.comment_draft),
+    composerPrompt: String(r.composer_prompt),
+    videoCreated: num(r.video_created) === 1,
+    commented: num(r.commented) === 1,
+    skipped: num(r.skipped) === 1,
+    actualComment: str(r.actual_comment),
+    commentUrl: str(r.comment_url),
+    projectId: str(r.project_id),
+    notes: str(r.notes),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }
+}

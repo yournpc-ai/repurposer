@@ -1,3 +1,4 @@
+import { chmodSync, existsSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -16,9 +17,19 @@ import {
 } from "electron"
 
 import { IPC, type DesktopEnv } from "../shared/protocol"
+import { ADAPTERS } from "./agents/providers"
+import { AgentRunner } from "./agents/runner"
+import { loginShellEnv } from "./agents/shellEnv"
+import type { ProviderId } from "./agents/types"
+import * as v from "./ipc/validate"
+import { Ledger } from "./ledger/store"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
+import { TaskService, type AutomationRunEvent } from "./tasks/service"
+import { BUILTIN_TASKS } from "./tasks/templates"
 
 const config = resolveShellConfig(process.env, app.isPackaged)
+// Dev and smoke runs may isolate their data; packaged builds always use the standard location.
+if (!app.isPackaged && process.env.ROOKIE_DESKTOP_USER_DATA) app.setPath("userData", process.env.ROOKIE_DESKTOP_USER_DATA)
 const OFFLINE_PAGE = join(__dirname, "offline.html")
 const OFFLINE_HREF = pathToFileURL(OFFLINE_PAGE).href
 // Chromium "aborted" — a navigation replaced by another one, not a failure.
@@ -27,6 +38,8 @@ const ERR_ABORTED = -3
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
+let services: { ledger: Ledger; runner: AgentRunner; tasks: TaskService } | null = null
+let shutdown: "none" | "pending" | "done" = "none"
 
 function openExternally(url: string): void {
   if (isExternalWebUrl(url)) void shell.openExternal(url)
@@ -137,6 +150,76 @@ function registerIpc(): void {
     }
     event.returnValue = isTrustedSender(event) ? env : null
   })
+
+  const handle = (channel: string, fn: (...args: unknown[]) => unknown) => {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!isTrustedSender(event)) throw new Error("Untrusted sender")
+      if (!services) throw new Error("Desktop services are not ready")
+      return fn(...args)
+    })
+  }
+  const svc = () => services!
+  const builtinIds = new Set(BUILTIN_TASKS.map((t) => t.id))
+
+  handle(IPC.providers, () => Promise.all((Object.keys(ADAPTERS) as ProviderId[]).map((id) => svc().runner.detect(id))))
+  handle(IPC.automationsList, () => svc().ledger.listAutomations())
+  handle(IPC.automationsUpsert, (input) => svc().ledger.upsertAutomation(v.automationInput(input)))
+  handle(IPC.automationsRemove, (taskId) => {
+    const id = v.id(taskId)
+    if (builtinIds.has(id)) throw new Error("Built-in tasks can be edited but not removed")
+    if (svc().ledger.listRuns(id, 1)[0]?.status === "running") throw new Error("Stop the running task before removing it")
+    svc().ledger.removeAutomation(id)
+  })
+  handle(IPC.automationsRun, (taskId) => svc().tasks.runNow(v.id(taskId)))
+  handle(IPC.automationsCancel, (runId) => svc().tasks.cancel(v.id(runId, "runId")))
+  handle(IPC.automationsRuns, (taskId, limit) =>
+    svc().ledger.listRuns(taskId === undefined || taskId === null ? undefined : v.id(taskId), v.limit(limit)),
+  )
+  handle(IPC.leadsList, (day) => svc().ledger.listLeads(v.optionalDay(day)))
+  handle(IPC.leadsUpdate, (leadId, patch) => svc().ledger.updateLead(v.id(leadId, "leadId"), v.leadPatch(patch)))
+  handle(IPC.leadsSummary, (day) => svc().ledger.summary(v.optionalDay(day)))
+}
+
+function broadcast(event: AutomationRunEvent): void {
+  const contents = mainWindow?.webContents
+  if (contents && !contents.isDestroyed() && isTrustedUrl(contents.getURL(), config)) contents.send(IPC.automationsEvent, event)
+}
+
+function startServices(): void {
+  const dataDir = app.getPath("userData")
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+  const dbPath = join(dataDir, "desktop.db")
+  const fresh = !existsSync(dbPath)
+  const ledger = new Ledger(dbPath)
+  if (fresh) chmodSync(dbPath, 0o600)
+  ledger.recoverStaleRuns()
+  ledger.seed(BUILTIN_TASKS)
+
+  const workRoot = join(app.getPath("temp"), "rookie-desktop-runs")
+  mkdirSync(workRoot, { recursive: true, mode: 0o700 })
+  let shellEnv: Promise<Record<string, string>> | undefined
+  const runner = new AgentRunner({ adapters: ADAPTERS, shellEnv: () => (shellEnv ??= loginShellEnv()) })
+  const tasks = new TaskService(ledger, runner, workRoot, broadcast)
+  services = { ledger, runner, tasks }
+}
+
+/** Stop running agents and close the ledger before the process exits. */
+function onBeforeQuit(event: Electron.Event): void {
+  quitting = true
+  if (shutdown === "done" || !services) return
+  event.preventDefault()
+  if (shutdown === "pending") return
+  shutdown = "pending"
+  const { tasks, ledger } = services
+  void tasks
+    .dispose()
+    .catch(() => undefined)
+    .finally(() => {
+      ledger.close()
+      services = null
+      shutdown = "done"
+      app.quit()
+    })
 }
 
 function lockDownSession(): void {
@@ -152,15 +235,14 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", showWindow)
   app.on("web-contents-created", (_event, contents) => guardContents(contents))
-  app.on("before-quit", () => {
-    quitting = true
-  })
+  app.on("before-quit", onBeforeQuit)
   app.on("activate", showWindow)
   // Keep running in the tray when every window is closed.
   app.on("window-all-closed", () => undefined)
 
   void app.whenReady().then(() => {
     lockDownSession()
+    startServices()
     registerIpc()
     createTray()
     mainWindow = createWindow()
