@@ -81,7 +81,7 @@ export function ComposerModelPicker({
     <dl className="grid gap-1.5 py-1.5 pr-2 pl-5">
       {modalities.map((kind) => (
         <div key={kind} className="grid grid-cols-[64px_1fr] items-baseline gap-2 text-xs">
-          <dt className="text-muted-foreground">{t(`composer.modelPicker.media.${kind}`)}</dt>
+          <dt className="text-muted-foreground">{t(`composer.modelPicker.${kind}`)}</dt>
           <dd className="m-0 text-right font-medium text-foreground">{catalog.media[kind]}</dd>
         </div>
       ))}

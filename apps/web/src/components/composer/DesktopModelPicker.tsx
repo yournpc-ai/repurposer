@@ -362,7 +362,7 @@ export function DesktopModelPicker({
                   <div className="border-t border-subtle px-3 py-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-foreground">
-                        {t("composer.modelPicker.thinking")}
+                        {t("composer.modelPicker.extended")}
                       </span>
                       <button
                         type="button"
@@ -387,7 +387,7 @@ export function DesktopModelPicker({
                     {thinking ? (
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] text-muted-foreground">
-                          {t("composer.modelPicker.effort")}
+                          {t("composer.reasoningEffort.title")}
                         </span>
                         <div className="inline-flex gap-0.5 rounded-lg bg-foreground/[0.04] p-0.5">
                           {EFFORTS.map((lvl) => (
@@ -402,7 +402,7 @@ export function DesktopModelPicker({
                                   : "text-muted-foreground hover:text-foreground",
                               )}
                             >
-                              {t(`composer.modelPicker.efforts.${lvl}`)}
+                              {t(`composer.reasoningEffort.options.${lvl}.label`)}
                             </button>
                           ))}
                         </div>
