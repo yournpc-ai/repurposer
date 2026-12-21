@@ -7,6 +7,7 @@ import {
   type DesktopAgentStreamEvent,
   type DesktopAppAction,
   type DesktopEnv,
+  type GmailStatus,
   type RelayStatus,
   type RookieDesktopBridge,
 } from "../shared/protocol"
@@ -91,6 +92,14 @@ function expose(): void {
       listAuthorizedFolders: invoke(IPC.filesListFolders),
       pickAuthorizedFolder: invoke(IPC.filesPickFolder),
       removeAuthorizedFolder: invoke(IPC.filesRemoveFolder),
+    },
+    gmail: {
+      getStatus: invoke(IPC.gmailStatus),
+      connect: invoke(IPC.gmailConnect),
+      disconnect: invoke(IPC.gmailDisconnect),
+      sendTestEmail: invoke(IPC.gmailTest),
+      saveCustomClient: invoke(IPC.gmailSaveCustomClient),
+      onChanged: (listener: (status: GmailStatus) => void) => subscribe(IPC.gmailChanged, listener),
     },
   } as RookieDesktopBridge)
   contextBridge.exposeInMainWorld("rookieDesktop", bridge)

@@ -1,4 +1,4 @@
-"""Rookie Native Automations Engine — cloud credits & Desktop BYOK execution + email delivery.
+"""Rookie Native Automations Engine — cloud credits & Desktop BYOK execution.
 
 Allows Rookie's scheduled automation system (daily leads, daily ops/review reports, and general
 scheduled tasks) to run completely independently of any external host CLI:
@@ -12,7 +12,6 @@ scheduled tasks) to run completely independently of any external host CLI:
 from __future__ import annotations
 
 import asyncio
-import html
 import json
 import re
 import uuid
@@ -23,7 +22,6 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from httpx import AsyncClient, HTTPStatusError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
@@ -34,7 +32,6 @@ from app.models.database import AsyncSessionLocal
 from app.models.tables import Output, Project, User
 from app.platform import studio_mcp
 from app.platform.billing import charge_chat_tokens, peek_balance
-from app.platform.email import RESEND_API_URL
 from app.providers.llm import get_llm_client, price_text_tokens
 from app.providers.llm.base import (
     LLMError,
@@ -50,8 +47,6 @@ automations_router = APIRouter()
 
 AutomationKind = Literal["leads", "daily_report", "general"]
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-
 
 class AutomationRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -63,14 +58,6 @@ class AutomationRunRequest(BaseModel):
     local_context: dict[str, Any] | None = None
     max_iterations: int = Field(default=10, ge=1, le=20)
     run_id: str | None = Field(default=None, max_length=64)
-
-
-class DeliverEmailRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    subject: str = Field(..., min_length=1, max_length=180)
-    markdown: str = Field(..., min_length=1, max_length=100000)
-    to_email: str | None = Field(default=None, max_length=254)
 
 
 _BASE_TOOLS: list[dict[str, Any]] = [
@@ -555,97 +542,3 @@ async def run_automation(
             "X-Accel-Buffering": "no",
         },
     )
-
-
-def _markdown_to_simple_html(md: str) -> str:
-    """Minimal safe HTML renderer for daily report emails (escapes all raw HTML)."""
-    lines = md.splitlines()
-    out: list[str] = []
-    in_list = False
-    for raw in lines:
-        line = raw.rstrip()
-        if not line.strip():
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            continue
-        esc = html.escape(line)
-        esc = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", esc)
-        esc = re.sub(r"`([^`]+)`", r"<code style='background:#f3f4f6;padding:1px 4px;border-radius:3px'>\1</code>", esc)
-        esc = re.sub(
-            r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
-            r"<a href='\2' style='color:#111827;text-decoration:underline'>\1</a>",
-            esc,
-        )
-        if line.startswith("### "):
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            out.append(f"<h3 style='margin:16px 0 6px;font-size:15px'>{esc[4:]}</h3>")
-        elif line.startswith("## "):
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            out.append(f"<h2 style='margin:20px 0 8px;font-size:17px;border-bottom:1px solid #e5e7eb;padding-bottom:4px'>{esc[3:]}</h2>")
-        elif line.startswith("# "):
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            out.append(f"<h1 style='margin:0 0 12px;font-size:20px'>{esc[2:]}</h1>")
-        elif line.lstrip().startswith(("- ", "* ")):
-            if not in_list:
-                out.append("<ul style='margin:6px 0 12px;padding-left:20px'>")
-                in_list = True
-            body_text = esc.lstrip()[2:]
-            out.append(f"<li style='margin:4px 0;line-height:1.5'>{body_text}</li>")
-        else:
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            out.append(f"<p style='margin:6px 0;line-height:1.6'>{esc}</p>")
-    if in_list:
-        out.append("</ul>")
-    return (
-        "<div style='font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;"
-        "max-width:680px;margin:0 auto;color:#111827;font-size:14px'>"
-        + "\n".join(out)
-        + "</div>"
-    )
-
-
-@automations_router.post("/deliver-email")
-async def deliver_report_email(
-    body: DeliverEmailRequest,
-    current_user: User = Depends(get_current_user_required),
-):
-    """Deliver a generated automation report via Rookie's configured Resend email service."""
-    recipient = (body.to_email or current_user.email or "").strip()
-    if not recipient or not _EMAIL_RE.match(recipient):
-        raise HTTPException(status_code=400, detail="A valid recipient email address is required.")
-    if not settings.resend_api_key or not settings.from_email:
-        raise HTTPException(status_code=503, detail="Email delivery is not configured on this server (missing RESEND_API_KEY).")
-
-    payload = {
-        "from": settings.from_email,
-        "to": [recipient],
-        "subject": body.subject.strip(),
-        "html": _markdown_to_simple_html(body.markdown),
-        "text": body.markdown,
-    }
-    headers = {
-        "Authorization": f"Bearer {settings.resend_api_key}",
-        "Content-Type": "application/json",
-    }
-    async with AsyncClient(timeout=15.0) as client:
-        try:
-            resp = await client.post(RESEND_API_URL, json=payload, headers=headers)
-            resp.raise_for_status()
-        except HTTPStatusError as exc:
-            logger.warning("automation_email_failed", status=exc.response.status_code, recipient=recipient)
-            raise HTTPException(
-                status_code=502,
-                detail=f"Email provider rejected request ({exc.response.status_code})",
-            ) from exc
-
-    logger.info("automation_email_sent", user_id=str(current_user.id), recipient=recipient)
-    return {"sent": True, "recipient": recipient}

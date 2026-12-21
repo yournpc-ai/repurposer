@@ -15,6 +15,7 @@ export type RunStatus = "running" | AgentRunStatus
 export interface AutomationDeliveryConfig {
   emailEnabled?: boolean
   emailTo?: string | null
+  emailMode?: "send" | "draft"
   webhookUrl?: string | null
 }
 

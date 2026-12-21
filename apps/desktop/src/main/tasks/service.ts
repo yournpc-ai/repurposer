@@ -4,9 +4,11 @@ import { join } from "node:path"
 
 import type { AgentRunner } from "../agents/runner"
 import type { AgentEvent, AgentUsage, ProviderId } from "../agents/types"
+import type { GmailService } from "../integrations/gmail"
 import {
   localDay,
   type Automation,
+  type AutomationDeliveryConfig,
   type AutomationProviderId,
   type AutomationRun,
   type Ledger,
@@ -32,6 +34,7 @@ export interface TaskServiceOptions {
   apiOrigin?: string
   dataDir?: string
   folders?: AuthorizedFoldersStore
+  gmail?: GmailService
   fetchImpl?: typeof fetch
   today?: () => string
 }
@@ -58,6 +61,7 @@ export class TaskService {
   private readonly apiOrigin: string
   private readonly fetchImpl: typeof fetch
   private readonly folders?: AuthorizedFoldersStore
+  private readonly gmail?: GmailService
   private readonly today: () => string
   private readonly defaultModelPath?: string
   private authToken: string | null = null
@@ -75,6 +79,7 @@ export class TaskService {
     this.apiOrigin = (opts.apiOrigin ?? "http://127.0.0.1:8018").replace(/\/+$/, "")
     this.fetchImpl = opts.fetchImpl ?? fetch
     this.folders = opts.folders
+    this.gmail = opts.gmail
     this.today = opts.today ?? (() => localDay())
     if (opts.dataDir) {
       this.defaultModelPath = join(opts.dataDir, "composer-default-model.json")
@@ -117,7 +122,7 @@ export class TaskService {
 
   async deliverExistingReport(
     reportId: string,
-    deliveryOverride?: { emailEnabled?: boolean; emailTo?: string | null; webhookUrl?: string | null },
+    deliveryOverride?: AutomationDeliveryConfig,
   ): Promise<ReportRecord> {
     const report = this.ledger.getReport(reportId)
     if (!report) throw new Error("Report not found")
@@ -126,8 +131,7 @@ export class TaskService {
     const outcome = await deliverReport({
       report,
       delivery,
-      apiOrigin: this.apiOrigin,
-      authToken: this.authToken,
+      gmail: this.gmail,
       fetchImpl: this.fetchImpl,
     })
     return (
@@ -217,8 +221,7 @@ export class TaskService {
               const deliveryOutcome = await deliverReport({
                 report: savedReport,
                 delivery: task.delivery,
-                apiOrigin: this.apiOrigin,
-                authToken: this.authToken,
+                gmail: this.gmail,
                 fetchImpl: this.fetchImpl,
               })
               savedReport =

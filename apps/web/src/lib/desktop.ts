@@ -118,7 +118,33 @@ export type DesktopAutomationProviderId = DesktopProviderId | "rookie"
 export interface DesktopAutomationDeliveryConfig {
   emailEnabled?: boolean
   emailTo?: string | null
+  emailMode?: "send" | "draft"
   webhookUrl?: string | null
+}
+
+export type DesktopGmailOAuthMode = "broker" | "custom"
+
+export interface DesktopGmailStatus {
+  connected: boolean
+  email: string | null
+  name: string | null
+  mode: DesktopGmailOAuthMode | null
+  connectedAt: string | null
+  hasCustomClient: boolean
+  customClientId: string | null
+  lastError: string | null
+}
+
+export interface DesktopGmailSendResult {
+  id: string
+  threadId?: string
+  to: string
+  mode: "send" | "draft"
+}
+
+export interface DesktopSaveCustomGmailClientInput {
+  clientId: string | null
+  clientSecret?: string | null
 }
 
 export interface DesktopAutomation {
@@ -379,6 +405,14 @@ export interface RookieDesktopBridge {
     listAuthorizedFolders(): Promise<string[]>
     pickAuthorizedFolder(): Promise<string[]>
     removeAuthorizedFolder(folder: string): Promise<string[]>
+  }
+  readonly gmail?: {
+    getStatus(): Promise<DesktopGmailStatus>
+    connect(): Promise<DesktopGmailStatus>
+    disconnect(): Promise<DesktopGmailStatus>
+    sendTestEmail(): Promise<DesktopGmailSendResult>
+    saveCustomClient(input: DesktopSaveCustomGmailClientInput): Promise<DesktopGmailStatus>
+    onChanged(listener: (status: DesktopGmailStatus) => void): () => void
   }
 }
 

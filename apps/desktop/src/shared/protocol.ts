@@ -4,6 +4,12 @@
 export type { AgentEvent, ProviderId, ProviderStatus } from "../main/agents/types"
 export type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 export type {
+  GmailOAuthMode,
+  GmailSendResult,
+  GmailStatus,
+  SaveCustomGmailClientInput,
+} from "../main/integrations/gmail"
+export type {
   Automation,
   AutomationDeliveryConfig,
   AutomationInput,
@@ -31,6 +37,11 @@ export type { AutomationRunEvent } from "../main/tasks/service"
 
 import type { ProviderId, ProviderStatus } from "../main/agents/types"
 import type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
+import type {
+  GmailSendResult,
+  GmailStatus,
+  SaveCustomGmailClientInput,
+} from "../main/integrations/gmail"
 import type {
   Automation,
   AutomationDeliveryConfig,
@@ -93,6 +104,12 @@ export const IPC = {
   filesListFolders: "rookie:files.listFolders",
   filesPickFolder: "rookie:files.pickFolder",
   filesRemoveFolder: "rookie:files.removeFolder",
+  gmailStatus: "rookie:gmail.status",
+  gmailConnect: "rookie:gmail.connect",
+  gmailDisconnect: "rookie:gmail.disconnect",
+  gmailTest: "rookie:gmail.test",
+  gmailSaveCustomClient: "rookie:gmail.saveCustomClient",
+  gmailChanged: "rookie:gmail.changed",
 } as const
 
 export type DesktopAppAction =
@@ -169,5 +186,13 @@ export interface RookieDesktopBridge {
     listAuthorizedFolders(): Promise<string[]>
     pickAuthorizedFolder(): Promise<string[]>
     removeAuthorizedFolder(folder: string): Promise<string[]>
+  }
+  readonly gmail: {
+    getStatus(): Promise<GmailStatus>
+    connect(): Promise<GmailStatus>
+    disconnect(): Promise<GmailStatus>
+    sendTestEmail(): Promise<GmailSendResult>
+    saveCustomClient(input: SaveCustomGmailClientInput): Promise<GmailStatus>
+    onChanged(listener: (status: GmailStatus) => void): () => void
   }
 }

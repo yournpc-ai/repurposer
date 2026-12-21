@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { useStudioHeader } from "@/components/StudioHeaderContext"
+import { GmailConnectorCard } from "@/components/settings/GmailConnectorCard"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card-clean"
@@ -45,6 +46,7 @@ import {
   type DesktopAutomationInput,
   type DesktopAutomationRun,
   type DesktopDaySummary,
+  type DesktopGmailStatus,
   type DesktopLeadRecord,
   type DesktopReportRecord,
   type DesktopTaskKind,
@@ -150,6 +152,8 @@ function AutomationsPage() {
     skipped: 0,
   })
   const [folders, setFolders] = useState<string[]>([])
+  const [gmailStatus, setGmailStatus] = useState<DesktopGmailStatus | null>(null)
+  const [connectingGmail, setConnectingGmail] = useState(false)
   const [loading, setLoading] = useState(true)
   const [creatingLeadId, setCreatingLeadId] = useState<string | null>(null)
   const [deliveringReportId, setDeliveringReportId] = useState<string | null>(null)
@@ -173,6 +177,7 @@ function AutomationsPage() {
   const [taskIncludeGit, setTaskIncludeGit] = useState(false)
   const [taskEmailEnabled, setTaskEmailEnabled] = useState(false)
   const [taskEmailTo, setTaskEmailTo] = useState("")
+  const [taskEmailMode, setTaskEmailMode] = useState<"send" | "draft">("send")
   const [taskWebhookUrl, setTaskWebhookUrl] = useState("")
   const [taskPrompt, setTaskPrompt] = useState("")
   const [savingTask, setSavingTask] = useState(false)
@@ -202,13 +207,14 @@ function AutomationsPage() {
       return
     }
     try {
-      const [tasksList, runsList, leadsList, sum, reportList, folderList] = await Promise.all([
+      const [tasksList, runsList, leadsList, sum, reportList, folderList, gmail] = await Promise.all([
         bridge.automations.list(),
         bridge.automations.listRuns(undefined, 25),
         bridge.leads.list(day),
         bridge.leads.summary(day),
         bridge.automations.listReports?.(30) ?? Promise.resolve([]),
         bridge.files?.listAuthorizedFolders() ?? Promise.resolve([]),
+        bridge.gmail?.getStatus() ?? Promise.resolve(null),
       ])
       setAutomations(tasksList)
       setRuns(runsList)
@@ -216,6 +222,7 @@ function AutomationsPage() {
       setSummary(sum)
       setReports(reportList)
       setFolders(folderList)
+      setGmailStatus(gmail)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
     } finally {
@@ -226,6 +233,11 @@ function AutomationsPage() {
   useEffect(() => {
     void refreshAll()
   }, [refreshAll])
+
+  useEffect(() => {
+    if (!bridge?.gmail) return
+    return bridge.gmail.onChanged((next) => setGmailStatus(next))
+  }, [bridge])
 
   // Subscribe to live automation run events from Electron main process
   useEffect(() => {
@@ -346,6 +358,7 @@ function AutomationsPage() {
       setTaskIncludeGit(false)
       setTaskEmailEnabled(false)
       setTaskEmailTo("")
+      setTaskEmailMode("send")
       setTaskWebhookUrl("")
       setTaskPrompt("")
     } else {
@@ -360,6 +373,7 @@ function AutomationsPage() {
       setTaskIncludeGit(task.includeGit)
       setTaskEmailEnabled(Boolean(task.delivery?.emailEnabled))
       setTaskEmailTo(task.delivery?.emailTo ?? "")
+      setTaskEmailMode(task.delivery?.emailMode === "draft" ? "draft" : "send")
       setTaskWebhookUrl(task.delivery?.webhookUrl ?? "")
       setTaskPrompt(task.prompt)
     }
@@ -398,6 +412,7 @@ function AutomationsPage() {
         ? {
             emailEnabled: taskEmailEnabled,
             emailTo: taskEmailTo.trim() || null,
+            emailMode: taskEmailMode,
             webhookUrl: taskWebhookUrl.trim() || null,
           }
         : null,
@@ -622,6 +637,20 @@ function AutomationsPage() {
       setFolders(next)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    }
+  }
+
+  const handleQuickConnectGmail = async () => {
+    if (!bridge?.gmail) return
+    setConnectingGmail(true)
+    try {
+      const next = await bridge.gmail.connect()
+      setGmailStatus(next)
+      toast.success(t("automations.gmail.connectedToast", { email: next.email ?? "Gmail" }))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    } finally {
+      setConnectingGmail(false)
     }
   }
 
@@ -1285,6 +1314,9 @@ function AutomationsPage() {
             </CardContent>
           </Card>
 
+          {/* Native Gmail OAuth Connector */}
+          <GmailConnectorCard onStatusChange={setGmailStatus} />
+
           {/* Authorized Local Media & Git Folders */}
           <Card>
             <CardHeader
@@ -1485,13 +1517,48 @@ function AutomationsPage() {
                   onChange={(e) => setTaskEmailEnabled(e.target.checked)}
                 />
                 {taskEmailEnabled ? (
-                  <TextField
-                    label={t("automations.task.deliveryEmailToLabel")}
-                    optional
-                    value={taskEmailTo}
-                    onChange={(e) => setTaskEmailTo(e.target.value)}
-                    placeholder={t("automations.task.deliveryEmailToPlaceholder")}
-                  />
+                  <div className="flex flex-col gap-3 rounded-lg border border-subtle bg-background/70 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        {gmailStatus?.connected && gmailStatus.email
+                          ? t("automations.gmail.connectedAs", { email: gmailStatus.email })
+                          : t("automations.gmail.connectRequiredHint")}
+                      </span>
+                      {!gmailStatus?.connected ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={connectingGmail}
+                          icon={<ExternalLink className="size-3.5" />}
+                          onClick={() => void handleQuickConnectGmail()}
+                        >
+                          {t("automations.gmail.connect")}
+                        </Button>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-foreground">
+                        {t("automations.task.deliveryEmailModeLabel")}
+                      </span>
+                      <SegmentedControl<"send" | "draft">
+                        size="sm"
+                        variant="tray"
+                        value={taskEmailMode}
+                        onChange={setTaskEmailMode}
+                        options={[
+                          { value: "send", label: t("automations.task.deliveryEmailModeSend") },
+                          { value: "draft", label: t("automations.task.deliveryEmailModeDraft") },
+                        ]}
+                      />
+                    </div>
+                    <TextField
+                      label={t("automations.task.deliveryEmailToLabel")}
+                      optional
+                      value={taskEmailTo}
+                      onChange={(e) => setTaskEmailTo(e.target.value)}
+                      placeholder={t("automations.task.deliveryEmailToPlaceholder")}
+                    />
+                  </div>
                 ) : null}
                 <TextField
                   label={t("automations.task.deliveryWebhookLabel")}

@@ -2,6 +2,7 @@
 // so every IPC argument is treated as untrusted input.
 
 import type { ProviderId } from "../agents/types"
+import type { SaveCustomGmailClientInput } from "../integrations/gmail"
 import type { AutomationDeliveryConfig, AutomationInput, AutomationProviderId, LeadPatch, TaskKind } from "../ledger/store"
 import { LOCAL_PROVIDERS, type LocalLlmProviderId } from "../models/catalog"
 import type { LocalTurnImageInput, StartLocalTurnInput } from "../sessions/types"
@@ -62,12 +63,29 @@ export function deliveryConfig(value: unknown): AutomationDeliveryConfig | null 
   const emailEnabled = flag(d.emailEnabled, "emailEnabled")
   const emailTo = nullableText(d.emailTo, "emailTo", 254)
   if (emailTo && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailTo)) fail("Invalid emailTo")
+  let emailMode: "send" | "draft" | undefined = undefined
+  if (d.emailMode !== undefined && d.emailMode !== null) {
+    if (d.emailMode === "send" || d.emailMode === "draft") emailMode = d.emailMode
+    else fail("Invalid emailMode")
+  }
   const webhookUrl = nullableText(d.webhookUrl, "webhookUrl", 2048)
   if (webhookUrl && !/^https?:\/\//i.test(webhookUrl)) fail("webhookUrl must be http(s)")
   return {
     ...(emailEnabled !== undefined ? { emailEnabled } : {}),
     ...(emailTo !== undefined ? { emailTo } : {}),
+    ...(emailMode !== undefined ? { emailMode } : {}),
     ...(webhookUrl !== undefined ? { webhookUrl } : {}),
+  }
+}
+
+export function saveCustomGmailClientInput(value: unknown): SaveCustomGmailClientInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("Invalid Gmail client settings")
+  const v = value as Record<string, unknown>
+  const clientId = nullableText(v.clientId, "clientId", 256) ?? null
+  const clientSecret = v.clientSecret === undefined ? undefined : (nullableText(v.clientSecret, "clientSecret", 512) ?? null)
+  return {
+    clientId,
+    ...(clientSecret !== undefined ? { clientSecret } : {}),
   }
 }
 

@@ -15,14 +15,14 @@ from uuid import UUID, uuid4
 import httpx
 import jwt
 import structlog
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
 from jwt.algorithms import RSAAlgorithm
 from pydantic import BaseModel
 from sqlalchemy import delete
 
 from app.config import settings as app_settings
-from app.dependencies import DBDep
+from app.dependencies import DBDep, get_current_user_required
 from app.models.tables import LoginSession, User, now_utc
 from app.platform.auth import JWT_ALGORITHM, create_access_token, get_or_create_user, session_claims
 from app.platform.billing import get_or_create_wallet
@@ -46,6 +46,12 @@ _STATE_TTL_MINUTES = 10
 _EXCHANGE_TTL_SECONDS = 90
 # Single-use jti cache bounded by expiry (in-process replay guard on 90s codes).
 _CONSUMED_EXCHANGE_JTIS: dict[str, float] = {}
+# Single-use short-lived Gmail token exchange cache (never persisted to DB; bound to PKCE challenge).
+_PENDING_GMAIL_EXCHANGES: dict[str, dict[str, Any]] = {}
+_GMAIL_OAUTH_SCOPES = (
+    "openid email https://www.googleapis.com/auth/gmail.send "
+    "https://www.googleapis.com/auth/gmail.compose"
+)
 
 _GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 _GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
@@ -136,6 +142,183 @@ def _prune_consumed(now_ts: float) -> None:
     expired = [jti for jti, exp in _CONSUMED_EXCHANGE_JTIS.items() if exp <= now_ts]
     for jti in expired:
         _CONSUMED_EXCHANGE_JTIS.pop(jti, None)
+    expired_gmail = [k for k, v in _PENDING_GMAIL_EXCHANGES.items() if float(v.get("exp", 0)) <= now_ts]
+    for k in expired_gmail:
+        _PENDING_GMAIL_EXCHANGES.pop(k, None)
+
+
+def _google_oauth_credentials_configured() -> bool:
+    return bool(app_settings.google_client_id.strip() and app_settings.google_client_secret.strip())
+
+
+async def _exchange_google_gmail_code(code: str, redirect_uri: str) -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=15.0, trust_env=True) as client:
+        token_res = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": app_settings.google_client_id.strip(),
+                "client_secret": app_settings.google_client_secret.strip(),
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+        )
+        token_res.raise_for_status()
+        tokens = token_res.json()
+        access_token = str(tokens.get("access_token") or "").strip()
+        if not access_token:
+            raise ValueError("Missing Google access token")
+
+        info_res = await client.get(
+            "https://openidconnect.googleapis.com/v1/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        info_res.raise_for_status()
+        info = info_res.json()
+        email = str(info.get("email") or "").strip().lower()
+        if not email or info.get("email_verified") is False:
+            raise ValueError("Google account has no verified email")
+        name = str(info.get("name") or "").strip() or None
+        raw_scopes = str(tokens.get("scope") or "").split()
+        return {
+            "email": email,
+            "name": name,
+            "access_token": access_token,
+            "refresh_token": str(tokens.get("refresh_token") or "").strip() or None,
+            "expires_in": int(tokens.get("expires_in") or 3600),
+            "scopes": raw_scopes,
+        }
+
+
+class GmailExchangeRequest(BaseModel):
+    code: str
+    code_verifier: str
+
+
+class GmailExchangeResponse(BaseModel):
+    email: str
+    name: str | None = None
+    access_token: str
+    refresh_token: str | None = None
+    expires_in: int
+    scopes: list[str]
+
+
+class GmailRefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class GmailRefreshResponse(BaseModel):
+    access_token: str
+    expires_in: int
+    scopes: list[str]
+
+
+@oauth_router.get("/oauth/gmail/start")
+async def gmail_oauth_start(
+    request: Request,
+    code_challenge: str = Query(...),
+    desktop_state: str = Query(...),
+    loopback_port: int = Query(..., ge=1024, le=65535),
+):
+    """Start Desktop Gmail OAuth via Google, reusing the registered Google callback URI."""
+    if not _google_oauth_credentials_configured():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Google OAuth is not configured on this server",
+        )
+    if not _PKCE_CHALLENGE_RE.fullmatch(code_challenge):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid PKCE challenge")
+    if not _DESKTOP_STATE_RE.fullmatch(desktop_state):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid desktop state")
+
+    api_origin = _public_api_origin(request)
+    redirect_uri = f"{api_origin}/api/v1/auth/oauth/google/callback"
+    state = _sign_oauth_token(
+        {
+            "kind": "gmail_oauth_state",
+            "provider": "google",
+            "redirect_uri": redirect_uri,
+            "code_challenge": code_challenge,
+            "desktop_state": desktop_state,
+            "loopback_port": loopback_port,
+            "nonce": secrets.token_hex(12),
+        },
+        ttl=timedelta(minutes=_STATE_TTL_MINUTES),
+    )
+    params = urlencode(
+        {
+            "client_id": app_settings.google_client_id.strip(),
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": _GMAIL_OAUTH_SCOPES,
+            "access_type": "offline",
+            "include_granted_scopes": "true",
+            "prompt": "consent select_account",
+            "state": state,
+        }
+    )
+    return RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{params}", status_code=302)
+
+
+@oauth_router.post("/oauth/gmail/exchange", response_model=GmailExchangeResponse)
+async def gmail_oauth_exchange(body: GmailExchangeRequest) -> GmailExchangeResponse:
+    """Exchange a single-use PKCE-bound code for Desktop Gmail OAuth tokens (stored locally in Keychain)."""
+    now_ts = datetime.now(UTC).timestamp()
+    _prune_consumed(now_ts)
+    code_key = body.code.strip()
+    entry = _PENDING_GMAIL_EXCHANGES.get(code_key)
+    if not entry:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired Gmail exchange code")
+
+    verifier = body.code_verifier.strip()
+    if not _PKCE_VERIFIER_RE.fullmatch(verifier) or not secrets.compare_digest(
+        _pkce_s256(verifier), str(entry["code_challenge"])
+    ):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid PKCE verifier")
+
+    _PENDING_GMAIL_EXCHANGES.pop(code_key, None)
+    bundle = entry["bundle"]
+    return GmailExchangeResponse(**bundle)
+
+
+@oauth_router.post("/oauth/gmail/refresh", response_model=GmailRefreshResponse)
+async def gmail_oauth_refresh(
+    body: GmailRefreshRequest,
+    _current_user: User = Depends(get_current_user_required),
+) -> GmailRefreshResponse:
+    """Refresh a Desktop Gmail access token using the user's Keychain-held refresh token."""
+    if not _google_oauth_credentials_configured():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Google OAuth is not configured")
+    refresh_token = body.refresh_token.strip()
+    if not refresh_token or len(refresh_token) > 4096:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid refresh token")
+
+    async with httpx.AsyncClient(timeout=15.0, trust_env=True) as client:
+        res = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": app_settings.google_client_id.strip(),
+                "client_secret": app_settings.google_client_secret.strip(),
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+        )
+        if res.status_code >= 400:
+            logger.warning("gmail_oauth_refresh_failed", status=res.status_code)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Gmail token refresh failed; please reconnect Gmail.",
+            )
+        payload = res.json()
+    access_token = str(payload.get("access_token") or "").strip()
+    if not access_token:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Missing access token from Google")
+    return GmailRefreshResponse(
+        access_token=access_token,
+        expires_in=int(payload.get("expires_in") or 3600),
+        scopes=str(payload.get("scope") or "").split(),
+    )
 
 
 class OAuthProvidersResponse(BaseModel):
@@ -439,6 +622,46 @@ async def oauth_callback(
 ):
     """Complete OAuth callback, create/find the user, and redirect with a short-lived exchange code."""
     fallback_web = (app_settings.web_public_url or "http://localhost:3000").strip().rstrip("/")
+
+    # Handle Desktop Gmail OAuth connector callback (reuses Google's registered redirect URI).
+    gmail_claims = _decode_oauth_token(state, "gmail_oauth_state") if (state and provider == "google") else None
+    if gmail_claims:
+        loopback_port = int(gmail_claims.get("loopback_port") or 0)
+        desktop_state = str(gmail_claims.get("desktop_state") or "")
+        if not (1024 <= loopback_port <= 65535) or not desktop_state:
+            return _error_redirect(fallback_web, "invalid_state")
+        loopback_base = f"http://127.0.0.1:{loopback_port}/gmail/callback"
+        if error:
+            return RedirectResponse(
+                f"{loopback_base}?{urlencode({'error': 'cancelled' if error == 'access_denied' else error, 'state': desktop_state})}",
+                status_code=302,
+            )
+        if not code:
+            return RedirectResponse(
+                f"{loopback_base}?{urlencode({'error': 'invalid_callback', 'state': desktop_state})}",
+                status_code=302,
+            )
+        try:
+            bundle = await _exchange_google_gmail_code(code, str(gmail_claims.get("redirect_uri") or ""))
+        except Exception as exc:
+            logger.warning("gmail_oauth_exchange_failed", error=str(exc))
+            return RedirectResponse(
+                f"{loopback_base}?{urlencode({'error': 'gmail_oauth_failed', 'state': desktop_state})}",
+                status_code=302,
+            )
+        now_ts = datetime.now(UTC).timestamp()
+        _prune_consumed(now_ts)
+        exchange_id = secrets.token_urlsafe(32)
+        _PENDING_GMAIL_EXCHANGES[exchange_id] = {
+            "code_challenge": str(gmail_claims["code_challenge"]),
+            "bundle": bundle,
+            "exp": now_ts + _EXCHANGE_TTL_SECONDS,
+        }
+        return RedirectResponse(
+            f"{loopback_base}?{urlencode({'code': exchange_id, 'state': desktop_state})}",
+            status_code=302,
+        )
+
     claims = _decode_oauth_token(state, "oauth_state") if state else None
     desktop = bool(claims and claims.get("client") == "desktop")
     web_origin = str((claims or {}).get("web_origin") or fallback_web).rstrip("/")

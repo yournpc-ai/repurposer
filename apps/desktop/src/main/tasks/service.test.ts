@@ -5,6 +5,7 @@ import { join } from "node:path"
 import test from "node:test"
 
 import type { AgentRunner } from "../agents/runner"
+import type { GmailSendInput, GmailService } from "../integrations/gmail"
 import { Ledger } from "../ledger/store"
 import { TaskService, type AutomationRunEvent } from "./service"
 
@@ -23,11 +24,12 @@ function makeSseResponse(events: Array<{ event: string; data: unknown }>): Respo
   })
 }
 
-test("TaskService runs daily_report via Rookie API using Home Composer default model, saves report, and delivers Email + Webhook", async () => {
+test("TaskService runs daily_report via Rookie API using Home Composer default model, saves report, and delivers via native Gmail OAuth + Webhook", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rookie-tasksvc-"))
   const ledger = new Ledger(join(dir, "desktop.db"))
   const events: AutomationRunEvent[] = []
   const calls: Array<{ url: string; body: Record<string, unknown> }> = []
+  const gmailSent: GmailSendInput[] = []
 
   const fakeRunner = {
     run: () => {
@@ -37,9 +39,31 @@ test("TaskService runs daily_report via Rookie API using Home Composer default m
     disposeAll: async () => {},
   } as unknown as AgentRunner
 
+  const fakeGmail = {
+    getStatus: () => ({
+      connected: true,
+      email: "founder@gmail.com",
+      name: "Founder",
+      mode: "broker" as const,
+      connectedAt: "2026-12-21T00:00:00Z",
+      hasCustomClient: false,
+      customClientId: null,
+      lastError: null,
+    }),
+    sendEmail: async (input: GmailSendInput) => {
+      gmailSent.push(input)
+      return { id: "gmail_msg_1", to: input.to || "founder@gmail.com", mode: "send" as const }
+    },
+    createDraft: async (input: GmailSendInput) => {
+      gmailSent.push(input)
+      return { id: "gmail_draft_1", to: input.to || "founder@gmail.com", mode: "draft" as const }
+    },
+  } as unknown as GmailService
+
   const service = new TaskService(ledger, fakeRunner, dir, (ev) => events.push(ev), {
     apiOrigin: "http://127.0.0.1:8018",
     dataDir: dir,
+    gmail: fakeGmail,
     today: () => "2026-12-21",
     fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url)
@@ -59,9 +83,6 @@ test("TaskService runs daily_report via Rookie API using Home Composer default m
             },
           },
         ])
-      }
-      if (u.endsWith("/api/v1/automations/deliver-email")) {
-        return new Response(JSON.stringify({ sent: true, recipient: "boss@rookie.ai" }), { status: 200 })
       }
       if (u === "https://hooks.example.com/rookie") {
         return new Response("ok", { status: 200 })
@@ -96,6 +117,7 @@ test("TaskService runs daily_report via Rookie API using Home Composer default m
       delivery: {
         emailEnabled: true,
         emailTo: "boss@rookie.ai",
+        emailMode: "send",
         webhookUrl: "https://hooks.example.com/rookie",
       },
     })
@@ -120,6 +142,12 @@ test("TaskService runs daily_report via Rookie API using Home Composer default m
       assert.equal(doneEv.report.deliveredWebhook, true)
       assert.equal(doneEv.report.deliveryError, null)
     }
+
+    // Verify native Gmail service sent the email directly (no Resend API call)
+    assert.equal(gmailSent.length, 1)
+    assert.equal(gmailSent[0]?.to, "boss@rookie.ai")
+    assert.ok(gmailSent[0]?.subject.includes("每日复盘日报"))
+    assert.ok(!calls.some((c) => c.url.includes("deliver-email")))
 
     // Verify Rookie API received Home Composer's selected model & local leads context
     const runCall = calls.find((c) => c.url.endsWith("/api/v1/automations/run"))!

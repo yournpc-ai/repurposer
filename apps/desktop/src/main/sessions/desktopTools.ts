@@ -6,6 +6,7 @@ import { basename, extname, join, resolve, sep } from "node:path"
 import { promisify } from "node:util"
 
 import { resolveBinary } from "../agents/shellEnv"
+import type { GmailService } from "../integrations/gmail"
 import type { Ledger } from "../ledger/store"
 
 const execFileAsync = promisify(execFile)
@@ -125,6 +126,7 @@ export interface DesktopToolProviderOptions {
   folders: AuthorizedFoldersStore
   ledger: Ledger
   shellEnv: () => Promise<Record<string, string>>
+  gmail?: GmailService
   notify?: (title: string, body: string) => void
   fetchImpl?: typeof fetch
   antigravityBrainRoot?: string
@@ -238,6 +240,33 @@ export const DESKTOP_MCP_TOOLS: Array<Record<string, unknown>> = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
+  {
+    name: "desktop_gmail_status",
+    description:
+      "Check whether the user has connected their Gmail account natively in Rookie Desktop and return the connected email address. Zero credits.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  },
+  {
+    name: "desktop_gmail_create_draft",
+    description:
+      "Create a Gmail draft directly in the user's connected Gmail account (human-in-the-loop safe: saves as a draft, never sends without user review). Zero credits.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { type: "string", description: "Optional recipient email; defaults to the user's own connected Gmail." },
+        subject: { type: "string", minLength: 1, maxLength: 180 },
+        markdown: { type: "string", minLength: 1, maxLength: 50000, description: "Email body in Markdown." },
+      },
+      required: ["subject", "markdown"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
 ]
 
 const DESKTOP_TOOL_NAMES = new Set(DESKTOP_MCP_TOOLS.map((t) => String(t.name)))
@@ -332,6 +361,25 @@ export class DesktopMcpToolProvider {
           if (!body) return textResult({ error: "body is required" }, true)
           this.options.notify?.(title, body)
           return textResult({ sent: true, title, body })
+        }
+
+        case "desktop_gmail_status": {
+          if (!this.options.gmail) {
+            return textResult({ connected: false, email: null })
+          }
+          const st = this.options.gmail.getStatus()
+          return textResult({ connected: st.connected, email: st.email, mode: st.mode })
+        }
+
+        case "desktop_gmail_create_draft": {
+          if (!this.options.gmail) {
+            return textResult({ error: "Gmail integration is unavailable." }, true)
+          }
+          const subject = String(args.subject || "").trim()
+          const markdown = String(args.markdown || "").trim()
+          const to = typeof args.to === "string" && args.to.trim() ? args.to.trim() : null
+          const res = await this.options.gmail.createDraft({ to, subject, markdown })
+          return textResult(res)
         }
 
         default:

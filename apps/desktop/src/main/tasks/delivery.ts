@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { basename, join } from "node:path"
 import { promisify } from "node:util"
 
+import type { GmailService } from "../integrations/gmail"
 import type { AutomationDeliveryConfig, ReportRecord } from "../ledger/store"
 
 const execFileAsync = promisify(execFile)
@@ -77,14 +78,14 @@ export interface DeliverReportOutcome {
 }
 
 /**
- * Deliver a generated Markdown report via configured Email (Rookie backend Resend)
- * and/or Webhook (Slack / Feishu / Lark / DingTalk / Discord / Generic JSON).
+ * Deliver a generated Markdown report via Rookie Desktop's native Gmail OAuth connector
+ * (direct to `gmail.googleapis.com` as Send or Draft) and/or Webhook
+ * (Slack / Feishu / Lark / DingTalk / Discord / Generic JSON).
  */
 export async function deliverReport(options: {
   report: Pick<ReportRecord, "day" | "title" | "markdown">
   delivery: AutomationDeliveryConfig
-  apiOrigin: string
-  authToken: string | null
+  gmail?: GmailService | null
   fetchImpl?: typeof fetch
 }): Promise<DeliverReportOutcome> {
   const fetchFn = options.fetchImpl ?? fetch
@@ -93,30 +94,24 @@ export async function deliverReport(options: {
   let deliveredWebhook = false
 
   if (options.delivery.emailEnabled) {
-    if (!options.authToken) {
-      errors.push("Email delivery requires signing in to Rookie.")
+    if (!options.gmail || !options.gmail.getStatus().connected) {
+      errors.push("Gmail is not connected. Connect Gmail in Settings or Automations first.")
     } else {
       try {
-        const res = await fetchFn(`${options.apiOrigin.replace(/\/+$/, "")}/api/v1/automations/deliver-email`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${options.authToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            subject: `[Rookie] ${options.report.title} (${options.report.day})`,
-            markdown: options.report.markdown,
-            to_email: options.delivery.emailTo || null,
-          }),
-        })
-        if (!res.ok) {
-          const detail = await res.text().catch(() => "")
-          errors.push(`Email HTTP ${res.status}: ${detail.slice(0, 160)}`)
-        } else {
-          deliveredEmail = true
+        const subject = `[Rookie] ${options.report.title} (${options.report.day})`
+        const payload = {
+          to: options.delivery.emailTo || null,
+          subject,
+          markdown: options.report.markdown,
         }
+        if (options.delivery.emailMode === "draft") {
+          await options.gmail.createDraft(payload)
+        } else {
+          await options.gmail.sendEmail(payload)
+        }
+        deliveredEmail = true
       } catch (err) {
-        errors.push(`Email error: ${err instanceof Error ? err.message : String(err)}`)
+        errors.push(`Gmail error: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
   }

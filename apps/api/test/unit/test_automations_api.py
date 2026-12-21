@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.dependencies import get_current_user_required, get_db
 from app.metering import record_usage
-from app.platform.automations import _markdown_to_simple_html, automations_router
+from app.platform.automations import automations_router
 from app.providers.llm.base import ToolCall, ToolGeneration
 
 
@@ -179,13 +179,6 @@ async def test_automations_byok_daily_report_charges_zero_credits(monkeypatch):
     assert "# Daily Report" in result_ev["text"]
     assert result_ev["usage"]["creditsCharged"] == 0
     assert charge_called is False
-
-
-def test_markdown_to_simple_html_escapes_html_and_renders_links():
-    rendered = _markdown_to_simple_html("# Report <script>x</script>\n- [Show HN](https://news.ycombinator.com/item?id=1)")
-    assert "<script>" not in rendered
-    assert "&lt;script&gt;" in rendered
-    assert "href='https://news.ycombinator.com/item?id=1'" in rendered
 
 
 async def _async_val(val):
