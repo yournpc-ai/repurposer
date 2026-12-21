@@ -767,22 +767,6 @@ const zh: Resources = {
         shortName: "宣传视频",
         description: "用你的文案、网站、图片、真实视频、品牌和声音制作有依据的宣传片。",
       },
-      "pro-interview-cut": {
-        name: "专业访谈精剪", shortName: "专业访谈精剪",
-        description: "从访谈中剪出完整观点，留下支撑它的例证和限定条件。",
-      },
-      "story-talking-head": {
-        name: "故事与种草口播", shortName: "故事与种草口播",
-        description: "用现场细节串起经历、感受与推荐理由。",
-      },
-      "vox-editorial-explainer": {
-        name: "Vox 风格知识解说", shortName: "Vox 风格知识解说",
-        description: "用地图、图表或实拍标注串起问题、证据与结论。",
-      },
-      "paper-collage-explainer": {
-        name: "纸张拼贴解说", shortName: "纸张拼贴解说",
-        description: "用照片、剪报和手绘标注把材料之间的关系讲清楚。",
-      },
       "kinetic-typography": {
         name: "节奏动态排字", shortName: "节奏动态排字",
         description: "用字重、断行与入场时机表现一句话的语气。",

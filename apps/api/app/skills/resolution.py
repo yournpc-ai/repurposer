@@ -23,10 +23,6 @@ from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
 # | ``explicit_only``) directly in ``app/skills/<skill-id>/SKILL.md`` instead of editing
 # this file.
 _BUILTIN_VIDEO_CAPABILITIES = {
-    "pro-interview-cut": ("narration_alignment", "inspect_clip", "mixed_real_video"),
-    "story-talking-head": ("mixed_real_video", "generate_video"),
-    "vox-editorial-explainer": ("narration_alignment", "insert_shape"),
-    "paper-collage-explainer": ("native_motion_graphics", "extract_subject", "insert_shape"),
     "kinetic-typography": ("edit_text", "beat_led_typography"),
     "minimalist-product-ad": ("website_capture", "generate_video"),
     "beat-vlog": ("mixed_real_video", "audio_profile"),

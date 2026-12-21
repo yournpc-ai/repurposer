@@ -17,14 +17,14 @@ export type LandingGalleryItem = {
 export const LANDING_GALLERY: readonly LandingGalleryItem[] = [
   {
     id: "product-promo",
-    skill: { kind: "builtin", skill_id: "minimalist-product-ad", version: "1.1.0" },
+    skill: { kind: "builtin", skill_id: "minimalist-product-ad", version: "2.2.0" },
     videoUrl:
       "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-legitevi-49082075.mp4",
     posterUrl: "/gallery/showcase/product-promo.webp",
   },
   {
     id: "talking-head",
-    skill: { kind: "builtin", skill_id: "story-talking-head", version: "1.0.0" },
+    skill: null,
     videoUrl: RECIPE_ASSETS["highlight-clips-preview.mp4"],
     posterUrl: RECIPE_ASSETS["highlight-clips-poster.jpg"],
   },
@@ -37,7 +37,7 @@ export const LANDING_GALLERY: readonly LandingGalleryItem[] = [
   },
   {
     id: "knowledge-explainer",
-    skill: { kind: "builtin", skill_id: "vox-editorial-explainer", version: "1.0.0" },
+    skill: null,
     videoUrl: RECIPE_ASSETS["image-video-preview.mp4"],
     posterUrl: RECIPE_ASSETS["image-video-poster.jpg"],
   },
