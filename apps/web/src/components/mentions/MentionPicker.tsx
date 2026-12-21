@@ -175,16 +175,25 @@ export function MentionPicker({
   const viewport = window.visualViewport
   const viewportTop = viewport?.offsetTop ?? 0
   const viewportLeft = viewport?.offsetLeft ?? 0
-  const viewportWidth = viewport?.width ?? window.innerWidth
-  const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight)
+  const docWidth = document.documentElement.clientWidth || window.innerWidth
+  const viewportWidth = Math.min(docWidth, viewport?.width ?? docWidth)
+  const viewportHeight = viewport?.height ?? window.innerHeight
+  const viewportBottom = viewportTop + viewportHeight
   const anchorTop = Math.min(viewportBottom - 8, Math.max(viewportTop + 8, position.top))
   const anchorBottom = Math.max(viewportTop + 8, Math.min(viewportBottom - 8, position.bottom))
   const spaceAbove = anchorTop - viewportTop
   const spaceBelow = viewportBottom - anchorBottom
   const openAbove = spaceAbove >= 314 || spaceAbove > spaceBelow
-  const width = Math.min(384, viewportWidth - 16)
-  const height = Math.min(300, Math.max(0, (openAbove ? spaceAbove : spaceBelow) - 14))
-  const left = Math.max(viewportLeft + 8, Math.min(position.left, viewportLeft + viewportWidth - width - 8))
+  const isCompactViewport = viewportWidth < 640
+  const margin = isCompactViewport ? 12 : 8
+  const width = Math.max(220, Math.min(384, viewportWidth - margin * 2))
+  const height = Math.min(
+    isCompactViewport ? 280 : 300,
+    Math.max(140, (openAbove ? spaceAbove : spaceBelow) - 14),
+  )
+  const left = isCompactViewport
+    ? viewportLeft + Math.max(margin, Math.round((viewportWidth - width) / 2))
+    : Math.max(viewportLeft + margin, Math.min(position.left, viewportLeft + viewportWidth - width - margin))
   return createPortal(
     <div ref={panelRef} className="fixed z-50" inert={!present} aria-hidden={!present || undefined}
       style={{ width, left, top: openAbove ? anchorTop - 5 : anchorBottom + 5,

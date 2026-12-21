@@ -86,7 +86,12 @@ _REVIEW_VIDEO_TOOL = ChatTool(
 
 
 _LOAD_SKILL_TOOL = ChatTool(
-    name="load_skill", description="Read the selected skill_reference (use its skill_id or skill_version_id), or choose a method from available_skills when unbound.",
+    name="load_skill",
+    description=(
+        "Read the selected skill_reference (use its skill_id or skill_version_id), "
+        "or choose one or more matching craft methods from available_skills when unbound. "
+        "Prefer passing skill_ids=[...] to batch-load multiple relevant methods (up to 6) in one call."
+    ),
     params_model=LoadSkillArgs, terminal=False, batchable=True,
     presentation=ToolPresentation(kind="read", active_key="chat.activity.skillRead",
                                   done_key="chat.activity.skillReadDone", receipt_kind="skill_read"),
@@ -315,7 +320,7 @@ PLAN_TOOLS = [
         presentation=NATIVE_PRESENTATION,
         description=(
             "读完真实素材后、落风格帧和写整稿前，只要用户尚未选定情绪基调、叙事切口、品牌立场或听觉氛围——即使素材齐全或已给画幅、语种、时长等规格——也主动用 2–3 个具体有画面感的方案请用户定调（标 recommended_id 与跳过时的 default_path，完整交还决定用默认 inline=false 收尾）。"
-            "配乐或旁白音色决定片子气质时，先调 search_music / search_voices 查库，在选项里附 audio_ref: {kind: \"music\"|\"voice\", id} 让用户就地试听。"
+            "仅当用户已要求配乐/配音，或本问题本身在挑选 BGM / 旁白音色时，才先调 search_music / search_voices 查库并在对应选项附 audio_ref: {kind: \"music\"|\"voice\", id} 供就地试听；纯视觉或剪辑方向不要擅自塞入配乐。"
             "也用于核实关键事实、补料与澄清冲突；仅中途确认、答完继续原轮时传 inline=true。"
             "仅在用户已明说情绪与叙事方向、托付导演全权定调或要求跳过确认时直接呈稿。画幅、镜头拍法与字幕样式用可见可改的默认推荐，不拿参数问卷阻塞用户。"
         ),

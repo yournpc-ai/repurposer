@@ -256,9 +256,19 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
         return {"kind": "template", "count": len(bindings)}
 
     if tool_name == "configure_timeline":
-        preset = getattr(params, "style_preset", None)
-        if isinstance(preset, str) and preset:
-            return {"kind": "style", "preset": preset}
+        detail: dict[str, Any] = {"kind": "style"}
+        for attr, key in (
+            ("theme", "theme"),
+            ("backdrop_style", "backdrop"),
+            ("aspect", "aspect"),
+            ("canvas_bg", "canvas_bg"),
+            ("accent_color", "accent"),
+        ):
+            val = getattr(params, attr, None)
+            if isinstance(val, str) and val:
+                detail[key] = val
+        if len(detail) > 1:
+            return detail
         return None
 
     if tool_name == "set_color_grade":

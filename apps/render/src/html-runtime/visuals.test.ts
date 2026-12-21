@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { deriveTextParts, videoSpecSchema } from "@rookie/video-spec";
+import { deriveTextParts, videoSpecSchema, type VideoSpec } from "@rookie/video-spec";
 import type { AudioBusGroup } from "@rookie/html-runtime-contract";
 import { mediaBinaries } from "../ffmpeg";
 import { compileRuntimeBundle, describeRuntimeScenes } from "./compiler";
@@ -1348,5 +1348,98 @@ test("handheld camera wiggle at zoom=1 never exposes canvas background edge sliv
       const [r, g, b] = pxAt(x, y);
       assert.ok(r < 30 && g < 30 && b < 30, `frame ${f} ${edge} edge flashed bright background: rgb(${r},${g},${b})`);
     }
+  }
+});
+
+test("visual_fx.gradient_map maps luminance across stops, respects mix 0..1, and preserves PNG alpha=0", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-gmap-"));
+  const W = 240, H = 120;
+  const {ffmpeg} = await mediaBinaries();
+  const stickerPng = path.join(dir, "sticker.png");
+  // Left third: dark opaque (10,10,10,255); middle: white opaque (250,250,250,255); right: transparent (255,0,0,0)
+  const rgba = Buffer.alloc(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      if (x < 80) {
+        rgba[i] = 10; rgba[i + 1] = 10; rgba[i + 2] = 10; rgba[i + 3] = 255;
+      } else if (x < 160) {
+        rgba[i] = 250; rgba[i + 1] = 250; rgba[i + 2] = 250; rgba[i + 3] = 255;
+      } else {
+        rgba[i] = 255; rgba[i + 1] = 0; rgba[i + 2] = 0; rgba[i + 3] = 0;
+      }
+    }
+  }
+  const rawFile = path.join(dir, "sticker.raw");
+  await writeFile(rawFile, rgba);
+  await promisify(execFile)(ffmpeg, [
+    "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`,
+    "-i", rawFile, "-frames:v", "1", "-y", stickerPng,
+  ]);
+  const digest = createHash("sha256").update(await readFile(stickerPng)).digest("hex");
+
+  const makeSpec = (gradientMap: {stops: string[]; mix: number}, animMix?: number) => videoSpecSchema.parse({
+    family: "video", format: 1, width: W, height: H, fps: {num: 24, den: 1}, duration_frames: 6,
+    background: "#00FF00", sample_rate: 48000,
+    provenance: {composition_id: "4d32b964-15c4-4698-9cd8-b44105cc4651", composition_version_id: "dfa47897-c356-47e9-a6fb-b0511c29e42a", content_digest: hash},
+    tracks: [{
+      track_id: "v", kind: "visual", role: "main", order: 0,
+      clips: [{
+        clip_id: "sticker", scene_id: "s", start_frame: 0, end_frame: 6,
+        source: {url: "sticker.png", digest},
+        object: {
+          kind: "image", object_id: "sticker_obj", fit: "contain",
+          layout: {x: 0, y: 0, width: W, height: H},
+          transform: {x: 0, y: 0, scale: 1, rotation: 0, origin: "center"},
+          opacity: 1,
+          visual_fx: {gradient_map: gradientMap},
+        },
+        animations: animMix !== undefined
+          ? [{animation_id: "gmix", target_object_id: "sticker_obj", target_text_part_id: null, property: "fx.gradient_map_mix", keyframes: [{at: 0, value: animMix, easing: {kind: "linear"}}]}]
+          : [],
+      }],
+    }],
+    fonts: [],
+  });
+
+  const renderFrame = async (label: string, s: VideoSpec) => {
+    const sub = path.join(dir, label);
+    await mkdir(sub, {recursive: true});
+    const scenes = describeRuntimeScenes(s).map(({seed, ...sc}) => ({...sc, scene_digest: hash}));
+    const manifest = await compileRuntimeBundle(s, sub, {
+      mode: "export_offline", scenes, audioBuses: defaultAudioBuses,
+      resolveAsset: () => stickerPng,
+      runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash},
+    });
+    const render = await createCdpRenderer(sub, manifest, s);
+    const out = path.join(sub, "f0.png");
+    try { await render.capture([0], (_f, bytes) => writeFile(out, bytes)); }
+    finally { await render.close(); }
+    const rgb = (await promisify(execFile)(ffmpeg,
+      ["-v", "error", "-i", out, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"})).stdout;
+    return (x: number, y: number) => [...rgb.subarray((y * W + x) * 3, (y * W + x) * 3 + 3)];
+  };
+
+  try {
+    // Duotone dark indigo (#1D4E9E) -> warm red (#D94626) at mix=1
+    const pxFull = await renderFrame("full", makeSpec({stops: ["#1D4E9E", "#D94626"], mix: 1}));
+    const darkMapped = pxFull(40, 60);
+    const brightMapped = pxFull(120, 60);
+    const bgArea = pxFull(200, 60);
+    // Shadow should map close to #1D4E9E (29, 78, 158)
+    assert.ok(darkMapped[2] > darkMapped[0] + 60, `expected blue shadow, got rgb(${darkMapped})`);
+    // Highlight should map close to #D94626 (217, 70, 38)
+    assert.ok(brightMapped[0] > brightMapped[2] + 100, `expected red highlight, got rgb(${brightMapped})`);
+    // Transparent PNG region must let pure #00FF00 background show through cleanly (no tinting!)
+    assert.ok(bgArea[1] > 235 && bgArea[0] < 20 && bgArea[2] < 20, `expected transparent region showing #00FF00 bg, got rgb(${bgArea})`);
+
+    // mix=0 (via animation override) must leave original gray pixels untouched
+    const pxZero = await renderFrame("zero", makeSpec({stops: ["#1D4E9E", "#D94626"], mix: 1}, 0));
+    const darkOrig = pxZero(40, 60);
+    const brightOrig = pxZero(120, 60);
+    assert.ok(Math.abs(darkOrig[0] - darkOrig[2]) < 10 && darkOrig[0] < 25, `expected original dark pixel, got rgb(${darkOrig})`);
+    assert.ok(Math.abs(brightOrig[0] - brightOrig[2]) < 10 && brightOrig[0] > 235, `expected original bright pixel, got rgb(${brightOrig})`);
+  } finally {
+    await rm(dir, {recursive: true, force: true});
   }
 });

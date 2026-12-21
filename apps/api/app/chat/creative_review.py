@@ -738,6 +738,22 @@ def production_error(turn, name, args):
         return
     if name in {"search_stickers", "inspect_source_frames", "track_motion", "extract_frame"}:
         return
+    if name == "extract_subject":
+        # Local zero-credit still-frame cutouts (at_seconds or static source_id)
+        # are allowed pre-approval for style frames; windowed/clip video matting
+        # waits for production authorization.
+        items = getattr(args, "items", None) or [args]
+        if all(
+            getattr(it, "at_seconds", None) is not None
+            or (
+                getattr(it, "source_id", None) is not None
+                and getattr(it, "clip_id", None) is None
+                and getattr(it, "start_seconds", None) is None
+                and getattr(it, "end_seconds", None) is None
+            )
+            for it in items
+        ):
+            return
     if name == "review_video" and args.output_id:
         return
     if name in {"inspect_clip", "inspect_timeline"}:

@@ -9,7 +9,8 @@ import type { RuntimeManifest } from "@rookie/html-runtime-contract";
 import type { VideoSpec } from "@rookie/video-spec";
 import { mediaBinaries, runFfmpeg } from "../ffmpeg";
 import { bundleHandler } from "./bundle-server";
-import { createPage, launchChrome, type FrameFormat } from "./cdp";
+import { type FrameFormat } from "./cdp";
+import { openPooledPage, warmChromePool } from "./chrome-pool";
 import { frameReuse, isStaticProgramSource } from "./frame-state";
 import { frameIndexPath, type FrameIndex } from "./source-frames";
 export { resolveChrome } from "./cdp";
@@ -44,10 +45,16 @@ export function adaptiveShardLimit(spec: VideoSpec, options: RenderRangeOptions)
       if (clip.object.kind === "audio") continue;
       const fx = clip.object.visual_fx;
       if (
-        (fx && (fx.fisheye || fx.thermal || fx.posterize)) ||
+        (fx && (fx.fisheye || fx.thermal || fx.gradient_map || fx.posterize)) ||
         clip.primitives?.motion_blur ||
         (clip.object.kind === "adjustment" && (clip.object.blur_px ?? 0) > 0) ||
-        clip.animations.some(a => a.property === "fx.fisheye" || a.property === "fx.thermal" || a.property === "filter.motion_blur")
+        clip.animations.some(
+          a =>
+            a.property === "fx.fisheye" ||
+            a.property === "fx.thermal" ||
+            a.property === "fx.gradient_map_mix" ||
+            a.property === "filter.motion_blur",
+        )
       ) {
         hasHeavyClipFx = true;
         break;
@@ -191,23 +198,19 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
     }
     handler(req, res);
   });
-  let chrome: Awaited<ReturnType<typeof launchChrome>>;
   const close = async () => {
-    try { if (chrome) await chrome.close(); }
-    finally {
-      if (server.listening) {
-        const closed = once(server, "close");
-        server.close();
-        server.closeAllConnections();
-        await closed;
-      }
-      await fs.rm(scratch, { recursive: true, force: true });
+    if (server.listening) {
+      const closed = once(server, "close");
+      server.close();
+      server.closeAllConnections();
+      await closed;
     }
+    await fs.rm(scratch, { recursive: true, force: true });
   };
   try {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    chrome = await launchChrome(path.join(scratch, "profile"));
+    await warmChromePool();
   } catch (error) { await close(); throw error; }
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/${manifest.entry}`;
   const pageFrames = manifest.scenes.some(s => s.heavy_3d) ? 120 : 600;
@@ -232,7 +235,7 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
     const canReuse = contiguous && await (reusePlan ??= planReuse());
     for (let i = 0; i < frames.length; i += windowSize) {
       const window = frames.slice(i, i + windowSize);
-      const page = await createPage(chrome.endpoint, url, manifest.output.width, manifest.output.height, init);
+      const page = await openPooledPage(url, manifest.output.width, manifest.output.height, init);
       try {
         let previous: Buffer | undefined;
         let capturedFrames = 0, reusedFrames = 0;

@@ -48,7 +48,11 @@ class ProgramArgs(BaseModel):
     end_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, gt=0, allow_inf_nan=False, description="End of the drawing.")
     kind: Literal["html", "svg", "canvas2d", "webgl"] | None = Field(
         default=None,
-        description="Renderer kind. Required when creating; optional when updating an existing ProgramObject in place (inherits current kind).",
+        description=(
+            "Renderer kind. Required when creating; optional when updating an existing ProgramObject in place (inherits current kind). "
+            "Prefer 'html' (native CSS + offline Tailwind CSS v4 utilities & global theme tokens) or 'svg' (D3/crisp vectors) for UI cards, typography, and charts; "
+            "reserve 'canvas2d'/'webgl' for procedural particles, shaders, or pixel-level effects."
+        ),
     )
     layout: CanvasBoxArg | None = Field(
         default=None,
@@ -69,7 +73,7 @@ class ProgramArgs(BaseModel):
         exclude_if=lambda v: v is None,
         description="Optional short human-readable title for this graphic/scene in the video breakdown (e.g. 'Opening price curve').",
     )
-    asset_ids: list[UUID] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None,
+    asset_ids: list[UUID] | None = Field(default=None, max_length=24, exclude_if=lambda v: v is None,
                                         description="Fixed image snapshot IDs available as ctx.assets[id] (URL) and ctx.assetMeta[id] ({url, width, height, image}).")
     video_slots: list[ProgramVideoSlotArg] | None = Field(
         default=None,
@@ -111,7 +115,11 @@ class ProgramArgs(BaseModel):
         "clip any scrolling/bounded viewport with ctx.save()/ctx.rect()/ctx.clip() (or HTML overflow:hidden) so moving items never bleed into headers or safeArea, and place curve/chart labels via measureText() on the clear side with >=24px clearance from paths; "
         "rand(seed?) & noise2D(x, y, seed?) (deterministic RNG/noise); "
         "assets (URL map), assetMeta ({url, width, height, image}), videos (named frame-synced video slots: ctx.videos[name] = {url, width, height, source, currentTime}; HTML programs also auto-mount <div data-video-slot=\"name\">), libs {motion, rough, d3, THREE (webgl only)}, el, and ctx2d. "
-        "Note: for canvas2d, ctx.root === ctx.ctx2d and ctx.canvas is the HTMLCanvasElement; for html/svg, ctx.root is the element; for webgl, ctx.root is the canvas. "
+        "HTML programs natively support offline Tailwind CSS v4 utility classes (flex, grid, gap-*, p-*, rounded-*, text-*, font-*, backdrop-blur-*, arbitrary values) "
+        "plus global project theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, text-accent-secondary, border-line, font-display, font-sans) — "
+        "use Tailwind classes for crisp layout/spacing/theme consistency and inline style only for per-frame animated values (opacity, transform, dynamic widths). "
+        "Note: ctx.root is a fresh empty node on every frame — build DOM/HTML unconditionally on each render(ctx) call (never guard DOM creation behind ctx.state). "
+        "For canvas2d, ctx.root === ctx.ctx2d and ctx.canvas is the HTMLCanvasElement; for html/svg, ctx.root is the element; for webgl, ctx.root is the canvas. "
         "Audited with a 3-frame smoke test on save. Never use Math.random/Date/performance/fetch; use ctx.rand()/ctx.noise2D() and ctx.localTime/ctx.localFrame. "
         "Prefer Motion for all animation: import { transform, spring, easeOut } from 'motion' or use ctx.libs.motion. "
         "Sample transform([0, .5], [0, 1], {ease: easeOut})(ctx.localTime) or spring({keyframes:[0,1]}).next(ctx.localTime*1000).value. "

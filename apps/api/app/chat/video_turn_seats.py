@@ -1,5 +1,6 @@
 """Project video observations, scoped confirmations and delivery facts."""
 
+import asyncio
 import base64
 import json
 import re
@@ -265,7 +266,9 @@ async def _review_saved_draft(turn, args):
     )
     from app.tools.video.review import (
         REVIEW_VIDEO_MAX_BYTES,
+        REVIEW_VIDEO_MAX_DURATION_SECONDS,
         build_draft_review_dossier,
+        fit_review_video_bytes,
         review_video_input,
         reviewer_supports_video,
         run_preview_director_review,
@@ -387,7 +390,7 @@ async def _review_saved_draft(turn, args):
                 execution["changes"] = changes_since(prior, ver, issues)
 
     # Cache the MP4 alongside the editor's preview, before adding round-specific focus frames.
-    if (not args.at_seconds and duration <= 90.0 and reviewer_supports_video()
+    if (not args.at_seconds and duration <= REVIEW_VIDEO_MAX_DURATION_SECONDS and reviewer_supports_video()
             and not any(item.type == MediaInputType.VIDEO for item in media)):
         try:
             video = await render_preview(spec)
@@ -395,8 +398,9 @@ async def _review_saved_draft(turn, args):
             structlog.get_logger().warning("review_video_preview_failed", version_id=str(version_id),
                                            error=type(exc).__name__)
         else:
-            if video and len(video) <= REVIEW_VIDEO_MAX_BYTES:
-                media = (review_video_input(video), *media)
+            fitted = await asyncio.to_thread(fit_review_video_bytes, video, REVIEW_VIDEO_MAX_BYTES)
+            if fitted:
+                media = (review_video_input(fitted), *media)
                 evidence = {**evidence, "visual_evidence_mode": "native_video_stream"}
                 turn._editor_last_preview_bundle.update(media=media, evidence=evidence)
 
@@ -609,49 +613,88 @@ async def load_skill_seat(db, project, turn, args: LoadSkillArgs) -> ToolObserva
     from app.skills.resolution import SkillResolutionError, is_internal_craft_skill, resolve_method
     from app.skills.store import SkillNotFoundError
 
-    try:
-        option = await resolve_method(db, owner_id=project.user_id, skill_id=args.skill_id, binding=turn.explicit_skill)
-        reference = option.reference
-        key = reference.model_dump_json()
-        package = turn._skill_package_sessions.get(key)
-        creative = None
-        if isinstance(reference, ExternalSkillReference):
-            creative = turn.skill_creative_contexts.get(reference.skill_version_id)
-            if creative is None:
-                creative = await load_skill_creative_context(
-                    db, owner_id=project.user_id, skill_version_id=reference.skill_version_id,
-                )
-            if package is not None and package is not creative.package:
-                from dataclasses import replace
-                creative = replace(creative, package=package)
-            package = creative.package
-        elif package is None and settings.managed_skill_versions.get(option.skill_id):
-            package = SkillPackageSession(open_builtin_skill_package(option.skill_id, reference.version))
-        if package is not None and key not in turn._skill_package_sessions:
-            await _restore_skill_reads(db, project, package, reference)
-        instructions = await package.read_initial(["SKILL.md"]) if package else SKILL_REGISTRY[option.skill_id].body
-    except (SkillResolutionError, SkillNotFoundError, SkillPackageError):
+    requested_ids = args.resolved_skill_ids()
+    loaded: list[dict[str, Any]] = []
+    errors: list[str] = []
+    primary_receipt: SkillReadReceipt | None = None
+    for requested_id in requested_ids:
+        try:
+            option = await resolve_method(db, owner_id=project.user_id, skill_id=requested_id, binding=turn.explicit_skill)
+            reference = option.reference
+            key = reference.model_dump_json()
+            package = turn._skill_package_sessions.get(key)
+            creative = None
+            if isinstance(reference, ExternalSkillReference):
+                creative = turn.skill_creative_contexts.get(reference.skill_version_id)
+                if creative is None:
+                    creative = await load_skill_creative_context(
+                        db, owner_id=project.user_id, skill_version_id=reference.skill_version_id,
+                    )
+                if package is not None and package is not creative.package:
+                    from dataclasses import replace
+                    creative = replace(creative, package=package)
+                package = creative.package
+            elif package is None and settings.managed_skill_versions.get(option.skill_id):
+                package = SkillPackageSession(open_builtin_skill_package(option.skill_id, reference.version))
+            if package is not None and key not in turn._skill_package_sessions:
+                await _restore_skill_reads(db, project, package, reference)
+            instructions = await package.read_initial(["SKILL.md"]) if package else SKILL_REGISTRY[option.skill_id].body
+        except (SkillResolutionError, SkillNotFoundError, SkillPackageError):
+            if len(requested_ids) == 1:
+                return ToolObservation("Skill is unavailable for this opening.", ok=False)
+            errors.append(requested_id)
+            continue
+        is_internal_craft = is_internal_craft_skill(option.skill_id)
+        if not is_internal_craft or turn.skill is None:
+            turn.skill = reference
+            if getattr(turn, "_conversation_context", None) is not None:
+                turn._conversation_context.skill_reference = reference.model_dump(mode="json")
+        if creative is not None:
+            turn.skill_creative_contexts[reference.skill_version_id] = creative
+        if package:
+            turn._skill_package_sessions[key] = package
+        receipt = SkillReadReceipt(
+            package_identity=package.receipt_identity(reference) if package else key,
+            skill_reference=reference.model_dump(mode="json"), owner_id=str(project.user_id),
+            reads=package.provenance["reads"] if package else [], media_files=package.media_files if package else 0,
+        )
+        if primary_receipt is None or not is_internal_craft:
+            primary_receipt = receipt
+        loaded.append({
+            "skill_id": option.skill_id,
+            "name": option.name,
+            "version": reference.version if isinstance(reference, BuiltInSkillReference) else option.version_number,
+            "source": reference.kind,
+            "description": option.description,
+            "instructions": instructions,
+            "package_tools_available": isinstance(turn.explicit_skill, ExternalSkillReference) and package is not None,
+        })
+
+    if not loaded:
         return ToolObservation("Skill is unavailable for this opening.", ok=False)
-    is_internal_craft = is_internal_craft_skill(option.skill_id)
-    if not is_internal_craft or turn.skill is None:
-        turn.skill = reference
-        if getattr(turn, "_conversation_context", None) is not None:
-            turn._conversation_context.skill_reference = reference.model_dump(mode="json")
-    if creative is not None:
-        turn.skill_creative_contexts[reference.skill_version_id] = creative
-    if package:
-        turn._skill_package_sessions[key] = package
-    receipt = SkillReadReceipt(
-        package_identity=package.receipt_identity(reference) if package else key,
-        skill_reference=reference.model_dump(mode="json"), owner_id=str(project.user_id),
-        reads=package.provenance["reads"] if package else [], media_files=package.media_files if package else 0,
-    )
-    return ToolObservation(json.dumps({
-        "skill_id": option.skill_id, "name": option.name,
-        "version": reference.version if isinstance(reference, BuiltInSkillReference) else option.version_number,
-        "source": reference.kind, "description": option.description, "instructions": instructions,
-        "package_tools_available": isinstance(turn.explicit_skill, ExternalSkillReference) and package is not None,
-    }, ensure_ascii=False), context_lifetime="turn", receipt=receipt)
+    if len(requested_ids) == 1:
+        return ToolObservation(json.dumps(loaded[0], ensure_ascii=False), context_lifetime="turn", receipt=primary_receipt)
+    sections = [
+        f"=== {item['skill_id']} (v{item['version']}) ===\n{item['instructions']}"
+        for item in loaded
+    ]
+    payload: dict[str, Any] = {
+        "skills": [
+            {
+                "skill_id": item["skill_id"],
+                "name": item["name"],
+                "version": item["version"],
+                "source": item["source"],
+                "description": item["description"],
+                "package_tools_available": item["package_tools_available"],
+            }
+            for item in loaded
+        ],
+        "instructions": "\n\n".join(sections),
+    }
+    if errors:
+        payload["unavailable_skill_ids"] = errors
+    return ToolObservation(json.dumps(payload, ensure_ascii=False), context_lifetime="turn", receipt=primary_receipt)
 
 
 async def skill_read_seat(

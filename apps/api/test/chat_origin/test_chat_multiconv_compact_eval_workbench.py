@@ -363,7 +363,7 @@ async def test_multi_conversation_compact_feedback_and_workbench_api(database, m
                 opening_row.turn_state = "in_flight"
                 await db.commit()
                 with bind_progress("wb-create", None):
-                    await timeline_edit(db, turn_wb, "configure_timeline", {"name":"Workbench Film","style_preset":"institutional_dark"}, call_id="configure")
+                    await timeline_edit(db, turn_wb, "configure_timeline", {"name":"Workbench Film","theme":"dark","canvas_bg":"#0B0D12"}, call_id="configure")
                     created_wb = await timeline_edit(db, turn_wb, "insert_text", {"text":"Workbench Ready","start_seconds":0,"end_seconds":4})
                 opening_row.turn_state = "settled"
 
@@ -426,7 +426,7 @@ async def test_multi_conversation_compact_feedback_and_workbench_api(database, m
             wb = r_wb.json()
             assert wb["project"]["id"] == str(project_id)
             assert len(wb["compositions"]) == 1
-            assert wb["compositions"][0]["versions"][0]["style_preset"] == "institutional_dark"
+            assert wb["compositions"][0]["versions"][0]["style_preset"] == "custom"
             assert wb["compositions"][0]["versions"][0]["is_head"] is True
             assert len(wb["assets"]) == 2
             labels = {job["job_id"]: job["label_key"] for job in wb["active_jobs"]}

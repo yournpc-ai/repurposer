@@ -922,7 +922,7 @@ class PlanAskArgs(BaseModel):
     @classmethod
     def _read_tolerance(cls, data: Any) -> Any:
         cleaned = _drop_bad_brief(
-            tolerate_null_keys(data, "options", "items", "default_path", "slot", "material_text", "material_urls", "recommended_id", "pending_disposition", "input_kind", "upload")
+            tolerate_null_keys(data, "options", "items", "default_path", "slot", "material_text", "material_urls", "recommended_id", "pending_disposition", "input_kind", "upload", "framing")
         )
         if isinstance(cleaned, dict):
             rec = cleaned.get("recommended_id")
@@ -936,6 +936,11 @@ class PlanAskArgs(BaseModel):
 
     question: str = Field(
         description="仅用界面语言写问题或问题组标题，不附引言或默认路径说明。"
+    )
+    framing: str | None = Field(
+        default=None,
+        max_length=1200,
+        description="可选：展示在问题卡上方的 1–2 句简短发现与推荐开场白（使用用户语言）。若工具调用同轮正文留空，将展示此字段。",
     )
     input_kind: Literal["choice", "upload"] = Field(
         default="choice",
@@ -1365,9 +1370,64 @@ class ReviseVideoArgs(BaseModel):
 
 class LoadSkillArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    skill_id: str = Field(min_length=1, max_length=120, description=(
-        "Skill ID from available_skills (built-in slug such as 'beat-vlog' or an owned external skill UUID/slug)."
-    ))
+    skill_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        description=(
+            "Single skill ID from available_skills (built-in slug such as 'beat-vlog' or an owned external skill UUID/slug)."
+        ),
+    )
+    skill_ids: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=6,
+        description=(
+            "Optional batch of up to 6 skill IDs from available_skills to load in one call. "
+            "Duplicates are removed while preserving order."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _validate_skill_ids(self) -> "LoadSkillArgs":
+        merged: list[str] = []
+        seen: set[str] = set()
+        raw_items: list[str] = []
+        if self.skill_id is not None:
+            raw_items.append(self.skill_id)
+        if self.skill_ids is not None:
+            raw_items.extend(self.skill_ids)
+        for item in raw_items:
+            cleaned = item.strip()
+            if not cleaned or len(cleaned) > 120:
+                raise ValueError("Each skill ID must be a non-empty string of at most 120 characters.")
+            if cleaned not in seen:
+                seen.add(cleaned)
+                merged.append(cleaned)
+        if not merged:
+            raise ValueError("Provide skill_id or skill_ids.")
+        if len(merged) > 6:
+            raise ValueError("At most 6 unique skill IDs can be loaded in one call.")
+        self.skill_id = merged[0] if len(merged) == 1 and self.skill_ids is None else self.skill_id
+        self.skill_ids = merged if self.skill_ids is not None else None
+        return self
+
+    def resolved_skill_ids(self) -> list[str]:
+        """Return deduplicated requested skill IDs preserving order."""
+        merged: list[str] = []
+        seen: set[str] = set()
+        if self.skill_id is not None:
+            cleaned = self.skill_id.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                merged.append(cleaned)
+        if self.skill_ids is not None:
+            for item in self.skill_ids:
+                cleaned = item.strip()
+                if cleaned and cleaned not in seen:
+                    seen.add(cleaned)
+                    merged.append(cleaned)
+        return merged
 
 
 class ShowVideoPresetsArgs(BaseModel):
@@ -1455,7 +1515,6 @@ class ShowMusicCandidatesArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: str | None = Field(default=None, max_length=200)
-    style_preset: str | None = Field(default=None, max_length=64)
     mood: str | None = Field(default=None, max_length=64)
     tags: list[str] | None = Field(default=None, max_length=12)
     pending_disposition: Literal["answer", "skip", "none"] = "none"
@@ -1463,7 +1522,7 @@ class ShowMusicCandidatesArgs(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _read_tolerance(cls, data: Any) -> Any:
-        return tolerate_null_keys(data, "query", "style_preset", "mood", "tags", "pending_disposition")
+        return tolerate_null_keys(data, "query", "mood", "tags", "pending_disposition")
 
 
 class SelectMusicArgs(BaseModel):
@@ -1487,7 +1546,6 @@ class ShowVoiceCandidatesArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     language: str | None = Field(default=None, max_length=16)
-    style_preset: str | None = Field(default=None, max_length=64)
     tone: str | None = Field(default=None, max_length=64)
     query: str | None = Field(default=None, max_length=200)
     pending_disposition: Literal["answer", "skip", "none"] = "none"
@@ -1495,7 +1553,7 @@ class ShowVoiceCandidatesArgs(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _read_tolerance(cls, data: Any) -> Any:
-        return tolerate_null_keys(data, "language", "style_preset", "tone", "query", "pending_disposition")
+        return tolerate_null_keys(data, "language", "tone", "query", "pending_disposition")
 
 
 class SelectVoiceArgs(BaseModel):

@@ -164,10 +164,26 @@ async def fetch_text(url: str, *, max_chars: int = FETCH_TEXT_CAP) -> str:
     if _host_blocked(url):
         return ""
     try:
-        async with httpx.AsyncClient(
-            timeout=20.0, follow_redirects=True, trust_env=True
-        ) as client:
-            resp = await client.get(url, headers=_HEADERS)
+        try:
+            async with httpx.AsyncClient(
+                timeout=20.0, follow_redirects=True, trust_env=True
+            ) as client:
+                resp = await client.get(url, headers=_HEADERS)
+        except httpx.HTTPError as exc:
+            from app.tools.research.capture import (
+                _build_aia_ssl_context,
+                _is_missing_intermediate_ssl_error,
+            )
+
+            if not _is_missing_intermediate_ssl_error(exc):
+                return ""
+            aia_ctx = await _build_aia_ssl_context(url)
+            if aia_ctx is None:
+                return ""
+            async with httpx.AsyncClient(
+                timeout=20.0, follow_redirects=True, trust_env=True, verify=aia_ctx
+            ) as client:
+                resp = await client.get(url, headers=_HEADERS)
         if resp.status_code != 200:
             return ""
         if _host_blocked(str(resp.url)):

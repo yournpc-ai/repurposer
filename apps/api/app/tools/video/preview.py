@@ -888,11 +888,21 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
     if len(candidates) > 6:
         candidates = [candidates[round(i * (len(candidates) - 1) / 5)] for i in range(6)]
 
+    # Mid-edit preview() is for fast spot-checks (key frames + pixel_readchecks +
+    # 4-bus loudness). Full-length native MP4 video streaming belongs to
+    # review_video() (up to 300s); attaching a multi-minute MP4 on every mid-edit
+    # preview() call inflates main-loop payload size and latency 5x.
+    PREVIEW_NATIVE_VIDEO_MAX_DURATION_SECONDS = 18.0
     if len(previews) == 1 and supports_video:
         spec = previews[0]["video_spec"]
         bounds = previews[0]["scope"]["source_range_seconds"]
         duration_seconds = float(bounds["end"] - bounds["start"])
-        if duration_seconds <= 60.0:
+        from app.tools.video.review import (
+            REVIEW_VIDEO_MAX_BYTES,
+            fit_review_video_bytes,
+        )
+
+        if duration_seconds <= PREVIEW_NATIVE_VIDEO_MAX_DURATION_SECONDS:
             import asyncio
 
             fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
@@ -910,15 +920,18 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
                 resp = (await _preview_request("preview-frames", spec, frames=[])).json()
                 return resp.get("audio") or {}
 
-            video_bytes, audio_levels = await asyncio.gather(_fetch_video(), _fetch_audio_only())
-            if video_bytes and len(video_bytes) <= 12 * 1024 * 1024:
+            raw_video_bytes, audio_levels = await asyncio.gather(_fetch_video(), _fetch_audio_only())
+            video_bytes = await asyncio.to_thread(
+                fit_review_video_bytes, raw_video_bytes, REVIEW_VIDEO_MAX_BYTES
+            )
+            if video_bytes:
                 has_audio = False
                 try:
                     with av.open(io.BytesIO(video_bytes)) as container:
                         has_audio = bool(container.streams.audio)
                 except av.FFmpegError:
                     pass
-                decoded_samples = _decode_mp4_sample_frames(video_bytes, indices, fps, float(bounds["start"]))
+                decoded_samples = _decode_mp4_sample_frames(raw_video_bytes, indices, fps, float(bounds["start"]))
                 pixel_checks = pixel_readchecks(decoded_samples, spec, window_start_seconds=float(bounds["start"]))
                 video_sha = hashlib.sha256(video_bytes).hexdigest()
                 video_media = MediaInput(

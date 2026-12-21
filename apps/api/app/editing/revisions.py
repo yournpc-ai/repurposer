@@ -319,11 +319,27 @@ def build_audio_gain_animation(
     if fade_in_ticks == 0 and fade_out_ticks == 0 and not ducks:
         return None
 
+    max_frame = ticks_to_frames(dur_ticks, timebase, fps_num, fps_den)
+    # Snap short sub-frame fades to at least 1 video frame so a short fade_in /
+    # fade_out (e.g. 20ms at 24fps) never collapses onto frame 0 or max_frame
+    # and turns the entire clip into a multi-second ramp from silence.
+    eff_fade_in = fade_in_ticks
+    if fade_in_ticks > 0 and max_frame >= 2:
+        in_frame = max(1, min(max_frame - 1, ticks_to_frames(fade_in_ticks, timebase, fps_num, fps_den)))
+        eff_fade_in = min(dur_ticks, frames_to_ticks(in_frame, timebase, fps_num, fps_den))
+    eff_fade_out = fade_out_ticks
+    if fade_out_ticks > 0 and max_frame >= 2:
+        out_start_frame = min(
+            max_frame - 1,
+            max(1, ticks_to_frames(max(0, dur_ticks - fade_out_ticks), timebase, fps_num, fps_den)),
+        )
+        eff_fade_out = max(1, dur_ticks - min(dur_ticks, frames_to_ticks(out_start_frame, timebase, fps_num, fps_den)))
+
     raw_points: set[int] = {0, dur_ticks}
-    if fade_in_ticks > 0:
-        raw_points.add(fade_in_ticks)
-    if fade_out_ticks > 0:
-        raw_points.add(max(0, dur_ticks - fade_out_ticks))
+    if eff_fade_in > 0:
+        raw_points.add(eff_fade_in)
+    if eff_fade_out > 0:
+        raw_points.add(max(0, dur_ticks - eff_fade_out))
     for s_loc, e_loc, ramp, _ in ducks:
         raw_points.update({
             max(0, s_loc - ramp),
@@ -334,11 +350,11 @@ def build_audio_gain_animation(
 
     def eval_envelope(t: int) -> float:
         g = 1.0
-        if fade_in_ticks > 0 and t < fade_in_ticks:
-            g *= max(0.0, min(1.0, t / fade_in_ticks))
-        if fade_out_ticks > 0 and t > dur_ticks - fade_out_ticks:
+        if eff_fade_in > 0 and t < eff_fade_in:
+            g *= max(0.0, min(1.0, t / eff_fade_in))
+        if eff_fade_out > 0 and t > dur_ticks - eff_fade_out:
             rem = dur_ticks - t
-            g *= max(0.0, min(1.0, rem / fade_out_ticks))
+            g *= max(0.0, min(1.0, rem / eff_fade_out))
         if ducks:
             duck_mult = 1.0
             for s_loc, e_loc, ramp, mult in ducks:
@@ -359,7 +375,6 @@ def build_audio_gain_animation(
 
     # Snap breakpoints to unique quantized frames inside [0, dur_ticks]
     by_frame: dict[int, int] = {}
-    max_frame = ticks_to_frames(dur_ticks, timebase, fps_num, fps_den)
     for t in sorted(raw_points):
         f = max(0, min(max_frame, ticks_to_frames(t, timebase, fps_num, fps_den)))
         tick = 0 if f == 0 else (dur_ticks if f == max_frame else min(dur_ticks, frames_to_ticks(f, timebase, fps_num, fps_den)))

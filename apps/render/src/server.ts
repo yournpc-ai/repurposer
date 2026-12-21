@@ -22,6 +22,7 @@ import type { Artifacts } from "./artifacts";
 import { uploadFile, UploadError } from "./upload";
 import { captureFrames, renderVideo, stageVideoSpecSources } from "./video";
 import { fileSha256, passiveAssetType } from "./html-runtime/bundle-server";
+import { shutdownChromePool, warmChromePool } from "./html-runtime/chrome-pool";
 import { previewHandler, publishPreview } from "./html-runtime/preview-store";
 import { compileStagedBundle, htmlScenePlan } from "./html-runtime/prepare";
 import { defaultAudioBuses, videoAudioPlan } from "./video/audio-plan";
@@ -433,7 +434,18 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
 });
 
 const endpoint = PORT;
-app.listen(endpoint, (error?: Error) => {
+const httpServer = app.listen(endpoint, (error?: Error) => {
   if (error) throw error;
   logRender("info", "render_service_listening", { port: endpoint });
+  void warmChromePool({ keepWarm: true })
+    .then(({ endpoint: cdpEndpoint }) => logRender("info", "chrome_pool_ready", { cdp_endpoint: cdpEndpoint }))
+    .catch((err) => logRender("error", "chrome_pool_warmup_failed", summarizeError(err)));
 });
+
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.once(sig, () => {
+    httpServer.close(() => {
+      void shutdownChromePool().finally(() => process.exit(0));
+    });
+  });
+}

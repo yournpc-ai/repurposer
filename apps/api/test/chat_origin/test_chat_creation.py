@@ -691,7 +691,7 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
                     ToolCall(
                         id="c_create_1",
                         name="configure_timeline",
-                        arguments={"name": "Rookie Cut Launch", "style_preset": "institutional_dark"},
+                        arguments={"name": "Rookie Cut Launch", "theme": "dark", "canvas_bg": "#0B0D12"},
                     ),
                     ToolCall(id="titles", name="insert_text", arguments={"items": [
                         {"text": "写一句话，直接成片", "start_seconds": 0, "end_seconds": 4},
@@ -741,7 +741,7 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
             wb = wb_resp.json()
             assert len(wb["compositions"]) == 1
             assert wb["compositions"][0]["name"] == "Rookie Cut Launch"
-            assert wb["compositions"][0]["versions"][0]["style_preset"] == "institutional_dark"
+            assert wb["compositions"][0]["versions"][0]["style_preset"] == "custom"
             assert wb["compositions"][0]["versions"][0]["is_head"] is True
 
             history = await client.get(f"/api/v1/chat/conversations/{conv_id}")

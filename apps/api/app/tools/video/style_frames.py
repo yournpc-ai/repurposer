@@ -54,7 +54,7 @@ class StyleFrameArgs(BaseModel):
     )
     asset_ids: list[UUID] = Field(
         default_factory=list,
-        max_length=8,
+        max_length=24,
         description=(
             "List only fixed image snapshot IDs actually referenced verbatim in source. "
             "Empty for an illustration."

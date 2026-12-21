@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import io
+import json
 import math
+import re
 from collections.abc import Sequence
 from fractions import Fraction
 from pathlib import Path
@@ -847,6 +849,40 @@ def _wiggle_base(content: CompositionContent, obj: Any, prop: str) -> float | tu
     return getattr(target, name, defaults.get(prop, 0.0))
 
 
+_XML_ITEM_RE = re.compile(r"<item>\s*([^<]+?)\s*</item>")
+
+
+def _coerce_vec2(val: Any) -> tuple[float, float] | None:
+    """Parse a 2D numeric pair from [x, y], {x, y}, JSON '[x, y]', or XML '<item>x</item><item>y</item>'."""
+    raw_pair: Any = None
+    if isinstance(val, (list, tuple)) and len(val) == 2:
+        raw_pair = val
+    elif isinstance(val, dict) and "x" in val and "y" in val and len(val) == 2:
+        raw_pair = (val["x"], val["y"])
+    elif isinstance(val, str):
+        s = val.strip()
+        if "<item>" in s:
+            items = _XML_ITEM_RE.findall(s)
+            if len(items) == 2:
+                raw_pair = items
+        elif s.startswith("[") and s.endswith("]"):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list) and len(parsed) == 2:
+                    raw_pair = parsed
+            except json.JSONDecodeError:
+                return None
+    if raw_pair is None:
+        return None
+    try:
+        x, y = float(raw_pair[0]), float(raw_pair[1])
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    return (x, y)
+
+
 def build_animate_object_ops(
     content: CompositionContent,
     clip: Clip,
@@ -922,9 +958,10 @@ def build_animate_object_ops(
         at_tick = snap_local_ticks(seconds, content, clip_ticks) + (sample_offset or 0)
         val = raw["value"]
         if prop in vec2_props:
-            if not isinstance(val, (list, tuple)) or len(val) != 2:
+            pair = _coerce_vec2(val)
+            if pair is None:
                 raise ValueError(f"{prop} requires [x, y] pair values.")
-            parsed_val: Any = (float(val[0]), float(val[1]))
+            parsed_val: Any = pair
         elif prop in {"text.color", "text.stroke_color"}:
             if not isinstance(val, str) or not val.startswith("#") or len(val) != 7:
                 raise ValueError("text.color requires '#RRGGBB' hex color strings.")
@@ -1176,6 +1213,8 @@ def build_set_visual_fx_ops(
     clear: bool = False,
     invert: float | None = None,
     thermal: float | None = None,
+    gradient_map: dict[str, Any] | None = None,
+    clear_gradient_map: bool = False,
     posterize: int | None = None,
     hue_rotate: float | None = None,
     fisheye: float | None = None,
@@ -1216,6 +1255,13 @@ def build_set_visual_fx_ops(
         base_fx["invert"] = float(invert)
     if thermal is not None:
         base_fx["thermal"] = float(thermal)
+    if clear_gradient_map:
+        base_fx.pop("gradient_map", None)
+        anims = [a for a in anims if a.property != "fx.gradient_map_mix"]
+    elif gradient_map is not None:
+        from app.editing.schemas import GradientMap
+
+        base_fx["gradient_map"] = GradientMap(**gradient_map).model_dump()
     if posterize is not None:
         base_fx["posterize"] = int(posterize)
     if hue_rotate is not None:

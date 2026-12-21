@@ -53,9 +53,23 @@ const REC709_GRAY_RGB =
 export interface VisualFxFrameState {
   invert?: number;
   thermal?: number;
+  gradientMapMix?: number;
   posterize?: number;
   hueRotate?: number;
   fisheye?: number;
+}
+
+function buildGradientMapTables(stops: readonly string[]): [string, string, string] {
+  const rs: string[] = [];
+  const gs: string[] = [];
+  const bs: string[] = [];
+  for (const hex of stops) {
+    const [r, g, b] = hexToRgbUnit(hex);
+    rs.push(r.toFixed(4));
+    gs.push(g.toFixed(4));
+    bs.push(b.toFixed(4));
+  }
+  return [rs.join(" "), gs.join(" "), bs.join(" ")];
 }
 
 function hexToRgbUnit(hex: string): [number, number, number] {
@@ -315,6 +329,27 @@ export function gradeLayer(parent: HTMLElement, grade?: VideoColorGrade, opts?: 
   thermMix.setAttribute("k4", "0");
   thermMix.setAttribute("result", "with_thermal");
 
+  // Custom N-stop Gradient Map LUT (preserves source alpha identically via feFuncA type="identity" + arithmetic mix)
+  const gmapGray = svg("feColorMatrix");
+  gmapGray.setAttribute("type", "matrix");
+  gmapGray.setAttribute("values", REC709_GRAY_RGB);
+  gmapGray.setAttribute("result", "gmap_gray");
+  const gmapMap = svg("feComponentTransfer");
+  gmapMap.setAttribute("in", "gmap_gray");
+  gmapMap.setAttribute("result", "gmap_colored");
+  const gmapR = svg("feFuncR"), gmapG = svg("feFuncG"), gmapB = svg("feFuncB"), gmapA = svg("feFuncA");
+  gmapR.setAttribute("type", "table");
+  gmapG.setAttribute("type", "table");
+  gmapB.setAttribute("type", "table");
+  gmapA.setAttribute("type", "identity");
+  gmapMap.append(gmapR, gmapG, gmapB, gmapA);
+  const gmapMix = svg("feComposite");
+  gmapMix.setAttribute("in", "gmap_colored");
+  gmapMix.setAttribute("operator", "arithmetic");
+  gmapMix.setAttribute("k1", "0");
+  gmapMix.setAttribute("k4", "0");
+  gmapMix.setAttribute("result", "with_gmap");
+
   const postTransfer = svg("feComponentTransfer");
   postTransfer.setAttribute("result", "with_posterize");
   const postR = svg("feFuncR"), postG = svg("feFuncG"), postB = svg("feFuncB");
@@ -379,12 +414,16 @@ export function gradeLayer(parent: HTMLElement, grade?: VideoColorGrade, opts?: 
       const effectiveStreak = streak !== undefined ? streak : (opticsSource?.anamorphic_streak ?? 0) * opticsIntensity;
       const fxInvert = Math.max(0, Math.min(1, fxState?.invert ?? opts?.fx?.invert ?? 0));
       const fxThermal = Math.max(0, Math.min(1, fxState?.thermal ?? opts?.fx?.thermal ?? 0));
+      const gmapStops = opts?.fx?.gradient_map?.stops;
+      const fxGmapMix = gmapStops && gmapStops.length >= 2
+        ? Math.max(0, Math.min(1, fxState?.gradientMapMix ?? opts?.fx?.gradient_map?.mix ?? 1))
+        : 0;
       const fxPosterize = Math.round(fxState?.posterize ?? opts?.fx?.posterize ?? 0);
       const fxHue = fxState?.hueRotate ?? opts?.fx?.hue_rotate ?? 0;
       const fxFisheye = Math.max(-1, Math.min(1, fxState?.fisheye ?? opts?.fx?.fisheye ?? 0));
       const hasSplit = Boolean(grade?.shadows_tint || grade?.highlights_tint) && colorIntensity > 0;
       const needsLumaOptics = effectiveBloom > 0.001 || effectiveStreak > 0.001 || halation > 0.001;
-      const needsFxSvg = fxThermal > 0.001 || fxPosterize >= 2 || Math.abs(fxFisheye) > 0.001;
+      const needsFxSvg = fxThermal > 0.001 || fxGmapMix > 0.001 || fxPosterize >= 2 || Math.abs(fxFisheye) > 0.001;
       const needsSvg = Boolean(temperature || tint || directional || sCurve || hasSplit || needsLumaOptics || ca || needsFxSvg);
 
       const filters: string[] = [];
@@ -514,6 +553,19 @@ export function gradeLayer(parent: HTMLElement, grade?: VideoColorGrade, opts?: 
           thermMix.setAttribute("k3", (1 - fxThermal).toFixed(4));
           nodes.push(thermGray, thermMap, thermMix);
           head = "with_thermal";
+        }
+
+        if (fxGmapMix > 0.001 && gmapStops) {
+          const [rt, gt, bt] = buildGradientMapTables(gmapStops);
+          gmapGray.setAttribute("in", head);
+          gmapR.setAttribute("tableValues", rt);
+          gmapG.setAttribute("tableValues", gt);
+          gmapB.setAttribute("tableValues", bt);
+          gmapMix.setAttribute("in2", head);
+          gmapMix.setAttribute("k2", fxGmapMix.toFixed(4));
+          gmapMix.setAttribute("k3", (1 - fxGmapMix).toFixed(4));
+          nodes.push(gmapGray, gmapMap, gmapMix);
+          head = "with_gmap";
         }
 
         if (fxPosterize >= 2) {

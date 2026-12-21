@@ -1,13 +1,11 @@
 import { parse, type AnyNode } from "acorn";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
-import { buildSync } from "esbuild";
+import { buildSync, transformSync } from "esbuild";
 import { z } from "zod";
 import * as motion from "./motion";
-import rough from "roughjs";
-// @ts-expect-error — local JS re-export of d3-scale/d3-shape/d3-interpolate
-import * as d3 from "./d3.js";
+import { openPooledPage } from "../chrome-pool";
+import { compileTailwindForPrograms } from "../tailwind";
 
 export const programSubmission = z.object({
   kind: z.enum(["html", "svg", "canvas2d", "webgl"]),
@@ -105,238 +103,203 @@ export function compileProgram(program: ReturnType<typeof auditProgram>) {
   return result;
 }
 
-/** Lightweight 3-frame (start/mid/end) JS smoke check for canvas2d/svg/html ProgramObjects.
- * Catches runtime ReferenceErrors / TypeErrors (e.g. ctx.root.setTransform vs ctx2d) immediately at audit time. */
+let auditLibsBundle: string | undefined;
+function getAuditLibsBundle(): string {
+  if (!auditLibsBundle) {
+    const resolveDir = fileURLToPath(new URL(".", import.meta.url));
+    auditLibsBundle = buildSync({
+      stdin: {
+        contents: `
+          import * as motion from "./motion";
+          import rough from "roughjs";
+          import * as d3 from "./d3.js";
+          window.__ROOKIE_AUDIT_LIBS__ = { motion, rough, d3 };
+        `,
+        resolveDir,
+        sourcefile: "audit-libs.mjs",
+      },
+      write: false,
+      platform: "browser",
+      target: "chrome120",
+      bundle: true,
+      format: "iife",
+      minify: true,
+      logLevel: "silent",
+    }).outputFiles[0].text;
+  }
+  return auditLibsBundle;
+}
+
+const AUDIT_PLACEHOLDER_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+const AUDIT_BLANK_HTML =
+  "data:text/html;charset=utf-8," +
+  encodeURIComponent("<!doctype html><html><head><meta charset='utf-8'></head><body style='margin:0;overflow:hidden;background:#000'></body></html>");
+
+/**
+ * Real-Chrome 3-frame (start / midpoint / end) smoke audit running inside an
+ * isolated incognito BrowserContext on the persistent warm Chrome pool.
+ * Zero fake-DOM mocks: querySelector, layout, SVG, Canvas2D, and WebGL execute
+ * against the exact Chromium engine used for preview and export.
+ */
 export async function smokeTestProgram(program: ReturnType<typeof auditProgram>) {
-  if (program.kind === "webgl") return; // WebGL requires GPU/headless context; skip mock VM check.
-  const cjs = buildSync({
-    stdin: { contents: program.source, resolveDir: fileURLToPath(new URL("../../../", import.meta.url)), sourcefile: "scene.mjs" },
-    write: false, platform: "browser", target: "es2022", bundle: true, format: "cjs",
-    logLevel: "silent",
-  }).outputFiles[0].text;
-
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  const doc: any = {
-    documentElement: null as any,
-    createElement: (t: string) => makeEl(t, "http://www.w3.org/1999/xhtml"),
-    createElementNS: (ns: string, t: string) => makeEl(t, ns || SVG_NS),
-    createTextNode: (t: string) => ({ nodeType: 3, nodeValue: String(t ?? ""), parentNode: null }),
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    fonts: { ready: Promise.resolve() },
-  };
-  const makeEl = (tag: string, ns = SVG_NS): any => {
-    const styleObj: Record<string, string> = {};
-    const children: any[] = [];
-    const attrs: Record<string, string> = {};
-    const link = (node: any) => {
-      if (node && typeof node === "object") node.parentNode = el;
-      return node;
-    };
-    const el: any = {
-      nodeType: 1,
-      tagName: ns === SVG_NS ? tag : tag.toUpperCase(),
-      nodeName: ns === SVG_NS ? tag : tag.toUpperCase(),
-      localName: tag.toLowerCase(),
-      namespaceURI: ns,
-      ownerDocument: doc,
-      parentNode: null,
-      get firstChild() { return children[0] ?? null; },
-      get lastChild() { return children[children.length - 1] ?? null; },
-      get nextSibling() {
-        const siblings = el.parentNode?.childNodes;
-        if (!Array.isArray(siblings)) return null;
-        const idx = siblings.indexOf(el);
-        return idx >= 0 && idx + 1 < siblings.length ? siblings[idx + 1] : null;
-      },
-      style: new Proxy(styleObj, {
-        get: (t, p) => {
-          if (p === "setProperty") return (k: string, v: string) => { t[k] = String(v); };
-          if (p === "removeProperty") return (k: string) => { const prev = t[k] ?? ""; delete t[k]; return prev; };
-          if (p === "getPropertyValue") return (k: string) => t[k] ?? "";
-          return t[String(p)] ?? "";
-        },
-        set: (t, p, v) => { t[String(p)] = String(v); return true; },
-      }),
-      dataset: {},
-      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
-      children,
-      childNodes: children,
-      innerHTML: "",
-      textContent: "",
-      width: 1920,
-      height: 1080,
-      setAttribute(k: string, v: string) { attrs[k] = String(v); },
-      setAttributeNS(_ns: string | null, k: string, v: string) { attrs[k] = String(v); },
-      getAttribute(k: string) { return attrs[k] ?? null; },
-      getAttributeNS(_ns: string | null, k: string) { return attrs[k] ?? null; },
-      removeAttribute(k: string) { delete attrs[k]; },
-      removeAttributeNS(_ns: string | null, k: string) { delete attrs[k]; },
-      hasAttribute(k: string) { return k in attrs; },
-      append(...nodes: any[]) { for (const n of nodes) children.push(link(n)); },
-      appendChild(n: any) { children.push(link(n)); return n; },
-      insertBefore(n: any, ref: any) {
-        link(n);
-        const idx = ref ? children.indexOf(ref) : -1;
-        if (idx >= 0) children.splice(idx, 0, n);
-        else children.push(n);
-        return n;
-      },
-      removeChild(n: any) {
-        const idx = children.indexOf(n);
-        if (idx >= 0) children.splice(idx, 1);
-        if (n && typeof n === "object") n.parentNode = null;
-        return n;
-      },
-      replaceChildren(...nodes: any[]) { children.length = 0; for (const n of nodes) children.push(link(n)); },
-      remove() { el.parentNode?.removeChild?.(el); },
-      matches: () => false,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      getBoundingClientRect: () => ({ x: 0, y: 0, width: 1920, height: 1080, top: 0, left: 0, right: 1920, bottom: 1080 }),
-      getBBox: () => ({ x: 0, y: 0, width: 100, height: 24 }),
-      getTotalLength: () => 100,
-      getComputedTextLength: () => 100,
-      getAnimations: () => [],
-      getContext: (mode: string) => (mode === "2d" ? makeCtx2d(el) : null),
-    };
-    return el;
-  };
-  doc.documentElement = makeEl("html", "http://www.w3.org/1999/xhtml");
-
-  const makeGradient = () => ({ addColorStop() {} });
-  const makeCtx2d = (canvasEl: any): any => ({
-    canvas: canvasEl,
-    fillStyle: "#000", strokeStyle: "#000", lineWidth: 1, lineCap: "butt", lineJoin: "miter",
-    miterLimit: 10, lineDashOffset: 0, shadowBlur: 0, shadowColor: "transparent", shadowOffsetX: 0, shadowOffsetY: 0,
-    font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", globalAlpha: 1,
-    globalCompositeOperation: "source-over", filter: "none", imageSmoothingEnabled: true,
-    save() {}, restore() {}, reset() {}, scale() {}, rotate() {}, translate() {}, transform() {},
-    setTransform() {}, resetTransform() {}, clearRect() {}, fillRect() {}, strokeRect() {},
-    beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, bezierCurveTo() {}, quadraticCurveTo() {},
-    arc() {}, arcTo() {}, ellipse() {}, rect() {}, roundRect() {}, fill() {}, stroke() {}, clip() {},
-    fillText() {}, strokeText() {}, measureText: (t: string) => ({ width: String(t ?? "").length * 12 }),
-    drawImage() {}, setLineDash() {}, getLineDash: () => [],
-    createLinearGradient: makeGradient, createRadialGradient: makeGradient, createConicGradient: makeGradient,
-    createPattern: () => ({}),
-    createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-    getImageData: (x: number, y: number, w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData() {},
+  const compiled = compileProgram(program);
+  const programIife = transformSync(compiled.source, {
+    format: "iife",
+    globalName: "__ROOKIE_AUDIT_MOD__",
+    minify: false,
+  }).code;
+  const libsScript = getAuditLibsBundle();
+  const twCss = program.kind === "html" ? await compileTailwindForPrograms([program.source]) : "";
+  const blankHtml = twCss
+    ? "data:text/html;charset=utf-8," +
+      encodeURIComponent(
+        `<!doctype html><html><head><meta charset='utf-8'><style>*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#000}\n${twCss}</style></head><body></body></html>`,
+      )
+    : AUDIT_BLANK_HTML;
+  const page = await openPooledPage(blankHtml, 1920, 1080, "", {
+    waitReadyExpr: null,
+    enforceOfflineOrigin: true,
   });
+  try {
+    const evalExpr = `(async () => {
+      ${libsScript}
+      ${programIife}
+      const mod = typeof __ROOKIE_AUDIT_MOD__ !== "undefined" ? __ROOKIE_AUDIT_MOD__ : null;
+      const render = mod && typeof mod.render === "function" ? mod.render : null;
+      if (!render) throw new Error("Program did not export a callable render(ctx) function");
 
-  const ImageMock = class {
-    src = ""; crossOrigin = ""; width = 1920; height = 1080; naturalWidth = 1920; naturalHeight = 1080; complete = true;
-    decode() { return Promise.resolve(); }
-  };
-  const Path2DMock = class {
-    addPath() {} moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo() {} arc() {} arcTo() {} ellipse() {} rect() {} roundRect() {} closePath() {}
-  };
-  const DOMParserMock = class {
-    parseFromString(str: string, mime?: string) {
-      const isSvg = typeof mime === "string" && mime.includes("svg");
-      const rootNode = makeEl(isSvg ? "svg" : "div", isSvg ? "http://www.w3.org/2000/svg" : "http://www.w3.org/1999/xhtml");
-      rootNode.innerHTML = String(str ?? "");
-      const placeholder = makeEl(isSvg ? "g" : "div", rootNode.namespaceURI);
-      rootNode.appendChild(placeholder);
-      return { documentElement: rootNode, body: rootNode, firstChild: rootNode, childNodes: [rootNode], children: [rootNode] };
-    }
-  };
-  const mod = { exports: {} as any };
-  const sandbox = vm.createContext({
-    module: mod, exports: mod.exports, console: { log() {}, warn() {}, error() {} },
-    document: doc, window: { devicePixelRatio: 1, DOMParser: DOMParserMock }, Image: ImageMock, Path2D: Path2DMock, DOMParser: DOMParserMock,
-    SVGElement: Object, HTMLElement: Object, HTMLCanvasElement: Object,
-    Math, Number, String, Boolean, Array, Object, Map, Set, JSON, RegExp, Error, TypeError, RangeError,
-    Uint8ClampedArray, Uint8Array, Float32Array, Float64Array, Int32Array, Promise,
-  });
-  vm.runInContext(cjs, sandbox, { timeout: 200 });
-  const render = mod.exports?.render;
-  if (typeof render !== "function") throw new Error("Program did not export a callable render(ctx) function");
+      const placeholderUrl = ${JSON.stringify(AUDIT_PLACEHOLDER_PNG)};
+      const placeholderImg = new Image();
+      placeholderImg.src = placeholderUrl;
+      await placeholderImg.decode().catch(() => undefined);
 
-  const libs = { motion, rough, d3 };
-  const smokeState: Record<string, unknown> = {};
-  const smokeDisposers: Array<() => void> = [];
-  const smokeRng = (seed = 1337) => {
-    let s = (seed >>> 0) || 0x9e3779b9;
-    return () => {
-      s = (s + 0x6d2b79f5) >>> 0;
-      let t = Math.imul(s ^ (s >>> 15), 1 | s);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  };
-  const smokeMeasureText = (text: string, opts?: { size?: number; letterSpacing?: number }) => {
-    const size = Math.max(1, Number(opts?.size ?? 64));
-    const ls = Number(opts?.letterSpacing ?? 0);
-    const s = String(text ?? "");
-    return {
-      width: Math.max(0, s.length * size * 0.58 + Math.max(0, s.length - 1) * ls),
-      height: size,
-      ascent: size * 0.78,
-      descent: size * 0.22,
-    };
-  };
-  for (const frame of [0, 45, 89]) {
-    const el = makeEl(program.kind === "canvas2d" ? "canvas" : program.kind === "svg" ? "svg" : "div");
-    const ctx2d = program.kind === "canvas2d" ? makeCtx2d(el) : undefined;
-    const localTime = frame / 30;
-    const ctx = {
-      width: 1920, height: 1080, fps: 30, durationFrames: 90,
-      sceneStartFrame: 0, sceneEndFrame: 90,
-      frame, progress: frame / 89,
-      localFrame: frame, localDurationFrames: 90, localProgress: frame / 89,
-      time: localTime, localTime, localDuration: 3,
-      state: smokeState,
-      onDispose(fn: () => void) { if (typeof fn === "function") smokeDisposers.push(fn); },
-      theme: {
-        background: "#0B0B0D", accent: "#FF3B30", surface: "#16161A",
-        text: "#F5F5F7", muted: "#9A9AA4", primaryFont: "Inter", aspect: "16:9",
-      },
-      safeArea: { top: 65, right: 115, bottom: 86, left: 115 },
-      audio: {
-        bpm: 120,
-        beats: [0, 0.5, 1.0, 1.5, 2.0, 2.5],
-        onsets: [0, 0.5, 1.0, 1.5, 2.0, 2.5],
-        words: [],
-        rms: () => 0.4,
-        speechActive: () => false,
-      },
-      measureText: smokeMeasureText,
-      rand: (seed?: number) => smokeRng(seed ?? 1337),
-      noise2D: (x: number, y: number) => Math.sin(x * 1.7 + y * 2.3) * 0.5,
-      root: ctx2d ?? el,
-      canvas: program.kind === "canvas2d" ? el : undefined,
-      ctx2d,
-      el,
-      assets: new Proxy({}, { get: () => "data:image/png;base64," }),
-      assetMeta: new Proxy({}, { get: () => ({ url: "data:image/png;base64,", width: 1280, height: 720, image: new ImageMock() }) }),
-      videos: new Proxy({}, { get: () => ({ url: "data:image/png;base64,", width: 1280, height: 720, source: new ImageMock(), currentTime: localTime }) }),
-      libs,
-    };
-    try {
-      const res = render(ctx);
-      let out: unknown = res;
-      if (res && typeof res.then === "function") {
-        out = await Promise.race([
-          res,
-          new Promise((_, reject) => setTimeout(() => reject(new Error("Program smoke test timed out (>200ms)")), 200)),
-        ]);
+      const smokeState = {};
+      const disposers = [];
+      const smokeRng = (seed = 1337) => {
+        let s = (seed >>> 0) || 0x9e3779b9;
+        return () => {
+          s = (s + 0x6d2b79f5) >>> 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      };
+      const measureCanvas = document.createElement("canvas");
+      const mCtx = measureCanvas.getContext("2d");
+      const measureText = (text, opts = {}) => {
+        const size = Math.max(1, Number(opts.size ?? 64));
+        const family = opts.family || "sans-serif";
+        const weight = opts.weight || 400;
+        const ls = Number(opts.letterSpacing ?? 0);
+        const s = String(text ?? "");
+        if (mCtx) {
+          mCtx.font = weight + " " + size + "px " + family;
+          const m = mCtx.measureText(s);
+          return {
+            width: Math.max(0, m.width + Math.max(0, s.length - 1) * ls),
+            height: size,
+            ascent: m.actualBoundingBoxAscent || size * 0.78,
+            descent: m.actualBoundingBoxDescent || size * 0.22,
+          };
+        }
+        return { width: Math.max(0, s.length * size * 0.58), height: size, ascent: size * 0.78, descent: size * 0.22 };
+      };
+
+      const kind = ${JSON.stringify(program.kind)};
+      const host = document.createElement("div");
+      host.style.cssText = "position:fixed;left:0;top:0;width:1920px;height:1080px;overflow:hidden;";
+      document.body.appendChild(host);
+
+      const assetsProxy = new Proxy({}, { get: () => placeholderUrl });
+      const assetMetaProxy = new Proxy({}, {
+        get: () => ({ url: placeholderUrl, width: 1280, height: 720, image: placeholderImg }),
+      });
+      const videosProxy = new Proxy({}, {
+        get: () => ({ url: placeholderUrl, width: 1280, height: 720, source: placeholderImg, currentTime: 0 }),
+      });
+
+      const frames = kind === "webgl" ? [0, 45] : [0, 45, 89];
+      for (const frame of frames) {
+        let el;
+        if (kind === "canvas2d" || kind === "webgl") {
+          el = document.createElement("canvas");
+          el.width = 1920;
+          el.height = 1080;
+        } else if (kind === "svg") {
+          el = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          el.setAttribute("viewBox", "0 0 1920 1080");
+          el.setAttribute("width", "1920");
+          el.setAttribute("height", "1080");
+        } else {
+          el = document.createElement("div");
+          el.style.cssText = "position:relative;width:1920px;height:1080px;overflow:hidden;";
+        }
+        host.replaceChildren(el);
+        const ctx2d = kind === "canvas2d" ? el.getContext("2d") : undefined;
+        const localTime = frame / 30;
+        const ctx = {
+          width: 1920, height: 1080, fps: 30, durationFrames: 90,
+          sceneStartFrame: 0, sceneEndFrame: 90,
+          frame, progress: frame / 89,
+          localFrame: frame, localDurationFrames: 90, localProgress: frame / 89,
+          time: localTime, localTime, localDuration: 3,
+          state: smokeState,
+          onDispose(fn) { if (typeof fn === "function") disposers.push(fn); },
+          theme: {
+            background: "#0B0B0D", accent: "#FF3B30", surface: "#16161A",
+            text: "#F5F5F7", muted: "#9A9AA4", primaryFont: "Inter", aspect: "16:9",
+          },
+          safeArea: { top: 65, right: 115, bottom: 86, left: 115 },
+          audio: {
+            bpm: 120,
+            beats: [0, 0.5, 1.0, 1.5, 2.0, 2.5],
+            onsets: [0, 0.5, 1.0, 1.5, 2.0, 2.5],
+            words: [],
+            rms: () => 0.4,
+            speechActive: () => false,
+          },
+          measureText,
+          rand: (seed) => smokeRng(seed ?? 1337),
+          noise2D: (x, y) => Math.sin(x * 1.7 + y * 2.3) * 0.5,
+          root: ctx2d ?? el,
+          canvas: kind === "canvas2d" || kind === "webgl" ? el : undefined,
+          ctx2d,
+          el,
+          assets: assetsProxy,
+          assetMeta: assetMetaProxy,
+          videos: videosProxy,
+          libs: window.__ROOKIE_AUDIT_LIBS__,
+        };
+        try {
+          const out = await Promise.race([
+            Promise.resolve(render(ctx)),
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Program smoke test timed out (>1500ms)")), 1500)),
+          ]);
+          if (typeof out === "string" && (kind === "html" || kind === "svg") && out.trim()) {
+            el.innerHTML = out.trim();
+          }
+          if (
+            frame === 45 &&
+            (kind === "svg" || kind === "html") &&
+            el.children.length === 0 &&
+            !String(el.innerHTML || "").trim() &&
+            !String(el.textContent || "").trim()
+          ) {
+            throw new Error(
+              "Rendered empty " + kind + " output at midpoint: ctx.root is a fresh empty element on every frame — build DOM/HTML unconditionally on each render(ctx) call (do not guard DOM creation behind ctx.state).",
+            );
+          }
+        } catch (err) {
+          const msg = err && err.message ? String(err.message) : String(err);
+          throw new Error("Program runtime error at localFrame=" + frame + ": " + msg);
+        }
       }
-      if (
-        frame === 45 &&
-        (program.kind === "svg" || program.kind === "html") &&
-        el.children.length === 0 &&
-        !String(el.innerHTML ?? "").trim() &&
-        !String(el.textContent ?? "").trim() &&
-        !(typeof out === "string" && out.trim().length > 0)
-      ) {
-        throw new Error(
-          `Rendered empty ${program.kind} output at midpoint: mutate ctx.root (e.g. d3.select(ctx.root) or ctx.root.innerHTML = ...) or return an ${program.kind.toUpperCase()} markup string.`,
-        );
-      }
-    } catch (err: unknown) {
-      const msg = err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : String(err);
-      throw new Error(`Program runtime error at localFrame=${frame}: ${msg}`);
-    }
+      for (const fn of disposers) { try { fn(); } catch {} }
+      return "ok";
+    })()`;
+    await page.evaluate(evalExpr);
+  } finally {
+    await page.close();
   }
 }

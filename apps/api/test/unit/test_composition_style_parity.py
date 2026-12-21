@@ -248,13 +248,9 @@ process.stdout.write(JSON.stringify({ legacyHasStyle: "style" in a && a.style !=
     assert checked == {"legacyHasStyle": False, "styledPreset": "vox_editorial"}
 
 
-def test_catalog_prompt_index_exposes_style_presets():
+def test_catalog_prompt_index_omits_legacy_style_presets():
     index = catalog_prompt_index()
-    ids = [item["id"] for item in index["style_presets"]]
-    assert ids == ["institutional_dark", "swiss_paper", "vox_editorial", "kinetic_anime"]
-    for item in index["style_presets"]:
-        assert item["bgm_mood"]
-        assert len(item["sfx_palette"]) >= 5
+    assert "style_presets" not in index
 
 
 def test_configure_timeline_adapts_only_unreadable_unbacked_titles():

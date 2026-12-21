@@ -37,6 +37,7 @@ import io
 import re
 import shutil
 import socket
+import ssl
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -45,6 +46,7 @@ from urllib.parse import unquote, urljoin, urlparse
 from urllib.request import getproxies, proxy_bypass
 from uuid import UUID
 
+import certifi
 import httpx
 import structlog
 from PIL import Image
@@ -437,6 +439,162 @@ async def _resolve_verified_ips(host: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 _MAX_REDIRECTS = 5
+_AIA_MAX_CERT_BYTES = 65536
+_AIA_CACHE_LIMIT = 64
+_AIA_CERT_CACHE: dict[str, str] = {}
+
+
+def _is_missing_intermediate_ssl_error(exc: BaseException) -> bool:
+    """True only when TLS failed specifically because the server omitted an
+    intermediate CA certificate (OpenSSL verify codes 20/21), never on expired,
+    revoked, self-signed, or hostname-mismatched certificates."""
+    cur: BaseException | None = exc
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, ssl.SSLCertVerificationError):
+            code = getattr(cur, "verify_code", None)
+            if code in (20, 21):
+                return True
+            msg = str(cur).lower()
+            if "unable to get local issuer certificate" in msg or "unable to verify the first certificate" in msg:
+                return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _probe_leaf_cert_der(ip: str, host: str, port: int, timeout: float = 8.0) -> bytes | None:
+    """Complete a raw TLS handshake (zero HTTP bytes sent) solely to read the
+    server's leaf X.509 certificate for RFC 5280 AIA CA Issuers chasing."""
+    probe_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    probe_ctx.check_hostname = False
+    probe_ctx.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((ip, port), timeout=timeout) as sock:
+        with probe_ctx.wrap_socket(sock, server_hostname=host) as ssock:
+            return ssock.getpeercert(binary_form=True)
+
+
+def _extract_aia_ca_issuer_urls(der_bytes: bytes) -> list[str]:
+    from cryptography import x509
+    from cryptography.x509.oid import AuthorityInformationAccessOID, ExtensionOID
+
+    cert = x509.load_der_x509_certificate(der_bytes)
+    try:
+        aia = cert.extensions.get_extension_for_oid(
+            ExtensionOID.AUTHORITY_INFORMATION_ACCESS
+        ).value
+    except x509.ExtensionNotFound:
+        return []
+    urls: list[str] = []
+    for desc in aia:
+        if desc.access_method == AuthorityInformationAccessOID.CA_ISSUERS:
+            val = getattr(desc.access_location, "value", "")
+            if isinstance(val, str) and val.startswith(("http://", "https://")) and val not in urls:
+                urls.append(val)
+    return urls
+
+
+def _decode_non_root_intermediate_pem(raw: bytes) -> tuple[str, list[str]] | None:
+    """Parse DER or PEM intermediate cert; reject self-signed roots so an
+    untrusted server can never smuggle a root CA via AIA."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    cert = (
+        x509.load_pem_x509_certificate(raw)
+        if b"BEGIN CERTIFICATE" in raw
+        else x509.load_der_x509_certificate(raw)
+    )
+    if cert.issuer == cert.subject:
+        return None
+    pem = cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
+    next_urls: list[str] = []
+    try:
+        from cryptography.x509.oid import AuthorityInformationAccessOID, ExtensionOID
+
+        aia = cert.extensions.get_extension_for_oid(
+            ExtensionOID.AUTHORITY_INFORMATION_ACCESS
+        ).value
+        for desc in aia:
+            if desc.access_method == AuthorityInformationAccessOID.CA_ISSUERS:
+                val = getattr(desc.access_location, "value", "")
+                if isinstance(val, str) and val.startswith(("http://", "https://")):
+                    next_urls.append(val)
+    except x509.ExtensionNotFound:
+        pass
+    return pem, next_urls
+
+
+async def _build_aia_ssl_context(url: str, verified_ips: list[str] | None = None) -> ssl.SSLContext | None:
+    """Build a strict TLS SSLContext augmented with policy-verified RFC 5280 AIA
+    intermediate certificates (matching browser/Chrome behavior for sites that
+    omit intermediate CAs). Verification remains strictly rooted in certifi."""
+    parsed = urlparse(url)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return None
+    host = parsed.hostname
+    port = parsed.port or 443
+    ips = verified_ips or await _resolve_verified_ips(host)
+    if not ips:
+        return None
+    try:
+        leaf_der = await asyncio.to_thread(_probe_leaf_cert_der, ips[0], host, port)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("aia_leaf_probe_failed", host=host, error=str(exc))
+        return None
+    if not leaf_der:
+        return None
+
+    queue = _extract_aia_ca_issuer_urls(leaf_der)[:2]
+    visited: set[str] = set()
+    pems: list[str] = []
+
+    async with httpx.AsyncClient(timeout=8.0, trust_env=True, follow_redirects=False) as aia_client:
+        while queue and len(pems) < 3:
+            ca_url = queue.pop(0)
+            if ca_url in visited:
+                continue
+            visited.add(ca_url)
+            cached_pem = _AIA_CERT_CACHE.get(ca_url)
+            if cached_pem is not None:
+                pems.append(cached_pem)
+                continue
+            try:
+                check_url_policy(ca_url)
+                await _resolve_verified_ips(urlparse(ca_url).hostname or "")
+                async with aia_client.stream("GET", ca_url, headers=_HEADERS) as resp:
+                    if resp.status_code != 200:
+                        continue
+                    buf = bytearray()
+                    async for chunk in resp.aiter_bytes(16384):
+                        buf.extend(chunk)
+                        if len(buf) > _AIA_MAX_CERT_BYTES:
+                            buf.clear()
+                            break
+                    if not buf:
+                        continue
+                parsed_cert = _decode_non_root_intermediate_pem(bytes(buf))
+                if parsed_cert is None:
+                    continue
+                pem, next_urls = parsed_cert
+                if len(_AIA_CERT_CACHE) >= _AIA_CACHE_LIMIT:
+                    _AIA_CERT_CACHE.pop(next(iter(_AIA_CERT_CACHE)))
+                _AIA_CERT_CACHE[ca_url] = pem
+                pems.append(pem)
+                for nu in next_urls[:1]:
+                    if nu not in visited:
+                        queue.append(nu)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("aia_intermediate_fetch_failed", url=ca_url, error=str(exc))
+
+    if not pems:
+        return None
+    strict_ctx = ssl.create_default_context(cafile=certifi.where())
+    # Ensure partial-chain verification is OFF so every fetched intermediate
+    # MUST still chain cleanly to a trusted root CA in certifi.
+    strict_ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
+    strict_ctx.load_verify_locations(cadata="".join(pems))
+    return strict_ctx
 
 
 async def _fetch_html(url: str) -> tuple[str, str]:
@@ -444,19 +602,27 @@ async def _fetch_html(url: str) -> tuple[str, str]:
     MANUALLY so every hop re-passes the full policy (scheme / host / DNS)
     before a byte of the next hop is read — a public URL redirecting inward
     dies at the hop. ``trust_env=True`` is the runner's proxy discipline
-    (web.py precedent)."""
+    (web.py precedent). When a server omits its intermediate CA certificate,
+    retries once with strict RFC 5280 AIA intermediate chasing."""
     current = url
-    async with httpx.AsyncClient(timeout=15.0, trust_env=True) as client:
-        for _ in range(_MAX_REDIRECTS + 1):
-            check_url_policy(current)
-            await _resolve_verified_ips(urlparse(current).hostname or "")
-            try:
+    aia_retried: set[str] = set()
+    ssl_verify: bool | ssl.SSLContext = True
+    hop = 0
+    while hop <= _MAX_REDIRECTS:
+        check_url_policy(current)
+        verified_ips = await _resolve_verified_ips(urlparse(current).hostname or "")
+        try:
+            async with httpx.AsyncClient(
+                timeout=15.0, trust_env=True, verify=ssl_verify
+            ) as client:
                 async with client.stream("GET", current, headers=_HEADERS) as resp:
                     if resp.is_redirect:
                         location = resp.headers.get("location")
                         if not location:
                             raise CaptureError("redirect without location")
                         current = urljoin(current, location)
+                        ssl_verify = True
+                        hop += 1
                         continue
                     if resp.status_code != 200:
                         raise CaptureError(f"http {resp.status_code}")
@@ -472,8 +638,18 @@ async def _fetch_html(url: str) -> tuple[str, str]:
                         chunks.append(chunk)
                     encoding = resp.encoding or "utf-8"
                     return b"".join(chunks).decode(encoding, errors="replace"), str(resp.url)
-            except httpx.HTTPError as e:
-                raise CaptureError(f"fetch failed: {e}") from e
+        except httpx.HTTPError as e:
+            if (
+                current not in aia_retried
+                and _is_missing_intermediate_ssl_error(e)
+            ):
+                aia_retried.add(current)
+                aia_ctx = await _build_aia_ssl_context(current, verified_ips)
+                if aia_ctx is not None:
+                    logger.info("web_capture_aia_intermediate_resolved", url=current)
+                    ssl_verify = aia_ctx
+                    continue
+            raise CaptureError(f"fetch failed: {e}") from e
     raise CaptureError("too many redirects")
 
 

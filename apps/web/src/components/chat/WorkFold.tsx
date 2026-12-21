@@ -34,6 +34,17 @@ function formatStepSummary(value: unknown, zh: boolean): string {
     }
     const pair = statusMap[obj.status]
     parts.push(pair ? (zh ? pair[0] : pair[1]) : obj.status)
+  } else if (
+    obj.role === "foreground" &&
+    typeof obj.batch_count === "number" &&
+    obj.batch_count > 1
+  ) {
+    const total = obj.batch_count
+    const ok = typeof obj.succeeded_count === "number" ? obj.succeeded_count : 0
+    const bad = typeof obj.failed_count === "number" ? obj.failed_count : 0
+    const base = zh ? `已完成 ${ok}/${total} 项透明前景` : `${ok}/${total} cutouts ready`
+    const suffix = bad > 0 ? (zh ? `（${bad} 项失败）` : ` (${bad} failed)`) : ""
+    parts.push(`${base}${suffix}`)
   } else if (typeof obj.role === "string") {
     const roleMap: Record<string, [string, string]> = {
       export: ["成片导出完成", "Export complete"],

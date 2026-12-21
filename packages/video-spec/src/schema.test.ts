@@ -344,3 +344,85 @@ test("device frames and shape paint are optional, bounded and closed", () => {
     assert.equal(parse({...shape, ...invalid}).success, false);
   }
 });
+
+test("visual_fx.gradient_map, fx.gradient_map_mix, and program asset_ids up to 24 validate cleanly", () => {
+  const base = textSpec(), track = base.tracks[0], clip = track.clips[0];
+  const withGmap = videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{
+      ...track,
+      clips: [{
+        ...clip,
+        object: {
+          ...clip.object,
+          visual_fx: {
+            gradient_map: {
+              stops: ["#161618", "#EAE3D5", "#D94626"],
+              mix: 0.75,
+            },
+          },
+        },
+        animations: [{
+          animation_id: "anim_gmap",
+          target_object_id: clip.object.object_id,
+          target_text_part_id: null,
+          property: "fx.gradient_map_mix",
+          keyframes: [{ at: 0, value: 0, easing: { kind: "linear" } }, { at: 10, value: 1, easing: { kind: "linear" } }],
+        }],
+      }],
+    }],
+  });
+  assert.ok(withGmap.success, withGmap.success ? "" : JSON.stringify(withGmap.error.issues));
+
+  // Reject out-of-bounds stops or mix
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{
+      ...track,
+      clips: [{ ...clip, object: { ...clip.object, visual_fx: { gradient_map: { stops: ["#111111"] } } } }],
+    }],
+  }).success, false);
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{
+      ...track,
+      clips: [{ ...clip, object: { ...clip.object, visual_fx: { gradient_map: { stops: ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666"] } } } }],
+    }],
+  }).success, false);
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{
+      ...track,
+      clips: [{
+        ...clip,
+        animations: [{ animation_id: "anim_bad", property: "fx.gradient_map_mix", keyframes: [{ at: 0, value: 1.5 }] }],
+      }],
+    }],
+  }).success, false);
+
+  // ProgramObject accepts 16 asset_ids and rejects 25
+  const ids16 = Array.from({ length: 16 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+  const ids25 = Array.from({ length: 25 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+  const progBase = {
+    kind: "program" as const,
+    object_id: "obj_prog",
+    program_kind: "html" as const,
+    source: "export function render() {}",
+    sha256: "b".repeat(64),
+    layout: clip.object.layout,
+    transform: clip.object.transform,
+    opacity: 1,
+  };
+  const progAssets16 = Object.fromEntries(ids16.map((id) => [id, { url: `${id}.png`, digest: "c".repeat(64) }]));
+  const prog16 = videoSpecSchema.safeParse({
+    ...base,
+    program_assets: progAssets16,
+    tracks: [{ ...track, clips: [{ ...clip, animations: [], source: null, object: { ...progBase, asset_ids: ids16 } }] }],
+  });
+  assert.ok(prog16.success, prog16.success ? "" : JSON.stringify(prog16.error.issues));
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    program_assets: Object.fromEntries(ids25.map((id) => [id, { url: `${id}.png`, digest: "c".repeat(64) }])),
+    tracks: [{ ...track, clips: [{ ...clip, animations: [], source: null, object: { ...progBase, asset_ids: ids25 } }] }],
+  }).success, false);
+});

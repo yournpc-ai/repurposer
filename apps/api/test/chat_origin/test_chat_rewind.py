@@ -417,3 +417,77 @@ async def test_first_approval_after_rewind_to_implicit_blank(database, monkeypat
             await db.scalars(select(CompositionVersion).order_by(CompositionVersion.version))
         )
         assert len(versions) == 3 and versions[2].base_version_id == versions[0].id
+
+
+async def test_rewind_qa_reply_reopens_question_dock_for_reselection(database, monkeypatch):
+    uid = await _user(database)
+    pid = await _project(database, uid, "TalkingHead")
+    async with database.begin() as db:
+        owner = await db.get(User, uid)
+
+    from app.chat.intent import intent_router
+    from test.support.db_helpers import ScriptedToolClient
+
+    ask_turn = [
+        tool(
+            "ask_user",
+            {
+                "question": "这支口播想走哪种质感？",
+                "options": [
+                    {"id": "a", "label": "暖调胶片访谈", "description": "本色纪实"},
+                    {"id": "b", "label": "清透玻璃数据", "description": "浅色实验室"},
+                ],
+                "recommended_id": "a",
+            },
+            content="我先看过原片内容了，先选一个你更偏好的视觉方向：",
+        )
+    ]
+    _, first = await scripted_chat(
+        database, monkeypatch, uid, pid, "帮我剪一下这段口播。", ask_turn
+    )
+    cid = UUID(first[-1][1]["conversation_id"])
+    ask_id = UUID(first[-1][1]["turn"]["active_dock"]["id"])
+
+    # Answer the question with option "a" via the real answer route.
+    async with full_api_client(database, owner) as client:
+        llm = ScriptedToolClient([done()], streaming=True)
+        monkeypatch.setattr(intent_router, "client", llm)
+        monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
+        ans = await client.post(
+            f"/api/v1/chat/messages/{ask_id}/answer",
+            json={"kind": "option", "option_id": "a"},
+        )
+        assert ans.status_code == 200, ans.text
+        history_before = (await client.get(f"/api/v1/chat/conversations/{cid}")).json()
+        assert len(history_before["turns"]) == 2
+        assert history_before["turns"][0].get("active_dock") is None
+        qa_turn_id = history_before["turns"][1]["turn_id"]
+
+        # Rewind the QA answer turn: QuestionDock should reopen cleanly with empty composer text.
+        rew = await client.post(
+            f"/api/v1/chat/conversations/{cid}/turns/{qa_turn_id}/rewind",
+            json={},
+        )
+        assert rew.status_code == 200, rew.text
+        assert rew.json()["restored_user_text"] == ""
+        assert rew.json()["retracted_turn_count"] == 1
+
+        history_after = (await client.get(f"/api/v1/chat/conversations/{cid}")).json()
+        assert len(history_after["turns"]) == 1
+        assert history_after["turns"][0]["status"] == "awaiting_user_reply"
+        assert history_after["turns"][0]["active_dock"]["id"] == str(ask_id)
+        sidebar = (await client.get(f"/api/v1/projects/{pid}/conversations")).json()[0]
+        assert sidebar["has_pending_question"] is True
+
+        # Re-select option "b" on the reopened QuestionDock.
+        llm2 = ScriptedToolClient([done()], streaming=True)
+        monkeypatch.setattr(intent_router, "client", llm2)
+        monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm2)
+        ans2 = await client.post(
+            f"/api/v1/chat/messages/{ask_id}/answer",
+            json={"kind": "option", "option_id": "b"},
+        )
+        assert ans2.status_code == 200, ans2.text
+        history_reanswered = (await client.get(f"/api/v1/chat/conversations/{cid}")).json()
+        assert len(history_reanswered["turns"]) == 2
+        assert history_reanswered["turns"][1]["user"]["qa"][0]["answer"] == "清透玻璃数据"

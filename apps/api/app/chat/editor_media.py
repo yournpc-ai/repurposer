@@ -335,7 +335,8 @@ async def _enqueue_media_executions(
 ):
     """Single shared enqueue path for both auto-charge and approved media/export calls."""
     visual = base_intent["tool"] in {"generate_image", "generate_video"}
-    members = params["shots"] if visual else [None]
+    is_extract_batch = base_intent["tool"] == "extract_subject" and "items" in params
+    members = params["shots"] if visual else params["items"] if is_extract_batch else [None]
     executions = []
     for index, member in enumerate(members):
         if index == 0 and first_receipt is not None:
@@ -355,8 +356,8 @@ async def _enqueue_media_executions(
                 db,
                 project,
                 execution,
-                member if visual else params,
-                estimate.per_task[index][1] if visual else estimate.total[1],
+                member if (visual or is_extract_batch) else params,
+                0 if is_extract_batch else (estimate.per_task[index][1] if visual else estimate.total[1]),
             )
         executions.append(execution)
     primary = executions[0] if first_receipt is not None else executions[-1]
@@ -478,42 +479,47 @@ async def _prepare_media_submission(
         from app.editing.store import content_of
         from app.models.tables import SourceSnapshot
 
-        source_id, pinned_digest = args.source_id, None
-        if args.clip_id:
-            tracks = content_of(version).timeline.tracks if version else []
-            clip = next((c for t in tracks for c in t.clips if c.clip_id == args.clip_id), None)
-            if clip is None or not clip.source or clip.object.kind not in {"video", "image"}:
-                raise ValueError("Select a saved image or video clip with a fixed source.")
-            source_id, pinned_digest = clip.source.snapshot_id, clip.source.snapshot_digest
-        parent = await db.get(SourceSnapshot, source_id)
-        if (
-            not snapshot_accessible_in_project(parent, owner_id=turn.user_id, project_id=project.id)
-            or parent.kind not in {"video", "image"}
-            or not parent.storage_key
-            or (pinned_digest is not None and parent.digest != pinned_digest)
-        ):
-            raise ValueError("Select an accessible fixed portrait image or video.")
-        params = {
-            "parent_snapshot_id": str(parent.id),
-            "digest": parent.digest,
-            "subject_mode": args.subject_mode,
-            "output_style": args.output_style,
-            "silhouette_color": args.silhouette_color,
-            "outline_px": args.outline_px,
-            **({"tight_crop": True} if args.tight_crop else {}),
-        }
-        if args.at_seconds is not None:
-            if parent.kind != "video":
-                raise ValueError("at_seconds applies only to video sources.")
-            params["at_seconds"] = args.at_seconds
-        elif args.start_seconds is not None or args.end_seconds is not None:
-            if parent.kind != "video":
-                raise ValueError("start_seconds and end_seconds apply only to video sources.")
-            if args.start_seconds is not None:
-                params["start_seconds"] = args.start_seconds
-            if args.end_seconds is not None:
-                params["end_seconds"] = args.end_seconds
-        return _PreparedMediaSubmission(params=params)
+        tracks = content_of(version).timeline.tracks if version else []
+        prepared_items: list[dict] = []
+        for item in args.resolved_items():
+            source_id, pinned_digest = item.source_id, None
+            if item.clip_id:
+                clip = next((c for t in tracks for c in t.clips if c.clip_id == item.clip_id), None)
+                if clip is None or not clip.source or clip.object.kind not in {"video", "image"}:
+                    raise ValueError("Select a saved image or video clip with a fixed source.")
+                source_id, pinned_digest = clip.source.snapshot_id, clip.source.snapshot_digest
+            parent = await db.get(SourceSnapshot, source_id)
+            if (
+                not snapshot_accessible_in_project(parent, owner_id=turn.user_id, project_id=project.id)
+                or parent.kind not in {"video", "image"}
+                or not parent.storage_key
+                or (pinned_digest is not None and parent.digest != pinned_digest)
+            ):
+                raise ValueError("Select an accessible fixed portrait image or video.")
+            item_params = {
+                "parent_snapshot_id": str(parent.id),
+                "digest": parent.digest,
+                "subject_mode": item.subject_mode,
+                "output_style": item.output_style,
+                "silhouette_color": item.silhouette_color,
+                "outline_px": item.outline_px,
+                **({"tight_crop": True} if item.tight_crop else {}),
+            }
+            if item.at_seconds is not None:
+                if parent.kind != "video":
+                    raise ValueError("at_seconds applies only to video sources.")
+                item_params["at_seconds"] = item.at_seconds
+            elif item.start_seconds is not None or item.end_seconds is not None:
+                if parent.kind != "video":
+                    raise ValueError("start_seconds and end_seconds apply only to video sources.")
+                if item.start_seconds is not None:
+                    item_params["start_seconds"] = item.start_seconds
+                if item.end_seconds is not None:
+                    item_params["end_seconds"] = item.end_seconds
+            prepared_items.append(item_params)
+        if args.items is None:
+            return _PreparedMediaSubmission(params=prepared_items[0])
+        return _PreparedMediaSubmission(params={"items": prepared_items})
     return _PreparedMediaSubmission(params=raw_params)
 
 
@@ -524,7 +530,9 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
     params = args.model_dump(mode="json")
     composition_id = str(composition.id) if composition else None
     version_id = str(version.id) if version else None
-    pins_version = name == "export_video" or (name == "extract_subject" and args.clip_id is not None)
+    pins_version = name == "export_video" or (
+        name == "extract_subject" and any(item.clip_id is not None for item in args.resolved_items())
+    )
     fingerprint = canonical_json_hash(
         {"tool": name, "version": version_id, "params": params} if pins_version else
         {"tool": name, "composition": composition_id, "params": params}
@@ -628,6 +636,22 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             if name in {"generate_voice", "generate_music"} and review and review.can_make and not review.single_operation:
                 receipt.intent = {**receipt.intent, "silent_chat_receipt": True}
             if name == "extract_subject":
+                if "items" in params:
+                    estimate = await media_quote(db, name, params, project=project)
+                    primary = await _enqueue_media_executions(
+                        db,
+                        project=project,
+                        base_intent=dict(receipt.intent),
+                        conversation_id=turn.conversation_id,
+                        turn_id=opening.id,
+                        is_export=False,
+                        params=params,
+                        spec=None,
+                        estimate=estimate,
+                        first_receipt=receipt,
+                    )
+                    await db.commit()
+                    return primary
                 await enqueue_media(db, project, receipt, params, 0)
                 await db.commit()
                 return receipt
@@ -1144,10 +1168,38 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
             turn._inspected_version = str(version.id)
 
     settled_facts = [dict(row.intent["media_result"]) for row in settled]
+    if receipt.intent.get("tool") == "extract_subject":
+        for fact in settled_facts:
+            if fact.get("status") == "available" and (
+                fact.get("kind") == "image" or not fact.get("duration_seconds")
+            ):
+                fact.setdefault(
+                    "usage_note",
+                    "Static transparent PNG cutout (use for style frames, props, or brief 1-2s freeze accents only; "
+                    "never use a static PNG to stand in for a continuously speaking person — use live video or a windowed video extract_subject instead).",
+                )
     _register_media_labels(turn, settled_facts)
     images = await _load_available_image_inputs(settled_facts)
 
     if len(settled_facts) > 1:
+        if receipt.intent.get("tool") == "extract_subject":
+            available_items = [f for f in settled_facts if f.get("status") == "available"]
+            batch_facts = {
+                "status": "available" if available_items else settled_facts[0].get("status", "failed"),
+                "role": settled_facts[0].get("role"),
+                "items": settled_facts,
+                "succeeded_count": len(available_items),
+                "failed_count": len(settled_facts) - len(available_items),
+                "charged_credits": 0,
+                **({"error": settled_facts[0].get("error")} if not available_items and settled_facts[0].get("error") else {}),
+            }
+            return ToolObservation(
+                json.dumps(batch_facts),
+                images=images,
+                ok=bool(available_items),
+                user_error=batch_facts.get("error"),
+                provider_outcome_unknown=False,
+            )
         available_shots = [f for f in settled_facts if f.get("status") == "available"]
         batch_facts = {
             "status": "available" if available_shots else settled_facts[0].get("status", "failed"),

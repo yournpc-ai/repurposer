@@ -10,6 +10,7 @@ import {
 } from "@rookie/html-runtime-contract";
 import { SOURCE_TICKS_PER_SECOND, videoSpecSchema, type VideoSpec } from "@rookie/video-spec";
 import { auditProgram, compileProgram } from "./programs/audit";
+import { compileTailwindForPrograms } from "./tailwind";
 import { busFilters } from "../four-bus";
 import { prepareSourceFrames } from "./source-frames";
 
@@ -144,11 +145,13 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
       m.heavy_3d !== s.heavy_3d;
   })) throw new Error("Compiled scene projection does not match scene cache");
   const bound: string[] = [];
+  const htmlProgramSources: string[] = [];
   for (const track of spec.tracks) {
     for (const clip of track.clips) {
       if (clip.object.kind !== "program") continue;
       const audited = auditProgram({ kind: clip.object.program_kind, source: clip.object.source });
       if (audited.sha256 !== clip.object.sha256) throw new Error("Program clip sha256 mismatch: " + clip.clip_id);
+      if (clip.object.program_kind === "html") htmlProgramSources.push(clip.object.source);
       const compiled = compileProgram(audited);
       clip.object.asset_path = compiled.asset_path;
       if (assets.has(compiled.asset_path)) continue;
@@ -158,6 +161,9 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
       bound.push(binding + "=(ctx)=>{ " + code + ";return program.render(ctx); };");
     }
   }
+  const tailwindCss = htmlProgramSources.length > 0
+    ? await compileTailwindForPrograms(htmlProgramSources, spec)
+    : "";
   const version = {
     composition_id: spec.provenance.composition_id,
     version_id: spec.provenance.composition_version_id,
@@ -184,7 +190,9 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
     '[data-object-kind="program"] div > *,[data-object-kind="program"] svg > *{pointer-events:auto}' +
     // Only the local surface is selectable, even if a child paints beyond its bounds.
     '[data-object-kind="program"] [data-program-surface] *{pointer-events:none!important}' +
-    '[hidden]{display:none!important}canvas,img,video,svg{display:block}</style></head><body><main></main>' +
+    '[hidden]{display:none!important}canvas,img,video,svg{display:block}' +
+    (tailwindCss ? "\n" + tailwindCss : "") +
+    '</style></head><body><main></main>' +
     '<script type="application/json" id="config">' + json(config) + '</script><script>' + executable + '</script></body></html>';
   await write("index.html", html);
   const manifest = runtimeManifestSchema.parse({

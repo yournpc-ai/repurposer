@@ -27,8 +27,10 @@ from app.tools.video.params import narration_original_policy
 LEASE = timedelta(seconds=45)
 MAX_ATTEMPTS = 3
 MAX_SHOTS_PER_BATCH = 8
+MAX_EXTRACT_SUBJECT_BATCH = 16
 MAX_VIDEO_SHOTS_PER_TURN = 12
 MAX_ACTIVE_MEDIA_JOBS_PER_USER = 12
+MAX_ACTIVE_EXTRACT_SUBJECT_JOBS_PER_USER = 24
 MAX_ACTIVE_MEDIA_JOBS_GLOBAL = 64
 VISUAL_KINDS = ("generate_image", "generate_video")
 KINDS = ("generate_voice", "generate_music", "extract_subject", *VISUAL_KINDS)
@@ -52,6 +54,11 @@ class VoiceEstimate(PlanEstimate):
 
 async def media_quote(db, kind, params, *, project):
     if kind == "extract_subject":
+        if "items" in params:
+            items = params["items"]
+            if not 1 <= len(items) <= MAX_EXTRACT_SUBJECT_BATCH:
+                raise ValueError(f"Select one to {MAX_EXTRACT_SUBJECT_BATCH} extraction items.")
+            return PlanEstimate(total=[0, 0], per_task=[[0, 0] for _ in items])
         return PlanEstimate(total=[0, 0], per_task=[[0, 0]])
     if kind in VISUAL_KINDS and "shots" in params:
         shots = params["shots"]
@@ -145,6 +152,11 @@ async def enqueue_media(db, project, receipt, params, credits):
         MediaJob.status.in_(("queued", "running")), MediaJob.kind == kind
     )
     owned = select(Project.id).where(Project.user_id == project.user_id)
+    per_user_limit = (
+        MAX_ACTIVE_EXTRACT_SUBJECT_JOBS_PER_USER
+        if kind == "extract_subject"
+        else MAX_ACTIVE_MEDIA_JOBS_PER_USER
+    )
     if (
         await db.scalar(select(func.count()).select_from(active.subquery())) >= MAX_ACTIVE_MEDIA_JOBS_GLOBAL
         or await db.scalar(
@@ -152,7 +164,7 @@ async def enqueue_media(db, project, receipt, params, credits):
                 active.where(MediaJob.project_id.in_(owned)).subquery()
             )
         )
-        >= MAX_ACTIVE_MEDIA_JOBS_PER_USER
+        >= per_user_limit
     ):
         raise ValueError("The media queue is full.")
     job_id = UUID(receipt.intent["editor_media"])
