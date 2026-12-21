@@ -147,9 +147,11 @@ export function DesktopCommandSearch({
             }}
             placeholder={t("desktopShell.searchPlaceholder")}
             aria-label={t("desktopShell.searchTitle")}
-            className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
-          <kbd className="rounded border border-subtle px-1.5 py-0.5 text-[10px] text-muted-foreground">ESC</kbd>
+          <kbd className="shrink-0 whitespace-nowrap rounded-md border border-subtle bg-muted/40 px-1.5 py-0.5 font-sans text-[10px] leading-none font-medium text-muted-foreground">
+            ESC
+          </kbd>
         </div>
 
         <div className="max-h-[340px] overflow-y-auto p-1.5">
