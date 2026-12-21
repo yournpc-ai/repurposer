@@ -645,7 +645,10 @@ export function ProjectConversationsTree({
     if (currentIndex >= IDLE_PROJECT_LIMIT) visibleProjects[IDLE_PROJECT_LIMIT - 1] = idleProjects[currentIndex]
   }
 
-  const renderConversation = ({ proj, conv, active, state }: ConversationRow) => {
+  const renderConversation = (
+    { proj, conv, active, state }: ConversationRow,
+    { flat = false }: { flat?: boolean } = {},
+  ) => {
     const statusLabel = statusLabels[state]
     const seen = activityState.seenUpdates.get(conv.id)
     const unread = !active && seen != null && conv.updated_at &&
@@ -658,11 +661,13 @@ export function ProjectConversationsTree({
             isZh,
           )
         : ""
+    const displayTitle = conv.title || proj.title || t("conversations.defaultTitle")
 
     return (
       <div
         key={conv.id}
         data-conversation-id={conv.id}
+        data-flat-project={flat ? proj.id : undefined}
         data-active={active || undefined}
         className={cn(
           "group relative flex h-8 items-center rounded-lg border transition-colors",
@@ -688,7 +693,7 @@ export function ProjectConversationsTree({
             aria-current={active ? "page" : undefined}
             className={cn(
               "flex h-full min-w-0 flex-1 items-center justify-between gap-2 rounded-lg pr-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring max-md:pr-10",
-              state === "working" ? "pl-2" : "pl-8",
+              flat || state === "working" ? "pl-2" : "pl-8",
             )}
           >
             <span
@@ -699,7 +704,7 @@ export function ProjectConversationsTree({
                   : "font-normal",
               )}
             >
-              {conv.title || t("conversations.defaultTitle")}
+              {displayTitle}
             </span>
             <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground/65 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-[[aria-expanded='true']]:opacity-0">
               {state === "working" ? (
@@ -747,6 +752,17 @@ export function ProjectConversationsTree({
               />
             )}
             items={[
+              ...(flat
+                ? [
+                    {
+                      label: t("conversations.newChat"),
+                      icon: <Plus className="size-3.5" />,
+                      onSelect: () => {
+                        void handleNewChat(proj.id)
+                      },
+                    },
+                  ]
+                : []),
               {
                 label: t("conversations.rename"),
                 icon: <Pencil className="size-3.5" />,
@@ -760,11 +776,11 @@ export function ProjectConversationsTree({
                 },
               },
               {
-                label: t("conversations.deleteConversation"),
+                label: flat ? t("common.delete") : t("conversations.deleteConversation"),
                 icon: <Trash2 className="size-3.5" />,
                 danger: true,
                 divider: true,
-                onSelect: () => setDeletingConv(conv),
+                onSelect: () => (flat ? setDeletingProject(proj) : setDeletingConv(conv)),
               },
             ]}
           />
@@ -798,13 +814,19 @@ export function ProjectConversationsTree({
                 <ConversationActivityDots />
               </div>
             )}
-            {running.map(renderConversation)}
+            {running.map((row) => renderConversation(row, { flat: true }))}
           </section>
         )}
         {idleProjects.length > 0 && <h3 className={headingClass}>{t("conversations.idle")}</h3>}
         {visibleProjects.map(({ proj, items }) => {
           const isExpanded = expandedIds.has(proj.id)
           const isLoaded = conversationsByProject[proj.id] !== undefined
+          const totalConversations = conversationsByProject[proj.id]?.length ?? 0
+          // Single-conversation projects flatten directly to a clean conversation row;
+          // multi-conversation projects automatically show the folder hierarchy.
+          if (isLoaded && totalConversations === 1 && items.length === 1) {
+            return renderConversation(items[0], { flat: true })
+          }
           return (
             <div key={proj.id} className="flex flex-col gap-0.5">
               {/* Project Folder Row — owns expand/collapse with AppShell hover chevron, hover ⋮ menu, and + new chat */}
@@ -895,7 +917,7 @@ export function ProjectConversationsTree({
                       {t("conversations.empty")}
                     </p>
                   ) : (
-                    items.map(renderConversation)
+                    items.map((row) => renderConversation(row))
                   )}
                 </div>
               ) : null}
