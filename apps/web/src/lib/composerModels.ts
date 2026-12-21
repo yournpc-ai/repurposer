@@ -12,6 +12,7 @@ export interface ComposerModelCatalog {
 }
 
 const storageKey = "repurposer:chat_model"
+const modelChangedEvent = "repurposer:chat-model-changed"
 
 export interface ComposerModelSelection {
   catalog: ComposerModelCatalog | null
@@ -35,6 +36,7 @@ export function useComposerModels(): ComposerModelSelection {
     }
     restore()
     window.addEventListener("storage", restore)
+    window.addEventListener(modelChangedEvent, restore)
     const controller = new AbortController()
     apiFetch("/api/v1/catalog/composer-models", { signal: controller.signal, toast: false })
       .then(async (response) => {
@@ -65,6 +67,7 @@ export function useComposerModels(): ComposerModelSelection {
     return () => {
       controller.abort()
       window.removeEventListener("storage", restore)
+      window.removeEventListener(modelChangedEvent, restore)
       unsubscribe?.()
     }
   }, [])
@@ -76,6 +79,7 @@ export function useComposerModels(): ComposerModelSelection {
     } catch {
       /* Keep the selection for this session. */
     }
+    window.dispatchEvent(new Event(modelChangedEvent))
   }
 
   const validCloud = Boolean(preference && catalog?.models.includes(preference))

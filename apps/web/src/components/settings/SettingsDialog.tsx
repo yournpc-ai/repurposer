@@ -96,8 +96,13 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
       const detail = (event as CustomEvent<{ section?: SettingsSectionId }>).detail
       openSettings(detail?.section ?? "personal")
     }
+    const onCloseForOnboarding = () => setOpen(false)
     window.addEventListener("repurposer:open-settings", onOpenSettings)
-    return () => window.removeEventListener("repurposer:open-settings", onOpenSettings)
+    window.addEventListener("rookie:replay-desktop-onboarding", onCloseForOnboarding)
+    return () => {
+      window.removeEventListener("repurposer:open-settings", onOpenSettings)
+      window.removeEventListener("rookie:replay-desktop-onboarding", onCloseForOnboarding)
+    }
   }, [openSettings])
 
   const openCreditTopup = useCallback((shortfall?: CreditTopupRequest) => {

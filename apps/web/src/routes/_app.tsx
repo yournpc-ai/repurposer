@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth-context"
 import { desktopBridge, useDesktopShell } from "@/lib/desktop"
 import { AppSidebar, SIDEBAR_COOKIE_NAME } from "@/components/app-sidebar"
 import { DesktopCommandSearch } from "@/components/DesktopCommandSearch"
+import { DesktopOnboarding } from "@/components/DesktopOnboarding"
 import { DesktopTopBar } from "@/components/DesktopTopBar"
 import { StudioHeader } from "@/components/StudioHeader"
 import { StudioHeaderProvider } from "@/components/StudioHeaderContext"
@@ -164,6 +165,7 @@ function AppLayout() {
           onOpenChange={setSearchOpen}
           onOpenSettings={(sec) => openSettings(sec ?? "personal")}
         />
+        <DesktopOnboarding />
         <div className="flex min-h-0 min-w-0 flex-1">
           <AppSidebar
             key={user?.id ?? "guest"}
