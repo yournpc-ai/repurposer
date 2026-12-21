@@ -439,7 +439,7 @@ export function DesktopModelPicker({
                     type="button"
                     onMouseEnter={scheduleHideSidePanel}
                     onClick={() => setMediaOpen((v) => !v)}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus:outline-none"
                   >
                     <span className="inline-flex items-center gap-2 truncate">
                       <Layers className="size-3.5 shrink-0" />
@@ -458,7 +458,7 @@ export function DesktopModelPicker({
                       closeMenu()
                       onManage()
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus:outline-none"
                   >
                     <Settings className="size-3.5 shrink-0" />
                     <span className="truncate">{t("composer.modelPicker.manageShort")}</span>

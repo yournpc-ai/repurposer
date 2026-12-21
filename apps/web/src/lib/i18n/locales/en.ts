@@ -510,7 +510,7 @@ const en = {
       leftPct: "{{pct}}% left",
       resetsIn: "Resets in {{duration}}",
       resetsSoon: "Resets soon",
-      mediaCredits: "Media generation · Rookie credits",
+      mediaCredits: "Media models",
       manageShort: "Manage models…",
       localFreeMeta: "Free chat",
       cloudCreditsMeta: "Credits",

@@ -497,7 +497,7 @@ const zh: Resources = {
       leftPct: "剩余 {{pct}}%",
       resetsIn: "{{duration}} 后重置",
       resetsSoon: "即将重置",
-      mediaCredits: "媒体生成 · 使用 Rookie 积分",
+      mediaCredits: "媒体模型",
       manageShort: "管理本地模型…",
       localFreeMeta: "对话 0 积分",
       cloudCreditsMeta: "积分",
