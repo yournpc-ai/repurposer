@@ -3,8 +3,10 @@
 
 import type { ProviderId } from "../agents/types"
 import type { AutomationInput, LeadPatch } from "../ledger/store"
+import type { LocalLlmProviderId } from "../models/catalog"
 
 const PROVIDERS: readonly ProviderId[] = ["agy", "claude-code"]
+const LOCAL_LLM_PROVIDERS: readonly LocalLlmProviderId[] = ["minimax", "deepseek", "gemini", "openai"]
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const ID = /^[A-Za-z0-9-]{1,64}$/
 
@@ -80,4 +82,44 @@ export function leadPatch(value: unknown): LeadPatch {
     projectId: v.projectId === undefined || v.projectId === null ? (v.projectId as null | undefined) : id(v.projectId, "projectId"),
     notes: nullableText(v.notes, "notes", 4000),
   }
+}
+
+export function localLlmProviderId(value: unknown): LocalLlmProviderId {
+  return LOCAL_LLM_PROVIDERS.includes(value as LocalLlmProviderId)
+    ? (value as LocalLlmProviderId)
+    : fail("Invalid model provider")
+}
+
+export function saveLocalProviderInput(value: unknown): {
+  provider: LocalLlmProviderId
+  apiKey?: string | null
+  enabledModels?: string[]
+} {
+  const v = (value ?? {}) as Record<string, unknown>
+  const provider = localLlmProviderId(v.provider)
+  let apiKey: string | null | undefined = undefined
+  if (v.apiKey !== undefined) {
+    if (v.apiKey === null) apiKey = null
+    else if (typeof v.apiKey === "string") {
+      if (v.apiKey.length > 512) fail("API key is too long")
+      apiKey = v.apiKey
+    } else {
+      fail("Invalid apiKey")
+    }
+  }
+  let enabledModels: string[] | undefined = undefined
+  if (v.enabledModels !== undefined) {
+    if (!Array.isArray(v.enabledModels) || v.enabledModels.length > 20) fail("Invalid enabledModels")
+    enabledModels = v.enabledModels.map((item) => {
+      if (typeof item !== "string" || item.trim().length === 0 || item.length > 128) fail("Invalid model id")
+      return item.trim()
+    })
+  }
+  return { provider, apiKey, enabledModels }
+}
+
+export function optionalAuthToken(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null
+  if (typeof value !== "string" || value.length > 8192) fail("Invalid session token")
+  return value
 }

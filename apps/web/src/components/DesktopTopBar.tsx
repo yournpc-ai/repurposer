@@ -14,13 +14,6 @@ import { WorkbenchTabStrip } from "@/components/workbench/WorkbenchPane"
 import { useDesktopShell } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
 
-function routeTitleKey(pathname: string): string {
-  if (pathname.startsWith("/assets")) return "nav.assets"
-  if (pathname.startsWith("/presets")) return "nav.presets"
-  if (pathname.startsWith("/home")) return "nav.home"
-  return "nav.home"
-}
-
 export function DesktopTopBar({
   sidebarExpanded,
   onToggleSidebar,
@@ -105,7 +98,7 @@ export function DesktopTopBar({
         </Tooltip>
       </div>
 
-      {/* Workspace breadcrumb / route title */}
+      {/* Workspace breadcrumb (project routes only — pages with their own H1 stay uncluttered) */}
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pr-2">
         {left ? (
           <div
@@ -114,13 +107,7 @@ export function DesktopTopBar({
           >
             {left}
           </div>
-        ) : (
-          <div className="flex min-w-0 items-center gap-1.5 truncate text-[13px]">
-            <span className="font-medium text-muted-foreground">Rookie</span>
-            <span className="text-muted-foreground/45">/</span>
-            <span className="truncate font-medium text-foreground/90">{t(routeTitleKey(pathname))}</span>
-          </div>
-        )}
+        ) : null}
       </div>
 
       {/* Right cluster: Workbench tabs (aligned with pane width when open) + credits + route actions */}

@@ -10,6 +10,50 @@ export type DesktopPlatform = "darwin" | "win32" | "linux"
 export type DesktopOAuthProvider = "google" | "github"
 export type DesktopAppAction = "new-project" | "open-settings" | "toggle-sidebar" | "go-back" | "go-forward"
 export type DesktopProviderId = "agy" | "claude-code"
+export type DesktopLocalLlmProviderId = "minimax" | "deepseek" | "gemini" | "openai"
+
+export interface DesktopLocalModelSpec {
+  id: string
+  name: string
+  description: string
+  speed: number
+  quality: number
+}
+
+export interface DesktopProviderTestResult {
+  ok: boolean
+  latencyMs: number
+  checkedAt: string
+  error?: string
+}
+
+export interface DesktopLocalProviderView {
+  id: DesktopLocalLlmProviderId
+  name: string
+  baseUrl: string
+  keyPlaceholder: string
+  hasKey: boolean
+  keyHint: string | null
+  enabledModels: string[]
+  availableModels: readonly DesktopLocalModelSpec[]
+  lastTest: DesktopProviderTestResult | null
+}
+
+export interface DesktopEnabledLocalModel {
+  id: string
+  provider: DesktopLocalLlmProviderId
+  providerName: string
+  model: string
+  name: string
+  description: string
+  speed: number
+  quality: number
+}
+
+export interface DesktopRelayStatus {
+  state: "disconnected" | "connecting" | "connected" | "error"
+  error?: string
+}
 
 export interface DesktopAuthSession {
   token: string
@@ -124,6 +168,19 @@ export interface RookieDesktopBridge {
   }
   readonly agents?: {
     listProviders(): Promise<DesktopProviderStatus[]>
+  }
+  readonly models?: {
+    listProviders(): Promise<DesktopLocalProviderView[]>
+    saveProvider(input: {
+      provider: DesktopLocalLlmProviderId
+      apiKey?: string | null
+      enabledModels?: string[]
+    }): Promise<DesktopLocalProviderView>
+    testProvider(provider: DesktopLocalLlmProviderId): Promise<DesktopProviderTestResult>
+    listEnabled(): Promise<DesktopEnabledLocalModel[]>
+    relayStatus(): Promise<DesktopRelayStatus>
+    syncAuth(token: string | null): Promise<void>
+    onChanged(listener: (payload: { relay: DesktopRelayStatus }) => void): () => void
   }
   readonly automations?: {
     list(): Promise<DesktopAutomation[]>

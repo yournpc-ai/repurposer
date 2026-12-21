@@ -41,7 +41,20 @@ def _shared_client() -> httpx.AsyncClient:
 
 @asynccontextmanager
 async def _pooled_client() -> AsyncIterator[httpx.AsyncClient]:
-    """Yield the shared pool without closing it after an individual call."""
+    """Yield the shared pool, or a Plan A local desktop transport when a turn uses a local key."""
+    from app.providers.llm.base import current_local_llm
+
+    local = current_local_llm()
+    if local is not None:
+        from app.platform.desktop_relay import desktop_relay_hub
+
+        transport = desktop_relay_hub.transport_for(local.user_id, local.provider)
+        async with httpx.AsyncClient(
+            transport=transport,
+            timeout=httpx.Timeout(120, read=600),
+        ) as client:
+            yield client
+        return
     yield _shared_client()
 
 

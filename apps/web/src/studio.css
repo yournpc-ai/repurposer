@@ -607,6 +607,16 @@ html[data-desktop="true"] :is(.desktop-chrome, .ui-as-side--desktop) :is(button,
   cursor: default;
 }
 
+/* Keep mouse clicks in desktop chrome from leaving bright focus outlines. */
+html[data-desktop="true"] :is(.desktop-chrome, .ui-as-side--desktop) :is(button, a):focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+html[data-desktop="true"] .ui-as-app--desktop .projects-page {
+  padding-top: 24px;
+}
+
 html[data-desktop="true"] .ui-as-start {
   padding: clamp(28px, 6svh, 56px) 0 12px;
 }

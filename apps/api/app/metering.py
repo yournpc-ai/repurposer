@@ -130,22 +130,31 @@ async def record_usage(
             accrued["token_cost_usd"] = float(accrued["token_cost_usd"] or 0.0) + cost_usd
     conversation = _current_conversation_ledger.get()
     if conversation is not None:
+        from app.providers.llm.base import current_local_llm
+
+        local = current_local_llm()
         conversation["model_calls"] += 1
         conversation["prompt_tokens"] += prompt
         conversation["completion_tokens"] += completion
-        if provider is not None:
-            conversation["provider"] = provider
-        if model is not None:
-            previous_model = conversation.get("model")
-            if previous_model not in (None, model):
-                logger.warning(
-                    "conversation_usage_mixed_models",
-                    previous_model=previous_model,
-                    model=model,
-                )
-            conversation["model"] = model
-        if cost_usd is not None:
-            conversation["cost_usd"] = float(conversation["cost_usd"] or 0.0) + cost_usd
+        if local is not None:
+            conversation["source"] = "local"
+            conversation["provider"] = local.provider
+            conversation["model"] = local.full_id
+            conversation["cost_usd"] = 0.0
+        else:
+            if provider is not None:
+                conversation["provider"] = provider
+            if model is not None:
+                previous_model = conversation.get("model")
+                if previous_model not in (None, model):
+                    logger.warning(
+                        "conversation_usage_mixed_models",
+                        previous_model=previous_model,
+                        model=model,
+                    )
+                conversation["model"] = model
+            if cost_usd is not None:
+                conversation["cost_usd"] = float(conversation["cost_usd"] or 0.0) + cost_usd
         if cached is not None:
             conversation["cached_tokens"] = (
                 int(conversation["cached_tokens"] or 0) + cached
@@ -291,7 +300,10 @@ async def fold_conversation_usage(
     provider = accrued.get("provider")
     model = accrued.get("model")
     model = model or get_llm_client().model
-    if accrued.get("cost_usd") is not None:
+    is_local = accrued.get("source") == "local" or (isinstance(model, str) and model.startswith("local:"))
+    if is_local:
+        cost = 0.0
+    elif accrued.get("cost_usd") is not None:
         cost = float(accrued["cost_usd"])
     else:
         try:

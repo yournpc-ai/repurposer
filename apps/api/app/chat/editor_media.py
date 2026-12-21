@@ -1327,7 +1327,7 @@ async def continue_media_turn(db, project, receipt, **hooks):
         hooks.update(durable)
     with (
         bind_conversation_turn(conversation_id=conversation.id, turn_id=turn_id, project_id=project.id) as usage,
-        bind_chat_model(intent.get("chat_model")),
+        bind_chat_model(intent.get("chat_model"), user_id=project.user_id),
         bind_reasoning_effort(intent.get("reasoning_effort")),
     ):
         follow_up, _ = await _plan_turn(

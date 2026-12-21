@@ -24,13 +24,15 @@ degradation is automatic.
 """
 
 import contextvars
+import re
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Literal, Protocol, TypeVar
+from typing import Annotated, Literal, Protocol, TypeVar
+from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh", "max"]
 
@@ -40,16 +42,63 @@ _reasoning_effort_var: contextvars.ContextVar[ReasoningEffort | None] = contextv
 )
 
 
-ChatModel = Literal["MiniMax-M4", "DeepSeek-Flash", "MiniMax-M3.1-Flash"]
-_chat_model_var: contextvars.ContextVar[ChatModel | None] = contextvars.ContextVar("chat_model", default=None)
+CLOUD_CHAT_MODELS = frozenset({"MiniMax-M4", "DeepSeek-Flash", "MiniMax-M3.1-Flash"})
+LOCAL_LLM_PROVIDERS = frozenset({"minimax", "deepseek", "gemini", "openai"})
+_LOCAL_MODEL_RE = re.compile(r"^local:(minimax|deepseek|gemini|openai):([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})$")
 
 
-def current_chat_model() -> ChatModel | None:
+@dataclass(frozen=True)
+class LocalLlmBinding:
+    user_id: UUID
+    provider: Literal["minimax", "deepseek", "gemini", "openai"]
+    model: str
+
+    @property
+    def full_id(self) -> str:
+        return f"local:{self.provider}:{self.model}"
+
+
+def parse_local_chat_model(model: str | None) -> tuple[Literal["minimax", "deepseek", "gemini", "openai"], str] | None:
+    if not isinstance(model, str):
+        return None
+    m = _LOCAL_MODEL_RE.match(model)
+    if not m:
+        return None
+    return m.group(1), m.group(2)  # type: ignore[return-value]
+
+
+def validate_chat_model(value: str) -> str:
+    if value in CLOUD_CHAT_MODELS or _LOCAL_MODEL_RE.match(value):
+        return value
+    raise ValueError(f"Unsupported chat_model: {value!r}")
+
+
+ChatModel = Annotated[str, AfterValidator(validate_chat_model)]
+_chat_model_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("chat_model", default=None)
+_local_llm_var: contextvars.ContextVar[LocalLlmBinding | None] = contextvars.ContextVar("local_llm", default=None)
+
+
+def current_chat_model() -> str | None:
     return _chat_model_var.get()
 
 
+def current_local_llm() -> LocalLlmBinding | None:
+    return _local_llm_var.get()
+
+
 @contextmanager
-def bind_chat_model(model: ChatModel | None):
+def bind_chat_model(model: str | None, *, user_id: UUID | None = None):
+    parsed = parse_local_chat_model(model)
+    if parsed is not None and user_id is not None:
+        provider, inner_model = parsed
+        model_token = _chat_model_var.set(inner_model)
+        local_token = _local_llm_var.set(LocalLlmBinding(user_id=user_id, provider=provider, model=inner_model))
+        try:
+            yield
+        finally:
+            _local_llm_var.reset(local_token)
+            _chat_model_var.reset(model_token)
+        return
     token = _chat_model_var.set(model or current_chat_model())
     try:
         yield

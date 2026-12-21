@@ -4,11 +4,17 @@
 export type { AgentEvent, ProviderId, ProviderStatus } from "../main/agents/types"
 export type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 export type { Automation, AutomationInput, AutomationRun, DaySummary, LeadPatch, LeadRecord } from "../main/ledger/store"
+export type { LocalLlmProviderId, LocalModelSpec } from "../main/models/catalog"
+export type { RelayStatus } from "../main/models/relay"
+export type { EnabledLocalModel, LocalProviderView, ProviderTestResult } from "../main/models/store"
 export type { AutomationRunEvent } from "../main/tasks/service"
 
 import type { ProviderStatus } from "../main/agents/types"
 import type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 import type { Automation, AutomationInput, AutomationRun, DaySummary, LeadPatch, LeadRecord } from "../main/ledger/store"
+import type { LocalLlmProviderId } from "../main/models/catalog"
+import type { RelayStatus } from "../main/models/relay"
+import type { EnabledLocalModel, LocalProviderView, ProviderTestResult } from "../main/models/store"
 import type { AutomationRunEvent } from "../main/tasks/service"
 
 export const IPC = {
@@ -28,6 +34,13 @@ export const IPC = {
   authSession: "rookie:auth.session",
   authError: "rookie:auth.error",
   appAction: "rookie:app.action",
+  modelsListProviders: "rookie:models.listProviders",
+  modelsSaveProvider: "rookie:models.saveProvider",
+  modelsTestProvider: "rookie:models.testProvider",
+  modelsListEnabled: "rookie:models.listEnabled",
+  modelsRelayStatus: "rookie:models.relayStatus",
+  modelsSyncAuth: "rookie:models.syncAuth",
+  modelsChanged: "rookie:models.changed",
 } as const
 
 export type DesktopAppAction = "new-project" | "open-settings" | "toggle-sidebar" | "go-back" | "go-forward"
@@ -51,6 +64,19 @@ export interface RookieDesktopBridge {
   }
   readonly agents: {
     listProviders(): Promise<ProviderStatus[]>
+  }
+  readonly models: {
+    listProviders(): Promise<LocalProviderView[]>
+    saveProvider(input: {
+      provider: LocalLlmProviderId
+      apiKey?: string | null
+      enabledModels?: string[]
+    }): Promise<LocalProviderView>
+    testProvider(provider: LocalLlmProviderId): Promise<ProviderTestResult>
+    listEnabled(): Promise<EnabledLocalModel[]>
+    relayStatus(): Promise<RelayStatus>
+    syncAuth(token: string | null): Promise<void>
+    onChanged(listener: (payload: { relay: RelayStatus }) => void): () => void
   }
   readonly automations: {
     list(): Promise<Automation[]>

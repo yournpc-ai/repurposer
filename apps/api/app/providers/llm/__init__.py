@@ -1,11 +1,51 @@
 """Selectable text/code LLM boundary; media providers stay independent."""
 
 from app.config import settings
-from app.providers.llm.base import LLMClient
+from app.providers.llm.base import LLMClient, current_local_llm
+
+_LOCAL_SENTINEL_KEY = "__rookie_desktop_local__"
 
 
 def get_llm_client() -> LLMClient:
-    """Return the deployment's text/code client without cross-provider fallback."""
+    """Return the active turn's local BYOK client (Plan A) or the deployment's cloud client."""
+    local = current_local_llm()
+    if local is not None:
+        if local.provider == "deepseek":
+            from app.providers.llm.deepseek import DeepSeekClient
+
+            return DeepSeekClient(
+                api_key=_LOCAL_SENTINEL_KEY,
+                base_url="https://api.deepseek.com/v1",
+                model=local.model,
+            )
+        if local.provider == "gemini":
+            from app.providers.llm.openai_local import OpenAILocalClient
+
+            return OpenAILocalClient(
+                provider="gemini",
+                api_key=_LOCAL_SENTINEL_KEY,
+                base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+                model=local.model,
+                supports_video_input=True,
+                understands_video_audio=True,
+            )
+        if local.provider == "openai":
+            from app.providers.llm.openai_local import OpenAILocalClient
+
+            return OpenAILocalClient(
+                provider="openai",
+                api_key=_LOCAL_SENTINEL_KEY,
+                base_url="https://api.openai.com/v1",
+                model=local.model,
+            )
+        from app.providers.llm.minimax import MiniMaxClient
+
+        return MiniMaxClient(
+            api_key=_LOCAL_SENTINEL_KEY,
+            base_url="https://api.minimax.io/v1",
+            model=local.model,
+        )
+
     if settings.llm_provider == "deepseek":
         from app.providers.llm.deepseek import deepseek_client
 

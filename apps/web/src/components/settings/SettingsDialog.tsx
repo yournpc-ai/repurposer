@@ -91,6 +91,15 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
     setOpen(true)
   }, [])
 
+  useEffect(() => {
+    const onOpenSettings = (event: Event) => {
+      const detail = (event as CustomEvent<{ section?: SettingsSectionId }>).detail
+      openSettings(detail?.section ?? "personal")
+    }
+    window.addEventListener("repurposer:open-settings", onOpenSettings)
+    return () => window.removeEventListener("repurposer:open-settings", onOpenSettings)
+  }, [openSettings])
+
   const openCreditTopup = useCallback((shortfall?: CreditTopupRequest) => {
     setTopupRequest(shortfall ?? null)
     setTopupOpen(true)

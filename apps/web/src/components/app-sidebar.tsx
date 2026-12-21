@@ -16,7 +16,6 @@ import { Popover } from "@/components/ui/popover-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useAuth } from "@/lib/auth-context"
-import { desktopBridge, type DesktopProviderStatus } from "@/lib/desktop"
 
 export const SIDEBAR_COOKIE_NAME = "sidebar_state"
 
@@ -87,46 +86,6 @@ export function AccountMenu({ expanded = false }: { expanded?: boolean }) {
   )
 }
 
-function DesktopAgentFooterStatus({ expanded }: { expanded: boolean }) {
-  const { t } = useTranslation()
-  const [providers, setProviders] = useState<DesktopProviderStatus[] | null>(null)
-  useEffect(() => {
-    const agents = desktopBridge()?.agents
-    if (!agents) return
-    let active = true
-    void agents
-      .listProviders()
-      .then((list) => {
-        if (active) setProviders(list)
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
-    }
-  }, [])
-  if (!expanded || !providers) return null
-  const primary = providers.find((p) => p.installed)
-  const label = primary
-    ? t("desktopShell.localAgentReady", { name: primary.id === "agy" ? "agy" : "Claude" })
-    : t("desktopShell.localAgentNone")
-  return (
-    <div
-      className="flex items-center gap-2 px-2 py-1 text-[11px] text-muted-foreground/80 select-none"
-      title={primary?.version ? `${primary.id} ${primary.version}` : label}
-    >
-      <span
-        aria-hidden="true"
-        className={
-          primary
-            ? "size-1.5 shrink-0 rounded-full bg-emerald-400/85"
-            : "size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
-        }
-      />
-      <span className="truncate">{label}</span>
-    </div>
-  )
-}
-
 export function AppSidebar({
   defaultOpen,
   desktopMode = false,
@@ -177,7 +136,6 @@ export function AppSidebar({
   const nav = (
     <StudioNavigation
       expanded={mobile || expanded}
-      desktopMode={desktopMode}
       onNavigate={() => setMobileOpen(false)}
     />
   )
@@ -221,17 +179,14 @@ export function AppSidebar({
       />
       <div className="mt-auto flex flex-col gap-1">
         {desktopMode ? (
-          <>
-            <DesktopAgentFooterStatus expanded={expanded} />
-            <button
-              type="button"
-              className="ui-as-side__item"
-              onClick={() => openSettings("personal")}
-            >
-              <Settings size={16} />
-              <span className="ui-as-side__label truncate">{t("common.settings")}</span>
-            </button>
-          </>
+          <button
+            type="button"
+            className="ui-as-side__item"
+            onClick={() => openSettings("personal")}
+          >
+            <Settings size={16} />
+            <span className="ui-as-side__label truncate">{t("common.settings")}</span>
+          </button>
         ) : (
           <SidebarDiscordLink expanded={expanded} />
         )}

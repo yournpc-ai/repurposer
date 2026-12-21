@@ -1,6 +1,7 @@
 import { useRef, useLayoutEffect } from "react"
 import { useTranslation } from "react-i18next"
 import {
+  ComputerIcon,
   CreditCardIcon,
   Key01Icon,
   Notification01Icon,
@@ -12,6 +13,7 @@ import {
 import { AppShell } from "@/components/ui/app-shell"
 import { Button } from "@/components/ui/button-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
+import { useDesktopShell } from "@/lib/desktop"
 import { useAccountSettings } from "./account-settings-context"
 import { ProfileSection } from "./ProfileSection"
 import { PreferencesSection } from "./PreferencesSection"
@@ -19,6 +21,7 @@ import { NotificationsSection, SessionsSection } from "./AccountActivity"
 import { ChannelsSection } from "./ChannelsSection"
 import { CreditsSection } from "./CreditsSection"
 import { ApiKeysSection } from "./ApiKeysSection"
+import { LocalModelsSection } from "./LocalModelsSection"
 import type { SettingsSectionId } from "./settings-dialog-context"
 
 const sections = {
@@ -52,6 +55,12 @@ const sections = {
     icon: Share01Icon,
     body: ChannelsSection,
   },
+  localModels: {
+    title: "localModels.title",
+    subtitle: "localModels.subtitle",
+    icon: ComputerIcon,
+    body: LocalModelsSection,
+  },
   credits: {
     title: "credits.title",
     subtitle: "credits.subtitle",
@@ -66,11 +75,6 @@ const sections = {
   },
 } as const
 
-const groups = [
-  { title: "settings.personalGroup", ids: ["profile", "personal", "notifications", "security"] },
-  { title: "settings.studioGroup", ids: ["channels", "credits", "apiKeys"] },
-] as const
-
 export default function SettingsScreen({
   section,
   onSectionChange,
@@ -79,11 +83,22 @@ export default function SettingsScreen({
   onSectionChange: (section: SettingsSectionId) => void
 }) {
   const { t } = useTranslation()
+  const { isDesktop } = useDesktopShell()
   const { data, failed, reload } = useAccountSettings()
   const page = useRef<HTMLDivElement>(null)
-  const active = sections[section]
+  const resolvedSection: SettingsSectionId = !isDesktop && section === "localModels" ? "personal" : section
+  const active = sections[resolvedSection]
   const Body = active.body
-  const navGroups = groups.map((group) => ({
+  const visibleGroups = [
+    { title: "settings.personalGroup", ids: ["profile", "personal", "notifications", "security"] as const },
+    {
+      title: "settings.studioGroup",
+      ids: (isDesktop
+        ? ["localModels", "channels", "credits", "apiKeys"]
+        : ["channels", "credits", "apiKeys"]) as readonly SettingsSectionId[],
+    },
+  ]
+  const navGroups = visibleGroups.map((group) => ({
     label: t(group.title),
     items: group.ids.map((id) => ({ id, label: t(sections[id].title), icon: sections[id].icon })),
   }))

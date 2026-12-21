@@ -32,6 +32,12 @@ export type PickerModel = {
   pricePerM?: number;
   /** Price per million output tokens, in platform credits */
   creditsPerM?: number;
+  /** Optional visual group header inside the listbox (e.g. "Rookie Cloud" / "Local") */
+  group?: string;
+  /** Optional subtle badge next to model name */
+  badge?: string;
+  /** Optional explicit caption override in the footer bar */
+  captionText?: string;
 };
 
 export type ModelEffort = "medium" | "high" | "xhigh" | "max";
@@ -61,6 +67,8 @@ export type ModelPickerProps = {
   align?: "start" | "end";
   /** Whether the menu opens below or above the trigger – above suits a composer at the bottom of the screen */
   side?: "bottom" | "top";
+  /** Optional quick action row shown at the bottom of settings (e.g. configure local models in Desktop) */
+  footerAction?: { label: string; onClick: () => void };
   className?: string;
 };
 
@@ -220,6 +228,7 @@ const Option = memo(function Option({ model: m, index: i, optionId, selected, ac
           <span className="ui-mdpc__title-name" dir="auto" title={m.name}>
             {m.name}
           </span>
+          {m.badge && <span className="ui-mdpc__badge">{m.badge}</span>}
           {selected && <CheckIcon />}
         </span>
         {m.description && (
@@ -279,6 +288,7 @@ export function ModelPicker({
   onOpenChange,
   align = "start",
   side = "bottom",
+  footerAction,
   className,
 }: ModelPickerProps) {
   const { t, i18n } = useTranslation();
@@ -400,7 +410,7 @@ export function ModelPicker({
   // A long list scrolls – the row the arrows are on stays in view
   useEffect(() => {
     const list = listRef.current;
-    const row = list?.children[active] as HTMLElement | undefined;
+    const row = list?.querySelector<HTMLElement>(`[data-option-index="${active}"]`);
     if (!isOpen || !list || !row) return;
     if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
     else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)
@@ -460,16 +470,20 @@ export function ModelPicker({
   const price = finite(lit?.pricePerM);
   const rolled = useRolling({ credits: credits ?? 0, price: price ?? 0 }, 560);
   const fmtCredits = (value: number) => new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language).format(Math.round(value));
-  const caption = credits !== undefined
-    ? t("composer.modelPicker.creditRate", { credits: fmtCredits(rolled.credits ?? credits) })
-    : price === undefined
-      ? lit?.description
-      : t("composer.modelPicker.rate", { price: dollars(rolled.price ?? price, price) });
-  const spoken = credits !== undefined
-    ? t("composer.modelPicker.creditRate", { credits: fmtCredits(credits) })
-    : price === undefined
-      ? lit?.description
-      : t("composer.modelPicker.rate", { price: dollars(price, price) });
+  const caption = lit?.captionText
+    ? lit.captionText
+    : credits !== undefined
+      ? t("composer.modelPicker.creditRate", { credits: fmtCredits(rolled.credits ?? credits) })
+      : price === undefined
+        ? lit?.description
+        : t("composer.modelPicker.rate", { price: dollars(rolled.price ?? price, price) });
+  const spoken = lit?.captionText
+    ? lit.captionText
+    : credits !== undefined
+      ? t("composer.modelPicker.creditRate", { credits: fmtCredits(credits) })
+      : price === undefined
+        ? lit?.description
+        : t("composer.modelPicker.rate", { price: dollars(price, price) });
 
   // Ids by position – a model id may hold spaces or slashes, which an element id can't
   const activeId = models[active] ? `${uid}-opt-${active}` : undefined;
@@ -541,19 +555,28 @@ export function ModelPicker({
             onKeyDown={onListKey}
             onPointerLeave={() => setPointing(false)}
           >
-            {models.map((m, i) => (
-              <Option
-                key={m.id}
-                model={m}
-                index={i}
-                optionId={`${uid}-opt-${i}`}
-                selected={i === chosenIndex}
-                active={i === active}
-                lit={m.id === lit?.id}
-                onPoint={onPoint}
-                onPick={onPick}
-              />
-            ))}
+            {models.map((m, i) => {
+              const showGroup = Boolean(m.group) && (i === 0 || models[i - 1]?.group !== m.group);
+              return (
+                <div key={m.id} data-option-index={i}>
+                  {showGroup ? (
+                    <div className="ui-mdpc__group" aria-hidden="true">
+                      {m.group}
+                    </div>
+                  ) : null}
+                  <Option
+                    model={m}
+                    index={i}
+                    optionId={`${uid}-opt-${i}`}
+                    selected={i === chosenIndex}
+                    active={i === active}
+                    lit={m.id === lit?.id}
+                    onPoint={onPoint}
+                    onPick={onPick}
+                  />
+                </div>
+              );
+            })}
           </div>
 
           <div className="ui-mdpc__settings">
@@ -617,6 +640,19 @@ export function ModelPicker({
             <div id={uid + "-media"} className="ui-mdpc__fold" data-open={mediaOpen ? "" : undefined} inert={!mediaOpen}>
               <div className="ui-mdpc__clip">{mediaDetails}</div>
             </div>
+
+            {footerAction ? (
+              <button
+                type="button"
+                className="ui-mdpc__action"
+                onClick={() => {
+                  setOpen(false);
+                  footerAction.onClick();
+                }}
+              >
+                <span>{footerAction.label}</span>
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -736,6 +772,11 @@ const css = /* css */ `
 .ui-mdpc__text { display: grid; flex: 1; min-width: 0; }
 .ui-mdpc__title { display: flex; align-items: center; gap: 4px; min-width: 0; font-weight: 500; color: var(--ui-mdpc-strong); }
 .ui-mdpc__title-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ui-mdpc__badge { flex: none; padding: 1px 5px; border-radius: 4px; background: var(--ui-mdpc-fill); font-size: 10px; line-height: 14px; font-weight: 500; color: var(--ui-mdpc-text); }
+.ui-mdpc__group { padding: 8px 8px 4px; font-size: 10px; line-height: 14px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ui-mdpc-muted); }
+.ui-mdpc__list > :first-child .ui-mdpc__group { padding-top: 2px; }
+.ui-mdpc__action { display: flex; align-items: center; width: 100%; height: 30px; padding: 0 8px; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); font-size: 12px; color: var(--ui-mdpc-text); transition: background-color 90ms ease-out, color 120ms ease; }
+.ui-mdpc__action:hover { background: var(--ui-mdpc-fill); color: var(--ui-mdpc-ink); }
 .ui-mdpc__check { color: var(--ui-mdpc-accent); animation: ui-mdpc-pop 320ms var(--ui-mdpc-ease) both; }
 .ui-mdpc__desc { overflow: hidden; font-size: 11px; line-height: 15px; color: var(--ui-mdpc-text); white-space: nowrap; text-overflow: ellipsis; }
 

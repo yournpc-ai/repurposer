@@ -9,6 +9,7 @@ import {
   app,
   ipcMain,
   nativeImage,
+  safeStorage,
   screen,
   session,
   shell,
@@ -26,6 +27,8 @@ import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth
 import * as v from "./ipc/validate"
 import { Ledger } from "./ledger/store"
 import { installAppMenu } from "./menu"
+import { LocalModelRelay } from "./models/relay"
+import { LocalProviderStore, type SecretCipher } from "./models/store"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
 import { TaskService, type AutomationRunEvent } from "./tasks/service"
 import { BUILTIN_TASKS } from "./tasks/templates"
@@ -42,7 +45,13 @@ const ERR_ABORTED = -3
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
-let services: { ledger: Ledger; runner: AgentRunner; tasks: TaskService } | null = null
+let services: {
+  ledger: Ledger
+  runner: AgentRunner
+  tasks: TaskService
+  models: LocalProviderStore
+  relay: LocalModelRelay
+} | null = null
 let shutdown: "none" | "pending" | "done" = "none"
 let ready = false
 const queuedDeepLinks: string[] = []
@@ -232,6 +241,18 @@ function registerIpc(): void {
     if (provider !== "google" && provider !== "github") throw new Error("Unknown provider")
     await desktopAuth.start(provider)
   })
+  handle(IPC.modelsListProviders, () => svc().models.listProviders())
+  handle(IPC.modelsSaveProvider, (input) => {
+    const saved = svc().models.saveProvider(v.saveLocalProviderInput(input))
+    svc().relay.refreshConnection()
+    return saved
+  })
+  handle(IPC.modelsTestProvider, (provider) => svc().models.testProvider(v.localLlmProviderId(provider)))
+  handle(IPC.modelsListEnabled, () => svc().models.listEnabledModels())
+  handle(IPC.modelsRelayStatus, () => svc().relay.getStatus())
+  handle(IPC.modelsSyncAuth, (token) => {
+    svc().relay.syncAuth(v.optionalAuthToken(token))
+  })
 }
 
 /** Send to the main window only while it shows a trusted Rookie page. */
@@ -289,7 +310,22 @@ function startServices(): void {
   let shellEnv: Promise<Record<string, string>> | undefined
   const runner = new AgentRunner({ adapters: ADAPTERS, shellEnv: () => (shellEnv ??= loginShellEnv()) })
   const tasks = new TaskService(ledger, runner, workRoot, broadcast)
-  services = { ledger, runner, tasks }
+
+  const cipher: SecretCipher = {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
+    decrypt: (enc) => safeStorage.decryptString(Buffer.from(enc, "base64")),
+  }
+  const notifyModels = () => {
+    if (services) sendToPage(IPC.modelsChanged, { relay: services.relay.getStatus() })
+  }
+  const models = new LocalProviderStore({ dataDir, cipher, onChanged: notifyModels })
+  const relay = new LocalModelRelay({
+    apiOrigin: config.apiOrigin,
+    store: models,
+    onStatus: (status) => sendToPage(IPC.modelsChanged, { relay: status }),
+  })
+  services = { ledger, runner, tasks, models, relay }
 }
 
 /** Stop running agents and close the ledger before the process exits. Always finishes. */
@@ -299,9 +335,14 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shutdown === "pending") return
   shutdown = "pending"
-  const { tasks, ledger } = services
+  const { tasks, ledger, relay } = services
   const finish = () => {
     if (shutdown === "done") return
+    try {
+      relay.dispose()
+    } catch {
+      // Closing relay must never block quitting.
+    }
     try {
       ledger.close()
     } catch {

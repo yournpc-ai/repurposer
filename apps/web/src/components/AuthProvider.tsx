@@ -130,6 +130,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
   }, [navigate, refreshAuth])
 
+  // Keep Desktop's Plan A local-model relay tunnel synchronized with the active session.
+  useEffect(() => {
+    const models = desktopBridge()?.models
+    if (!models) return
+    void models.syncAuth(token).catch(() => undefined)
+  }, [token])
+
   // Any API call that answers 401 (expired/invalid token) clears auth silently
   // on public landing pages; only protected studio routes force re-login.
   useEffect(() => {

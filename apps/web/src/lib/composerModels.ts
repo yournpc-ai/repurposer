@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 
 import { apiFetch } from "@/lib/api"
+import { desktopBridge, type DesktopEnabledLocalModel } from "@/lib/desktop"
 
 export interface ComposerModelCatalog {
   models: string[]
@@ -12,13 +13,25 @@ export interface ComposerModelCatalog {
 
 const storageKey = "repurposer:chat_model"
 
-export function useComposerModels() {
+export interface ComposerModelSelection {
+  catalog: ComposerModelCatalog | null
+  localModels?: DesktopEnabledLocalModel[]
+  model: string | null | undefined
+  selectModel: (id: string) => void
+}
+
+export function useComposerModels(): ComposerModelSelection {
   const [catalog, setCatalog] = useState<ComposerModelCatalog | null>(null)
+  const [localModels, setLocalModels] = useState<DesktopEnabledLocalModel[]>([])
   const [preference, setPreference] = useState<string | null>(null)
 
   useEffect(() => {
     const restore = () => {
-      try { setPreference(localStorage.getItem(storageKey)) } catch { /* Storage is optional. */ }
+      try {
+        setPreference(localStorage.getItem(storageKey))
+      } catch {
+        /* Storage is optional. */
+      }
     }
     restore()
     window.addEventListener("storage", restore)
@@ -30,18 +43,43 @@ export function useComposerModels() {
           if (!controller.signal.aborted) setCatalog(result)
         }
       })
-      .catch(() => { /* The composer can still send with the server's default model. */ })
+      .catch(() => {
+        /* The composer can still send with the server's default model. */
+      })
+
+    const desktopModels = desktopBridge()?.models
+    let unsubscribe: (() => void) | undefined
+    if (desktopModels) {
+      const refreshLocal = () => {
+        void desktopModels
+          .listEnabled()
+          .then((list) => {
+            if (!controller.signal.aborted) setLocalModels(list)
+          })
+          .catch(() => undefined)
+      }
+      refreshLocal()
+      unsubscribe = desktopModels.onChanged(refreshLocal)
+    }
+
     return () => {
       controller.abort()
       window.removeEventListener("storage", restore)
+      unsubscribe?.()
     }
   }, [])
 
   function selectModel(id: string) {
     setPreference(id)
-    try { localStorage.setItem(storageKey, id) } catch { /* Keep the selection for this session. */ }
+    try {
+      localStorage.setItem(storageKey, id)
+    } catch {
+      /* Keep the selection for this session. */
+    }
   }
 
-  const model = preference && catalog?.models.includes(preference) ? preference : catalog?.default_model
-  return { catalog, model, selectModel }
+  const validCloud = Boolean(preference && catalog?.models.includes(preference))
+  const validLocal = Boolean(preference && localModels.some((m) => m.id === preference))
+  const model = validCloud || validLocal ? preference : catalog?.default_model
+  return { catalog, localModels, model, selectModel }
 }

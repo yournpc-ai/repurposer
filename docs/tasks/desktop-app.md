@@ -351,5 +351,6 @@ export interface RookieDesktopBridge {
 | 2 | 本机 CLI 运行器：agy 与 Claude Code 适配、登录 shell 环境解析、环境变量白名单、进程树回收、超时与并发上限 | 已落码。**agy 实测通过**：`research` 权限下一次真实线索任务用时 146 秒、50,525 tokens，返回 2 条昨天的真实 Show HN 线索并通过校验。Claude Code 的解析与权限参数有单测，但**本机实测未通过**：本机 Claude Code 配置的模型 `k3.1-pro` 无法识别，需用户在 Claude Code 里改回可用模型。Codex 未安装，未接入 |
 | 3 | 桌面端台账（SQLite）、任务服务、内置「每日推广线索」、IPC 与入参校验 | 已落码。单测 33 项通过；`pnpm --dir apps/desktop smoke` 在模拟 Finder 启动的最小 PATH 下实机 14 项通过（找到 agy 与 Claude Code、内置任务已写入、每日汇总可读、非法入参被拒、内置任务不可删）。**未运行**：在桌面端里经 IPC 触发一次真实任务并入账 |
 | 4 | Automations 页面与一键开拍（由网页用自己的登录态建项并预填 Composer，M1 不把登录凭证交给主进程） | 未开始 |
+| 5 | 方案 A（提前落码）：桌面端 Keychain（`safeStorage`）多 Provider API Key 管理与白名单连通测试、Settings「本机模型与 Agent」独立配置页、`ComposerModelPicker` 本机模型分组接入、WebSocket 反向转发通道（`/api/v1/desktop/llm-relay`）与本机推理 0 积分计量 | 已落码。桌面端 47 项单测、API 21 项单测（含 relay 脱敏流式转发、断线不降级、0 积分计量）、Web 类型检查与单测通过。**未运行**：在实机桌面端填入真实供应商 API Key 完整跑通一轮视频剪辑回合 |
 
 本地开发：在 `.worktrees/desktop` 执行 `pnpm --dir apps/desktop dev`（默认加载 `http://localhost:3000/home`）；用 `ROOKIE_DESKTOP_URL=https://rookie.neuronworks.co.uk/home` 指向线上。网络经代理时，Electron 安装脚本的 `fetch` 不走系统代理，可按 `node_modules/electron/checksums.json` 校验后手动放置官方发布包。

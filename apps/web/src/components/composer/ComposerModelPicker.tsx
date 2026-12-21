@@ -1,8 +1,9 @@
 import { useRef } from "react"
 import { useTranslation } from "react-i18next"
 
-import { ModelPicker, type ModelEffort } from "@/components/ui/model-picker-clean"
+import { ModelPicker, type ModelEffort, type PickerModel } from "@/components/ui/model-picker-clean"
 import type { useComposerModels } from "@/lib/composerModels"
+import { useDesktopShell } from "@/lib/desktop"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { ReasoningEffortPill } from "./ReasoningEffortPill"
 
@@ -35,7 +36,21 @@ const MODEL_PROFILES: Record<
   },
 }
 
-export function ComposerModelPicker({ selection, effort, onEffortChange, disabled, side, "data-tour": tour }: {
+const PROVIDER_GLYPH: Record<string, string> = {
+  minimax: "M",
+  deepseek: "D",
+  gemini: "G",
+  openai: "O",
+}
+
+export function ComposerModelPicker({
+  selection,
+  effort,
+  onEffortChange,
+  disabled,
+  side,
+  "data-tour": tour,
+}: {
   selection: ReturnType<typeof useComposerModels>
   effort: ReasoningEffort
   onEffortChange: (level: ReasoningEffort) => void
@@ -44,14 +59,24 @@ export function ComposerModelPicker({ selection, effort, onEffortChange, disable
   "data-tour"?: string
 }) {
   const { t } = useTranslation()
+  const { isDesktop } = useDesktopShell()
   const lastExtended = useRef<ModelEffort>("xhigh")
-  const { model, catalog, selectModel } = selection
+  const { model, catalog, localModels = [], selectModel } = selection
   if (!model || !catalog?.models.length) {
-    return <ReasoningEffortPill value={effort} onChange={onEffortChange} disabled={disabled} side={side} data-tour={tour} />
+    return (
+      <ReasoningEffortPill
+        value={effort}
+        onChange={onEffortChange}
+        disabled={disabled}
+        side={side}
+        data-tour={tour}
+      />
+    )
   }
 
+  const showGroups = isDesktop && localModels.length > 0
   const maxRate = Math.max(...Object.values(catalog.output_usd_per_million))
-  const models = catalog.models.map(id => {
+  const cloudItems: PickerModel[] = catalog.models.map((id) => {
     const profile = MODEL_PROFILES[id] ?? {
       name: id,
       icon: id.slice(0, 1).toUpperCase(),
@@ -68,35 +93,67 @@ export function ComposerModelPicker({ selection, effort, onEffortChange, disable
       description: t(profile.descKey),
       speed: profile.speed,
       quality: profile.quality,
-      cost: Math.max(1, Math.round(5 * rate / maxRate)),
+      cost: Math.max(1, Math.round((5 * rate) / maxRate)),
       pricePerM: rate,
       creditsPerM: creditsRate,
+      group: showGroups ? t("composer.modelPicker.cloudGroup") : undefined,
     }
   })
-  return <ModelPicker
-    models={models}
-    value={model}
-    onChange={selectModel}
-    thinking={effort !== "low"}
-    effort={effort === "low" ? lastExtended.current : effort}
-    onThinkingChange={enabled => {
-      if (effort !== "low") lastExtended.current = effort
-      onEffortChange(enabled ? lastExtended.current : "low")
-    }}
-    onEffortChange={onEffortChange}
-    mediaDetails={
-      <dl className="grid gap-1.5 py-2 pr-3 pl-9">
-        {modalities.map(kind => (
-          <div key={kind} className="flex items-center justify-between gap-2 text-xs">
-            <dt>{t(`composer.modelPicker.${kind}`)}</dt>
-            <dd className="text-muted-foreground">{catalog.media[kind]}</dd>
-          </div>
-        ))}
-      </dl>
-    }
-    disabled={disabled}
-    data-tour={tour}
-    side={side}
-    align="end"
-  />
+
+  const localItems: PickerModel[] = isDesktop
+    ? localModels.map((item) => ({
+        id: item.id,
+        name: item.name,
+        icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
+        description: item.description,
+        speed: item.speed,
+        quality: item.quality,
+        cost: 0,
+        group: t("composer.modelPicker.localGroup"),
+        badge: t("composer.modelPicker.localBadge"),
+        captionText: t("composer.modelPicker.localKeyRate"),
+      }))
+    : []
+
+  const models = [...cloudItems, ...localItems]
+
+  return (
+    <ModelPicker
+      models={models}
+      value={model}
+      onChange={selectModel}
+      thinking={effort !== "low"}
+      effort={effort === "low" ? lastExtended.current : effort}
+      onThinkingChange={(enabled) => {
+        if (effort !== "low") lastExtended.current = effort
+        onEffortChange(enabled ? lastExtended.current : "low")
+      }}
+      onEffortChange={onEffortChange}
+      mediaDetails={
+        <dl className="grid gap-1.5 py-2 pr-3 pl-9">
+          {modalities.map((kind) => (
+            <div key={kind} className="flex items-center justify-between gap-2 text-xs">
+              <dt>{t(`composer.modelPicker.${kind}`)}</dt>
+              <dd className="text-muted-foreground">{catalog.media[kind]}</dd>
+            </div>
+          ))}
+        </dl>
+      }
+      footerAction={
+        isDesktop
+          ? {
+              label: t("composer.modelPicker.manageLocal"),
+              onClick: () =>
+                window.dispatchEvent(
+                  new CustomEvent("repurposer:open-settings", { detail: { section: "localModels" } }),
+                ),
+            }
+          : undefined
+      }
+      disabled={disabled}
+      data-tour={tour}
+      side={side}
+      align="end"
+    />
+  )
 }

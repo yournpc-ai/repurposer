@@ -1,6 +1,14 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 
-import { IPC, type AuthSession, type AutomationRunEvent, type DesktopAppAction, type DesktopEnv, type RookieDesktopBridge } from "../shared/protocol"
+import {
+  IPC,
+  type AuthSession,
+  type AutomationRunEvent,
+  type DesktopAppAction,
+  type DesktopEnv,
+  type RelayStatus,
+  type RookieDesktopBridge,
+} from "../shared/protocol"
 
 const invoke =
   <T>(channel: string) =>
@@ -40,6 +48,15 @@ function expose(): void {
     },
     agents: {
       listProviders: invoke(IPC.providers),
+    },
+    models: {
+      listProviders: invoke(IPC.modelsListProviders),
+      saveProvider: invoke(IPC.modelsSaveProvider),
+      testProvider: invoke(IPC.modelsTestProvider),
+      listEnabled: invoke(IPC.modelsListEnabled),
+      relayStatus: invoke(IPC.modelsRelayStatus),
+      syncAuth: invoke(IPC.modelsSyncAuth),
+      onChanged: (listener: (payload: { relay: RelayStatus }) => void) => subscribe(IPC.modelsChanged, listener),
     },
     automations: {
       list: invoke(IPC.automationsList),
