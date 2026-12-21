@@ -678,7 +678,7 @@ export function ProjectConversationsTree({
             statusLabel,
           )}
           side="right"
-          offset={10}
+          offset={18}
           delay={380}
           className="ui-sidebar-hover-card"
         >
@@ -812,7 +812,7 @@ export function ProjectConversationsTree({
                 <Tooltip
                   content={renderProjectHoverCard(proj)}
                   side="right"
-                  offset={10}
+                  offset={18}
                   delay={400}
                   className="ui-sidebar-hover-card"
                 >
@@ -821,12 +821,12 @@ export function ProjectConversationsTree({
                     aria-expanded={isExpanded}
                     onPointerEnter={() => void loadConversations(proj.id)}
                     onClick={() => toggleProject(proj.id)}
-                    className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:outline-ring max-md:pr-14"
                   >
                     <ProjectFolderLabel title={proj.title} isExpanded={isExpanded} />
                   </button>
                 </Tooltip>
-                <div className="flex shrink-0 items-center pr-0.5 opacity-0 transition-opacity group-hover/proj:opacity-100 group-focus-within/proj:opacity-100 max-md:opacity-100">
+                <div className="pointer-events-none absolute inset-y-0.5 right-0.5 flex items-center rounded-r-lg bg-gradient-to-l from-[var(--page)] via-[var(--page)]/90 to-transparent pl-5 pr-0.5 opacity-0 transition-opacity group-hover/proj:pointer-events-auto group-hover/proj:opacity-100 group-focus-within/proj:pointer-events-auto group-focus-within/proj:opacity-100 group-has-[[aria-expanded='true']]:pointer-events-auto group-has-[[aria-expanded='true']]:opacity-100 max-md:pointer-events-auto max-md:opacity-100">
                   <DropdownMenu
                     align="end"
                     items={[
