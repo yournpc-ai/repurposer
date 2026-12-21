@@ -20,8 +20,8 @@ import { Route as AppPersonasRouteImport } from './routes/_app.personas'
 import { Route as AppPresetsRouteImport } from './routes/_app.presets'
 import { Route as AppProjectsRouteImport } from './routes/_app.projects'
 import { Route as AppSettingsRouteImport } from './routes/_app.settings'
-import { Route as SSlugRouteImport } from './routes/s.$slug'
 import { Route as DesktopAuthCompleteRouteImport } from './routes/desktop.auth-complete'
+import { Route as SSlugRouteImport } from './routes/s.$slug'
 import { Route as VTokenRouteImport } from './routes/v.$token'
 import { Route as AppPersonasIndexRouteImport } from './routes/_app.personas.index'
 import { Route as AppPersonasIdRouteImport } from './routes/_app.personas.$id'
@@ -82,14 +82,14 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
-const SSlugRoute = SSlugRouteImport.update({
-  id: '/s/$slug',
-  path: '/s/$slug',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const DesktopAuthCompleteRoute = DesktopAuthCompleteRouteImport.update({
   id: '/desktop/auth-complete',
   path: '/desktop/auth-complete',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SSlugRoute = SSlugRouteImport.update({
+  id: '/s/$slug',
+  path: '/s/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
 const VTokenRoute = VTokenRouteImport.update({
@@ -129,8 +129,8 @@ export interface FileRoutesByFullPath {
   '/presets': typeof AppPresetsRoute
   '/projects': typeof AppProjectsRouteWithChildren
   '/settings': typeof AppSettingsRoute
-  '/s/$slug': typeof SSlugRoute
   '/desktop/auth-complete': typeof DesktopAuthCompleteRoute
+  '/s/$slug': typeof SSlugRoute
   '/v/$token': typeof VTokenRoute
   '/personas/$id': typeof AppPersonasIdRoute
   '/projects/$id': typeof AppProjectsIdRoute
@@ -146,8 +146,8 @@ export interface FileRoutesByTo {
   '/home': typeof AppHomeRoute
   '/presets': typeof AppPresetsRoute
   '/settings': typeof AppSettingsRoute
-  '/s/$slug': typeof SSlugRoute
   '/desktop/auth-complete': typeof DesktopAuthCompleteRoute
+  '/s/$slug': typeof SSlugRoute
   '/v/$token': typeof VTokenRoute
   '/personas/$id': typeof AppPersonasIdRoute
   '/projects/$id': typeof AppProjectsIdRoute
@@ -167,8 +167,8 @@ export interface FileRoutesById {
   '/_app/presets': typeof AppPresetsRoute
   '/_app/projects': typeof AppProjectsRouteWithChildren
   '/_app/settings': typeof AppSettingsRoute
-  '/s/$slug': typeof SSlugRoute
   '/desktop/auth-complete': typeof DesktopAuthCompleteRoute
+  '/s/$slug': typeof SSlugRoute
   '/v/$token': typeof VTokenRoute
   '/_app/personas/$id': typeof AppPersonasIdRoute
   '/_app/projects/$id': typeof AppProjectsIdRoute
@@ -188,8 +188,8 @@ export interface FileRouteTypes {
     | '/presets'
     | '/projects'
     | '/settings'
-    | '/s/$slug'
     | '/desktop/auth-complete'
+    | '/s/$slug'
     | '/v/$token'
     | '/personas/$id'
     | '/projects/$id'
@@ -205,8 +205,8 @@ export interface FileRouteTypes {
     | '/home'
     | '/presets'
     | '/settings'
-    | '/s/$slug'
     | '/desktop/auth-complete'
+    | '/s/$slug'
     | '/v/$token'
     | '/personas/$id'
     | '/projects/$id'
@@ -225,8 +225,8 @@ export interface FileRouteTypes {
     | '/_app/presets'
     | '/_app/projects'
     | '/_app/settings'
-    | '/s/$slug'
     | '/desktop/auth-complete'
+    | '/s/$slug'
     | '/v/$token'
     | '/_app/personas/$id'
     | '/_app/projects/$id'
@@ -239,8 +239,8 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   PrivacyRoute: typeof PrivacyRoute
   TermsRoute: typeof TermsRoute
-  SSlugRoute: typeof SSlugRoute
   DesktopAuthCompleteRoute: typeof DesktopAuthCompleteRoute
+  SSlugRoute: typeof SSlugRoute
   VTokenRoute: typeof VTokenRoute
 }
 
@@ -323,18 +323,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/s/$slug': {
-      id: '/s/$slug'
-      path: '/s/$slug'
-      fullPath: '/s/$slug'
-      preLoaderRoute: typeof SSlugRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/desktop/auth-complete': {
       id: '/desktop/auth-complete'
       path: '/desktop/auth-complete'
       fullPath: '/desktop/auth-complete'
       preLoaderRoute: typeof DesktopAuthCompleteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/s/$slug': {
+      id: '/s/$slug'
+      path: '/s/$slug'
+      fullPath: '/s/$slug'
+      preLoaderRoute: typeof SSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/v/$token': {
@@ -430,8 +430,8 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   PrivacyRoute: PrivacyRoute,
   TermsRoute: TermsRoute,
-  SSlugRoute: SSlugRoute,
   DesktopAuthCompleteRoute: DesktopAuthCompleteRoute,
+  SSlugRoute: SSlugRoute,
   VTokenRoute: VTokenRoute,
 }
 export const routeTree = rootRouteImport

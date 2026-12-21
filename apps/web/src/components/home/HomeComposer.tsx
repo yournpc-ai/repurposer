@@ -16,6 +16,7 @@ import { demoPrompt, isTemplateDemo, type Demo } from "@/lib/showcase"
 import type { SkillOption } from "@/lib/skills"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import { useAuth } from "@/lib/auth-context"
+import { useDesktopShell } from "@/lib/desktop"
 import {
   MentionEditor,
   type MentionEditorHandle,
@@ -149,6 +150,7 @@ export function HomeComposer({
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
   const isRefTemplate = !!reference && isTemplateDemo(reference.demo)
   const { isAuthenticated, loginOpen } = useAuth()
+  const { isDesktop } = useDesktopShell()
   const { launching: isGenerating, launch } = useProjectLaunch()
   const { modalOpen } = useSettingsDialog()
   const tourAllowed = !modalOpen && canOpenTour(isAuthenticated, loginOpen)
@@ -208,14 +210,14 @@ export function HomeComposer({
   // only behind the signed-in studio boundary. Read in an effect only —
   // localStorage is never touched during SSR.
   useEffect(() => {
-    if (!tourAllowed || arrivedWithDraft) return
+    if (isDesktop || !tourAllowed || arrivedWithDraft) return
     try {
       const seenVersion = window.localStorage.getItem(TOUR_SEEN_KEY)
       if (shouldAutoOpenTour(seenVersion, TOUR_VERSION, isAuthenticated, loginOpen)) setTourOpen(true)
     } catch {
       // storage unavailable (private mode) — tour simply never auto-opens
     }
-  }, [arrivedWithDraft, isAuthenticated, loginOpen, tourAllowed])
+  }, [arrivedWithDraft, isAuthenticated, isDesktop, loginOpen, tourAllowed])
 
   // The tour never shares the screen with the login dialog: auth loss or a
   // reopened login flow closes it immediately (401 / logout mid-tour).
@@ -369,7 +371,7 @@ export function HomeComposer({
         }}
         {...dropProps}
       >
-        <ComposerSnowOverlay />
+        {!isDesktop ? <ComposerSnowOverlay /> : null}
         {/* Drop affordance — the floating pill (screenshot parity): centered
             over the card, pointer-events-none so the drop always lands on
             the shell. Frosted floating layer (overlay-surface family) with

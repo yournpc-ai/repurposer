@@ -22,11 +22,12 @@ import {
 } from "@/lib/googleOneTap"
 import { consumeLandingCreate } from "@/lib/landingCreate"
 import { AuthContext } from "@/lib/auth-context"
-import { desktopBridge } from "@/lib/desktop"
+import { desktopBridge, useDesktopShell } from "@/lib/desktop"
 import { LoginDialog } from "@/components/LoginDialog"
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
+  const { isDesktop } = useDesktopShell()
   const [token, setToken] = useState<string | null>(null)
   const [user, setUser] = useState<AuthUser | null>(null)
   const authed = !!token
@@ -164,6 +165,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const handleLoginOpenChange = useCallback(
     (open: boolean) => {
+      if (!open && isDesktop && shouldBlock && !isAuthenticated()) return
       setLoginOpen(open)
       // Bounce home only when the dialog closed WITHOUT a login. `shouldBlock`
       // is stale here on the success path (setAuth → close → refreshAuth:
@@ -174,7 +176,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (shouldBlock) navigate({ to: "/" })
       }
     },
-    [isPublicPath, shouldBlock, navigate]
+    [isDesktop, isPublicPath, shouldBlock, navigate]
   )
 
   const handleLoginSuccess = useCallback(() => {
@@ -283,11 +285,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     >
       <AccountSettingsProvider token={token}>{children}</AccountSettingsProvider>
       <LoginDialog
-        open={loginOpen}
+        open={loginOpen || (isDesktop && shouldBlock)}
         onOpenChange={handleLoginOpenChange}
         onSuccess={handleLoginSuccess}
+        surface={isDesktop && shouldBlock ? "desktop" : "modal"}
       />
-      {shouldBlock && !loginOpen && (
+      {shouldBlock && !loginOpen && !isDesktop && (
         <div className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm" />
       )}
     </AuthContext.Provider>

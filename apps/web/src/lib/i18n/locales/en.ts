@@ -2388,6 +2388,13 @@ const en = {
     open: "Open Rookie",
     closeHint: "You can close this tab afterwards.",
   },
+  desktopShell: {
+    goBack: "Back",
+    goForward: "Forward",
+    newProject: "New Project",
+    localAgentReady: "{{name}} ready",
+    localAgentNone: "No local CLI",
+  },
   tour: {
     next: "Next",
     prev: "Back",

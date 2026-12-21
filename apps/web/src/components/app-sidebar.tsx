@@ -1,5 +1,5 @@
 import { useMatch } from "@tanstack/react-router"
-import { User } from "@/components/ui/icons"
+import { Settings, User } from "@/components/ui/icons"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -7,6 +7,7 @@ import { AccountConsole } from "@/components/account-console"
 import { CreditsPill } from "@/components/credits/CreditsPill"
 import { SOCIAL_CHANNELS } from "@/components/landing/content"
 import { DiscordIcon } from "@/components/landing/SocialIcons"
+import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import { StudioNavigation, StudioSidebar } from "@/components/StudioSidebar"
 import { ProjectConversationsTree, useSidebarProjects } from "@/components/project/ProjectConversationsTree"
 import { Avatar } from "@/components/ui/avatar-clean"
@@ -15,6 +16,7 @@ import { Popover } from "@/components/ui/popover-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useAuth } from "@/lib/auth-context"
+import { desktopBridge, type DesktopProviderStatus } from "@/lib/desktop"
 
 export const SIDEBAR_COOKIE_NAME = "sidebar_state"
 
@@ -85,21 +87,74 @@ export function AccountMenu({ expanded = false }: { expanded?: boolean }) {
   )
 }
 
-export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
+function DesktopAgentFooterStatus({ expanded }: { expanded: boolean }) {
+  const { t } = useTranslation()
+  const [providers, setProviders] = useState<DesktopProviderStatus[] | null>(null)
+  useEffect(() => {
+    const agents = desktopBridge()?.agents
+    if (!agents) return
+    let active = true
+    void agents
+      .listProviders()
+      .then((list) => {
+        if (active) setProviders(list)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+  if (!expanded || !providers) return null
+  const primary = providers.find((p) => p.installed)
+  const label = primary
+    ? t("desktopShell.localAgentReady", { name: primary.id === "agy" ? "agy" : "Claude" })
+    : t("desktopShell.localAgentNone")
+  return (
+    <div
+      className="flex items-center gap-2 px-2 py-1 text-[11px] text-muted-foreground/80 select-none"
+      title={primary?.version ? `${primary.id} ${primary.version}` : label}
+    >
+      <span
+        aria-hidden="true"
+        className={
+          primary
+            ? "size-1.5 shrink-0 rounded-full bg-emerald-400/85"
+            : "size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
+        }
+      />
+      <span className="truncate">{label}</span>
+    </div>
+  )
+}
+
+export function AppSidebar({
+  defaultOpen,
+  desktopMode = false,
+  controlledExpanded,
+  onControlledToggle,
+}: {
+  defaultOpen: boolean
+  desktopMode?: boolean
+  controlledExpanded?: boolean
+  onControlledToggle?: () => void
+}) {
   const { t } = useTranslation()
   const mobile = useIsMobile()
+  const { openSettings } = useSettingsDialog()
   const projectMatch = useMatch({ from: "/_app/projects/$id", shouldThrow: false })
   const activeProjectId = projectMatch?.params.id
   const activeConversationId = (projectMatch?.search as { c?: string } | undefined)?.c
-  const [expanded, setExpanded] = useState(defaultOpen)
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(defaultOpen)
+  const expanded = controlledExpanded ?? uncontrolledExpanded
   const [mobileOpen, setMobileOpen] = useState(false)
   const { isAuthenticated } = useAuth()
   const tree = useSidebarProjects(activeProjectId, !mobile && !expanded, isAuthenticated)
   function toggle() {
     if (mobile) setMobileOpen(!mobileOpen)
+    else if (onControlledToggle) onControlledToggle()
     else {
       document.cookie = `${SIDEBAR_COOKIE_NAME}=${!expanded}; path=/; max-age=604800`
-      setExpanded(!expanded)
+      setUncontrolledExpanded(!expanded)
     }
   }
   useEffect(() => {
@@ -119,8 +174,14 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
       window.removeEventListener("repurposer:toggle-mobile-sidebar", onMobileToggle)
     }
   }, [mobile, mobileOpen, expanded])
-  const nav = <StudioNavigation expanded={mobile || expanded} onNavigate={() => setMobileOpen(false)} />
-  if (mobile)
+  const nav = (
+    <StudioNavigation
+      expanded={mobile || expanded}
+      desktopMode={desktopMode}
+      onNavigate={() => setMobileOpen(false)}
+    />
+  )
+  if (mobile && !desktopMode)
     return (
       <Dialog
         className="ui-as-mobile-nav"
@@ -145,7 +206,13 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
       </Dialog>
     )
   return (
-    <StudioSidebar expanded={expanded} onToggle={toggle} shortcut="⌘B">
+    <StudioSidebar
+      expanded={expanded}
+      onToggle={toggle}
+      shortcut="⌘B"
+      hideHeader={desktopMode}
+      className={desktopMode ? "ui-as-side--desktop" : undefined}
+    >
       {nav}
       <ProjectConversationsTree tree={tree}
         projectId={activeProjectId}
@@ -153,7 +220,21 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
         collapsed={!expanded}
       />
       <div className="mt-auto flex flex-col gap-1">
-        <SidebarDiscordLink expanded={expanded} />
+        {desktopMode ? (
+          <>
+            <DesktopAgentFooterStatus expanded={expanded} />
+            <button
+              type="button"
+              className="ui-as-side__item"
+              onClick={() => openSettings("personal")}
+            >
+              <Settings size={16} />
+              <span className="ui-as-side__label truncate">{t("common.settings")}</span>
+            </button>
+          </>
+        ) : (
+          <SidebarDiscordLink expanded={expanded} />
+        )}
         <AccountMenu expanded={expanded} />
       </div>
     </StudioSidebar>

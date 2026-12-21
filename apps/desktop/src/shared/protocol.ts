@@ -27,7 +27,10 @@ export const IPC = {
   authStart: "rookie:auth.start",
   authSession: "rookie:auth.session",
   authError: "rookie:auth.error",
+  appAction: "rookie:app.action",
 } as const
+
+export type DesktopAppAction = "new-project" | "open-settings" | "toggle-sidebar" | "go-back" | "go-forward"
 
 export interface DesktopEnv {
   isDesktop: true
@@ -37,6 +40,9 @@ export interface DesktopEnv {
 
 export interface RookieDesktopBridge {
   readonly env: DesktopEnv
+  readonly app: {
+    onAction(listener: (action: DesktopAppAction) => void): () => void
+  }
   readonly auth: {
     /** Opens OAuth in the system browser; the session returns through `onSession`. */
     startBrowserLogin(provider: OAuthProvider): Promise<void>

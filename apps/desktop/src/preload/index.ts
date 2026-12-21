@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 
-import { IPC, type AuthSession, type AutomationRunEvent, type DesktopEnv, type RookieDesktopBridge } from "../shared/protocol"
+import { IPC, type AuthSession, type AutomationRunEvent, type DesktopAppAction, type DesktopEnv, type RookieDesktopBridge } from "../shared/protocol"
 
 const invoke =
   <T>(channel: string) =>
@@ -30,6 +30,9 @@ function expose(): void {
 
   const bridge: RookieDesktopBridge = deepFreeze({
     env: { ...env },
+    app: {
+      onAction: (listener: (action: DesktopAppAction) => void) => subscribe(IPC.appAction, listener),
+    },
     auth: {
       startBrowserLogin: invoke(IPC.authStart),
       onSession: (listener: (session: AuthSession) => void) => subscribe(IPC.authSession, listener),

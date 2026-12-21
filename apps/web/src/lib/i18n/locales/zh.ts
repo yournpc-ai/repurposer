@@ -2308,6 +2308,13 @@ const zh: Resources = {
     open: "打开 Rookie",
     closeHint: "完成后可以关闭此页面。",
   },
+  desktopShell: {
+    goBack: "后退",
+    goForward: "前进",
+    newProject: "新建项目",
+    localAgentReady: "{{name}} 已就绪",
+    localAgentNone: "未检测到本机 CLI",
+  },
   tour: {
     next: "下一步",
     prev: "上一步",

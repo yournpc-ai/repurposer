@@ -1,5 +1,5 @@
 import "@/studio.css"
-import { useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Outlet,
   createFileRoute,
@@ -10,7 +10,9 @@ import {
 import { createServerFn } from "@tanstack/react-start"
 
 import { useAuth } from "@/lib/auth-context"
+import { desktopBridge, useDesktopShell } from "@/lib/desktop"
 import { AppSidebar, SIDEBAR_COOKIE_NAME } from "@/components/app-sidebar"
+import { DesktopTopBar } from "@/components/DesktopTopBar"
 import { StudioHeader } from "@/components/StudioHeader"
 import { StudioHeaderProvider } from "@/components/StudioHeaderContext"
 import {
@@ -27,14 +29,16 @@ interface AppCheckoutSearch {
   checkout_surface?: CheckoutReturnSurface
 }
 
-
 // Server-module imports are denied in the client bundle (same pattern as the
 // root route's language cookie read).
 const readSidebarCookieOnServer = createServerFn({ method: "GET" }).handler(
-  async (): Promise<boolean> => {
+  async (): Promise<boolean | null> => {
     const { getCookie } = await import("@tanstack/react-start/server")
-    return getCookie(SIDEBAR_COOKIE_NAME) === "true"
-  }
+    const val = getCookie(SIDEBAR_COOKIE_NAME)
+    if (val === "true") return true
+    if (val === "false") return false
+    return null
+  },
 )
 
 export const Route = createFileRoute("/_app")({
@@ -51,28 +55,57 @@ export const Route = createFileRoute("/_app")({
     }
     return next
   },
-  loader: async (): Promise<{ sidebarOpen: boolean }> => {
+  loader: async (): Promise<{ sidebarCookie: boolean | null }> => {
     if (typeof document === "undefined") {
-      return { sidebarOpen: await readSidebarCookieOnServer() }
+      return { sidebarCookie: await readSidebarCookieOnServer() }
     }
     const entry = document.cookie
       .split("; ")
       .find((row) => row.startsWith(`${SIDEBAR_COOKIE_NAME}=`))
-    return { sidebarOpen: entry?.split("=")[1] === "true" }
+    const val = entry?.split("=")[1]
+    return { sidebarCookie: val === "true" ? true : val === "false" ? false : null }
   },
   component: AppLayout,
 })
 
 function AppLayout() {
   const { user } = useAuth()
-  const { sidebarOpen } = Route.useLoaderData()
+  const { isDesktop } = useDesktopShell()
+  const { sidebarCookie } = Route.useLoaderData()
   const { checkout, order_id: orderId, checkout_surface: checkoutSurface } = Route.useSearch()
   const location = useLocation()
   const navigate = useNavigate()
-  const { handleCheckoutReturn } = useSettingsDialog()
+  const { handleCheckoutReturn, openSettings } = useSettingsDialog()
   const projectMatch = useMatch({ from: "/_app/projects/$id", shouldThrow: false })
   const activeProjectId = projectMatch?.params.id ?? null
   const appRef = useRef<HTMLDivElement>(null)
+
+  // Desktop defaults to an expanded persistent sidebar (like Antigravity / Claude Desktop);
+  // Web preserves its existing compact default unless explicitly expanded.
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(
+    sidebarCookie === null ? true : sidebarCookie,
+  )
+  const toggleDesktopSidebar = useCallback(() => {
+    setDesktopSidebarOpen((prev) => {
+      const next = !prev
+      document.cookie = `${SIDEBAR_COOKIE_NAME}=${next}; path=/; max-age=604800`
+      return next
+    })
+  }, [])
+
+  // Native menu actions sent from Electron main process (Cmd+N, Cmd+,, Cmd+B, Back/Forward).
+  useEffect(() => {
+    if (!isDesktop) return
+    const app = desktopBridge()?.app
+    if (!app) return
+    return app.onAction((action) => {
+      if (action === "open-settings") openSettings("personal")
+      else if (action === "new-project") void navigate({ to: "/home" })
+      else if (action === "toggle-sidebar") toggleDesktopSidebar()
+      else if (action === "go-back") window.history.back()
+      else if (action === "go-forward") window.history.forward()
+    })
+  }, [isDesktop, navigate, openSettings, toggleDesktopSidebar])
 
   useEffect(() => {
     if (!checkout || !orderId) return
@@ -95,10 +128,55 @@ function AppLayout() {
       replace: true,
     })
   }, [checkout, orderId, checkoutSurface, location.pathname, handleCheckoutReturn, navigate])
+
+  if (isDesktop) {
+    const desktopBody = (
+      <div
+        ref={appRef}
+        className="ui-as-app ui-as-app--desktop"
+        data-desktop-shell="true"
+        data-sidebar-expanded={desktopSidebarOpen ? "true" : "false"}
+        data-workspace-header={activeProjectId ? "true" : undefined}
+      >
+        <DesktopTopBar
+          sidebarExpanded={desktopSidebarOpen}
+          onToggleSidebar={toggleDesktopSidebar}
+        />
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <AppSidebar
+            key={user?.id ?? "guest"}
+            defaultOpen={desktopSidebarOpen}
+            desktopMode
+            controlledExpanded={desktopSidebarOpen}
+            onControlledToggle={toggleDesktopSidebar}
+          />
+          <main className="ui-as-main">
+            <div className="min-h-0 flex-1 overflow-auto">
+              <Outlet />
+            </div>
+          </main>
+          {activeProjectId ? <WorkbenchPane containerRef={appRef} tabsInHeader /> : null}
+        </div>
+      </div>
+    )
+    return (
+      <StudioHeaderProvider>
+        {activeProjectId ? (
+          <WorkbenchProvider key={activeProjectId} projectId={activeProjectId}>
+            {desktopBody}
+          </WorkbenchProvider>
+        ) : (
+          desktopBody
+        )}
+      </StudioHeaderProvider>
+    )
+  }
+
+  const webSidebarOpen = sidebarCookie === true
   return (
     <StudioHeaderProvider>
       <div ref={appRef} className="ui-as-app" data-workspace-header={activeProjectId ? "true" : undefined}>
-        <AppSidebar key={user?.id ?? "guest"} defaultOpen={sidebarOpen} />
+        <AppSidebar key={user?.id ?? "guest"} defaultOpen={webSidebarOpen} />
         {activeProjectId ? (
           <WorkbenchProvider key={activeProjectId} projectId={activeProjectId}>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -9,6 +9,7 @@ import {
   app,
   ipcMain,
   nativeImage,
+  screen,
   session,
   shell,
   type IpcMainEvent,
@@ -16,7 +17,7 @@ import {
   type WebContents,
 } from "electron"
 
-import { IPC, type DesktopEnv } from "../shared/protocol"
+import { IPC, type DesktopAppAction, type DesktopEnv } from "../shared/protocol"
 import { ADAPTERS } from "./agents/providers"
 import { AgentRunner } from "./agents/runner"
 import { loginShellEnv } from "./agents/shellEnv"
@@ -24,9 +25,11 @@ import type { ProviderId } from "./agents/types"
 import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth"
 import * as v from "./ipc/validate"
 import { Ledger } from "./ledger/store"
+import { installAppMenu } from "./menu"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
 import { TaskService, type AutomationRunEvent } from "./tasks/service"
 import { BUILTIN_TASKS } from "./tasks/templates"
+import { loadWindowState, saveWindowState } from "./windowState"
 
 const config = resolveShellConfig(process.env, app.isPackaged)
 // Dev and smoke runs may isolate their data; packaged builds always use the standard location.
@@ -86,15 +89,28 @@ function showOffline(target: string): void {
 }
 
 function createWindow(): BrowserWindow {
+  const isMac = process.platform === "darwin"
+  const userDataDir = app.getPath("userData")
+  const initialBounds = loadWindowState(
+    userDataDir,
+    screen.getAllDisplays().map((d) => d.workArea),
+  )
   const win = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    x: initialBounds.x,
+    y: initialBounds.y,
+    width: initialBounds.width,
+    height: initialBounds.height,
     minWidth: 960,
     minHeight: 640,
     title: "Rookie",
     show: false,
-    backgroundColor: "#111113",
-    // Standard title bar: apps/web has no drag region, so an inset bar would overlap its sidebar.
+    backgroundColor: "#0c0c0e",
+    ...(isMac
+      ? {
+          titleBarStyle: "hiddenInset" as const,
+          trafficLightPosition: { x: 14, y: 13 },
+        }
+      : {}),
     icon: join(__dirname, "icon.png"),
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
@@ -106,6 +122,22 @@ function createWindow(): BrowserWindow {
     },
   })
 
+  if (initialBounds.maximized) win.maximize()
+
+  let saveTimer: NodeJS.Timeout | null = null
+  const persistBounds = () => {
+    if (win.isDestroyed() || win.isMinimized()) return
+    const maximized = win.isMaximized()
+    const rect = maximized ? win.getNormalBounds() : win.getBounds()
+    saveWindowState(userDataDir, { ...rect, maximized })
+  }
+  const schedulePersist = () => {
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(persistBounds, 300)
+  }
+  win.on("resize", schedulePersist)
+  win.on("move", schedulePersist)
+
   win.once("ready-to-show", () => win.show())
   win.webContents.on("did-finish-load", () => {
     if (undeliveredSession && sendToPage(IPC.authSession, undeliveredSession)) undeliveredSession = null
@@ -115,6 +147,11 @@ function createWindow(): BrowserWindow {
   })
   // Closing hides to the tray so local work keeps running; Quit lives in the tray menu.
   win.on("close", (event) => {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    persistBounds()
     if (quitting) return
     event.preventDefault()
     win.hide()
@@ -314,10 +351,30 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => undefined)
 
   void app.whenReady().then(() => {
+    // Identify Rookie Desktop in the User-Agent so apps/web SSR renders the desktop shell on first paint.
+    const desktopToken = `RookieDesktop/${app.getVersion()}`
+    if (!app.userAgentFallback.includes("RookieDesktop/")) {
+      app.userAgentFallback = `${app.userAgentFallback} ${desktopToken}`
+    }
     lockDownSession()
     startServices()
     registerIpc()
     registerProtocol()
+    installAppMenu({
+      isMac: process.platform === "darwin",
+      isDev: !app.isPackaged,
+      onAction: (action: DesktopAppAction) => {
+        showWindow()
+        sendToPage(IPC.appAction, action)
+      },
+      onCloseWindow: () => {
+        mainWindow?.close()
+      },
+      onQuit: () => {
+        quitting = true
+        app.quit()
+      },
+    })
     createTray()
     mainWindow = createWindow()
     ready = true
