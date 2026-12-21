@@ -595,107 +595,115 @@ export function DesktopOnboarding() {
 
               {/* Step 3: Default Chat Model (Optional) */}
               {step === "model" ? (
-                <div className="flex max-h-[340px] flex-col gap-4 overflow-y-auto pr-1">
-                  {cliList.length > 0 ? (
-                    <div>
-                      <div className="mb-2 text-[11px] font-medium tracking-wider uppercase text-muted-foreground">
-                        {t("desktopOnboarding.cliSection")}
-                      </div>
-                      <div className="grid gap-2">
-                        {cliList.map((m) => {
-                          const active = selection.model === m.id
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => selection.selectModel(m.id)}
-                              className={cn(
-                                "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors",
-                                active
-                                  ? "border-foreground/45 bg-foreground/[0.06]"
-                                  : "border-subtle bg-card/50 hover:border-foreground/20 hover:bg-foreground/[0.03]",
-                              )}
-                            >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                                  <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
-                                  <span className="truncate">{m.name}</span>
+                <div className="flex flex-col gap-3">
+                  <div className="flex max-h-[320px] flex-col gap-4 overflow-y-auto pr-1">
+                    {cliList.length > 0 ? (
+                      <div>
+                        <div className="mb-2 text-[11px] font-medium tracking-wider uppercase text-muted-foreground">
+                          {t("desktopOnboarding.cliSection")}
+                        </div>
+                        <div className="grid gap-2">
+                          {cliList.map((m) => {
+                            const active = selection.model === m.id
+                            const fiveHour = m.quota?.fiveHourPct
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => selection.selectModel(m.id)}
+                                className={cn(
+                                  "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors",
+                                  active
+                                    ? "border-foreground/45 bg-foreground/[0.06]"
+                                    : "border-subtle bg-card/50 hover:border-foreground/20 hover:bg-foreground/[0.03]",
+                                )}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                                    <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
+                                    <span className="truncate">{m.name}</span>
+                                    {typeof fiveHour === "number" ? (
+                                      <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+                                        {t("composer.modelPicker.cliQuotaBadge", { pct: fiveHour })}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <div className="mt-0.5 truncate text-xs text-muted-foreground">{m.description}</div>
                                 </div>
-                                <div className="mt-0.5 truncate text-xs text-muted-foreground">{m.description}</div>
-                              </div>
-                              {active ? <Check className="size-4 shrink-0 text-foreground" /> : null}
-                            </button>
-                          )
-                        })}
+                                {active ? <Check className="size-4 shrink-0 text-foreground" /> : null}
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  ) : null}
+                    ) : null}
 
-                  {apiKeyList.length > 0 ? (
-                    <div>
-                      <div className="mb-2 text-[11px] font-medium tracking-wider uppercase text-muted-foreground">
-                        {t("desktopOnboarding.apiKeySection")}
+                    {apiKeyList.length > 0 ? (
+                      <div>
+                        <div className="mb-2 text-[11px] font-medium tracking-wider uppercase text-muted-foreground">
+                          {t("desktopOnboarding.apiKeySection")}
+                        </div>
+                        <div className="grid gap-2">
+                          {apiKeyList.map((m) => {
+                            const active = selection.model === m.id
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => selection.selectModel(m.id)}
+                                className={cn(
+                                  "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors",
+                                  active
+                                    ? "border-foreground/45 bg-foreground/[0.06]"
+                                    : "border-subtle bg-card/50 hover:border-foreground/20 hover:bg-foreground/[0.03]",
+                                )}
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate text-sm font-medium text-foreground">{m.name}</div>
+                                  <div className="mt-0.5 truncate text-xs text-muted-foreground">{m.description}</div>
+                                </div>
+                                {active ? <Check className="size-4 shrink-0 text-foreground" /> : null}
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
-                      <div className="grid gap-2">
-                        {apiKeyList.map((m) => {
-                          const active = selection.model === m.id
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => selection.selectModel(m.id)}
-                              className={cn(
-                                "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors",
-                                active
-                                  ? "border-foreground/45 bg-foreground/[0.06]"
-                                  : "border-subtle bg-card/50 hover:border-foreground/20 hover:bg-foreground/[0.03]",
-                              )}
-                            >
-                              <div className="min-w-0">
-                                <div className="truncate text-sm font-medium text-foreground">{m.name}</div>
-                                <div className="mt-0.5 truncate text-xs text-muted-foreground">{m.description}</div>
-                              </div>
-                              {active ? <Check className="size-4 shrink-0 text-foreground" /> : null}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
+                    ) : null}
 
-                  {cloudModels.length > 0 ? (
-                    <div>
-                      <div className="mb-2 text-[11px] font-medium tracking-wider uppercase text-muted-foreground">
-                        {t("desktopOnboarding.cloudSection")}
+                    {cloudModels.length > 0 ? (
+                      <div>
+                        <div className="mb-2 text-[11px] font-medium tracking-wider uppercase text-muted-foreground">
+                          {t("desktopOnboarding.cloudSection")}
+                        </div>
+                        <div className="grid gap-2">
+                          {cloudModels.map((m) => {
+                            const active = selection.model === m.id
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => selection.selectModel(m.id)}
+                                className={cn(
+                                  "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors",
+                                  active
+                                    ? "border-foreground/45 bg-foreground/[0.06]"
+                                    : "border-subtle bg-card/50 hover:border-foreground/20 hover:bg-foreground/[0.03]",
+                                )}
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate text-sm font-medium text-foreground">{m.name}</div>
+                                  <div className="mt-0.5 truncate text-xs text-muted-foreground">{m.desc}</div>
+                                </div>
+                                {active ? <Check className="size-4 shrink-0 text-foreground" /> : null}
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
-                      <div className="grid gap-2">
-                        {cloudModels.map((m) => {
-                          const active = selection.model === m.id
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => selection.selectModel(m.id)}
-                              className={cn(
-                                "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors",
-                                active
-                                  ? "border-foreground/45 bg-foreground/[0.06]"
-                                  : "border-subtle bg-card/50 hover:border-foreground/20 hover:bg-foreground/[0.03]",
-                              )}
-                            >
-                              <div className="min-w-0">
-                                <div className="truncate text-sm font-medium text-foreground">{m.name}</div>
-                                <div className="mt-0.5 truncate text-xs text-muted-foreground">{m.desc}</div>
-                              </div>
-                              {active ? <Check className="size-4 shrink-0 text-foreground" /> : null}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
+                    ) : null}
+                  </div>
 
-                  <p className="text-center text-xs text-muted-foreground">
+                  <p className="px-2 text-center text-xs leading-relaxed text-muted-foreground">
                     {t("desktopOnboarding.manageLaterHint")}
                   </p>
                 </div>
