@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url"
 import {
   BrowserWindow,
   Menu,
+  Notification,
   Tray,
   app,
   ipcMain,
@@ -32,7 +33,9 @@ import { LocalModelRelay } from "./models/relay"
 import { LocalProviderStore, type SecretCipher } from "./models/store"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
 import { AgyAcpClient } from "./sessions/acpClient"
+import { CliCapabilityRegistry } from "./sessions/capabilities"
 import { ClaudeSessionRunner } from "./sessions/claudeRunner"
+import { AuthorizedFoldersStore, DesktopMcpToolProvider } from "./sessions/desktopTools"
 import { LocalMcpBridge } from "./sessions/localMcpBridge"
 import { ProjectMcpKeyStore } from "./sessions/projectKeys"
 import { LocalSessionService } from "./sessions/service"
@@ -384,12 +387,30 @@ function startServices(): void {
     apiOrigin: config.apiOrigin,
     cipher,
   })
+  const folders = new AuthorizedFoldersStore(dataDir)
+  const capabilities = new CliCapabilityRegistry({
+    dataDir,
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+  })
+  const desktopTools = new DesktopMcpToolProvider({
+    folders,
+    ledger,
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+    notify: (title, body) => {
+      if (!Notification.isSupported()) return
+      const n = new Notification({ title, body })
+      n.on("click", () => showWindow())
+      n.show()
+    },
+  })
   const mcpBridge = new LocalMcpBridge({
     apiOrigin: config.apiOrigin,
     keyStore: projectKeys,
+    desktopTools,
   })
   const acpClient = new AgyAcpClient({
     shellEnv: () => (shellEnv ??= loginShellEnv()),
+    getAuthorizedFolders: () => folders.list(),
   })
   const claudeRunner = new ClaudeSessionRunner({
     shellEnv: () => (shellEnv ??= loginShellEnv()),
@@ -402,11 +423,15 @@ function startServices(): void {
     mcpBridge,
     acpClient,
     claudeRunner,
+    capabilities,
+    folders,
     sessionsRoot,
     emit: (ev: DesktopAgentStreamEvent) => {
       if (!quitting) sendToPage(IPC.agentsEvent, ev)
     },
   })
+  // Background best-effort CLI capability warm-up (never blocks startup).
+  void Promise.allSettled([capabilities.discover("agy"), capabilities.discover("claude-code")])
   services = { ledger, runner, tasks, models, cliModels, relay, projectKeys, sessions }
 }
 

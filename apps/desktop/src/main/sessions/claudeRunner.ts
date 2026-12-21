@@ -5,6 +5,7 @@ import { createInterface } from "node:readline"
 
 import { parseJsonLine, safePrompt } from "../agents/providers"
 import { agentEnv, resolveBinary } from "../agents/shellEnv"
+import { buildClaudeToolPolicy } from "./capabilities"
 
 export interface ClaudeTurnCallbacks {
   onTextDelta: (delta: string) => void
@@ -94,6 +95,7 @@ export class ClaudeSessionRunner {
       // Best-effort
     }
 
+    const policy = buildClaudeToolPolicy()
     const args = [
       "-p",
       safePrompt(input.prompt),
@@ -106,13 +108,9 @@ export class ClaudeSessionRunner {
       "--permission-mode",
       "default",
       "--allowedTools",
-      "mcp__rookie__*",
-      "Read",
+      ...policy.allowedTools,
       "--disallowedTools",
-      "Bash",
-      "Write",
-      "Edit",
-      "NotebookEdit",
+      ...policy.disallowedTools,
       "--append-system-prompt",
       input.systemPromptAppend,
     ]

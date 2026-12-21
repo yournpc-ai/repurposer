@@ -5,7 +5,9 @@ import { join } from "node:path"
 import type { Ledger } from "../ledger/store"
 import type { LocalCliModelStore } from "../models/cliStore"
 import type { AcpPromptContentBlock, AgyAcpClient } from "./acpClient"
+import { buildDirectorSystemPrompt, type CliCapabilityRegistry } from "./capabilities"
 import type { ClaudeSessionRunner } from "./claudeRunner"
+import type { AuthorizedFoldersStore } from "./desktopTools"
 import type { LocalMcpBridge } from "./localMcpBridge"
 import type {
   DesktopAgentStreamEvent,
@@ -14,18 +16,8 @@ import type {
   WorkbenchVersionRef,
 } from "./types"
 
-const ROOKIE_LOCAL_DIRECTOR_PROMPT = `You are Rookie, a professional AI video editor working inside Rookie Studio.
-You are connected directly to the user's active Rookie project via the "rookie" MCP server.
-
-Core rules:
-1. Use ONLY the "rookie" MCP tools (and read_file/Read on local preview frames or uploaded images) to inspect assets, read craft skills, edit the multitrack timeline, and render previews. NEVER attempt shell commands or modify unrelated local files.
-2. Start editing sessions by inspecting the project with rookie_project_info or rookie_read_timeline. Before designing a stylized cut or motion graphic, check rookie_list_skills and read the best matching craft manual with rookie_read_skill.
-3. Use rookie_editor_schema to look up exact CompositionContent / Op types (VideoObject, TextObject, ShapeObject, ProgramObject, AdjustmentObject, Animation, ColorGrade, PostProcess) before writing with rookie_write_timeline.
-4. After writing timeline changes, visually inspect key moments with rookie_preview_timeline so you see the actual rendered frames before finishing.
-5. When mentioning a saved timeline version in your reply, weave a clickable Studio link naturally inline using markdown: [Preview cut](#workbench:version/<composition_version_id>).
-6. Speak naturally and concisely in the user's language. Never dump raw JSON or internal tool names unless helpful.`
-
 const TOOL_LABELS: Record<string, string> = {
+  // Core studio & low-level MCP
   rookie_project_info: "Reading project brief",
   rookie_read_timeline: "Reading timeline",
   rookie_read_media: "Inspecting media",
@@ -35,7 +27,7 @@ const TOOL_LABELS: Record<string, string> = {
   rookie_inspect_recordings: "Inspecting recordings",
   rookie_replace_recording: "Replacing recording",
   rookie_preview_recording: "Previewing recording",
-  rookie_upload_media: "Uploading media",
+  rookie_create_media_upload: "Preparing upload",
   rookie_register_media: "Registering media",
   rookie_list_skills: "Browsing craft skills",
   rookie_read_skill: "Reading craft skill",
@@ -43,6 +35,58 @@ const TOOL_LABELS: Record<string, string> = {
   rookie_search_stickers: "Searching stickers",
   rookie_search_stock_media: "Searching stock media",
   rookie_list_outputs: "Checking exports",
+  // Bridged 31 high-level EDITOR_TOOLS
+  rookie_inspect_timeline: "Inspecting timeline",
+  rookie_inspect_clip: "Inspecting clip",
+  rookie_inspect_source_frames: "Sampling source frames",
+  rookie_preview: "Rendering preview",
+  rookie_configure_timeline: "Configuring canvas",
+  rookie_insert_visual: "Placing visual",
+  rookie_insert_burst_montage: "Building montage",
+  rookie_update_visual: "Adjusting visual",
+  rookie_insert_text: "Adding title / caption",
+  rookie_edit_text: "Styling typography",
+  rookie_insert_shape: "Adding shape",
+  rookie_edit_shape: "Editing shape",
+  rookie_insert_program: "Adding motion graphic",
+  rookie_insert_adjustment: "Adding adjustment layer",
+  rookie_insert_audio: "Placing audio",
+  rookie_edit_audio_clip: "Mixing audio",
+  rookie_animate_object: "Animating motion",
+  rookie_set_camera: "Directing camera",
+  rookie_set_mask: "Applying mask",
+  rookie_set_visual_fx: "Applying visual FX",
+  rookie_set_color_grade: "Color grading",
+  rookie_set_post_process: "Finishing optics",
+  rookie_set_transition: "Adding transition",
+  rookie_set_layer_order: "Reordering layers",
+  rookie_set_clip_speed: "Adjusting speed",
+  rookie_split_clip: "Splitting clip",
+  rookie_trim_clip: "Trimming clip",
+  rookie_move_clip: "Moving clip",
+  rookie_remove_clip: "Removing clip",
+  rookie_extract_frame: "Extracting still frame",
+  rookie_track_motion: "Tracking motion",
+  // Material & quote tools
+  rookie_capture_web: "Capturing webpage",
+  rookie_search_sfx_library: "Searching sound effects",
+  rookie_search_voices: "Searching voices",
+  rookie_probe_reference_video: "Analyzing reference video",
+  rookie_quote_export: "Quoting MP4 export",
+  // Desktop native tools
+  desktop_list_authorized_folders: "Checking local folders",
+  desktop_scan_folder: "Scanning local folder",
+  desktop_probe_local_media: "Probing local media",
+  desktop_extract_local_frames: "Sampling local video",
+  desktop_upload_local_file: "Uploading local media",
+  desktop_list_leads: "Reading today's leads",
+  desktop_notify: "Sending notification",
+  // Native CLI research & image tools
+  search_web: "Searching web",
+  read_url_content: "Reading webpage",
+  generate_image: "Generating image",
+  WebSearch: "Searching web",
+  WebFetch: "Reading webpage",
 }
 
 function normalizeMcpToolName(rawName: string, rawInput?: Record<string, unknown>): string | null {
@@ -53,7 +97,10 @@ function normalizeMcpToolName(rawName: string, rawInput?: Record<string, unknown
   if (rawName.startsWith("mcp__rookie__")) {
     return rawName.slice("mcp__rookie__".length)
   }
-  if (rawName.startsWith("rookie_")) {
+  if (rawName.startsWith("rookie_") || rawName.startsWith("desktop_")) {
+    return rawName
+  }
+  if (rawName in TOOL_LABELS) {
     return rawName
   }
   // Hide internal ACP schema file reads (`mcp/rookie/*.json`) from the calm activity timeline.
@@ -66,7 +113,7 @@ function normalizeMcpToolName(rawName: string, rawInput?: Record<string, unknown
 }
 
 function labelForTool(toolName: string): string {
-  return TOOL_LABELS[toolName] ?? toolName.replace(/^rookie_/, "").replace(/_/g, " ")
+  return TOOL_LABELS[toolName] ?? toolName.replace(/^(rookie|desktop)_/, "").replace(/_/g, " ")
 }
 
 function capacityForModel(model: string): number {
@@ -102,6 +149,8 @@ export interface LocalSessionServiceOptions {
   mcpBridge: LocalMcpBridge
   acpClient: AgyAcpClient
   claudeRunner: ClaudeSessionRunner
+  capabilities?: CliCapabilityRegistry
+  folders?: AuthorizedFoldersStore
   sessionsRoot: string
   emit: (event: DesktopAgentStreamEvent) => void
 }
@@ -186,6 +235,7 @@ export class LocalSessionService {
     mkdirSync(framesDir, { recursive: true, mode: 0o700 })
     const { url, token } = await this.options.mcpBridge.registerSession({
       projectId,
+      sessionDir: workDir,
       framesDir,
       onVersionUpdated: (ref: WorkbenchVersionRef) => {
         this.options.emit({
@@ -438,6 +488,14 @@ export class LocalSessionService {
             : ""
         const fullPromptText = `${input.prompt}${attachmentsNote}${selectionNote}`
 
+        const nativeTools = this.options.capabilities?.getCached(input.providerId)?.tools ?? []
+        const authorizedFolders = this.options.folders?.list() ?? []
+        const directorPrompt = buildDirectorSystemPrompt({
+          provider: input.providerId,
+          nativeTools,
+          authorizedFolders,
+        })
+
         if (input.providerId === "agy") {
           let remoteId = runtime.remoteSessionId
           if (!remoteId) {
@@ -445,7 +503,7 @@ export class LocalSessionService {
               cwd: runtime.workDir,
               mcpUrl: runtime.mcpUrl,
               mcpToken: runtime.mcpToken,
-              systemPromptAppend: ROOKIE_LOCAL_DIRECTOR_PROMPT,
+              systemPromptAppend: directorPrompt,
             })
             runtime.remoteSessionId = remoteId
             this.options.ledger.updateLocalSession(targetSession.id, {
@@ -574,7 +632,7 @@ export class LocalSessionService {
             mcpToken: runtime.mcpToken,
             model: effectiveModel,
             remoteSessionId: runtime.remoteSessionId,
-            systemPromptAppend: ROOKIE_LOCAL_DIRECTOR_PROMPT,
+            systemPromptAppend: directorPrompt,
             prompt: promptWithUploads,
           },
           {

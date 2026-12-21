@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
 import { createInterface } from "node:readline"
 
 import { agentEnv, resolveBinary } from "../agents/shellEnv"
+import { evaluateAgyToolPermission } from "./capabilities"
 
 export interface AcpUsage {
   inputTokens?: number
@@ -32,9 +32,8 @@ interface PendingRpc {
 export interface AgyAcpClientOptions {
   shellEnv: () => Promise<Record<string, string>>
   appEnv?: Record<string, string | undefined>
+  getAuthorizedFolders?: () => string[]
 }
-
-const SAFE_MCP_SCHEMA_ROOT = resolve(join(homedir(), ".gemini", "antigravity-cli", "mcp", "rookie"))
 
 /**
  * Persistent JSON-RPC 2.0 Agent Client Protocol (ACP) client for Antigravity (`agy acp --stdio`).
@@ -183,30 +182,11 @@ export class AgyAcpClient {
   }
 
   private isApprovedToolCall(sessionId: string, toolCall: Record<string, unknown>): boolean {
-    const name = String(toolCall.name || toolCall.title || "")
-    const args =
-      (toolCall.rawInput && typeof toolCall.rawInput === "object"
-        ? (toolCall.rawInput as Record<string, unknown>)
-        : toolCall.args && typeof toolCall.args === "object"
-          ? (toolCall.args as Record<string, unknown>)
-          : {})
-
-    if (name === "call_mcp_tool") {
-      return String(args.ServerName || "").toLowerCase() === "rookie"
-    }
-    if (name.startsWith("rookie_")) {
-      return true
-    }
-    if (name === "read_file" || name === "view_file") {
-      const rawPath = String(args.Path || args.AbsolutePath || args.path || "")
-      if (!rawPath) return false
-      const normalized = resolve(rawPath)
-      const sessionDir = this.sessionWorkDirs.get(sessionId)
-      if (normalized.startsWith(SAFE_MCP_SCHEMA_ROOT)) return true
-      if (sessionDir && normalized.startsWith(resolve(sessionDir))) return true
-      return false
-    }
-    return false
+    const sessionDir = this.sessionWorkDirs.get(sessionId) ?? homedir()
+    return evaluateAgyToolPermission(toolCall, {
+      sessionDir,
+      authorizedFolders: this.options.getAuthorizedFolders?.() ?? [],
+    })
   }
 
   private handlePermissionRequest(id: unknown, params: Record<string, unknown>): void {
