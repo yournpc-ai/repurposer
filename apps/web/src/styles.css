@@ -1381,7 +1381,8 @@ button.ui-tclc__head[aria-expanded="true"] .ui-tclc__chevron svg {
   transition: grid-template-rows 460ms var(--aui-ease, cubic-bezier(.22, 1, .36, 1)), opacity 240ms ease;
 }
 .ui-tclc-group[data-open] > .ui-tclc__body { grid-template-rows: 1fr; opacity: 1; }
-.ui-tclc__clip { min-height: 0; min-width: 0; overflow: hidden; }
+/* Keep 4px horizontal bleed so outer box-shadow borders (e.g. StepsPlanCard) never clip inside the grid disclosure fold. */
+.ui-tclc__clip { min-height: 0; min-width: 0; overflow: hidden; padding-inline: 4px; margin-inline: -4px; }
 @media (prefers-reduced-motion: reduce) {
   .ui-tclc-group > .ui-tclc__body,
   .ui-tclc__chevron svg { transition: none; }
