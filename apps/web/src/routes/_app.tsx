@@ -12,6 +12,11 @@ import { createServerFn } from "@tanstack/react-start"
 
 import { useAuth } from "@/lib/auth-context"
 import { desktopBridge, useDesktopShell } from "@/lib/desktop"
+import {
+  markConversationCompleted,
+  notifyConversationsChanged,
+  setConversationBusy,
+} from "@/lib/workbench"
 import { AppSidebar, SIDEBAR_COOKIE_NAME } from "@/components/app-sidebar"
 import { DesktopCommandSearch } from "@/components/DesktopCommandSearch"
 import { DesktopOnboarding } from "@/components/DesktopOnboarding"
@@ -135,6 +140,40 @@ function AppLayout() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
+  }, [isDesktop])
+
+  // Global Desktop session & automation bridge so sidebar Running/unread blue dots update
+  // live from any route (/home, /automations, /projects/$id).
+  useEffect(() => {
+    if (!isDesktop) return
+    const bridge = desktopBridge()
+    if (!bridge) return
+    const unsubAgents = bridge.agents?.onEvent?.((ev) => {
+      if (ev.type === "sessions_changed") {
+        notifyConversationsChanged(ev.projectId)
+      } else if (ev.type === "frame" && ev.frame?.kind === "turn") {
+        const turn = ev.frame.turn as { status?: string } | undefined
+        if (turn?.status === "working") {
+          setConversationBusy(ev.projectId, ev.sessionId, true)
+        } else if (turn?.status === "completed") {
+          setConversationBusy(ev.projectId, ev.sessionId, false, { markCompleted: true })
+        } else if (turn?.status === "failed" || turn?.status === "stopped") {
+          setConversationBusy(ev.projectId, ev.sessionId, false, { markCompleted: false })
+        }
+      }
+    })
+    const unsubAuto = bridge.automations?.onRunEvent?.((ev) => {
+      if (ev.type === "finished" && ev.run.projectId && ev.run.sessionId) {
+        notifyConversationsChanged(ev.run.projectId)
+        if (ev.run.status === "succeeded") {
+          markConversationCompleted(ev.run.projectId, ev.run.sessionId)
+        }
+      }
+    })
+    return () => {
+      unsubAgents?.()
+      unsubAuto?.()
+    }
   }, [isDesktop])
 
   // Native menu actions sent from Electron main process (Cmd+N, Cmd+,, Cmd+B, Cmd+K, Back/Forward).

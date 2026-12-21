@@ -34,6 +34,7 @@ import {
   deleteConversation,
   getConversationActivitySnapshot,
   listProjectConversations,
+  markConversationCompleted,
   markConversationSeen,
   notifyConversationsChanged,
   renameConversation,
@@ -408,6 +409,36 @@ export function ProjectConversationsTree({
     return () => window.clearInterval(timer)
   }, [collapsed, orderedProjects, conversationsByProject, activityState.busy, loadConversations])
 
+  const prevRunningRef = useRef<Map<string, string>>(new Map())
+
+  // Mark any background conversation that just transitioned from Running -> Idle as unread
+  // so its blue dot lights up even if the user never visited it before (e.g. automations / home launch).
+  useEffect(() => {
+    const nextRunning = new Map<string, string>()
+    for (const proj of orderedProjects) {
+      const conversations = conversationsByProject[proj.id] ?? []
+      for (const conv of conversations) {
+        const active = proj.id === projectId && conv.id === currentId
+        if (conversationState(conv, activityState, active) === "working") {
+          nextRunning.set(conv.id, proj.id)
+        }
+      }
+    }
+    const prev = prevRunningRef.current
+    if (prev.size > 0) {
+      const activeId = projectId ? currentId : undefined
+      for (const [cid, pid] of prev.entries()) {
+        if (nextRunning.has(cid)) continue
+        if (cid === activeId) continue
+        const settled = conversationsByProject[pid]?.find((c) => c.id === cid)
+        if (settled && settled.session_state !== "failed") {
+          markConversationCompleted(pid, cid)
+        }
+      }
+    }
+    prevRunningRef.current = nextRunning
+  }, [orderedProjects, conversationsByProject, activityState, projectId, currentId])
+
   const toggleProject = (pid: string) => {
     setExpandedIds((prev) => {
       const next = new Set(prev)
@@ -720,8 +751,10 @@ export function ProjectConversationsTree({
   ) => {
     const statusLabel = statusLabels[state]
     const seen = activityState.seenUpdates.get(conv.id)
-    const unread = !active && seen != null && conv.updated_at &&
-      Date.parse(conv.updated_at) > seen
+    const unread =
+      !active &&
+      (activityState.completed.has(conv.id) ||
+        (seen != null && typeof conv.updated_at === "string" && Date.parse(conv.updated_at) > seen))
     const relTime =
       nowMs != null
         ? formatCompactAge(

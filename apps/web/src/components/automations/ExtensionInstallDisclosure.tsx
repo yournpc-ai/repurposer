@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
@@ -31,9 +31,12 @@ export function ExtensionInstallDisclosure({
   const { t } = useTranslation()
   const bridge = desktopBridge()
   const [copiedUrl, setCopiedUrl] = useState(false)
+  const prevConnectedRef = useRef(connected)
 
   useEffect(() => {
-    if (connected && open) {
+    const justConnected = !prevConnectedRef.current && connected
+    prevConnectedRef.current = connected
+    if (justConnected && open) {
       onAutoCollapse?.()
     }
   }, [connected, onAutoCollapse, open])

@@ -770,7 +770,7 @@ function AutomationsPage() {
     kind === "leads" ? t("automations.task.kindLeads") : t("automations.task.kindGeneral")
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-7">
+    <div className="rookie-semantic-badges mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-7">
       {/* Page Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
