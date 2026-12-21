@@ -85,7 +85,7 @@ def _public_api_origin(request: Request) -> str:
     web = (app_settings.web_public_url or "").strip().rstrip("/")
     if web and not _is_internal_origin(web):
         return web
-    return from_request
+    return configured or from_request
 
 
 def _safe_next_path(raw: str | None) -> str:
