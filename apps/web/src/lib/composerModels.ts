@@ -104,5 +104,11 @@ export function useComposerModels(): ComposerModelSelection {
   const validCloud = Boolean(preference && catalog?.models.includes(preference))
   const validLocal = Boolean(preference && localModels.some((m) => m.id === preference))
   const model = validCloud || validLocal ? preference : catalog?.default_model
+
+  useEffect(() => {
+    if (!model) return
+    void desktopBridge()?.automations?.syncDefaultModel?.(model)?.catch(() => undefined)
+  }, [model])
+
   return { catalog, localModels, cliQuotas, refreshLocalModels, model, selectModel }
 }

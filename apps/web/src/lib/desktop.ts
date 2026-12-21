@@ -112,11 +112,20 @@ export interface DesktopProviderStatus {
   version?: string
 }
 
+export type DesktopTaskKind = "leads" | "daily_report" | "general"
+export type DesktopAutomationProviderId = DesktopProviderId | "rookie"
+
+export interface DesktopAutomationDeliveryConfig {
+  emailEnabled?: boolean
+  emailTo?: string | null
+  webhookUrl?: string | null
+}
+
 export interface DesktopAutomation {
   id: string
   name: string
-  kind: "leads"
-  providerId: DesktopProviderId
+  kind: DesktopTaskKind
+  providerId: DesktopAutomationProviderId
   prompt: string
   model: string | null
   timeoutSec: number
@@ -124,6 +133,8 @@ export interface DesktopAutomation {
   cronExpr: string | null
   timezone: string | null
   catchUpOnWake: boolean
+  includeGit: boolean
+  delivery: DesktopAutomationDeliveryConfig | null
   nextRunAt: string | null
   createdAt: string
   updatedAt: string
@@ -132,8 +143,8 @@ export interface DesktopAutomation {
 export interface DesktopAutomationInput {
   id?: string
   name: string
-  kind: "leads"
-  providerId: DesktopProviderId
+  kind: DesktopTaskKind
+  providerId?: DesktopAutomationProviderId
   prompt: string
   model?: string | null
   timeoutSec?: number
@@ -141,6 +152,8 @@ export interface DesktopAutomationInput {
   cronExpr?: string | null
   timezone?: string | null
   catchUpOnWake?: boolean
+  includeGit?: boolean
+  delivery?: DesktopAutomationDeliveryConfig | null
 }
 
 export interface DesktopAgentUsage {
@@ -154,13 +167,27 @@ export interface DesktopAutomationRun {
   taskId: string
   trigger: "manual" | "cron" | "wake_catchup"
   status: "running" | "succeeded" | "failed" | "cancelled" | "timed_out"
-  providerId: DesktopProviderId
+  providerId: DesktopAutomationProviderId
   startedAt: string
   finishedAt: string | null
   outputText: string | null
   error: string | null
   usage: DesktopAgentUsage | null
   leadCount: number
+}
+
+export interface DesktopReportRecord {
+  id: string
+  day: string
+  taskId: string | null
+  runId: string | null
+  title: string
+  markdown: string
+  deliveredEmail: boolean
+  deliveredWebhook: boolean
+  deliveryError: string | null
+  createdAt: string
+  updatedAt: string
 }
 
 export type DesktopAgentProgressEvent =
@@ -173,7 +200,7 @@ export type DesktopAgentProgressEvent =
 export type DesktopAutomationRunEvent =
   | { type: "started"; run: DesktopAutomationRun }
   | { type: "progress"; runId: string; event: DesktopAgentProgressEvent }
-  | { type: "finished"; run: DesktopAutomationRun }
+  | { type: "finished"; run: DesktopAutomationRun; report?: DesktopReportRecord }
 
 export interface DesktopLeadRecord {
   id: string
@@ -337,6 +364,10 @@ export interface RookieDesktopBridge {
     runNow(taskId: string): Promise<DesktopAutomationRun>
     cancelRun(runId: string): Promise<boolean>
     listRuns(taskId?: string, limit?: number): Promise<DesktopAutomationRun[]>
+    listReports?(limit?: number): Promise<DesktopReportRecord[]>
+    deleteReport?(reportId: string): Promise<void>
+    deliverReport?(reportId: string, override?: DesktopAutomationDeliveryConfig): Promise<DesktopReportRecord>
+    syncDefaultModel?(model: string | null): Promise<void>
     onRunEvent(listener: (event: DesktopAutomationRunEvent) => void): () => void
   }
   readonly leads?: {

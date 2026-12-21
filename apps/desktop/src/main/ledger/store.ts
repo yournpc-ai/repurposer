@@ -7,15 +7,22 @@ import type { Lead } from "../tasks/leads"
 // The desktop's own ledger. The main process is its only writer: tasks return structured
 // leads to main, so no other process opens this file.
 
-export type TaskKind = "leads"
+export type TaskKind = "leads" | "daily_report" | "general"
+export type AutomationProviderId = ProviderId | "rookie"
 export type RunTrigger = "manual" | "cron" | "wake_catchup"
 export type RunStatus = "running" | AgentRunStatus
+
+export interface AutomationDeliveryConfig {
+  emailEnabled?: boolean
+  emailTo?: string | null
+  webhookUrl?: string | null
+}
 
 export interface Automation {
   id: string
   name: string
   kind: TaskKind
-  providerId: ProviderId
+  providerId: AutomationProviderId
   prompt: string
   model: string | null
   timeoutSec: number
@@ -23,6 +30,8 @@ export interface Automation {
   cronExpr: string | null
   timezone: string | null
   catchUpOnWake: boolean
+  includeGit: boolean
+  delivery: AutomationDeliveryConfig | null
   nextRunAt: string | null
   createdAt: string
   updatedAt: string
@@ -32,7 +41,7 @@ export interface AutomationInput {
   id?: string
   name: string
   kind: TaskKind
-  providerId: ProviderId
+  providerId?: AutomationProviderId
   prompt: string
   model?: string | null
   timeoutSec?: number
@@ -40,6 +49,8 @@ export interface AutomationInput {
   cronExpr?: string | null
   timezone?: string | null
   catchUpOnWake?: boolean
+  includeGit?: boolean
+  delivery?: AutomationDeliveryConfig | null
 }
 
 export interface AutomationRun {
@@ -47,13 +58,27 @@ export interface AutomationRun {
   taskId: string
   trigger: RunTrigger
   status: RunStatus
-  providerId: ProviderId
+  providerId: AutomationProviderId
   startedAt: string
   finishedAt: string | null
   outputText: string | null
   error: string | null
   usage: AgentUsage | null
   leadCount: number
+}
+
+export interface ReportRecord {
+  id: string
+  day: string
+  taskId: string | null
+  runId: string | null
+  title: string
+  markdown: string
+  deliveredEmail: boolean
+  deliveredWebhook: boolean
+  deliveryError: string | null
+  createdAt: string
+  updatedAt: string
 }
 
 export interface LeadRecord extends Lead {
@@ -102,6 +127,8 @@ CREATE TABLE IF NOT EXISTS automations (
   cron_expr TEXT,
   timezone TEXT,
   catch_up_on_wake INTEGER NOT NULL DEFAULT 1,
+  include_git INTEGER NOT NULL DEFAULT 0,
+  delivery_json TEXT,
   next_run_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -164,6 +191,20 @@ CREATE TABLE IF NOT EXISTS local_turns (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS local_turns_session ON local_turns(session_id, created_at ASC);
+CREATE TABLE IF NOT EXISTS daily_reports (
+  id TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  task_id TEXT REFERENCES automations(id) ON DELETE SET NULL,
+  run_id TEXT REFERENCES automation_runs(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  markdown TEXT NOT NULL,
+  delivered_email INTEGER NOT NULL DEFAULT 0,
+  delivered_webhook INTEGER NOT NULL DEFAULT 0,
+  delivery_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS daily_reports_day ON daily_reports(day DESC, created_at DESC);
 `
 
 type Row = Record<string, unknown>
@@ -186,6 +227,17 @@ export class Ledger {
     this.db = new DatabaseSync(path)
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;")
     this.db.exec(SCHEMA)
+    this.migrateColumns()
+  }
+
+  private migrateColumns(): void {
+    const cols = (this.db.prepare("PRAGMA table_info(automations)").all() as Row[]).map((r) => String(r.name))
+    if (!cols.includes("include_git")) {
+      this.db.exec("ALTER TABLE automations ADD COLUMN include_git INTEGER NOT NULL DEFAULT 0")
+    }
+    if (!cols.includes("delivery_json")) {
+      this.db.exec("ALTER TABLE automations ADD COLUMN delivery_json TEXT")
+    }
   }
 
   close(): void {
@@ -223,19 +275,28 @@ export class Ledger {
     const now = this.stamp()
     const id = input.id ?? randomUUID()
     const existing = input.id ? this.getAutomation(input.id) : null
+    const providerId: AutomationProviderId =
+      input.providerId ??
+      (input.model?.startsWith("cli:agy:")
+        ? "agy"
+        : input.model?.startsWith("cli:claude-code:")
+          ? "claude-code"
+          : existing?.providerId ?? "rookie")
     const enabled = input.enabled ?? existing?.enabled ?? true
     const cronExpr = input.cronExpr !== undefined ? input.cronExpr : (existing?.cronExpr ?? null)
     const timezone = input.timezone !== undefined ? input.timezone : (existing?.timezone ?? null)
     const catchUpOnWake = input.catchUpOnWake ?? existing?.catchUpOnWake ?? true
+    const includeGit = input.includeGit ?? existing?.includeGit ?? false
+    const delivery = input.delivery !== undefined ? input.delivery : (existing?.delivery ?? null)
     const cronChanged = existing !== null && (existing.cronExpr !== cronExpr || existing.enabled !== enabled)
     const nextRunAt = cronChanged ? null : (existing?.nextRunAt ?? null)
     this.db
       .prepare(
         `INSERT INTO automations (
            id, name, kind, provider_id, prompt, model, timeout_sec,
-           enabled, cron_expr, timezone, catch_up_on_wake, next_run_at, created_at, updated_at
+           enabled, cron_expr, timezone, catch_up_on_wake, include_git, delivery_json, next_run_at, created_at, updated_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            kind = excluded.kind,
@@ -247,6 +308,8 @@ export class Ledger {
            cron_expr = excluded.cron_expr,
            timezone = excluded.timezone,
            catch_up_on_wake = excluded.catch_up_on_wake,
+           include_git = excluded.include_git,
+           delivery_json = excluded.delivery_json,
            next_run_at = excluded.next_run_at,
            updated_at = excluded.updated_at`,
       )
@@ -254,7 +317,7 @@ export class Ledger {
         id,
         input.name,
         input.kind,
-        input.providerId,
+        providerId,
         input.prompt,
         input.model ?? null,
         input.timeoutSec ?? 900,
@@ -262,6 +325,8 @@ export class Ledger {
         cronExpr,
         timezone,
         catchUpOnWake ? 1 : 0,
+        includeGit ? 1 : 0,
+        delivery ? JSON.stringify(delivery) : null,
         nextRunAt,
         now,
         now,
@@ -282,9 +347,9 @@ export class Ledger {
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO automations (
          id, name, kind, provider_id, prompt, model, timeout_sec,
-         enabled, cron_expr, timezone, catch_up_on_wake, created_at, updated_at
+         enabled, cron_expr, timezone, catch_up_on_wake, include_git, delivery_json, created_at, updated_at
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     const now = this.stamp()
     for (const t of templates) {
@@ -292,7 +357,7 @@ export class Ledger {
         t.id!,
         t.name,
         t.kind,
-        t.providerId,
+        t.providerId ?? "rookie",
         t.prompt,
         t.model ?? null,
         t.timeoutSec ?? 900,
@@ -300,6 +365,8 @@ export class Ledger {
         t.cronExpr ?? null,
         t.timezone ?? null,
         (t.catchUpOnWake ?? true) ? 1 : 0,
+        (t.includeGit ?? false) ? 1 : 0,
+        t.delivery ? JSON.stringify(t.delivery) : null,
         now,
         now,
       )
@@ -309,7 +376,7 @@ export class Ledger {
   // --- runs --------------------------------------------------------------
 
   /** Returns null when the task already has a running run (one at a time per task). */
-  startRun(taskId: string, providerId: ProviderId, trigger: RunTrigger): AutomationRun | null {
+  startRun(taskId: string, providerId: AutomationProviderId, trigger: RunTrigger): AutomationRun | null {
     return this.tx(() => {
       const busy = this.db.prepare("SELECT 1 FROM automation_runs WHERE task_id = ? AND status = 'running'").get(taskId)
       if (busy) return null
@@ -522,16 +589,85 @@ export class Ledger {
       .run(turnId, sessionId, seq, payload, t, t)
     this.db.prepare("UPDATE local_sessions SET updated_at = ? WHERE id = ?").run(t, sessionId)
   }
+
+  // ---- Daily Reports & General Task Artifacts ------------------------------
+
+  saveReport(input: {
+    id?: string
+    day?: string
+    taskId?: string | null
+    runId?: string | null
+    title: string
+    markdown: string
+  }): ReportRecord {
+    const id = input.id ?? randomUUID()
+    const day = input.day ?? localDay(this.now())
+    const now = this.stamp()
+    this.db
+      .prepare(
+        `INSERT INTO daily_reports (id, day, task_id, run_id, title, markdown, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, day, input.taskId ?? null, input.runId ?? null, input.title, input.markdown, now, now)
+    return this.getReport(id)!
+  }
+
+  getReport(id: string): ReportRecord | null {
+    const row = this.db.prepare("SELECT * FROM daily_reports WHERE id = ?").get(id) as Row | undefined
+    return row ? toReport(row) : null
+  }
+
+  listReports(limit = 30): ReportRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM daily_reports ORDER BY day DESC, created_at DESC LIMIT ?")
+      .all(limit) as Row[]
+    return rows.map(toReport)
+  }
+
+  updateReportDelivery(
+    id: string,
+    patch: { deliveredEmail?: boolean; deliveredWebhook?: boolean; deliveryError?: string | null },
+  ): ReportRecord | null {
+    const existing = this.getReport(id)
+    if (!existing) return null
+    this.db
+      .prepare(
+        `UPDATE daily_reports
+         SET delivered_email = ?, delivered_webhook = ?, delivery_error = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        (patch.deliveredEmail ?? existing.deliveredEmail) ? 1 : 0,
+        (patch.deliveredWebhook ?? existing.deliveredWebhook) ? 1 : 0,
+        patch.deliveryError !== undefined ? patch.deliveryError : existing.deliveryError,
+        this.stamp(),
+        id,
+      )
+    return this.getReport(id)
+  }
+
+  deleteReport(id: string): void {
+    this.db.prepare("DELETE FROM daily_reports WHERE id = ?").run(id)
+  }
 }
 
 const RUN_SELECT = `SELECT r.*, (SELECT COUNT(*) FROM leads l WHERE l.run_id = r.id) AS lead_count FROM automation_runs r`
 
 function toAutomation(r: Row): Automation {
+  const deliveryRaw = str(r.delivery_json)
+  let delivery: AutomationDeliveryConfig | null = null
+  if (deliveryRaw) {
+    try {
+      delivery = JSON.parse(deliveryRaw) as AutomationDeliveryConfig
+    } catch {
+      delivery = null
+    }
+  }
   return {
     id: String(r.id),
     name: String(r.name),
     kind: r.kind as TaskKind,
-    providerId: r.provider_id as ProviderId,
+    providerId: r.provider_id as AutomationProviderId,
     prompt: String(r.prompt),
     model: str(r.model),
     timeoutSec: num(r.timeout_sec),
@@ -539,6 +675,8 @@ function toAutomation(r: Row): Automation {
     cronExpr: str(r.cron_expr),
     timezone: str(r.timezone),
     catchUpOnWake: num(r.catch_up_on_wake) !== 0,
+    includeGit: num(r.include_git) !== 0,
+    delivery,
     nextRunAt: str(r.next_run_at),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
@@ -552,13 +690,29 @@ function toRun(r: Row): AutomationRun {
     taskId: String(r.task_id),
     trigger: r.trigger as RunTrigger,
     status: r.status as RunStatus,
-    providerId: r.provider_id as ProviderId,
+    providerId: r.provider_id as AutomationProviderId,
     startedAt: String(r.started_at),
     finishedAt: str(r.finished_at),
     outputText: str(r.output_text),
     error: str(r.error),
     usage: usage ? (JSON.parse(usage) as AgentUsage) : null,
     leadCount: num(r.lead_count),
+  }
+}
+
+function toReport(r: Row): ReportRecord {
+  return {
+    id: String(r.id),
+    day: String(r.day),
+    taskId: str(r.task_id),
+    runId: str(r.run_id),
+    title: String(r.title),
+    markdown: String(r.markdown),
+    deliveredEmail: num(r.delivered_email) === 1,
+    deliveredWebhook: num(r.delivered_webhook) === 1,
+    deliveryError: str(r.delivery_error),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
   }
 }
 

@@ -297,6 +297,18 @@ function registerIpc(): void {
   handle(IPC.automationsRuns, (taskId, limit) =>
     svc().ledger.listRuns(taskId === undefined || taskId === null ? undefined : v.id(taskId), v.limit(limit)),
   )
+  handle(IPC.automationsReports, (limit) => svc().ledger.listReports(v.limit(limit, 30)))
+  handle(IPC.automationsDeleteReport, (reportId) => svc().ledger.deleteReport(v.id(reportId, "reportId")))
+  handle(IPC.automationsDeliverReport, (reportId, override) =>
+    svc().tasks.deliverExistingReport(
+      v.id(reportId, "reportId"),
+      override === undefined ? undefined : (v.deliveryConfig(override) ?? undefined),
+    ),
+  )
+  handle(IPC.automationsSyncDefaultModel, (model) => {
+    const clean = model === null || model === undefined || model === "" ? null : v.optionalModelId(model) ?? null
+    svc().tasks.syncComposerDefaultModel(clean)
+  })
   handle(IPC.leadsList, (day) => svc().ledger.listLeads(v.optionalDay(day)))
   handle(IPC.leadsUpdate, (leadId, patch) => svc().ledger.updateLead(v.id(leadId, "leadId"), v.leadPatch(patch)))
   handle(IPC.leadsSummary, (day) => svc().ledger.summary(v.optionalDay(day)))
@@ -338,6 +350,7 @@ function registerIpc(): void {
     const parsed = v.optionalAuthToken(token)
     svc().relay.syncAuth(parsed)
     svc().projectKeys.syncAuth(parsed)
+    svc().tasks.syncAuth(parsed)
   })
   handle(IPC.filesListFolders, () => svc().folders.list())
   handle(IPC.filesPickFolder, async () => {
@@ -438,7 +451,12 @@ function startServices(): void {
   mkdirSync(workRoot, { recursive: true, mode: 0o700 })
   let shellEnv: Promise<Record<string, string>> | undefined
   const runner = new AgentRunner({ adapters: ADAPTERS, shellEnv: () => (shellEnv ??= loginShellEnv()) })
-  const tasks = new TaskService(ledger, runner, workRoot, broadcast)
+  const folders = new AuthorizedFoldersStore(dataDir)
+  const tasks = new TaskService(ledger, runner, workRoot, broadcast, {
+    apiOrigin: config.apiOrigin,
+    dataDir,
+    folders,
+  })
   const scheduler = new AutomationScheduler({ ledger, tasks })
 
   const cipher: SecretCipher = {
@@ -469,7 +487,6 @@ function startServices(): void {
     apiOrigin: config.apiOrigin,
     cipher,
   })
-  const folders = new AuthorizedFoldersStore(dataDir)
   const capabilities = new CliCapabilityRegistry({
     dataDir,
     shellEnv: () => (shellEnv ??= loginShellEnv()),

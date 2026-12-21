@@ -76,6 +76,10 @@ function expose(): void {
       runNow: invoke(IPC.automationsRun),
       cancelRun: invoke(IPC.automationsCancel),
       listRuns: invoke(IPC.automationsRuns),
+      listReports: invoke(IPC.automationsReports),
+      deleteReport: invoke(IPC.automationsDeleteReport),
+      deliverReport: invoke(IPC.automationsDeliverReport),
+      syncDefaultModel: invoke(IPC.automationsSyncDefaultModel),
       onRunEvent: (listener: (event: AutomationRunEvent) => void) => subscribe(IPC.automationsEvent, listener),
     },
     leads: {

@@ -2,11 +2,13 @@
 // so every IPC argument is treated as untrusted input.
 
 import type { ProviderId } from "../agents/types"
-import type { AutomationInput, LeadPatch } from "../ledger/store"
+import type { AutomationDeliveryConfig, AutomationInput, AutomationProviderId, LeadPatch, TaskKind } from "../ledger/store"
 import { LOCAL_PROVIDERS, type LocalLlmProviderId } from "../models/catalog"
 import type { LocalTurnImageInput, StartLocalTurnInput } from "../sessions/types"
 
 const PROVIDERS: readonly ProviderId[] = ["agy", "claude-code"]
+const AUTOMATION_PROVIDERS: readonly AutomationProviderId[] = ["rookie", "agy", "claude-code"]
+const TASK_KINDS: readonly TaskKind[] = ["leads", "daily_report", "general"]
 const LOCAL_LLM_PROVIDERS: readonly LocalLlmProviderId[] = LOCAL_PROVIDERS.map((p) => p.id)
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const ID = /^[A-Za-z0-9-]{1,64}$/
@@ -52,10 +54,32 @@ function flag(value: unknown, field: string): boolean | undefined {
   return typeof value === "boolean" ? value : fail(`Invalid ${field}`)
 }
 
+export function deliveryConfig(value: unknown): AutomationDeliveryConfig | null | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  if (typeof value !== "object" || Array.isArray(value)) fail("Invalid delivery")
+  const d = value as Record<string, unknown>
+  const emailEnabled = flag(d.emailEnabled, "emailEnabled")
+  const emailTo = nullableText(d.emailTo, "emailTo", 254)
+  if (emailTo && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailTo)) fail("Invalid emailTo")
+  const webhookUrl = nullableText(d.webhookUrl, "webhookUrl", 2048)
+  if (webhookUrl && !/^https?:\/\//i.test(webhookUrl)) fail("webhookUrl must be http(s)")
+  return {
+    ...(emailEnabled !== undefined ? { emailEnabled } : {}),
+    ...(emailTo !== undefined ? { emailTo } : {}),
+    ...(webhookUrl !== undefined ? { webhookUrl } : {}),
+  }
+}
+
 export function automationInput(value: unknown): AutomationInput {
   const v = (value ?? {}) as Record<string, unknown>
-  const providerId = PROVIDERS.includes(v.providerId as ProviderId) ? (v.providerId as ProviderId) : fail("Invalid providerId")
-  if (v.kind !== "leads") fail("Invalid kind")
+  const providerId: AutomationProviderId | undefined =
+    v.providerId === undefined || v.providerId === null
+      ? undefined
+      : AUTOMATION_PROVIDERS.includes(v.providerId as AutomationProviderId)
+        ? (v.providerId as AutomationProviderId)
+        : fail("Invalid providerId")
+  const kind = TASK_KINDS.includes(v.kind as TaskKind) ? (v.kind as TaskKind) : fail("Invalid kind")
   const timeoutSec = v.timeoutSec === undefined ? undefined : v.timeoutSec
   if (timeoutSec !== undefined && !(typeof timeoutSec === "number" && Number.isInteger(timeoutSec) && timeoutSec >= 60 && timeoutSec <= 3600)) {
     fail("timeoutSec must be 60–3600")
@@ -67,15 +91,17 @@ export function automationInput(value: unknown): AutomationInput {
   return {
     id: v.id === undefined ? undefined : id(v.id),
     name: text(v.name, "name", 100)!,
-    kind: "leads",
-    providerId,
+    kind,
+    ...(providerId ? { providerId } : {}),
     prompt: text(v.prompt, "prompt", 8000)!,
-    model: nullableText(v.model, "model", 100) ?? null,
+    model: nullableText(v.model, "model", 160) ?? null,
     timeoutSec: timeoutSec as number | undefined,
     enabled: flag(v.enabled, "enabled"),
     cronExpr,
     timezone: nullableText(v.timezone, "timezone", 64),
     catchUpOnWake: flag(v.catchUpOnWake, "catchUpOnWake"),
+    includeGit: flag(v.includeGit, "includeGit"),
+    delivery: deliveryConfig(v.delivery),
   }
 }
 
