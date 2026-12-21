@@ -3,7 +3,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
-import { Check, ChevronDown, ChevronRight, Layers, RefreshCw } from "@/components/ui/icons"
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  History,
+  Layers,
+  RefreshCw,
+  Settings,
+} from "@/components/ui/icons"
 
 import type { DesktopCliQuotaBucket, DesktopCliQuotaWindow } from "@/lib/desktop"
 import type { ModelEffort } from "@/components/ui/model-picker-clean"
@@ -19,7 +28,7 @@ export interface DesktopPickerModel {
 
 const EFFORTS: ModelEffort[] = ["medium", "high", "xhigh", "max"]
 
-/** Circular donut ring matching Antigravity's Usage popover. */
+/** Circular donut ring for quota windows. */
 export function QuotaDonutRing({ pct, size = 16 }: { pct: number; size?: number }) {
   const clamped = Math.max(0, Math.min(100, pct))
   const stroke = 2.2
@@ -89,9 +98,9 @@ export function QuotaWindowRow({ win }: { win: DesktopCliQuotaWindow }) {
   const countdown = formatResetCountdown(win.resetsAt, i18n.language)
   const low = win.remainingPct <= 15
   return (
-    <div className="flex items-center justify-between gap-4 py-1">
+    <div className="flex items-center justify-between gap-4 py-1.5">
       <div className="min-w-0">
-        <div className="text-xs text-foreground/85">{win.label}</div>
+        <div className="text-xs text-foreground/90">{win.label}</div>
         {win.resetsAt ? (
           <div className="text-[11px] text-muted-foreground">
             {countdown
@@ -148,37 +157,22 @@ export function DesktopModelPicker({
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [usageOpen, setUsageOpen] = useState(false)
+  const [view, setView] = useState<"models" | "usage">("models")
   const [mediaOpen, setMediaOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  const [pos, setPos] = useState<{ top: number; left: number; placement: "top" | "bottom" } | null>(null)
-  const [usageSide, setUsageSide] = useState<"right" | "left">("right")
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
 
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const usageTimerRef = useRef<number | null>(null)
 
   const selected = models.find((m) => m.id === value) ?? models[0]
   const isLocalCli = Boolean(selected?.isLocalCli)
 
-  const clearUsageTimer = () => {
-    if (usageTimerRef.current !== null) {
-      window.clearTimeout(usageTimerRef.current)
-      usageTimerRef.current = null
-    }
+  const closeMenu = () => {
+    setOpen(false)
+    setView("models")
+    setMediaOpen(false)
   }
-
-  const openUsage = () => {
-    clearUsageTimer()
-    setUsageOpen(true)
-  }
-
-  const scheduleCloseUsage = () => {
-    clearUsageTimer()
-    usageTimerRef.current = window.setTimeout(() => setUsageOpen(false), 140)
-  }
-
-  useEffect(() => () => clearUsageTimer(), [])
 
   // Position the floating menu above or below the trigger without clipping off-screen.
   useLayoutEffect(() => {
@@ -202,14 +196,9 @@ export function DesktopModelPicker({
         placement === "top"
           ? Math.max(12, tr.top - mr.height - gap)
           : Math.min(vh - mr.height - 12, tr.bottom + gap)
-      // Align right edge to trigger when near right side of viewport, otherwise align start.
       const preferredLeft = tr.right - mr.width
       const left = Math.max(12, Math.min(vw - mr.width - 12, preferredLeft))
-      setPos({ top, left, placement })
-
-      // Place Usage flyout on whichever horizontal side has room (272px card + 8px gap).
-      const spaceRight = vw - (left + mr.width)
-      setUsageSide(spaceRight >= 288 ? "right" : "left")
+      setPos({ top, left })
     }
     update()
     window.addEventListener("resize", update)
@@ -218,21 +207,23 @@ export function DesktopModelPicker({
       window.removeEventListener("resize", update)
       window.removeEventListener("scroll", update, true)
     }
-  }, [open, side, mediaOpen, thinking, isLocalCli, models.length])
+  }, [open, side, view, mediaOpen, thinking, isLocalCli, models.length, quotas.length])
 
-  // Close on outside pointerdown or Escape.
+  // Close on outside pointerdown or Escape (Escape in usage view goes back to models first).
   useEffect(() => {
     if (!open) return
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return
-      setOpen(false)
-      setUsageOpen(false)
+      closeMenu()
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setOpen(false)
-        setUsageOpen(false)
+        if (view === "usage") {
+          setView("models")
+          return
+        }
+        closeMenu()
         triggerRef.current?.focus()
       }
     }
@@ -242,7 +233,7 @@ export function DesktopModelPicker({
       document.removeEventListener("pointerdown", onPointerDown)
       document.removeEventListener("keydown", onKeyDown)
     }
-  }, [open])
+  }, [open, view])
 
   // Group models preserving insertion order.
   const groups: Array<{ name: string; meta?: string; items: DesktopPickerModel[] }> = []
@@ -275,11 +266,14 @@ export function DesktopModelPicker({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => {
-          setOpen((v) => !v)
-          setUsageOpen(false)
+          if (open) closeMenu()
+          else {
+            setView("models")
+            setOpen(true)
+          }
         }}
         className={cn(
-          "composer-control inline-flex items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-foreground/85 transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50",
+          "composer-control inline-flex items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-foreground/85 transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50",
           open && "bg-muted text-foreground",
         )}
       >
@@ -297,187 +291,35 @@ export function DesktopModelPicker({
                   ? { position: "fixed", top: pos.top, left: pos.left, zIndex: 70 }
                   : { position: "fixed", top: -9999, left: -9999, zIndex: 70 }
               }
-              className="relative w-[280px] select-none"
+              className="w-[280px] select-none rounded-2xl border border-subtle bg-popover text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]"
             >
-              <div className="rounded-2xl border border-subtle bg-popover text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.22)]">
-                {/* Quiet header with manual refresh icon */}
-                <div className="flex items-center justify-between px-3 pt-2.5 pb-1">
-                  <span className="text-[11px] font-medium text-muted-foreground">
-                    {t("composer.modelPicker.desktopHeader")}
-                  </span>
-                  {onRefresh ? (
+              {view === "usage" ? (
+                <div className="p-2.5">
+                  <div className="mb-2 flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => void handleRefresh()}
-                      disabled={refreshing}
-                      title={t("localModels.rescan")}
-                      className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50"
+                      onClick={() => setView("models")}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.06]"
                     >
-                      <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+                      <ArrowLeft className="size-3.5 text-muted-foreground" />
+                      <span>{t("composer.modelPicker.usageTitle")}</span>
                     </button>
-                  ) : null}
-                </div>
-
-                {/* Clean grouped model list — 1 line per model, zero duplicate badges */}
-                <div className="max-h-[280px] overflow-y-auto px-1.5 pb-1.5">
-                  {groups.map((g, gIdx) => (
-                    <div key={g.name} className={cn(gIdx > 0 && "mt-1.5 border-t border-subtle pt-1.5")}>
-                      <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
-                        <span className="font-medium">{g.name}</span>
-                        {g.meta ? <span className="text-[10.5px] opacity-80">{g.meta}</span> : null}
-                      </div>
-                      <div className="flex flex-col gap-0.5">
-                        {g.items.map((m) => {
-                          const active = m.id === selected?.id
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={active}
-                              onClick={() => {
-                                onChange(m.id)
-                                setOpen(false)
-                                setUsageOpen(false)
-                              }}
-                              className={cn(
-                                "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
-                                active
-                                  ? "bg-foreground/[0.07] font-medium text-foreground"
-                                  : "text-foreground/90 hover:bg-foreground/[0.05]",
-                              )}
-                            >
-                              <span className="truncate">{m.name}</span>
-                              {active ? <Check className="size-3.5 shrink-0 text-foreground" /> : null}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Thinking & Effort — only shown for Rookie Cloud models */}
-                {!isLocalCli ? (
-                  <div className="border-t border-subtle px-3 py-2.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-foreground">
-                        {t("composer.modelPicker.extended")}
-                      </span>
+                    {onRefresh ? (
                       <button
                         type="button"
-                        role="switch"
-                        aria-checked={thinking}
-                        onClick={() => onThinkingChange(!thinking)}
-                        className={cn(
-                          "relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border border-subtle transition-colors",
-                          thinking ? "bg-foreground" : "bg-foreground/15",
-                        )}
+                        onClick={() => void handleRefresh()}
+                        disabled={refreshing}
+                        title={t("localModels.rescan")}
+                        className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50"
                       >
-                        <span
-                          className={cn(
-                            "inline-block size-3 rounded-full transition-transform",
-                            thinking
-                              ? "translate-x-[15px] bg-background"
-                              : "translate-x-[2px] bg-muted-foreground",
-                          )}
-                        />
+                        <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
                       </button>
-                    </div>
-                    {thinking ? (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-muted-foreground">
-                          {t("composer.reasoningEffort.title")}
-                        </span>
-                        <div className="inline-flex gap-0.5 rounded-lg bg-foreground/[0.04] p-0.5">
-                          {EFFORTS.map((lvl) => (
-                            <button
-                              key={lvl}
-                              type="button"
-                              onClick={() => onEffortChange(lvl)}
-                              className={cn(
-                                "rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors",
-                                effort === lvl
-                                  ? "bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
-                                  : "text-muted-foreground hover:text-foreground",
-                              )}
-                            >
-                              {t(`composer.reasoningEffort.options.${lvl}.label`)}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
                     ) : null}
                   </div>
-                ) : null}
-
-                {/* Footer menu items: View Usage > (flyout), Media credits, Manage models */}
-                <div className="border-t border-subtle p-1.5 space-y-0.5">
-                  {quotas.length > 0 ? (
-                    <button
-                      type="button"
-                      onMouseEnter={openUsage}
-                      onMouseLeave={scheduleCloseUsage}
-                      onClick={() => setUsageOpen((v) => !v)}
-                      className={cn(
-                        "flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
-                        usageOpen
-                          ? "bg-foreground/[0.07] text-foreground"
-                          : "text-foreground/90 hover:bg-foreground/[0.05]",
-                      )}
-                    >
-                      <span>{t("composer.modelPicker.viewUsage")}</span>
-                      <ChevronRight className="size-3.5 text-muted-foreground" />
-                    </button>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    onClick={() => setMediaOpen((v) => !v)}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
-                  >
-                    <span className="inline-flex items-center gap-1.5 truncate">
-                      <Layers className="size-3.5 shrink-0" />
-                      <span className="truncate">{t("composer.modelPicker.mediaCredits")}</span>
-                    </span>
-                    <ChevronDown
-                      className={cn("size-3.5 shrink-0 transition-transform", mediaOpen && "rotate-180")}
-                    />
-                  </button>
-                  {mediaOpen ? <div className="px-1 pb-1 text-xs">{mediaDetails}</div> : null}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false)
-                      setUsageOpen(false)
-                      onManage()
-                    }}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
-                  >
-                    <span>{t("composer.modelPicker.manageShort")}</span>
-                    <ChevronRight className="size-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Antigravity-style side Usage flyout popover */}
-              {usageOpen && quotas.length > 0 ? (
-                <div
-                  onMouseEnter={openUsage}
-                  onMouseLeave={scheduleCloseUsage}
-                  className={cn(
-                    "absolute bottom-0 w-[272px] rounded-2xl border border-subtle bg-popover p-3.5 text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.22)]",
-                    usageSide === "right" ? "left-[calc(100%+8px)]" : "right-[calc(100%+8px)]",
-                  )}
-                >
-                  <div className="mb-2 text-[11px] font-medium text-muted-foreground">
-                    {t("composer.modelPicker.usageTitle")}
-                  </div>
-                  <div className="space-y-3">
+                  <div className="space-y-3 px-1.5 pb-1">
                     {quotas.map((bucket) => (
                       <div key={bucket.group}>
-                        <div className="mb-1 text-xs font-semibold text-foreground">{bucket.group}</div>
+                        <div className="mb-0.5 text-xs font-semibold text-foreground">{bucket.group}</div>
                         <div className="divide-y divide-border/40">
                           {bucket.windows.map((win) => (
                             <QuotaWindowRow key={`${bucket.group}:${win.label}`} win={win} />
@@ -487,7 +329,145 @@ export function DesktopModelPicker({
                     ))}
                   </div>
                 </div>
-              ) : null}
+              ) : (
+                <>
+                  {/* Clean grouped model list — no redundant top header */}
+                  <div className="max-h-[280px] overflow-y-auto p-1.5">
+                    {groups.map((g, gIdx) => (
+                      <div key={g.name} className={cn(gIdx > 0 && "mt-1.5 border-t border-subtle pt-1.5")}>
+                        <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
+                          <span className="font-medium">{g.name}</span>
+                          {g.meta ? <span className="text-[10.5px] opacity-75">{g.meta}</span> : null}
+                        </div>
+                        <div className="flex flex-col gap-0.5">
+                          {g.items.map((m) => {
+                            const active = m.id === selected?.id
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={active}
+                                onClick={() => {
+                                  onChange(m.id)
+                                  closeMenu()
+                                }}
+                                className={cn(
+                                  "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+                                  active
+                                    ? "bg-foreground/[0.07] font-medium text-foreground"
+                                    : "text-foreground/90 hover:bg-foreground/[0.05]",
+                                )}
+                              >
+                                <span className="truncate">{m.name}</span>
+                                {active ? <Check className="size-3.5 shrink-0 text-foreground" /> : null}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Thinking & Effort — only shown for Rookie Cloud models */}
+                  {!isLocalCli ? (
+                    <div className="border-t border-subtle px-3 py-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-foreground">
+                          {t("composer.modelPicker.extended")}
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={thinking}
+                          onClick={() => onThinkingChange(!thinking)}
+                          className={cn(
+                            "relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border border-subtle transition-colors",
+                            thinking ? "bg-foreground" : "bg-foreground/15",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "inline-block size-3 rounded-full transition-transform",
+                              thinking
+                                ? "translate-x-[15px] bg-background"
+                                : "translate-x-[2px] bg-muted-foreground",
+                            )}
+                          />
+                        </button>
+                      </div>
+                      {thinking ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-muted-foreground">
+                            {t("composer.reasoningEffort.title")}
+                          </span>
+                          <div className="inline-flex gap-0.5 rounded-lg bg-foreground/[0.04] p-0.5">
+                            {EFFORTS.map((lvl) => (
+                              <button
+                                key={lvl}
+                                type="button"
+                                onClick={() => onEffortChange(lvl)}
+                                className={cn(
+                                  "rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors",
+                                  effort === lvl
+                                    ? "bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {t(`composer.reasoningEffort.options.${lvl}.label`)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {/* Uniformly aligned footer rows (all share a 14px leading icon) */}
+                  <div className="border-t border-subtle p-1.5 space-y-0.5">
+                    {quotas.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setView("usage")}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs text-foreground/90 transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                      >
+                        <span className="inline-flex items-center gap-2 truncate">
+                          <History className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate">{t("composer.modelPicker.viewUsage")}</span>
+                        </span>
+                        <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                      </button>
+                    ) : null}
+
+                    <button
+                      type="button"
+                      onClick={() => setMediaOpen((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                    >
+                      <span className="inline-flex items-center gap-2 truncate">
+                        <Layers className="size-3.5 shrink-0" />
+                        <span className="truncate">{t("composer.modelPicker.mediaCredits")}</span>
+                      </span>
+                      <ChevronDown
+                        className={cn("size-3.5 shrink-0 transition-transform", mediaOpen && "rotate-180")}
+                      />
+                    </button>
+                    {mediaOpen ? <div className="px-1 pb-1 text-xs">{mediaDetails}</div> : null}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeMenu()
+                        onManage()
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                    >
+                      <Settings className="size-3.5 shrink-0" />
+                      <span className="truncate">{t("composer.modelPicker.manageShort")}</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>,
             document.body,
           )
