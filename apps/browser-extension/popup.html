@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Rookie Browser Companion</title>
+  <style>
+    body{margin:0;width:270px;padding:14px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#fff;color:#111827;font-size:13px}
+    .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+    .title{font-weight:600;font-size:14px}
+    .badge{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:500}
+    .ok{background:#dcfce7;color:#166534}
+    .off{background:#f3f4f6;color:#4b5563}
+    .row{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border:1px solid #e5e7eb;border-radius:10px;margin-bottom:8px}
+    .note{font-size:11.5px;line-height:1.5;color:#6b7280;margin:8px 0 0}
+    button{width:100%;margin-top:8px;padding:7px 10px;border:1px solid #e5e7eb;border-radius:8px;background:#f9fafb;color:#111827;font-size:12px;font-weight:500;cursor:pointer}
+    button:hover{background:#f3f4f6}
+  </style>
+</head>
+<body>
+  <div class="head">
+    <span class="title">Rookie Companion</span>
+    <span id="bridge" class="badge off">Checking...</span>
+  </div>
+  <div class="row">
+    <span>YouTube</span>
+    <span id="yt" class="badge off">...</span>
+  </div>
+  <div class="row">
+    <span>X (Twitter)</span>
+    <span id="x" class="badge off">...</span>
+  </div>
+  <p class="note">Cookies stay strictly inside Chrome. Rookie Desktop only reads search results and pre-fills reply boxes when you click.</p>
+  <button id="reconnect" type="button">Reconnect Rookie Desktop</button>
+  <script src="popup.js"></script>
+</body>
+</html>

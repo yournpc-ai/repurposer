@@ -7,6 +7,8 @@ export type {
   CommunityBrowserStatus,
   CommunityPlatform,
   OpenReplyInput,
+  OpenReplyResult,
+  PlatformAccessMode,
   PlatformSessionStatus,
 } from "../main/browser/communityBrowserHelpers"
 export type {
@@ -40,6 +42,7 @@ import type {
   CommunityBrowserStatus,
   CommunityPlatform,
   OpenReplyInput,
+  OpenReplyResult,
 } from "../main/browser/communityBrowserHelpers"
 import type {
   Automation,
@@ -103,6 +106,7 @@ export const IPC = {
   browserOpenLogin: "rookie:browser.openLogin",
   browserLogout: "rookie:browser.logout",
   browserOpenReply: "rookie:browser.openReply",
+  browserRevealExtension: "rookie:browser.revealExtension",
   browserChanged: "rookie:browser.changed",
 } as const
 
@@ -184,7 +188,8 @@ export interface RookieDesktopBridge {
     getStatus(): Promise<CommunityBrowserStatus>
     openLogin(platform: CommunityPlatform): Promise<CommunityBrowserStatus>
     logout(platform: CommunityPlatform): Promise<CommunityBrowserStatus>
-    openReply(input: OpenReplyInput): Promise<{ opened: true; copiedToClipboard: boolean }>
+    openReply(input: OpenReplyInput): Promise<OpenReplyResult>
+    revealExtension(): Promise<{ path: string }>
     onChanged(listener: (status: CommunityBrowserStatus) => void): () => void
   }
 }

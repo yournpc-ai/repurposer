@@ -5,6 +5,7 @@ import {
   buildPlatformSearchUrl,
   hasPlatformLoginCookie,
   isAllowedCommunityUrl,
+  parseYouTubeSearchHtml,
 } from "./communityBrowserHelpers"
 
 test("hasPlatformLoginCookie detects YouTube and X auth cookies accurately", () => {
@@ -29,4 +30,45 @@ test("isAllowedCommunityUrl restricts reply assist strictly to https YouTube and
   assert.equal(isAllowedCommunityUrl("https://x.com/user/status/123456789"), true)
   assert.equal(isAllowedCommunityUrl("http://x.com/user/status/123"), false)
   assert.equal(isAllowedCommunityUrl("https://evil.example/x.com"), false)
+})
+
+test("parseYouTubeSearchHtml extracts videos from ytInitialData without requiring a browser", () => {
+  const payload = {
+    contents: {
+      twoColumnSearchResultsRenderer: {
+        primaryContents: {
+          sectionListRenderer: {
+            contents: [
+              {
+                itemSectionRenderer: {
+                  contents: [
+                    {
+                      videoRenderer: {
+                        videoId: "xyz987654",
+                        title: { runs: [{ text: "AI Video Editing Workflow 2026" }] },
+                        ownerText: { runs: [{ text: "Creator Studio" }] },
+                        publishedTimeText: { simpleText: "2 hours ago" },
+                        shortViewCountText: { simpleText: "14K views" },
+                        detailedMetadataSnippets: [
+                          { snippetText: { runs: [{ text: "Testing fast cuts with AI" }] } },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
+  }
+  const html = `<html><script>var ytInitialData = ${JSON.stringify(payload)};</script></html>`
+  const items = parseYouTubeSearchHtml(html, 5)
+  assert.equal(items.length, 1)
+  assert.equal(items[0]?.url, "https://www.youtube.com/watch?v=xyz987654")
+  assert.equal(items[0]?.title, "AI Video Editing Workflow 2026")
+  assert.equal(items[0]?.author, "Creator Studio")
+  assert.equal(items[0]?.publishedText, "2 hours ago")
+  assert.equal(items[0]?.metricsText, "14K views")
 })

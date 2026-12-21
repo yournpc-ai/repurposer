@@ -29,7 +29,12 @@ export class TaskBusyError extends Error {
 }
 
 export interface BrowserScouter {
-  scout(platform: CommunityPlatform, query: string, maxResults?: number): Promise<BrowserScoutResult>
+  scout(
+    platform: CommunityPlatform,
+    query: string,
+    maxResults?: number,
+    signal?: AbortSignal,
+  ): Promise<BrowserScoutResult>
 }
 
 export interface TaskServiceOptions {
@@ -213,9 +218,15 @@ export class TaskService {
     if (!run) throw new TaskBusyError()
     this.emit({ type: "started", run })
 
-    let cancelActive = () => {}
+    let runCancelled = false
+    let cancelActive = () => {
+      runCancelled = true
+    }
     const entry = {
-      cancel: () => cancelActive(),
+      cancel: () => {
+        runCancelled = true
+        cancelActive()
+      },
       done: Promise.resolve(),
     }
 
@@ -322,6 +333,12 @@ export class TaskService {
           this.emitAgentEvent?.({ type: "sessions_changed", projectId })
         }
 
+        if (runCancelled) {
+          syncTurn("stopped", "已手动停止本次巡检。")
+          this.ledger.finishRun(run.id, { status: "cancelled" })
+          return
+        }
+
         // 2. For YouTube & X tasks, run silent background browser scouting first
         let localContext: Record<string, unknown> | null = null
         if ((task.platform === "youtube" || task.platform === "x") && this.browser) {
@@ -333,16 +350,28 @@ export class TaskService {
             runId: run.id,
             event: { type: "tool", name: `browser_scout_${task.platform}`, input: { query } },
           })
-          const scout = await this.browser.scout(task.platform, query, 8)
+          const scoutAbort = new AbortController()
+          cancelActive = () => {
+            runCancelled = true
+            scoutAbort.abort()
+          }
+          const scout = await this.browser.scout(task.platform, query, 8, scoutAbort.signal)
+
+          if (runCancelled) {
+            syncTurn("stopped", "已手动停止本次巡检。")
+            this.ledger.finishRun(run.id, { status: "cancelled" })
+            return
+          }
 
           if (scout.needsLogin) {
             needsLoginPlatform = task.platform
             const loginMarkdown = [
-              `## 需要登录 ${platformLabel} 账号`,
+              `## 需要连接已登录的 ${platformLabel} 浏览器`,
               "",
-              `后台浏览器检测到本机尚未登录 **${platformLabel}**（或登录态已过期），已暂停本次巡检以避免弹窗打扰。`,
+              `当前尚未检测到可用的 **${platformLabel}** 登录态，已暂停本次巡检以避免弹窗打扰。`,
               "",
-              `请在右侧「**社区线索**」边栏点击 **打开 ${platformLabel} 登录窗口** 完成一次登录（Cookie 仅保存在本机隔离目录），完成后点击 **重新运行** 即可自动继续后台巡检。`,
+              `- **推荐（直接复用你主 Chrome 的登录状态）**：在右侧「**社区线索**」边栏点击 **打开 Chrome 扩展目录**，到 \`chrome://extensions\` 开启开发者模式并加载该文件夹，即可零重复登录直接联动主浏览器。`,
+              `- **备选（独立隔离环境）**：点击右侧边栏的 **内置窗口登录 ${platformLabel}**，完成后点击 **重新运行**。`,
             ].join("\n")
             syncTurn("completed", loginMarkdown, task.platform)
             this.ledger.finishRun(run.id, { status: "succeeded", text: loginMarkdown })
@@ -352,10 +381,23 @@ export class TaskService {
           localContext = {
             platform: task.platform,
             query: scout.query,
+            browser_via: scout.via ?? "builtin",
             browser_items: scout.items,
             ...(scout.error ? { browser_error: scout.error } : {}),
           }
-          pushToolStep(`已从 ${platformLabel} 抓取 ${scout.items.length} 条最新动态`, "done")
+          const viaLabel =
+            scout.via === "extension"
+              ? "（Chrome 扩展）"
+              : scout.via === "public_http"
+                ? "（公开直连）"
+                : "（内置浏览器）"
+          pushToolStep(`已从 ${platformLabel} 抓取 ${scout.items.length} 条最新动态${viaLabel}`, "done")
+        }
+
+        if (runCancelled) {
+          syncTurn("stopped", "已手动停止本次巡检。")
+          this.ledger.finishRun(run.id, { status: "cancelled" })
+          return
         }
 
         // 3. Execute analysis & draft generation via Rookie Cloud / BYOK / Host CLI

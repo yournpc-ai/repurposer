@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Rookie Browser Companion",
+  "version": "0.1.0",
+  "description": "Connects your logged-in Chrome (YouTube & X) locally to Rookie Desktop for silent background scouting and 1-click reply pre-fill. Cookies never leave Chrome.",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "cookies",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://youtube.com/*",
+    "https://x.com/*",
+    "https://twitter.com/*",
+    "http://127.0.0.1:47318/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Rookie Browser Companion",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icon.png"
+    }
+  },
+  "icons": {
+    "128": "icon.png"
+  }
+}

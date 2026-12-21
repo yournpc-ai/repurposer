@@ -29,6 +29,7 @@ import type { ProviderId } from "./agents/types"
 import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth"
 import { CommunityBrowserService } from "./browser/communityBrowser"
 import { COMMUNITY_PARTITION } from "./browser/communityBrowserHelpers"
+import { ExtensionBridgeServer } from "./browser/extensionBridge"
 import * as v from "./ipc/validate"
 import { Ledger } from "./ledger/store"
 import { installAppMenu } from "./menu"
@@ -71,6 +72,7 @@ let services: {
   relay: LocalModelRelay
   projectKeys: ProjectMcpKeyStore
   folders: AuthorizedFoldersStore
+  extensionBridge: ExtensionBridgeServer
   browser: CommunityBrowserService
   sessions: LocalSessionService
 } | null = null
@@ -402,6 +404,7 @@ function registerIpc(): void {
   handle(IPC.browserOpenLogin, (platform) => svc().browser.openLogin(v.communityPlatform(platform)))
   handle(IPC.browserLogout, (platform) => svc().browser.logout(v.communityPlatform(platform)))
   handle(IPC.browserOpenReply, (input) => svc().browser.openReplyInBrowser(v.openReplyInput(input)))
+  handle(IPC.browserRevealExtension, () => svc().browser.revealExtensionFolder())
 }
 
 /** Send to the main window only while it shows a trusted Rookie page. */
@@ -499,7 +502,19 @@ function startServices(): void {
   let shellEnv: Promise<Record<string, string>> | undefined
   const runner = new AgentRunner({ adapters: ADAPTERS, shellEnv: () => (shellEnv ??= loginShellEnv()) })
   const folders = new AuthorizedFoldersStore(dataDir)
-  const browser = new CommunityBrowserService({
+  const devExtPath = resolve(__dirname, "../../browser-extension")
+  const packagedExtPath = join(process.resourcesPath, "browser-extension")
+  const extensionPath = existsSync(devExtPath) ? devExtPath : packagedExtPath
+  let browser!: CommunityBrowserService
+  const extensionBridge = new ExtensionBridgeServer({
+    onChanged: () => {
+      if (!quitting && browser) void browser.emitStatus()
+    },
+  })
+  void extensionBridge.start().catch(() => undefined)
+  browser = new CommunityBrowserService({
+    extensionBridge,
+    extensionPath,
     onChanged: (status) => {
       if (!quitting) sendToPage(IPC.browserChanged, status)
     },
@@ -585,7 +600,20 @@ function startServices(): void {
   })
   // Background best-effort CLI capability warm-up (never blocks startup).
   void Promise.allSettled([capabilities.discover("agy"), capabilities.discover("claude-code")])
-  services = { ledger, runner, tasks, scheduler, models, cliModels, relay, projectKeys, folders, browser, sessions }
+  services = {
+    ledger,
+    runner,
+    tasks,
+    scheduler,
+    models,
+    cliModels,
+    relay,
+    projectKeys,
+    folders,
+    extensionBridge,
+    browser,
+    sessions,
+  }
   scheduler.start()
   powerMonitor.on("resume", () => {
     services?.scheduler.handleWake()
@@ -602,9 +630,10 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shutdown === "pending") return
   shutdown = "pending"
-  const { tasks, scheduler, ledger, relay, browser, sessions } = services
+  const { tasks, scheduler, ledger, relay, extensionBridge, browser, sessions } = services
   scheduler.stop()
   browser.dispose()
+  extensionBridge.dispose()
   const finish = () => {
     if (shutdown === "done") return
     try {

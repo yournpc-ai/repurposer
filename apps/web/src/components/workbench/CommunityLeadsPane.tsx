@@ -11,6 +11,7 @@ import {
   Clapperboard,
   Copy,
   ExternalLink,
+  FolderOpen,
   Globe,
   LogIn,
   Play,
@@ -106,6 +107,16 @@ export function CommunityLeadsPane({
     }
   }
 
+  const handleRevealExtension = async () => {
+    if (!bridge?.browser?.revealExtension) return
+    try {
+      const res = await bridge.browser.revealExtension()
+      toast.success(t("automations.browser.extFolderOpened", { path: res.path }))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    }
+  }
+
   const handleRerunTask = async () => {
     if (!taskId || !bridge?.automations) return
     setRerunning(true)
@@ -124,12 +135,18 @@ export function CommunityLeadsPane({
     if (replyPlatform && bridge?.browser) {
       setOpeningLeadId(lead.id)
       try {
-        await bridge.browser.openReply({
+        const res = await bridge.browser.openReply({
           platform: replyPlatform,
           url: lead.postUrl,
           commentDraft: lead.commentDraft,
         })
-        toast.success(t("automations.community.replyOpenedToast"))
+        if (res.via === "extension") {
+          toast.success(t("automations.community.replyOpenedExtension"))
+        } else if (res.via === "external") {
+          toast.success(t("automations.community.replyOpenedExternal"))
+        } else {
+          toast.success(t("automations.community.replyOpenedToast"))
+        }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
       } finally {
@@ -225,13 +242,27 @@ export function CommunityLeadsPane({
               description={t("automations.community.loginCardDesc", { platform: loginPlatformLabel })}
             />
             <CardFooter className="flex flex-wrap items-center gap-2">
+              {!browserStatus?.extensionConnected && bridge?.browser?.revealExtension ? (
+                <Button
+                  variant={loginSatisfied ? "secondary" : "primary"}
+                  size="sm"
+                  icon={<FolderOpen className="size-3.5" />}
+                  onClick={() => void handleRevealExtension()}
+                >
+                  {t("automations.browser.openExtFolder")}
+                </Button>
+              ) : null}
               <Button
-                variant={loginSatisfied ? "secondary" : "primary"}
+                variant={
+                  loginSatisfied || (!browserStatus?.extensionConnected && Boolean(bridge?.browser?.revealExtension))
+                    ? "secondary"
+                    : "primary"
+                }
                 size="sm"
                 icon={<LogIn className="size-3.5" />}
                 onClick={() => void handleOpenLogin(loginPlatform)}
               >
-                {t("automations.browser.openLogin", { platform: loginPlatformLabel })}
+                {t("automations.browser.builtinLogin", { platform: loginPlatformLabel })}
               </Button>
               {taskId ? (
                 <Button

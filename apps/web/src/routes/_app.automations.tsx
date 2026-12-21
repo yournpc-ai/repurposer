@@ -662,6 +662,16 @@ function AutomationsPage() {
     }
   }
 
+  const handleRevealExtension = async () => {
+    if (!bridge?.browser?.revealExtension) return
+    try {
+      const res = await bridge.browser.revealExtension()
+      toast.success(t("automations.browser.extFolderOpened", { path: res.path }))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    }
+  }
+
   const handleOpenLeadReply = async (lead: DesktopLeadRecord) => {
     const lowerUrl = lead.postUrl.toLowerCase()
     const replyPlatform: DesktopCommunityPlatform | null =
@@ -673,12 +683,18 @@ function AutomationsPage() {
     if (replyPlatform && bridge?.browser) {
       setOpeningReplyLeadId(lead.id)
       try {
-        await bridge.browser.openReply({
+        const res = await bridge.browser.openReply({
           platform: replyPlatform,
           url: lead.postUrl,
           commentDraft: lead.commentDraft,
         })
-        toast.success(t("automations.community.replyOpenedToast"))
+        if (res.via === "extension") {
+          toast.success(t("automations.community.replyOpenedExtension"))
+        } else if (res.via === "external") {
+          toast.success(t("automations.community.replyOpenedExternal"))
+        } else {
+          toast.success(t("automations.community.replyOpenedToast"))
+        }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
       } finally {
@@ -1113,53 +1129,101 @@ function AutomationsPage() {
       ) : (
         /* TAB 2: Automations, Community Browser Sessions, Runs & Folders */
         <div className="flex flex-col gap-6">
-          {/* Community Browser Login Status Card (YouTube & X) */}
+          {/* Community Browser Synergy Card (Chrome Extension + Public + Built-in) */}
           {bridge?.browser ? (
             <Card>
               <CardHeader
                 icon={<Globe className="size-4 text-muted-foreground" />}
-                title={t("automations.browser.title")}
-                description={t("automations.browser.subtitle")}
-              />
-              <CardContent className="flex flex-wrap items-center gap-3">
-                {(["youtube", "x"] as const).map((plat) => {
-                  const signedIn = plat === "youtube" ? Boolean(browserStatus?.youtube.signedIn) : Boolean(browserStatus?.x.signedIn)
-                  const label = plat === "youtube" ? "YouTube" : "X"
-                  return (
-                    <div
-                      key={plat}
-                      className="flex flex-1 min-w-[220px] items-center justify-between gap-2 rounded-lg border border-subtle bg-background/70 px-3 py-2.5"
+                title={
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <span>{t("automations.browser.title")}</span>
+                    <Badge
+                      tone={browserStatus?.extensionConnected ? "success" : "neutral"}
+                      dot
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium text-foreground">{label}</span>
-                        <Badge tone={signedIn ? "success" : "neutral"} dot>
-                          {signedIn ? t("automations.browser.signedIn") : t("automations.browser.signedOut")}
-                        </Badge>
+                      {browserStatus?.extensionConnected
+                        ? t("automations.browser.extConnected")
+                        : t("automations.browser.extDisconnected")}
+                    </Badge>
+                  </span>
+                }
+                description={t("automations.browser.subtitle")}
+                action={
+                  bridge.browser.revealExtension ? (
+                    <Button
+                      variant={browserStatus?.extensionConnected ? "ghost" : "secondary"}
+                      size="sm"
+                      icon={<FolderOpen className="size-3.5" />}
+                      onClick={() => void handleRevealExtension()}
+                    >
+                      {t("automations.browser.openExtFolder")}
+                    </Button>
+                  ) : undefined
+                }
+              />
+              <CardContent className="flex flex-col gap-3">
+                {!browserStatus?.extensionConnected ? (
+                  <div className="rounded-lg bg-muted/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                    {t("automations.browser.extInstallHint")}
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-3">
+                  {(["youtube", "x"] as const).map((plat) => {
+                    const st = plat === "youtube" ? browserStatus?.youtube : browserStatus?.x
+                    const mode = st?.mode ?? (plat === "youtube" ? "public" : "none")
+                    const label = plat === "youtube" ? "YouTube" : "X"
+                    const badgeTone =
+                      mode === "extension" || mode === "builtin"
+                        ? "success"
+                        : mode === "public"
+                          ? "info"
+                          : "neutral"
+                    const badgeText =
+                      mode === "extension"
+                        ? t("automations.browser.modeExtension")
+                        : mode === "builtin"
+                          ? t("automations.browser.modeBuiltin")
+                          : mode === "public"
+                            ? t("automations.browser.modePublic")
+                            : t("automations.browser.signedOut")
+                    return (
+                      <div
+                        key={plat}
+                        className="flex min-w-[240px] flex-1 items-center justify-between gap-2 rounded-lg border border-subtle bg-background/70 px-3 py-2.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-medium text-foreground">{label}</span>
+                          <Badge tone={badgeTone} dot>
+                            {badgeText}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {mode !== "extension" ? (
+                            <Button
+                              variant={mode === "builtin" ? "ghost" : "secondary"}
+                              size="sm"
+                              icon={<LogIn className="size-3.5" />}
+                              onClick={() => void handleOpenBrowserLogin(plat)}
+                            >
+                              {mode === "builtin"
+                                ? t("automations.browser.switchAccount")
+                                : t("automations.browser.builtinLogin", { platform: label })}
+                            </Button>
+                          ) : null}
+                          {mode === "builtin" ? (
+                            <IconButton
+                              variant="ghost"
+                              size="sm"
+                              icon={<LogOut className="size-3.5" />}
+                              label={t("automations.browser.logout")}
+                              onClick={() => void handleBrowserLogout(plat)}
+                            />
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          variant={signedIn ? "ghost" : "secondary"}
-                          size="sm"
-                          icon={<LogIn className="size-3.5" />}
-                          onClick={() => void handleOpenBrowserLogin(plat)}
-                        >
-                          {signedIn
-                            ? t("automations.browser.switchAccount")
-                            : t("automations.browser.openLogin", { platform: label })}
-                        </Button>
-                        {signedIn ? (
-                          <IconButton
-                            variant="ghost"
-                            size="sm"
-                            icon={<LogOut className="size-3.5" />}
-                            label={t("automations.browser.logout")}
-                            onClick={() => void handleBrowserLogout(plat)}
-                          />
-                        ) : null}
-                      </div>
-                    </div>
-                  )
-                })}
+                    )
+                  })}
+                </div>
               </CardContent>
             </Card>
           ) : null}

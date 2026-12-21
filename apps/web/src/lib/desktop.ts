@@ -117,15 +117,25 @@ export type DesktopTaskKind = "leads" | "general"
 export type DesktopAutomationPlatform = "youtube" | "x" | "web"
 export type DesktopCommunityPlatform = "youtube" | "x"
 export type DesktopAutomationProviderId = DesktopProviderId | "rookie"
+export type DesktopPlatformAccessMode = "extension" | "builtin" | "public" | "none"
 
 export interface DesktopPlatformSessionStatus {
   signedIn: boolean
+  mode: DesktopPlatformAccessMode
   checkedAt: string
 }
 
 export interface DesktopCommunityBrowserStatus {
+  extensionConnected: boolean
+  extensionPath: string
   youtube: DesktopPlatformSessionStatus
   x: DesktopPlatformSessionStatus
+}
+
+export interface DesktopOpenReplyResult {
+  opened: true
+  copiedToClipboard: boolean
+  via: "extension" | "builtin" | "external"
 }
 
 export interface DesktopAutomation {
@@ -381,7 +391,8 @@ export interface RookieDesktopBridge {
       platform: DesktopCommunityPlatform
       url: string
       commentDraft: string
-    }): Promise<{ opened: true; copiedToClipboard: boolean }>
+    }): Promise<DesktopOpenReplyResult>
+    revealExtension?(): Promise<{ path: string }>
     onChanged(listener: (status: DesktopCommunityBrowserStatus) => void): () => void
   }
 }

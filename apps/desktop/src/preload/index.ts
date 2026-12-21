@@ -96,6 +96,7 @@ function expose(): void {
       openLogin: invoke(IPC.browserOpenLogin),
       logout: invoke(IPC.browserLogout),
       openReply: invoke(IPC.browserOpenReply),
+      revealExtension: invoke(IPC.browserRevealExtension),
       onChanged: (listener: (status: CommunityBrowserStatus) => void) => subscribe(IPC.browserChanged, listener),
     },
   } as RookieDesktopBridge)
