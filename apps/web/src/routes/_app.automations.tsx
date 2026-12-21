@@ -22,6 +22,8 @@ import {
   FolderOpen,
   Globe,
   History,
+  LogIn,
+  LogOut,
   Pencil,
   Play,
   Plus,
@@ -41,7 +43,10 @@ import {
   useDesktopShell,
   type DesktopAutomation,
   type DesktopAutomationInput,
+  type DesktopAutomationPlatform,
   type DesktopAutomationRun,
+  type DesktopCommunityBrowserStatus,
+  type DesktopCommunityPlatform,
   type DesktopDaySummary,
   type DesktopLeadRecord,
   type DesktopTaskKind,
@@ -52,7 +57,12 @@ export const Route = createFileRoute("/_app/automations")({
   component: AutomationsPage,
 })
 
-const BUILTIN_DAILY_LEADS_ID = "builtin-daily-leads"
+const BUILTIN_IDS = new Set([
+  "builtin-youtube-scout",
+  "builtin-x-scout",
+  "builtin-daily-leads",
+])
+const BUILTIN_PRIMARY_ID = "builtin-youtube-scout"
 const COMPOSER_DEFAULT_SENTINEL = "__composer_default__"
 
 type ActiveTab = "leads" | "tasks"
@@ -213,8 +223,10 @@ function AutomationsPage() {
     skipped: 0,
   })
   const [folders, setFolders] = useState<string[]>([])
+  const [browserStatus, setBrowserStatus] = useState<DesktopCommunityBrowserStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [creatingLeadId, setCreatingLeadId] = useState<string | null>(null)
+  const [openingReplyLeadId, setOpeningReplyLeadId] = useState<string | null>(null)
   const [liveLogs, setLiveLogs] = useState<Record<string, { text: string; lastTool?: string }>>({})
 
   // Comment log modal state
@@ -227,6 +239,8 @@ function AutomationsPage() {
   const [editingTask, setEditingTask] = useState<DesktopAutomation | "new" | null>(null)
   const [taskName, setTaskName] = useState("")
   const [taskKind, setTaskKind] = useState<DesktopTaskKind>("leads")
+  const [taskPlatform, setTaskPlatform] = useState<DesktopAutomationPlatform>("youtube")
+  const [taskSearchQuery, setTaskSearchQuery] = useState("")
   const [taskModel, setTaskModel] = useState<string>(COMPOSER_DEFAULT_SENTINEL)
   const [taskFreq, setTaskFreq] = useState<ScheduleFrequency>("daily")
   const [taskTime, setTaskTime] = useState("09:00")
@@ -256,18 +270,20 @@ function AutomationsPage() {
       return
     }
     try {
-      const [tasksList, runsList, leadsList, sum, folderList] = await Promise.all([
+      const [tasksList, runsList, leadsList, sum, folderList, bStatus] = await Promise.all([
         bridge.automations.list(),
         bridge.automations.listRuns(undefined, 25),
         bridge.leads.list(day),
         bridge.leads.summary(day),
         bridge.files?.listAuthorizedFolders() ?? Promise.resolve([]),
+        bridge.browser?.getStatus().catch(() => null) ?? Promise.resolve(null),
       ])
       setAutomations(tasksList)
       setRuns(runsList)
       setLeads(leadsList)
       setSummary(sum)
       setFolders(folderList)
+      setBrowserStatus(bStatus)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
     } finally {
@@ -278,6 +294,11 @@ function AutomationsPage() {
   useEffect(() => {
     void refreshAll()
   }, [refreshAll])
+
+  useEffect(() => {
+    if (!bridge?.browser) return
+    return bridge.browser.onChanged((next) => setBrowserStatus(next))
+  }, [bridge])
 
   // Subscribe to live automation run events from Electron main process
   useEffect(() => {
@@ -332,7 +353,7 @@ function AutomationsPage() {
 
   const leadsTask = useMemo(
     () =>
-      automations.find((a) => a.id === BUILTIN_DAILY_LEADS_ID) ??
+      automations.find((a) => a.id === BUILTIN_PRIMARY_ID) ??
       automations.find((a) => a.kind === "leads") ??
       automations[0] ??
       null,
@@ -392,6 +413,8 @@ function AutomationsPage() {
     if (task === "new") {
       setTaskName("")
       setTaskKind("leads")
+      setTaskPlatform("youtube")
+      setTaskSearchQuery("")
       setTaskModel(COMPOSER_DEFAULT_SENTINEL)
       setTaskFreq("daily")
       setTaskTime("09:00")
@@ -403,6 +426,8 @@ function AutomationsPage() {
     } else {
       setTaskName(task.name)
       setTaskKind(task.kind)
+      setTaskPlatform(task.platform ?? "web")
+      setTaskSearchQuery(task.searchQuery ?? "")
       setTaskModel(task.model ?? COMPOSER_DEFAULT_SENTINEL)
       const parsed = parseCronToSchedule(task.cronExpr)
       setTaskFreq(parsed.frequency)
@@ -442,6 +467,8 @@ function AutomationsPage() {
       ...(editingTask && editingTask !== "new" ? { id: editingTask.id } : {}),
       name,
       kind: taskKind,
+      platform: taskPlatform,
+      searchQuery: taskSearchQuery.trim() || null,
       providerId,
       model: resolvedModel,
       prompt,
@@ -472,6 +499,8 @@ function AutomationsPage() {
         id: task.id,
         name: task.name,
         kind: task.kind,
+        platform: task.platform,
+        searchQuery: task.searchQuery,
         providerId: task.providerId,
         prompt: task.prompt,
         model: task.model,
@@ -610,6 +639,55 @@ function AutomationsPage() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
     }
+  }
+
+  const handleOpenBrowserLogin = async (platform: DesktopCommunityPlatform) => {
+    if (!bridge?.browser) return
+    try {
+      const next = await bridge.browser.openLogin(platform)
+      setBrowserStatus(next)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    }
+  }
+
+  const handleBrowserLogout = async (platform: DesktopCommunityPlatform) => {
+    if (!bridge?.browser) return
+    try {
+      const next = await bridge.browser.logout(platform)
+      setBrowserStatus(next)
+      toast.success(t("automations.browser.loggedOutToast"))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    }
+  }
+
+  const handleOpenLeadReply = async (lead: DesktopLeadRecord) => {
+    const lowerUrl = lead.postUrl.toLowerCase()
+    const replyPlatform: DesktopCommunityPlatform | null =
+      lowerUrl.includes("youtube.com") || lowerUrl.includes("youtu.be")
+        ? "youtube"
+        : lowerUrl.includes("x.com") || lowerUrl.includes("twitter.com")
+          ? "x"
+          : null
+    if (replyPlatform && bridge?.browser) {
+      setOpeningReplyLeadId(lead.id)
+      try {
+        await bridge.browser.openReply({
+          platform: replyPlatform,
+          url: lead.postUrl,
+          commentDraft: lead.commentDraft,
+        })
+        toast.success(t("automations.community.replyOpenedToast"))
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+      } finally {
+        setOpeningReplyLeadId(null)
+      }
+      return
+    }
+    await handleCopyDraft(lead)
+    window.open(lead.postUrl, "_blank", "noopener,noreferrer")
   }
 
   const handleRemoveFolder = async (folder: string) => {
@@ -991,6 +1069,21 @@ function AutomationsPage() {
                     </div>
 
                     <div className="ml-auto flex items-center gap-1.5">
+                      {(lead.postUrl.includes("youtube.com") ||
+                        lead.postUrl.includes("youtu.be") ||
+                        lead.postUrl.includes("x.com") ||
+                        lead.postUrl.includes("twitter.com")) &&
+                      bridge?.browser ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={openingReplyLeadId === lead.id}
+                          icon={<ExternalLink className="size-3.5" />}
+                          onClick={() => void handleOpenLeadReply(lead)}
+                        >
+                          {t("automations.community.openAndPrefill")}
+                        </Button>
+                      ) : null}
                       <Button
                         variant="secondary"
                         size="sm"
@@ -1018,13 +1111,70 @@ function AutomationsPage() {
           )}
         </div>
       ) : (
-        /* TAB 2: Automations, Runs & Authorized Local Media Folders */
+        /* TAB 2: Automations, Community Browser Sessions, Runs & Folders */
         <div className="flex flex-col gap-6">
+          {/* Community Browser Login Status Card (YouTube & X) */}
+          {bridge?.browser ? (
+            <Card>
+              <CardHeader
+                icon={<Globe className="size-4 text-muted-foreground" />}
+                title={t("automations.browser.title")}
+                description={t("automations.browser.subtitle")}
+              />
+              <CardContent className="flex flex-wrap items-center gap-3">
+                {(["youtube", "x"] as const).map((plat) => {
+                  const signedIn = plat === "youtube" ? Boolean(browserStatus?.youtube.signedIn) : Boolean(browserStatus?.x.signedIn)
+                  const label = plat === "youtube" ? "YouTube" : "X"
+                  return (
+                    <div
+                      key={plat}
+                      className="flex flex-1 min-w-[220px] items-center justify-between gap-2 rounded-lg border border-subtle bg-background/70 px-3 py-2.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium text-foreground">{label}</span>
+                        <Badge tone={signedIn ? "success" : "neutral"} dot>
+                          {signedIn ? t("automations.browser.signedIn") : t("automations.browser.signedOut")}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant={signedIn ? "ghost" : "secondary"}
+                          size="sm"
+                          icon={<LogIn className="size-3.5" />}
+                          onClick={() => void handleOpenBrowserLogin(plat)}
+                        >
+                          {signedIn
+                            ? t("automations.browser.switchAccount")
+                            : t("automations.browser.openLogin", { platform: label })}
+                        </Button>
+                        {signedIn ? (
+                          <IconButton
+                            variant="ghost"
+                            size="sm"
+                            icon={<LogOut className="size-3.5" />}
+                            label={t("automations.browser.logout")}
+                            onClick={() => void handleBrowserLogout(plat)}
+                          />
+                        ) : null}
+                      </div>
+                    </div>
+                  )
+                })}
+              </CardContent>
+            </Card>
+          ) : null}
+
           {/* Automations List */}
           <div className="flex flex-col gap-3">
             {automations.map((task) => {
               const running = runningRunByTask.get(task.id)
-              const isBuiltin = task.id === BUILTIN_DAILY_LEADS_ID
+              const isBuiltin = BUILTIN_IDS.has(task.id)
+              const platformLabel =
+                task.platform === "youtube"
+                  ? "YouTube"
+                  : task.platform === "x"
+                    ? "X"
+                    : t("automations.task.platformWeb")
               return (
                 <Card key={task.id}>
                   <CardHeader
@@ -1035,6 +1185,7 @@ function AutomationsPage() {
                         {isBuiltin ? (
                           <Badge tone="neutral">{t("automations.task.builtinBadge")}</Badge>
                         ) : null}
+                        <Badge tone="neutral">{platformLabel}</Badge>
                         <Badge tone="neutral">{kindLabel(task.kind)}</Badge>
                         <Badge tone="neutral">
                           <span className="inline-flex items-center gap-1.5">
@@ -1182,9 +1333,27 @@ function AutomationsPage() {
                             <span className="max-w-md truncate text-destructive">{run.error}</span>
                           ) : null}
                         </div>
-                        <span className="text-muted-foreground">
-                          {formatShortTime(run.startedAt)}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          {run.projectId && run.sessionId ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              icon={<ExternalLink className="size-3" />}
+                              onClick={() =>
+                                void navigate({
+                                  to: "/projects/$id",
+                                  params: { id: run.projectId! },
+                                  search: { c: run.sessionId! } as never,
+                                })
+                              }
+                            >
+                              {t("automations.community.openConversation")}
+                            </Button>
+                          ) : null}
+                          <span className="text-muted-foreground">
+                            {formatShortTime(run.startedAt)}
+                          </span>
+                        </div>
                       </div>
                     )
                   })}
@@ -1301,6 +1470,36 @@ function AutomationsPage() {
             onChange={(e) => setTaskName(e.target.value)}
             placeholder={t("automations.task.namePlaceholder")}
           />
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-foreground">
+              {t("automations.task.platformLabel")}
+            </span>
+            <SegmentedControl<DesktopAutomationPlatform>
+              size="sm"
+              variant="tray"
+              value={taskPlatform}
+              onChange={setTaskPlatform}
+              options={[
+                { value: "youtube", label: "YouTube" },
+                { value: "x", label: "X" },
+                { value: "web", label: t("automations.task.platformWeb") },
+              ]}
+            />
+          </div>
+
+          {taskPlatform !== "web" ? (
+            <TextField
+              label={t("automations.task.searchQueryLabel")}
+              value={taskSearchQuery}
+              onChange={(e) => setTaskSearchQuery(e.target.value)}
+              placeholder={
+                taskPlatform === "youtube"
+                  ? t("automations.task.searchQueryPlaceholderYoutube")
+                  : t("automations.task.searchQueryPlaceholderX")
+              }
+            />
+          ) : null}
 
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-foreground">

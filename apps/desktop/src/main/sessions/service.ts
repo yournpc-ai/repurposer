@@ -153,6 +153,7 @@ export interface LocalSessionServiceOptions {
   folders?: AuthorizedFoldersStore
   sessionsRoot: string
   emit: (event: DesktopAgentStreamEvent) => void
+  isExternalRunning?: (sessionId: string) => boolean
 }
 
 /**
@@ -177,7 +178,7 @@ export class LocalSessionService {
       title: row.title,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
-      running: this.activeTurns.has(row.id),
+      running: this.activeTurns.has(row.id) || (this.options.isExternalRunning?.(row.id) ?? false),
     }))
   }
 

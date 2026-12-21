@@ -143,6 +143,14 @@ function AppLayout() {
     const app = desktopBridge()?.app
     if (!app) return
     return app.onAction((action) => {
+      if (typeof action === "object" && action !== null && action.type === "open-conversation") {
+        void navigate({
+          to: "/projects/$id",
+          params: { id: action.projectId },
+          search: { c: action.sessionId } as never,
+        })
+        return
+      }
       if (action === "open-settings") openSettings("personal")
       else if (action === "open-automations") void navigate({ to: "/automations" })
       else if (action === "open-search") setSearchOpen(true)

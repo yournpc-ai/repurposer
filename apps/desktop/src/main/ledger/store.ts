@@ -8,6 +8,7 @@ import type { Lead } from "../tasks/leads"
 // leads to main, so no other process opens this file.
 
 export type TaskKind = "leads" | "general"
+export type AutomationPlatform = "youtube" | "x" | "web"
 export type AutomationProviderId = ProviderId | "rookie"
 export type RunTrigger = "manual" | "cron" | "wake_catchup"
 export type RunStatus = "running" | AgentRunStatus
@@ -16,6 +17,8 @@ export interface Automation {
   id: string
   name: string
   kind: TaskKind
+  platform: AutomationPlatform
+  searchQuery: string | null
   providerId: AutomationProviderId
   prompt: string
   model: string | null
@@ -33,6 +36,8 @@ export interface AutomationInput {
   id?: string
   name: string
   kind: TaskKind
+  platform?: AutomationPlatform
+  searchQuery?: string | null
   providerId?: AutomationProviderId
   prompt: string
   model?: string | null
@@ -55,6 +60,8 @@ export interface AutomationRun {
   error: string | null
   usage: AgentUsage | null
   leadCount: number
+  projectId: string | null
+  sessionId: string | null
 }
 
 export interface LeadRecord extends Lead {
@@ -95,6 +102,8 @@ CREATE TABLE IF NOT EXISTS automations (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   kind TEXT NOT NULL,
+  platform TEXT NOT NULL DEFAULT 'web',
+  search_query TEXT,
   provider_id TEXT NOT NULL,
   prompt TEXT NOT NULL,
   model TEXT,
@@ -118,7 +127,9 @@ CREATE TABLE IF NOT EXISTS automation_runs (
   output_text TEXT,
   error TEXT,
   usage_json TEXT,
-  conversation_id TEXT
+  conversation_id TEXT,
+  project_id TEXT,
+  session_id TEXT
 );
 CREATE INDEX IF NOT EXISTS automation_runs_task ON automation_runs(task_id, started_at DESC);
 CREATE TABLE IF NOT EXISTS leads (
@@ -187,8 +198,26 @@ export class Ledger {
     this.db = new DatabaseSync(path)
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;")
     this.db.exec(SCHEMA)
+    this.migrateColumns()
     // Clean up retired built-in daily report template from older local DBs if present.
     this.db.prepare("DELETE FROM automations WHERE id = 'builtin-daily-report'").run()
+  }
+
+  private migrateColumns(): void {
+    const autoCols = (this.db.prepare("PRAGMA table_info(automations)").all() as Row[]).map((r) => String(r.name))
+    if (!autoCols.includes("platform")) {
+      this.db.exec("ALTER TABLE automations ADD COLUMN platform TEXT NOT NULL DEFAULT 'web'")
+    }
+    if (!autoCols.includes("search_query")) {
+      this.db.exec("ALTER TABLE automations ADD COLUMN search_query TEXT")
+    }
+    const runCols = (this.db.prepare("PRAGMA table_info(automation_runs)").all() as Row[]).map((r) => String(r.name))
+    if (!runCols.includes("project_id")) {
+      this.db.exec("ALTER TABLE automation_runs ADD COLUMN project_id TEXT")
+    }
+    if (!runCols.includes("session_id")) {
+      this.db.exec("ALTER TABLE automation_runs ADD COLUMN session_id TEXT")
+    }
   }
 
   close(): void {
@@ -233,6 +262,8 @@ export class Ledger {
         : input.model?.startsWith("cli:claude-code:")
           ? "claude-code"
           : existing?.providerId ?? "rookie")
+    const platform: AutomationPlatform = input.platform ?? existing?.platform ?? "web"
+    const searchQuery = input.searchQuery !== undefined ? input.searchQuery : (existing?.searchQuery ?? null)
     const enabled = input.enabled ?? existing?.enabled ?? true
     const cronExpr = input.cronExpr !== undefined ? input.cronExpr : (existing?.cronExpr ?? null)
     const timezone = input.timezone !== undefined ? input.timezone : (existing?.timezone ?? null)
@@ -242,13 +273,15 @@ export class Ledger {
     this.db
       .prepare(
         `INSERT INTO automations (
-           id, name, kind, provider_id, prompt, model, timeout_sec,
+           id, name, kind, platform, search_query, provider_id, prompt, model, timeout_sec,
            enabled, cron_expr, timezone, catch_up_on_wake, next_run_at, created_at, updated_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            kind = excluded.kind,
+           platform = excluded.platform,
+           search_query = excluded.search_query,
            provider_id = excluded.provider_id,
            prompt = excluded.prompt,
            model = excluded.model,
@@ -264,6 +297,8 @@ export class Ledger {
         id,
         input.name,
         input.kind,
+        platform,
+        searchQuery,
         providerId,
         input.prompt,
         input.model ?? null,
@@ -291,10 +326,10 @@ export class Ledger {
   seed(templates: AutomationInput[]): void {
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO automations (
-         id, name, kind, provider_id, prompt, model, timeout_sec,
+         id, name, kind, platform, search_query, provider_id, prompt, model, timeout_sec,
          enabled, cron_expr, timezone, catch_up_on_wake, created_at, updated_at
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     const now = this.stamp()
     for (const t of templates) {
@@ -302,6 +337,8 @@ export class Ledger {
         t.id!,
         t.name,
         t.kind,
+        t.platform ?? "web",
+        t.searchQuery ?? null,
         t.providerId ?? "rookie",
         t.prompt,
         t.model ?? null,
@@ -348,6 +385,12 @@ export class Ledger {
     return num(out.changes)
   }
 
+  setRunConversation(runId: string, projectId: string, sessionId: string): void {
+    this.db
+      .prepare("UPDATE automation_runs SET project_id = ?, session_id = ? WHERE id = ?")
+      .run(projectId, sessionId, runId)
+  }
+
   getRun(id: string): AutomationRun | null {
     const row = this.db.prepare(`${RUN_SELECT} WHERE r.id = ?`).get(id) as Row | undefined
     return row ? toRun(row) : null
@@ -385,6 +428,12 @@ export class Ledger {
 
   listLeads(day = localDay(this.now())): LeadRecord[] {
     return (this.db.prepare("SELECT * FROM leads WHERE day = ? ORDER BY created_at, product_name").all(day) as Row[]).map(toLead)
+  }
+
+  listLeadsByRun(runId: string): LeadRecord[] {
+    return (
+      this.db.prepare("SELECT * FROM leads WHERE run_id = ? ORDER BY skipped ASC, created_at ASC").all(runId) as Row[]
+    ).map(toLead)
   }
 
   updateLead(id: string, patch: LeadPatch): LeadRecord | null {
@@ -537,10 +586,14 @@ export class Ledger {
 const RUN_SELECT = `SELECT r.*, (SELECT COUNT(*) FROM leads l WHERE l.run_id = r.id) AS lead_count FROM automation_runs r`
 
 function toAutomation(r: Row): Automation {
+  const rawPlat = String(r.platform ?? "web")
+  const platform: AutomationPlatform = rawPlat === "youtube" || rawPlat === "x" ? rawPlat : "web"
   return {
     id: String(r.id),
     name: String(r.name),
     kind: r.kind === "leads" ? "leads" : "general",
+    platform,
+    searchQuery: str(r.search_query),
     providerId: r.provider_id as AutomationProviderId,
     prompt: String(r.prompt),
     model: str(r.model),
@@ -569,6 +622,8 @@ function toRun(r: Row): AutomationRun {
     error: str(r.error),
     usage: usage ? (JSON.parse(usage) as AgentUsage) : null,
     leadCount: num(r.lead_count),
+    projectId: str(r.project_id),
+    sessionId: str(r.session_id),
   }
 }
 

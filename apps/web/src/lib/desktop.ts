@@ -16,6 +16,7 @@ export type DesktopAppAction =
   | "toggle-sidebar"
   | "go-back"
   | "go-forward"
+  | { type: "open-conversation"; projectId: string; sessionId: string }
 export type DesktopProviderId = "agy" | "claude-code"
 export type DesktopLocalLlmProviderId = "minimax" | "deepseek" | "gemini" | "openai" | "anthropic"
 
@@ -113,12 +114,26 @@ export interface DesktopProviderStatus {
 }
 
 export type DesktopTaskKind = "leads" | "general"
+export type DesktopAutomationPlatform = "youtube" | "x" | "web"
+export type DesktopCommunityPlatform = "youtube" | "x"
 export type DesktopAutomationProviderId = DesktopProviderId | "rookie"
+
+export interface DesktopPlatformSessionStatus {
+  signedIn: boolean
+  checkedAt: string
+}
+
+export interface DesktopCommunityBrowserStatus {
+  youtube: DesktopPlatformSessionStatus
+  x: DesktopPlatformSessionStatus
+}
 
 export interface DesktopAutomation {
   id: string
   name: string
   kind: DesktopTaskKind
+  platform: DesktopAutomationPlatform
+  searchQuery: string | null
   providerId: DesktopAutomationProviderId
   prompt: string
   model: string | null
@@ -136,6 +151,8 @@ export interface DesktopAutomationInput {
   id?: string
   name: string
   kind: DesktopTaskKind
+  platform?: DesktopAutomationPlatform
+  searchQuery?: string | null
   providerId?: DesktopAutomationProviderId
   prompt: string
   model?: string | null
@@ -164,6 +181,8 @@ export interface DesktopAutomationRun {
   error: string | null
   usage: DesktopAgentUsage | null
   leadCount: number
+  projectId: string | null
+  sessionId: string | null
 }
 
 export type DesktopAgentProgressEvent =
@@ -176,7 +195,7 @@ export type DesktopAgentProgressEvent =
 export type DesktopAutomationRunEvent =
   | { type: "started"; run: DesktopAutomationRun }
   | { type: "progress"; runId: string; event: DesktopAgentProgressEvent }
-  | { type: "finished"; run: DesktopAutomationRun }
+  | { type: "finished"; run: DesktopAutomationRun; needsLoginPlatform?: DesktopCommunityPlatform }
 
 export interface DesktopLeadRecord {
   id: string
@@ -345,6 +364,7 @@ export interface RookieDesktopBridge {
   }
   readonly leads?: {
     list(day?: string): Promise<DesktopLeadRecord[]>
+    listByRun?(runId: string): Promise<DesktopLeadRecord[]>
     update(id: string, patch: DesktopLeadPatch): Promise<DesktopLeadRecord | null>
     summary(day?: string): Promise<DesktopDaySummary>
   }
@@ -352,6 +372,17 @@ export interface RookieDesktopBridge {
     listAuthorizedFolders(): Promise<string[]>
     pickAuthorizedFolder(): Promise<string[]>
     removeAuthorizedFolder(folder: string): Promise<string[]>
+  }
+  readonly browser?: {
+    getStatus(): Promise<DesktopCommunityBrowserStatus>
+    openLogin(platform: DesktopCommunityPlatform): Promise<DesktopCommunityBrowserStatus>
+    logout(platform: DesktopCommunityPlatform): Promise<DesktopCommunityBrowserStatus>
+    openReply(input: {
+      platform: DesktopCommunityPlatform
+      url: string
+      commentDraft: string
+    }): Promise<{ opened: true; copiedToClipboard: boolean }>
+    onChanged(listener: (status: DesktopCommunityBrowserStatus) => void): () => void
   }
 }
 

@@ -74,6 +74,15 @@ export type WorkbenchArtifact =
       section?: AudioLibrarySection
       title?: string
     }
+  | {
+      key: string
+      kind: "community"
+      runId: string
+      taskId?: string
+      platform?: "youtube" | "x" | "web"
+      needsLoginPlatform?: "youtube" | "x"
+      title?: string
+    }
 
 export type MovieArtifact = Extract<WorkbenchArtifact, { kind: "movie" }>
 type MovieTarget = Omit<MovieArtifact, "key" | "kind">
@@ -338,6 +347,7 @@ type Tabs = { items: WorkbenchArtifact[]; active: string | null }
 
 function sameTab(a: WorkbenchArtifact, b: WorkbenchArtifact) {
   if (a.key === b.key || (a.kind === "markdown" && b.kind === "markdown")) return true
+  if (a.kind === "community" && b.kind === "community" && a.runId === b.runId) return true
   return a.kind === "movie" && b.kind === "movie" && Boolean(
     (a.compositionId && a.compositionId === b.compositionId) ||
     (a.versionId && a.versionId === b.versionId) ||
@@ -378,7 +388,7 @@ function restoreArtifact(value: unknown): WorkbenchArtifact | null {
       pinned: typeof item.pinned === "boolean" ? item.pinned : followHead === true ? false : undefined,
     }
   }
-  return ["asset", "frame", "skill", "markdown", "sounds"].includes(String(item.kind))
+  return ["asset", "frame", "skill", "markdown", "sounds", "community"].includes(String(item.kind))
     ? value as WorkbenchArtifact : null
 }
 
@@ -387,6 +397,7 @@ function artifactToTab(artifact: WorkbenchArtifact | null): WorkbenchTab {
   switch (artifact.kind) {
     case "movie":
     case "markdown":
+    case "community":
       return "player"
     case "asset":
     case "frame":

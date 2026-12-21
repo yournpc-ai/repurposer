@@ -214,6 +214,25 @@ export function ThreadScreen({
   }, [prefillPrompt, loading])
   const stopping = useRef<string | null>(null)
   const latest = turns.at(-1)
+  const openedAutomationRunRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!workbench) return
+    const autoTurn = [...turns].reverse().find((item) => item.automation_meta?.run_id)
+    const meta = autoTurn?.automation_meta
+    if (!meta?.run_id) return
+    const sig = `${meta.run_id}:${meta.needs_login_platform ?? ""}`
+    if (openedAutomationRunRef.current === sig) return
+    openedAutomationRunRef.current = sig
+    workbench.openArtifact({
+      key: `community:${meta.run_id}`,
+      kind: "community",
+      runId: meta.run_id,
+      taskId: meta.task_id,
+      platform: meta.platform,
+      needsLoginPlatform: meta.needs_login_platform,
+      title: meta.task_name || t("automations.community.tabTitle"),
+    })
+  }, [turns, workbench, t])
   const dockTurn = [...turns].reverse().find((turn) => turn.active_dock)
   const dock = dockTurn?.active_dock
   const [dockFolded, setDockFolded] = useState(false)

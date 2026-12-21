@@ -4,6 +4,7 @@ import { streamdownPlugins } from "@/lib/streamdownMermaid"
 import { OutputShareAction } from "./OutputShareDialog"
 import { StyleFrames } from "@/components/chat/video/StyleFrames"
 import type { RegisteredMarkdownDocument } from "./WorkbenchContext"
+import { CommunityLeadsPane } from "./CommunityLeadsPane"
 import {
   lazy,
   Suspense,
@@ -2383,6 +2384,9 @@ function useResolveArtifactLabel() {
       if (artifact.kind === "sounds") {
         return t("visualGallery.sounds")
       }
+      if (artifact.kind === "community") {
+        return artifact.title || t("automations.community.tabTitle")
+      }
       return artifact.title
     },
     [workbench, t],
@@ -2736,6 +2740,14 @@ export function WorkbenchPane({
           />
         ) : activeArtifact.kind === "skill" ? (
           <SkillArtifactView skillVersionId={activeArtifact.skillVersionId} />
+        ) : activeArtifact.kind === "community" ? (
+          <CommunityLeadsPane
+            key={activeArtifact.runId}
+            runId={activeArtifact.runId}
+            taskId={activeArtifact.taskId}
+            platform={activeArtifact.platform}
+            needsLoginPlatform={activeArtifact.needsLoginPlatform}
+          />
         ) : (
           <AudioLibraryView initialKind={activeArtifact.section} />
         )}

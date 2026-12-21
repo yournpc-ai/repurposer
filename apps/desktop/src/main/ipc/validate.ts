@@ -2,13 +2,16 @@
 // so every IPC argument is treated as untrusted input.
 
 import type { ProviderId } from "../agents/types"
-import type { AutomationInput, AutomationProviderId, LeadPatch, TaskKind } from "../ledger/store"
+import type { CommunityPlatform, OpenReplyInput } from "../browser/communityBrowserHelpers"
+import type { AutomationInput, AutomationPlatform, AutomationProviderId, LeadPatch, TaskKind } from "../ledger/store"
 import { LOCAL_PROVIDERS, type LocalLlmProviderId } from "../models/catalog"
 import type { LocalTurnImageInput, StartLocalTurnInput } from "../sessions/types"
 
 const PROVIDERS: readonly ProviderId[] = ["agy", "claude-code"]
 const AUTOMATION_PROVIDERS: readonly AutomationProviderId[] = ["rookie", "agy", "claude-code"]
 const TASK_KINDS: readonly TaskKind[] = ["leads", "general"]
+const AUTOMATION_PLATFORMS: readonly AutomationPlatform[] = ["youtube", "x", "web"]
+const COMMUNITY_PLATFORMS: readonly CommunityPlatform[] = ["youtube", "x"]
 const LOCAL_LLM_PROVIDERS: readonly LocalLlmProviderId[] = LOCAL_PROVIDERS.map((p) => p.id)
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const ID = /^[A-Za-z0-9-]{1,64}$/
@@ -63,6 +66,12 @@ export function automationInput(value: unknown): AutomationInput {
         ? (v.providerId as AutomationProviderId)
         : fail("Invalid providerId")
   const kind = TASK_KINDS.includes(v.kind as TaskKind) ? (v.kind as TaskKind) : fail("Invalid kind")
+  const platform: AutomationPlatform | undefined =
+    v.platform === undefined || v.platform === null
+      ? undefined
+      : AUTOMATION_PLATFORMS.includes(v.platform as AutomationPlatform)
+        ? (v.platform as AutomationPlatform)
+        : fail("Invalid platform")
   const timeoutSec = v.timeoutSec === undefined ? undefined : v.timeoutSec
   if (timeoutSec !== undefined && !(typeof timeoutSec === "number" && Number.isInteger(timeoutSec) && timeoutSec >= 60 && timeoutSec <= 3600)) {
     fail("timeoutSec must be 60–3600")
@@ -75,6 +84,8 @@ export function automationInput(value: unknown): AutomationInput {
     id: v.id === undefined ? undefined : id(v.id),
     name: text(v.name, "name", 100)!,
     kind,
+    ...(platform ? { platform } : {}),
+    searchQuery: nullableText(v.searchQuery, "searchQuery", 200),
     ...(providerId ? { providerId } : {}),
     prompt: text(v.prompt, "prompt", 8000)!,
     model: nullableText(v.model, "model", 160) ?? null,
@@ -84,6 +95,22 @@ export function automationInput(value: unknown): AutomationInput {
     timezone: nullableText(v.timezone, "timezone", 64),
     catchUpOnWake: flag(v.catchUpOnWake, "catchUpOnWake"),
   }
+}
+
+export function communityPlatform(value: unknown): CommunityPlatform {
+  return COMMUNITY_PLATFORMS.includes(value as CommunityPlatform)
+    ? (value as CommunityPlatform)
+    : fail("Invalid community platform")
+}
+
+export function openReplyInput(value: unknown): OpenReplyInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("Invalid reply payload")
+  const v = value as Record<string, unknown>
+  const platform = communityPlatform(v.platform)
+  const url = text(v.url, "url", 2048)!
+  if (!/^https:\/\//i.test(url)) fail("url must be https://")
+  const commentDraft = text(v.commentDraft, "commentDraft", 4000, { optional: true }) ?? ""
+  return { platform, url, commentDraft }
 }
 
 export function leadPatch(value: unknown): LeadPatch {

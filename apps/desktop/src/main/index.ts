@@ -27,6 +27,7 @@ import { AgentRunner } from "./agents/runner"
 import { loginShellEnv } from "./agents/shellEnv"
 import type { ProviderId } from "./agents/types"
 import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth"
+import { CommunityBrowserService } from "./browser/communityBrowser"
 import * as v from "./ipc/validate"
 import { Ledger } from "./ledger/store"
 import { installAppMenu } from "./menu"
@@ -69,6 +70,7 @@ let services: {
   relay: LocalModelRelay
   projectKeys: ProjectMcpKeyStore
   folders: AuthorizedFoldersStore
+  browser: CommunityBrowserService
   sessions: LocalSessionService
 } | null = null
 const activeAutomationRuns = new Map<string, string>() // runId -> taskName
@@ -309,6 +311,7 @@ function registerIpc(): void {
     svc().tasks.syncComposerDefaultModel(clean)
   })
   handle(IPC.leadsList, (day) => svc().ledger.listLeads(v.optionalDay(day)))
+  handle(IPC.leadsListByRun, (runId) => svc().ledger.listLeadsByRun(v.id(runId, "runId")))
   handle(IPC.leadsUpdate, (leadId, patch) => svc().ledger.updateLead(v.id(leadId, "leadId"), v.leadPatch(patch)))
   handle(IPC.leadsSummary, (day) => svc().ledger.summary(v.optionalDay(day)))
   handle(IPC.authStart, async (provider) => {
@@ -366,6 +369,10 @@ function registerIpc(): void {
     if (typeof folder !== "string" || !folder.trim()) throw new Error("Invalid folder path")
     return svc().folders.remove(folder)
   })
+  handle(IPC.browserStatus, () => svc().browser.getStatus())
+  handle(IPC.browserOpenLogin, (platform) => svc().browser.openLogin(v.communityPlatform(platform)))
+  handle(IPC.browserLogout, (platform) => svc().browser.logout(v.communityPlatform(platform)))
+  handle(IPC.browserOpenReply, (input) => svc().browser.openReplyInBrowser(v.openReplyInput(input)))
 }
 
 /** Send to the main window only while it shows a trusted Rookie page. */
@@ -416,18 +423,30 @@ function broadcast(event: AutomationRunEvent): void {
     activeAutomationRuns.delete(event.run.id)
     updateTrayMenu()
     if (!quitting && Notification.isSupported() && event.run.status !== "cancelled") {
-      const title =
-        event.run.status === "succeeded"
+      const needsLogin = event.needsLoginPlatform
+      const platformLabel = needsLogin === "youtube" ? "YouTube" : needsLogin === "x" ? "X" : ""
+      const title = needsLogin
+        ? `${taskName} · 需要登录 ${platformLabel}`
+        : event.run.status === "succeeded"
           ? `${taskName} · ${event.run.leadCount > 0 ? `发现 ${event.run.leadCount} 条线索` : "运行完成"}`
           : `${taskName} · 运行失败`
-      const body =
-        event.run.status === "succeeded"
-          ? "点击查看今日推广线索并一键用 Rookie 开拍。"
+      const body = needsLogin
+        ? `点击进入会话登录 ${platformLabel} 后即可继续后台巡检。`
+        : event.run.status === "succeeded"
+          ? "点击进入会话查看结果，在右侧边栏一键预填评论或用 Rookie 开拍。"
           : (event.run.error || "请在定时任务工作台查看详情。").slice(0, 180)
       const n = new Notification({ title, body })
       n.on("click", () => {
         showWindow()
-        sendToPage(IPC.appAction, "open-automations" satisfies DesktopAppAction)
+        if (event.run.projectId && event.run.sessionId) {
+          sendToPage(IPC.appAction, {
+            type: "open-conversation",
+            projectId: event.run.projectId,
+            sessionId: event.run.sessionId,
+          } satisfies DesktopAppAction)
+        } else {
+          sendToPage(IPC.appAction, "open-automations" satisfies DesktopAppAction)
+        }
       })
       n.show()
     }
@@ -451,6 +470,14 @@ function startServices(): void {
   let shellEnv: Promise<Record<string, string>> | undefined
   const runner = new AgentRunner({ adapters: ADAPTERS, shellEnv: () => (shellEnv ??= loginShellEnv()) })
   const folders = new AuthorizedFoldersStore(dataDir)
+  const browser = new CommunityBrowserService({
+    onChanged: (status) => {
+      if (!quitting) sendToPage(IPC.browserChanged, status)
+    },
+  })
+  const emitAgentEvent = (ev: DesktopAgentStreamEvent) => {
+    if (!quitting) sendToPage(IPC.agentsEvent, ev)
+  }
   const cipher: SecretCipher = {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
     encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
@@ -459,6 +486,8 @@ function startServices(): void {
   const tasks = new TaskService(ledger, runner, workRoot, broadcast, {
     apiOrigin: config.apiOrigin,
     dataDir,
+    browser,
+    emitAgentEvent,
   })
   const scheduler = new AutomationScheduler({ ledger, tasks })
   const notifyModels = () => {
@@ -522,13 +551,12 @@ function startServices(): void {
     capabilities,
     folders,
     sessionsRoot,
-    emit: (ev: DesktopAgentStreamEvent) => {
-      if (!quitting) sendToPage(IPC.agentsEvent, ev)
-    },
+    emit: emitAgentEvent,
+    isExternalRunning: (sid) => tasks.isSessionRunning(sid),
   })
   // Background best-effort CLI capability warm-up (never blocks startup).
   void Promise.allSettled([capabilities.discover("agy"), capabilities.discover("claude-code")])
-  services = { ledger, runner, tasks, scheduler, models, cliModels, relay, projectKeys, folders, sessions }
+  services = { ledger, runner, tasks, scheduler, models, cliModels, relay, projectKeys, folders, browser, sessions }
   scheduler.start()
   powerMonitor.on("resume", () => {
     services?.scheduler.handleWake()
@@ -545,8 +573,9 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shutdown === "pending") return
   shutdown = "pending"
-  const { tasks, scheduler, ledger, relay, sessions } = services
+  const { tasks, scheduler, ledger, relay, browser, sessions } = services
   scheduler.stop()
+  browser.dispose()
   const finish = () => {
     if (shutdown === "done") return
     try {

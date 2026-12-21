@@ -4,8 +4,15 @@
 export type { AgentEvent, ProviderId, ProviderStatus } from "../main/agents/types"
 export type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 export type {
+  CommunityBrowserStatus,
+  CommunityPlatform,
+  OpenReplyInput,
+  PlatformSessionStatus,
+} from "../main/browser/communityBrowserHelpers"
+export type {
   Automation,
   AutomationInput,
+  AutomationPlatform,
   AutomationProviderId,
   AutomationRun,
   DaySummary,
@@ -29,6 +36,11 @@ export type { AutomationRunEvent } from "../main/tasks/service"
 
 import type { ProviderId, ProviderStatus } from "../main/agents/types"
 import type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
+import type {
+  CommunityBrowserStatus,
+  CommunityPlatform,
+  OpenReplyInput,
+} from "../main/browser/communityBrowserHelpers"
 import type {
   Automation,
   AutomationInput,
@@ -66,6 +78,7 @@ export const IPC = {
   automationsSyncDefaultModel: "rookie:automations.syncDefaultModel",
   automationsEvent: "rookie:automations.event",
   leadsList: "rookie:leads.list",
+  leadsListByRun: "rookie:leads.listByRun",
   leadsUpdate: "rookie:leads.update",
   leadsSummary: "rookie:leads.summary",
   authStart: "rookie:auth.start",
@@ -86,6 +99,11 @@ export const IPC = {
   filesListFolders: "rookie:files.listFolders",
   filesPickFolder: "rookie:files.pickFolder",
   filesRemoveFolder: "rookie:files.removeFolder",
+  browserStatus: "rookie:browser.status",
+  browserOpenLogin: "rookie:browser.openLogin",
+  browserLogout: "rookie:browser.logout",
+  browserOpenReply: "rookie:browser.openReply",
+  browserChanged: "rookie:browser.changed",
 } as const
 
 export type DesktopAppAction =
@@ -96,6 +114,7 @@ export type DesktopAppAction =
   | "toggle-sidebar"
   | "go-back"
   | "go-forward"
+  | { type: "open-conversation"; projectId: string; sessionId: string }
 
 export interface DesktopEnv {
   isDesktop: true
@@ -152,6 +171,7 @@ export interface RookieDesktopBridge {
   }
   readonly leads: {
     list(day?: string): Promise<LeadRecord[]>
+    listByRun(runId: string): Promise<LeadRecord[]>
     update(id: string, patch: LeadPatch): Promise<LeadRecord | null>
     summary(day?: string): Promise<DaySummary>
   }
@@ -159,5 +179,12 @@ export interface RookieDesktopBridge {
     listAuthorizedFolders(): Promise<string[]>
     pickAuthorizedFolder(): Promise<string[]>
     removeAuthorizedFolder(folder: string): Promise<string[]>
+  }
+  readonly browser: {
+    getStatus(): Promise<CommunityBrowserStatus>
+    openLogin(platform: CommunityPlatform): Promise<CommunityBrowserStatus>
+    logout(platform: CommunityPlatform): Promise<CommunityBrowserStatus>
+    openReply(input: OpenReplyInput): Promise<{ opened: true; copiedToClipboard: boolean }>
+    onChanged(listener: (status: CommunityBrowserStatus) => void): () => void
   }
 }

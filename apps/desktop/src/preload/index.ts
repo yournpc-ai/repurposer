@@ -4,6 +4,7 @@ import {
   IPC,
   type AuthSession,
   type AutomationRunEvent,
+  type CommunityBrowserStatus,
   type DesktopAgentStreamEvent,
   type DesktopAppAction,
   type DesktopEnv,
@@ -81,6 +82,7 @@ function expose(): void {
     },
     leads: {
       list: invoke(IPC.leadsList),
+      listByRun: invoke(IPC.leadsListByRun),
       update: invoke(IPC.leadsUpdate),
       summary: invoke(IPC.leadsSummary),
     },
@@ -88,6 +90,13 @@ function expose(): void {
       listAuthorizedFolders: invoke(IPC.filesListFolders),
       pickAuthorizedFolder: invoke(IPC.filesPickFolder),
       removeAuthorizedFolder: invoke(IPC.filesRemoveFolder),
+    },
+    browser: {
+      getStatus: invoke(IPC.browserStatus),
+      openLogin: invoke(IPC.browserOpenLogin),
+      logout: invoke(IPC.browserLogout),
+      openReply: invoke(IPC.browserOpenReply),
+      onChanged: (listener: (status: CommunityBrowserStatus) => void) => subscribe(IPC.browserChanged, listener),
     },
   } as RookieDesktopBridge)
   contextBridge.exposeInMainWorld("rookieDesktop", bridge)
