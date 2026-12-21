@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button-clean"
 import { AlertDialog, Dialog } from "@/components/ui/dialog-clean"
 import { DropdownMenu } from "@/components/ui/dropdown-menu-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
+import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { apiFetch } from "@/lib/api"
@@ -133,6 +134,7 @@ function formatCompactAge(
 
 export function useSidebarProjects(projectId: string | undefined, collapsed: boolean, enabled: boolean) {
   const [projects, setProjects] = useState<SidebarProject[]>([])
+  const [projectsLoaded, setProjectsLoaded] = useState(false)
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() =>
     projectId ? new Set([projectId]) : new Set(),
   )
@@ -248,6 +250,8 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
       setProjects(merged)
     } catch {
       // Keep existing project list on transient fetch error
+    } finally {
+      if (sequence === projectRequest.current) setProjectsLoaded(true)
     }
   }, [enabled])
 
@@ -300,6 +304,7 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
   return {
     projects, setProjects, expandedIds, setExpandedIds,
     conversationsByProject, setConversationsByProject, loadConversations,
+    loadingProjects: enabled && !projectsLoaded,
   }
 }
 
@@ -316,6 +321,7 @@ export function ProjectConversationsTree({
   const {
     projects, setProjects, expandedIds, setExpandedIds,
     conversationsByProject, setConversationsByProject, loadConversations,
+    loadingProjects,
   } = tree
   const [creatingForProject, setCreatingForProject] = useState<string | null>(
     null,
@@ -668,7 +674,40 @@ export function ProjectConversationsTree({
     idle: "",
   }
 
-  if (orderedProjects.length === 0) return null
+  if (orderedProjects.length === 0) {
+    if (!loadingProjects) return null
+    if (collapsed) {
+      return (
+        <Loading
+          label={t("common.loading")}
+          data-slot="sidebar-projects-skeleton"
+          className="mt-1 flex min-h-0 flex-1 flex-col gap-1 overflow-hidden"
+        >
+          {[0, 1, 2, 3, 4].map((i) => (
+            <span key={i} className="ui-as-side__item pointer-events-none">
+              <Skeleton width={16} height={16} radius={4} />
+            </span>
+          ))}
+        </Loading>
+      )
+    }
+    return (
+      <Loading
+        label={t("common.loading")}
+        data-slot="sidebar-projects-skeleton"
+        className="mt-1 flex min-h-0 flex-1 flex-col gap-1 overflow-hidden"
+      >
+        <div className="px-2 pb-1 pt-2">
+          <Skeleton width={40} height={8} />
+        </div>
+        {[136, 112, 152, 100, 126].map((w, i) => (
+          <div key={i} className="flex h-8 shrink-0 items-center px-2">
+            <Skeleton width={w} height={11} />
+          </div>
+        ))}
+      </Loading>
+    )
+  }
 
   // Collapsed 48px icon rail: cap to IDLE_PROJECT_LIMIT folder icons (keeping the active project visible)
   if (collapsed) {
@@ -1014,7 +1053,15 @@ export function ProjectConversationsTree({
               {/* Indented Conversations under this Project — pl-8 + 1px border aligns flush with project title (1px + px-2 + size-4 + gap-2 = 33px) */}
               {isExpanded ? (
                 <div className="flex shrink-0 flex-col gap-1">
-                  {isLoaded && items.length === 0 ? (
+                  {!isLoaded ? (
+                    <Loading label={t("common.loading")} className="flex flex-col gap-1">
+                      {[118, 92].map((w, i) => (
+                        <div key={i} className="flex h-8 shrink-0 items-center pl-8 pr-2">
+                          <Skeleton width={w} height={10} />
+                        </div>
+                      ))}
+                    </Loading>
+                  ) : items.length === 0 ? (
                     <p className="py-1 pl-[33px] pr-2 text-xs text-muted-foreground/60">
                       {t("conversations.empty")}
                     </p>

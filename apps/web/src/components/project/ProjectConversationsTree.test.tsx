@@ -72,6 +72,7 @@ describe("ProjectConversationsTree single-chat flattening", () => {
       },
       setConversationsByProject: vi.fn(),
       loadConversations: vi.fn(),
+      loadingProjects: false,
     }
 
     const { container } = render(
@@ -88,5 +89,21 @@ describe("ProjectConversationsTree single-chat flattening", () => {
     expect(screen.getByText("First Chat")).toBeTruthy()
     expect(screen.getByText("Second Chat")).toBeTruthy()
     expect(container.querySelector('[data-flat-project="p-multi"]')).toBeNull()
+  })
+
+  it("renders sidebar skeleton rows while initial projects are loading", () => {
+    const emptyLoadingTree = {
+      projects: [],
+      setProjects: vi.fn(),
+      expandedIds: new Set<string>(),
+      setExpandedIds: vi.fn(),
+      conversationsByProject: {},
+      setConversationsByProject: vi.fn(),
+      loadConversations: vi.fn(),
+      loadingProjects: true,
+    }
+
+    const { container } = render(<ProjectConversationsTree tree={emptyLoadingTree} />)
+    expect(container.querySelector('[data-slot="sidebar-projects-skeleton"]')).toBeTruthy()
   })
 })
