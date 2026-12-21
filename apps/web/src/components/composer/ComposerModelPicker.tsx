@@ -89,13 +89,28 @@ export function ComposerModelPicker({
   )
 
   if (isDesktop) {
+    const contextLabelFor = (id: string) => {
+      const lower = id.toLowerCase()
+      if (/claude|opus|sonnet|haiku/.test(lower)) return "200K"
+      if (/deepseek|gpt-4o|o3|o4/.test(lower)) return "128K"
+      return "1M"
+    }
+    const cleanLocalDesc = (desc: string) =>
+      desc.replace(/^(?:Antigravity|Claude Code)\s+subscription\s*·\s*/i, "").trim() || desc
+
     const desktopCliItems: DesktopPickerModel[] = localModels
       .filter((item) => item.kind === "cli" || item.id.startsWith("cli:"))
       .map((item) => ({
         id: item.id,
         name: item.name,
+        description: cleanLocalDesc(item.description),
         group: item.providerName,
         groupMeta: t("composer.modelPicker.localFreeMeta"),
+        costLabel: t("composer.modelPicker.freeChatCredits"),
+        contextLabel: contextLabelFor(item.model),
+        speed: item.speed,
+        quality: item.quality,
+        quota: item.quota,
         isLocalCli: true,
       }))
     const desktopApiItems: DesktopPickerModel[] = localModels
@@ -103,17 +118,38 @@ export function ComposerModelPicker({
       .map((item) => ({
         id: item.id,
         name: item.name,
+        description: item.description,
         group: t("composer.modelPicker.localGroup"),
         groupMeta: t("composer.modelPicker.localFreeMeta"),
+        costLabel: t("composer.modelPicker.freeChatCredits"),
+        contextLabel: contextLabelFor(item.model),
+        speed: item.speed,
+        quality: item.quality,
         isLocalCli: false,
       }))
-    const desktopCloudItems: DesktopPickerModel[] = catalog.models.map((id) => ({
-      id,
-      name: MODEL_PROFILES[id]?.name ?? id,
-      group: t("composer.modelPicker.cloudGroup"),
-      groupMeta: t("composer.modelPicker.cloudCreditsMeta"),
-      isLocalCli: false,
-    }))
+    const desktopCloudItems: DesktopPickerModel[] = catalog.models.map((id) => {
+      const profile = MODEL_PROFILES[id]
+      const creditsRate = catalog.output_credits_per_million?.[id]
+      const usdRate = catalog.output_usd_per_million[id]
+      const costLabel =
+        creditsRate !== undefined
+          ? t("composer.modelPicker.creditRate", { credits: creditsRate })
+          : usdRate !== undefined
+            ? t("composer.modelPicker.rate", { price: `$${usdRate}` })
+            : t("composer.modelPicker.cloudCreditsMeta")
+      return {
+        id,
+        name: profile?.name ?? id,
+        description: profile ? t(profile.descKey) : undefined,
+        group: t("composer.modelPicker.cloudGroup"),
+        groupMeta: t("composer.modelPicker.cloudCreditsMeta"),
+        costLabel,
+        contextLabel: contextLabelFor(id),
+        speed: profile?.speed,
+        quality: profile?.quality,
+        isLocalCli: false,
+      }
+    })
 
     return (
       <DesktopModelPicker

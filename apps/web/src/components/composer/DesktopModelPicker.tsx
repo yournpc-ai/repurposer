@@ -21,8 +21,14 @@ import { cn } from "@/lib/utils"
 export interface DesktopPickerModel {
   id: string
   name: string
+  description?: string
   group: string
   groupMeta?: string
+  costLabel?: string
+  contextLabel?: string
+  speed?: number
+  quality?: number
+  quota?: DesktopCliQuotaBucket
   isLocalCli?: boolean
 }
 
@@ -124,6 +130,22 @@ export function QuotaWindowRow({ win }: { win: DesktopCliQuotaWindow }) {
   )
 }
 
+function MiniRatingBar({ value }: { value: number }) {
+  const filled = Math.max(0, Math.min(5, Math.round(value)))
+  return (
+    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span
+          key={n}
+          className={cn("h-1.5 w-2.5 rounded-[2px]", n <= filled ? "bg-foreground/75" : "bg-foreground/12")}
+        />
+      ))}
+    </span>
+  )
+}
+
+type SidePanelState = { kind: "model"; model: DesktopPickerModel } | { kind: "usage" } | null
+
 export function DesktopModelPicker({
   models,
   value,
@@ -157,42 +179,42 @@ export function DesktopModelPicker({
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [usageOpen, setUsageOpen] = useState(false)
+  const [sidePanel, setSidePanel] = useState<SidePanelState>(null)
   const [mediaOpen, setMediaOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
-  const [usageSide, setUsageSide] = useState<"right" | "left">("right")
+  const [flyoutSide, setFlyoutSide] = useState<"right" | "left">("right")
 
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const usageTimerRef = useRef<number | null>(null)
+  const closeTimerRef = useRef<number | null>(null)
 
   const selected = models.find((m) => m.id === value) ?? models[0]
   const isLocalCli = Boolean(selected?.isLocalCli)
 
-  const clearUsageTimer = () => {
-    if (usageTimerRef.current !== null) {
-      window.clearTimeout(usageTimerRef.current)
-      usageTimerRef.current = null
+  const clearSideTimer = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
     }
   }
 
-  const openUsage = () => {
-    clearUsageTimer()
-    setUsageOpen(true)
+  const showSidePanel = (next: SidePanelState) => {
+    clearSideTimer()
+    setSidePanel(next)
   }
 
-  const scheduleCloseUsage = () => {
-    clearUsageTimer()
-    usageTimerRef.current = window.setTimeout(() => setUsageOpen(false), 160)
+  const scheduleHideSidePanel = () => {
+    clearSideTimer()
+    closeTimerRef.current = window.setTimeout(() => setSidePanel(null), 160)
   }
 
-  useEffect(() => () => clearUsageTimer(), [])
+  useEffect(() => () => clearSideTimer(), [])
 
   const closeMenu = () => {
-    clearUsageTimer()
+    clearSideTimer()
     setOpen(false)
-    setUsageOpen(false)
+    setSidePanel(null)
     setMediaOpen(false)
   }
 
@@ -222,9 +244,9 @@ export function DesktopModelPicker({
       const left = Math.max(12, Math.min(vw - mr.width - 12, preferredLeft))
       setPos({ top, left })
 
-      // Prefer opening Usage flyout to the right (260px + 8px gap); flip left only if clipped.
+      // Prefer opening side card to the right (260px + 8px gap); flip left only if clipped.
       const spaceRight = vw - (left + mr.width)
-      setUsageSide(spaceRight >= 272 ? "right" : "left")
+      setFlyoutSide(spaceRight >= 272 ? "right" : "left")
     }
     update()
     window.addEventListener("resize", update)
@@ -278,6 +300,9 @@ export function DesktopModelPicker({
     }
   }
 
+  const hoveredModelId = sidePanel?.kind === "model" ? sidePanel.model.id : null
+  const usageActive = sidePanel?.kind === "usage"
+
   return (
     <>
       <button
@@ -292,7 +317,7 @@ export function DesktopModelPicker({
           else setOpen(true)
         }}
         className={cn(
-          "composer-control inline-flex items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-foreground/85 transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50",
+          "composer-control inline-flex items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-foreground/85 outline-none transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
           open && "bg-muted text-foreground",
         )}
       >
@@ -310,10 +335,11 @@ export function DesktopModelPicker({
                   ? { position: "fixed", top: pos.top, left: pos.left, zIndex: 70 }
                   : { position: "fixed", top: -9999, left: -9999, zIndex: 70 }
               }
+              onMouseLeave={scheduleHideSidePanel}
               className="relative w-[280px] select-none"
             >
               <div className="rounded-2xl border border-subtle bg-popover text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]">
-                {/* Clean grouped model list — no redundant top header */}
+                {/* Clean grouped model list — hovering any row reveals its details in the side card */}
                 <div className="max-h-[280px] overflow-y-auto p-1.5">
                   {groups.map((g, gIdx) => (
                     <div key={g.name} className={cn(gIdx > 0 && "mt-1.5 border-t border-subtle pt-1.5")}>
@@ -324,12 +350,15 @@ export function DesktopModelPicker({
                       <div className="flex flex-col gap-0.5">
                         {g.items.map((m) => {
                           const active = m.id === selected?.id
+                          const hovered = hoveredModelId === m.id
                           return (
                             <button
                               key={m.id}
                               type="button"
                               role="menuitemradio"
                               aria-checked={active}
+                              onMouseEnter={() => showSidePanel({ kind: "model", model: m })}
+                              onFocus={() => showSidePanel({ kind: "model", model: m })}
                               onClick={() => {
                                 onChange(m.id)
                                 closeMenu()
@@ -337,8 +366,10 @@ export function DesktopModelPicker({
                               className={cn(
                                 "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
                                 active
-                                  ? "bg-foreground/[0.07] font-medium text-foreground"
-                                  : "text-foreground/90 hover:bg-foreground/[0.05]",
+                                  ? "bg-foreground/[0.08] font-medium text-foreground"
+                                  : hovered
+                                    ? "bg-foreground/[0.05] text-foreground"
+                                    : "text-foreground/90 hover:bg-foreground/[0.05]",
                               )}
                             >
                               <span className="truncate">{m.name}</span>
@@ -353,7 +384,10 @@ export function DesktopModelPicker({
 
                 {/* Thinking & Effort — only shown for Rookie Cloud models */}
                 {!isLocalCli ? (
-                  <div className="border-t border-subtle px-3 py-2.5 space-y-2">
+                  <div
+                    onMouseEnter={scheduleHideSidePanel}
+                    className="border-t border-subtle px-3 py-2.5 space-y-2"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-foreground">
                         {t("composer.modelPicker.extended")}
@@ -405,17 +439,17 @@ export function DesktopModelPicker({
                   </div>
                 ) : null}
 
-                {/* Uniformly aligned footer rows (all share a 14px leading icon) */}
+                {/* Uniformly aligned footer rows */}
                 <div className="border-t border-subtle p-1.5 space-y-0.5">
                   {quotas.length > 0 ? (
                     <button
                       type="button"
-                      onMouseEnter={openUsage}
-                      onMouseLeave={scheduleCloseUsage}
-                      onClick={openUsage}
+                      onMouseEnter={() => showSidePanel({ kind: "usage" })}
+                      onFocus={() => showSidePanel({ kind: "usage" })}
+                      onClick={() => showSidePanel({ kind: "usage" })}
                       className={cn(
                         "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors",
-                        usageOpen
+                        usageActive
                           ? "bg-foreground/[0.07] font-medium text-foreground"
                           : "text-foreground/90 hover:bg-foreground/[0.05] hover:text-foreground",
                       )}
@@ -424,7 +458,7 @@ export function DesktopModelPicker({
                         <History className="size-3.5 shrink-0 text-muted-foreground" />
                         <span className="truncate">{t("composer.modelPicker.viewUsage")}</span>
                       </span>
-                      {usageSide === "left" ? (
+                      {flyoutSide === "left" ? (
                         <ChevronLeft className="size-3.5 shrink-0 text-muted-foreground" />
                       ) : (
                         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
@@ -434,6 +468,7 @@ export function DesktopModelPicker({
 
                   <button
                     type="button"
+                    onMouseEnter={scheduleHideSidePanel}
                     onClick={() => setMediaOpen((v) => !v)}
                     className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
                   >
@@ -449,6 +484,7 @@ export function DesktopModelPicker({
 
                   <button
                     type="button"
+                    onMouseEnter={scheduleHideSidePanel}
                     onClick={() => {
                       closeMenu()
                       onManage()
@@ -461,45 +497,112 @@ export function DesktopModelPicker({
                 </div>
               </div>
 
-              {/* Hover side Usage flyout with invisible hover bridge (no gap flicker) */}
-              {usageOpen && quotas.length > 0 ? (
+              {/* Unified side detail card (model details OR full Usage overview) with seamless hover bridge */}
+              {sidePanel ? (
                 <div
-                  onMouseEnter={openUsage}
-                  onMouseLeave={scheduleCloseUsage}
+                  onMouseEnter={clearSideTimer}
+                  onMouseLeave={scheduleHideSidePanel}
                   className={cn(
-                    "absolute bottom-0 z-10",
-                    usageSide === "right" ? "left-full pl-2" : "right-full pr-2",
+                    "absolute z-10",
+                    sidePanel.kind === "usage" ? "bottom-0" : "top-0",
+                    flyoutSide === "right" ? "left-full pl-2" : "right-full pr-2",
                   )}
                 >
-                  <div className="w-[258px] rounded-2xl border border-subtle bg-popover p-3.5 text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-muted-foreground">
-                        {t("composer.modelPicker.usageTitle")}
-                      </span>
-                      {onRefresh ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleRefresh()}
-                          disabled={refreshing}
-                          title={t("localModels.rescan")}
-                          className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50"
-                        >
-                          <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
-                        </button>
-                      ) : null}
-                    </div>
-                    <div className="space-y-3">
-                      {quotas.map((bucket) => (
-                        <div key={bucket.group}>
-                          <div className="mb-0.5 text-xs font-semibold text-foreground">{bucket.group}</div>
-                          <div className="divide-y divide-border/40">
-                            {bucket.windows.map((win) => (
-                              <QuotaWindowRow key={`${bucket.group}:${win.label}`} win={win} />
-                            ))}
-                          </div>
+                  <div className="w-[260px] rounded-2xl border border-subtle bg-popover p-3.5 text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]">
+                    {sidePanel.kind === "usage" ? (
+                      <>
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-muted-foreground">
+                            {t("composer.modelPicker.usageTitle")}
+                          </span>
+                          {onRefresh ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleRefresh()}
+                              disabled={refreshing}
+                              title={t("localModels.rescan")}
+                              className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50"
+                            >
+                              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+                            </button>
+                          ) : null}
                         </div>
-                      ))}
-                    </div>
+                        <div className="space-y-3">
+                          {quotas.map((bucket) => (
+                            <div key={bucket.group}>
+                              <div className="mb-0.5 text-xs font-semibold text-foreground">{bucket.group}</div>
+                              <div className="divide-y divide-border/40">
+                                {bucket.windows.map((win) => (
+                                  <QuotaWindowRow key={`${bucket.group}:${win.label}`} win={win} />
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-xs font-semibold text-foreground">
+                              {sidePanel.model.name}
+                            </span>
+                            <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              {sidePanel.model.group}
+                            </span>
+                          </div>
+                          {sidePanel.model.description ? (
+                            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                              {sidePanel.model.description}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="space-y-1.5 border-t border-subtle pt-2 text-[11px]">
+                          {sidePanel.model.contextLabel ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-muted-foreground">{t("composer.modelPicker.contextWindow")}</span>
+                              <span className="font-medium tabular-nums text-foreground">
+                                {sidePanel.model.contextLabel}
+                              </span>
+                            </div>
+                          ) : null}
+                          {sidePanel.model.costLabel ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-muted-foreground">{t("composer.modelPicker.chatCost")}</span>
+                              <span className="font-medium tabular-nums text-foreground">
+                                {sidePanel.model.costLabel}
+                              </span>
+                            </div>
+                          ) : null}
+                          {typeof sidePanel.model.speed === "number" ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-muted-foreground">{t("composer.modelPicker.speed")}</span>
+                              <MiniRatingBar value={sidePanel.model.speed} />
+                            </div>
+                          ) : null}
+                          {typeof sidePanel.model.quality === "number" ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-muted-foreground">{t("composer.modelPicker.quality")}</span>
+                              <MiniRatingBar value={sidePanel.model.quality} />
+                            </div>
+                          ) : null}
+                        </div>
+
+                        {sidePanel.model.quota && sidePanel.model.quota.windows.length > 0 ? (
+                          <div className="border-t border-subtle pt-2">
+                            <div className="mb-0.5 text-[11px] font-medium text-muted-foreground">
+                              {sidePanel.model.quota.group}
+                            </div>
+                            <div className="divide-y divide-border/40">
+                              {sidePanel.model.quota.windows.map((win) => (
+                                <QuotaWindowRow key={`${sidePanel.model.id}:${win.label}`} win={win} />
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : null}
