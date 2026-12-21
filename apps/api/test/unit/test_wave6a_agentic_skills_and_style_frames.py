@@ -322,3 +322,22 @@ def test_short_subframe_fade_in_out_never_collapses_at_24fps():
     assert kfs[1]["at"] == 3750 and kfs[1]["value"] == 1.0  # frame 1 (41.67ms), full volume!
     assert kfs[2]["value"] == 1.0 and kfs[2]["at"] > 2800000
     assert kfs[3]["value"] == 0.0
+
+
+def test_wave7b_tailwind_default_and_talking_head_craft_defaults():
+    from app.tools.video.programs import ProgramArgs
+
+    src_desc = ProgramArgs.model_fields["source"].description or ""
+    assert "ALWAYS prefer offline Tailwind CSS v4" in src_desc
+    assert "bg-bg" in src_desc and "text-accent" in src_desc
+
+    th = (_API_ROOT / "app" / "skills" / "talking-head-craft" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Tailwind CSS v4" in th
+    assert "默认优先使用圆形头肩画中画" in th
+    assert "逐拍揭示" in th
+    assert "纯人声优先（默认推荐）" in th
+
+    ad = (_API_ROOT / "app" / "skills" / "minimalist-product-ad" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Tailwind CSS v4" in ad
+    assert "56–72px" in ad
+

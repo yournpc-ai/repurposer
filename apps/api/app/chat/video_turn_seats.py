@@ -464,9 +464,12 @@ async def _review_saved_draft(turn, args):
     )
     if report is None:
         raise ValueError("Independent director review could not complete right now.")
-    if not args.at_seconds:
+    if evidence.get("sheet_sha256") and media:
         window = preview["scope"]["source_range_seconds"]
         last = getattr(turn, "_editor_last_preview", None) or {}
+        observed = list(last.get("windows", ())) if last.get("version_id") == str(version_id) else []
+        if window not in observed:
+            observed.append(window)
         turn._editor_last_preview = {
             **(last if last.get("version_id") == str(version_id) else {}),
             **base,
@@ -475,7 +478,7 @@ async def _review_saved_draft(turn, args):
             "sheet_sha256": evidence["sheet_sha256"],
             "window_seconds": window,
             "model_media": [item.type for item in media],
-            "windows": [window],
+            "windows": observed,
             "sample_seconds": times,
             "visual_evidence_mode": mode,
             "audio_available_to_model": report["evidence_scope"]["audio_available_to_model"],

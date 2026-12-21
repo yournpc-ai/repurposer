@@ -50,7 +50,8 @@ class ProgramArgs(BaseModel):
         default=None,
         description=(
             "Renderer kind. Required when creating; optional when updating an existing ProgramObject in place (inherits current kind). "
-            "Prefer 'html' (native CSS + offline Tailwind CSS v4 utilities & global theme tokens) or 'svg' (D3/crisp vectors) for UI cards, typography, and charts; "
+            "Prefer 'html' using Tailwind CSS v4 utility classes + global @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, text-accent-secondary, border-line, font-display, font-sans) "
+            "or 'svg' (D3/crisp vectors) for UI cards, typography, and charts; "
             "reserve 'canvas2d'/'webgl' for procedural particles, shaders, or pixel-level effects."
         ),
     )
@@ -115,9 +116,9 @@ class ProgramArgs(BaseModel):
         "clip any scrolling/bounded viewport with ctx.save()/ctx.rect()/ctx.clip() (or HTML overflow:hidden) so moving items never bleed into headers or safeArea, and place curve/chart labels via measureText() on the clear side with >=24px clearance from paths; "
         "rand(seed?) & noise2D(x, y, seed?) (deterministic RNG/noise); "
         "assets (URL map), assetMeta ({url, width, height, image}), videos (named frame-synced video slots: ctx.videos[name] = {url, width, height, source, currentTime}; HTML programs also auto-mount <div data-video-slot=\"name\">), libs {motion, rough, d3, THREE (webgl only)}, el, and ctx2d. "
-        "HTML programs natively support offline Tailwind CSS v4 utility classes (flex, grid, gap-*, p-*, rounded-*, text-*, font-*, backdrop-blur-*, arbitrary values) "
-        "plus global project theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, text-accent-secondary, border-line, font-display, font-sans) — "
-        "use Tailwind classes for crisp layout/spacing/theme consistency and inline style only for per-frame animated values (opacity, transform, dynamic widths). "
+        "HTML programs: ALWAYS prefer offline Tailwind CSS v4 utility classes (flex, grid, items-center, justify-between, gap-*, p-*, px-*, py-*, rounded-*, text-*, font-*, tracking-*, leading-*, border, backdrop-blur-*, arbitrary values) "
+        "and global project @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, text-accent-secondary, border-line, font-display, font-sans) for all static layout, spacing, typography, borders, and theme colors — "
+        "avoid verbose raw inline CSS boilerplate and reserve inline style=\"...\" strictly for per-frame animated values (opacity, transform, dynamic width/height). "
         "Note: ctx.root is a fresh empty node on every frame — build DOM/HTML unconditionally on each render(ctx) call (never guard DOM creation behind ctx.state). "
         "For canvas2d, ctx.root === ctx.ctx2d and ctx.canvas is the HTMLCanvasElement; for html/svg, ctx.root is the element; for webgl, ctx.root is the canvas. "
         "Audited with a 3-frame smoke test on save. Never use Math.random/Date/performance/fetch; use ctx.rand()/ctx.noise2D() and ctx.localTime/ctx.localFrame. "
