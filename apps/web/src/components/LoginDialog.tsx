@@ -252,7 +252,7 @@ export function LoginDialog({ open, onOpenChange, onSuccess, surface = "modal" }
         transition={{ duration: reduceMotion ? 0 : 0.18 }}
         className="flex flex-col items-center text-center"
       >
-        {surface === "desktop" ? <LogoMark className="mb-4 size-9" /> : null}
+        {surface === "desktop" ? <LogoMark className="mb-4 size-10" /> : null}
         <h2 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h2>
         <p
           id={descriptionId}
@@ -446,11 +446,11 @@ export function LoginDialog({ open, onOpenChange, onSuccess, surface = "modal" }
         aria-label={title}
         aria-describedby={descriptionId}
         data-slot="desktop-signin"
-        className="fixed inset-0 z-50 flex flex-col bg-[#0c0c0e] text-foreground select-none"
+        className="fixed inset-0 z-[60] flex flex-col bg-background text-foreground select-none"
       >
         <div className="desktop-drag-region h-10 shrink-0" />
-        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-          <div className="w-full max-w-[380px] rounded-xl border border-white/[0.08] bg-[#131316] px-7 py-8">
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-8">
+          <div className="w-full max-w-[360px]">
             {cardBody}
           </div>
         </div>
