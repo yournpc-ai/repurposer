@@ -536,8 +536,25 @@ def test_camera_focus_clip_id_computes_exact_pan_and_validates_errors():
     assert pan_anim.keyframes[0].value == (0.0, 0.0)
     expected_cx = 1440.0 / 1920.0
     expected_cy = 260.0 / 1080.0
-    expected_pan = ((0.5 - expected_cx) * 1920.0 * 1.8, (0.5 - expected_cy) * 1080.0 * 1.8)
+    max_pan_x = (1.8 - 1.0) * 1920.0 / 2.0
+    max_pan_y = (1.8 - 1.0) * 1080.0 / 2.0
+    expected_pan = (
+        max(-max_pan_x, min(max_pan_x, (0.5 - expected_cx) * 1920.0 * 1.8)),
+        max(-max_pan_y, min(max_pan_y, (0.5 - expected_cy) * 1080.0 * 1.8)),
+    )
     assert pan_anim.keyframes[1].value == pytest.approx(expected_pan)
+
+    # Edge-safe pan clamp: zoom=1.0 with off-center focus_xy must stay (0, 0) so no black bar appears.
+    neutral_cam = build_camera_track(
+        content,
+        [
+            {"at_seconds": 0.0, "zoom": 1.0, "focus_xy": (0.5, 0.45)},
+            {"at_seconds": 1.0, "zoom": 1.06, "focus_xy": (0.5, 0.45)},
+        ],
+    )
+    neutral_pan = next(a for a in neutral_cam.animations if a.property == "camera.pan")
+    assert neutral_pan.keyframes[0].value == pytest.approx((0.0, 0.0))
+    assert neutral_pan.keyframes[1].value == pytest.approx((0.0, 0.03 * 1080.0))
 
     # Reject unknown focus_clip_id
     with pytest.raises(ValueError, match="was not found"):

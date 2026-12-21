@@ -147,7 +147,16 @@ def build_camera_track(
         x, y = state["focus_xy"]
         zoom = state["zoom"]
         # Pan precedes the camera rotations, so a centered focus remains centered under tilt.
-        pan = ((0.5 - x) * settings.width * zoom, (0.5 - y) * settings.height * zoom)
+        # Clamp pan to the zoomed viewport overhang so full-bleed footage never pulls away
+        # from canvas edges and exposes black bars (e.g. zoom=1.0 with focus_xy != 0.5).
+        max_pan_x = max(0.0, (zoom - 1.0) * settings.width / 2.0)
+        max_pan_y = max(0.0, (zoom - 1.0) * settings.height / 2.0)
+        raw_pan_x = (0.5 - x) * settings.width * zoom
+        raw_pan_y = (0.5 - y) * settings.height * zoom
+        pan = (
+            max(-max_pan_x, min(max_pan_x, raw_pan_x)),
+            max(-max_pan_y, min(max_pan_y, raw_pan_y)),
+        )
         easing = _key_easing(shot)
         for prop in ("zoom", "pan", "rotation", "rotate_x", "rotate_y"):
             value = pan if prop == "pan" else state[prop]

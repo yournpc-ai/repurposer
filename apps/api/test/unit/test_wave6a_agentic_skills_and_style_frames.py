@@ -335,7 +335,7 @@ def test_wave7b_tailwind_default_and_talking_head_craft_defaults():
     assert "Tailwind CSS v4" in th
     assert "默认优先使用圆形头肩画中画" in th
     assert "逐拍揭示" in th
-    assert "纯人声优先（默认推荐）" in th
+    assert "纯人声优先（默认推荐，零 BGM）" in th
 
     ad = (_API_ROOT / "app" / "skills" / "minimalist-product-ad" / "SKILL.md").read_text(encoding="utf-8")
     assert "Tailwind CSS v4" in ad
