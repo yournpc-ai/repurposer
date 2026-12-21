@@ -35,6 +35,15 @@ interface WaitingPoll {
   corsHeaders: Record<string, string>
 }
 
+interface ExtensionClient {
+  id: string
+  lastSeenMs: number
+  youtubeSignedIn: boolean
+  xSignedIn: boolean
+  waitingPoll: WaitingPoll | null
+  queue: QueuedRpc[]
+}
+
 function isAllowedExtensionRequest(req: IncomingMessage): boolean {
   if (req.headers["x-rookie-extension"] !== "1") return false
   const origin = req.headers.origin
@@ -60,22 +69,20 @@ async function readJsonBody(req: IncomingMessage, maxBytes = 2 * 1024 * 1024): P
 /**
  * Pure zero-dependency loopback HTTP long-poll RPC bridge for Rookie Browser Companion (MV3).
  *
+ * - Supports multiple simultaneous Chrome profiles / extension workers keyed by `cid` without
+ *   kicking each other's long-polls (eliminating multi-profile 204 ping-pong flickering).
+ * - Aggregates platform login booleans across active clients and routes `scout` / `open_reply`
+ *   to a client signed into the requested platform.
  * - Binds strictly to `127.0.0.1:<port>` (default 47318) and validates `X-Rookie-Extension` +
  *   `chrome-extension://` Origin so arbitrary web pages can never talk to it.
- * - Cookies never leave Chrome; the extension only reports login booleans and executes
- *   tab-scoped `scout` / `open_reply` actions inside the user's real Chrome session.
  */
 export class ExtensionBridgeServer {
   private server: Server | null = null
   private actualPort: number
   private readonly requestedPort: number
   private readonly onChanged?: (snap: ExtensionLiveSnapshot) => void
-  private readonly queue: QueuedRpc[] = []
+  private readonly clients = new Map<string, ExtensionClient>()
   private readonly pending = new Map<string, PendingReply>()
-  private waitingPoll: WaitingPoll | null = null
-  private lastSeenMs = 0
-  private youtubeSignedIn = false
-  private xSignedIn = false
   private staleTimer: NodeJS.Timeout | null = null
   private lastEmittedConnected = false
   private lastEmittedYt = false
@@ -91,19 +98,47 @@ export class ExtensionBridgeServer {
     return this.actualPort
   }
 
+  private activeClients(now = Date.now()): ExtensionClient[] {
+    const active: ExtensionClient[] = []
+    for (const [id, client] of this.clients.entries()) {
+      const alive = Boolean(client.waitingPoll) || (client.lastSeenMs > 0 && now - client.lastSeenMs < 45_000)
+      if (alive) {
+        active.push(client)
+      } else {
+        this.clients.delete(id)
+      }
+    }
+    return active
+  }
+
   getSnapshot(): ExtensionLiveSnapshot {
-    const connected = this.isConnected()
+    const active = this.activeClients()
+    if (active.length === 0) {
+      return {
+        connected: false,
+        youtubeSignedIn: false,
+        xSignedIn: false,
+        lastSeenAt: null,
+      }
+    }
+    let latestMs = 0
+    let yt = false
+    let x = false
+    for (const c of active) {
+      if (c.lastSeenMs > latestMs) latestMs = c.lastSeenMs
+      if (c.youtubeSignedIn) yt = true
+      if (c.xSignedIn) x = true
+    }
     return {
-      connected,
-      youtubeSignedIn: connected ? this.youtubeSignedIn : false,
-      xSignedIn: connected ? this.xSignedIn : false,
-      lastSeenAt: this.lastSeenMs > 0 ? new Date(this.lastSeenMs).toISOString() : null,
+      connected: true,
+      youtubeSignedIn: yt,
+      xSignedIn: x,
+      lastSeenAt: latestMs > 0 ? new Date(latestMs).toISOString() : null,
     }
   }
 
   isConnected(): boolean {
-    if (this.waitingPoll) return true
-    return this.lastSeenMs > 0 && Date.now() - this.lastSeenMs < 45_000
+    return this.activeClients().length > 0
   }
 
   private maybeNotifyChange(): void {
@@ -118,6 +153,36 @@ export class ExtensionBridgeServer {
       this.lastEmittedX = snap.xSignedIn
       this.onChanged?.(snap)
     }
+  }
+
+  private pickTargetClient(platform?: CommunityPlatform): ExtensionClient | null {
+    const active = this.activeClients()
+    if (active.length === 0) return null
+    const score = (c: ExtensionClient) => {
+      let s = 0
+      if (platform === "x" && c.xSignedIn) s += 10
+      if (platform === "youtube" && c.youtubeSignedIn) s += 10
+      if (c.waitingPoll) s += 4
+      return s
+    }
+    active.sort((a, b) => score(b) - score(a) || b.lastSeenMs - a.lastSeenMs)
+    return active[0] ?? null
+  }
+
+  private getOrCreateClient(clientId: string): ExtensionClient {
+    let client = this.clients.get(clientId)
+    if (!client) {
+      client = {
+        id: clientId,
+        lastSeenMs: Date.now(),
+        youtubeSignedIn: false,
+        xSignedIn: false,
+        waitingPoll: null,
+        queue: [],
+      }
+      this.clients.set(clientId, client)
+    }
+    return client
   }
 
   async start(): Promise<number> {
@@ -174,24 +239,26 @@ export class ExtensionBridgeServer {
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${this.actualPort}`)
 
     if (req.method === "GET" && url.pathname === "/poll") {
-      this.lastSeenMs = Date.now()
+      const clientId = (url.searchParams.get("cid") || origin || "default").slice(0, 128)
+      const client = this.getOrCreateClient(clientId)
+      client.lastSeenMs = Date.now()
       const yt = url.searchParams.get("yt")
       const x = url.searchParams.get("x")
-      if (yt === "1" || yt === "0") this.youtubeSignedIn = yt === "1"
-      if (x === "1" || x === "0") this.xSignedIn = x === "1"
+      if (yt === "1" || yt === "0") client.youtubeSignedIn = yt === "1"
+      if (x === "1" || x === "0") client.xSignedIn = x === "1"
 
-      // Release any previous hanging poll cleanly
-      if (this.waitingPoll) {
-        clearTimeout(this.waitingPoll.timer)
-        if (!this.waitingPoll.res.writableEnded) {
-          this.waitingPoll.res.writeHead(204, corsHeaders)
-          this.waitingPoll.res.end()
+      // Release any previous hanging poll ONLY for this same clientId
+      if (client.waitingPoll) {
+        clearTimeout(client.waitingPoll.timer)
+        if (!client.waitingPoll.res.writableEnded) {
+          client.waitingPoll.res.writeHead(204, client.waitingPoll.corsHeaders)
+          client.waitingPoll.res.end()
         }
-        this.waitingPoll = null
+        client.waitingPoll = null
       }
 
-      if (this.queue.length > 0) {
-        const next = this.queue.shift()!
+      if (client.queue.length > 0) {
+        const next = client.queue.shift()!
         res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders })
         res.end(JSON.stringify(next))
         this.maybeNotifyChange()
@@ -199,8 +266,8 @@ export class ExtensionBridgeServer {
       }
 
       const timer = setTimeout(() => {
-        if (this.waitingPoll?.res === res) {
-          this.waitingPoll = null
+        if (client.waitingPoll?.res === res) {
+          client.waitingPoll = null
         }
         if (!res.writableEnded) {
           res.writeHead(204, corsHeaders)
@@ -209,11 +276,11 @@ export class ExtensionBridgeServer {
       }, 20_000)
       timer.unref()
 
-      this.waitingPoll = { res, timer, corsHeaders }
+      client.waitingPoll = { res, timer, corsHeaders }
       req.on("close", () => {
-        if (this.waitingPoll?.res === res) {
-          clearTimeout(this.waitingPoll.timer)
-          this.waitingPoll = null
+        if (client.waitingPoll?.res === res) {
+          clearTimeout(client.waitingPoll.timer)
+          client.waitingPoll = null
         }
       })
       this.maybeNotifyChange()
@@ -221,10 +288,12 @@ export class ExtensionBridgeServer {
     }
 
     if (req.method === "POST" && url.pathname === "/reply") {
-      this.lastSeenMs = Date.now()
       void readJsonBody(req)
         .then((body) => {
-          const msg = (body ?? {}) as { id?: string; ok?: boolean; result?: unknown; error?: string }
+          const msg = (body ?? {}) as { id?: string; cid?: string; ok?: boolean; result?: unknown; error?: string }
+          if (msg.cid && this.clients.has(msg.cid)) {
+            this.clients.get(msg.cid)!.lastSeenMs = Date.now()
+          }
           const entry = msg.id ? this.pending.get(msg.id) : undefined
           if (entry && msg.id) {
             this.pending.delete(msg.id)
@@ -249,9 +318,10 @@ export class ExtensionBridgeServer {
   request<T>(
     method: string,
     params: Record<string, unknown>,
-    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+    options: { timeoutMs?: number; signal?: AbortSignal; platform?: CommunityPlatform } = {},
   ): Promise<T> {
-    if (!this.isConnected()) {
+    const client = this.pickTargetClient(options.platform)
+    if (!client) {
       return Promise.reject(new Error("Rookie Chrome extension is not connected."))
     }
     if (options.signal?.aborted) {
@@ -294,9 +364,9 @@ export class ExtensionBridgeServer {
       })
 
       const rpc: QueuedRpc = { id, method, params }
-      if (this.waitingPoll && !this.waitingPoll.res.writableEnded) {
-        const wp = this.waitingPoll
-        this.waitingPoll = null
+      if (client.waitingPoll && !client.waitingPoll.res.writableEnded) {
+        const wp = client.waitingPoll
+        client.waitingPoll = null
         clearTimeout(wp.timer)
         wp.res.writeHead(200, {
           "Content-Type": "application/json",
@@ -305,7 +375,7 @@ export class ExtensionBridgeServer {
         })
         wp.res.end(JSON.stringify(rpc))
       } else {
-        this.queue.push(rpc)
+        client.queue.push(rpc)
       }
     })
   }
@@ -319,7 +389,7 @@ export class ExtensionBridgeServer {
     return this.request<BrowserScoutResult>(
       "scout",
       { platform, query, maxResults },
-      { timeoutMs: 32_000, signal },
+      { timeoutMs: 32_000, signal, platform },
     )
   }
 
@@ -327,7 +397,7 @@ export class ExtensionBridgeServer {
     return this.request<{ opened: true; browser: "chrome" }>(
       "open_reply",
       { ...input },
-      { timeoutMs: 20_000 },
+      { timeoutMs: 20_000, platform: input.platform },
     )
   }
 
@@ -336,11 +406,14 @@ export class ExtensionBridgeServer {
       clearInterval(this.staleTimer)
       this.staleTimer = null
     }
-    if (this.waitingPoll) {
-      clearTimeout(this.waitingPoll.timer)
-      if (!this.waitingPoll.res.writableEnded) this.waitingPoll.res.end()
-      this.waitingPoll = null
+    for (const client of this.clients.values()) {
+      if (client.waitingPoll) {
+        clearTimeout(client.waitingPoll.timer)
+        if (!client.waitingPoll.res.writableEnded) client.waitingPoll.res.end()
+        client.waitingPoll = null
+      }
     }
+    this.clients.clear()
     for (const [id, entry] of this.pending) {
       clearTimeout(entry.timer)
       entry.reject(new Error("Extension bridge shutting down"))

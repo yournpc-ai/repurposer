@@ -1,5 +1,9 @@
 const BRIDGE_BASE = "http://127.0.0.1:47318"
 const ALARM_NAME = "rookie-bridge-keepalive"
+const CLIENT_ID =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `ext-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
 const YOUTUBE_LOGIN_COOKIES = new Set(["SID", "SAPISID", "__Secure-3PSID", "LOGIN_INFO"])
 const X_LOGIN_COOKIES = new Set(["auth_token", "twid"])
@@ -246,8 +250,10 @@ async function pollLoop() {
   try {
     while (polling) {
       try {
+        const startedAt = Date.now()
         const statusSnap = await checkPlatformStatus()
         const params = new URLSearchParams({
+          cid: CLIENT_ID,
           yt: statusSnap.youtube.signedIn ? "1" : "0",
           x: statusSnap.x.signedIn ? "1" : "0",
         })
@@ -257,6 +263,10 @@ async function pollLoop() {
         })
         if (res.status === 204) {
           lastConnected = true
+          // Guard against tight spin loops if a server ever returns 204 immediately.
+          if (Date.now() - startedAt < 1000) {
+            await delay(1500)
+          }
           continue
         }
         if (!res.ok) {
@@ -276,7 +286,7 @@ async function pollLoop() {
                 "Content-Type": "application/json",
                 "X-Rookie-Extension": "1",
               },
-              body: JSON.stringify({ id: rpc.id, ok: true, result }),
+              body: JSON.stringify({ id: rpc.id, cid: CLIENT_ID, ok: true, result }),
             })
           } catch (err) {
             await fetch(`${BRIDGE_BASE}/reply`, {
@@ -287,6 +297,7 @@ async function pollLoop() {
               },
               body: JSON.stringify({
                 id: rpc.id,
+                cid: CLIENT_ID,
                 ok: false,
                 error: err instanceof Error ? err.message : String(err),
               }),
