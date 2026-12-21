@@ -135,6 +135,11 @@ function formatCompactAge(
 export function useSidebarProjects(projectId: string | undefined, collapsed: boolean, enabled: boolean) {
   const [projects, setProjects] = useState<SidebarProject[]>([])
   const [projectsLoaded, setProjectsLoaded] = useState(false)
+  const initialLoadedRef = useRef(false)
+  const collapsedRef = useRef(collapsed)
+  collapsedRef.current = collapsed
+  const activeProjectIdRef = useRef(projectId)
+  activeProjectIdRef.current = projectId
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() =>
     projectId ? new Set([projectId]) : new Set(),
   )
@@ -221,7 +226,13 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
         }
       }
       if (localLatestByProject.size === 0) {
-        setProjects(parsed)
+        if (!initialLoadedRef.current && !collapsedRef.current && parsed.length > 0) {
+          const initialIds = parsed.slice(0, IDLE_PROJECT_LIMIT).map((p) => p.id)
+          const activePid = activeProjectIdRef.current
+          if (activePid && !initialIds.includes(activePid)) initialIds.push(activePid)
+          await Promise.all(initialIds.map((pid) => loadConversations(pid)))
+        }
+        if (sequence === projectRequest.current) setProjects(parsed)
         return
       }
 
@@ -247,13 +258,22 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
         const tb = Date.parse(b.updated_at ?? b.created_at ?? "") || 0
         return tb - ta
       })
-      setProjects(merged)
+      if (!initialLoadedRef.current && !collapsedRef.current && merged.length > 0) {
+        const initialIds = merged.slice(0, IDLE_PROJECT_LIMIT).map((p) => p.id)
+        const activePid = activeProjectIdRef.current
+        if (activePid && !initialIds.includes(activePid)) initialIds.push(activePid)
+        await Promise.all(initialIds.map((pid) => loadConversations(pid)))
+      }
+      if (sequence === projectRequest.current) setProjects(merged)
     } catch {
       // Keep existing project list on transient fetch error
     } finally {
-      if (sequence === projectRequest.current) setProjectsLoaded(true)
+      if (sequence === projectRequest.current) {
+        initialLoadedRef.current = true
+        setProjectsLoaded(true)
+      }
     }
-  }, [enabled])
+  }, [enabled, loadConversations])
 
   useEffect(() => {
     void loadProjects()
