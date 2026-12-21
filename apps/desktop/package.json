@@ -10,6 +10,7 @@
     "dev": "node scripts/build.mjs && electron .",
     "start": "electron .",
     "smoke": "node scripts/build.mjs && node scripts/smoke.mjs",
+    "smoke:auth": "node scripts/build.mjs && node scripts/smoke-auth.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test 'src/**/*.test.ts'"
   },

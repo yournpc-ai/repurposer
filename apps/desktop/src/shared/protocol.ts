@@ -2,10 +2,12 @@
 // apps/web mirrors these types with a local copy; there is no runtime coupling.
 
 export type { AgentEvent, ProviderId, ProviderStatus } from "../main/agents/types"
+export type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 export type { Automation, AutomationInput, AutomationRun, DaySummary, LeadPatch, LeadRecord } from "../main/ledger/store"
 export type { AutomationRunEvent } from "../main/tasks/service"
 
 import type { ProviderStatus } from "../main/agents/types"
+import type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 import type { Automation, AutomationInput, AutomationRun, DaySummary, LeadPatch, LeadRecord } from "../main/ledger/store"
 import type { AutomationRunEvent } from "../main/tasks/service"
 
@@ -22,6 +24,9 @@ export const IPC = {
   leadsList: "rookie:leads.list",
   leadsUpdate: "rookie:leads.update",
   leadsSummary: "rookie:leads.summary",
+  authStart: "rookie:auth.start",
+  authSession: "rookie:auth.session",
+  authError: "rookie:auth.error",
 } as const
 
 export interface DesktopEnv {
@@ -32,6 +37,12 @@ export interface DesktopEnv {
 
 export interface RookieDesktopBridge {
   readonly env: DesktopEnv
+  readonly auth: {
+    /** Opens OAuth in the system browser; the session returns through `onSession`. */
+    startBrowserLogin(provider: OAuthProvider): Promise<void>
+    onSession(listener: (session: AuthSession) => void): () => void
+    onError(listener: (reason: string) => void): () => void
+  }
   readonly agents: {
     listProviders(): Promise<ProviderStatus[]>
   }

@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import {
@@ -21,6 +21,7 @@ import { ADAPTERS } from "./agents/providers"
 import { AgentRunner } from "./agents/runner"
 import { loginShellEnv } from "./agents/shellEnv"
 import type { ProviderId } from "./agents/types"
+import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth"
 import * as v from "./ipc/validate"
 import { Ledger } from "./ledger/store"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
@@ -40,6 +41,15 @@ let tray: Tray | null = null
 let quitting = false
 let services: { ledger: Ledger; runner: AgentRunner; tasks: TaskService } | null = null
 let shutdown: "none" | "pending" | "done" = "none"
+let ready = false
+const queuedDeepLinks: string[] = []
+// A session that arrived while the window was not on a trusted page; delivered once it is.
+let undeliveredSession: AuthSession | null = null
+
+const desktopAuth = new DesktopAuth({
+  apiOrigin: config.apiOrigin,
+  openExternal: (url) => (isExternalWebUrl(url) || isTrustedUrl(url, config) ? shell.openExternal(url) : undefined),
+})
 
 function openExternally(url: string): void {
   if (isExternalWebUrl(url)) void shell.openExternal(url)
@@ -97,6 +107,9 @@ function createWindow(): BrowserWindow {
   })
 
   win.once("ready-to-show", () => win.show())
+  win.webContents.on("did-finish-load", () => {
+    if (undeliveredSession && sendToPage(IPC.authSession, undeliveredSession)) undeliveredSession = null
+  })
   win.webContents.on("did-fail-load", (_event, code, _desc, url, isMainFrame) => {
     if (isMainFrame && code !== ERR_ABORTED && !isOfflinePage(url)) showOffline(url || config.startUrl)
   })
@@ -178,6 +191,45 @@ function registerIpc(): void {
   handle(IPC.leadsList, (day) => svc().ledger.listLeads(v.optionalDay(day)))
   handle(IPC.leadsUpdate, (leadId, patch) => svc().ledger.updateLead(v.id(leadId, "leadId"), v.leadPatch(patch)))
   handle(IPC.leadsSummary, (day) => svc().ledger.summary(v.optionalDay(day)))
+  handle(IPC.authStart, async (provider) => {
+    if (provider !== "google" && provider !== "github") throw new Error("Unknown provider")
+    await desktopAuth.start(provider)
+  })
+}
+
+/** Send to the main window only while it shows a trusted Rookie page. */
+function sendToPage(channel: string, payload: unknown): boolean {
+  const contents = mainWindow?.webContents
+  if (!contents || contents.isDestroyed() || !isTrustedUrl(contents.getURL(), config)) return false
+  contents.send(channel, payload)
+  return true
+}
+
+function handleDeepLink(url: string): void {
+  if (!url.startsWith(`${AUTH_PROTOCOL}://`)) return
+  if (!ready) {
+    queuedDeepLinks.push(url)
+    return
+  }
+  void desktopAuth.handleCallback(url).then((outcome) => {
+    if (outcome.ok) {
+      showWindow()
+      if (!sendToPage(IPC.authSession, outcome.session)) undeliveredSession = outcome.session
+    } else if (outcome.matched) {
+      showWindow()
+      sendToPage(IPC.authError, outcome.reason)
+    }
+  })
+}
+
+function registerProtocol(): void {
+  // Unpackaged runs register the Electron binary plus this app's path; packaged builds
+  // declare the scheme in their bundle metadata.
+  if (process.defaultApp && process.argv[1]) {
+    app.setAsDefaultProtocolClient(AUTH_PROTOCOL, process.execPath, [resolve(process.argv[1])])
+  } else {
+    app.setAsDefaultProtocolClient(AUTH_PROTOCOL)
+  }
 }
 
 function broadcast(event: AutomationRunEvent): void {
@@ -203,7 +255,7 @@ function startServices(): void {
   services = { ledger, runner, tasks }
 }
 
-/** Stop running agents and close the ledger before the process exits. */
+/** Stop running agents and close the ledger before the process exits. Always finishes. */
 function onBeforeQuit(event: Electron.Event): void {
   quitting = true
   if (shutdown === "done" || !services) return
@@ -211,14 +263,26 @@ function onBeforeQuit(event: Electron.Event): void {
   if (shutdown === "pending") return
   shutdown = "pending"
   const { tasks, ledger } = services
+  const finish = () => {
+    if (shutdown === "done") return
+    try {
+      ledger.close()
+    } catch {
+      // Closing must never block quitting.
+    }
+    services = null
+    shutdown = "done"
+    // Cleanup is complete; exit directly. A second app.quit() after a prevented
+    // before-quit can stall on macOS with the tray alive.
+    app.exit(0)
+  }
+  const deadline = setTimeout(finish, 10_000)
   void tasks
     .dispose()
     .catch(() => undefined)
     .finally(() => {
-      ledger.close()
-      services = null
-      shutdown = "done"
-      app.quit()
+      clearTimeout(deadline)
+      finish()
     })
 }
 
@@ -233,7 +297,16 @@ function lockDownSession(): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on("second-instance", showWindow)
+  app.on("second-instance", (_event, argv) => {
+    showWindow()
+    const link = argv.find((arg) => arg.startsWith(`${AUTH_PROTOCOL}://`))
+    if (link) handleDeepLink(link)
+  })
+  // macOS delivers rookie:// links here, possibly before the app is ready.
+  app.on("open-url", (event, url) => {
+    event.preventDefault()
+    handleDeepLink(url)
+  })
   app.on("web-contents-created", (_event, contents) => guardContents(contents))
   app.on("before-quit", onBeforeQuit)
   app.on("activate", showWindow)
@@ -244,7 +317,11 @@ if (!app.requestSingleInstanceLock()) {
     lockDownSession()
     startServices()
     registerIpc()
+    registerProtocol()
     createTray()
     mainWindow = createWindow()
+    ready = true
+    const fromArgv = process.argv.find((arg) => arg.startsWith(`${AUTH_PROTOCOL}://`))
+    for (const link of [...queuedDeepLinks.splice(0), ...(fromArgv ? [fromArgv] : [])]) handleDeepLink(link)
   })
 }

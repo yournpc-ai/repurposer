@@ -2294,6 +2294,19 @@ const zh: Resources = {
     continueWithGithub: "使用 GitHub 登录",
     oauthFailed: "第三方登录未完成，请重试",
     legalNotice: "继续即表示你同意我们的<terms>服务条款</terms>和<privacy>隐私政策</privacy>。",
+    desktop: {
+      waitingTitle: "在浏览器中继续",
+      waitingBody: "已在浏览器中打开 {{provider}} 登录。完成后会自动回到 Rookie。",
+      reopenBrowser: "重新打开浏览器",
+    },
+  },
+  desktopAuth: {
+    title: "正在打开 Rookie…",
+    body: "已登录。请允许浏览器打开 Rookie 以完成登录。",
+    failedTitle: "登录未完成",
+    failedBody: "请回到 Rookie 重新登录。",
+    open: "打开 Rookie",
+    closeHint: "完成后可以关闭此页面。",
   },
   tour: {
     next: "下一步",

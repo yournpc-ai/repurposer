@@ -2374,6 +2374,19 @@ const en = {
     continueWithGithub: "Continue with GitHub",
     oauthFailed: "Sign-in couldn't be completed — please try again",
     legalNotice: "By continuing, you agree to our <terms>Terms of Service</terms> and <privacy>Privacy Policy</privacy>.",
+    desktop: {
+      waitingTitle: "Continue in your browser",
+      waitingBody: "We opened your browser to sign in with {{provider}}. When you're done, Rookie picks up here automatically.",
+      reopenBrowser: "Open browser again",
+    },
+  },
+  desktopAuth: {
+    title: "Opening Rookie…",
+    body: "You're signed in. Allow your browser to open Rookie to finish.",
+    failedTitle: "Sign-in didn't finish",
+    failedBody: "Go back to Rookie and try again.",
+    open: "Open Rookie",
+    closeHint: "You can close this tab afterwards.",
   },
   tour: {
     next: "Next",

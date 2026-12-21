@@ -22,6 +22,7 @@ import {
 } from "@/lib/googleOneTap"
 import { consumeLandingCreate } from "@/lib/landingCreate"
 import { AuthContext } from "@/lib/auth-context"
+import { desktopBridge } from "@/lib/desktop"
 import { LoginDialog } from "@/components/LoginDialog"
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -40,7 +41,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     pathname === "/" ||
     /^\/s\/[^/]+\/?$/.test(pathname) ||
     /^\/v\/[^/]+\/?$/.test(pathname) ||
-    /^\/(terms|privacy)\/?$/.test(pathname)
+    /^\/(terms|privacy)\/?$/.test(pathname) ||
+    /^\/desktop\/auth-complete\/?$/.test(pathname)
   const navigate = useNavigate()
 
   const refreshAuth = useCallback(() => {
@@ -112,6 +114,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })()
   }, [navigate, refreshAuth, t])
 
+  // Rookie Desktop: browser OAuth completes in the system browser, and the desktop app
+  // exchanges the PKCE-bound code and hands the session to this page.
+  useEffect(() => {
+    const auth = desktopBridge()?.auth
+    if (!auth) return
+    return auth.onSession(({ token: nextToken, user: nextUser }) => {
+      clearGoogleOneTapSuppression()
+      setAuth(nextToken, nextUser)
+      refreshAuth()
+      setLoginOpen(false)
+      const current = window.location.pathname
+      if (current === "/" || /^\/s\/[^/]+\/?$/.test(current)) void navigate({ to: "/home" })
+    })
+  }, [navigate, refreshAuth])
+
   // Any API call that answers 401 (expired/invalid token) clears auth silently
   // on public landing pages; only protected studio routes force re-login.
   useEffect(() => {
@@ -180,6 +197,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authed ||
       loginOpen ||
       exchangingOAuth ||
+      desktopBridge() !== null ||
       !shouldShowGoogleOneTap(pathname) ||
       isGoogleOneTapSuppressed()
     ) {

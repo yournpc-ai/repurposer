@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react"
 import { Trans, useTranslation } from "react-i18next"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { toast } from "sonner"
-import { ArrowLeft, ArrowRight, X } from "@/components/ui/icons"
+import { ArrowLeft, ArrowRight, ExternalLink, X } from "@/components/ui/icons"
 
 import { Button } from "@/components/ui/button-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
@@ -13,6 +13,7 @@ import { LEGAL_LINKS } from "@/components/landing/content"
 
 import { API_URL, apiPost, errorDetail } from "@/lib/api"
 import { setAuth } from "@/lib/auth"
+import { desktopBridge, type DesktopOAuthProvider } from "@/lib/desktop"
 import {
   fetchOAuthProviders,
   getCachedOAuthProviders,
@@ -78,6 +79,20 @@ export function LoginDialog({ open, onOpenChange, onSuccess }: LoginDialogProps)
   )
   const pending = useRef<AbortController | null>(null)
   const sentToThisEmail = sentTo !== null && sentTo === email.trim()
+  // Desktop app: OAuth runs in the system browser and returns through the rookie:// handler.
+  const [browserLogin, setBrowserLogin] = useState<DesktopOAuthProvider | null>(null)
+
+  useEffect(() => {
+    if (!open) setBrowserLogin(null)
+  }, [open])
+  useEffect(() => {
+    const auth = desktopBridge()?.auth
+    if (!auth) return
+    return auth.onError((reason) => {
+      setBrowserLogin(null)
+      if (reason !== "cancelled") toast.error(t("login.oauthFailed"))
+    })
+  }, [t])
 
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
@@ -110,6 +125,7 @@ export function LoginDialog({ open, onOpenChange, onSuccess }: LoginDialogProps)
       setCode("")
       setResendAt(0)
       setLoading(null)
+      setBrowserLogin(null)
     }
     onOpenChange(next)
   }
@@ -203,12 +219,22 @@ export function LoginDialog({ open, onOpenChange, onSuccess }: LoginDialogProps)
   )
 
   const isEmail = step === "email"
-  const title = t(isEmail ? "login.title" : "login.codeTitle")
+  const title = browserLogin ? t("login.desktop.waitingTitle") : t(isEmail ? "login.title" : "login.codeTitle")
   const complete = code.length === CODE_LENGTH
   const hasSocial = providers.google || providers.github
+  const providerName = browserLogin === "github" ? "GitHub" : "Google"
 
   const startOAuth = (provider: "google" | "github") => {
     if (typeof window === "undefined") return
+    const desktopAuth = desktopBridge()?.auth
+    if (desktopAuth) {
+      setBrowserLogin(provider)
+      desktopAuth.startBrowserLogin(provider).catch(() => {
+        setBrowserLogin(null)
+        toast.error(t("login.oauthFailed"))
+      })
+      return
+    }
     const nextPath = oauthNextPath(window.location.pathname)
     const origin = API_URL.trim().replace(/\/+$/, "") || window.location.origin
     window.location.assign(`${origin}/api/v1/auth/oauth/${provider}/start?next=${encodeURIComponent(nextPath)}`)
@@ -226,7 +252,7 @@ export function LoginDialog({ open, onOpenChange, onSuccess }: LoginDialogProps)
       <div className="overlay-surface relative max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[400px] overflow-y-auto rounded-xl border border-subtle px-7 pt-9 pb-7 text-foreground">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
-            key={step}
+            key={browserLogin ? "browser" : step}
             initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: reduceMotion ? 0 : -8 }}
@@ -238,7 +264,9 @@ export function LoginDialog({ open, onOpenChange, onSuccess }: LoginDialogProps)
               id={descriptionId}
               className="mt-2 max-w-[320px] text-sm leading-relaxed wrap-anywhere text-muted-foreground"
             >
-              {isEmail ? (
+              {browserLogin ? (
+                t("login.desktop.waitingBody", { provider: providerName })
+              ) : isEmail ? (
                 t("login.subtitle")
               ) : (
                 <Trans
@@ -248,7 +276,27 @@ export function LoginDialog({ open, onOpenChange, onSuccess }: LoginDialogProps)
                 />
               )}
             </p>
-            {isEmail ? (
+            {browserLogin ? (
+              <div className="mt-6 grid w-full gap-2.5">
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  className="w-full"
+                  icon={<ExternalLink className="size-4" />}
+                  onClick={() => startOAuth(browserLogin)}
+                >
+                  {t("login.desktop.reopenBrowser")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<ArrowLeft className="size-3.5" />}
+                  onClick={() => setBrowserLogin(null)}
+                >
+                  {t("login.backToSignIn")}
+                </Button>
+              </div>
+            ) : isEmail ? (
               <form
                 className="mt-6 grid w-full gap-3.5 text-left"
                 onSubmit={(e) => {

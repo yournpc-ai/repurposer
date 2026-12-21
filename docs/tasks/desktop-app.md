@@ -347,7 +347,7 @@ export interface RookieDesktopBridge {
 
 | 步骤 | 内容 | 状态 |
 |---|---|---|
-| 1 | 桌面壳：`apps/desktop` 接入 workspace，远程加载 `apps/web`，托盘常驻，受信 Origin 与顶层框架校验，外链交系统浏览器，断网重试页，权限默认拒绝，单实例 | 已落码。类型检查与 6 项安全单测通过；`pnpm --dir apps/desktop smoke` 对线上站点实机启动通过（顶层页有桥且冻结、无 Node 全局、弹窗被拒、不受信导航被拦）。**未运行**：登录后 Live 预览 iframe 与离线页的桥隔离、邮箱登录与框选回归 |
+| 1 | 桌面壳：`apps/desktop` 接入 workspace，远程加载 `apps/web`，托盘常驻，受信 Origin 与顶层框架校验，外链交系统浏览器，断网重试页，权限默认拒绝，单实例；桌面端系统浏览器 OAuth（RFC 8252 + PKCE S256 + `rookie://auth/callback` 回跳 + 登录等待态） | 已落码。桌面端类型检查与 41 项单测、API 16 项 OAuth 单测、Web 类型检查与 i18n/desktop 单测通过；`pnpm --dir apps/desktop smoke:auth` 7/7 实机通过（`rookie://` 唤起运行中实例、PKCE 交换、伪造与重放拦截、干净退出）；`pnpm --dir apps/desktop smoke` 15/15 通过。**未运行**：连接部署后的线上后端/前端走真实 Google 账号登录（需本分支前后端上线或连本地 API+Web 验证）、登录后 Live 预览 iframe 与离线页的桥隔离、框选回归 |
 | 2 | 本机 CLI 运行器：agy 与 Claude Code 适配、登录 shell 环境解析、环境变量白名单、进程树回收、超时与并发上限 | 已落码。**agy 实测通过**：`research` 权限下一次真实线索任务用时 146 秒、50,525 tokens，返回 2 条昨天的真实 Show HN 线索并通过校验。Claude Code 的解析与权限参数有单测，但**本机实测未通过**：本机 Claude Code 配置的模型 `k3.1-pro` 无法识别，需用户在 Claude Code 里改回可用模型。Codex 未安装，未接入 |
 | 3 | 桌面端台账（SQLite）、任务服务、内置「每日推广线索」、IPC 与入参校验 | 已落码。单测 33 项通过；`pnpm --dir apps/desktop smoke` 在模拟 Finder 启动的最小 PATH 下实机 14 项通过（找到 agy 与 Claude Code、内置任务已写入、每日汇总可读、非法入参被拒、内置任务不可删）。**未运行**：在桌面端里经 IPC 触发一次真实任务并入账 |
 | 4 | Automations 页面与一键开拍（由网页用自己的登录态建项并预填 Composer，M1 不把登录凭证交给主进程） | 未开始 |

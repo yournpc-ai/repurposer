@@ -1,11 +1,20 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 
-import { IPC, type AutomationRunEvent, type DesktopEnv, type RookieDesktopBridge } from "../shared/protocol"
+import { IPC, type AuthSession, type AutomationRunEvent, type DesktopEnv, type RookieDesktopBridge } from "../shared/protocol"
 
 const invoke =
   <T>(channel: string) =>
   (...args: unknown[]): Promise<T> =>
     ipcRenderer.invoke(channel, ...args) as Promise<T>
+
+/** Subscribe to a main-process event. Only the payload reaches page code, never the IpcRendererEvent. */
+function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
+  const handler = (_event: IpcRendererEvent, payload: T) => listener(payload)
+  ipcRenderer.on(channel, handler)
+  return () => {
+    ipcRenderer.removeListener(channel, handler)
+  }
+}
 
 function deepFreeze<T extends object>(value: T): T {
   for (const child of Object.values(value)) if (child && typeof child === "object") deepFreeze(child)
@@ -21,6 +30,11 @@ function expose(): void {
 
   const bridge: RookieDesktopBridge = deepFreeze({
     env: { ...env },
+    auth: {
+      startBrowserLogin: invoke(IPC.authStart),
+      onSession: (listener: (session: AuthSession) => void) => subscribe(IPC.authSession, listener),
+      onError: (listener: (reason: string) => void) => subscribe(IPC.authError, listener),
+    },
     agents: {
       listProviders: invoke(IPC.providers),
     },
@@ -31,14 +45,7 @@ function expose(): void {
       runNow: invoke(IPC.automationsRun),
       cancelRun: invoke(IPC.automationsCancel),
       listRuns: invoke(IPC.automationsRuns),
-      onRunEvent(listener: (event: AutomationRunEvent) => void) {
-        // Pass only the payload: the IpcRendererEvent must never reach page code.
-        const handler = (_event: IpcRendererEvent, payload: AutomationRunEvent) => listener(payload)
-        ipcRenderer.on(IPC.automationsEvent, handler)
-        return () => {
-          ipcRenderer.removeListener(IPC.automationsEvent, handler)
-        }
-      },
+      onRunEvent: (listener: (event: AutomationRunEvent) => void) => subscribe(IPC.automationsEvent, listener),
     },
     leads: {
       list: invoke(IPC.leadsList),

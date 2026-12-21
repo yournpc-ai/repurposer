@@ -116,7 +116,8 @@ try {
   }
 } finally {
   app.kill("SIGTERM")
-  await sleep(1500)
+  await Promise.race([new Promise((r) => app.once("exit", r)), sleep(12000)])
+  check("app quits cleanly", app.exitCode !== null || app.signalCode !== null)
   check("ledger file created in the isolated data dir", existsSync(join(userData, "desktop.db")))
   rmSync(userData, { recursive: true, force: true })
 }

@@ -1,7 +1,15 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { DEV_ORIGIN, PRODUCTION_ORIGIN, isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
+import { DEV_API_ORIGIN, DEV_ORIGIN, PRODUCTION_ORIGIN, isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
+
+test("API origin follows the site, dev web uses the local API", () => {
+  assert.equal(resolveShellConfig({}, true).apiOrigin, PRODUCTION_ORIGIN)
+  assert.equal(resolveShellConfig({}, false).apiOrigin, DEV_API_ORIGIN)
+  assert.equal(resolveShellConfig({ ROOKIE_DESKTOP_URL: `${PRODUCTION_ORIGIN}/home` }, false).apiOrigin, PRODUCTION_ORIGIN)
+  assert.equal(resolveShellConfig({ ROOKIE_DESKTOP_API_URL: "http://127.0.0.1:9000" }, false).apiOrigin, "http://127.0.0.1:9000")
+  assert.equal(resolveShellConfig({ ROOKIE_DESKTOP_API_URL: "http://evil.example" }, true).apiOrigin, PRODUCTION_ORIGIN)
+})
 
 test("packaged app defaults to the production origin only", () => {
   const config = resolveShellConfig({}, true)
