@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useAuth } from "@/lib/auth-context"
-import type { AuthUser } from "@/lib/auth"
-import { apiGet, apiPut } from "@/lib/api"
+import { clearAuth, type AuthUser } from "@/lib/auth"
+import { apiFetch, apiGet, apiPut } from "@/lib/api"
+import { useDesktopShell } from "@/lib/desktop"
+import { disableGoogleAutoSelect } from "@/lib/googleOneTap"
 import { Button } from "@/components/ui/button-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { Avatar } from "@/components/ui/avatar-clean"
@@ -10,9 +12,11 @@ import { Info } from "@/components/ui/icons"
 
 export function ProfileSection() {
   const { t } = useTranslation()
-  const { user, updateUser } = useAuth()
+  const { isDesktop } = useDesktopShell()
+  const { user, updateUser, refreshAuth } = useAuth()
   const [draft, setDraft] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
   const latest = useRef(updateUser)
   latest.current = updateUser
   const edits = useRef(0)
@@ -86,13 +90,35 @@ export function ProfileSection() {
         </form>
         <div className="settings-row">
           <span>{t("settings.email")}</span>
-          <TextField
-            aria-label={t("settings.email")}
-            className="settings-field"
-            size="sm"
-            value={user?.email ?? ""}
-            readOnly
-          />
+          <div className="flex min-w-0 items-center gap-2">
+            <TextField
+              aria-label={t("settings.email")}
+              className="settings-field"
+              size="sm"
+              value={user?.email ?? ""}
+              readOnly
+            />
+            {isDesktop ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={signingOut}
+                onClick={async () => {
+                  setSigningOut(true)
+                  try {
+                    await apiFetch("/api/v1/auth/logout", { method: "POST" }).catch(() => null)
+                    disableGoogleAutoSelect()
+                    clearAuth()
+                    refreshAuth()
+                  } finally {
+                    setSigningOut(false)
+                  }
+                }}
+              >
+                {t("common.logout")}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
     </>

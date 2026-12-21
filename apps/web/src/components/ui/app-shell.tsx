@@ -256,6 +256,8 @@ export type AppShellProps = {
   children: ReactNode;
   /** Embedded settings navigation: a static heading, section search and no account footer. */
   dialogSidebarTitle?: string;
+  /** Optional pinned footer rendered at the bottom of a dialog sidebar (e.g. Desktop Settings user card). */
+  sidebarFooter?: ReactNode;
   labels?: Partial<Record<"search" | "navigate" | "open" | "close" | "collapse" | "expand" | "resize" | "empty" | "navigateHint" | "openHint", string>>;
   /** Label of the menu item or project that is open */
   active?: string;
@@ -330,6 +332,7 @@ export type AppShellProps = {
 export function AppShell({
   children,
   dialogSidebarTitle,
+  sidebarFooter,
   labels = {},
   active,
   onNavigate,
@@ -914,6 +917,9 @@ export function AppShell({
 
             {!railNav && accountMenu}
           </div>}
+          {dialogSidebarTitle && sidebarFooter && (
+            <div className="ui-au-shell-side__foot">{sidebarFooter}</div>
+          )}
     </>
   );
 

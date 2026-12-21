@@ -188,9 +188,11 @@ export function AppSidebar({
             <span className="ui-as-side__label truncate">{t("common.settings")}</span>
           </button>
         ) : (
-          <SidebarDiscordLink expanded={expanded} />
+          <>
+            <SidebarDiscordLink expanded={expanded} />
+            <AccountMenu expanded={expanded} />
+          </>
         )}
-        <AccountMenu expanded={expanded} />
       </div>
     </StudioSidebar>
   )

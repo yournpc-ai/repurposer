@@ -11,9 +11,12 @@ import {
   UserIcon,
 } from "@hugeicons/core-free-icons"
 import { AppShell } from "@/components/ui/app-shell"
+import { Avatar } from "@/components/ui/avatar-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
+import { useAuth } from "@/lib/auth-context"
 import { useDesktopShell } from "@/lib/desktop"
+import { cn } from "@/lib/utils"
 import { useAccountSettings } from "./account-settings-context"
 import { ProfileSection } from "./ProfileSection"
 import { PreferencesSection } from "./PreferencesSection"
@@ -84,13 +87,19 @@ export default function SettingsScreen({
 }) {
   const { t } = useTranslation()
   const { isDesktop } = useDesktopShell()
+  const { user } = useAuth()
   const { data, failed, reload } = useAccountSettings()
   const page = useRef<HTMLDivElement>(null)
   const resolvedSection: SettingsSectionId = !isDesktop && section === "localModels" ? "personal" : section
   const active = sections[resolvedSection]
   const Body = active.body
   const visibleGroups = [
-    { title: "settings.personalGroup", ids: ["profile", "personal", "notifications", "security"] as const },
+    {
+      title: "settings.personalGroup",
+      ids: (isDesktop
+        ? ["personal", "notifications", "security"]
+        : ["profile", "personal", "notifications", "security"]) as readonly SettingsSectionId[],
+    },
     {
       title: "settings.studioGroup",
       ids: (isDesktop
@@ -102,6 +111,32 @@ export default function SettingsScreen({
     label: t(group.title),
     items: group.ids.map((id) => ({ id, label: t(sections[id].title), icon: sections[id].icon })),
   }))
+  const userName = user?.name || user?.email || t("common.guest")
+  const desktopUserFooter = isDesktop ? (
+    <button
+      type="button"
+      onClick={() => onSectionChange("profile")}
+      aria-current={resolvedSection === "profile" ? "page" : undefined}
+      className={cn(
+        "flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors",
+        resolvedSection === "profile"
+          ? "border-foreground/20 bg-foreground/[0.06] text-foreground"
+          : "border-transparent text-foreground/85 hover:bg-foreground/[0.04]",
+      )}
+    >
+      <Avatar name={userName} size={32} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] leading-tight font-medium text-foreground">
+          {userName}
+        </span>
+        {user?.email ? (
+          <span className="mt-0.5 block truncate text-[11px] leading-tight text-muted-foreground">
+            {user.email}
+          </span>
+        ) : null}
+      </span>
+    </button>
+  ) : undefined
   useLayoutEffect(() => {
     page.current?.closest("main")?.scrollTo({ top: 0 })
   }, [section])
@@ -114,6 +149,7 @@ export default function SettingsScreen({
       projects={[]}
       setup={[]}
       dialogSidebarTitle={t("settings.title")}
+      sidebarFooter={desktopUserFooter}
       active={t(active.title)}
       sidebarWidth={{ default: 220, min: 180, max: 300 }}
       labels={{
