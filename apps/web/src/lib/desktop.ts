@@ -51,6 +51,7 @@ export interface DesktopCliModelOption {
   description: string
   speed: number
   quality: number
+  efforts?: Array<"low" | "medium" | "high" | "xhigh" | "max">
 }
 
 export interface DesktopCliQuotaWindow {
@@ -89,6 +90,7 @@ export interface DesktopEnabledLocalModel {
   description: string
   speed: number
   quality: number
+  efforts?: Array<"low" | "medium" | "high" | "xhigh" | "max">
   quota?: DesktopCliQuotaBucket
 }
 

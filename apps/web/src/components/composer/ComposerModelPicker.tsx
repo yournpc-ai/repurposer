@@ -109,6 +109,7 @@ export function ComposerModelPicker({
         sourceLabel: item.providerName,
         costLabel: t("composer.modelPicker.freeChatCredits"),
         contextLabel: contextLabelFor(item.model),
+        efforts: item.efforts,
         quota: item.quota,
         isLocalCli: true,
       }))
@@ -146,6 +147,7 @@ export function ComposerModelPicker({
         speed: profile?.speed,
         quality: profile?.quality,
         cost: usdRate !== undefined ? Math.max(1, Math.round((5 * usdRate) / cloudMaxRate)) : undefined,
+        efforts: ["low", "medium", "high", "xhigh", "max"],
         isLocalCli: false,
       }
     })

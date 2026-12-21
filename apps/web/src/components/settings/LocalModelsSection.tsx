@@ -148,7 +148,7 @@ function CliProviderCard({
                 disabled={testing}
                 onClick={() => void testCli()}
                 title={t("localModels.testConnection")}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/15 dark:text-emerald-400"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full! border! border-emerald-500/30! bg-emerald-500/10! px-3! text-xs font-medium text-emerald-600! transition-colors hover:bg-emerald-500/15! dark:text-emerald-400!"
               >
                 <Check className="size-3.5" />
                 {t(testing ? "localModels.testing" : "localModels.connected")}
@@ -224,7 +224,7 @@ function CliProviderCard({
           <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
             {t("localModels.enabledModels")}
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {provider.availableModels.map((m) => {
               const active = provider.enabledModels.includes(m.id)
               return (
@@ -233,10 +233,10 @@ function CliProviderCard({
                   type="button"
                   onClick={() => void toggleModel(m.id)}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors",
+                    "inline-flex items-center gap-1.5 rounded-full! border! px-3! py-1! text-xs transition-colors",
                     active
-                      ? "border-foreground/30 bg-foreground/10 text-foreground"
-                      : "border-subtle bg-transparent text-muted-foreground hover:border-foreground/20 hover:text-foreground",
+                      ? "border-foreground/30! bg-foreground/[0.08]! font-medium text-foreground!"
+                      : "border-border/80! bg-transparent! text-muted-foreground! hover:border-foreground/25! hover:bg-foreground/[0.03]! hover:text-foreground!",
                   )}
                 >
                   {active ? <Check className="size-3" /> : <Plus className="size-3 opacity-60" />}
@@ -249,7 +249,7 @@ function CliProviderCard({
                 key={modelId}
                 type="button"
                 onClick={() => void toggleModel(modelId)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-foreground/30 bg-foreground/10 px-2.5 py-1 font-mono text-xs text-foreground transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-full! border! border-foreground/30! bg-foreground/[0.08]! px-3! py-1! font-mono text-xs font-medium text-foreground! transition-colors"
               >
                 <Check className="size-3" />
                 <span>{modelId}</span>
@@ -481,7 +481,7 @@ function ProviderCard({
           <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
             {t("localModels.enabledModels")}
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {provider.availableModels.map((m) => {
               const active = provider.enabledModels.includes(m.id)
               return (
@@ -490,10 +490,10 @@ function ProviderCard({
                   type="button"
                   onClick={() => void toggleModel(m.id)}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors",
+                    "inline-flex items-center gap-1.5 rounded-full! border! px-3! py-1! text-xs transition-colors",
                     active
-                      ? "border-foreground/30 bg-foreground/10 text-foreground"
-                      : "border-subtle bg-transparent text-muted-foreground hover:border-foreground/20 hover:text-foreground",
+                      ? "border-foreground/30! bg-foreground/[0.08]! font-medium text-foreground!"
+                      : "border-border/80! bg-transparent! text-muted-foreground! hover:border-foreground/25! hover:bg-foreground/[0.03]! hover:text-foreground!",
                   )}
                 >
                   {active ? <Check className="size-3" /> : <Plus className="size-3 opacity-60" />}
@@ -506,7 +506,7 @@ function ProviderCard({
                 key={modelId}
                 type="button"
                 onClick={() => void toggleModel(modelId)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-foreground/30 bg-foreground/10 px-2.5 py-1 font-mono text-xs text-foreground transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-full! border! border-foreground/30! bg-foreground/[0.08]! px-3! py-1! font-mono text-xs font-medium text-foreground! transition-colors"
               >
                 <Check className="size-3" />
                 <span>{modelId}</span>
@@ -601,20 +601,23 @@ export function LocalModelsSection() {
 
       {/* CLI subscriptions first — zero API key required (Antigravity Gemini / Claude Code) */}
       <div className="settings-group">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <h4 className="!mb-0.5">{t("localModels.cliGroup")}</h4>
-            <p className="text-xs text-muted-foreground">{t("localModels.cliHint")}</p>
+        <div className="mb-3 flex items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <h4 className="!mb-1">{t("localModels.cliGroup")}</h4>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("localModels.cliHint")}</p>
           </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<RefreshCw className={cn("size-3.5", scanningCli && "animate-spin")} />}
-            disabled={scanningCli}
-            onClick={() => void loadAll(true)}
-          >
-            {t("localModels.rescan")}
-          </Button>
+          <div className="shrink-0">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="whitespace-nowrap"
+              icon={<RefreshCw className={cn("size-3.5", scanningCli && "animate-spin")} />}
+              disabled={scanningCli}
+              onClick={() => void loadAll(true)}
+            >
+              {t("localModels.rescan")}
+            </Button>
+          </div>
         </div>
         <div className="flex flex-col gap-3">
           {cliProviders.length > 0 && cliProviders.every((p) => p.scanned === false) ? (

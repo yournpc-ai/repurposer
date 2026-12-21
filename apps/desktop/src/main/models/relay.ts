@@ -315,14 +315,22 @@ export class LocalModelRelay {
       return
     }
     mkdirSync(this.workRoot, { recursive: true, mode: 0o700 })
+    const resolved = this.cliStore?.resolveModelForEffort(
+      cli,
+      model || undefined,
+      typeof effort === "string" && effort ? effort : undefined,
+    ) ?? {
+      model: model || undefined,
+      effort: typeof effort === "string" && effort ? effort : undefined,
+    }
     const handle = this.runner.run(
       {
         provider: cli,
         prompt,
         cwd: this.workRoot,
         access: "chat",
-        model: model || undefined,
-        effort: typeof effort === "string" && effort ? effort : undefined,
+        model: resolved.model,
+        effort: resolved.effort,
         jsonSchema: jsonSchema && typeof jsonSchema === "object" ? jsonSchema : undefined,
         timeoutSec: 240,
       },

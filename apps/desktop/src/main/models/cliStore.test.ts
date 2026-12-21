@@ -7,20 +7,38 @@ import test from "node:test"
 import type { AgentRunner } from "../agents/runner"
 import { LocalCliModelStore, matchQuotaForModel, parseAgyModelsOutput, parseAgyUsageOutput } from "./cliStore"
 
-test("parseAgyModelsOutput parses tab-separated agy models lines cleanly", () => {
+test("parseAgyModelsOutput collapses effort variants into unique model families with exact CLI effort tiers", () => {
   const sample = [
     "Fetching available models...",
-    "gemini-4-neon-high\tGemini Neon (High)",
-    "gemini-4-carbon-medium\tGemini Carbon (Medium)",
-    "claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+    "gemini-4-neon-high            Gemini Neon (High)",
+    "gemini-4-neon-xhigh           Gemini Neon (XHigh)",
+    "gemini-4-neon-medium          Gemini Neon (Medium)",
+    "gemini-4-neon-low             Gemini Neon (Low)",
+    "gemini-4-carbon-medium        Gemini Carbon (Medium)",
+    "gemini-4-carbon-high          Gemini Carbon (High)",
+    "gemini-4-carbon-low           Gemini Carbon (Low)",
+    "gemini-pro-orchestrator-neon  Orchestrator (Neon)",
+    "claude-opus-5-5-low           Claude Opus 5.5 (Low)",
+    "claude-opus-5-5-medium        Claude Opus 5.5 (Medium)",
+    "claude-opus-5-5-high          Claude Opus 5.5 (High)",
     "",
   ].join("\n")
 
   const models = parseAgyModelsOutput(sample)
-  assert.equal(models.length, 3)
+  assert.equal(models.length, 4)
   assert.equal(models[0]?.id, "gemini-4-neon-high")
   assert.equal(models[0]?.name, "Gemini Neon")
-  assert.equal(models[2]?.id, "claude-opus-5-5-high")
+  assert.deepEqual(models[0]?.efforts, ["low", "medium", "high", "xhigh"])
+  assert.equal(models[0]?.effortModelIds?.xhigh, "gemini-4-neon-xhigh")
+
+  assert.equal(models[1]?.name, "Gemini Carbon")
+  assert.deepEqual(models[1]?.efforts, ["low", "medium", "high"])
+
+  assert.equal(models[2]?.name, "Orchestrator (Neon)")
+  assert.equal(models[2]?.efforts, undefined)
+
+  assert.equal(models[3]?.id, "claude-opus-5-5-high")
+  assert.deepEqual(models[3]?.efforts, ["low", "medium", "high"])
 })
 
 test("LocalCliModelStore does not scan or enable models until explicitly authorized via forceRefresh", async () => {

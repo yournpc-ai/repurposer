@@ -26,12 +26,28 @@ export interface DesktopPickerModel {
   speed?: number
   quality?: number
   cost?: number
+  efforts?: ReasoningEffort[]
   quota?: DesktopCliQuotaBucket
   isLocalCli?: boolean
 }
 
-const EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"]
+const EFFORT_ORDER: readonly ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"]
 const STRENGTH_COLS = ["speed", "quality", "cost"] as const
+
+function clampEffortToAllowed(effort: ReasoningEffort, allowed: readonly ReasoningEffort[]): ReasoningEffort {
+  if (allowed.includes(effort)) return effort
+  const targetIdx = EFFORT_ORDER.indexOf(effort)
+  let best = allowed[0]!
+  let bestDist = Infinity
+  for (const candidate of allowed) {
+    const dist = Math.abs(EFFORT_ORDER.indexOf(candidate) - targetIdx)
+    if (dist < bestDist) {
+      best = candidate
+      bestDist = dist
+    }
+  }
+  return best
+}
 
 const clampRating = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(5, Math.round(n * 2) / 2)) : 0)
 
@@ -341,9 +357,11 @@ export function DesktopModelPicker({
         )}
       >
         <span className="max-w-[150px] truncate">{selected?.name ?? value}</span>
-        <span className="text-[11px] font-normal text-muted-foreground">
-          {t(`composer.reasoningEffort.options.${effort}.label`)}
-        </span>
+        {selected?.efforts && selected.efforts.length > 0 ? (
+          <span className="text-[11px] font-normal text-muted-foreground">
+            {t(`composer.reasoningEffort.options.${clampEffortToAllowed(effort, selected.efforts)}.label`)}
+          </span>
+        ) : null}
         <ChevronDown className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-180")} />
       </button>
 
@@ -513,38 +531,51 @@ export function DesktopModelPicker({
                         ) : null}
                       </div>
 
-                      {/* Reasoning effort selector right inside the model hover card */}
-                      <div className="border-t border-subtle pt-2">
-                        <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                          <span className="text-muted-foreground">{t("composer.reasoningEffort.title")}</span>
-                          <span className="font-medium text-foreground">
-                            {t(`composer.reasoningEffort.options.${effort}.label`)}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-5 gap-0.5 rounded-lg bg-foreground/[0.05] p-0.5">
-                          {EFFORTS.map((lvl) => {
-                            const active = effort === lvl
+                      {/* Reasoning effort selector — only renders exact tiers reported by this model/CLI */}
+                      {activeHovered.efforts && activeHovered.efforts.length > 0 ? (
+                        <div className="border-t border-subtle pt-2">
+                          {(() => {
+                            const allowed = activeHovered.efforts!
+                            const effective = clampEffortToAllowed(effort, allowed)
                             return (
-                              <button
-                                key={lvl}
-                                type="button"
-                                onClick={() => {
-                                  if (activeHovered.id !== selected?.id) onChange(activeHovered.id)
-                                  onEffortChange(lvl)
-                                }}
-                                className={cn(
-                                  "rounded-md py-1 text-center text-[10.5px] font-medium outline-none transition-colors focus:outline-none",
-                                  active
-                                    ? "bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.14)]"
-                                    : "text-muted-foreground hover:text-foreground",
-                                )}
-                              >
-                                {t(`composer.reasoningEffort.options.${lvl}.label`)}
-                              </button>
+                              <>
+                                <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                                  <span className="text-muted-foreground">{t("composer.reasoningEffort.title")}</span>
+                                  <span className="font-medium text-foreground">
+                                    {t(`composer.reasoningEffort.options.${effective}.label`)}
+                                  </span>
+                                </div>
+                                <div
+                                  className="grid gap-0.5 rounded-lg bg-foreground/[0.05] p-0.5"
+                                  style={{ gridTemplateColumns: `repeat(${allowed.length}, minmax(0, 1fr))` }}
+                                >
+                                  {allowed.map((lvl) => {
+                                    const active = effective === lvl
+                                    return (
+                                      <button
+                                        key={lvl}
+                                        type="button"
+                                        onClick={() => {
+                                          if (activeHovered.id !== selected?.id) onChange(activeHovered.id)
+                                          onEffortChange(lvl)
+                                        }}
+                                        className={cn(
+                                          "rounded-md py-1 text-center text-[10.5px] font-medium outline-none transition-colors focus:outline-none",
+                                          active
+                                            ? "bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.14)]"
+                                            : "text-muted-foreground hover:text-foreground",
+                                        )}
+                                      >
+                                        {t(`composer.reasoningEffort.options.${lvl}.label`)}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              </>
                             )
-                          })}
+                          })()}
                         </div>
-                      </div>
+                      ) : null}
 
                       {activeHovered.quota && activeHovered.quota.windows.length > 0 ? (
                         <div className="border-t border-subtle pt-2">

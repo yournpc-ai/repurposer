@@ -10,12 +10,18 @@ import type { ProviderTestResult } from "./store"
 
 const execFileAsync = promisify(execFile)
 
+export type CliEffortLevel = "low" | "medium" | "high" | "xhigh" | "max"
+
 export interface CliModelOption {
   id: string
   name: string
   description: string
   speed: number
   quality: number
+  /** Exact reasoning effort tiers reported by the CLI for this model family (empty/omitted if fixed). */
+  efforts?: CliEffortLevel[]
+  /** Maps each supported effort tier to the concrete CLI model ID (e.g. high -> gemini-4-neon-high). */
+  effortModelIds?: Partial<Record<CliEffortLevel, string>>
 }
 
 export interface CliQuotaWindow {
@@ -53,6 +59,7 @@ export interface EnabledCliModel {
   description: string
   speed: number
   quality: number
+  efforts?: CliEffortLevel[]
   quota?: CliQuotaBucket
 }
 
@@ -72,17 +79,81 @@ interface StoredCliConfig {
 
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
 
+const EFFORT_ORDER: readonly CliEffortLevel[] = ["low", "medium", "high", "xhigh", "max"]
+
 const AGY_CURATED_DEFAULTS: readonly CliModelOption[] = [
-  { id: "gemini-4-neon-high", name: "Gemini Neon", description: "Antigravity subscription · Deep creative reasoning", speed: 3.5, quality: 5 },
-  { id: "gemini-4-carbon-medium", name: "Gemini Carbon", description: "Antigravity subscription · Fast & balanced", speed: 4.5, quality: 4.5 },
-  { id: "gemini-helium-high", name: "Gemini Helium", description: "Antigravity subscription · High speed", speed: 5, quality: 4 },
-  { id: "claude-opus-5-5-high", name: "Claude Opus 5.5", description: "Antigravity subscription · Flagship writing & craft", speed: 3, quality: 5 },
-  { id: "claude-sonnet-5-5-high", name: "Claude Sonnet 5.5", description: "Antigravity subscription · Sharp & responsive", speed: 4.5, quality: 4.5 },
+  {
+    id: "gemini-4-neon-high",
+    name: "Gemini Neon",
+    description: "Antigravity subscription · Deep creative reasoning",
+    speed: 3.5,
+    quality: 5,
+    efforts: ["low", "medium", "high", "xhigh"],
+    effortModelIds: {
+      low: "gemini-4-neon-low",
+      medium: "gemini-4-neon-medium",
+      high: "gemini-4-neon-high",
+      xhigh: "gemini-4-neon-xhigh",
+    },
+  },
+  {
+    id: "gemini-4-carbon-medium",
+    name: "Gemini Carbon",
+    description: "Antigravity subscription · Fast & balanced",
+    speed: 4.5,
+    quality: 4.5,
+    efforts: ["low", "medium", "high"],
+    effortModelIds: {
+      low: "gemini-4-carbon-low",
+      medium: "gemini-4-carbon-medium",
+      high: "gemini-4-carbon-high",
+    },
+  },
+  {
+    id: "gemini-helium-high",
+    name: "Gemini Helium",
+    description: "Antigravity subscription · High speed",
+    speed: 5,
+    quality: 4,
+    efforts: ["low", "medium", "high", "xhigh"],
+    effortModelIds: {
+      low: "gemini-helium-low",
+      medium: "gemini-helium-medium",
+      high: "gemini-helium-high",
+      xhigh: "gemini-helium-xhigh",
+    },
+  },
+  {
+    id: "claude-opus-5-5-high",
+    name: "Claude Opus 5.5",
+    description: "Antigravity subscription · Flagship writing & craft",
+    speed: 3,
+    quality: 5,
+    efforts: ["low", "medium", "high"],
+    effortModelIds: {
+      low: "claude-opus-5-5-low",
+      medium: "claude-opus-5-5-medium",
+      high: "claude-opus-5-5-high",
+    },
+  },
+  {
+    id: "claude-sonnet-5-5-high",
+    name: "Claude Sonnet 5.5",
+    description: "Antigravity subscription · Sharp & responsive",
+    speed: 4.5,
+    quality: 4.5,
+    efforts: ["low", "medium", "high"],
+    effortModelIds: {
+      low: "claude-sonnet-5-5-low",
+      medium: "claude-sonnet-5-5-medium",
+      high: "claude-sonnet-5-5-high",
+    },
+  },
 ]
 
 const CLAUDE_CURATED_DEFAULTS: readonly CliModelOption[] = [
-  { id: "sonnet", name: "Claude Sonnet (CLI)", description: "Claude Code subscription · Balanced", speed: 4.5, quality: 4.5 },
-  { id: "opus", name: "Claude Opus (CLI)", description: "Claude Code subscription · Deepest reasoning", speed: 3, quality: 5 },
+  { id: "sonnet", name: "Claude Sonnet", description: "Claude Code subscription · Balanced", speed: 4.5, quality: 4.5, efforts: ["low", "medium", "high"] },
+  { id: "opus", name: "Claude Opus", description: "Claude Code subscription · Deepest reasoning", speed: 3, quality: 5, efforts: ["low", "medium", "high"] },
 ]
 
 const AUTO_ENABLE_BY_PROVIDER: Record<ProviderId, readonly string[]> = {
@@ -90,29 +161,61 @@ const AUTO_ENABLE_BY_PROVIDER: Record<ProviderId, readonly string[]> = {
   "claude-code": [],
 }
 
-/** Parses `agy models` tab-separated output (`<id>\t<Display Name>`). */
+const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i
+const EFFORT_LABEL_RE = /\s*\((low|medium|high|xhigh|max)\)\s*$/i
+
+/**
+ * Parses `agy models` output (space-padded or tab-separated) and collapses effort variants
+ * (e.g. `gemini-4-neon-low/medium/high/xhigh`) into unique model families carrying their
+ * exact CLI-reported effort tiers.
+ */
 export function parseAgyModelsOutput(stdout: string): CliModelOption[] {
-  const seen = new Set<string>()
-  const curatedMap = new Map(AGY_CURATED_DEFAULTS.map((m) => [m.id, m]))
-  const out: CliModelOption[] = []
+  const curatedById = new Map(AGY_CURATED_DEFAULTS.map((m) => [m.id, m]))
+  const curatedByName = new Map(AGY_CURATED_DEFAULTS.map((m) => [m.name.toLowerCase(), m]))
+  const families = new Map<string, CliModelOption>()
+  const seenIds = new Set<string>()
+
   for (const rawLine of stdout.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith("Fetching")) continue
-    const [idPart, ...rest] = line.split(/\t+/)
-    const id = idPart?.trim()
-    if (!id || !MODEL_ID_RE.test(id) || seen.has(id)) continue
-    seen.add(id)
-    const curated = curatedMap.get(id)
-    const name = curated?.name ?? (rest.join(" ").trim() || id)
-    out.push({
-      id,
-      name,
-      description: curated?.description ?? "Antigravity subscription · 0 chat credits",
-      speed: curated?.speed ?? (/flash|low|helium|carbon/i.test(id) ? 4.5 : 3.5),
-      quality: curated?.quality ?? (/opus|neon|pro|xhigh|high/i.test(id) ? 5 : 4),
-    })
+    // Strip ANSI / spinner carriage returns (e.g. "⠋ Fetching...\r...")
+    const cleanLine = rawLine.replace(/\r/g, "\n").split("\n").pop()?.trim() ?? ""
+    if (!cleanLine || cleanLine.startsWith("Fetching")) continue
+    const cols = cleanLine.split(/\t+|\s{2,}/)
+    const id = cols[0]?.trim()
+    if (!id || !MODEL_ID_RE.test(id) || seenIds.has(id)) continue
+    seenIds.add(id)
+
+    const rawLabel = cols.slice(1).join(" ").trim() || id
+    const idEffortMatch = id.match(EFFORT_SUFFIX_RE)
+    const labelEffortMatch = rawLabel.match(EFFORT_LABEL_RE)
+    const effort = (idEffortMatch?.[1] ?? labelEffortMatch?.[1])?.toLowerCase() as CliEffortLevel | undefined
+
+    const familyKey = effort ? id.replace(EFFORT_SUFFIX_RE, "") : id
+    const cleanName = effort ? rawLabel.replace(EFFORT_LABEL_RE, "").trim() : rawLabel
+    const curated = curatedById.get(id) ?? curatedByName.get(cleanName.toLowerCase())
+
+    const existing = families.get(familyKey)
+    if (!existing) {
+      families.set(familyKey, {
+        id,
+        name: curated?.name ?? cleanName,
+        description: curated?.description ?? "Antigravity subscription",
+        speed: curated?.speed ?? (/flash|low|helium|carbon/i.test(id) ? 4.5 : 3.5),
+        quality: curated?.quality ?? (/opus|neon|pro|xhigh|high/i.test(id) ? 5 : 4),
+        efforts: effort ? [effort] : undefined,
+        effortModelIds: effort ? { [effort]: id } : undefined,
+      })
+    } else if (effort) {
+      const map = existing.effortModelIds ?? {}
+      map[effort] = id
+      existing.effortModelIds = map
+      existing.efforts = EFFORT_ORDER.filter((lvl) => Boolean(map[lvl]))
+      // Prefer curated canonical default ID if encountered in this family.
+      if (curatedById.has(id)) {
+        existing.id = id
+      }
+    }
   }
-  return out
+  return Array.from(families.values())
 }
 
 const QUOTA_CACHE_TTL_MS = 60_000
@@ -262,6 +365,42 @@ export class LocalCliModelStore {
     this.onChanged?.()
   }
 
+  /**
+   * Resolves a canonical family model ID + requested reasoning effort to the exact
+   * CLI model variant ID (e.g. `gemini-4-neon-high` + `xhigh` -> `gemini-4-neon-xhigh`).
+   * Clamps to the closest supported effort tier if the requested tier doesn't exist.
+   */
+  resolveModelForEffort(providerId: ProviderId, modelId: string | undefined, effort: string | undefined): {
+    model: string | undefined
+    effort: string | undefined
+  } {
+    if (!modelId) return { model: modelId, effort }
+    const available =
+      this.cachedModels.get(providerId) ??
+      (providerId === "agy" ? [...AGY_CURATED_DEFAULTS] : [...CLAUDE_CURATED_DEFAULTS])
+    const family = available.find(
+      (m) => m.id === modelId || (m.effortModelIds && Object.values(m.effortModelIds).includes(modelId)),
+    )
+    if (!family?.efforts || family.efforts.length === 0) {
+      return { model: modelId, effort: undefined }
+    }
+    if (!effort) return { model: modelId, effort: undefined }
+    const reqIdx = EFFORT_ORDER.indexOf(effort.toLowerCase() as CliEffortLevel)
+    if (reqIdx < 0) return { model: modelId, effort: undefined }
+    // Pick exact match or clamp to nearest supported tier in EFFORT_ORDER.
+    let best = family.efforts[0]!
+    let bestDist = Infinity
+    for (const candidate of family.efforts) {
+      const dist = Math.abs(EFFORT_ORDER.indexOf(candidate) - reqIdx)
+      if (dist < bestDist) {
+        best = candidate
+        bestDist = dist
+      }
+    }
+    const concreteId = family.effortModelIds?.[best] ?? modelId
+    return { model: concreteId, effort: best }
+  }
+
   private async discoverAgyModels(binaryPath: string): Promise<CliModelOption[]> {
     try {
       const env = agentEnv(await this.shellEnv(), process.env, ["AGY_", "GEMINI_", "GOOGLE_"])
@@ -372,6 +511,7 @@ export class LocalCliModelStore {
           description: known?.description ?? `${p.name} · 0 credits`,
           speed: known?.speed ?? 4,
           quality: known?.quality ?? 4.5,
+          efforts: known?.efforts,
           quota: p.quotas ? matchQuotaForModel(modelId, p.quotas) : undefined,
         })
       }
