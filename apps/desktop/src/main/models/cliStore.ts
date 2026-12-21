@@ -18,6 +18,14 @@ export interface CliModelOption {
   quality: number
 }
 
+export interface CliQuotaBucket {
+  group: string
+  fiveHourPct?: number
+  fiveHourResetsAt?: string
+  weeklyPct?: number
+  weeklyResetsAt?: string
+}
+
 export interface CliProviderView {
   id: ProviderId
   name: string
@@ -27,6 +35,7 @@ export interface CliProviderView {
   version?: string
   enabledModels: string[]
   availableModels: CliModelOption[]
+  quotas?: CliQuotaBucket[]
   lastTest: ProviderTestResult | null
   loginCommand: string
   installUrl: string
@@ -41,6 +50,7 @@ export interface EnabledCliModel {
   description: string
   speed: number
   quality: number
+  quota?: CliQuotaBucket
 }
 
 interface StoredCliConfig {
@@ -102,6 +112,46 @@ export function parseAgyModelsOutput(stdout: string): CliModelOption[] {
   return out
 }
 
+const QUOTA_CACHE_TTL_MS = 60_000
+
+/** Parses `agy usage` tab-separated quota output (`<group>\t<window>\t<pct>%\t<isoReset>`). */
+export function parseAgyUsageOutput(stdout: string): CliQuotaBucket[] {
+  const byGroup = new Map<string, CliQuotaBucket>()
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const cols = line.split(/\t+/)
+    if (cols.length < 3) continue
+    const group = cols[0]?.trim()
+    const windowLabel = cols[1]?.trim() ?? ""
+    const pctMatch = (cols[2]?.trim() ?? "").match(/^(\d+(?:\.\d+)?)%$/)
+    if (!group || !pctMatch) continue
+    const pct = Math.max(0, Math.min(100, Math.round(Number(pctMatch[1]))))
+    const resetsAt = cols[3]?.trim() || undefined
+
+    const bucket = byGroup.get(group) ?? { group }
+    if (/five\s*hour|5\s*h/i.test(windowLabel)) {
+      bucket.fiveHourPct = pct
+      if (resetsAt) bucket.fiveHourResetsAt = resetsAt
+    } else if (/week|7\s*d/i.test(windowLabel)) {
+      bucket.weeklyPct = pct
+      if (resetsAt) bucket.weeklyResetsAt = resetsAt
+    }
+    byGroup.set(group, bucket)
+  }
+  return Array.from(byGroup.values())
+}
+
+/** Maps a specific Antigravity model ID to its corresponding quota bucket (Gemini vs Claude/GPT). */
+export function matchQuotaForModel(modelId: string, quotas: readonly CliQuotaBucket[]): CliQuotaBucket | undefined {
+  if (!quotas.length) return undefined
+  const isClaudeOrGpt = /\b(claude|gpt|opus|sonnet|haiku|o1|o3|o4)\b/i.test(modelId) || /claude|gpt/i.test(modelId)
+  if (isClaudeOrGpt) {
+    return quotas.find((q) => /claude|gpt/i.test(q.group))
+  }
+  return quotas.find((q) => /gemini/i.test(q.group)) ?? quotas[0]
+}
+
 function readJson<T>(filePath: string, fallback: T): T {
   if (!existsSync(filePath)) return fallback
   try {
@@ -141,6 +191,7 @@ export class LocalCliModelStore {
   private readonly onChanged?: () => void
   private cachedModels = new Map<ProviderId, CliModelOption[]>()
   private cachedStatuses = new Map<ProviderId, ProviderStatus>()
+  private cachedQuotas = new Map<ProviderId, { fetchedAt: number; buckets: CliQuotaBucket[] }>()
 
   constructor(options: LocalCliModelStoreOptions) {
     this.configPath = join(options.dataDir, "local-cli-models.json")
@@ -172,6 +223,31 @@ export class LocalCliModelStore {
       loginCommand: id === "agy" ? "agy login" : "claude login",
       installUrl: id === "agy" ? "https://antigravity.google" : "https://docs.anthropic.com/en/docs/claude-code",
     }))
+  }
+
+  private async discoverAgyQuotas(binaryPath: string, forceRefresh = false): Promise<CliQuotaBucket[]> {
+    const cached = this.cachedQuotas.get("agy")
+    if (!forceRefresh && cached && Date.now() - cached.fetchedAt < QUOTA_CACHE_TTL_MS) {
+      return cached.buckets
+    }
+    try {
+      const env = agentEnv(await this.shellEnv(), process.env, ["AGY_", "GEMINI_", "GOOGLE_"])
+      const { stdout } = await execFileAsync(binaryPath, ["usage"], { env, timeout: 10_000, maxBuffer: 64 * 1024 })
+      const buckets = parseAgyUsageOutput(stdout)
+      if (buckets.length > 0) {
+        this.cachedQuotas.set("agy", { fetchedAt: Date.now(), buckets })
+        return buckets
+      }
+    } catch {
+      // Non-fatal: user may not be signed in or offline.
+    }
+    return cached?.buckets ?? []
+  }
+
+  /** Clears cached CLI quotas after a turn finishes so UI refreshes live remaining percentages. */
+  invalidateQuotas(providerId: ProviderId = "agy"): void {
+    this.cachedQuotas.delete(providerId)
+    this.onChanged?.()
   }
 
   private async discoverAgyModels(binaryPath: string): Promise<CliModelOption[]> {
@@ -237,6 +313,11 @@ export class LocalCliModelStore {
         ? saved.enabledModels.filter((m) => typeof m === "string" && MODEL_ID_RE.test(m))
         : []
 
+      const quotas =
+        id === "agy" && status.installed && status.path
+          ? await this.discoverAgyQuotas(status.path, forceRefresh)
+          : undefined
+
       views.push({
         id,
         name: id === "agy" ? "Antigravity" : "Claude Code",
@@ -246,6 +327,7 @@ export class LocalCliModelStore {
         version: status.version,
         enabledModels,
         availableModels: available,
+        quotas: quotas && quotas.length > 0 ? quotas : undefined,
         lastTest: saved.lastTest ?? null,
         loginCommand: id === "agy" ? "agy login" : "claude login",
         installUrl: id === "agy" ? "https://antigravity.google" : "https://docs.anthropic.com/en/docs/claude-code",
@@ -278,6 +360,7 @@ export class LocalCliModelStore {
           description: known?.description ?? `${p.name} · 0 credits`,
           speed: known?.speed ?? 4,
           quality: known?.quality ?? 4.5,
+          quota: p.quotas ? matchQuotaForModel(modelId, p.quotas) : undefined,
         })
       }
     }
@@ -341,6 +424,7 @@ export class LocalCliModelStore {
     const cfg = this.loadConfig()
     cfg.providers[providerId] = { ...(cfg.providers[providerId] ?? {}), lastTest: result }
     writePrivateJson(this.configPath, cfg)
+    this.cachedQuotas.delete(providerId)
     this.onChanged?.()
     return result
   }

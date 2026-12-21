@@ -132,9 +132,16 @@ class LocalCliClient:
             return
         prompt_tokens = int(usage.get("inputTokens") or usage.get("prompt_tokens") or 0)
         completion_tokens = int(usage.get("outputTokens") or usage.get("completion_tokens") or 0)
+        cached_tokens = int(usage.get("cacheReadTokens") or usage.get("cached_tokens") or 0)
         if prompt_tokens or completion_tokens:
+            payload: dict[str, int] = {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+            }
+            if cached_tokens:
+                payload["cached_tokens"] = cached_tokens
             await record_usage(
-                {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
+                payload,
                 provider=self.provider,
                 model=f"cli:{self.provider}:{self._model}",
                 cost_usd=0.0,

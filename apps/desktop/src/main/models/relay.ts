@@ -356,6 +356,7 @@ export class LocalModelRelay {
       })
     } finally {
       this.inFlightCli.delete(requestId)
+      if (cli === "agy") this.cliStore?.invalidateQuotas("agy")
     }
   }
 }

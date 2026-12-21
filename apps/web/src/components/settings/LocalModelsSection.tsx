@@ -195,6 +195,70 @@ function CliProviderCard({
         </div>
       ) : null}
 
+      {provider.installed && provider.quotas && provider.quotas.length > 0 ? (
+        <div className="border-t border-subtle px-4 py-3">
+          <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            {t("localModels.quotaTitle")}
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {provider.quotas.map((bucket) => {
+              const fiveHour = bucket.fiveHourPct
+              const weekly = bucket.weeklyPct
+              const barColor = (pct: number) =>
+                pct <= 10 ? "bg-red-500" : pct <= 30 ? "bg-amber-500" : "bg-emerald-500"
+              const textColor = (pct: number) =>
+                pct <= 10
+                  ? "text-red-500 dark:text-red-400"
+                  : pct <= 30
+                    ? "text-amber-600 dark:text-amber-400"
+                    : "text-foreground"
+              return (
+                <div
+                  key={bucket.group}
+                  className="rounded-lg border border-subtle bg-foreground/[0.02] px-3 py-2.5"
+                >
+                  <div className="truncate text-xs font-medium text-foreground">{bucket.group}</div>
+                  <div className="mt-2 flex flex-col gap-1.5">
+                    {typeof fiveHour === "number" ? (
+                      <div>
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-muted-foreground">{t("localModels.quotaFiveHour")}</span>
+                          <span className={cn("font-medium tabular-nums", textColor(fiveHour))}>
+                            {fiveHour}%
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
+                          <div
+                            className={cn("h-full rounded-full transition-all", barColor(fiveHour))}
+                            style={{ width: `${fiveHour}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+                    {typeof weekly === "number" ? (
+                      <div>
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-muted-foreground">{t("localModels.quotaWeekly")}</span>
+                          <span className={cn("font-medium tabular-nums", textColor(weekly))}>
+                            {weekly}%
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
+                          <div
+                            className={cn("h-full rounded-full transition-all", barColor(weekly))}
+                            style={{ width: `${weekly}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ) : null}
+
       {provider.installed ? (
         <div className="border-t border-subtle px-4 py-3">
           <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">

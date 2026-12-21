@@ -24,6 +24,7 @@ export type AgentEvent =
 export interface AgentUsage {
   inputTokens?: number
   outputTokens?: number
+  cacheReadTokens?: number
   totalTokens?: number
 }
 

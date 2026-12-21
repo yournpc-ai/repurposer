@@ -53,6 +53,14 @@ export interface DesktopCliModelOption {
   quality: number
 }
 
+export interface DesktopCliQuotaBucket {
+  group: string
+  fiveHourPct?: number
+  fiveHourResetsAt?: string
+  weeklyPct?: number
+  weeklyResetsAt?: string
+}
+
 export interface DesktopCliProviderView {
   id: DesktopProviderId
   name: string
@@ -62,6 +70,7 @@ export interface DesktopCliProviderView {
   version?: string
   enabledModels: string[]
   availableModels: DesktopCliModelOption[]
+  quotas?: DesktopCliQuotaBucket[]
   lastTest: DesktopProviderTestResult | null
   loginCommand: string
   installUrl: string
@@ -77,6 +86,7 @@ export interface DesktopEnabledLocalModel {
   description: string
   speed: number
   quality: number
+  quota?: DesktopCliQuotaBucket
 }
 
 export interface DesktopRelayStatus {

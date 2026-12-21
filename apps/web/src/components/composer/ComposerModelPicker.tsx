@@ -105,18 +105,30 @@ export function ComposerModelPicker({
   const cliItems: PickerModel[] = isDesktop
     ? localModels
         .filter((item) => item.kind === "cli" || item.id.startsWith("cli:"))
-        .map((item) => ({
-          id: item.id,
-          name: item.name,
-          icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
-          description: item.description,
-          speed: item.speed,
-          quality: item.quality,
-          cost: 0,
-          group: t("composer.modelPicker.cliGroup"),
-          badge: t("composer.modelPicker.cliBadge"),
-          captionText: t("composer.modelPicker.cliRate"),
-        }))
+        .map((item) => {
+          const fiveHour = item.quota?.fiveHourPct
+          const weekly = item.quota?.weeklyPct
+          const badge =
+            typeof fiveHour === "number"
+              ? t("composer.modelPicker.cliQuotaBadge", { pct: fiveHour })
+              : t("composer.modelPicker.cliBadge")
+          const captionText =
+            typeof fiveHour === "number" && typeof weekly === "number"
+              ? t("composer.modelPicker.cliQuotaRate", { fiveHour, weekly })
+              : t("composer.modelPicker.cliRate")
+          return {
+            id: item.id,
+            name: item.name,
+            icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
+            description: item.description,
+            speed: item.speed,
+            quality: item.quality,
+            cost: 0,
+            group: t("composer.modelPicker.cliGroup"),
+            badge,
+            captionText,
+          }
+        })
     : []
 
   const apiKeyItems: PickerModel[] = isDesktop

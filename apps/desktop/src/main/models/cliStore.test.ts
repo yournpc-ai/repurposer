@@ -5,7 +5,7 @@ import { join } from "node:path"
 import test from "node:test"
 
 import type { AgentRunner } from "../agents/runner"
-import { LocalCliModelStore, parseAgyModelsOutput } from "./cliStore"
+import { LocalCliModelStore, matchQuotaForModel, parseAgyModelsOutput, parseAgyUsageOutput } from "./cliStore"
 
 test("parseAgyModelsOutput parses tab-separated agy models lines cleanly", () => {
   const sample = [
@@ -63,4 +63,24 @@ test("LocalCliModelStore does not scan or enable models until explicitly authori
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("parseAgyUsageOutput parses 5-hour and weekly quota buckets and matchQuotaForModel routes Gemini vs Claude", () => {
+  const sample = [
+    "Gemini Models\tWeekly Limit Remaining\t88%\t2026-12-26T22:01:40Z",
+    "Gemini Models\tFive Hour Limit Remaining\t91%\t2026-12-21T12:02:43Z",
+    "Claude and GPT models\tWeekly Limit Remaining\t39%\t2026-12-24T20:26:36Z",
+    "Claude and GPT models\tFive Hour Limit Remaining\t0%\t2026-12-21T11:24:12Z",
+  ].join("\n")
+
+  const quotas = parseAgyUsageOutput(sample)
+  assert.equal(quotas.length, 2)
+  assert.equal(quotas[0]?.group, "Gemini Models")
+  assert.equal(quotas[0]?.fiveHourPct, 91)
+  assert.equal(quotas[0]?.weeklyPct, 88)
+  assert.equal(quotas[1]?.fiveHourPct, 0)
+  assert.equal(quotas[1]?.weeklyPct, 39)
+
+  assert.equal(matchQuotaForModel("gemini-4-neon-high", quotas)?.fiveHourPct, 91)
+  assert.equal(matchQuotaForModel("claude-opus-5-5-high", quotas)?.fiveHourPct, 0)
 })

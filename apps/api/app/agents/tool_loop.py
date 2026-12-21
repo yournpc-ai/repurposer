@@ -605,14 +605,24 @@ class BatchDeclared:
     members: tuple[BatchMember, ...]
 
 
+def _context_capacity(model_name: str | None) -> int:
+    name = (model_name or "").lower()
+    if "claude" in name or "opus" in name or "sonnet" in name or "haiku" in name:
+        return 200_000
+    if "deepseek" in name or "gpt-4o" in name or "o3" in name or "o4" in name:
+        return 128_000
+    return 1_000_000
+
+
 @dataclass(frozen=True)
 class ContextUsage:
     input_tokens: int
     estimated: bool
     observed_at: float = field(default_factory=time.time)
+    capacity: int = 1_000_000
 
     def payload(self, conversation_id) -> dict:
-        return {"conversation_id": str(conversation_id), "capacity": 1_000_000,
+        return {"conversation_id": str(conversation_id), "capacity": self.capacity,
                 "input_tokens": self.input_tokens, "estimated": self.estimated,
                 "observed_at": self.observed_at}
 
@@ -1515,10 +1525,15 @@ class ToolLoopAgent:
                     diagnostics=prompt_diag or None,
                 )
             report_context = self.name == "intent_router"
+            context_capacity = _context_capacity(getattr(self.client, "model", None)) if report_context else 1_000_000
             if report_context:
                 from app.chat.conversation_context import text_cost
 
-                context_usage = ContextUsage(text_cost(messages) + text_cost(round_specs), estimated=True)
+                context_usage = ContextUsage(
+                    text_cost(messages) + text_cost(round_specs),
+                    estimated=True,
+                    capacity=context_capacity,
+                )
                 await _emit(on_loop_event, context_usage)
             try:
                 effective_deadline = (
@@ -1595,7 +1610,11 @@ class ToolLoopAgent:
                             for tool_call in (() if self.service_per_call else result.tool_calls):
                                 await _emit(on_tool_call, tool_call.name)
                 if report_context and result.prompt_tokens is not None:
-                    context_usage = ContextUsage(result.prompt_tokens, estimated=False)
+                    context_usage = ContextUsage(
+                        result.prompt_tokens,
+                        estimated=False,
+                        capacity=context_capacity,
+                    )
                     await _emit(on_loop_event, context_usage)
             except TimeoutError:
                 if not inference_timeout.expired():

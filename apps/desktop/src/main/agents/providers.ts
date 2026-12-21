@@ -105,6 +105,7 @@ export function createAgyParser(): StreamParser {
           usage: {
             inputTokens: asNumber(usage.input_tokens),
             outputTokens: asNumber(usage.output_tokens),
+            cacheReadTokens: asNumber(usage.cache_read_tokens),
             totalTokens: asNumber(usage.total_tokens),
           },
           error: ok ? undefined : asString(r.error) ?? asString(r.status) ?? "agy run failed",
