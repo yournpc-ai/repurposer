@@ -24,9 +24,9 @@ import {
   Download,
   FileText,
   Film,
-  Home,
   Mic,
   Pause,
+  Plus,
   Search,
   Image as ImageIcon,
   MessageSquarePlus,
@@ -2395,6 +2395,7 @@ export function WorkbenchTabStrip({ className }: { className?: string }) {
   const resolveArtifactLabel = useResolveArtifactLabel()
   if (!ctx) return null
   const { openArtifacts, activeArtifact, activateArtifact, closeArtifact } = ctx
+  if (openArtifacts.length === 0) return null
 
   return (
     <div
@@ -2403,12 +2404,7 @@ export function WorkbenchTabStrip({ className }: { className?: string }) {
         className,
       )}
     >
-      <button type="button" aria-label={t("workbench.home.title")} title={t("workbench.home.title")}
-        aria-pressed={!activeArtifact} onClick={() => activateArtifact(null)}
-        className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent aria-pressed:bg-accent aria-pressed:text-foreground">
-        <Home className="size-4" />
-      </button>
-      <div role="tablist" aria-label={t("workbench.title")} className="flex min-w-0 gap-1 overflow-x-auto no-scrollbar">
+      <div role="tablist" aria-label={t("workbench.title")} className="flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar">
         {openArtifacts.map((artifact) => {
           const selected = artifact.key === activeArtifact?.key
           const label = resolveArtifactLabel(artifact)
@@ -2447,6 +2443,16 @@ export function WorkbenchTabStrip({ className }: { className?: string }) {
             </div>
           )
         })}
+        <button
+          type="button"
+          aria-label={t("workbench.newTab")}
+          title={t("workbench.newTab")}
+          aria-pressed={!activeArtifact}
+          onClick={() => activateArtifact(null)}
+          className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+        >
+          <Plus className="size-3.5" />
+        </button>
       </div>
     </div>
   )
@@ -2626,6 +2632,7 @@ export function WorkbenchPane({
   const {
     isOpen,
     closeWorkbench,
+    openArtifacts,
     activeArtifact,
     paneWidth: width,
     setPaneWidth: setWidth,
@@ -2687,7 +2694,7 @@ export function WorkbenchPane({
 
   const paneContent = (
     <div className="flex h-full min-h-0 flex-col bg-transparent">
-      {mobile || !tabsInHeader ? (
+      {(mobile || (!tabsInHeader && openArtifacts.length > 0)) ? (
         <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-subtle px-2.5">
           <WorkbenchTabStrip />
           {mobile ? (
@@ -2697,7 +2704,7 @@ export function WorkbenchPane({
               icon={<X className="size-4" />}
               label={t("workbench.close")}
               onClick={closeWorkbench}
-              className="shrink-0"
+              className="ml-auto shrink-0"
             />
           ) : null}
         </div>

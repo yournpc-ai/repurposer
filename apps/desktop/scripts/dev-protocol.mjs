@@ -16,6 +16,14 @@ export function ensureDevProtocol(scheme = "rookie") {
   if (!existsSync(plist)) return "skipped (Electron binary not installed)"
 
   const buddy = (cmd) => execFileSync("/usr/libexec/PlistBuddy", ["-c", cmd, plist], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+  // Brand the dev Electron.app bundle so macOS Dock tooltip and menu bar show "Rookie".
+  for (const key of ["CFBundleName", "CFBundleDisplayName"]) {
+    try {
+      buddy(`Set :${key} Rookie`)
+    } catch {
+      buddy(`Add :${key} string Rookie`)
+    }
+  }
   let current = ""
   try {
     current = buddy("Print :CFBundleURLTypes")

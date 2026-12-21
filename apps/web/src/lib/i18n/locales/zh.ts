@@ -2797,6 +2797,7 @@ const zh: Resources = {
     open: "打开右侧预览",
     close: "收起右侧预览",
     closeTab: "关闭 {{title}}",
+    newTab: "新建标签页",
     openInWorkbench: "查看详情",
     openItemMenu: "打开项目产物或预设",
     resizeHandle: "拖拽调整右侧宽度",

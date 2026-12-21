@@ -545,7 +545,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     )
     const probe = screen.getByTestId("wb-probe").dataset
     const home = () => {
-      fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+      fireEvent.click(screen.getByRole("button", { name: "workbench.newTab" }))
       const movies = screen.getByRole("heading", { name: "workbench.home.movies 3" }).closest("section")!
       const rows = within(movies).getAllByRole("button")
       expect(rows).toHaveLength(3)
@@ -659,7 +659,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     for (const section of ["music", "voices"]) {
       fireEvent.click(screen.getByText("workbench.home." + section))
       expect(screen.getByTestId("wb-probe").dataset.section).toBe(section)
-      fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+      fireEvent.click(screen.getByRole("button", { name: "workbench.newTab" }))
       expect(screen.getByTestId("wb-probe").dataset.artifact).toBe("")
       expect(screen.getAllByRole("tab")).toHaveLength(1)
     }
@@ -679,7 +679,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
         <WorkbenchPane />
       </WorkbenchProvider>,
     )
-    fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+    fireEvent.click(screen.getByRole("button", { name: "workbench.newTab" }))
     expect(screen.getByRole("heading", { name: "workbench.home.assets 6" })).toBeTruthy()
     expect(screen.queryByText("Theme")).toBeNull()
     fireEvent.click(screen.getByText("workbench.home.expand"))
@@ -716,7 +716,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     fireEvent.click(screen.getByText("Earlier"))
     expect(screen.getByText("Old copy")).toBeTruthy()
     expect(screen.getAllByRole("tab").map(tab => tab.getAttribute("aria-selected"))).toEqual(["true", "false"])
-    fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+    fireEvent.click(screen.getByRole("button", { name: "workbench.newTab" }))
     unmount()
     render(view)
     expect(screen.getAllByRole("tab")).toHaveLength(2)
@@ -1174,7 +1174,7 @@ describe("HTML version previews", () => {
     )
 
     // Go to Workbench Home and verify both captured web screenshots are listed in overview.
-    fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+    fireEvent.click(screen.getByRole("button", { name: "workbench.newTab" }))
     expect(await screen.findByText("Skillin · Hero")).toBeTruthy()
     const secondShot = await screen.findByText("Skillin · 5-Min Money Reps")
     fireEvent.click(secondShot)

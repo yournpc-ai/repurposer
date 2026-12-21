@@ -2878,6 +2878,7 @@ const en = {
     open: "Open preview pane",
     close: "Close preview pane",
     closeTab: "Close {{title}}",
+    newTab: "New tab",
     openInWorkbench: "Open on the right",
     openItemMenu: "Open project item",
     resizeHandle: "Resize preview panel",

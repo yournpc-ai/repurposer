@@ -35,6 +35,7 @@ import { BUILTIN_TASKS } from "./tasks/templates"
 import { loadWindowState, saveWindowState } from "./windowState"
 
 const config = resolveShellConfig(process.env, app.isPackaged)
+app.setName("Rookie")
 // Dev and smoke runs may isolate their data; packaged builds always use the standard location.
 if (!app.isPackaged && process.env.ROOKIE_DESKTOP_USER_DATA) app.setPath("userData", process.env.ROOKIE_DESKTOP_USER_DATA)
 const OFFLINE_PAGE = join(__dirname, "offline.html")
@@ -392,6 +393,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => undefined)
 
   void app.whenReady().then(() => {
+    if (process.platform === "darwin" && app.dock) {
+      const dockIcon = nativeImage.createFromPath(join(__dirname, "icon.png"))
+      if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon)
+    }
     // Identify Rookie Desktop in the User-Agent so apps/web SSR renders the desktop shell on first paint.
     const desktopToken = `RookieDesktop/${app.getVersion()}`
     if (!app.userAgentFallback.includes("RookieDesktop/")) {

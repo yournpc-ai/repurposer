@@ -603,8 +603,8 @@ html[data-desktop="true"] .ui-as-app--desktop {
   overflow: hidden;
 }
 
-html[data-desktop="true"] :is(.desktop-chrome, .ui-as-side--desktop) :is(button, a) {
-  cursor: default;
+html[data-desktop="true"] :is(button:not(:disabled), a, [role="button"], [role="tab"]) {
+  cursor: pointer;
 }
 
 /* Keep mouse clicks in desktop chrome from leaving bright focus outlines. */
