@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/icons"
 
 import type { DesktopCliQuotaBucket, DesktopCliQuotaWindow } from "@/lib/desktop"
-import type { ModelEffort } from "@/components/ui/model-picker-clean"
+import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { cn } from "@/lib/utils"
 
 export interface DesktopPickerModel {
@@ -30,7 +30,7 @@ export interface DesktopPickerModel {
   isLocalCli?: boolean
 }
 
-const EFFORTS: ModelEffort[] = ["medium", "high", "xhigh", "max"]
+const EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"]
 const STRENGTH_COLS = ["speed", "quality", "cost"] as const
 
 const clampRating = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(5, Math.round(n * 2) / 2)) : 0)
@@ -176,8 +176,6 @@ export function DesktopModelPicker({
   value,
   onChange,
   onRefresh,
-  thinking,
-  onThinkingChange,
   effort,
   onEffortChange,
   mediaDetails,
@@ -190,10 +188,8 @@ export function DesktopModelPicker({
   value: string
   onChange: (id: string) => void
   onRefresh?: () => Promise<void>
-  thinking: boolean
-  onThinkingChange: (on: boolean) => void
-  effort: ModelEffort
-  onEffortChange: (effort: ModelEffort) => void
+  effort: ReasoningEffort
+  onEffortChange: (effort: ReasoningEffort) => void
   mediaDetails: ReactNode
   onManage: () => void
   disabled?: boolean
@@ -213,7 +209,6 @@ export function DesktopModelPicker({
   const closeTimerRef = useRef<number | null>(null)
 
   const selected = models.find((m) => m.id === value) ?? models[0]
-  const isLocalCli = Boolean(selected?.isLocalCli)
 
   const clearSideTimer = () => {
     if (closeTimerRef.current !== null) {
@@ -278,7 +273,7 @@ export function DesktopModelPicker({
       window.removeEventListener("resize", update)
       window.removeEventListener("scroll", update, true)
     }
-  }, [open, side, mediaOpen, thinking, isLocalCli, models.length])
+  }, [open, side, mediaOpen, models.length])
 
   // Close on outside pointerdown or Escape.
   useEffect(() => {
@@ -345,7 +340,10 @@ export function DesktopModelPicker({
           open && "bg-muted text-foreground",
         )}
       >
-        <span className="max-w-[180px] truncate">{selected?.name ?? value}</span>
+        <span className="max-w-[150px] truncate">{selected?.name ?? value}</span>
+        <span className="text-[11px] font-normal text-muted-foreground">
+          {t(`composer.reasoningEffort.options.${effort}.label`)}
+        </span>
         <ChevronDown className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-180")} />
       </button>
 
@@ -435,63 +433,6 @@ export function DesktopModelPicker({
                   })}
                 </div>
 
-                {/* Thinking & Effort — only shown for Rookie Cloud models */}
-                {!isLocalCli ? (
-                  <div
-                    onMouseEnter={scheduleHideSidePanel}
-                    className="border-t border-subtle px-3 py-2.5 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-foreground">
-                        {t("composer.modelPicker.extended")}
-                      </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={thinking}
-                        onClick={() => onThinkingChange(!thinking)}
-                        className={cn(
-                          "relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border border-subtle transition-colors",
-                          thinking ? "bg-foreground" : "bg-foreground/15",
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            "inline-block size-3 rounded-full transition-transform",
-                            thinking
-                              ? "translate-x-[15px] bg-background"
-                              : "translate-x-[2px] bg-muted-foreground",
-                          )}
-                        />
-                      </button>
-                    </div>
-                    {thinking ? (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-muted-foreground">
-                          {t("composer.reasoningEffort.title")}
-                        </span>
-                        <div className="inline-flex gap-0.5 rounded-lg bg-foreground/[0.04] p-0.5">
-                          {EFFORTS.map((lvl) => (
-                            <button
-                              key={lvl}
-                              type="button"
-                              onClick={() => onEffortChange(lvl)}
-                              className={cn(
-                                "rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors",
-                                effort === lvl
-                                  ? "bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
-                                  : "text-muted-foreground hover:text-foreground",
-                              )}
-                            >
-                              {t(`composer.reasoningEffort.options.${lvl}.label`)}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
                 {/* Uniformly aligned footer rows */}
                 <div className="border-t border-subtle p-1.5 space-y-0.5">
                   <button
@@ -570,6 +511,39 @@ export function DesktopModelPicker({
                             </span>
                           </div>
                         ) : null}
+                      </div>
+
+                      {/* Reasoning effort selector right inside the model hover card */}
+                      <div className="border-t border-subtle pt-2">
+                        <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                          <span className="text-muted-foreground">{t("composer.reasoningEffort.title")}</span>
+                          <span className="font-medium text-foreground">
+                            {t(`composer.reasoningEffort.options.${effort}.label`)}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-5 gap-0.5 rounded-lg bg-foreground/[0.05] p-0.5">
+                          {EFFORTS.map((lvl) => {
+                            const active = effort === lvl
+                            return (
+                              <button
+                                key={lvl}
+                                type="button"
+                                onClick={() => {
+                                  if (activeHovered.id !== selected?.id) onChange(activeHovered.id)
+                                  onEffortChange(lvl)
+                                }}
+                                className={cn(
+                                  "rounded-md py-1 text-center text-[10.5px] font-medium outline-none transition-colors focus:outline-none",
+                                  active
+                                    ? "bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.14)]"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {t(`composer.reasoningEffort.options.${lvl}.label`)}
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
 
                       {activeHovered.quota && activeHovered.quota.windows.length > 0 ? (

@@ -120,6 +120,8 @@ export function createAgyParser(): StreamParser {
   }
 }
 
+const AGY_ALLOWED_EFFORTS = new Set(["none", "low", "medium", "high", "xhigh", "max"])
+
 export const agyAdapter: ProviderAdapter = {
   id: "agy",
   label: "Antigravity (agy)",
@@ -136,6 +138,7 @@ export const agyAdapter: ProviderAdapter = {
     ]
     if (req.jsonSchema) args.push("--json-schema", JSON.stringify(req.jsonSchema))
     if (req.model) args.push("--model", req.model)
+    if (req.effort && AGY_ALLOWED_EFFORTS.has(req.effort)) args.push("--effort", req.effort)
     return args
   },
   createParser: createAgyParser,

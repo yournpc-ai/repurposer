@@ -156,12 +156,7 @@ export function ComposerModelPicker({
         value={model}
         onChange={selectModel}
         onRefresh={refreshLocalModels ? () => refreshLocalModels(true) : undefined}
-        thinking={effort !== "low"}
-        effort={effort === "low" ? lastExtended.current : effort}
-        onThinkingChange={(enabled) => {
-          if (effort !== "low") lastExtended.current = effort
-          onEffortChange(enabled ? lastExtended.current : "low")
-        }}
+        effort={effort}
         onEffortChange={onEffortChange}
         mediaDetails={mediaDetailsNode}
         onManage={() =>

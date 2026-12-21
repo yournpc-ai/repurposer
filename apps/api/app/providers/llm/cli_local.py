@@ -21,6 +21,7 @@ from app.providers.llm.base import (
     ProviderCapabilities,
     ToolCall,
     ToolGeneration,
+    current_reasoning_effort,
 )
 
 T = TypeVar("T", bound=BaseModel)
@@ -184,6 +185,7 @@ class LocalCliClient:
             cli=self.provider,
             model=self._model,
             prompt=prompt,
+            effort=current_reasoning_effort(),
             json_schema=schema,
             on_delta=on_delta,
             timeout_s=timeout_s or 240.0,
@@ -231,6 +233,7 @@ class LocalCliClient:
             cli=self.provider,
             model=self._model,
             prompt=prompt,
+            effort=current_reasoning_effort(),
             on_delta=on_delta,
             timeout_s=240.0,
         )

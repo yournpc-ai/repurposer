@@ -73,11 +73,11 @@ interface StoredCliConfig {
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
 
 const AGY_CURATED_DEFAULTS: readonly CliModelOption[] = [
-  { id: "gemini-4-neon-high", name: "Gemini Neon (High)", description: "Antigravity subscription · Deep creative reasoning", speed: 3.5, quality: 5 },
-  { id: "gemini-4-carbon-medium", name: "Gemini Carbon (Medium)", description: "Antigravity subscription · Fast & balanced", speed: 4.5, quality: 4.5 },
-  { id: "gemini-helium-high", name: "Gemini Helium (High)", description: "Antigravity subscription · High speed", speed: 5, quality: 4 },
-  { id: "claude-opus-5-5-high", name: "Claude Opus 5.5 (High)", description: "Antigravity subscription · Flagship writing & craft", speed: 3, quality: 5 },
-  { id: "claude-sonnet-5-5-high", name: "Claude Sonnet 5.5 (High)", description: "Antigravity subscription · Sharp & responsive", speed: 4.5, quality: 4.5 },
+  { id: "gemini-4-neon-high", name: "Gemini Neon", description: "Antigravity subscription · Deep creative reasoning", speed: 3.5, quality: 5 },
+  { id: "gemini-4-carbon-medium", name: "Gemini Carbon", description: "Antigravity subscription · Fast & balanced", speed: 4.5, quality: 4.5 },
+  { id: "gemini-helium-high", name: "Gemini Helium", description: "Antigravity subscription · High speed", speed: 5, quality: 4 },
+  { id: "claude-opus-5-5-high", name: "Claude Opus 5.5", description: "Antigravity subscription · Flagship writing & craft", speed: 3, quality: 5 },
+  { id: "claude-sonnet-5-5-high", name: "Claude Sonnet 5.5", description: "Antigravity subscription · Sharp & responsive", speed: 4.5, quality: 4.5 },
 ]
 
 const CLAUDE_CURATED_DEFAULTS: readonly CliModelOption[] = [

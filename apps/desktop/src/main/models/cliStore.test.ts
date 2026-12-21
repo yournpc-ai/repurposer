@@ -19,7 +19,7 @@ test("parseAgyModelsOutput parses tab-separated agy models lines cleanly", () =>
   const models = parseAgyModelsOutput(sample)
   assert.equal(models.length, 3)
   assert.equal(models[0]?.id, "gemini-4-neon-high")
-  assert.equal(models[0]?.name, "Gemini Neon (High)")
+  assert.equal(models[0]?.name, "Gemini Neon")
   assert.equal(models[2]?.id, "claude-opus-5-5-high")
 })
 

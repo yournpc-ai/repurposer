@@ -182,6 +182,7 @@ class DesktopRelayHub:
         cli: str,
         model: str,
         prompt: str,
+        effort: str | None = None,
         json_schema: dict[str, Any] | None = None,
         on_delta=None,
         timeout_s: float = 240.0,
@@ -203,6 +204,7 @@ class DesktopRelayHub:
                     "cli": cli,
                     "model": model,
                     "prompt": prompt,
+                    "effort": effort,
                     "jsonSchema": json_schema,
                 }
             )

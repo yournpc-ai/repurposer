@@ -26,6 +26,7 @@ interface RelayCliRequestMessage {
   requestId: string
   cli: ProviderId
   model?: string
+  effort?: string
   prompt: string
   jsonSchema?: Record<string, unknown> | null
 }
@@ -304,7 +305,7 @@ export class LocalModelRelay {
   }
 
   private async handleCliRequest(req: RelayCliRequestMessage): Promise<void> {
-    const { requestId, cli, model, prompt, jsonSchema } = req
+    const { requestId, cli, model, effort, prompt, jsonSchema } = req
     if (!this.runner || !this.workRoot) {
       this.sendJson({ type: "cli_error", requestId, error: "Local CLI runner is unavailable" })
       return
@@ -321,6 +322,7 @@ export class LocalModelRelay {
         cwd: this.workRoot,
         access: "chat",
         model: model || undefined,
+        effort: typeof effort === "string" && effort ? effort : undefined,
         jsonSchema: jsonSchema && typeof jsonSchema === "object" ? jsonSchema : undefined,
         timeoutSec: 240,
       },

@@ -13,6 +13,7 @@ export interface AgentRunRequest {
   /** JSON Schema the final answer must satisfy (both CLIs validate it in print mode). */
   jsonSchema?: Record<string, unknown>
   model?: string
+  effort?: string
   timeoutSec: number
 }
 
