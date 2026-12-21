@@ -495,23 +495,18 @@ export function DesktopOnboarding() {
                             key={provider.id}
                             className="flex items-center justify-between gap-3 rounded-xl border border-subtle bg-card/60 px-4 py-3.5"
                           >
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <span
                                   aria-hidden="true"
                                   className={cn(
                                     "size-2 shrink-0 rounded-full",
-                                    provider.installed ? "bg-emerald-400" : "bg-muted-foreground/35",
+                                    provider.installed ? "bg-emerald-500" : "bg-muted-foreground/35",
                                   )}
                                 />
                                 <span className="truncate text-sm font-medium text-foreground">
                                   {provider.name}
                                 </span>
-                                {provider.lastTest?.ok ? (
-                                  <span className="text-[11px] font-medium text-emerald-500">
-                                    {t("localModels.connectedMs", { ms: provider.lastTest.latencyMs })}
-                                  </span>
-                                ) : null}
                               </div>
                               <div className="mt-0.5 truncate text-xs text-muted-foreground">
                                 {provider.installed
@@ -525,30 +520,45 @@ export function DesktopOnboarding() {
                                       .join(" · ")
                                   : t("localModels.cliMissing")}
                               </div>
+                              {provider.lastTest && !provider.lastTest.ok && provider.lastTest.error ? (
+                                <div className="mt-1 truncate text-[11px] text-red-500 dark:text-red-400" title={provider.lastTest.error}>
+                                  {provider.lastTest.error}
+                                </div>
+                              ) : null}
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
                               {provider.installed ? (
-                                <>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    icon={<LogIn className="size-3.5" />}
-                                    onClick={() => {
-                                      void desktopBridge()?.models?.launchCliLogin(provider.id)
-                                      toast.info(t("localModels.cliLoginLaunched", { cmd: provider.loginCommand }))
-                                    }}
-                                  >
-                                    {t("localModels.cliSignIn")}
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    loading={testingCli === provider.id}
-                                    onClick={() => void testCli(provider)}
-                                  >
-                                    {t("localModels.testConnection")}
-                                  </Button>
-                                </>
+                                provider.lastTest?.ok ? (
+                                  <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                                    <Check className="size-3.5" />
+                                    {t("localModels.connected")}
+                                  </span>
+                                ) : (
+                                  <>
+                                    {provider.lastTest && !provider.lastTest.ok ? (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        icon={<LogIn className="size-3.5" />}
+                                        disabled={testingCli === provider.id}
+                                        onClick={() => {
+                                          void desktopBridge()?.models?.launchCliLogin(provider.id)
+                                          toast.info(t("localModels.cliLoginLaunched", { cmd: provider.loginCommand }))
+                                        }}
+                                      >
+                                        {t("localModels.cliSignIn")}
+                                      </Button>
+                                    ) : null}
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      loading={testingCli === provider.id}
+                                      onClick={() => void testCli(provider)}
+                                    >
+                                      {t("localModels.testConnection")}
+                                    </Button>
+                                  </>
+                                )
                               ) : (
                                 <a
                                   href={provider.installUrl}
@@ -564,8 +574,8 @@ export function DesktopOnboarding() {
                           </div>
                         ))}
                       </div>
-                      <div className="flex items-center justify-between text-xs text-muted-foreground">
-                        <span>
+                      <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
+                        <span className="min-w-0 leading-relaxed">
                           {installedCount === 0
                             ? t("desktopOnboarding.noAgentsHint")
                             : t("desktopOnboarding.scanPrivacyNote")}
@@ -573,6 +583,7 @@ export function DesktopOnboarding() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          className="shrink-0"
                           icon={<RefreshCw className={cn("size-3.5", scanning && "animate-spin")} />}
                           disabled={scanning}
                           onClick={() => void runScan()}

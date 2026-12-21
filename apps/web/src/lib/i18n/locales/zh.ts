@@ -2347,6 +2347,7 @@ const zh: Resources = {
     rescan: "重新检测",
     notConfigured: "未配置",
     saved: "已保存 Key",
+    connected: "已连通",
     connectedMs: "已连通 · {{ms}} ms",
     testFailed: "连通失败",
     apiKeyLabel: "API Key",

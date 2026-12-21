@@ -113,22 +113,17 @@ function CliProviderCard({
 
   const statusPill = !provider.installed ? (
     <span className="text-[11px] text-muted-foreground/75">{t("localModels.cliMissing")}</span>
-  ) : provider.lastTest?.ok ? (
-    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
-      <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-      {t("localModels.connectedMs", { ms: provider.lastTest.latencyMs })}
-    </span>
   ) : provider.lastTest && !provider.lastTest.ok ? (
     <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-red-400" title={provider.lastTest.error}>
       <span className="size-1.5 rounded-full bg-red-400" aria-hidden="true" />
       {t("localModels.testFailed")}
     </span>
-  ) : (
+  ) : !provider.lastTest?.ok ? (
     <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-400/90">
       <span className="size-1.5 rounded-full bg-emerald-400/90" aria-hidden="true" />
       {t("localModels.cliInstalled")}
     </span>
-  )
+  ) : null
 
   return (
     <div className="settings-card overflow-hidden">
@@ -146,25 +141,40 @@ function CliProviderCard({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {provider.installed ? (
-            <>
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<LogIn className="size-3.5" />}
+            provider.lastTest?.ok ? (
+              <button
+                type="button"
                 disabled={testing}
-                onClick={() => void launchLogin()}
-              >
-                {t("localModels.cliSignIn")}
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                loading={testing}
                 onClick={() => void testCli()}
+                title={t("localModels.testConnection")}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/15 dark:text-emerald-400"
               >
-                {t(testing ? "localModels.testing" : "localModels.testConnection")}
-              </Button>
-            </>
+                <Check className="size-3.5" />
+                {t(testing ? "localModels.testing" : "localModels.connected")}
+              </button>
+            ) : (
+              <>
+                {provider.lastTest && !provider.lastTest.ok ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<LogIn className="size-3.5" />}
+                    disabled={testing}
+                    onClick={() => void launchLogin()}
+                  >
+                    {t("localModels.cliSignIn")}
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={testing}
+                  onClick={() => void testCli()}
+                >
+                  {t(testing ? "localModels.testing" : "localModels.testConnection")}
+                </Button>
+              </>
+            )
           ) : (
             <a
               href={provider.installUrl}

@@ -163,7 +163,7 @@ export class LocalCliModelStore {
     const ids: ProviderId[] = ["agy", "claude-code"]
     return ids.map((id) => ({
       id,
-      name: id === "agy" ? "Antigravity (Gemini / Claude 订阅)" : "Claude Code",
+      name: id === "agy" ? "Antigravity" : "Claude Code",
       scanned: false,
       installed: false,
       enabledModels: [],
@@ -239,7 +239,7 @@ export class LocalCliModelStore {
 
       views.push({
         id,
-        name: id === "agy" ? "Antigravity (Gemini / Claude 订阅)" : "Claude Code",
+        name: id === "agy" ? "Antigravity" : "Claude Code",
         scanned: true,
         installed: status.installed,
         path: status.path,

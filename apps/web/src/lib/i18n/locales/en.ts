@@ -2427,6 +2427,7 @@ const en = {
     rescan: "Re-scan",
     notConfigured: "Not configured",
     saved: "Key saved",
+    connected: "Connected",
     connectedMs: "Connected · {{ms}} ms",
     testFailed: "Connection failed",
     apiKeyLabel: "API Key",
