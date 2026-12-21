@@ -2,14 +2,13 @@
 // so every IPC argument is treated as untrusted input.
 
 import type { ProviderId } from "../agents/types"
-import type { SaveCustomGmailClientInput } from "../integrations/gmail"
-import type { AutomationDeliveryConfig, AutomationInput, AutomationProviderId, LeadPatch, TaskKind } from "../ledger/store"
+import type { AutomationInput, AutomationProviderId, LeadPatch, TaskKind } from "../ledger/store"
 import { LOCAL_PROVIDERS, type LocalLlmProviderId } from "../models/catalog"
 import type { LocalTurnImageInput, StartLocalTurnInput } from "../sessions/types"
 
 const PROVIDERS: readonly ProviderId[] = ["agy", "claude-code"]
 const AUTOMATION_PROVIDERS: readonly AutomationProviderId[] = ["rookie", "agy", "claude-code"]
-const TASK_KINDS: readonly TaskKind[] = ["leads", "daily_report", "general"]
+const TASK_KINDS: readonly TaskKind[] = ["leads", "general"]
 const LOCAL_LLM_PROVIDERS: readonly LocalLlmProviderId[] = LOCAL_PROVIDERS.map((p) => p.id)
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const ID = /^[A-Za-z0-9-]{1,64}$/
@@ -55,40 +54,6 @@ function flag(value: unknown, field: string): boolean | undefined {
   return typeof value === "boolean" ? value : fail(`Invalid ${field}`)
 }
 
-export function deliveryConfig(value: unknown): AutomationDeliveryConfig | null | undefined {
-  if (value === undefined) return undefined
-  if (value === null) return null
-  if (typeof value !== "object" || Array.isArray(value)) fail("Invalid delivery")
-  const d = value as Record<string, unknown>
-  const emailEnabled = flag(d.emailEnabled, "emailEnabled")
-  const emailTo = nullableText(d.emailTo, "emailTo", 254)
-  if (emailTo && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailTo)) fail("Invalid emailTo")
-  let emailMode: "send" | "draft" | undefined = undefined
-  if (d.emailMode !== undefined && d.emailMode !== null) {
-    if (d.emailMode === "send" || d.emailMode === "draft") emailMode = d.emailMode
-    else fail("Invalid emailMode")
-  }
-  const webhookUrl = nullableText(d.webhookUrl, "webhookUrl", 2048)
-  if (webhookUrl && !/^https?:\/\//i.test(webhookUrl)) fail("webhookUrl must be http(s)")
-  return {
-    ...(emailEnabled !== undefined ? { emailEnabled } : {}),
-    ...(emailTo !== undefined ? { emailTo } : {}),
-    ...(emailMode !== undefined ? { emailMode } : {}),
-    ...(webhookUrl !== undefined ? { webhookUrl } : {}),
-  }
-}
-
-export function saveCustomGmailClientInput(value: unknown): SaveCustomGmailClientInput {
-  if (!value || typeof value !== "object" || Array.isArray(value)) fail("Invalid Gmail client settings")
-  const v = value as Record<string, unknown>
-  const clientId = nullableText(v.clientId, "clientId", 256) ?? null
-  const clientSecret = v.clientSecret === undefined ? undefined : (nullableText(v.clientSecret, "clientSecret", 512) ?? null)
-  return {
-    clientId,
-    ...(clientSecret !== undefined ? { clientSecret } : {}),
-  }
-}
-
 export function automationInput(value: unknown): AutomationInput {
   const v = (value ?? {}) as Record<string, unknown>
   const providerId: AutomationProviderId | undefined =
@@ -118,8 +83,6 @@ export function automationInput(value: unknown): AutomationInput {
     cronExpr,
     timezone: nullableText(v.timezone, "timezone", 64),
     catchUpOnWake: flag(v.catchUpOnWake, "catchUpOnWake"),
-    includeGit: flag(v.includeGit, "includeGit"),
-    delivery: deliveryConfig(v.delivery),
   }
 }
 

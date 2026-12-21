@@ -4,25 +4,20 @@ import { join } from "node:path"
 
 import type { AgentRunner } from "../agents/runner"
 import type { AgentEvent, AgentUsage, ProviderId } from "../agents/types"
-import type { GmailService } from "../integrations/gmail"
 import {
   localDay,
   type Automation,
-  type AutomationDeliveryConfig,
   type AutomationProviderId,
   type AutomationRun,
   type Ledger,
-  type ReportRecord,
   type RunTrigger,
 } from "../ledger/store"
-import type { AuthorizedFoldersStore } from "../sessions/desktopTools"
-import { collectLocalGitCommits, deliverReport } from "./delivery"
 import { LEADS_SCHEMA, normalizeLeads } from "./leads"
 
 export type AutomationRunEvent =
   | { type: "started"; run: AutomationRun }
   | { type: "progress"; runId: string; event: AgentEvent }
-  | { type: "finished"; run: AutomationRun; report?: ReportRecord }
+  | { type: "finished"; run: AutomationRun }
 
 export class TaskBusyError extends Error {
   constructor() {
@@ -33,8 +28,6 @@ export class TaskBusyError extends Error {
 export interface TaskServiceOptions {
   apiOrigin?: string
   dataDir?: string
-  folders?: AuthorizedFoldersStore
-  gmail?: GmailService
   fetchImpl?: typeof fetch
   today?: () => string
 }
@@ -54,14 +47,12 @@ function parseCliModel(model: string | null | undefined): { provider: ProviderId
  * 2. Desktop BYOK models (`local:anthropic:*`, `local:openai:*`, `local:gemini:*`, ...) -> `/api/v1/automations/run` via Keychain WS Relay (0 Rookie credits)
  * 3. Host CLI models (`cli:agy:*`, `cli:claude-code:*`) -> local `AgentRunner` (host CLI subscription quota)
  *
- * When a task's `model` is null, it automatically follows the user's Home Composer selected model!
+ * When a task's `model` is null, it automatically follows the user's Home Composer selected model.
  */
 export class TaskService {
   private readonly handles = new Map<string, { cancel: () => void; done: Promise<void> }>()
   private readonly apiOrigin: string
   private readonly fetchImpl: typeof fetch
-  private readonly folders?: AuthorizedFoldersStore
-  private readonly gmail?: GmailService
   private readonly today: () => string
   private readonly defaultModelPath?: string
   private authToken: string | null = null
@@ -78,8 +69,6 @@ export class TaskService {
       typeof optionsOrToday === "function" ? { today: optionsOrToday } : optionsOrToday
     this.apiOrigin = (opts.apiOrigin ?? "http://127.0.0.1:8018").replace(/\/+$/, "")
     this.fetchImpl = opts.fetchImpl ?? fetch
-    this.folders = opts.folders
-    this.gmail = opts.gmail
     this.today = opts.today ?? (() => localDay())
     if (opts.dataDir) {
       this.defaultModelPath = join(opts.dataDir, "composer-default-model.json")
@@ -120,29 +109,6 @@ export class TaskService {
     }
   }
 
-  async deliverExistingReport(
-    reportId: string,
-    deliveryOverride?: AutomationDeliveryConfig,
-  ): Promise<ReportRecord> {
-    const report = this.ledger.getReport(reportId)
-    if (!report) throw new Error("Report not found")
-    const task = report.taskId ? this.ledger.getAutomation(report.taskId) : null
-    const delivery = deliveryOverride ?? task?.delivery ?? { emailEnabled: true }
-    const outcome = await deliverReport({
-      report,
-      delivery,
-      gmail: this.gmail,
-      fetchImpl: this.fetchImpl,
-    })
-    return (
-      this.ledger.updateReportDelivery(report.id, {
-        deliveredEmail: outcome.deliveredEmail || report.deliveredEmail,
-        deliveredWebhook: outcome.deliveredWebhook || report.deliveredWebhook,
-        deliveryError: outcome.deliveryError,
-      }) ?? report
-    )
-  }
-
   private resolveExecutionTarget(task: Automation): {
     mode: "cli" | "rookie_api"
     providerId: AutomationProviderId
@@ -161,7 +127,6 @@ export class TaskService {
         cliInnerModel: cliFromModel.innerModel,
       }
     }
-    // Legacy tasks explicitly pinned to a CLI provider without a cloud/BYOK model string
     if (!chosen && (task.providerId === "agy" || task.providerId === "claude-code")) {
       return {
         mode: "cli",
@@ -193,41 +158,19 @@ export class TaskService {
 
     entry.done = (async () => {
       const day = /^\d{4}-\d{2}-\d{2}$/.test(this.today()) ? this.today() : localDay()
-      let savedReport: ReportRecord | undefined
       try {
-        const localContext = await this.buildLocalContext(task, day)
         const outcome =
           target.mode === "cli"
-            ? await this.runViaCli(task, run.id, day, target.cliProvider!, target.cliInnerModel, localContext, (fn) => {
+            ? await this.runViaCli(task, run.id, day, target.cliProvider!, target.cliInnerModel, (fn) => {
                 cancelActive = fn
               })
-            : await this.runViaRookieApi(task, run.id, day, target.model, localContext, (fn) => {
+            : await this.runViaRookieApi(task, run.id, day, target.model, (fn) => {
                 cancelActive = fn
               })
 
-        if (outcome.status === "succeeded") {
-          if (task.kind === "leads") {
-            const leads = normalizeLeads(outcome.structured)
-            this.ledger.saveLeads(run.id, leads, day)
-          } else if (outcome.text && outcome.text.trim()) {
-            savedReport = this.ledger.saveReport({
-              day,
-              taskId: task.id,
-              runId: run.id,
-              title: task.name,
-              markdown: outcome.text.trim(),
-            })
-            if (task.delivery && (task.delivery.emailEnabled || task.delivery.webhookUrl)) {
-              const deliveryOutcome = await deliverReport({
-                report: savedReport,
-                delivery: task.delivery,
-                gmail: this.gmail,
-                fetchImpl: this.fetchImpl,
-              })
-              savedReport =
-                this.ledger.updateReportDelivery(savedReport.id, deliveryOutcome) ?? savedReport
-            }
-          }
+        if (outcome.status === "succeeded" && task.kind === "leads") {
+          const leads = normalizeLeads(outcome.structured)
+          this.ledger.saveLeads(run.id, leads, day)
         }
         this.ledger.finishRun(run.id, outcome)
       } catch (err) {
@@ -238,26 +181,12 @@ export class TaskService {
       } finally {
         this.handles.delete(run.id)
         const settled = this.ledger.getRun(run.id)
-        if (settled) this.emit({ type: "finished", run: settled, ...(savedReport ? { report: savedReport } : {}) })
+        if (settled) this.emit({ type: "finished", run: settled })
       }
     })()
 
     this.handles.set(run.id, entry)
     return run
-  }
-
-  private async buildLocalContext(task: Automation, day: string): Promise<Record<string, unknown> | null> {
-    if (task.kind === "leads" && !task.includeGit) return null
-    const ctx: Record<string, unknown> = { day }
-    if (task.kind === "daily_report") {
-      ctx.summary = this.ledger.summary(day)
-      ctx.leads = this.ledger.listLeads(day)
-    }
-    if (task.includeGit && this.folders) {
-      const repos = await collectLocalGitCommits(this.folders.list(), day)
-      if (repos.length > 0) ctx.git_commits = repos
-    }
-    return ctx
   }
 
   private async runViaCli(
@@ -266,18 +195,21 @@ export class TaskService {
     day: string,
     cliProvider: ProviderId,
     cliInnerModel: string | undefined,
-    localContext: Record<string, unknown> | null,
     registerCancel: (fn: () => void) => void,
-  ): Promise<{ status: "succeeded" | "failed" | "cancelled" | "timed_out"; text?: string; structured?: unknown; error?: string; usage?: AgentUsage; conversationId?: string }> {
+  ): Promise<{
+    status: "succeeded" | "failed" | "cancelled" | "timed_out"
+    text?: string
+    structured?: unknown
+    error?: string
+    usage?: AgentUsage
+    conversationId?: string
+  }> {
     const cwd = await mkdtemp(join(this.workRoot, "run-"))
     try {
-      const ctxBlock = localContext
-        ? `\n\n[Local Desktop Ledger & Context for ${day}]\n\`\`\`json\n${JSON.stringify(localContext, null, 2).slice(0, 32_000)}\n\`\`\``
-        : ""
       const schemaInstruction =
         task.kind === "leads"
           ? `\n\nToday is ${day}. Return the final answer as JSON matching the provided schema.`
-          : `\n\nTarget date: ${day}. Return the complete Markdown report directly.`
+          : `\n\nToday is ${day}. Return a clear summary of your findings.`
       const handle = this.runner.run(
         {
           provider: cliProvider,
@@ -286,7 +218,7 @@ export class TaskService {
           model: cliInnerModel,
           timeoutSec: task.timeoutSec,
           ...(task.kind === "leads" ? { jsonSchema: LEADS_SCHEMA as unknown as Record<string, unknown> } : {}),
-          prompt: `${task.prompt}${ctxBlock}${schemaInstruction}`,
+          prompt: `${task.prompt}${schemaInstruction}`,
         },
         (event) => this.emit({ type: "progress", runId, event }),
       )
@@ -304,9 +236,14 @@ export class TaskService {
     runId: string,
     day: string,
     model: string,
-    localContext: Record<string, unknown> | null,
     registerCancel: (fn: () => void) => void,
-  ): Promise<{ status: "succeeded" | "failed" | "cancelled" | "timed_out"; text?: string; structured?: unknown; error?: string; usage?: AgentUsage }> {
+  ): Promise<{
+    status: "succeeded" | "failed" | "cancelled" | "timed_out"
+    text?: string
+    structured?: unknown
+    error?: string
+    usage?: AgentUsage
+  }> {
     if (!this.authToken) {
       return { status: "failed", error: "Sign in to Rookie to run cloud or BYOK automations." }
     }
@@ -333,7 +270,6 @@ export class TaskService {
           prompt: task.prompt,
           model,
           day,
-          local_context: localContext,
           run_id: runId,
         }),
         signal: controller.signal,

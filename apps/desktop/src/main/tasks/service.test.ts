@@ -5,7 +5,6 @@ import { join } from "node:path"
 import test from "node:test"
 
 import type { AgentRunner } from "../agents/runner"
-import type { GmailSendInput, GmailService } from "../integrations/gmail"
 import { Ledger } from "../ledger/store"
 import { TaskService, type AutomationRunEvent } from "./service"
 
@@ -24,12 +23,11 @@ function makeSseResponse(events: Array<{ event: string; data: unknown }>): Respo
   })
 }
 
-test("TaskService runs daily_report via Rookie API using Home Composer default model, saves report, and delivers via native Gmail OAuth + Webhook", async () => {
+test("TaskService runs leads task via Rookie API using Home Composer default model and saves structured leads", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rookie-tasksvc-"))
   const ledger = new Ledger(join(dir, "desktop.db"))
   const events: AutomationRunEvent[] = []
   const calls: Array<{ url: string; body: Record<string, unknown> }> = []
-  const gmailSent: GmailSendInput[] = []
 
   const fakeRunner = {
     run: () => {
@@ -39,31 +37,9 @@ test("TaskService runs daily_report via Rookie API using Home Composer default m
     disposeAll: async () => {},
   } as unknown as AgentRunner
 
-  const fakeGmail = {
-    getStatus: () => ({
-      connected: true,
-      email: "founder@gmail.com",
-      name: "Founder",
-      mode: "broker" as const,
-      connectedAt: "2026-12-21T00:00:00Z",
-      hasCustomClient: false,
-      customClientId: null,
-      lastError: null,
-    }),
-    sendEmail: async (input: GmailSendInput) => {
-      gmailSent.push(input)
-      return { id: "gmail_msg_1", to: input.to || "founder@gmail.com", mode: "send" as const }
-    },
-    createDraft: async (input: GmailSendInput) => {
-      gmailSent.push(input)
-      return { id: "gmail_draft_1", to: input.to || "founder@gmail.com", mode: "draft" as const }
-    },
-  } as unknown as GmailService
-
   const service = new TaskService(ledger, fakeRunner, dir, (ev) => events.push(ev), {
     apiOrigin: "http://127.0.0.1:8018",
     dataDir: dir,
-    gmail: fakeGmail,
     today: () => "2026-12-21",
     fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url)
@@ -73,19 +49,27 @@ test("TaskService runs daily_report via Rookie API using Home Composer default m
       if (u.endsWith("/api/v1/automations/run")) {
         return makeSseResponse([
           { event: "start", data: { provider: "rookie-cloud", model: body.model } },
-          { event: "tool", data: { name: "list_user_projects", input: {} } },
-          { event: "text", data: { delta: "# 每日复盘日报\n\n- 今日线索 1 条\n" } },
+          { event: "tool", data: { name: "search_web", input: { query: "Show HN video" } } },
+          { event: "text", data: { delta: "Found 1 launch." } },
           {
             event: "result",
             data: {
-              text: "# 每日复盘日报\n\n- 今日线索 1 条\n",
+              text: "Found 1 launch.",
+              structured: {
+                leads: [
+                  {
+                    productName: "SparkCut",
+                    platform: "Show HN",
+                    postUrl: "https://news.ycombinator.com/item?id=99",
+                    commentDraft: "Nice launch!",
+                    composerPrompt: "Make a 20s video for SparkCut",
+                  },
+                ],
+              },
               usage: { inputTokens: 800, outputTokens: 120, costUsd: 0.002 },
             },
           },
         ])
-      }
-      if (u === "https://hooks.example.com/rookie") {
-        return new Response("ok", { status: 200 })
       }
       return new Response("not found", { status: 404 })
     }) as typeof fetch,
@@ -95,31 +79,12 @@ test("TaskService runs daily_report via Rookie API using Home Composer default m
     service.syncAuth("jwt-token-123")
     service.syncComposerDefaultModel("MiniMax-M4")
 
-    ledger.saveLeads(
-      null,
-      [
-        {
-          productName: "SparkCut",
-          postUrl: "https://news.ycombinator.com/item?id=99",
-          commentDraft: "Nice launch!",
-          composerPrompt: "Make a 20s video",
-        },
-      ],
-      "2026-12-21",
-    )
-
     const task = ledger.upsertAutomation({
-      id: "daily-rep-1",
-      name: "每日复盘日报",
-      kind: "daily_report",
-      prompt: "Generate daily review",
+      id: "leads-task-1",
+      name: "每日推广线索",
+      kind: "leads",
+      prompt: "Find launches",
       model: null, // follows Home Composer default ("MiniMax-M4")
-      delivery: {
-        emailEnabled: true,
-        emailTo: "boss@rookie.ai",
-        emailMode: "send",
-        webhookUrl: "https://hooks.example.com/rookie",
-      },
     })
 
     const finished = new Promise<AutomationRunEvent>((resolve) => {
@@ -137,29 +102,15 @@ test("TaskService runs daily_report via Rookie API using Home Composer default m
     assert.equal(doneEv.type, "finished")
     if (doneEv.type === "finished") {
       assert.equal(doneEv.run.status, "succeeded")
-      assert.ok(doneEv.report)
-      assert.equal(doneEv.report.deliveredEmail, true)
-      assert.equal(doneEv.report.deliveredWebhook, true)
-      assert.equal(doneEv.report.deliveryError, null)
+      assert.equal(doneEv.run.leadCount, 1)
     }
 
-    // Verify native Gmail service sent the email directly (no Resend API call)
-    assert.equal(gmailSent.length, 1)
-    assert.equal(gmailSent[0]?.to, "boss@rookie.ai")
-    assert.ok(gmailSent[0]?.subject.includes("每日复盘日报"))
-    assert.ok(!calls.some((c) => c.url.includes("deliver-email")))
-
-    // Verify Rookie API received Home Composer's selected model & local leads context
     const runCall = calls.find((c) => c.url.endsWith("/api/v1/automations/run"))!
     assert.equal(runCall.body.model, "MiniMax-M4")
-    const localCtx = runCall.body.local_context as { summary: { leads: number } }
-    assert.equal(localCtx.summary.leads, 1)
 
-    // Verify persisted in daily_reports
-    const reports = ledger.listReports()
-    assert.equal(reports.length, 1)
-    assert.equal(reports[0]?.deliveredEmail, true)
-    assert.equal(reports[0]?.deliveredWebhook, true)
+    const leads = ledger.listLeads("2026-12-21")
+    assert.equal(leads.length, 1)
+    assert.equal(leads[0]?.productName, "SparkCut")
   } finally {
     await service.dispose()
     ledger.close()

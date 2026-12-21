@@ -27,7 +27,6 @@ import { AgentRunner } from "./agents/runner"
 import { loginShellEnv } from "./agents/shellEnv"
 import type { ProviderId } from "./agents/types"
 import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth"
-import { GmailService } from "./integrations/gmail"
 import * as v from "./ipc/validate"
 import { Ledger } from "./ledger/store"
 import { installAppMenu } from "./menu"
@@ -70,7 +69,6 @@ let services: {
   relay: LocalModelRelay
   projectKeys: ProjectMcpKeyStore
   folders: AuthorizedFoldersStore
-  gmail: GmailService
   sessions: LocalSessionService
 } | null = null
 const activeAutomationRuns = new Map<string, string>() // runId -> taskName
@@ -306,14 +304,6 @@ function registerIpc(): void {
   handle(IPC.automationsRuns, (taskId, limit) =>
     svc().ledger.listRuns(taskId === undefined || taskId === null ? undefined : v.id(taskId), v.limit(limit)),
   )
-  handle(IPC.automationsReports, (limit) => svc().ledger.listReports(v.limit(limit, 30)))
-  handle(IPC.automationsDeleteReport, (reportId) => svc().ledger.deleteReport(v.id(reportId, "reportId")))
-  handle(IPC.automationsDeliverReport, (reportId, override) =>
-    svc().tasks.deliverExistingReport(
-      v.id(reportId, "reportId"),
-      override === undefined ? undefined : (v.deliveryConfig(override) ?? undefined),
-    ),
-  )
   handle(IPC.automationsSyncDefaultModel, (model) => {
     const clean = model === null || model === undefined || model === "" ? null : v.optionalModelId(model) ?? null
     svc().tasks.syncComposerDefaultModel(clean)
@@ -360,7 +350,6 @@ function registerIpc(): void {
     svc().relay.syncAuth(parsed)
     svc().projectKeys.syncAuth(parsed)
     svc().tasks.syncAuth(parsed)
-    svc().gmail.syncAuth(parsed)
   })
   handle(IPC.filesListFolders, () => svc().folders.list())
   handle(IPC.filesPickFolder, async () => {
@@ -377,11 +366,6 @@ function registerIpc(): void {
     if (typeof folder !== "string" || !folder.trim()) throw new Error("Invalid folder path")
     return svc().folders.remove(folder)
   })
-  handle(IPC.gmailStatus, () => svc().gmail.getStatus())
-  handle(IPC.gmailConnect, () => svc().gmail.connect())
-  handle(IPC.gmailDisconnect, () => svc().gmail.disconnect())
-  handle(IPC.gmailTest, () => svc().gmail.sendTestEmail())
-  handle(IPC.gmailSaveCustomClient, (input) => svc().gmail.saveCustomClient(v.saveCustomGmailClientInput(input)))
 }
 
 /** Send to the main window only while it shows a trusted Rookie page. */
@@ -472,23 +456,9 @@ function startServices(): void {
     encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
     decrypt: (enc) => safeStorage.decryptString(Buffer.from(enc, "base64")),
   }
-  const gmail = new GmailService({
-    dataDir,
-    apiOrigin: config.apiOrigin,
-    cipher,
-    openExternal: openOAuthExternal,
-    onFocusWindow: () => showWindow(),
-    onChanged: (status) => {
-      if (!quitting) sendToPage(IPC.gmailChanged, status)
-    },
-    envClientId: process.env.ROOKIE_GMAIL_CLIENT_ID,
-    envClientSecret: process.env.ROOKIE_GMAIL_CLIENT_SECRET,
-  })
   const tasks = new TaskService(ledger, runner, workRoot, broadcast, {
     apiOrigin: config.apiOrigin,
     dataDir,
-    folders,
-    gmail,
   })
   const scheduler = new AutomationScheduler({ ledger, tasks })
   const notifyModels = () => {
@@ -521,7 +491,6 @@ function startServices(): void {
   const desktopTools = new DesktopMcpToolProvider({
     folders,
     ledger,
-    gmail,
     shellEnv: () => (shellEnv ??= loginShellEnv()),
     notify: (title, body) => {
       if (!Notification.isSupported()) return
@@ -559,7 +528,7 @@ function startServices(): void {
   })
   // Background best-effort CLI capability warm-up (never blocks startup).
   void Promise.allSettled([capabilities.discover("agy"), capabilities.discover("claude-code")])
-  services = { ledger, runner, tasks, scheduler, models, cliModels, relay, projectKeys, folders, gmail, sessions }
+  services = { ledger, runner, tasks, scheduler, models, cliModels, relay, projectKeys, folders, sessions }
   scheduler.start()
   powerMonitor.on("resume", () => {
     services?.scheduler.handleWake()
@@ -576,9 +545,8 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shutdown === "pending") return
   shutdown = "pending"
-  const { tasks, scheduler, ledger, relay, gmail, sessions } = services
+  const { tasks, scheduler, ledger, relay, sessions } = services
   scheduler.stop()
-  gmail.dispose()
   const finish = () => {
     if (shutdown === "done") return
     try {

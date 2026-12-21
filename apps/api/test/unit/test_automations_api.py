@@ -136,18 +136,18 @@ async def test_automations_cloud_leads_runs_tools_emits_leads_and_bills_credits(
 
 
 @pytest.mark.asyncio
-async def test_automations_byok_daily_report_charges_zero_credits(monkeypatch):
+async def test_automations_byok_general_task_charges_zero_credits(monkeypatch):
     user = _FakeUser()
     charge_called = False
 
     class _FakeByokClient:
         async def generate_stream_with_tools(self, *, messages, tools, on_delta=None, **_kwargs):
-            report = "# Daily Report\n- 3 leads scouted\n- 2 videos created"
+            summary = "# Community Scouting Summary\n- 3 relevant threads found"
             if on_delta:
-                await on_delta(report)
+                await on_delta(summary)
             await record_usage({"prompt_tokens": 600, "completion_tokens": 80}, provider="anthropic", model="claude-sonnet-4-6")
             return ToolGeneration(
-                content=report,
+                content=summary,
                 tool_calls=[],
             )
 
@@ -164,11 +164,10 @@ async def test_automations_byok_daily_report_charges_zero_credits(monkeypatch):
         resp = await client.post(
             "/api/v1/automations/run",
             json={
-                "kind": "daily_report",
-                "prompt": "Summarize today",
+                "kind": "general",
+                "prompt": "Find trending video editing discussions",
                 "model": "local:anthropic:claude-sonnet-4-6",
                 "day": "2026-12-21",
-                "local_context": {"summary": {"leads": 3, "videos": 2, "comments": 1, "skipped": 0}},
             },
         )
     assert resp.status_code == 200
@@ -176,7 +175,7 @@ async def test_automations_byok_daily_report_charges_zero_credits(monkeypatch):
     start_ev = next(d for n, d in events if n == "start")
     assert start_ev["provider"] == "byok"
     result_ev = next(d for n, d in events if n == "result")
-    assert "# Daily Report" in result_ev["text"]
+    assert "Community Scouting Summary" in result_ev["text"]
     assert result_ev["usage"]["creditsCharged"] == 0
     assert charge_called is False
 

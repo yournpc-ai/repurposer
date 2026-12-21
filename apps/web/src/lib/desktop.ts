@@ -112,40 +112,8 @@ export interface DesktopProviderStatus {
   version?: string
 }
 
-export type DesktopTaskKind = "leads" | "daily_report" | "general"
+export type DesktopTaskKind = "leads" | "general"
 export type DesktopAutomationProviderId = DesktopProviderId | "rookie"
-
-export interface DesktopAutomationDeliveryConfig {
-  emailEnabled?: boolean
-  emailTo?: string | null
-  emailMode?: "send" | "draft"
-  webhookUrl?: string | null
-}
-
-export type DesktopGmailOAuthMode = "broker" | "custom"
-
-export interface DesktopGmailStatus {
-  connected: boolean
-  email: string | null
-  name: string | null
-  mode: DesktopGmailOAuthMode | null
-  connectedAt: string | null
-  hasCustomClient: boolean
-  customClientId: string | null
-  lastError: string | null
-}
-
-export interface DesktopGmailSendResult {
-  id: string
-  threadId?: string
-  to: string
-  mode: "send" | "draft"
-}
-
-export interface DesktopSaveCustomGmailClientInput {
-  clientId: string | null
-  clientSecret?: string | null
-}
 
 export interface DesktopAutomation {
   id: string
@@ -159,8 +127,6 @@ export interface DesktopAutomation {
   cronExpr: string | null
   timezone: string | null
   catchUpOnWake: boolean
-  includeGit: boolean
-  delivery: DesktopAutomationDeliveryConfig | null
   nextRunAt: string | null
   createdAt: string
   updatedAt: string
@@ -178,8 +144,6 @@ export interface DesktopAutomationInput {
   cronExpr?: string | null
   timezone?: string | null
   catchUpOnWake?: boolean
-  includeGit?: boolean
-  delivery?: DesktopAutomationDeliveryConfig | null
 }
 
 export interface DesktopAgentUsage {
@@ -202,20 +166,6 @@ export interface DesktopAutomationRun {
   leadCount: number
 }
 
-export interface DesktopReportRecord {
-  id: string
-  day: string
-  taskId: string | null
-  runId: string | null
-  title: string
-  markdown: string
-  deliveredEmail: boolean
-  deliveredWebhook: boolean
-  deliveryError: string | null
-  createdAt: string
-  updatedAt: string
-}
-
 export type DesktopAgentProgressEvent =
   | { type: "start"; provider: DesktopProviderId; sessionId?: string }
   | { type: "text"; delta: string }
@@ -226,7 +176,7 @@ export type DesktopAgentProgressEvent =
 export type DesktopAutomationRunEvent =
   | { type: "started"; run: DesktopAutomationRun }
   | { type: "progress"; runId: string; event: DesktopAgentProgressEvent }
-  | { type: "finished"; run: DesktopAutomationRun; report?: DesktopReportRecord }
+  | { type: "finished"; run: DesktopAutomationRun }
 
 export interface DesktopLeadRecord {
   id: string
@@ -390,9 +340,6 @@ export interface RookieDesktopBridge {
     runNow(taskId: string): Promise<DesktopAutomationRun>
     cancelRun(runId: string): Promise<boolean>
     listRuns(taskId?: string, limit?: number): Promise<DesktopAutomationRun[]>
-    listReports?(limit?: number): Promise<DesktopReportRecord[]>
-    deleteReport?(reportId: string): Promise<void>
-    deliverReport?(reportId: string, override?: DesktopAutomationDeliveryConfig): Promise<DesktopReportRecord>
     syncDefaultModel?(model: string | null): Promise<void>
     onRunEvent(listener: (event: DesktopAutomationRunEvent) => void): () => void
   }
@@ -405,14 +352,6 @@ export interface RookieDesktopBridge {
     listAuthorizedFolders(): Promise<string[]>
     pickAuthorizedFolder(): Promise<string[]>
     removeAuthorizedFolder(folder: string): Promise<string[]>
-  }
-  readonly gmail?: {
-    getStatus(): Promise<DesktopGmailStatus>
-    connect(): Promise<DesktopGmailStatus>
-    disconnect(): Promise<DesktopGmailStatus>
-    sendTestEmail(): Promise<DesktopGmailSendResult>
-    saveCustomClient(input: DesktopSaveCustomGmailClientInput): Promise<DesktopGmailStatus>
-    onChanged(listener: (status: DesktopGmailStatus) => void): () => void
   }
 }
 

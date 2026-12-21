@@ -45,7 +45,7 @@ from app.tools.research.web import fetch_text, web_search
 logger = structlog.get_logger()
 automations_router = APIRouter()
 
-AutomationKind = Literal["leads", "daily_report", "general"]
+AutomationKind = Literal["leads", "general"]
 
 
 class AutomationRunRequest(BaseModel):
@@ -204,20 +204,11 @@ def _system_prompt(kind: AutomationKind, day: str) -> str:
             "verify each post URL and product website before including it.\n"
             "Never fabricate URLs or metrics. When ready, call `emit_leads` with the verified structured leads."
         )
-    if kind == "daily_report":
-        return (
-            f"You are Rookie's daily review & operations briefing assistant. Target report date: {day}.\n"
-            "Synthesize all provided local desktop ledger data (leads scouted, videos created, manual comments posted, "
-            "optional local Git commits) together with Rookie cloud projects and exported videos "
-            "(call `list_user_projects` and `list_user_outputs` to get real cloud activity).\n"
-            "Output a clean, executive-ready Markdown daily report with concrete numbers, clickable links, "
-            "highlights, and 2-3 actionable priorities for tomorrow. Write in the language of the user's prompt."
-        )
     return (
         f"You are Rookie's scheduled automation agent. Today is {day}.\n"
         "Use the available Rookie tools (`search_web`, `get_web_page`, `list_user_projects`, `list_user_outputs`, "
         "`list_rookie_skills`, `search_stock_media`) to thoroughly complete the scheduled task and produce a "
-        "clear, structured Markdown report with verified links and next steps."
+        "clear, structured summary with verified links and next steps."
     )
 
 

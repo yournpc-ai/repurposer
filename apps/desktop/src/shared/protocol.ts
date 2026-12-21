@@ -4,21 +4,13 @@
 export type { AgentEvent, ProviderId, ProviderStatus } from "../main/agents/types"
 export type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 export type {
-  GmailOAuthMode,
-  GmailSendResult,
-  GmailStatus,
-  SaveCustomGmailClientInput,
-} from "../main/integrations/gmail"
-export type {
   Automation,
-  AutomationDeliveryConfig,
   AutomationInput,
   AutomationProviderId,
   AutomationRun,
   DaySummary,
   LeadPatch,
   LeadRecord,
-  ReportRecord,
   TaskKind,
 } from "../main/ledger/store"
 export type { LocalLlmProviderId, LocalModelSpec } from "../main/models/catalog"
@@ -38,19 +30,12 @@ export type { AutomationRunEvent } from "../main/tasks/service"
 import type { ProviderId, ProviderStatus } from "../main/agents/types"
 import type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 import type {
-  GmailSendResult,
-  GmailStatus,
-  SaveCustomGmailClientInput,
-} from "../main/integrations/gmail"
-import type {
   Automation,
-  AutomationDeliveryConfig,
   AutomationInput,
   AutomationRun,
   DaySummary,
   LeadPatch,
   LeadRecord,
-  ReportRecord,
 } from "../main/ledger/store"
 import type { LocalLlmProviderId } from "../main/models/catalog"
 import type { CliProviderView, EnabledCliModel } from "../main/models/cliStore"
@@ -78,9 +63,6 @@ export const IPC = {
   automationsRun: "rookie:automations.run",
   automationsCancel: "rookie:automations.cancel",
   automationsRuns: "rookie:automations.runs",
-  automationsReports: "rookie:automations.reports",
-  automationsDeleteReport: "rookie:automations.deleteReport",
-  automationsDeliverReport: "rookie:automations.deliverReport",
   automationsSyncDefaultModel: "rookie:automations.syncDefaultModel",
   automationsEvent: "rookie:automations.event",
   leadsList: "rookie:leads.list",
@@ -104,12 +86,6 @@ export const IPC = {
   filesListFolders: "rookie:files.listFolders",
   filesPickFolder: "rookie:files.pickFolder",
   filesRemoveFolder: "rookie:files.removeFolder",
-  gmailStatus: "rookie:gmail.status",
-  gmailConnect: "rookie:gmail.connect",
-  gmailDisconnect: "rookie:gmail.disconnect",
-  gmailTest: "rookie:gmail.test",
-  gmailSaveCustomClient: "rookie:gmail.saveCustomClient",
-  gmailChanged: "rookie:gmail.changed",
 } as const
 
 export type DesktopAppAction =
@@ -171,9 +147,6 @@ export interface RookieDesktopBridge {
     runNow(taskId: string): Promise<AutomationRun>
     cancelRun(runId: string): Promise<boolean>
     listRuns(taskId?: string, limit?: number): Promise<AutomationRun[]>
-    listReports(limit?: number): Promise<ReportRecord[]>
-    deleteReport(reportId: string): Promise<void>
-    deliverReport(reportId: string, override?: AutomationDeliveryConfig): Promise<ReportRecord>
     syncDefaultModel(model: string | null): Promise<void>
     onRunEvent(listener: (event: AutomationRunEvent) => void): () => void
   }
@@ -186,13 +159,5 @@ export interface RookieDesktopBridge {
     listAuthorizedFolders(): Promise<string[]>
     pickAuthorizedFolder(): Promise<string[]>
     removeAuthorizedFolder(folder: string): Promise<string[]>
-  }
-  readonly gmail: {
-    getStatus(): Promise<GmailStatus>
-    connect(): Promise<GmailStatus>
-    disconnect(): Promise<GmailStatus>
-    sendTestEmail(): Promise<GmailSendResult>
-    saveCustomClient(input: SaveCustomGmailClientInput): Promise<GmailStatus>
-    onChanged(listener: (status: GmailStatus) => void): () => void
   }
 }

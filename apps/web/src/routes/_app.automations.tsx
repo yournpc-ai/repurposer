@@ -5,7 +5,6 @@ import { toast } from "sonner"
 
 import { useStudioHeader } from "@/components/StudioHeaderContext"
 import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
-import { GmailConnectorCard } from "@/components/settings/GmailConnectorCard"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card-clean"
@@ -19,16 +18,13 @@ import {
   Clapperboard,
   Clock,
   Copy,
-  Download,
   ExternalLink,
-  FileText,
   FolderOpen,
   Globe,
   History,
   Pencil,
   Play,
   Plus,
-  Share2,
   Square,
   Trash2,
   X,
@@ -47,9 +43,7 @@ import {
   type DesktopAutomationInput,
   type DesktopAutomationRun,
   type DesktopDaySummary,
-  type DesktopGmailStatus,
   type DesktopLeadRecord,
-  type DesktopReportRecord,
   type DesktopTaskKind,
 } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
@@ -59,28 +53,88 @@ export const Route = createFileRoute("/_app/automations")({
 })
 
 const BUILTIN_DAILY_LEADS_ID = "builtin-daily-leads"
-const BUILTIN_DAILY_REPORT_ID = "builtin-daily-report"
-const BUILTIN_IDS = new Set([BUILTIN_DAILY_LEADS_ID, BUILTIN_DAILY_REPORT_ID])
 const COMPOSER_DEFAULT_SENTINEL = "__composer_default__"
 
-type ActiveTab = "leads" | "reports" | "tasks"
+type ActiveTab = "leads" | "tasks"
 type LeadFilter = "all" | "pending" | "videos" | "commented" | "skipped"
-type SchedulePreset = "daily9" | "weekdays9" | "every6h" | "manual" | "custom"
+type ScheduleFrequency = "daily" | "weekdays" | "weekly" | "interval" | "manual"
 
-const PRESET_CRON: Record<Exclude<SchedulePreset, "custom">, string | null> = {
-  daily9: "0 9 * * *",
-  weekdays9: "0 9 * * 1-5",
-  every6h: "0 */6 * * *",
-  manual: null,
+interface ParsedSchedule {
+  frequency: ScheduleFrequency
+  hour: number
+  minute: number
+  weekday: number // 0=Sun..6=Sat
+  intervalHours: number
 }
 
-function detectPreset(cronExpr: string | null): SchedulePreset {
-  if (!cronExpr) return "manual"
-  const norm = cronExpr.trim()
-  if (norm === "0 9 * * *") return "daily9"
-  if (norm === "0 9 * * 1-5") return "weekdays9"
-  if (norm === "0 */6 * * *") return "every6h"
-  return "custom"
+function pad2(n: number): string {
+  return String(Math.max(0, Math.floor(n))).padStart(2, "0")
+}
+
+function parseCronToSchedule(cronExpr: string | null): ParsedSchedule {
+  const fallback: ParsedSchedule = {
+    frequency: "daily",
+    hour: 9,
+    minute: 0,
+    weekday: 1,
+    intervalHours: 6,
+  }
+  if (!cronExpr) return { ...fallback, frequency: "manual" }
+  const parts = cronExpr.trim().split(/\s+/)
+  if (parts.length !== 5) return fallback
+  const [minStr, hourStr, dom, mon, dow] = parts
+  const minute = /^\d+$/.test(minStr!) ? Math.min(59, Math.max(0, Number(minStr))) : 0
+
+  const intervalMatch = /^\*\/(\d+)$/.exec(hourStr!)
+  if (intervalMatch && dom === "*" && mon === "*" && dow === "*") {
+    const step = Number(intervalMatch[1])
+    if ([2, 4, 6, 8, 12].includes(step)) {
+      return { ...fallback, frequency: "interval", minute, intervalHours: step }
+    }
+  }
+
+  const hour = /^\d+$/.test(hourStr!) ? Math.min(23, Math.max(0, Number(hourStr))) : 9
+  if (dom === "*" && mon === "*" && dow === "1-5") {
+    return { ...fallback, frequency: "weekdays", hour, minute }
+  }
+  if (dom === "*" && mon === "*" && /^[0-7]$/.test(dow!)) {
+    const wd = Number(dow) === 7 ? 0 : Number(dow)
+    return { ...fallback, frequency: "weekly", hour, minute, weekday: wd }
+  }
+  if (dom === "*" && mon === "*" && dow === "*") {
+    return { ...fallback, frequency: "daily", hour, minute }
+  }
+  return fallback
+}
+
+function buildCronFromSchedule(s: ParsedSchedule): string | null {
+  if (s.frequency === "manual") return null
+  if (s.frequency === "interval") return `0 */${s.intervalHours} * * *`
+  if (s.frequency === "weekdays") return `${s.minute} ${s.hour} * * 1-5`
+  if (s.frequency === "weekly") return `${s.minute} ${s.hour} * * ${s.weekday}`
+  return `${s.minute} ${s.hour} * * *`
+}
+
+function formatHumanSchedule(
+  cronExpr: string | null,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string {
+  if (!cronExpr) return t("automations.task.manualOnly")
+  const s = parseCronToSchedule(cronExpr)
+  const time = `${pad2(s.hour)}:${pad2(s.minute)}`
+  if (s.frequency === "interval") {
+    return t("automations.task.humanInterval", { hours: s.intervalHours })
+  }
+  if (s.frequency === "weekdays") {
+    return t("automations.task.humanWeekdays", { time })
+  }
+  if (s.frequency === "weekly") {
+    return t("automations.task.humanWeekly", {
+      day: t(`automations.task.weekdays.${s.weekday}`),
+      time,
+    })
+  }
+  return t("automations.task.humanDaily", { time })
 }
 
 function formatLocalDay(date = new Date()): string {
@@ -119,6 +173,13 @@ function shortModelLabel(model: string | null, fallbackLabel: string): string {
   return model
 }
 
+const TIME_OPTIONS: SelectOption[] = Array.from({ length: 48 }, (_, i) => {
+  const hh = pad2(Math.floor(i / 2))
+  const mm = i % 2 === 0 ? "00" : "30"
+  const val = `${hh}:${mm}`
+  return { value: val, label: val }
+})
+
 function AutomationsPage() {
   const { t } = useTranslation()
   const { isDesktop } = useDesktopShell()
@@ -144,7 +205,6 @@ function AutomationsPage() {
   const [automations, setAutomations] = useState<DesktopAutomation[]>([])
   const [runs, setRuns] = useState<DesktopAutomationRun[]>([])
   const [leads, setLeads] = useState<DesktopLeadRecord[]>([])
-  const [reports, setReports] = useState<DesktopReportRecord[]>([])
   const [summary, setSummary] = useState<DesktopDaySummary>({
     day: formatLocalDay(),
     leads: 0,
@@ -153,11 +213,8 @@ function AutomationsPage() {
     skipped: 0,
   })
   const [folders, setFolders] = useState<string[]>([])
-  const [gmailStatus, setGmailStatus] = useState<DesktopGmailStatus | null>(null)
-  const [connectingGmail, setConnectingGmail] = useState(false)
   const [loading, setLoading] = useState(true)
   const [creatingLeadId, setCreatingLeadId] = useState<string | null>(null)
-  const [deliveringReportId, setDeliveringReportId] = useState<string | null>(null)
   const [liveLogs, setLiveLogs] = useState<Record<string, { text: string; lastTool?: string }>>({})
 
   // Comment log modal state
@@ -169,17 +226,14 @@ function AutomationsPage() {
   // Automation edit / create modal state
   const [editingTask, setEditingTask] = useState<DesktopAutomation | "new" | null>(null)
   const [taskName, setTaskName] = useState("")
-  const [taskKind, setTaskKind] = useState<DesktopTaskKind>("general")
+  const [taskKind, setTaskKind] = useState<DesktopTaskKind>("leads")
   const [taskModel, setTaskModel] = useState<string>(COMPOSER_DEFAULT_SENTINEL)
-  const [taskPreset, setTaskPreset] = useState<SchedulePreset>("daily9")
-  const [taskCron, setTaskCron] = useState("0 9 * * *")
+  const [taskFreq, setTaskFreq] = useState<ScheduleFrequency>("daily")
+  const [taskTime, setTaskTime] = useState("09:00")
+  const [taskWeekday, setTaskWeekday] = useState("1")
+  const [taskIntervalHours, setTaskIntervalHours] = useState("6")
   const [taskEnabled, setTaskEnabled] = useState(true)
   const [taskWakeCatchup, setTaskWakeCatchup] = useState(true)
-  const [taskIncludeGit, setTaskIncludeGit] = useState(false)
-  const [taskEmailEnabled, setTaskEmailEnabled] = useState(false)
-  const [taskEmailTo, setTaskEmailTo] = useState("")
-  const [taskEmailMode, setTaskEmailMode] = useState<"send" | "draft">("send")
-  const [taskWebhookUrl, setTaskWebhookUrl] = useState("")
   const [taskPrompt, setTaskPrompt] = useState("")
   const [savingTask, setSavingTask] = useState(false)
 
@@ -196,34 +250,24 @@ function AutomationsPage() {
     [bridge],
   )
 
-  const refreshReports = useCallback(async () => {
-    if (!bridge?.automations?.listReports) return
-    const list = await bridge.automations.listReports(30)
-    setReports(list)
-  }, [bridge])
-
   const refreshAll = useCallback(async () => {
     if (!bridge?.automations || !bridge?.leads) {
       setLoading(false)
       return
     }
     try {
-      const [tasksList, runsList, leadsList, sum, reportList, folderList, gmail] = await Promise.all([
+      const [tasksList, runsList, leadsList, sum, folderList] = await Promise.all([
         bridge.automations.list(),
         bridge.automations.listRuns(undefined, 25),
         bridge.leads.list(day),
         bridge.leads.summary(day),
-        bridge.automations.listReports?.(30) ?? Promise.resolve([]),
         bridge.files?.listAuthorizedFolders() ?? Promise.resolve([]),
-        bridge.gmail?.getStatus() ?? Promise.resolve(null),
       ])
       setAutomations(tasksList)
       setRuns(runsList)
       setLeads(leadsList)
       setSummary(sum)
-      setReports(reportList)
       setFolders(folderList)
-      setGmailStatus(gmail)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
     } finally {
@@ -234,11 +278,6 @@ function AutomationsPage() {
   useEffect(() => {
     void refreshAll()
   }, [refreshAll])
-
-  useEffect(() => {
-    if (!bridge?.gmail) return
-    return bridge.gmail.onChanged((next) => setGmailStatus(next))
-  }, [bridge])
 
   // Subscribe to live automation run events from Electron main process
   useEffect(() => {
@@ -268,7 +307,6 @@ function AutomationsPage() {
       } else if (ev.type === "finished") {
         setRuns((prev) => [ev.run, ...prev.filter((r) => r.id !== ev.run.id)].slice(0, 30))
         void refreshLeads(day)
-        void refreshReports()
         const taskNameForToast =
           automations.find((a) => a.id === ev.run.taskId)?.name ?? t("automations.title")
         if (ev.run.status === "succeeded") {
@@ -280,7 +318,7 @@ function AutomationsPage() {
         }
       }
     })
-  }, [automations, bridge, day, refreshLeads, refreshReports, t])
+  }, [automations, bridge, day, refreshLeads, t])
 
   const runningRunByTask = useMemo(() => {
     const map = new Map<string, DesktopAutomationRun>()
@@ -293,12 +331,11 @@ function AutomationsPage() {
   const activeRuns = useMemo(() => runs.filter((r) => r.status === "running"), [runs])
 
   const leadsTask = useMemo(
-    () => automations.find((a) => a.id === BUILTIN_DAILY_LEADS_ID) ?? automations.find((a) => a.kind === "leads") ?? null,
-    [automations],
-  )
-
-  const reportTask = useMemo(
-    () => automations.find((a) => a.id === BUILTIN_DAILY_REPORT_ID) ?? automations.find((a) => a.kind === "daily_report") ?? null,
+    () =>
+      automations.find((a) => a.id === BUILTIN_DAILY_LEADS_ID) ??
+      automations.find((a) => a.kind === "leads") ??
+      automations[0] ??
+      null,
     [automations],
   )
 
@@ -354,32 +391,26 @@ function AutomationsPage() {
     setEditingTask(task)
     if (task === "new") {
       setTaskName("")
-      setTaskKind("general")
+      setTaskKind("leads")
       setTaskModel(COMPOSER_DEFAULT_SENTINEL)
-      setTaskPreset("daily9")
-      setTaskCron("0 9 * * *")
+      setTaskFreq("daily")
+      setTaskTime("09:00")
+      setTaskWeekday("1")
+      setTaskIntervalHours("6")
       setTaskEnabled(true)
       setTaskWakeCatchup(true)
-      setTaskIncludeGit(false)
-      setTaskEmailEnabled(false)
-      setTaskEmailTo("")
-      setTaskEmailMode("send")
-      setTaskWebhookUrl("")
       setTaskPrompt("")
     } else {
       setTaskName(task.name)
       setTaskKind(task.kind)
       setTaskModel(task.model ?? COMPOSER_DEFAULT_SENTINEL)
-      const preset = detectPreset(task.cronExpr)
-      setTaskPreset(preset)
-      setTaskCron(task.cronExpr ?? "0 9 * * *")
+      const parsed = parseCronToSchedule(task.cronExpr)
+      setTaskFreq(parsed.frequency)
+      setTaskTime(`${pad2(parsed.hour)}:${pad2(parsed.minute)}`)
+      setTaskWeekday(String(parsed.weekday))
+      setTaskIntervalHours(String(parsed.intervalHours))
       setTaskEnabled(task.enabled)
       setTaskWakeCatchup(task.catchUpOnWake)
-      setTaskIncludeGit(task.includeGit)
-      setTaskEmailEnabled(Boolean(task.delivery?.emailEnabled))
-      setTaskEmailTo(task.delivery?.emailTo ?? "")
-      setTaskEmailMode(task.delivery?.emailMode === "draft" ? "draft" : "send")
-      setTaskWebhookUrl(task.delivery?.webhookUrl ?? "")
       setTaskPrompt(task.prompt)
     }
   }
@@ -392,8 +423,14 @@ function AutomationsPage() {
       toast.error(t("common.requestFailed"))
       return
     }
-    const cronExpr =
-      taskPreset === "custom" ? taskCron.trim() || null : PRESET_CRON[taskPreset]
+    const [hhStr, mmStr] = taskTime.split(":")
+    const cronExpr = buildCronFromSchedule({
+      frequency: taskFreq,
+      hour: Number(hhStr) || 9,
+      minute: Number(mmStr) || 0,
+      weekday: Number(taskWeekday) || 1,
+      intervalHours: Number(taskIntervalHours) || 6,
+    })
     const resolvedModel = taskModel === COMPOSER_DEFAULT_SENTINEL ? null : taskModel
     const providerId =
       resolvedModel?.startsWith("cli:agy:")
@@ -401,7 +438,6 @@ function AutomationsPage() {
         : resolvedModel?.startsWith("cli:claude-code:")
           ? "claude-code"
           : "rookie"
-    const hasDelivery = taskEmailEnabled || Boolean(taskWebhookUrl.trim())
     const payload: DesktopAutomationInput = {
       ...(editingTask && editingTask !== "new" ? { id: editingTask.id } : {}),
       name,
@@ -409,18 +445,9 @@ function AutomationsPage() {
       providerId,
       model: resolvedModel,
       prompt,
-      enabled: taskEnabled,
+      enabled: taskFreq === "manual" ? false : taskEnabled,
       cronExpr,
       catchUpOnWake: taskWakeCatchup,
-      includeGit: taskIncludeGit,
-      delivery: hasDelivery
-        ? {
-            emailEnabled: taskEmailEnabled,
-            emailTo: taskEmailTo.trim() || null,
-            emailMode: taskEmailMode,
-            webhookUrl: taskWebhookUrl.trim() || null,
-          }
-        : null,
     }
     setSavingTask(true)
     try {
@@ -453,8 +480,6 @@ function AutomationsPage() {
         cronExpr: task.cronExpr,
         timezone: task.timezone,
         catchUpOnWake: task.catchUpOnWake,
-        includeGit: task.includeGit,
-        delivery: task.delivery,
       })
       setAutomations((prev) => prev.map((a) => (a.id === saved.id ? saved : a)))
     } catch (err) {
@@ -577,54 +602,6 @@ function AutomationsPage() {
     }
   }
 
-  const handleCopyReport = async (report: DesktopReportRecord) => {
-    try {
-      await navigator.clipboard.writeText(report.markdown)
-      toast.success(t("automations.actions.copiedMarkdown"))
-    } catch {
-      toast.error(t("common.requestFailed"))
-    }
-  }
-
-  const handleDownloadReport = (report: DesktopReportRecord) => {
-    const blob = new Blob([report.markdown], { type: "text/markdown;charset=utf-8" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `rookie-report-${report.day}.md`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  const handleDeliverReport = async (report: DesktopReportRecord) => {
-    if (!bridge?.automations?.deliverReport) return
-    setDeliveringReportId(report.id)
-    try {
-      const updated = await bridge.automations.deliverReport(report.id)
-      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
-      if (updated.deliveryError) {
-        toast.error(updated.deliveryError)
-      } else {
-        toast.success(t("automations.actions.deliveredSuccess"))
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
-    } finally {
-      setDeliveringReportId(null)
-    }
-  }
-
-  const handleDeleteReport = async (reportId: string) => {
-    if (!bridge?.automations?.deleteReport) return
-    try {
-      await bridge.automations.deleteReport(reportId)
-      setReports((prev) => prev.filter((r) => r.id !== reportId))
-      toast.success(t("automations.report.deleted"))
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
-    }
-  }
-
   const handlePickFolder = async () => {
     if (!bridge?.files) return
     try {
@@ -645,20 +622,6 @@ function AutomationsPage() {
     }
   }
 
-  const handleQuickConnectGmail = async () => {
-    if (!bridge?.gmail) return
-    setConnectingGmail(true)
-    try {
-      const next = await bridge.gmail.connect()
-      setGmailStatus(next)
-      toast.success(t("automations.gmail.connectedToast", { email: next.email ?? "Gmail" }))
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
-    } finally {
-      setConnectingGmail(false)
-    }
-  }
-
   if (!isDesktop || !bridge?.automations) {
     return (
       <div className="mx-auto flex h-full max-w-3xl items-center justify-center p-6">
@@ -671,24 +634,49 @@ function AutomationsPage() {
     )
   }
 
-  const primaryTask = tab === "reports" ? reportTask ?? leadsTask : leadsTask ?? reportTask
-  const primaryRunning = primaryTask ? runningRunByTask.get(primaryTask.id) : undefined
+  const primaryRunning = leadsTask ? runningRunByTask.get(leadsTask.id) : undefined
   const isToday = day === formatLocalDay()
 
-  const scheduleSelectOptions: SelectOption[] = [
-    { value: "daily9", label: t("automations.task.scheduleDaily9"), description: "0 9 * * *" },
-    { value: "weekdays9", label: t("automations.task.scheduleWeekdays9"), description: "0 9 * * 1-5" },
-    { value: "every6h", label: t("automations.task.scheduleEvery6h"), description: "0 */6 * * *" },
-    { value: "manual", label: t("automations.task.scheduleManual") },
-    { value: "custom", label: t("automations.task.scheduleCustom") },
+  const frequencySelectOptions: SelectOption[] = [
+    {
+      value: "daily",
+      label: t("automations.task.freqDaily"),
+      description: t("automations.task.freqDailyDesc"),
+    },
+    {
+      value: "weekdays",
+      label: t("automations.task.freqWeekdays"),
+      description: t("automations.task.freqWeekdaysDesc"),
+    },
+    {
+      value: "weekly",
+      label: t("automations.task.freqWeekly"),
+      description: t("automations.task.freqWeeklyDesc"),
+    },
+    {
+      value: "interval",
+      label: t("automations.task.freqInterval"),
+      description: t("automations.task.freqIntervalDesc"),
+    },
+    {
+      value: "manual",
+      label: t("automations.task.scheduleManual"),
+      description: t("automations.task.freqManualDesc"),
+    },
   ]
 
+  const weekdaySelectOptions: SelectOption[] = [1, 2, 3, 4, 5, 6, 0].map((d) => ({
+    value: String(d),
+    label: t(`automations.task.weekdays.${d}`),
+  }))
+
+  const intervalSelectOptions: SelectOption[] = [2, 4, 6, 8, 12].map((h) => ({
+    value: String(h),
+    label: t("automations.task.humanInterval", { hours: h }),
+  }))
+
   const kindLabel = (kind: DesktopTaskKind) =>
-    kind === "leads"
-      ? t("automations.task.kindLeads")
-      : kind === "daily_report"
-        ? t("automations.task.kindDailyReport")
-        : t("automations.task.kindGeneral")
+    kind === "leads" ? t("automations.task.kindLeads") : t("automations.task.kindGeneral")
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-7">
@@ -703,7 +691,7 @@ function AutomationsPage() {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {primaryTask ? (
+          {leadsTask ? (
             primaryRunning ? (
               <Button
                 variant="secondary"
@@ -718,11 +706,9 @@ function AutomationsPage() {
                 variant="primary"
                 size="sm"
                 icon={<Play className="size-3.5" />}
-                onClick={() => void handleRunTask(primaryTask)}
+                onClick={() => void handleRunTask(leadsTask)}
               >
-                {tab === "reports"
-                  ? t("automations.actions.generateReport")
-                  : t("automations.actions.runNow")}
+                {t("automations.actions.runNow")}
               </Button>
             )
           ) : null}
@@ -737,9 +723,9 @@ function AutomationsPage() {
         </div>
       </div>
 
-      {/* Live running strip */}
+      {/* Live Running Stream Card */}
       {activeRuns.length > 0 ? (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2.5">
           {activeRuns.map((run) => {
             const task = automations.find((a) => a.id === run.taskId)
             const log = liveLogs[run.id]
@@ -747,7 +733,7 @@ function AutomationsPage() {
               <Card key={run.id}>
                 <CardHeader
                   title={
-                    <span className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex flex-wrap items-center gap-2">
                       <Badge tone="info" live>
                         {t("automations.task.liveStreamTitle")}
                       </Badge>
@@ -763,7 +749,7 @@ function AutomationsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      icon={<Square className="size-3" />}
+                      icon={<Square className="size-3.5" />}
                       onClick={() => void handleCancelRun(run.id)}
                     >
                       {t("automations.actions.stopRun")}
@@ -772,7 +758,7 @@ function AutomationsPage() {
                 />
                 {log?.text ? (
                   <CardContent>
-                    <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-muted/50 p-3 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                    <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-muted/50 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-muted-foreground">
                       {log.text}
                     </pre>
                   </CardContent>
@@ -783,47 +769,23 @@ function AutomationsPage() {
         </div>
       ) : null}
 
-      {/* Summary KPI Row */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[
-          { label: t("automations.stats.leads"), value: summary.leads },
-          { label: t("automations.stats.videos"), value: summary.videos },
-          { label: t("automations.stats.commented"), value: summary.comments },
-          { label: t("automations.stats.skipped"), value: summary.skipped },
-        ].map((stat) => (
-          <Card key={stat.label}>
-            <CardContent className="py-3.5">
-              <div className="text-[11px] font-medium text-muted-foreground">{stat.label}</div>
-              <div className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                {stat.value}
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      {/* Tabs + Date Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-2">
+      {/* Top View Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedControl<ActiveTab>
-          variant="underline"
           size="md"
+          variant="tray"
           value={tab}
           onChange={setTab}
           options={[
             {
               value: "leads",
               label: t("automations.tabs.leads"),
-              count: summary.leads,
-            },
-            {
-              value: "reports",
-              label: t("automations.tabs.reports"),
-              count: reports.length,
+              badge: summary.leads > 0 ? summary.leads : undefined,
             },
             {
               value: "tasks",
               label: t("automations.tabs.tasks"),
-              count: automations.length,
+              badge: automations.length,
             },
           ]}
         />
@@ -831,68 +793,72 @@ function AutomationsPage() {
         {tab === "leads" ? (
           <div className="flex items-center gap-1.5">
             <IconButton
-              variant="ghost"
+              variant="secondary"
               size="sm"
               icon={<ChevronLeft className="size-4" />}
               label={t("automations.date.prevDay")}
               onClick={() => setDay((d) => shiftDay(d, -1))}
             />
-            <TextField
-              type="date"
+            <Button
+              variant="secondary"
               size="sm"
-              value={day}
-              aria-label={t("automations.tabs.leads")}
-              className="w-[144px]"
-              onChange={(e) => {
-                if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) setDay(e.target.value)
-              }}
-            />
+              className="font-mono text-xs"
+              onClick={() => setDay(formatLocalDay())}
+            >
+              {isToday ? `${t("automations.date.today")} · ${day}` : day}
+            </Button>
             <IconButton
-              variant="ghost"
+              variant="secondary"
               size="sm"
+              disabled={isToday}
               icon={<ChevronRight className="size-4" />}
               label={t("automations.date.nextDay")}
               onClick={() => setDay((d) => shiftDay(d, 1))}
             />
-            {!isToday ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setDay(formatLocalDay())}
-              >
-                {t("automations.date.today")}
-              </Button>
-            ) : null}
           </div>
         ) : null}
       </div>
 
-      {/* TAB 1: Today's Leads */}
+      {/* TAB 1: Today's Leads Ledger */}
       {tab === "leads" ? (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <SegmentedControl<LeadFilter>
-              variant="buttons"
-              size="sm"
-              value={leadFilter}
-              onChange={setLeadFilter}
-              options={[
-                { value: "all", label: t("automations.filters.all") },
-                { value: "pending", label: t("automations.filters.pending") },
-                { value: "videos", label: t("automations.filters.videos") },
-                { value: "commented", label: t("automations.filters.commented") },
-                { value: "skipped", label: t("automations.filters.skipped") },
-              ]}
-            />
+        <div className="flex flex-col gap-5">
+          {/* 4-stat KPI strip */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              { key: "leads", label: t("automations.stats.leads"), value: summary.leads },
+              { key: "videos", label: t("automations.stats.videos"), value: summary.videos },
+              { key: "commented", label: t("automations.stats.commented"), value: summary.comments },
+              { key: "skipped", label: t("automations.stats.skipped"), value: summary.skipped },
+            ].map((stat) => (
+              <Card key={stat.key} className="gap-1">
+                <span className="text-xs text-muted-foreground">{stat.label}</span>
+                <span className="text-2xl font-semibold tracking-tight text-foreground">
+                  {stat.value}
+                </span>
+              </Card>
+            ))}
           </div>
 
+          {/* Filter pills */}
+          <SegmentedControl<LeadFilter>
+            size="sm"
+            variant="underline"
+            value={leadFilter}
+            onChange={setLeadFilter}
+            options={(["all", "pending", "videos", "commented", "skipped"] as const).map((f) => ({
+              value: f,
+              label: t(`automations.filters.${f}`),
+            }))}
+          />
+
+          {/* Leads list */}
           {!loading && filteredLeads.length === 0 ? (
             <EmptyState
-              icon={<Clapperboard className="size-6" />}
+              icon={<Clock className="size-6" />}
               title={t("automations.lead.emptyTitle", { day })}
               text={t("automations.lead.emptyText")}
               action={
-                leadsTask && !runningRunByTask.get(leadsTask.id) ? (
+                leadsTask && !primaryRunning ? (
                   <Button
                     variant="secondary"
                     size="sm"
@@ -907,12 +873,17 @@ function AutomationsPage() {
           ) : (
             <div className="flex flex-col gap-3">
               {filteredLeads.map((lead) => (
-                <Card key={lead.id} className={cn(lead.skipped && "opacity-60")}>
+                <Card
+                  key={lead.id}
+                  className={cn(lead.skipped && "opacity-60")}
+                >
                   <CardHeader
                     title={
                       <span className="flex flex-wrap items-center gap-2">
                         <span>{lead.productName}</span>
-                        {lead.platform ? <Badge tone="neutral">{lead.platform}</Badge> : null}
+                        {lead.platform ? (
+                          <Badge tone="neutral">{lead.platform}</Badge>
+                        ) : null}
                         {lead.videoCreated ? (
                           <Badge tone="info" dot>
                             {t("automations.lead.statusVideo")}
@@ -1046,110 +1017,14 @@ function AutomationsPage() {
             </div>
           )}
         </div>
-      ) : tab === "reports" ? (
-        /* TAB 2: Daily Reports & General Task Artifacts */
-        <div className="flex flex-col gap-4">
-          {!loading && reports.length === 0 ? (
-            <EmptyState
-              icon={<FileText className="size-6" />}
-              title={t("automations.report.emptyTitle")}
-              text={t("automations.report.emptyText")}
-              action={
-                reportTask && !runningRunByTask.get(reportTask.id) ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={<Play className="size-3.5" />}
-                    onClick={() => void handleRunTask(reportTask)}
-                  >
-                    {t("automations.actions.generateReport")}
-                  </Button>
-                ) : undefined
-              }
-            />
-          ) : (
-            <div className="flex flex-col gap-3">
-              {reports.map((report) => (
-                <Card key={report.id}>
-                  <CardHeader
-                    icon={<FileText className="size-4 text-muted-foreground" />}
-                    title={
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span>{report.title}</span>
-                        <Badge tone="neutral">{report.day}</Badge>
-                        {report.deliveredEmail ? (
-                          <Badge tone="success" dot>
-                            {t("automations.report.deliveredEmail")}
-                          </Badge>
-                        ) : null}
-                        {report.deliveredWebhook ? (
-                          <Badge tone="success" dot>
-                            {t("automations.report.deliveredWebhook")}
-                          </Badge>
-                        ) : null}
-                      </span>
-                    }
-                    description={formatShortTime(report.createdAt)}
-                    action={
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Copy className="size-3.5" />}
-                          onClick={() => void handleCopyReport(report)}
-                        >
-                          {t("automations.actions.copyMarkdown")}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Download className="size-3.5" />}
-                          onClick={() => handleDownloadReport(report)}
-                        >
-                          {t("automations.actions.downloadMarkdown")}
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={deliveringReportId === report.id}
-                          icon={<Share2 className="size-3.5" />}
-                          onClick={() => void handleDeliverReport(report)}
-                        >
-                          {t("automations.actions.deliverReport")}
-                        </Button>
-                        <IconButton
-                          variant="ghost"
-                          size="sm"
-                          icon={<Trash2 className="size-3.5" />}
-                          label={t("common.delete")}
-                          onClick={() => void handleDeleteReport(report.id)}
-                        />
-                      </div>
-                    }
-                  />
-                  <CardContent className="flex flex-col gap-2">
-                    {report.deliveryError ? (
-                      <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-                        {report.deliveryError}
-                      </div>
-                    ) : null}
-                    <pre className="max-h-[420px] overflow-y-auto whitespace-pre-wrap rounded-lg border border-subtle bg-background/70 p-4 font-sans text-[13px] leading-relaxed text-foreground">
-                      {report.markdown}
-                    </pre>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
-        </div>
       ) : (
-        /* TAB 3: Automations, Runs & Authorized Local Media Folders */
+        /* TAB 2: Automations, Runs & Authorized Local Media Folders */
         <div className="flex flex-col gap-6">
           {/* Automations List */}
           <div className="flex flex-col gap-3">
             {automations.map((task) => {
               const running = runningRunByTask.get(task.id)
-              const isBuiltin = BUILTIN_IDS.has(task.id)
+              const isBuiltin = task.id === BUILTIN_DAILY_LEADS_ID
               return (
                 <Card key={task.id}>
                   <CardHeader
@@ -1173,19 +1048,9 @@ function AutomationsPage() {
                             </span>
                           </span>
                         </Badge>
-                        {task.cronExpr ? (
-                          <Badge tone={task.enabled ? "info" : "neutral"} dot={task.enabled}>
-                            {task.cronExpr}
-                          </Badge>
-                        ) : (
-                          <Badge tone="neutral">{t("automations.task.manualOnly")}</Badge>
-                        )}
-                        {task.delivery?.emailEnabled ? (
-                          <Badge tone="neutral">{t("automations.task.badgeEmail")}</Badge>
-                        ) : null}
-                        {task.delivery?.webhookUrl ? (
-                          <Badge tone="neutral">{t("automations.task.badgeWebhook")}</Badge>
-                        ) : null}
+                        <Badge tone={task.cronExpr && task.enabled ? "info" : "neutral"} dot={Boolean(task.cronExpr && task.enabled)}>
+                          {formatHumanSchedule(task.cronExpr, t)}
+                        </Badge>
                       </span>
                     }
                     description={
@@ -1328,10 +1193,7 @@ function AutomationsPage() {
             </CardContent>
           </Card>
 
-          {/* Native Gmail OAuth Connector */}
-          <GmailConnectorCard onStatusChange={setGmailStatus} />
-
-          {/* Authorized Local Media & Git Folders */}
+          {/* Authorized Local Media Folders */}
           <Card>
             <CardHeader
               icon={<FolderOpen className="size-4 text-muted-foreground" />}
@@ -1451,7 +1313,6 @@ function AutomationsPage() {
               onChange={setTaskKind}
               options={[
                 { value: "leads", label: t("automations.task.kindLeads") },
-                { value: "daily_report", label: t("automations.task.kindDailyReport") },
                 { value: "general", label: t("automations.task.kindGeneral") },
               ]}
             />
@@ -1466,120 +1327,63 @@ function AutomationsPage() {
 
           <Select
             label={t("automations.task.scheduleLabel")}
-            value={taskPreset}
-            options={scheduleSelectOptions}
-            onChange={(val) => {
-              const preset = val as SchedulePreset
-              setTaskPreset(preset)
-              if (preset !== "custom" && PRESET_CRON[preset]) {
-                setTaskCron(PRESET_CRON[preset]!)
-              }
-            }}
+            value={taskFreq}
+            options={frequencySelectOptions}
+            onChange={(val) => setTaskFreq(val as ScheduleFrequency)}
           />
 
-          {taskPreset === "custom" ? (
-            <TextField
-              label={t("automations.task.cronLabel")}
-              value={taskCron}
-              onChange={(e) => setTaskCron(e.target.value)}
-              placeholder={t("automations.task.cronPlaceholder")}
+          {taskFreq === "daily" || taskFreq === "weekdays" ? (
+            <Select
+              label={t("automations.task.timeLabel")}
+              value={taskTime}
+              options={TIME_OPTIONS}
+              onChange={(val) => setTaskTime(val)}
             />
           ) : null}
 
-          <Card>
-            <CardContent className="flex flex-col gap-3 py-3">
-              {taskPreset !== "manual" ? (
-                <>
-                  <Switch
-                    size="sm"
-                    placement="end"
-                    label={t("automations.task.enabledLabel")}
-                    checked={taskEnabled}
-                    onChange={(e) => setTaskEnabled(e.target.checked)}
-                  />
-                  <Switch
-                    size="sm"
-                    placement="end"
-                    label={t("automations.task.wakeCatchup")}
-                    description={t("automations.task.wakeCatchupDesc")}
-                    checked={taskWakeCatchup}
-                    onChange={(e) => setTaskWakeCatchup(e.target.checked)}
-                  />
-                </>
-              ) : null}
-              <Switch
-                size="sm"
-                placement="end"
-                label={t("automations.task.includeGitLabel")}
-                description={t("automations.task.includeGitDesc")}
-                checked={taskIncludeGit}
-                onChange={(e) => setTaskIncludeGit(e.target.checked)}
+          {taskFreq === "weekly" ? (
+            <div className="grid grid-cols-2 gap-3">
+              <Select
+                label={t("automations.task.weekdayLabel")}
+                value={taskWeekday}
+                options={weekdaySelectOptions}
+                onChange={(val) => setTaskWeekday(val)}
               />
-            </CardContent>
-          </Card>
+              <Select
+                label={t("automations.task.timeLabel")}
+                value={taskTime}
+                options={TIME_OPTIONS}
+                onChange={(val) => setTaskTime(val)}
+              />
+            </div>
+          ) : null}
 
-          {taskKind !== "leads" ? (
+          {taskFreq === "interval" ? (
+            <Select
+              label={t("automations.task.intervalLabel")}
+              value={taskIntervalHours}
+              options={intervalSelectOptions}
+              onChange={(val) => setTaskIntervalHours(val)}
+            />
+          ) : null}
+
+          {taskFreq !== "manual" ? (
             <Card>
-              <CardHeader title={t("automations.task.deliveryTitle")} titleAs="h4" />
-              <CardContent className="flex flex-col gap-3">
+              <CardContent className="flex flex-col gap-3 py-3">
                 <Switch
                   size="sm"
                   placement="end"
-                  label={t("automations.task.deliveryEmailLabel")}
-                  description={t("automations.task.deliveryEmailDesc")}
-                  checked={taskEmailEnabled}
-                  onChange={(e) => setTaskEmailEnabled(e.target.checked)}
+                  label={t("automations.task.enabledLabel")}
+                  checked={taskEnabled}
+                  onChange={(e) => setTaskEnabled(e.target.checked)}
                 />
-                {taskEmailEnabled ? (
-                  <div className="flex flex-col gap-3 rounded-lg border border-subtle bg-background/70 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs text-muted-foreground">
-                        {gmailStatus?.connected && gmailStatus.email
-                          ? t("automations.gmail.connectedAs", { email: gmailStatus.email })
-                          : t("automations.gmail.connectRequiredHint")}
-                      </span>
-                      {!gmailStatus?.connected ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={connectingGmail}
-                          icon={<ExternalLink className="size-3.5" />}
-                          onClick={() => void handleQuickConnectGmail()}
-                        >
-                          {t("automations.gmail.connect")}
-                        </Button>
-                      ) : null}
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-foreground">
-                        {t("automations.task.deliveryEmailModeLabel")}
-                      </span>
-                      <SegmentedControl<"send" | "draft">
-                        size="sm"
-                        variant="tray"
-                        value={taskEmailMode}
-                        onChange={setTaskEmailMode}
-                        options={[
-                          { value: "send", label: t("automations.task.deliveryEmailModeSend") },
-                          { value: "draft", label: t("automations.task.deliveryEmailModeDraft") },
-                        ]}
-                      />
-                    </div>
-                    <TextField
-                      label={t("automations.task.deliveryEmailToLabel")}
-                      optional
-                      value={taskEmailTo}
-                      onChange={(e) => setTaskEmailTo(e.target.value)}
-                      placeholder={t("automations.task.deliveryEmailToPlaceholder")}
-                    />
-                  </div>
-                ) : null}
-                <TextField
-                  label={t("automations.task.deliveryWebhookLabel")}
-                  optional
-                  value={taskWebhookUrl}
-                  onChange={(e) => setTaskWebhookUrl(e.target.value)}
-                  placeholder={t("automations.task.deliveryWebhookPlaceholder")}
+                <Switch
+                  size="sm"
+                  placement="end"
+                  label={t("automations.task.wakeCatchup")}
+                  description={t("automations.task.wakeCatchupDesc")}
+                  checked={taskWakeCatchup}
+                  onChange={(e) => setTaskWakeCatchup(e.target.checked)}
                 />
               </CardContent>
             </Card>
