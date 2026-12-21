@@ -3076,7 +3076,6 @@ const zh: Resources = {
       statusVideo: "已开拍",
       statusCommented: "已评论",
       statusSkipped: "已跳过",
-      humanNotice: "Rookie 绝不做无人值守社媒自动发帖。请审阅草稿，手动点击原帖并完成发送。",
       commentDialogTitle: "记录已发布评论",
       commentUrlLabel: "评论链接",
       commentUrlPlaceholder: "https://news.ycombinator.com/item?id=...",

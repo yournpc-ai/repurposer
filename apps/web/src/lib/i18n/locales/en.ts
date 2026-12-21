@@ -3157,7 +3157,6 @@ const en = {
       statusVideo: "Video started",
       statusCommented: "Commented",
       statusSkipped: "Skipped",
-      humanNotice: "Rookie never auto-posts social comments. Copy the draft, open the post, and reply yourself.",
       commentDialogTitle: "Log posted comment",
       commentUrlLabel: "Comment link",
       commentUrlPlaceholder: "https://news.ycombinator.com/item?id=...",

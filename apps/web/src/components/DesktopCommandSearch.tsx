@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
-import { Folder, Home, Library, Monitor, Search, Settings, SlidersHorizontal, Workflow } from "@/components/ui/icons"
+import { Clock, Folder, Home, Library, Monitor, Search, Settings, SlidersHorizontal } from "@/components/ui/icons"
 
 import { Dialog } from "@/components/ui/dialog-clean"
 import { apiFetch } from "@/lib/api"
@@ -69,7 +69,7 @@ export function DesktopCommandSearch({
       { id: "page-home", group: "pages", label: t("nav.home"), icon: <Home className="size-4" />, run: go("/home") },
       { id: "page-assets", group: "pages", label: t("nav.assets"), icon: <Library className="size-4" />, run: go("/assets") },
       { id: "page-presets", group: "pages", label: t("nav.presets"), icon: <SlidersHorizontal className="size-4" />, run: go("/presets") },
-      { id: "page-automations", group: "pages", label: t("nav.automations"), icon: <Workflow className="size-4" />, run: go("/automations") },
+      { id: "page-automations", group: "pages", label: t("nav.automations"), icon: <Clock className="size-4" />, run: go("/automations") },
       {
         id: "page-local-models",
         group: "pages",

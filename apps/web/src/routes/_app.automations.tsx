@@ -6,13 +6,16 @@ import { toast } from "sonner"
 import { useStudioHeader } from "@/components/StudioHeaderContext"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
+import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
+import { IconButton } from "@/components/ui/icon-button-clean"
 import {
   Check,
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Clock,
   Copy,
   ExternalLink,
   FolderOpen,
@@ -23,10 +26,10 @@ import {
   Plus,
   Square,
   Trash2,
-  Workflow,
   X,
 } from "@/components/ui/icons"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
+import { Select } from "@/components/ui/select-clean"
 import { Switch } from "@/components/ui/switch-clean"
 import { TextArea } from "@/components/ui/text-area-clean"
 import { TextField } from "@/components/ui/text-field-clean"
@@ -472,7 +475,7 @@ function AutomationsPage() {
     return (
       <div className="mx-auto flex h-full max-w-3xl items-center justify-center p-6">
         <EmptyState
-          icon={<Workflow className="size-6" />}
+          icon={<Clock className="size-6" />}
           title={t("automations.desktopOnlyTitle")}
           text={t("automations.desktopOnlyText")}
         />
@@ -482,6 +485,14 @@ function AutomationsPage() {
 
   const primaryRunning = primaryTask ? runningRunByTask.get(primaryTask.id) : undefined
   const isToday = day === formatLocalDay()
+
+  const scheduleSelectOptions = [
+    { value: "daily9", label: t("automations.task.scheduleDaily9"), description: "0 9 * * *" },
+    { value: "weekdays9", label: t("automations.task.scheduleWeekdays9"), description: "0 9 * * 1-5" },
+    { value: "every6h", label: t("automations.task.scheduleEvery6h"), description: "0 */6 * * *" },
+    { value: "manual", label: t("automations.task.scheduleManual") },
+    { value: "custom", label: t("automations.task.scheduleCustom") },
+  ]
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-7">
@@ -530,41 +541,45 @@ function AutomationsPage() {
 
       {/* Live running strip */}
       {activeRuns.length > 0 ? (
-        <div className="rounded-xl border border-subtle bg-foreground/[0.025] p-4">
+        <div className="flex flex-col gap-3">
           {activeRuns.map((run) => {
             const task = automations.find((a) => a.id === run.taskId)
             const log = liveLogs[run.id]
             return (
-              <div key={run.id} className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Badge tone="info" live>
-                      {t("automations.task.liveStreamTitle")}
-                    </Badge>
-                    <span className="text-[13px] font-medium text-foreground">
-                      {task?.name ?? run.taskId}
+              <Card key={run.id}>
+                <CardHeader
+                  title={
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Badge tone="info" live>
+                        {t("automations.task.liveStreamTitle")}
+                      </Badge>
+                      <span>{task?.name ?? run.taskId}</span>
                     </span>
-                    {log?.lastTool ? (
-                      <span className="text-xs text-muted-foreground">
-                        · {t("automations.task.liveToolStep", { tool: log.lastTool })}
-                      </span>
-                    ) : null}
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<Square className="size-3" />}
-                    onClick={() => void handleCancelRun(run.id)}
-                  >
-                    {t("automations.actions.stopRun")}
-                  </Button>
-                </div>
+                  }
+                  description={
+                    log?.lastTool
+                      ? t("automations.task.liveToolStep", { tool: log.lastTool })
+                      : undefined
+                  }
+                  action={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Square className="size-3" />}
+                      onClick={() => void handleCancelRun(run.id)}
+                    >
+                      {t("automations.actions.stopRun")}
+                    </Button>
+                  }
+                />
                 {log?.text ? (
-                  <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-background/80 p-3 font-mono text-[11px] leading-relaxed text-muted-foreground">
-                    {log.text}
-                  </pre>
+                  <CardContent>
+                    <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-muted/50 p-3 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                      {log.text}
+                    </pre>
+                  </CardContent>
                 ) : null}
-              </div>
+              </Card>
             )
           })}
         </div>
@@ -578,23 +593,22 @@ function AutomationsPage() {
           { label: t("automations.stats.commented"), value: summary.comments },
           { label: t("automations.stats.skipped"), value: summary.skipped },
         ].map((stat) => (
-          <div
-            key={stat.label}
-            className="rounded-xl border border-subtle bg-card/60 px-4 py-3.5"
-          >
-            <div className="text-[11px] font-medium text-muted-foreground">{stat.label}</div>
-            <div className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-              {stat.value}
-            </div>
-          </div>
+          <Card key={stat.label}>
+            <CardContent className="py-3.5">
+              <div className="text-[11px] font-medium text-muted-foreground">{stat.label}</div>
+              <div className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                {stat.value}
+              </div>
+            </CardContent>
+          </Card>
         ))}
       </div>
 
       {/* Tabs + Date Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-2">
         <SegmentedControl<ActiveTab>
-          variant="tray"
-          size="sm"
+          variant="underline"
+          size="md"
           value={tab}
           onChange={setTab}
           options={[
@@ -613,30 +627,30 @@ function AutomationsPage() {
 
         {tab === "leads" ? (
           <div className="flex items-center gap-1.5">
-            <Button
+            <IconButton
               variant="ghost"
               size="sm"
-              aria-label={t("automations.date.prevDay")}
+              icon={<ChevronLeft className="size-4" />}
+              label={t("automations.date.prevDay")}
               onClick={() => setDay((d) => shiftDay(d, -1))}
-            >
-              <ChevronLeft className="size-4" />
-            </Button>
-            <input
+            />
+            <TextField
               type="date"
+              size="sm"
               value={day}
+              aria-label={t("automations.tabs.leads")}
+              className="w-[144px]"
               onChange={(e) => {
                 if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) setDay(e.target.value)
               }}
-              className="h-8 rounded-lg border border-subtle bg-background px-2.5 text-xs font-medium text-foreground"
             />
-            <Button
+            <IconButton
               variant="ghost"
               size="sm"
-              aria-label={t("automations.date.nextDay")}
+              icon={<ChevronRight className="size-4" />}
+              label={t("automations.date.nextDay")}
               onClick={() => setDay((d) => shiftDay(d, 1))}
-            >
-              <ChevronRight className="size-4" />
-            </Button>
+            />
             {!isToday ? (
               <Button
                 variant="secondary"
@@ -654,24 +668,19 @@ function AutomationsPage() {
       {tab === "leads" ? (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(["all", "pending", "videos", "commented", "skipped"] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setLeadFilter(f)}
-                  className={cn(
-                    "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                    leadFilter === f
-                      ? "border-foreground/25 bg-foreground text-background"
-                      : "border-subtle bg-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {t(`automations.filters.${f}`)}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-muted-foreground">{t("automations.lead.humanNotice")}</p>
+            <SegmentedControl<LeadFilter>
+              variant="buttons"
+              size="sm"
+              value={leadFilter}
+              onChange={setLeadFilter}
+              options={[
+                { value: "all", label: t("automations.filters.all") },
+                { value: "pending", label: t("automations.filters.pending") },
+                { value: "videos", label: t("automations.filters.videos") },
+                { value: "commented", label: t("automations.filters.commented") },
+                { value: "skipped", label: t("automations.filters.skipped") },
+              ]}
+            />
           </div>
 
           {!loading && filteredLeads.length === 0 ? (
@@ -695,22 +704,12 @@ function AutomationsPage() {
           ) : (
             <div className="flex flex-col gap-3">
               {filteredLeads.map((lead) => (
-                <div
-                  key={lead.id}
-                  className={cn(
-                    "rounded-xl border border-subtle bg-card/70 p-4 transition-opacity",
-                    lead.skipped && "opacity-60",
-                  )}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-[15px] font-semibold text-foreground">
-                          {lead.productName}
-                        </h3>
-                        {lead.platform ? (
-                          <Badge tone="neutral">{lead.platform}</Badge>
-                        ) : null}
+                <Card key={lead.id} className={cn(lead.skipped && "opacity-60")}>
+                  <CardHeader
+                    title={
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span>{lead.productName}</span>
+                        {lead.platform ? <Badge tone="neutral">{lead.platform}</Badge> : null}
                         {lead.videoCreated ? (
                           <Badge tone="info" dot>
                             {t("automations.lead.statusVideo")}
@@ -724,8 +723,10 @@ function AutomationsPage() {
                         {lead.skipped ? (
                           <Badge tone="neutral">{t("automations.lead.statusSkipped")}</Badge>
                         ) : null}
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                      </span>
+                    }
+                    description={
+                      <span className="flex flex-wrap items-center gap-3">
                         <a
                           href={lead.postUrl}
                           target="_blank"
@@ -752,10 +753,9 @@ function AutomationsPage() {
                           </span>
                         ) : null}
                         {lead.publishedAt ? <span>{lead.publishedAt}</span> : null}
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
+                      </span>
+                    }
+                    action={
                       <Button
                         variant={lead.projectId ? "secondary" : "primary"}
                         size="sm"
@@ -767,38 +767,40 @@ function AutomationsPage() {
                           ? t("automations.actions.openProject")
                           : t("automations.actions.startVideo")}
                       </Button>
-                    </div>
-                  </div>
+                    }
+                  />
 
-                  {lead.visualAngle ? (
-                    <div className="mt-3 rounded-lg bg-foreground/[0.03] px-3 py-2 text-[13px] text-foreground/90">
-                      <span className="mr-1.5 text-[11px] font-medium text-muted-foreground">
-                        {t("automations.lead.visualAngle")}:
-                      </span>
-                      {lead.visualAngle}
-                    </div>
-                  ) : null}
+                  <CardContent className="flex flex-col gap-3">
+                    {lead.visualAngle ? (
+                      <div className="rounded-lg bg-muted/50 px-3 py-2 text-[13px] text-foreground/90">
+                        <span className="mr-1.5 text-[11px] font-medium text-muted-foreground">
+                          {t("automations.lead.visualAngle")}:
+                        </span>
+                        {lead.visualAngle}
+                      </div>
+                    ) : null}
 
-                  <div className="mt-3 rounded-lg border border-subtle bg-background/70 p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-muted-foreground">
-                        {t("automations.lead.commentDraft")}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={<Copy className="size-3.5" />}
-                        onClick={() => void handleCopyDraft(lead)}
-                      >
-                        {t("automations.actions.copyDraft")}
-                      </Button>
+                    <div className="rounded-lg border border-subtle bg-background/70 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-muted-foreground">
+                          {t("automations.lead.commentDraft")}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<Copy className="size-3.5" />}
+                          onClick={() => void handleCopyDraft(lead)}
+                        >
+                          {t("automations.actions.copyDraft")}
+                        </Button>
+                      </div>
+                      <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground">
+                        {lead.commentDraft}
+                      </p>
                     </div>
-                    <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground">
-                      {lead.commentDraft}
-                    </p>
-                  </div>
+                  </CardContent>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <CardFooter className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       {lead.commentUrl ? (
                         <a
@@ -814,7 +816,7 @@ function AutomationsPage() {
                       {lead.notes ? <span>· {lead.notes}</span> : null}
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="ml-auto flex items-center gap-1.5">
                       <Button
                         variant="secondary"
                         size="sm"
@@ -835,8 +837,8 @@ function AutomationsPage() {
                           : t("automations.actions.skip")}
                       </Button>
                     </div>
-                  </div>
-                </div>
+                  </CardFooter>
+                </Card>
               ))}
             </div>
           )}
@@ -850,14 +852,12 @@ function AutomationsPage() {
               const running = runningRunByTask.get(task.id)
               const isBuiltin = task.id === BUILTIN_DAILY_LEADS_ID
               return (
-                <div
-                  key={task.id}
-                  className="rounded-xl border border-subtle bg-card/70 p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-[14px] font-semibold text-foreground">{task.name}</h3>
+                <Card key={task.id}>
+                  <CardHeader
+                    icon={<Clock className="size-4 text-muted-foreground" />}
+                    title={
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span>{task.name}</span>
                         {isBuiltin ? (
                           <Badge tone="neutral">{t("automations.task.builtinBadge")}</Badge>
                         ) : null}
@@ -872,185 +872,189 @@ function AutomationsPage() {
                         {task.catchUpOnWake && task.cronExpr ? (
                           <Badge tone="neutral">{t("automations.task.wakeCatchup")}</Badge>
                         ) : null}
-                      </div>
-                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                        {task.prompt}
-                      </p>
-                      {task.enabled && task.nextRunAt ? (
-                        <div className="mt-2 text-[11px] text-muted-foreground">
-                          {t("automations.task.nextRun", {
-                            time: formatShortTime(task.nextRunAt),
-                          })}
-                        </div>
-                      ) : null}
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      {task.cronExpr ? (
-                        <Switch
-                          size="sm"
-                          checked={task.enabled}
-                          aria-label={t("automations.task.enabledLabel")}
-                          onChange={(e) => void handleToggleTaskEnabled(task, e.target.checked)}
-                        />
-                      ) : null}
-                      {running ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Square className="size-3.5" />}
-                          onClick={() => void handleCancelRun(running.id)}
-                        >
-                          {t("automations.actions.stopRun")}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Play className="size-3.5" />}
-                          onClick={() => void handleRunTask(task)}
-                        >
-                          {t("automations.actions.runNow")}
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={<Pencil className="size-3.5" />}
-                        onClick={() => openTaskModal(task)}
-                      >
-                        {t("automations.actions.editTask")}
-                      </Button>
-                      {!isBuiltin ? (
+                      </span>
+                    }
+                    description={
+                      task.enabled && task.nextRunAt
+                        ? t("automations.task.nextRun", { time: formatShortTime(task.nextRunAt) })
+                        : undefined
+                    }
+                    action={
+                      <div className="flex items-center gap-1.5">
+                        {task.cronExpr ? (
+                          <Switch
+                            size="sm"
+                            checked={task.enabled}
+                            aria-label={t("automations.task.enabledLabel")}
+                            onChange={(e) => void handleToggleTaskEnabled(task, e.target.checked)}
+                          />
+                        ) : null}
+                        {running ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Square className="size-3.5" />}
+                            onClick={() => void handleCancelRun(running.id)}
+                          >
+                            {t("automations.actions.stopRun")}
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Play className="size-3.5" />}
+                            onClick={() => void handleRunTask(task)}
+                          >
+                            {t("automations.actions.runNow")}
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"
-                          aria-label={t("automations.actions.deleteTask")}
-                          onClick={() => void handleDeleteTask(task.id)}
+                          icon={<Pencil className="size-3.5" />}
+                          onClick={() => openTaskModal(task)}
                         >
-                          <Trash2 className="size-3.5" />
+                          {t("automations.actions.editTask")}
                         </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
+                        {!isBuiltin ? (
+                          <IconButton
+                            variant="ghost"
+                            size="sm"
+                            icon={<Trash2 className="size-3.5" />}
+                            label={t("automations.actions.deleteTask")}
+                            onClick={() => void handleDeleteTask(task.id)}
+                          />
+                        ) : null}
+                      </div>
+                    }
+                  />
+                  <CardContent>
+                    <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                      {task.prompt}
+                    </p>
+                  </CardContent>
+                </Card>
               )
             })}
           </div>
 
           {/* Recent Runs */}
-          <div className="flex flex-col gap-2.5">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              <History className="size-3.5" />
-              <span>{t("automations.task.recentRunsTitle")}</span>
-            </div>
-            {runs.length === 0 ? (
-              <div className="rounded-xl border border-subtle px-4 py-6 text-center text-xs text-muted-foreground">
-                {t("automations.task.noRuns")}
-              </div>
-            ) : (
-              <div className="divide-y divide-border/60 rounded-xl border border-subtle bg-card/50">
-                {runs.map((run) => {
-                  const task = automations.find((a) => a.id === run.taskId)
-                  const tone =
-                    run.status === "running"
-                      ? "info"
-                      : run.status === "succeeded"
-                        ? "success"
-                        : run.status === "cancelled"
-                          ? "neutral"
-                          : "danger"
-                  const statusKey =
-                    run.status === "running"
-                      ? "statusRunning"
-                      : run.status === "succeeded"
-                        ? "statusSucceeded"
-                        : run.status === "cancelled"
-                          ? "statusCancelled"
-                          : run.status === "timed_out"
-                            ? "statusTimedOut"
-                            : "statusFailed"
-                  const triggerKey =
-                    run.trigger === "cron"
-                      ? "triggerCron"
-                      : run.trigger === "wake_catchup"
-                        ? "triggerWake"
-                        : "triggerManual"
-                  return (
-                    <div
-                      key={run.id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone={tone} live={run.status === "running"} dot={run.status !== "running"}>
-                          {t(`automations.task.${statusKey}`)}
-                        </Badge>
-                        <span className="font-medium text-foreground">
-                          {task?.name ?? run.taskId}
-                        </span>
-                        <Badge tone="neutral">{t(`automations.task.${triggerKey}`)}</Badge>
-                        {run.leadCount > 0 ? (
-                          <span className="text-muted-foreground">
-                            {t("automations.task.runLeadsCount", { count: run.leadCount })}
+          <Card>
+            <CardHeader
+              icon={<History className="size-4 text-muted-foreground" />}
+              title={t("automations.task.recentRunsTitle")}
+            />
+            <CardContent className="p-0">
+              {runs.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs text-muted-foreground">
+                  {t("automations.task.noRuns")}
+                </div>
+              ) : (
+                <div className="divide-y divide-border/60">
+                  {runs.map((run) => {
+                    const task = automations.find((a) => a.id === run.taskId)
+                    const tone =
+                      run.status === "running"
+                        ? "info"
+                        : run.status === "succeeded"
+                          ? "success"
+                          : run.status === "cancelled"
+                            ? "neutral"
+                            : "danger"
+                    const statusKey =
+                      run.status === "running"
+                        ? "statusRunning"
+                        : run.status === "succeeded"
+                          ? "statusSucceeded"
+                          : run.status === "cancelled"
+                            ? "statusCancelled"
+                            : run.status === "timed_out"
+                              ? "statusTimedOut"
+                              : "statusFailed"
+                    const triggerKey =
+                      run.trigger === "cron"
+                        ? "triggerCron"
+                        : run.trigger === "wake_catchup"
+                          ? "triggerWake"
+                          : "triggerManual"
+                    return (
+                      <div
+                        key={run.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge
+                            tone={tone}
+                            live={run.status === "running"}
+                            dot={run.status !== "running"}
+                          >
+                            {t(`automations.task.${statusKey}`)}
+                          </Badge>
+                          <span className="font-medium text-foreground">
+                            {task?.name ?? run.taskId}
                           </span>
-                        ) : null}
-                        {run.error ? (
-                          <span className="max-w-md truncate text-destructive">{run.error}</span>
-                        ) : null}
+                          <Badge tone="neutral">{t(`automations.task.${triggerKey}`)}</Badge>
+                          {run.leadCount > 0 ? (
+                            <span className="text-muted-foreground">
+                              {t("automations.task.runLeadsCount", { count: run.leadCount })}
+                            </span>
+                          ) : null}
+                          {run.error ? (
+                            <span className="max-w-md truncate text-destructive">{run.error}</span>
+                          ) : null}
+                        </div>
+                        <span className="text-muted-foreground">
+                          {formatShortTime(run.startedAt)}
+                        </span>
                       </div>
-                      <span className="text-muted-foreground">
-                        {formatShortTime(run.startedAt)}
-                      </span>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
+                    )
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
-          {/* Authorized Local Media Folders (Desktop native MCP tools) */}
-          <div className="rounded-xl border border-subtle bg-card/50 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <h3 className="text-[13px] font-semibold text-foreground">
-                  {t("automations.folders.title")}
-                </h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t("automations.folders.subtitle")}
-                </p>
-              </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<FolderOpen className="size-3.5" />}
-                onClick={() => void handlePickFolder()}
-              >
-                {t("automations.actions.addFolder")}
-              </Button>
-            </div>
-            {folders.length === 0 ? (
-              <p className="mt-3 text-xs text-muted-foreground">{t("automations.folders.empty")}</p>
-            ) : (
-              <div className="mt-3 flex flex-col gap-1.5">
-                {folders.map((folder) => (
-                  <div
-                    key={folder}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-subtle bg-background/70 px-3 py-2 text-xs"
-                  >
-                    <span className="truncate font-mono text-foreground/90">{folder}</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoveFolder(folder)}
-                      className="shrink-0 text-muted-foreground hover:text-foreground"
-                      aria-label={t("common.remove")}
+          {/* Authorized Local Media Folders */}
+          <Card>
+            <CardHeader
+              icon={<FolderOpen className="size-4 text-muted-foreground" />}
+              title={t("automations.folders.title")}
+              description={t("automations.folders.subtitle")}
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<FolderOpen className="size-3.5" />}
+                  onClick={() => void handlePickFolder()}
+                >
+                  {t("automations.actions.addFolder")}
+                </Button>
+              }
+            />
+            <CardContent>
+              {folders.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{t("automations.folders.empty")}</p>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  {folders.map((folder) => (
+                    <div
+                      key={folder}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-subtle bg-background/70 px-3 py-1.5 text-xs"
                     >
-                      <X className="size-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                      <span className="truncate font-mono text-foreground/90">{folder}</span>
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        icon={<X className="size-3.5" />}
+                        label={t("common.remove")}
+                        onClick={() => void handleRemoveFolder(folder)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -1127,68 +1131,48 @@ function AutomationsPage() {
             />
           </div>
 
-          <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-foreground">
-              {t("automations.task.scheduleLabel")}
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  ["daily9", "scheduleDaily9"],
-                  ["weekdays9", "scheduleWeekdays9"],
-                  ["every6h", "scheduleEvery6h"],
-                  ["manual", "scheduleManual"],
-                  ["custom", "scheduleCustom"],
-                ] as const
-              ).map(([preset, key]) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => {
-                    setTaskPreset(preset)
-                    if (preset !== "custom" && PRESET_CRON[preset]) {
-                      setTaskCron(PRESET_CRON[preset]!)
-                    }
-                  }}
-                  className={cn(
-                    "rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
-                    taskPreset === preset
-                      ? "border-foreground/30 bg-foreground text-background"
-                      : "border-subtle bg-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {t(`automations.task.${key}`)}
-                </button>
-              ))}
-            </div>
-            {taskPreset === "custom" ? (
-              <TextField
-                label={t("automations.task.cronLabel")}
-                value={taskCron}
-                onChange={(e) => setTaskCron(e.target.value)}
-                placeholder={t("automations.task.cronPlaceholder")}
-              />
-            ) : null}
-          </div>
+          <Select
+            label={t("automations.task.scheduleLabel")}
+            value={taskPreset}
+            options={scheduleSelectOptions}
+            onChange={(val) => {
+              const preset = val as SchedulePreset
+              setTaskPreset(preset)
+              if (preset !== "custom" && PRESET_CRON[preset]) {
+                setTaskCron(PRESET_CRON[preset]!)
+              }
+            }}
+          />
+
+          {taskPreset === "custom" ? (
+            <TextField
+              label={t("automations.task.cronLabel")}
+              value={taskCron}
+              onChange={(e) => setTaskCron(e.target.value)}
+              placeholder={t("automations.task.cronPlaceholder")}
+            />
+          ) : null}
 
           {taskPreset !== "manual" ? (
-            <div className="flex flex-col gap-3 rounded-lg border border-subtle p-3">
-              <Switch
-                size="sm"
-                placement="end"
-                label={t("automations.task.enabledLabel")}
-                checked={taskEnabled}
-                onChange={(e) => setTaskEnabled(e.target.checked)}
-              />
-              <Switch
-                size="sm"
-                placement="end"
-                label={t("automations.task.wakeCatchup")}
-                description={t("automations.task.wakeCatchupDesc")}
-                checked={taskWakeCatchup}
-                onChange={(e) => setTaskWakeCatchup(e.target.checked)}
-              />
-            </div>
+            <Card>
+              <CardContent className="flex flex-col gap-3 py-3">
+                <Switch
+                  size="sm"
+                  placement="end"
+                  label={t("automations.task.enabledLabel")}
+                  checked={taskEnabled}
+                  onChange={(e) => setTaskEnabled(e.target.checked)}
+                />
+                <Switch
+                  size="sm"
+                  placement="end"
+                  label={t("automations.task.wakeCatchup")}
+                  description={t("automations.task.wakeCatchupDesc")}
+                  checked={taskWakeCatchup}
+                  onChange={(e) => setTaskWakeCatchup(e.target.checked)}
+                />
+              </CardContent>
+            </Card>
           ) : null}
 
           <TextArea
