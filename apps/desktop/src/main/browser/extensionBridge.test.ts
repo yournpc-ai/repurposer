@@ -124,3 +124,34 @@ test("ExtensionBridgeServer supports multiple Chrome profiles without 204 ping-p
     bridge.dispose()
   }
 })
+
+test("ExtensionBridgeServer isolates two legacy Chrome profiles without cid sharing the same Origin", async () => {
+  const changes: Array<{ yt: boolean; x: boolean }> = []
+  const bridge = new ExtensionBridgeServer({
+    port: 0,
+    onChanged: (snap) => changes.push({ yt: snap.youtubeSignedIn, x: snap.xSignedIn }),
+  })
+  const port = await bridge.start()
+
+  try {
+    const extHeaders = {
+      Origin: "chrome-extension://sameextensionid",
+      "X-Rookie-Extension": "1",
+    }
+    // Two separate sockets without ?cid= must NOT collide or oscillate
+    const poll1 = fetch(`http://127.0.0.1:${port}/poll?yt=1&x=1`, { headers: extHeaders })
+    await new Promise((r) => setTimeout(r, 30))
+    const poll2 = fetch(`http://127.0.0.1:${port}/poll?yt=1&x=0`, { headers: extHeaders })
+    await new Promise((r) => setTimeout(r, 30))
+
+    const snap = bridge.getSnapshot()
+    assert.equal(snap.connected, true)
+    assert.equal(snap.youtubeSignedIn, true)
+    assert.equal(snap.xSignedIn, true)
+    assert.equal(changes.length, 1)
+    void poll1.catch(() => undefined)
+    void poll2.catch(() => undefined)
+  } finally {
+    bridge.dispose()
+  }
+})

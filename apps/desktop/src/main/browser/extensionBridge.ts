@@ -239,7 +239,10 @@ export class ExtensionBridgeServer {
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${this.actualPort}`)
 
     if (req.method === "GET" && url.pathname === "/poll") {
-      const clientId = (url.searchParams.get("cid") || origin || "default").slice(0, 128)
+      const explicitCid = url.searchParams.get("cid")?.trim()
+      const clientId = (
+        explicitCid || `sock-${req.socket.remotePort ?? randomUUID()}`
+      ).slice(0, 128)
       const client = this.getOrCreateClient(clientId)
       client.lastSeenMs = Date.now()
       const yt = url.searchParams.get("yt")
@@ -247,14 +250,19 @@ export class ExtensionBridgeServer {
       if (yt === "1" || yt === "0") client.youtubeSignedIn = yt === "1"
       if (x === "1" || x === "0") client.xSignedIn = x === "1"
 
-      // Release any previous hanging poll ONLY for this same clientId
+      // Release any previous hanging poll ONLY for this same clientId, after a brief cooldown
+      // so a misbehaving or un-reloaded client can never enter a tight 204 spin loop.
       if (client.waitingPoll) {
-        clearTimeout(client.waitingPoll.timer)
-        if (!client.waitingPoll.res.writableEnded) {
-          client.waitingPoll.res.writeHead(204, client.waitingPoll.corsHeaders)
-          client.waitingPoll.res.end()
-        }
+        const stale = client.waitingPoll
         client.waitingPoll = null
+        clearTimeout(stale.timer)
+        const closeTimer = setTimeout(() => {
+          if (!stale.res.writableEnded) {
+            stale.res.writeHead(204, stale.corsHeaders)
+            stale.res.end()
+          }
+        }, 1500)
+        closeTimer.unref()
       }
 
       if (client.queue.length > 0) {

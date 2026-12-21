@@ -150,6 +150,7 @@ export class CommunityBrowserService {
   private readonly openExternalFn: (url: string) => Promise<void> | void
   private readonly showItemInFolderFn: (path: string) => void
   private uaConfigured = false
+  private lastEmittedStatusKey = ""
 
   constructor(options: CommunityBrowserOptions) {
     this.extensionBridge = options.extensionBridge
@@ -222,7 +223,11 @@ export class CommunityBrowserService {
 
   async emitStatus(): Promise<CommunityBrowserStatus> {
     const status = await this.getStatus()
-    this.onChanged?.(status)
+    const key = `${status.extensionConnected}|${status.youtube.mode}|${status.x.mode}`
+    if (key !== this.lastEmittedStatusKey) {
+      this.lastEmittedStatusKey = key
+      this.onChanged?.(status)
+    }
     return status
   }
 
