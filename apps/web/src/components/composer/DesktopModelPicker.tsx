@@ -6,9 +6,6 @@ import { useTranslation } from "react-i18next"
 import {
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  History,
   Layers,
   RefreshCw,
   Settings,
@@ -144,13 +141,10 @@ function MiniRatingBar({ value }: { value: number }) {
   )
 }
 
-type SidePanelState = { kind: "model"; model: DesktopPickerModel } | { kind: "usage" } | null
-
 export function DesktopModelPicker({
   models,
   value,
   onChange,
-  quotas = [],
   onRefresh,
   thinking,
   onThinkingChange,
@@ -165,7 +159,6 @@ export function DesktopModelPicker({
   models: DesktopPickerModel[]
   value: string
   onChange: (id: string) => void
-  quotas?: DesktopCliQuotaBucket[]
   onRefresh?: () => Promise<void>
   thinking: boolean
   onThinkingChange: (on: boolean) => void
@@ -179,7 +172,7 @@ export function DesktopModelPicker({
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [sidePanel, setSidePanel] = useState<SidePanelState>(null)
+  const [hoveredModel, setHoveredModel] = useState<DesktopPickerModel | null>(null)
   const [mediaOpen, setMediaOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
@@ -199,14 +192,14 @@ export function DesktopModelPicker({
     }
   }
 
-  const showSidePanel = (next: SidePanelState) => {
+  const showHoveredModel = (next: DesktopPickerModel | null) => {
     clearSideTimer()
-    setSidePanel(next)
+    setHoveredModel(next)
   }
 
   const scheduleHideSidePanel = () => {
     clearSideTimer()
-    closeTimerRef.current = window.setTimeout(() => setSidePanel(null), 160)
+    closeTimerRef.current = window.setTimeout(() => setHoveredModel(null), 160)
   }
 
   useEffect(() => () => clearSideTimer(), [])
@@ -214,7 +207,7 @@ export function DesktopModelPicker({
   const closeMenu = () => {
     clearSideTimer()
     setOpen(false)
-    setSidePanel(null)
+    setHoveredModel(null)
     setMediaOpen(false)
   }
 
@@ -255,7 +248,7 @@ export function DesktopModelPicker({
       window.removeEventListener("resize", update)
       window.removeEventListener("scroll", update, true)
     }
-  }, [open, side, mediaOpen, thinking, isLocalCli, models.length, quotas.length])
+  }, [open, side, mediaOpen, thinking, isLocalCli, models.length])
 
   // Close on outside pointerdown or Escape.
   useEffect(() => {
@@ -300,8 +293,9 @@ export function DesktopModelPicker({
     }
   }
 
-  const hoveredModelId = sidePanel?.kind === "model" ? sidePanel.model.id : null
-  const usageActive = sidePanel?.kind === "usage"
+  // Keep hoveredModel in sync with freshly refreshed model quotas.
+  const activeHovered = hoveredModel ? (models.find((m) => m.id === hoveredModel.id) ?? hoveredModel) : null
+  const hoveredModelId = activeHovered?.id ?? null
 
   return (
     <>
@@ -357,8 +351,8 @@ export function DesktopModelPicker({
                               type="button"
                               role="menuitemradio"
                               aria-checked={active}
-                              onMouseEnter={() => showSidePanel({ kind: "model", model: m })}
-                              onFocus={() => showSidePanel({ kind: "model", model: m })}
+                              onMouseEnter={() => showHoveredModel(m)}
+                              onFocus={() => showHoveredModel(m)}
                               onClick={() => {
                                 onChange(m.id)
                                 closeMenu()
@@ -441,31 +435,6 @@ export function DesktopModelPicker({
 
                 {/* Uniformly aligned footer rows */}
                 <div className="border-t border-subtle p-1.5 space-y-0.5">
-                  {quotas.length > 0 ? (
-                    <button
-                      type="button"
-                      onMouseEnter={() => showSidePanel({ kind: "usage" })}
-                      onFocus={() => showSidePanel({ kind: "usage" })}
-                      onClick={() => showSidePanel({ kind: "usage" })}
-                      className={cn(
-                        "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors",
-                        usageActive
-                          ? "bg-foreground/[0.07] font-medium text-foreground"
-                          : "text-foreground/90 hover:bg-foreground/[0.05] hover:text-foreground",
-                      )}
-                    >
-                      <span className="inline-flex items-center gap-2 truncate">
-                        <History className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{t("composer.modelPicker.viewUsage")}</span>
-                      </span>
-                      {flyoutSide === "left" ? (
-                        <ChevronLeft className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                    </button>
-                  ) : null}
-
                   <button
                     type="button"
                     onMouseEnter={scheduleHideSidePanel}
@@ -497,112 +466,91 @@ export function DesktopModelPicker({
                 </div>
               </div>
 
-              {/* Unified side detail card (model details OR full Usage overview) with seamless hover bridge */}
-              {sidePanel ? (
+              {/* Hover side model detail card (with per-model live quota & refresh) */}
+              {activeHovered ? (
                 <div
                   onMouseEnter={clearSideTimer}
                   onMouseLeave={scheduleHideSidePanel}
                   className={cn(
-                    "absolute z-10",
-                    sidePanel.kind === "usage" ? "bottom-0" : "top-0",
+                    "absolute top-0 z-10",
                     flyoutSide === "right" ? "left-full pl-2" : "right-full pr-2",
                   )}
                 >
                   <div className="w-[260px] rounded-2xl border border-subtle bg-popover p-3.5 text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]">
-                    {sidePanel.kind === "usage" ? (
-                      <>
-                        <div className="mb-2 flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-medium text-muted-foreground">
-                            {t("composer.modelPicker.usageTitle")}
+                    <div className="space-y-2.5">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {activeHovered.name}
                           </span>
-                          {onRefresh ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleRefresh()}
-                              disabled={refreshing}
-                              title={t("localModels.rescan")}
-                              className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50"
-                            >
-                              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
-                            </button>
-                          ) : null}
+                          <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            {activeHovered.group}
+                          </span>
                         </div>
-                        <div className="space-y-3">
-                          {quotas.map((bucket) => (
-                            <div key={bucket.group}>
-                              <div className="mb-0.5 text-xs font-semibold text-foreground">{bucket.group}</div>
-                              <div className="divide-y divide-border/40">
-                                {bucket.windows.map((win) => (
-                                  <QuotaWindowRow key={`${bucket.group}:${win.label}`} win={win} />
-                                ))}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="space-y-2.5">
-                        <div>
+                        {activeHovered.description ? (
+                          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                            {activeHovered.description}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="space-y-1.5 border-t border-subtle pt-2 text-[11px]">
+                        {activeHovered.contextLabel ? (
                           <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-xs font-semibold text-foreground">
-                              {sidePanel.model.name}
-                            </span>
-                            <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                              {sidePanel.model.group}
+                            <span className="text-muted-foreground">{t("composer.modelPicker.contextWindow")}</span>
+                            <span className="font-medium tabular-nums text-foreground">
+                              {activeHovered.contextLabel}
                             </span>
                           </div>
-                          {sidePanel.model.description ? (
-                            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                              {sidePanel.model.description}
-                            </p>
-                          ) : null}
-                        </div>
-
-                        <div className="space-y-1.5 border-t border-subtle pt-2 text-[11px]">
-                          {sidePanel.model.contextLabel ? (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-muted-foreground">{t("composer.modelPicker.contextWindow")}</span>
-                              <span className="font-medium tabular-nums text-foreground">
-                                {sidePanel.model.contextLabel}
-                              </span>
-                            </div>
-                          ) : null}
-                          {sidePanel.model.costLabel ? (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-muted-foreground">{t("composer.modelPicker.chatCost")}</span>
-                              <span className="font-medium tabular-nums text-foreground">
-                                {sidePanel.model.costLabel}
-                              </span>
-                            </div>
-                          ) : null}
-                          {typeof sidePanel.model.speed === "number" ? (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-muted-foreground">{t("composer.modelPicker.speed")}</span>
-                              <MiniRatingBar value={sidePanel.model.speed} />
-                            </div>
-                          ) : null}
-                          {typeof sidePanel.model.quality === "number" ? (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-muted-foreground">{t("composer.modelPicker.quality")}</span>
-                              <MiniRatingBar value={sidePanel.model.quality} />
-                            </div>
-                          ) : null}
-                        </div>
-
-                        {sidePanel.model.quota && sidePanel.model.quota.windows.length > 0 ? (
-                          <div className="border-t border-subtle pt-2">
-                            <div className="mb-0.5 text-[11px] font-medium text-muted-foreground">
-                              {sidePanel.model.quota.group}
-                            </div>
-                            <div className="divide-y divide-border/40">
-                              {sidePanel.model.quota.windows.map((win) => (
-                                <QuotaWindowRow key={`${sidePanel.model.id}:${win.label}`} win={win} />
-                              ))}
-                            </div>
+                        ) : null}
+                        {activeHovered.costLabel ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-muted-foreground">{t("composer.modelPicker.chatCost")}</span>
+                            <span className="truncate font-medium tabular-nums text-foreground">
+                              {activeHovered.costLabel}
+                            </span>
+                          </div>
+                        ) : null}
+                        {typeof activeHovered.speed === "number" ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-muted-foreground">{t("composer.modelPicker.speed")}</span>
+                            <MiniRatingBar value={activeHovered.speed} />
+                          </div>
+                        ) : null}
+                        {typeof activeHovered.quality === "number" ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-muted-foreground">{t("composer.modelPicker.quality")}</span>
+                            <MiniRatingBar value={activeHovered.quality} />
                           </div>
                         ) : null}
                       </div>
-                    )}
+
+                      {activeHovered.quota && activeHovered.quota.windows.length > 0 ? (
+                        <div className="border-t border-subtle pt-2">
+                          <div className="mb-0.5 flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-medium text-muted-foreground">
+                              {activeHovered.quota.group}
+                            </span>
+                            {onRefresh ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleRefresh()}
+                                disabled={refreshing}
+                                title={t("localModels.rescan")}
+                                className="grid size-5 place-items-center rounded text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50"
+                              >
+                                <RefreshCw className={cn("size-3", refreshing && "animate-spin")} />
+                              </button>
+                            ) : null}
+                          </div>
+                          <div className="divide-y divide-border/40">
+                            {activeHovered.quota.windows.map((win) => (
+                              <QuotaWindowRow key={`${activeHovered.id}:${win.label}`} win={win} />
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               ) : null}

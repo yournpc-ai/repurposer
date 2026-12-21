@@ -64,7 +64,7 @@ export function ComposerModelPicker({
   const { t } = useTranslation()
   const { isDesktop } = useDesktopShell()
   const lastExtended = useRef<ModelEffort>("xhigh")
-  const { model, catalog, localModels = [], cliQuotas = [], refreshLocalModels, selectModel } = selection
+  const { model, catalog, localModels = [], refreshLocalModels, selectModel } = selection
   if (!model || !catalog?.models.length) {
     return (
       <ReasoningEffortPill
@@ -156,7 +156,6 @@ export function ComposerModelPicker({
         models={[...desktopCliItems, ...desktopApiItems, ...desktopCloudItems]}
         value={model}
         onChange={selectModel}
-        quotas={cliQuotas}
         onRefresh={refreshLocalModels ? () => refreshLocalModels(true) : undefined}
         thinking={effort !== "low"}
         effort={effort === "low" ? lastExtended.current : effort}
