@@ -25,11 +25,28 @@ export interface DesktopPickerModel {
   contextLabel?: string
   speed?: number
   quality?: number
+  cost?: number
   quota?: DesktopCliQuotaBucket
   isLocalCli?: boolean
 }
 
 const EFFORTS: ModelEffort[] = ["medium", "high", "xhigh", "max"]
+const STRENGTH_COLS = ["speed", "quality", "cost"] as const
+
+const clampRating = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(5, Math.round(n * 2) / 2)) : 0)
+
+/** Exact affectUI staggered wave animation for Rookie Cloud model rows (SPEED / QUALITY / COST). */
+const CLOUD_BARS_CSS = `
+.dk-mp-bars { display: grid; flex: none; grid-template-columns: repeat(3, 36px); gap: 7px; align-items: center; }
+.dk-mp-meter { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; height: 4px; }
+.dk-mp-seg { border-radius: 1px; background: color-mix(in srgb, currentColor 9%, transparent); transition: background-color 180ms ease, transform 260ms cubic-bezier(0.32, 0.72, 0.24, 1); }
+.dk-mp-seg[data-on] { background: color-mix(in srgb, currentColor 24%, transparent); }
+.dk-mp-seg[data-half] { background: linear-gradient(90deg, color-mix(in srgb, currentColor 24%, transparent) 0 50%, color-mix(in srgb, currentColor 9%, transparent) 50% 100%); }
+.dk-mp-row[data-lit] .dk-mp-seg[data-on] { background: currentColor; transition-delay: calc(var(--c) * 70ms + var(--s) * 45ms); animation: dk-mp-fill 360ms cubic-bezier(0.32, 0.72, 0.24, 1) both; animation-delay: calc(var(--c) * 70ms + var(--s) * 45ms); }
+.dk-mp-row[data-lit] .dk-mp-seg[data-half] { background: linear-gradient(90deg, currentColor 0 50%, color-mix(in srgb, currentColor 9%, transparent) 50% 100%); transition-delay: calc(var(--c) * 70ms + var(--s) * 45ms); animation: dk-mp-fill 360ms cubic-bezier(0.32, 0.72, 0.24, 1) both; animation-delay: calc(var(--c) * 70ms + var(--s) * 45ms); }
+@keyframes dk-mp-fill { 0% { transform: scaleY(1); } 45% { transform: scaleY(1.6); } 100% { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { .dk-mp-row .dk-mp-seg { animation: none !important; transition: none !important; } }
+`
 
 /** Circular donut ring for quota windows. */
 export function QuotaDonutRing({ pct, size = 16 }: { pct: number; size?: number }) {
@@ -127,16 +144,29 @@ export function QuotaWindowRow({ win }: { win: DesktopCliQuotaWindow }) {
   )
 }
 
-function MiniRatingBar({ value }: { value: number }) {
-  const filled = Math.max(0, Math.min(5, Math.round(value)))
+function CloudStrengthBars({ model, lit }: { model: DesktopPickerModel; lit: boolean }) {
   return (
-    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-      {[1, 2, 3, 4, 5].map((n) => (
-        <span
-          key={n}
-          className={cn("h-1.5 w-2.5 rounded-[2px]", n <= filled ? "bg-foreground/75" : "bg-foreground/12")}
-        />
-      ))}
+    <span className="dk-mp-bars text-foreground" aria-hidden="true">
+      {STRENGTH_COLS.map((key, c) => {
+        const level = clampRating(model[key] ?? 0)
+        return (
+          <span key={key} className="dk-mp-meter" style={{ ["--c" as string]: c }}>
+            {[0, 1, 2, 3, 4].map((k) => {
+              const full = k + 1 <= level
+              const half = !full && k < level
+              return (
+                <span
+                  key={lit ? `${k}-lit` : k}
+                  className="dk-mp-seg"
+                  data-on={full ? "" : undefined}
+                  data-half={half ? "" : undefined}
+                  style={{ ["--s" as string]: k }}
+                />
+              )
+            })}
+          </span>
+        )
+      })}
     </span>
   )
 }
@@ -330,50 +360,74 @@ export function DesktopModelPicker({
                   : { position: "fixed", top: -9999, left: -9999, zIndex: 70 }
               }
               onMouseLeave={scheduleHideSidePanel}
-              className="relative w-[280px] select-none"
+              className="relative w-[332px] select-none"
             >
+              <style>{CLOUD_BARS_CSS}</style>
               <div className="rounded-2xl border border-subtle bg-popover text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]">
-                {/* Clean grouped model list — hovering any row reveals its details in the side card */}
-                <div className="max-h-[280px] overflow-y-auto p-1.5">
-                  {groups.map((g, gIdx) => (
-                    <div key={g.name} className={cn(gIdx > 0 && "mt-1.5 border-t border-subtle pt-1.5")}>
-                      <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
-                        <span className="font-medium">{g.name}</span>
-                        {g.meta ? <span className="text-[10.5px] opacity-75">{g.meta}</span> : null}
+                {/* Clean grouped model list — Rookie Cloud keeps affectUI animated SPEED/QUALITY/COST bars */}
+                <div className="max-h-[290px] overflow-y-auto p-1.5">
+                  {groups.map((g, gIdx) => {
+                    const hasRatedRows = g.items.some(
+                      (m) => m.speed !== undefined || m.quality !== undefined || m.cost !== undefined,
+                    )
+                    return (
+                      <div key={g.name} className={cn(gIdx > 0 && "mt-1.5 border-t border-subtle pt-1.5")}>
+                        <div className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] text-muted-foreground">
+                          <span className="font-medium">{g.name}</span>
+                          {hasRatedRows ? (
+                            <span className="grid shrink-0 grid-cols-[repeat(3,36px)] gap-[7px] text-center text-[9.5px] font-medium uppercase tracking-wider text-muted-foreground/80">
+                              <span>{t("composer.modelPicker.speed")}</span>
+                              <span>{t("composer.modelPicker.quality")}</span>
+                              <span>{t("composer.modelPicker.cost")}</span>
+                            </span>
+                          ) : g.meta ? (
+                            <span className="text-[10.5px] opacity-75">{g.meta}</span>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-col gap-0.5">
+                          {g.items.map((m) => {
+                            const active = m.id === selected?.id
+                            const hovered = hoveredModelId === m.id
+                            const rated = m.speed !== undefined || m.quality !== undefined || m.cost !== undefined
+                            const lit = hovered || (hoveredModelId === null && active)
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={active}
+                                data-lit={lit ? "" : undefined}
+                                onMouseEnter={() => showHoveredModel(m)}
+                                onFocus={() => showHoveredModel(m)}
+                                onClick={() => {
+                                  onChange(m.id)
+                                  closeMenu()
+                                }}
+                                className={cn(
+                                  "dk-mp-row flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs outline-none transition-colors focus:outline-none",
+                                  active
+                                    ? "bg-foreground/[0.08] font-medium text-foreground"
+                                    : hovered
+                                      ? "bg-foreground/[0.05] text-foreground"
+                                      : "text-foreground/90 hover:bg-foreground/[0.05]",
+                                )}
+                              >
+                                <span className="inline-flex min-w-0 items-center gap-1.5">
+                                  <span className="truncate">{m.name}</span>
+                                  {active && rated ? <Check className="size-3.5 shrink-0 text-foreground" /> : null}
+                                </span>
+                                {rated ? (
+                                  <CloudStrengthBars model={m} lit={lit} />
+                                ) : active ? (
+                                  <Check className="size-3.5 shrink-0 text-foreground" />
+                                ) : null}
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
-                      <div className="flex flex-col gap-0.5">
-                        {g.items.map((m) => {
-                          const active = m.id === selected?.id
-                          const hovered = hoveredModelId === m.id
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={active}
-                              onMouseEnter={() => showHoveredModel(m)}
-                              onFocus={() => showHoveredModel(m)}
-                              onClick={() => {
-                                onChange(m.id)
-                                closeMenu()
-                              }}
-                              className={cn(
-                                "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
-                                active
-                                  ? "bg-foreground/[0.08] font-medium text-foreground"
-                                  : hovered
-                                    ? "bg-foreground/[0.05] text-foreground"
-                                    : "text-foreground/90 hover:bg-foreground/[0.05]",
-                              )}
-                            >
-                              <span className="truncate">{m.name}</span>
-                              {active ? <Check className="size-3.5 shrink-0 text-foreground" /> : null}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
 
                 {/* Thinking & Effort — only shown for Rookie Cloud models */}
@@ -509,18 +563,6 @@ export function DesktopModelPicker({
                             <span className="truncate font-medium tabular-nums text-foreground">
                               {activeHovered.costLabel}
                             </span>
-                          </div>
-                        ) : null}
-                        {typeof activeHovered.speed === "number" ? (
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-muted-foreground">{t("composer.modelPicker.speed")}</span>
-                            <MiniRatingBar value={activeHovered.speed} />
-                          </div>
-                        ) : null}
-                        {typeof activeHovered.quality === "number" ? (
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-muted-foreground">{t("composer.modelPicker.quality")}</span>
-                            <MiniRatingBar value={activeHovered.quality} />
                           </div>
                         ) : null}
                       </div>

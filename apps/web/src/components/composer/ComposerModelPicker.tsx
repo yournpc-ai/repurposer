@@ -108,8 +108,6 @@ export function ComposerModelPicker({
         groupMeta: t("composer.modelPicker.localFreeMeta"),
         costLabel: t("composer.modelPicker.freeChatCredits"),
         contextLabel: contextLabelFor(item.model),
-        speed: item.speed,
-        quality: item.quality,
         quota: item.quota,
         isLocalCli: true,
       }))
@@ -123,10 +121,9 @@ export function ComposerModelPicker({
         groupMeta: t("composer.modelPicker.localFreeMeta"),
         costLabel: t("composer.modelPicker.freeChatCredits"),
         contextLabel: contextLabelFor(item.model),
-        speed: item.speed,
-        quality: item.quality,
         isLocalCli: false,
       }))
+    const cloudMaxRate = Math.max(1, ...Object.values(catalog.output_usd_per_million))
     const desktopCloudItems: DesktopPickerModel[] = catalog.models.map((id) => {
       const profile = MODEL_PROFILES[id]
       const creditsRate = catalog.output_credits_per_million?.[id]
@@ -147,6 +144,7 @@ export function ComposerModelPicker({
         contextLabel: contextLabelFor(id),
         speed: profile?.speed,
         quality: profile?.quality,
+        cost: usdRate !== undefined ? Math.max(1, Math.round((5 * usdRate) / cloudMaxRate)) : undefined,
         isLocalCli: false,
       }
     })
