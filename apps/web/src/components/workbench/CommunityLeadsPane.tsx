@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
+import { ExtensionInstallDisclosure } from "@/components/automations/ExtensionInstallDisclosure"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import {
   Check,
+  ChevronDown,
   Clapperboard,
   Copy,
   ExternalLink,
@@ -57,6 +59,7 @@ export function CommunityLeadsPane({
   const [leads, setLeads] = useState<DesktopLeadRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [browserStatus, setBrowserStatus] = useState<DesktopCommunityBrowserStatus | null>(null)
+  const [extGuideOpen, setExtGuideOpen] = useState(false)
   const [openingLeadId, setOpeningLeadId] = useState<string | null>(null)
   const [rerunning, setRerunning] = useState(false)
 
@@ -106,18 +109,8 @@ export function CommunityLeadsPane({
     }
   }
 
-  const handleInstallExtension = async () => {
-    if (!bridge?.browser?.installExtension) return
-    try {
-      const res = await bridge.browser.installExtension()
-      toast.success(
-        res.mode === "store"
-          ? t("automations.browser.extStoreOpened")
-          : t("automations.browser.extGuideOpened"),
-      )
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
-    }
+  const handleToggleExtGuide = () => {
+    setExtGuideOpen((prev) => !prev)
   }
 
   const handleRerunTask = async () => {
@@ -244,13 +237,29 @@ export function CommunityLeadsPane({
               }
               description={t("automations.community.loginCardDesc", { platform: loginPlatformLabel })}
             />
+            {!browserStatus?.extensionConnected ? (
+              <ExtensionInstallDisclosure
+                open={extGuideOpen}
+                extensionPath={browserStatus?.extensionPath}
+                connected={Boolean(browserStatus?.extensionConnected)}
+                onAutoCollapse={() => setExtGuideOpen(false)}
+                className={cn("px-4", extGuideOpen && "pb-3")}
+              />
+            ) : null}
             <CardFooter className="flex flex-wrap items-center gap-2">
               {!browserStatus?.extensionConnected && bridge?.browser?.installExtension ? (
                 <Button
                   variant={loginSatisfied ? "secondary" : "primary"}
                   size="sm"
-                  icon={<ExternalLink className="size-3.5" />}
-                  onClick={() => void handleInstallExtension()}
+                  icon={
+                    <ChevronDown
+                      className={cn(
+                        "size-3.5 transition-transform duration-200",
+                        extGuideOpen && "rotate-180",
+                      )}
+                    />
+                  }
+                  onClick={handleToggleExtGuide}
                 >
                   {t("automations.browser.installExt")}
                 </Button>

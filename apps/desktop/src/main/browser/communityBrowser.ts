@@ -235,15 +235,13 @@ export class CommunityBrowserService {
         copiedUrl: false,
       }
     }
-    // Guided unpacked install: copy chrome://extensions, highlight extension folder in Finder
-    // (ready for drag-and-drop), and open the local guided install webpage in Chrome.
+    // Guided unpacked install: copy chrome://extensions and highlight extension folder in Finder
+    // (ready for drag-and-drop into chrome://extensions; no extra webpage tab opened).
     clipboard.writeText("chrome://extensions")
     this.showItemInFolderFn(this.extensionPath)
-    const installUrl = this.extensionBridge?.installGuideUrl ?? "http://127.0.0.1:47318/install"
-    await this.openExternalFn(installUrl)
     return {
       mode: "guided",
-      target: installUrl,
+      target: "chrome://extensions",
       path: this.extensionPath,
       copiedUrl: true,
     }

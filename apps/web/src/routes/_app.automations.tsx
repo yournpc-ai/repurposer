@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { useStudioHeader } from "@/components/StudioHeaderContext"
+import { ExtensionInstallDisclosure } from "@/components/automations/ExtensionInstallDisclosure"
 import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
@@ -13,6 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clapperboard,
@@ -224,6 +226,7 @@ function AutomationsPage() {
   })
   const [folders, setFolders] = useState<string[]>([])
   const [browserStatus, setBrowserStatus] = useState<DesktopCommunityBrowserStatus | null>(null)
+  const [extGuideOpen, setExtGuideOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [creatingLeadId, setCreatingLeadId] = useState<string | null>(null)
   const [openingReplyLeadId, setOpeningReplyLeadId] = useState<string | null>(null)
@@ -662,18 +665,8 @@ function AutomationsPage() {
     }
   }
 
-  const handleInstallExtension = async () => {
-    if (!bridge?.browser?.installExtension) return
-    try {
-      const res = await bridge.browser.installExtension()
-      toast.success(
-        res.mode === "store"
-          ? t("automations.browser.extStoreOpened")
-          : t("automations.browser.extGuideOpened"),
-      )
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
-    }
+  const handleToggleExtGuide = () => {
+    setExtGuideOpen((prev) => !prev)
   }
 
   const handleOpenLeadReply = async (lead: DesktopLeadRecord) => {
@@ -1155,10 +1148,17 @@ function AutomationsPage() {
                 action={
                   bridge.browser.installExtension ? (
                     <Button
-                      variant={browserStatus?.extensionConnected ? "ghost" : "primary"}
+                      variant={browserStatus?.extensionConnected ? "ghost" : "secondary"}
                       size="sm"
-                      icon={<ExternalLink className="size-3.5" />}
-                      onClick={() => void handleInstallExtension()}
+                      icon={
+                        <ChevronDown
+                          className={cn(
+                            "size-3.5 transition-transform duration-200",
+                            extGuideOpen && "rotate-180",
+                          )}
+                        />
+                      }
+                      onClick={handleToggleExtGuide}
                     >
                       {browserStatus?.extensionConnected
                         ? t("automations.browser.openExtGuide")
@@ -1167,12 +1167,14 @@ function AutomationsPage() {
                   ) : undefined
                 }
               />
-              <CardContent className="flex flex-col gap-3">
-                {!browserStatus?.extensionConnected ? (
-                  <div className="rounded-lg bg-muted/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                    {t("automations.browser.extInstallHint")}
-                  </div>
-                ) : null}
+              <CardContent className="flex flex-col">
+                <ExtensionInstallDisclosure
+                  open={extGuideOpen}
+                  extensionPath={browserStatus?.extensionPath}
+                  connected={Boolean(browserStatus?.extensionConnected)}
+                  onAutoCollapse={() => setExtGuideOpen(false)}
+                  className={cn(extGuideOpen && "mb-3")}
+                />
                 <div className="flex flex-wrap items-center gap-3">
                   {(["youtube", "x"] as const).map((plat) => {
                     const st = plat === "youtube" ? browserStatus?.youtube : browserStatus?.x

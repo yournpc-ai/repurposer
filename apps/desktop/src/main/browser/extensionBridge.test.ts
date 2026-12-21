@@ -8,17 +8,6 @@ test("ExtensionBridgeServer rejects untrusted web origins and completes Chrome e
   const port = await bridge.start()
 
   try {
-    // Local guided install page & read-only status endpoint work in the browser
-    const installRes = await fetch(`http://127.0.0.1:${port}/install`)
-    assert.equal(installRes.status, 200)
-    const installHtml = await installRes.text()
-    assert.ok(installHtml.includes("chrome://extensions"))
-
-    const statusBefore = (await (await fetch(`http://127.0.0.1:${port}/status`)).json()) as {
-      connected: boolean
-    }
-    assert.equal(statusBefore.connected, false)
-
     // Untrusted website origin must be rejected with 403 on RPC endpoints
     const badRes = await fetch(`http://127.0.0.1:${port}/poll`, {
       headers: {

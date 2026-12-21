@@ -507,7 +507,6 @@ function startServices(): void {
   const extensionPath = existsSync(devExtPath) ? devExtPath : packagedExtPath
   let browser!: CommunityBrowserService
   const extensionBridge = new ExtensionBridgeServer({
-    extensionPath,
     onChanged: () => {
       if (!quitting && browser) void browser.emitStatus()
     },
