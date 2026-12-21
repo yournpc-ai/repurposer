@@ -1,12 +1,15 @@
 packages:
   - "apps/web"
   - "apps/render"
+  - "apps/desktop"
   - "packages/*"
 
 allowBuilds:
+  electron: true
   esbuild: set this to true or false
 
 # Packages allowed to run install/build scripts (pnpm 10 blocks others).
 onlyBuiltDependencies:
+  - electron
   - esbuild
   - lightningcss

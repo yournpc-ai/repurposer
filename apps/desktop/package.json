@@ -1,0 +1,22 @@
+{
+  "name": "@rookie/desktop",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Rookie Desktop — Electron remote shell around apps/web with local agent bridges.",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && electron .",
+    "start": "electron .",
+    "smoke": "node scripts/build.mjs && node scripts/smoke.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "electron": "45.8.2",
+    "esbuild": "0.28.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
