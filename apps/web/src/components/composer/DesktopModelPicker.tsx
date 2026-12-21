@@ -53,7 +53,7 @@ const clampRating = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(5,
 
 /** Exact affectUI staggered wave animation for Rookie Cloud model rows (SPEED / QUALITY / COST). */
 const CLOUD_BARS_CSS = `
-.dk-mp-bars { display: grid; flex: none; grid-template-columns: repeat(3, 36px); gap: 7px; align-items: center; }
+.dk-mp-bars { display: grid; flex: none; grid-template-columns: repeat(3, 40px); gap: 8px; align-items: center; }
 .dk-mp-meter { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; height: 4px; }
 .dk-mp-seg { border-radius: 1px; background: color-mix(in srgb, currentColor 9%, transparent); transition: background-color 180ms ease, transform 260ms cubic-bezier(0.32, 0.72, 0.24, 1); }
 .dk-mp-seg[data-on] { background: color-mix(in srgb, currentColor 24%, transparent); }
@@ -380,11 +380,24 @@ export function DesktopModelPicker({
             >
               <style>{CLOUD_BARS_CSS}</style>
               <div className="rounded-2xl border border-subtle bg-popover text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]">
-                {/* Clean top menu title */}
+                {/* Clean top menu title with quick Settings gear icon */}
                 <div className="flex items-center justify-between border-b border-subtle px-3.5 py-2">
                   <span className="text-xs font-semibold text-foreground">
                     {t("composer.modelPicker.desktopHeader")}
                   </span>
+                  <button
+                    type="button"
+                    onMouseEnter={scheduleHideSidePanel}
+                    onClick={() => {
+                      closeMenu()
+                      onManage()
+                    }}
+                    title={t("composer.modelPicker.manageShort")}
+                    aria-label={t("composer.modelPicker.manageShort")}
+                    className="grid size-6 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus:outline-none"
+                  >
+                    <Settings className="size-3.5" />
+                  </button>
                 </div>
 
                 {/* Clean grouped model list — Local vs Rookie Cloud (with animated SPEED/QUALITY/COST bars) */}
@@ -398,7 +411,7 @@ export function DesktopModelPicker({
                         <div className="flex items-center justify-between gap-2 px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
                           <span>{g.name}</span>
                           {hasRatedRows ? (
-                            <span className="grid shrink-0 grid-cols-[repeat(3,36px)] gap-[7px] text-center text-[9.5px] font-medium uppercase tracking-wider text-muted-foreground/80">
+                            <span className="grid shrink-0 grid-cols-[repeat(3,40px)] gap-[8px] text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground/80">
                               <span>{t("composer.modelPicker.speed")}</span>
                               <span>{t("composer.modelPicker.quality")}</span>
                               <span>{t("composer.modelPicker.cost")}</span>
@@ -451,8 +464,8 @@ export function DesktopModelPicker({
                   })}
                 </div>
 
-                {/* Uniformly aligned footer rows */}
-                <div className="border-t border-subtle p-1.5 space-y-0.5">
+                {/* Footer: Media models disclosure only */}
+                <div className="border-t border-subtle p-1.5">
                   <button
                     type="button"
                     onMouseEnter={scheduleHideSidePanel}
@@ -468,19 +481,6 @@ export function DesktopModelPicker({
                     />
                   </button>
                   {mediaOpen ? <div className="px-1 pb-1 text-xs">{mediaDetails}</div> : null}
-
-                  <button
-                    type="button"
-                    onMouseEnter={scheduleHideSidePanel}
-                    onClick={() => {
-                      closeMenu()
-                      onManage()
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus:outline-none"
-                  >
-                    <Settings className="size-3.5 shrink-0" />
-                    <span className="truncate">{t("composer.modelPicker.manageShort")}</span>
-                  </button>
                 </div>
               </div>
 
