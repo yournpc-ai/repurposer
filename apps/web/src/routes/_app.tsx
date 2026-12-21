@@ -1,5 +1,6 @@
 import "@/studio.css"
 import { useCallback, useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import {
   Outlet,
   createFileRoute,
@@ -22,8 +23,8 @@ import {
   type CheckoutReturn,
   type CheckoutReturnSurface,
 } from "@/components/settings/settings-dialog-context"
-import { WorkbenchProvider } from "@/components/workbench/WorkbenchContext"
-import { WorkbenchPane } from "@/components/workbench/WorkbenchPane"
+import { useOptionalWorkbench, WorkbenchProvider } from "@/components/workbench/WorkbenchContext"
+import { WorkbenchPane, WorkbenchTabStrip } from "@/components/workbench/WorkbenchPane"
 
 interface AppCheckoutSearch {
   checkout?: CheckoutReturn["outcome"]
@@ -70,6 +71,26 @@ export const Route = createFileRoute("/_app")({
   component: AppLayout,
 })
 
+function DesktopWorkbenchHeaderBridge({
+  host,
+  onLayoutChange,
+}: {
+  host: HTMLDivElement | null
+  onLayoutChange: (layout: { open: boolean; paneWidth: number }) => void
+}) {
+  const wb = useOptionalWorkbench()
+  const open = Boolean(wb?.isOpen)
+  const paneWidth = wb?.paneWidth ?? 0
+
+  useEffect(() => {
+    onLayoutChange({ open, paneWidth })
+    return () => onLayoutChange({ open: false, paneWidth: 0 })
+  }, [open, paneWidth, onLayoutChange])
+
+  if (!open || !host) return null
+  return createPortal(<WorkbenchTabStrip />, host)
+}
+
 function AppLayout() {
   const { user } = useAuth()
   const { isDesktop } = useDesktopShell()
@@ -88,6 +109,13 @@ function AppLayout() {
     sidebarCookie === null ? true : sidebarCookie,
   )
   const [searchOpen, setSearchOpen] = useState(false)
+  const [workbenchStripHost, setWorkbenchStripHost] = useState<HTMLDivElement | null>(null)
+  const [desktopWorkbenchLayout, setDesktopWorkbenchLayout] = useState({ open: false, paneWidth: 0 })
+  const handleWorkbenchLayout = useCallback((next: { open: boolean; paneWidth: number }) => {
+    setDesktopWorkbenchLayout((prev) =>
+      prev.open === next.open && prev.paneWidth === next.paneWidth ? prev : next,
+    )
+  }, [])
   const toggleDesktopSidebar = useCallback(() => {
     setDesktopSidebarOpen((prev) => {
       const next = !prev
@@ -147,51 +175,61 @@ function AppLayout() {
   }, [checkout, orderId, checkoutSurface, location.pathname, handleCheckoutReturn, navigate])
 
   if (isDesktop) {
-    const desktopBody = (
-      <div
-        ref={appRef}
-        className="ui-as-app ui-as-app--desktop"
-        data-desktop-shell="true"
-        data-sidebar-expanded={desktopSidebarOpen ? "true" : "false"}
-        data-workspace-header={activeProjectId ? "true" : undefined}
-      >
-        <DesktopTopBar
-          sidebarExpanded={desktopSidebarOpen}
-          onToggleSidebar={toggleDesktopSidebar}
-          onOpenSearch={() => setSearchOpen(true)}
-        />
-        <DesktopCommandSearch
-          open={searchOpen}
-          onOpenChange={setSearchOpen}
-          onOpenSettings={(sec) => openSettings(sec ?? "personal")}
-        />
-        <DesktopOnboarding />
-        <div className="flex min-h-0 min-w-0 flex-1">
-          <AppSidebar
-            key={user?.id ?? "guest"}
-            defaultOpen={desktopSidebarOpen}
-            desktopMode
-            controlledExpanded={desktopSidebarOpen}
-            onControlledToggle={toggleDesktopSidebar}
-          />
-          <main className="ui-as-main">
-            <div className="min-h-0 flex-1 overflow-auto">
-              <Outlet />
-            </div>
-          </main>
-          {activeProjectId ? <WorkbenchPane containerRef={appRef} tabsInHeader /> : null}
-        </div>
-      </div>
-    )
+    // Keep DesktopTopBar and AppSidebar OUTSIDE WorkbenchProvider so navigating between
+    // /home, /assets, and /projects/$id never unmounts or re-fetches the sidebar tree or
+    // resets the topbar Back/Forward history stack.
     return (
       <StudioHeaderProvider>
-        {activeProjectId ? (
-          <WorkbenchProvider key={activeProjectId} projectId={activeProjectId}>
-            {desktopBody}
-          </WorkbenchProvider>
-        ) : (
-          desktopBody
-        )}
+        <div
+          ref={appRef}
+          className="ui-as-app ui-as-app--desktop"
+          data-desktop-shell="true"
+          data-sidebar-expanded={desktopSidebarOpen ? "true" : "false"}
+          data-workspace-header={activeProjectId ? "true" : undefined}
+        >
+          <DesktopTopBar
+            sidebarExpanded={desktopSidebarOpen}
+            onToggleSidebar={toggleDesktopSidebar}
+            onOpenSearch={() => setSearchOpen(true)}
+            workbenchLayout={desktopWorkbenchLayout}
+            onWorkbenchStripHost={setWorkbenchStripHost}
+          />
+          <DesktopCommandSearch
+            open={searchOpen}
+            onOpenChange={setSearchOpen}
+            onOpenSettings={(sec) => openSettings(sec ?? "personal")}
+          />
+          <DesktopOnboarding />
+          <div className="flex min-h-0 min-w-0 flex-1">
+            <AppSidebar
+              key={user?.id ?? "guest"}
+              defaultOpen={desktopSidebarOpen}
+              desktopMode
+              controlledExpanded={desktopSidebarOpen}
+              onControlledToggle={toggleDesktopSidebar}
+            />
+            {activeProjectId ? (
+              <WorkbenchProvider key={activeProjectId} projectId={activeProjectId}>
+                <DesktopWorkbenchHeaderBridge
+                  host={workbenchStripHost}
+                  onLayoutChange={handleWorkbenchLayout}
+                />
+                <main className="ui-as-main">
+                  <div className="min-h-0 flex-1 overflow-auto">
+                    <Outlet />
+                  </div>
+                </main>
+                <WorkbenchPane containerRef={appRef} tabsInHeader />
+              </WorkbenchProvider>
+            ) : (
+              <main className="ui-as-main">
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <Outlet />
+                </div>
+              </main>
+            )}
+          </div>
+        </div>
       </StudioHeaderProvider>
     )
   }

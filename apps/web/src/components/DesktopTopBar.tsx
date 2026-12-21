@@ -9,8 +9,6 @@ import { CreditsPill } from "@/components/credits/CreditsPill"
 import { NotificationBell } from "@/components/notifications/NotificationBell"
 import { useStudioHeaderSlot } from "@/components/StudioHeaderContext"
 import { Tooltip } from "@/components/ui/tooltip-clean"
-import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
-import { WorkbenchTabStrip } from "@/components/workbench/WorkbenchPane"
 import { useDesktopShell } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
 
@@ -27,10 +25,14 @@ export function DesktopTopBar({
   sidebarExpanded,
   onToggleSidebar,
   onOpenSearch,
+  workbenchLayout,
+  onWorkbenchStripHost,
 }: {
   sidebarExpanded: boolean
   onToggleSidebar: () => void
   onOpenSearch: () => void
+  workbenchLayout?: { open: boolean; paneWidth: number }
+  onWorkbenchStripHost?: (el: HTMLDivElement | null) => void
 }) {
   const { t } = useTranslation()
   const { platform } = useDesktopShell()
@@ -38,9 +40,9 @@ export function DesktopTopBar({
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const onProjectChat = /^\/projects\/[^/]+/.test(pathname)
   const { left, actions, hideNotifications } = useStudioHeaderSlot()
-  const workbench = useOptionalWorkbench()
   const showNotifications = !hideNotifications && !onProjectChat
-  const workbenchOpen = Boolean(workbench?.isOpen)
+  const workbenchOpen = Boolean(workbenchLayout?.open)
+  const workbenchPaneWidth = workbenchLayout?.paneWidth ?? 0
   const isMac = platform === "darwin"
 
   // Track forward/back availability from TanStack Router's monotonic history index.
@@ -182,16 +184,15 @@ export function DesktopTopBar({
           workbenchOpen && "w-[var(--wb-header-w)] justify-between",
         )}
         style={
-          workbenchOpen && workbench
-            ? ({ "--wb-header-w": `${workbench.paneWidth + 8}px` } as CSSProperties)
+          workbenchOpen && workbenchPaneWidth > 0
+            ? ({ "--wb-header-w": `${workbenchPaneWidth + 8}px` } as CSSProperties)
             : undefined
         }
       >
-        {workbenchOpen ? (
-          <div className="flex min-w-0 flex-1 items-center">
-            <WorkbenchTabStrip />
-          </div>
-        ) : null}
+        <div
+          ref={onWorkbenchStripHost}
+          className={cn("min-w-0 flex-1 items-center", workbenchOpen ? "flex" : "hidden")}
+        />
 
         <div className="flex shrink-0 items-center gap-1.5">
           <CreditsPill refreshKey={pathname} />
