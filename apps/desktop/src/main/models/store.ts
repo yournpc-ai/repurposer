@@ -3,6 +3,7 @@ import { dirname, join } from "node:path"
 
 import {
   LOCAL_PROVIDERS,
+  buildProviderAuthHeaders,
   formatLocalModelId,
   getProviderSpec,
   isAllowedProviderUrl,
@@ -260,7 +261,7 @@ export class LocalProviderStore {
       const res = await this.fetchImpl(url, {
         method: isChatProbe ? "POST" : "GET",
         headers: {
-          Authorization: `Bearer ${key}`,
+          ...buildProviderAuthHeaders(providerId, key),
           ...(isChatProbe ? { "Content-Type": "application/json" } : {}),
         },
         body: isChatProbe

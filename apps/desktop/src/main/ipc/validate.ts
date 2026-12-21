@@ -3,10 +3,10 @@
 
 import type { ProviderId } from "../agents/types"
 import type { AutomationInput, LeadPatch } from "../ledger/store"
-import type { LocalLlmProviderId } from "../models/catalog"
+import { LOCAL_PROVIDERS, type LocalLlmProviderId } from "../models/catalog"
 
 const PROVIDERS: readonly ProviderId[] = ["agy", "claude-code"]
-const LOCAL_LLM_PROVIDERS: readonly LocalLlmProviderId[] = ["minimax", "deepseek", "gemini", "openai"]
+const LOCAL_LLM_PROVIDERS: readonly LocalLlmProviderId[] = LOCAL_PROVIDERS.map((p) => p.id)
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const ID = /^[A-Za-z0-9-]{1,64}$/
 

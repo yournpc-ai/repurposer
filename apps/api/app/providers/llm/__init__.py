@@ -27,23 +27,28 @@ def get_llm_client() -> LLMClient:
                 model=local.model,
             )
         if local.provider == "gemini":
-            from app.providers.llm.openai_local import OpenAILocalClient
+            from app.providers.llm.gemini import GeminiClient
 
-            return OpenAILocalClient(
-                provider="gemini",
+            return GeminiClient(
                 api_key=_LOCAL_SENTINEL_KEY,
                 base_url="https://generativelanguage.googleapis.com/v1beta/openai",
                 model=local.model,
-                supports_video_input=True,
-                understands_video_audio=True,
             )
         if local.provider == "openai":
-            from app.providers.llm.openai_local import OpenAILocalClient
+            from app.providers.llm.openai import OpenAIClient
 
-            return OpenAILocalClient(
+            return OpenAIClient(
                 provider="openai",
                 api_key=_LOCAL_SENTINEL_KEY,
                 base_url="https://api.openai.com/v1",
+                model=local.model,
+            )
+        if local.provider == "anthropic":
+            from app.providers.llm.anthropic import AnthropicClient
+
+            return AnthropicClient(
+                api_key=_LOCAL_SENTINEL_KEY,
+                base_url="https://api.anthropic.com/v1",
                 model=local.model,
             )
         from app.providers.llm.minimax import MiniMaxClient
@@ -62,6 +67,14 @@ def get_llm_client() -> LLMClient:
         from app.providers.llm.gemini import gemini_client
 
         return gemini_client
+    if settings.llm_provider == "openai":
+        from app.providers.llm.openai import openai_client
+
+        return openai_client
+    if settings.llm_provider == "anthropic":
+        from app.providers.llm.anthropic import anthropic_client
+
+        return anthropic_client
     from app.providers.llm.minimax import minimax_client
 
     return minimax_client
@@ -85,9 +98,12 @@ def price_text_tokens(
     model: str | None = None,
 ) -> float:
     """Price an estimate or aggregate token usage against its owning provider."""
+    lowered = (model or "").lower()
     selected = provider or (
-        "deepseek" if model and model.startswith("deepseek-")
-        else "gemini" if model and model.startswith("gemini-")
+        "deepseek" if lowered.startswith("deepseek-")
+        else "gemini" if lowered.startswith("gemini-")
+        else "anthropic" if lowered.startswith("claude-")
+        else "openai" if lowered.startswith(("gpt-", "o1", "o3", "o4"))
         else None
     )
     selected = selected or settings.llm_provider
@@ -98,7 +114,15 @@ def price_text_tokens(
     if selected == "gemini":
         from app.providers.llm.gemini import price_tokens
 
-        return price_tokens(prompt_tokens, completion_tokens, model=model)
+        return price_tokens(prompt_tokens, completion_tokens, model=model, cached_tokens=cached_tokens)
+    if selected == "openai":
+        from app.providers.llm.openai import price_tokens
+
+        return price_tokens(prompt_tokens, completion_tokens, model=model, cached_tokens=cached_tokens)
+    if selected == "anthropic":
+        from app.providers.llm.anthropic import price_tokens
+
+        return price_tokens(prompt_tokens, completion_tokens, model=model, cached_tokens=cached_tokens)
     from app.providers.llm.minimax import price_tokens
 
     return price_tokens(prompt_tokens, completion_tokens, model=model, cached_tokens=cached_tokens)

@@ -43,9 +43,9 @@ _reasoning_effort_var: contextvars.ContextVar[ReasoningEffort | None] = contextv
 
 
 CLOUD_CHAT_MODELS = frozenset({"MiniMax-M4", "DeepSeek-Flash", "MiniMax-M3.1-Flash"})
-LOCAL_LLM_PROVIDERS = frozenset({"minimax", "deepseek", "gemini", "openai"})
+LOCAL_LLM_PROVIDERS = frozenset({"minimax", "deepseek", "gemini", "openai", "anthropic"})
 LOCAL_CLI_PROVIDERS = frozenset({"agy", "claude-code"})
-_LOCAL_MODEL_RE = re.compile(r"^local:(minimax|deepseek|gemini|openai):([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})$")
+_LOCAL_MODEL_RE = re.compile(r"^local:(minimax|deepseek|gemini|openai|anthropic):([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})$")
 _CLI_MODEL_RE = re.compile(r"^cli:(agy|claude-code):([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})$")
 
 
@@ -53,7 +53,7 @@ _CLI_MODEL_RE = re.compile(r"^cli:(agy|claude-code):([A-Za-z0-9][A-Za-z0-9._:/-]
 class LocalLlmBinding:
     user_id: UUID
     kind: Literal["api_key", "cli"]
-    provider: Literal["minimax", "deepseek", "gemini", "openai", "agy", "claude-code"]
+    provider: Literal["minimax", "deepseek", "gemini", "openai", "anthropic", "agy", "claude-code"]
     model: str
 
     @property
@@ -64,7 +64,7 @@ class LocalLlmBinding:
 
 def parse_local_chat_model(
     model: str | None,
-) -> tuple[Literal["api_key", "cli"], Literal["minimax", "deepseek", "gemini", "openai", "agy", "claude-code"], str] | None:
+) -> tuple[Literal["api_key", "cli"], Literal["minimax", "deepseek", "gemini", "openai", "anthropic", "agy", "claude-code"], str] | None:
     if not isinstance(model, str):
         return None
     m = _LOCAL_MODEL_RE.match(model)

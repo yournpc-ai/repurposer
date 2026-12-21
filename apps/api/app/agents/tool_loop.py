@@ -609,6 +609,8 @@ def _context_capacity(model_name: str | None) -> int:
     name = (model_name or "").lower()
     if "claude" in name or "opus" in name or "sonnet" in name or "haiku" in name:
         return 200_000
+    if "gpt-5" in name:
+        return 400_000
     if "deepseek" in name or "gpt-4o" in name or "o3" in name or "o4" in name:
         return 128_000
     return 1_000_000

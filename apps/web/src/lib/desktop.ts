@@ -16,7 +16,7 @@ export type DesktopAppAction =
   | "go-back"
   | "go-forward"
 export type DesktopProviderId = "agy" | "claude-code"
-export type DesktopLocalLlmProviderId = "minimax" | "deepseek" | "gemini" | "openai"
+export type DesktopLocalLlmProviderId = "minimax" | "deepseek" | "gemini" | "openai" | "anthropic"
 
 export interface DesktopLocalModelSpec {
   id: string

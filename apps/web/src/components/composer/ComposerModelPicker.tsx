@@ -92,8 +92,29 @@ export function ComposerModelPicker({
     const contextLabelFor = (id: string) => {
       const lower = id.toLowerCase()
       if (/claude|opus|sonnet|haiku/.test(lower)) return "200K"
+      if (/gpt-5/.test(lower)) return "400K"
       if (/deepseek|gpt-4o|o3|o4/.test(lower)) return "128K"
       return "1M"
+    }
+    const effortsForApiModel = (provider: string, modelId: string): ReasoningEffort[] | undefined => {
+      const lower = modelId.toLowerCase()
+      if (provider === "anthropic") {
+        if (/claude-(?:opus-4|sonnet-4|haiku-4-5|3-7-sonnet|5)/.test(lower)) {
+          return ["low", "medium", "high", "xhigh", "max"]
+        }
+        return undefined
+      }
+      if (provider === "gemini") {
+        return ["low", "medium", "high"]
+      }
+      if (provider === "openai") {
+        if (/^(?:gpt-5|o1|o3|o4)/.test(lower)) return ["low", "medium", "high"]
+        return undefined
+      }
+      if (provider === "minimax") {
+        return ["low", "medium", "high", "xhigh", "max"]
+      }
+      return undefined
     }
     const cleanLocalDesc = (desc: string) =>
       desc.replace(/^(?:Antigravity|Claude Code)\s+subscription\s*·\s*/i, "").trim() || desc
@@ -123,6 +144,7 @@ export function ComposerModelPicker({
         sourceLabel: item.providerName,
         costLabel: t("composer.modelPicker.freeChatCredits"),
         contextLabel: contextLabelFor(item.model),
+        efforts: effortsForApiModel(item.provider, item.model),
         isLocalCli: false,
       }))
     const cloudMaxRate = Math.max(1, ...Object.values(catalog.output_usd_per_million))

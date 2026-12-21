@@ -1,42 +1,65 @@
-"""Thin opt-in Gemini 2.5 Pro client for controlled multimodal comparison.
+"""First-class Google Gemini client (cloud & Desktop BYOK).
 
-Speaks the shared OpenAI-compatible Chat Completions endpoint with native
-image + video + audio understanding (`understands_video_audio=True`). Inactive
-unless explicitly selected via `LLM_PROVIDER=gemini` with `GEMINI_API_KEY`.
+Speaks Google's OpenAI-compatible Chat Completions endpoint with:
+- Native image + video + audio understanding (``understands_video_audio=True``)
+- Multi-turn ``thought_signature`` (``extra_content``) preservation on tool calls
+  so Gemini 2.5/3 thinking models complete arbitrarily deep tool loops cleanly
+- Reasoning effort mapping (``low`` / ``medium`` / ``high``)
+- Streaming retries, full tracing, and Gemini usage metering
+- Transparent Plan A Desktop BYOK forwarding via ``_pooled_client()``
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from typing import Any, TypeVar
 
 import httpx
-from pydantic import BaseModel, ValidationError
+import structlog
+from pydantic import BaseModel
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from app.config import settings
 from app.providers.llm.base import (
     DeltaCallback,
     LLMError,
-    LLMSchemaError,
     ProviderCapabilities,
-    ToolCall,
     ToolGeneration,
+    current_reasoning_effort,
 )
 from app.providers.llm.openai_chat import (
     _ToolCallAccumulator,
     _iter_sse_json,
     _pooled_client,
     _raise_for_status,
+    _retryable_provider_error,
+    _tool_call_from_object,
+    _validated_json,
 )
-from app.providers.llm.trace import record_llm_exchange
+from app.providers.llm.trace import trace_finish, trace_start
 
+logger = structlog.get_logger()
 T = TypeVar("T", bound=BaseModel)
 
-# Public Gemini 2.5 Pro list rates (USD per 1M tokens, <= 200k prompt context).
-_PRICING_USD_PER_M: dict[str, tuple[float, float]] = {
-    "gemini-2.5-pro": (1.25, 10.0),
-    "gemini-2.5-flash": (0.30, 2.50),
+# Public Gemini list rates (USD per 1M tokens, <= 200k prompt context): (input, output, cache_read).
+_PRICING_USD_PER_M: dict[str, tuple[float, float, float]] = {
+    "gemini-2.5-pro": (1.25, 10.0, 0.3125),
+    "gemini-2.5-flash": (0.30, 2.50, 0.075),
+    "gemini-2.5-flash-lite": (0.10, 0.40, 0.025),
+    "gemini-3": (1.25, 10.0, 0.3125),
 }
+
+
+def _match_pricing(model: str) -> tuple[float, float, float]:
+    lowered = model.lower()
+    for prefix in sorted(_PRICING_USD_PER_M, key=len, reverse=True):
+        if lowered.startswith(prefix):
+            return _PRICING_USD_PER_M[prefix]
+    if "flash" in lowered:
+        return _PRICING_USD_PER_M["gemini-2.5-flash"]
+    return _PRICING_USD_PER_M["gemini-2.5-pro"]
 
 
 def price_tokens(
@@ -44,18 +67,72 @@ def price_tokens(
     completion_tokens: int,
     *,
     model: str | None = None,
+    cached_tokens: int = 0,
 ) -> float:
-    in_rate, out_rate = _PRICING_USD_PER_M.get(
-        model or settings.gemini_model,
-        _PRICING_USD_PER_M["gemini-2.5-pro"],
+    in_rate, out_rate, cache_rate = _match_pricing(model or settings.gemini_model)
+    uncached = max(prompt_tokens - cached_tokens, 0)
+    return (
+        uncached * in_rate
+        + cached_tokens * cache_rate
+        + completion_tokens * out_rate
+    ) / 1_000_000.0
+
+
+def _extract_cached_tokens(usage: dict[str, Any]) -> int:
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict) and details.get("cached_tokens") is not None:
+        return int(details.get("cached_tokens") or 0)
+    return int(usage.get("cached_tokens") or 0)
+
+
+async def _record_usage(usage: dict[str, Any] | None, *, model: str) -> None:
+    if not usage:
+        return
+    from app.metering import record_usage
+
+    prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+    completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    cached_tokens = _extract_cached_tokens(usage)
+    if not prompt_tokens and not completion_tokens:
+        return
+    normalized: dict[str, int] = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+    }
+    if cached_tokens:
+        normalized["cached_tokens"] = cached_tokens
+    logger.info(
+        "gemini_usage",
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cached_tokens=cached_tokens,
     )
-    return (prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000.0
+    cost_usd = price_tokens(
+        prompt_tokens,
+        completion_tokens,
+        model=model,
+        cached_tokens=cached_tokens,
+    )
+    await record_usage(
+        normalized,
+        provider="gemini",
+        model=model,
+        cost_usd=cost_usd,
+    )
 
 
-def _project_messages(messages: list[dict]) -> list[dict]:
-    """Keep text + image/video media parts; fold media in tool messages into follow-up user evidence."""
-    projected: list[dict] = []
-    evidence_parts: list[dict] = []
+def _map_gemini_reasoning_effort(effort: str | None) -> str | None:
+    if effort in {"low", "medium", "high"}:
+        return effort
+    if effort in {"xhigh", "max"}:
+        return "high"
+    return None
+
+
+def _project_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep text + image/video/audio parts; fold media in tool messages into follow-up user evidence."""
+    projected: list[dict[str, Any]] = []
+    evidence_parts: list[dict[str, Any]] = []
 
     def flush_evidence() -> None:
         if not evidence_parts:
@@ -69,17 +146,29 @@ def _project_messages(messages: list[dict]) -> list[dict]:
         if role != "tool" or not isinstance(content, list):
             if role != "tool":
                 flush_evidence()
+            # Keep Gemini's tool_calls extra_content (thought_signature), strip other private fields.
+            clean_msg = {k: v for k, v in message.items() if not k.startswith("_")}
+            projected.append(clean_msg)
+            continue
+        has_media = any(isinstance(part, dict) and part.get("type") != "text" for part in content)
+        if not has_media:
             projected.append(message)
             continue
         tool_text: list[str] = []
+        evidence_started = False
         for part in content:
             if not isinstance(part, dict):
                 continue
             ptype = part.get("type")
-            if ptype == "text":
-                tool_text.append(str(part.get("text") or ""))
-            elif ptype in {"image_url", "video_url", "input_audio"}:
+            if ptype in {"image_url", "video_url", "input_audio"}:
+                evidence_started = True
                 evidence_parts.append(part)
+            elif ptype == "text":
+                text = str(part.get("text") or "")
+                if evidence_started:
+                    evidence_parts.append({"type": "text", "text": text})
+                else:
+                    tool_text.append(text)
             else:
                 tool_text.append(f"Unsupported tool media part: {ptype}")
         projected.append({**message, "content": "\n".join(tool_text)})
@@ -88,7 +177,7 @@ def _project_messages(messages: list[dict]) -> list[dict]:
 
 
 class GeminiClient:
-    """Thin isolated Gemini OpenAI-compatible client implementing LLMClient."""
+    """First-class Google Gemini client implementing ``LLMClient``."""
 
     provider = "gemini"
 
@@ -104,9 +193,9 @@ class GeminiClient:
         self.capabilities = ProviderCapabilities(
             supports_native_tools=True,
             supports_json_schema=True,
-            reasoning_dialect="none",
+            reasoning_dialect=None,
             supports_constrained_decoding=False,
-            prompt_cache="none",
+            prompt_cache="passive_prefix",
             supports_image_input=True,
             supports_video_input=True,
             supports_tool_result_images=False,
@@ -137,20 +226,26 @@ class GeminiClient:
 
     def _payload(
         self,
-        messages: list[dict],
+        messages: list[dict[str, Any]],
         *,
         temperature: float,
+        thinking: bool | None,
         stream: bool,
-        tools: list[dict] | None = None,
-        tool_choice: str | dict = "auto",
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] = "auto",
         json_output: bool = False,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": _project_messages(messages),
             "temperature": temperature,
+            "max_tokens": settings.gemini_max_output_tokens,
             "stream": stream,
         }
+        if thinking is not False:
+            mapped = _map_gemini_reasoning_effort(current_reasoning_effort())
+            if mapped is not None:
+                payload["reasoning_effort"] = mapped
         if stream:
             payload["stream_options"] = {"include_usage": True}
         if json_output:
@@ -160,6 +255,12 @@ class GeminiClient:
             payload["tool_choice"] = tool_choice
         return payload
 
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+        retry=retry_if_exception(_retryable_provider_error),
+        reraise=True,
+    )
     async def generate(
         self,
         messages: list[dict],
@@ -169,21 +270,45 @@ class GeminiClient:
         timeout_s: float | None = None,
     ) -> T:
         self._require_key()
-        payload = self._payload(messages, temperature=temperature, stream=False, json_output=True)
-        async with _pooled_client() as client:
-            resp = await client.post(
-                f"{self.base_url}/chat/completions",
-                headers=self._headers(),
-                json=payload,
-                timeout=timeout_s or 180.0,
-            )
-            _raise_for_status(resp, provider="Gemini")
-            data = resp.json()
-        raw = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        payload = self._payload(
+            messages,
+            temperature=temperature,
+            thinking=thinking,
+            stream=False,
+            json_output=True,
+        )
+        call_id = trace_start(payload, "generate", provider="gemini", model=self.model)
+        t0 = time.monotonic()
         try:
-            return response_model.model_validate_json(raw)
-        except ValidationError as exc:
-            raise LLMSchemaError(f"Gemini schema validation failed: {exc}") from exc
+            async with _pooled_client() as client:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=self._headers(),
+                    json=payload,
+                    timeout=timeout_s or 180.0,
+                )
+                _raise_for_status(response, provider="Gemini")
+                data = response.json()
+        except Exception as exc:
+            trace_finish(call_id, provider="gemini", model=self.model, error=exc)
+            raise
+        trace_finish(call_id, provider="gemini", model=self.model, response=data)
+        await _record_usage(data.get("usage"), model=self.model)
+        choice = (data.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        logger.info(
+            "llm_response",
+            provider=self.provider,
+            model=self.model,
+            stream=False,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return _validated_json(
+            response_model,
+            message.get("content") or "",
+            choice.get("finish_reason"),
+            provider="Gemini",
+        )
 
     async def generate_stream(
         self,
@@ -195,10 +320,100 @@ class GeminiClient:
         on_reasoning: DeltaCallback | None = None,
         timeout_s: float | None = None,
     ) -> T:
-        return await self.generate(
-            messages, response_model, temperature=temperature, thinking=thinking, timeout_s=timeout_s
+        self._require_key()
+        payload = self._payload(
+            messages,
+            temperature=temperature,
+            thinking=thinking,
+            stream=True,
+            json_output=True,
         )
+        call_id = trace_start(payload, "generate_stream", provider="gemini", model=self.model)
+        t0 = time.monotonic()
+        emitted = False
+        last_exc: Exception | None = None
+        accumulated = ""
+        finish_reason: str | None = None
+        usage: dict[str, Any] | None = None
 
+        for attempt in range(3):
+            if attempt:
+                await asyncio.sleep(min(2**attempt, 10))
+            accumulated = ""
+            finish_reason = None
+            usage = None
+            try:
+                async with _pooled_client() as client:
+                    async with client.stream(
+                        "POST",
+                        f"{self.base_url}/chat/completions",
+                        headers=self._headers(),
+                        json=payload,
+                        timeout=timeout_s or 240.0,
+                    ) as response:
+                        if response.status_code != 200:
+                            await response.aread()
+                            _raise_for_status(response, provider="Gemini")
+                        async for chunk in _iter_sse_json(response):
+                            if chunk.get("usage"):
+                                usage = chunk["usage"]
+                            choices = chunk.get("choices") or []
+                            if not choices:
+                                continue
+                            choice = choices[0]
+                            if choice.get("finish_reason"):
+                                finish_reason = choice["finish_reason"]
+                            delta = choice.get("delta") or {}
+                            reasoning = delta.get("reasoning_content")
+                            if reasoning and on_reasoning is not None:
+                                res = on_reasoning(reasoning)
+                                if res is not None:
+                                    await res
+                            fragment = delta.get("content")
+                            if fragment:
+                                accumulated += fragment
+                                if on_delta is not None:
+                                    emitted = True
+                                    res = on_delta(fragment)
+                                    if res is not None:
+                                        await res
+            except (httpx.TransportError, LLMError, json.JSONDecodeError) as exc:
+                last_exc = exc
+                if emitted or attempt == 2 or not _retryable_provider_error(exc):
+                    trace_finish(call_id, provider="gemini", model=self.model, error=exc)
+                    if isinstance(exc, LLMError):
+                        raise
+                    raise LLMError(str(exc), user_key="provider_unreachable") from exc
+                continue
+            break
+        else:
+            if isinstance(last_exc, LLMError):
+                raise last_exc
+            raise LLMError(str(last_exc), user_key="provider_unreachable")
+
+        trace_finish(
+            call_id,
+            provider="gemini",
+            model=self.model,
+            response={"content": accumulated, "finish_reason": finish_reason, "usage": usage},
+        )
+        await _record_usage(usage, model=self.model)
+        logger.info(
+            "llm_response",
+            provider=self.provider,
+            model=self.model,
+            stream=True,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            content_chars=len(accumulated),
+        )
+        return _validated_json(response_model, accumulated, finish_reason, provider="Gemini")
+
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+        retry=retry_if_exception(_retryable_provider_error),
+        reraise=True,
+    )
     async def generate_with_tools(
         self,
         messages: list[dict],
@@ -209,39 +424,54 @@ class GeminiClient:
     ) -> ToolGeneration:
         self._require_key()
         payload = self._payload(
-            messages, temperature=temperature, stream=False, tools=tools, tool_choice=tool_choice
+            messages,
+            temperature=temperature,
+            thinking=thinking,
+            stream=False,
+            tools=tools,
+            tool_choice=tool_choice,
         )
-        async with _pooled_client() as client:
-            resp = await client.post(
-                f"{self.base_url}/chat/completions",
-                headers=self._headers(),
-                json=payload,
-                timeout=240.0,
-            )
-            _raise_for_status(resp, provider="Gemini")
-            data = resp.json()
-        record_llm_exchange(self.provider, self.model, payload, data)
+        call_id = trace_start(payload, "generate_with_tools", provider="gemini", model=self.model)
+        t0 = time.monotonic()
+        try:
+            async with _pooled_client() as client:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=self._headers(),
+                    json=payload,
+                    timeout=240.0,
+                )
+                _raise_for_status(response, provider="Gemini")
+                data = response.json()
+        except Exception as exc:
+            trace_finish(call_id, provider="gemini", model=self.model, error=exc)
+            raise
+        trace_finish(call_id, provider="gemini", model=self.model, response=data)
+        await _record_usage(data.get("usage"), model=self.model)
         choice = (data.get("choices") or [{}])[0]
-        msg = choice.get("message") or {}
-        calls: list[ToolCall] = []
-        for raw_call in msg.get("tool_calls") or []:
-            fn = raw_call.get("function") or {}
-            arg_str = fn.get("arguments") or "{}"
-            try:
-                parsed = json.loads(arg_str) if isinstance(arg_str, str) else arg_str
-                if not isinstance(parsed, dict):
-                    raise ValueError("arguments must be a JSON object")
-                calls.append(ToolCall(id=raw_call.get("id") or "", name=fn.get("name") or "", arguments=parsed))
-            except (json.JSONDecodeError, ValueError) as exc:
-                calls.append(ToolCall(
-                    id=raw_call.get("id") or "",
-                    name=fn.get("name") or "",
-                    arguments={},
-                    argument_error=str(exc),
-                ))
+        message = choice.get("message") or {}
+        finish_reason = choice.get("finish_reason")
+        content = (message.get("content") or "").strip()
+        raw_tool_calls = message.get("tool_calls") or []
+        calls = [_tool_call_from_object(tc, finish_reason) for tc in raw_tool_calls]
+        assistant_message: dict[str, Any] = {"role": "assistant", "content": content}
+        if raw_tool_calls:
+            # Preserves extra_content.google.thought_signature verbatim for multi-turn tool replay.
+            assistant_message["tool_calls"] = raw_tool_calls
+        logger.info(
+            "llm_response",
+            provider=self.provider,
+            model=self.model,
+            stream=False,
+            tool_calls=True,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+        )
+        if not content and not calls:
+            logger.warning("gemini_empty_generation", finish_reason=finish_reason, usage=data.get("usage"))
         return ToolGeneration(
-            content=msg.get("content") or "",
+            content=content,
             tool_calls=calls,
+            assistant_message=assistant_message,
             prompt_tokens=(data.get("usage") or {}).get("prompt_tokens"),
         )
 
@@ -258,48 +488,120 @@ class GeminiClient:
     ) -> ToolGeneration:
         self._require_key()
         payload = self._payload(
-            messages, temperature=temperature, stream=True, tools=tools, tool_choice=tool_choice
+            messages,
+            temperature=temperature,
+            thinking=thinking,
+            stream=True,
+            tools=tools,
+            tool_choice=tool_choice,
         )
-        acc = _ToolCallAccumulator()
-        text_parts: list[str] = []
-        finish_reason = "stop"
-        usage: dict[str, Any] = {}
-        async with _pooled_client() as client:
-            async with client.stream(
-                "POST",
-                f"{self.base_url}/chat/completions",
-                headers=self._headers(),
-                json=payload,
-                timeout=httpx.Timeout(120, read=600),
-            ) as resp:
-                _raise_for_status(resp, provider="Gemini")
-                async for event in _iter_sse_json(resp):
-                    if event.get("usage"):
-                        usage = event["usage"]
-                    choices = event.get("choices") or []
-                    if not choices:
-                        continue
-                    choice = choices[0]
-                    if choice.get("finish_reason"):
-                        finish_reason = choice["finish_reason"]
-                    delta = choice.get("delta") or {}
-                    content_piece = delta.get("content")
-                    if content_piece:
-                        text_parts.append(content_piece)
-                        if on_delta is not None:
-                            maybe = on_delta(content_piece)
-                            if maybe is not None:
-                                await maybe
-                    for tc in delta.get("tool_calls") or []:
-                        acc.feed(tc)
-                        if on_tool_call is not None and (tc.get("function") or {}).get("name"):
-                            maybe = on_tool_call(tc["function"]["name"])
-                            if maybe is not None:
-                                await maybe
+        call_id = trace_start(payload, "generate_stream_with_tools", provider="gemini", model=self.model)
+        t0 = time.monotonic()
+        emitted = False
+        last_exc: Exception | None = None
+        accumulated = ""
+        usage: dict[str, Any] | None = None
+        finish_reason: str | None = None
+        accumulator = _ToolCallAccumulator()
+
+        for attempt in range(3):
+            if attempt:
+                await asyncio.sleep(min(2**attempt, 10))
+            accumulated = ""
+            usage = None
+            finish_reason = None
+            accumulator = _ToolCallAccumulator()
+            try:
+                async with _pooled_client() as client:
+                    async with client.stream(
+                        "POST",
+                        f"{self.base_url}/chat/completions",
+                        headers=self._headers(),
+                        json=payload,
+                        timeout=httpx.Timeout(120, read=600),
+                    ) as response:
+                        if response.status_code != 200:
+                            await response.aread()
+                            _raise_for_status(response, provider="Gemini")
+                        async for chunk in _iter_sse_json(response):
+                            if chunk.get("usage"):
+                                usage = chunk["usage"]
+                            choices = chunk.get("choices") or []
+                            if not choices:
+                                continue
+                            choice = choices[0]
+                            if choice.get("finish_reason"):
+                                finish_reason = choice["finish_reason"]
+                            delta = choice.get("delta") or {}
+                            reasoning = delta.get("reasoning_content")
+                            if reasoning and on_reasoning is not None:
+                                res = on_reasoning(reasoning)
+                                if res is not None:
+                                    await res
+                            fragment = delta.get("content")
+                            if fragment:
+                                accumulated += fragment
+                                if on_delta is not None:
+                                    emitted = True
+                                    res = on_delta(fragment)
+                                    if res is not None:
+                                        await res
+                            tool_deltas = delta.get("tool_calls") or []
+                            if tool_deltas:
+                                names = accumulator.feed(tool_deltas)
+                                if names and on_tool_call is not None:
+                                    for name in names:
+                                        emitted = True
+                                        res = on_tool_call(name)
+                                        if res is not None:
+                                            await res
+            except (httpx.TransportError, LLMError, json.JSONDecodeError) as exc:
+                last_exc = exc
+                if emitted or attempt == 2 or not _retryable_provider_error(exc):
+                    trace_finish(call_id, provider="gemini", model=self.model, error=exc)
+                    if isinstance(exc, LLMError):
+                        raise
+                    raise LLMError(str(exc), user_key="provider_unreachable") from exc
+                continue
+            break
+        else:
+            if isinstance(last_exc, LLMError):
+                raise last_exc
+            raise LLMError(str(last_exc), user_key="provider_unreachable")
+
+        trace_finish(
+            call_id,
+            provider="gemini",
+            model=self.model,
+            response={
+                "content": accumulated,
+                "tool_calls": accumulator.raw_calls(),
+                "finish_reason": finish_reason,
+                "usage": usage,
+            },
+        )
+        calls = accumulator.finish(finish_reason)
+        await _record_usage(usage, model=self.model)
+        logger.info(
+            "llm_response",
+            provider=self.provider,
+            model=self.model,
+            stream=True,
+            tool_calls=True,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            content_chars=len(accumulated),
+        )
+        content = accumulated.strip()
+        assistant_message: dict[str, Any] = {"role": "assistant", "content": content}
+        if calls:
+            assistant_message["tool_calls"] = accumulator.wire_calls()
+        if not content and not calls:
+            logger.warning("gemini_empty_generation", finish_reason=finish_reason, usage=usage)
         return ToolGeneration(
-            content="".join(text_parts),
-            tool_calls=acc.finish(),
-            prompt_tokens=usage.get("prompt_tokens"),
+            content=content,
+            tool_calls=calls,
+            assistant_message=assistant_message,
+            prompt_tokens=(usage or {}).get("prompt_tokens"),
         )
 
 

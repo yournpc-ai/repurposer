@@ -35,7 +35,7 @@ _AUTH_TIMEOUT_SECONDS = 10.0
 _HEAD_TIMEOUT_SECONDS = 120.0
 _CHUNK_TIMEOUT_SECONDS = 180.0
 _HEARTBEAT_SECONDS = 25.0
-_STRIP_HEADERS = {"authorization", "host", "content-length", "connection", "transfer-encoding"}
+_STRIP_HEADERS = {"authorization", "x-api-key", "host", "content-length", "connection", "transfer-encoding"}
 
 
 @dataclass

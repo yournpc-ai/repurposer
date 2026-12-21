@@ -18,6 +18,9 @@ test("provider host allowlist permits only official HTTPS endpoints", () => {
   assert.equal(isAllowedProviderUrl("minimax", "https://api.minimax.io/v1/chat/completions"), true)
   assert.equal(isAllowedProviderUrl("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"), true)
   assert.equal(isAllowedProviderUrl("openai", "https://api.openai.com/v1/chat/completions"), true)
+  assert.equal(isAllowedProviderUrl("anthropic", "https://api.anthropic.com/v1/messages"), true)
+
+  assert.equal(isAllowedProviderUrl("anthropic", "https://api.openai.com/v1/messages"), false)
 
   assert.equal(isAllowedProviderUrl("deepseek", "http://api.deepseek.com/v1/chat/completions"), false)
   assert.equal(isAllowedProviderUrl("deepseek", "https://evil.example/v1/chat/completions"), false)
@@ -75,6 +78,32 @@ test("testProvider verifies connectivity and records status", async () => {
     assert.equal(capturedAuth, "Bearer sk-proj-testkey1234")
     const view = store.listProviders().find((p) => p.id === "openai")
     assert.equal(view?.lastTest?.ok, true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("testProvider uses x-api-key and anthropic-version headers for Anthropic", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rookie-models-anthropic-"))
+  try {
+    let capturedHeaders: Record<string, string> = {}
+    let capturedUrl = ""
+    const store = new LocalProviderStore({
+      dataDir: dir,
+      cipher: fakeCipher,
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        capturedUrl = String(url)
+        capturedHeaders = (init?.headers as Record<string, string>) ?? {}
+        return new Response(JSON.stringify({ data: [] }), { status: 200 })
+      }) as typeof fetch,
+    })
+    store.saveProvider({ provider: "anthropic", apiKey: "sk-ant-testkey1234" })
+    const result = await store.testProvider("anthropic")
+    assert.equal(result.ok, true)
+    assert.equal(capturedUrl, "https://api.anthropic.com/v1/models")
+    assert.equal(capturedHeaders["x-api-key"], "sk-ant-testkey1234")
+    assert.equal(capturedHeaders["anthropic-version"], "2023-06-01")
+    assert.equal(capturedHeaders.Authorization, undefined)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs"
 
 import type { AgentRunner, RunHandle } from "../agents/runner"
 import type { ProviderId } from "../agents/types"
-import { isAllowedProviderUrl, type LocalLlmProviderId } from "./catalog"
+import { buildProviderAuthHeaders, isAllowedProviderUrl, type LocalLlmProviderId } from "./catalog"
 import type { LocalCliModelStore } from "./cliStore"
 import type { LocalProviderStore } from "./store"
 
@@ -36,7 +36,14 @@ interface RelayCancelMessage {
   requestId: string
 }
 
-const FORWARDED_REQ_HEADERS = new Set(["content-type", "accept", "x-stainless-lang", "user-agent"])
+const FORWARDED_REQ_HEADERS = new Set([
+  "content-type",
+  "accept",
+  "x-stainless-lang",
+  "user-agent",
+  "anthropic-version",
+  "anthropic-beta",
+])
 const FORWARDED_RES_HEADERS = new Set(["content-type", "cache-control", "x-request-id", "retry-after"])
 
 function wsUrlFromApiOrigin(apiOrigin: string): string {
@@ -261,7 +268,14 @@ export class LocalModelRelay {
           }
         }
       }
-      cleanHeaders.Authorization = `Bearer ${apiKey}`
+      for (const [authKey, authVal] of Object.entries(buildProviderAuthHeaders(provider, apiKey))) {
+        const lower = authKey.toLowerCase()
+        // Never let upstream headers override the key; preserve explicit anthropic-version if sent.
+        if (lower === "anthropic-version" && Object.keys(cleanHeaders).some((k) => k.toLowerCase() === lower)) {
+          continue
+        }
+        cleanHeaders[authKey] = authVal
+      }
 
       const res = await this.fetchImpl(url, {
         method: method === "GET" ? "GET" : "POST",
@@ -332,7 +346,7 @@ export class LocalModelRelay {
         model: resolved.model,
         effort: resolved.effort,
         jsonSchema: jsonSchema && typeof jsonSchema === "object" ? jsonSchema : undefined,
-        timeoutSec: 240,
+        timeoutSec: 300,
       },
       (ev) => {
         if (ev.kind === "text" && ev.text) {
