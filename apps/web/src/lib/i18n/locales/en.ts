@@ -809,22 +809,6 @@ const en = {
         shortName: "Promotional video",
         description: "Create a grounded promotional video from your copy, website, images, footage, brand, and sound.",
       },
-      "pro-interview-cut": {
-        name: "Expert interview highlights", shortName: "Expert interview highlights",
-        description: "Build a self-contained answer from an interview, with its evidence and qualifications.",
-      },
-      "story-talking-head": {
-        name: "Personal story & review", shortName: "Personal story & review",
-        description: "Interleave a personal experience, a concrete detail and the speaker’s reflection.",
-      },
-      "vox-editorial-explainer": {
-        name: "Editorial visual explainer", shortName: "Editorial visual explainer",
-        description: "Connect a question to evidence with annotated maps, charts or footage.",
-      },
-      "paper-collage-explainer": {
-        name: "Paper collage explainer", shortName: "Paper collage explainer",
-        description: "Tell a story with layered clippings, handwritten marks and source excerpts.",
-      },
       "kinetic-typography": {
         name: "Kinetic typography", shortName: "Kinetic typography",
         description: "Give a line of copy motion through word timing, weight and line breaks.",

@@ -28,8 +28,8 @@
 产品是**通过自然语言自主操作持久视频工程的专业 AI 剪辑师**。Chat 是入口，Skill 按需提供方法。用户提出要求、查看结果、多轮修改并交付作品；不要求用户理解轨道、节点或编写代码。A–C 基线与统一后续合同建立可持续扩展的基础，不要求一次达到参考作品的全部制作质量。
 
 1. **少量能力组合出丰富作品**：优先建设素材、时间、叠放、文字/图形、动画、声音与可再生产媒体等可复用能力。代表样片是阶段验收，不是永久模板上限；不为单条参考片预建完整 NLE、3D 引擎、特效库或通用插件平台。
-2. **原生内容与媒体生产互补**：需要精确独立修改的文字、图形等保留原生身份；复杂、特殊、变化快的画面可通过程序或模型生产为媒体，并保留可再次生产的来源。创作层统一用 `GeneratorObject` 表达后者，具体边界见 §4.3.2。
-3. **代码也是创作材料**：受控程序路线须允许 Agent 根据需求编写、修改视觉程序，经预览反馈改善结果，不能只调用开发者预置效果。`draw-2d` 承载受控 2D 绘制；`remotion-project` 允许 Agent 按讲稿、文案和素材编写完整 Remotion 工程，包括多文件、多组件、共享 helper、Composition 注册与内部时间线。现役工程在上游隔离烘焙为固定媒体，最终 video-spec 仍无 React/Remotion。程序的执行权限和资源上限由宿主校验，不能通过创作代码调度业务、计费、访问数据库或任意网络与文件。
+2. **原生内容与确定性代码动效互补**：需要精确独立修改的文字、图形与实拍保留原生身份；复杂数据图表、UI 动效、WebGL 与场景级视觉舞台统一用一等 `ProgramObject`（HTML + 离线 Tailwind CSS v4 + `@theme` token / SVG / D3 / Canvas2D / WebGL）直接落在视觉轨道上，与实拍/图片/文字正交共享同一套蒙版、转场、调色、摄像机与关键帧。
+3. **代码也是创作材料**：Agent 可直接通过 `insert_program` 编写和原位修订 `ProgramObject`（`export function render(ctx)`），经 AST 静态安全检查与常驻热 Chromium 池 3 帧冒烟审计并签发 SHA-256；支持绑定最多 24 个固定图片快照与 6 个帧同步视频槽位（`video_slots`），在预览与导出态共用同一 HTML 运行时。禁止通过创作代码调度业务、计费、访问数据库或任意网络与文件。
 4. **当前稿自动保存，正式文件在导出时固定。** 创建工程时保存空时间线。原生编辑 Tool 持续修改 Working Draft，用户无需在操作间选版。明确授权后，ExportJob 钉住此刻内容与渲染规格；旧 Output 继续指向原文件。
    Agent 自主选取局部或接缝观察；用户指定范围时准确播放，要求逐段审片时按指定时间范围推进。每次预览保留实际来源与时间窗。
 5. **模型独立是领域边界，不是全模型已支持的声明**：作品、Skill、编辑操作不绑定某个模型品牌；文本/代码创作模型与媒体生产模型可不同，provider 能力、私有参数和用量留在适配边界。按真实消费者接入和验证，不先搭全供应商框架，也不承诺任意模型都有相同能力与质量。
@@ -297,14 +297,14 @@ source?: {
 
 Object 负责内容、布局和表现，Clip 负责时间与轨道。
 
-- VisualObject：layout、transform、opacity、style、effects。
-- AudioObject：gain、pan 与音频 effects。
-- WebObject：网页快照/视图引用及取景、相机所需的结构化参数。
-- VideoObject：真实视频快照的画面与原声共用 Clip 源窗，携带 layout/fit/transform/opacity/gain/muted；背景等静音层不复制第二条原声 Clip。
-- SpeechObject：`text` 是旁白原文唯一来源，另存声音绑定与合成 provenance；Scene 和分镜表引用该文本，制作后才解析成可渲染音频。
-- GeneratorObject：专用于需要上游烘焙或模型生成固定媒体的对象，保留可审阅来源及参数，准备后解析为图片/视频参与合成；当前承载受控 `draw-2d`、隔离部署下的 `remotion-project`与 `image-generation` 单图请求。生命周期见 §4.3.2/§8.1.1。
+- VisualObject（`ImageObject` / `VideoObject` / `TextObject` / `ShapeObject` / `AdjustmentObject` / `ProgramObject`）：六类正交视觉对象，共享 `layout`、`transform`、`opacity`、`mask`、`color_grade`、`visual_fx`、`blend_mode` 与关键帧动画；网页采集提取的原生 `<video>`、Alpha `<img>` 与高倍 `<svg>` 统一冻结为普通 `VideoObject` / `ImageObject`。
+- VideoObject：真实视频快照的画面与原声共用 Clip 源窗，携带 `layout`/`fit`/`transform`/`opacity`/`gain`/`muted`、`audio_lead_seconds`/`audio_trail_seconds`（J/L-Cut）与纯 CSS `device_frame`；背景等静音层不复制第二条原声 Clip。
+- ProgramObject：视觉轨道上的一等确定性代码动效（`html`/`svg`/`canvas2d`/`webgl`），原生支持离线 Tailwind CSS v4 + `@theme` token、`d3`/`rough`/`motion`/`THREE`、`asset_ids`（最多 24 个）、`video_slots`（最多 6 个）及局部 `layout` 盒与 `parent_clip_id` 联动。
+- AdjustmentObject：跨底层全部视觉轨道生效的调色/光学调整层，叠加羽化 `mask` 即 Power Window。
+- AudioObject：独立音频（音乐、配音、SFX、Foley）的 `gain`、`pan`、`fade_in`/`fade_out` 与音频总线效果。
+- SpeechObject：`text` 是旁白原文唯一来源，另存声音绑定与合成 provenance；Scene 和分镜表引用该文本，制作后解析成固定对齐音频。
 
-每个 Object 有稳定 `object_id` 和类型 `kind`。视觉属性明确 layout box、transform origin、相对 position/scale/rotation、opacity、style/effects；音频使用 gain/pan/effects，不强套视觉 transform。`insert_audio` 可将有音频流和实测时长的可访问视频快照作为独立音轨来源。实拍幕按原速取段时，片尾舍入超出至多 0.05 秒可夹紧至实测末端，并同步校正输出刻度；起点到达末端或超出超过 0.05 秒时拒绝写入。素材绑定由 Clip.source 与版本 sources 共同确定；WebObject 的 view/元素/取景选择必须属于该快照，不另存会独立漂移的素材身份。
+每个 Object 有稳定 `object_id` 和类型 `kind`。视觉属性明确 `layout` 盒（`CanvasBoxArg`，像素或显式 `%`）、`transform` 相对位移/缩放/旋转/3D 倾角/四角 `corner_pin` 与 `opacity`；音频使用 `gain`/`pan`/淡入淡出与四总线效果，不强套视觉 `transform`。`insert_audio` 可将有音频流和实测时长的可访问视频快照作为独立音轨来源。实拍幕按原速取段时，片尾舍入超出至多 0.05 秒可夹紧至实测末端，并同步校正输出刻度；起点到达末端或超出超过 0.05 秒时拒绝写入。素材绑定由 `Clip.source` 与版本 `sources` 共同确定。
 
 ASR words/segments、源窗与来源关系属于素材快照或带输入 provenance 的派生事实。原片 ASR 与 READY 配音对齐分别生成普通 caption Track 上的原生 TextObject；冻结配音素材由普通 AudioObject 引用，默认使用 dialogue 轨。服务端按真实词轴派生并校验初始 source_range，Composition 保存固定 layout/fit/transform。旧式二次裁短不在本批实现，旧自动跟拍、说话人切镜、crop_track、独立 Clip 工具、编辑器与 ClipSpec 不再承接或产生新写入。
 
@@ -316,18 +316,19 @@ Scene 只组织叙事范围，不限定为“文字幕/网页幕/视频幕”，
 
 | 内容 | 领域承载 | 生产方式与可编辑性 |
 |---|---|---|
-| 标题、字幕 | TextObject + Clip | 原生内容，可精确改字/样式/动画；已烧录进素材的字不是独立 TextObject |
-| 实拍、已固定的生成/程序视频 | VideoObject + 源快照/源时间窗 | 作为媒体使用时共享布局、裁切、时间和外部动画；保留可再生产来源的创作对象另见 GeneratorObject，不承诺直接编辑烘焙视频内部元素 |
-| 上传图片、已固定的生成图片、装饰图 | ImageObject + 源快照 | 作为媒体使用时来源不决定新 Object 类型 |
-| 可编辑图形 MG | 原生图形/路径与 Animation | 按代表场景添加最小受支持图元，参数可编辑；不预建完整矢量设计系统 |
-| 受控 2D/3D 程序画面、模型生产画面 | GeneratorObject → 固定媒体 | 保留程序/请求与参数，显式生产后参与合成；内部修改需改来源并重新生产。当前实际 producer 为 draw-2d 的受限 2D 绘图命令、隔离部署下的 remotion-project 多文件 TSX（macOS Seatbelt 或显式 Linux 隔离）与 image-generation 的 MiniMax image-01 单图请求 |
+| 标题、字幕 | TextObject + Clip | 原生内容，现代 CSS 分层描边/阴影与明暗自适应预设，可精确改字/样式/动画 |
+| 实拍、录屏、官网原生视频与生成视频 | VideoObject + 源快照/源时间窗 | 共享布局、裁切、`device_frame`、J/L-Cut、变速曲线、跟踪与外部动画 |
+| 上传图片、官网切图/徽章、抠像前景、生成图片 | ImageObject + 源快照 | 作为媒体使用时来源不决定新 Object 类型，支持 `corner_pin` 与 `gradient_map` |
+| 现代 CSS 图形/卡片/UI 图标 | ShapeObject + Animation | 支持 `fill_opacity`/`stroke_opacity`/柔和阴影/`backdrop_blur`/手绘 `rough`/Lucide 图标与全部 13 种转场 |
+| 代码动效、数据图表、3D/WebGL 与交互舞台 | ProgramObject（`html`/`svg`/`canvas2d`/`webgl`） | 一等视觉对象，HTML 默认优先离线 Tailwind CSS v4 + `@theme` token，支持局部盒与 `video_slots`，经热 Chrome 3 帧冒烟审计并原位修订 |
+| 局部调色与光学调整层 | AdjustmentObject + 可选 `mask` | 跨底层全部视觉层生效的 Power Window |
 
-**当前能力边界**：原生 Object 已接 text/image/web/video/audio/shape；ShapeObject 支持 rect/ellipse/path 几何，MG Director 当前按需创作 rect/ellipse，多个同幕图元分轨。VideoObject 支持真实视频源窗、布局/fit、外部 transform/opacity、原声 gain/muted，已与原生标题/字幕、动态背景和音乐经过同一 CompositionVersion 合成及 Chat 局部修订。GeneratorObject 已接 `draw-2d`：Agent 编写 `render(ctx)`，受限运行为固定 MP4/PNG，最终按普通 video 参与合成；已接 `remotion-project`：Agent 编写受控多文件 TSX，在部署同时开启 API 与真实隔离 runner 时烘焙为固定 MP4/PNG；也已接 `image-generation`：保存 MiniMax `image-01` 的 16:9 单图请求，经原生图片工具授权后生成并按普通 image 参与合成。局部换源窗当前保持输出时长。Speech 已接首个 MG 固定切点旁白消费者；已接首个固定媒体 split/trim、全画幅不透明媒体 crossfade 和冻结音乐节拍吸附消费者；通用 target × move/trim/delete/time_map × ripple/source policy 已落码，原生/Web 输出时间映射与固定 Audio 显式 1× 裁取复用同一写口，Speech、Generator、VideoObject 的时长映射失败闭，验证状态见施工合同。其他模型、生成视频、通用媒体 rate 和自由 NLE 仍按施工合同分批实现。“自由 MG”不承诺任意 2D/3D 画面。
+**当前能力边界**：视觉轨道统一由六类正交原生对象（`TextObject` / `ImageObject` / `VideoObject` / `ShapeObject` / `AdjustmentObject` / `ProgramObject`）承担，音频由 `AudioObject` / `SpeechObject` 承担。AI 图像与视频生成通过 `generate_image` / `generate_video` 经 `MediaJob` 固定为项目级 `SourceSnapshot` 后以普通 `ImageObject` / `VideoObject` 入轨，不再引入平行 `GeneratorObject` 或烘焙执行链。
 
-代表性出口分为两类，均须经过 Chat 设计、审阅、制作与局部修订：
+代表性出口均须经过 Chat 过稿、制作、独立审片与局部修订：
 
-1. **产品宣传/混合作品**：图片、原生文字、真实视频和网站在同一个 CompositionVersion 混合；网页可以提供真实状态、底板与元素层，视频保留原声关联，文字与图片独立修订。不能用四条彼此独立的单素材样片推定这条通过。
-2. **知识讲解**：输入可以只是用户给出的知识，或明确标注的模拟知识文字稿；最终音频与 NarrationAlignment 驱动 Scene 和具体词锚动画，原生代表 Preset 负责高频文字/图形与可编辑字幕，Generator 负责解释知识的概念主视觉。真实图片/视频/网页不是必要输入；模拟知识稿是演示创作输入，不冒充真实采访、研究引用或事实来源。修改一个 Generator 不得重做未点名的旁白、字幕或其他对象。
+1. **产品宣传/混合作品**：官网原生 `<video>` / Alpha `<img>` / 高倍 `<svg>`、实拍视频、原生文字与 HTML/Tailwind `ProgramObject` 舞台在同一 `CompositionVersion` 混合，文字、镜头与程序卡片均可独立修订。
+2. **知识口播与科普讲解**：真实口播或对齐旁白驱动时间轴，满幅真人与全屏证据舞台/B-roll 经 J/L-Cut 交替推进，圆形头肩 PiP 与多点逐拍揭示按原声落位，修改任意 `ProgramObject` 或文字不影响未点名的旁白与字幕。
 
 既有“动态背景 + 中央实拍 + 独立标题/定时字幕 + 原声/音乐”出口继续有效。平台播放器按钮、账号与弹幕不属于作品内容；不能用静态网页或纯文字片通过替代混合合成能力。
 
@@ -354,30 +355,10 @@ Scene 只组织叙事范围，不限定为“文字幕/网页幕/视频幕”，
 - **节拍/音乐网格轴（Beat-Led，如无旁白预告 / 高燃快剪 / 动态文字短片）**：先定配乐或视觉节奏锚点（如 `0.0s / 1.75s / 2.85s / 5.5s`）形成**节拍骨架** → 所有视觉切镜、文字冲击、转场与多轨长短音效严格对齐节拍锚点。
 
 自由代码与复杂多幕编排绝不“盲渲交卷”：
-- **确定性前置校验**：编译器与渲染前拦截非法 props、越界时间、转场透明漏底、DOM `element_id` 缺失、音频削波与真峰值超限；
-- **关键帧视觉回看闭环**：每完成关键编辑或自由代码渲染后，经 `preview_range` / `review_video` 抽取真实渲染帧（入场中段、幕内节拍点、定格态、转场中点）与音频窗口能量/掩蔽报告，由模型对照目标自行发现并修复黑屏、离屏 Canvas 丢帧、遮字、框选偏移或旁白撞车，验收通过后方进入正式交付。
+- **确定性前置校验**：写入版本前经 `POST /audit-program` 做 AST 静态检查与常驻热 Chromium 池 3 帧真浏览器冒烟；编译与渲染前拦截越界时间、转场透明漏底、`camera.pan` 越界露黑边、24fps 短淡入坍缩、音频削波与真峰值超限；
+- **关键帧视觉回看闭环**：每完成关键编辑或自由代码渲染后，经 `preview` / `review_video` 抽取真实渲染帧（或真视频流）与四总线音频能量报告，由模型对照目标自行发现并修复黑屏、遮字、错位或旁白撞车，验收通过后经 `export_video(cover_frame | cover_snapshot_id)` 附独立封面 PNG 交付。
 
-`draw-2d` 已冻结以下最小语义；后续消费者按实际需求扩展，不预建函数注册平台：
-
-| 语义 | 归属与边界 |
-|---|---|
-| 稳定身份与外部表现 | 沿用 object_id、Clip 输出时间与受支持的布局/变换；外部布局修订不等于修改内部画面 |
-| 可再生产来源 | 不可变程序内容或可解析且有 digest 的程序引用，或模型生成请求；明确生产方式及版本，不保存会漂移的路径或“最新程序” |
-| 参数、资源与输出约束 | 已声明的参数、固定参考/依赖资源、尺寸/时长/帧率等约束；不能接受一个绕过校验与权限的任意可执行函数对象 |
-| 实际生产结果 | 在执行 manifest 记录实际文件、digest、来源与执行血缘；pending 不伪装成 SourceSnapshot，生成完成不回写不可变 CompositionVersion |
-| 再编辑与复用 | 改来源/参数经唯一内容写口生成新版本；只重做受影响生产结果，其余已成功且输入匹配的结果复用。把既有结果当普通素材时，显式绑定其快照为 Image/VideoObject，与继续修改 Generator 来源区分 |
-
-draw-2d 的来源字段为 `producer/code/parameters/output`，program_digest 覆盖四者的规范 JSON；output 固定完整 Composition 画布、30fps、duration_frames 与背景，单 Scene 最长 30 秒。Agent 程序只实现 `render(ctx)`，逐帧返回 rect/ellipse/polygon/line JSON 命令；独立 Node 权限进程不暴露业务数据库、调度、计费、DOM、网络或任意文件能力，限制初始化/逐帧/总执行时间、命令数与输出字节。stdout 在读取中累计，超限立即终止并回收子进程；超时、异常与取消共用同一清理路径。Pillow 光栅化、PyAV/libx264 生成 MP4 与代表帧，`video-generators/{program_digest}.json` 固定媒体、预览、输出约束和诊断；相同 digest 读取并校验既有媒体后才复用。迁移前持久化的 `runtime=drawing-v1/component-v1/image-v1` 只在 `editing/store.py:content_of` 的读取副本中映射为对应 producer；不回写历史版本，不重算其已存 content_digest，新保存内容只含 producer。
-
-`remotion-project` 是当前受控 producer：Agent 根据真实讲稿、文案、素材与 Skill 方法编写完整 Remotion 工程，可自主组织多文件、多组件、共享 helper、Composition 注册与内部时间线。自由 component 设计把 1–6 个独立 Generator 顺序放进同一个普通 Composition；不同叙事阶段可分 Scene，连续变换也可保持一个长 Scene，每幕最长 30 秒、总长不超过 118 秒，不把多幕作品烘焙成一个不可定位来源的整体。CompositionVersion 保存每幕不可变文件集合及逐文件 digest、入口、Composition id、typed props/props_schema、固定图片资源、完整画布 30fps 输出与锁定依赖，digest 覆盖全部生产来源。用户显式 @ 的已处理 IMAGE Asset 先冻结为本人 SourceSnapshot，Director 只能逐字段回引服务端给出的资源身份；外部 SkillVersion 图片继续按包身份校验，URL、视频 Output、未声明媒体与网络资源不得进入。`staticFile` 的参数可以是字符串字面量、props、变量或计算表达式；bake 只改写临时执行副本，为直接调用注入运行时守卫，实际路径必须精确命中当前 Generator 的已声明资源，未声明路径、遍历、URL 与非字符串仍拒绝，CompositionVersion 中原始源码及 digest 不变。内联 SVG 可使用同文档 `url(#id)` 滤镜/遮罩引用；data-URI 与外部 URL 仍禁止，程序纹理由内联 SVG/普通元素生成。受控上游 runner 只允许审核后的声明 API、依赖和固定素材，禁止动态安装、未声明 import/eval、网络、业务文件、DB、调度与计费。本地 macOS 沿用 Seatbelt，Linux 可使用无网 Sidecar 或 bwrap。隔离检查及 FIFO 配置见 [渲染合同](RENDERING.md)。单 worker 的 CPU、墙钟、进程树 RSS、临时目录预算依次为 220 秒、240 秒、8 GiB 和 512 MiB。固定图片单资源 16 MiB、单组件合计 32 MiB，MP4 24 MiB、PNG 4 MiB、结果 40 MiB。普通 Chat 的代码画笔单幕限 0.5–15 秒，建议 2–8 秒。插入与修订在保存前校验整幕实际烘焙，匹配 digest 的固定媒体可复用。重要独立文字、字幕、旁白和音乐保留原生对象；图形关系必需的短标签可随代码画面烘焙，但不因此获得独立原生可编辑性。
-
-每次入轨保存为不可变版本。空 props 与语义为空的 props_schema（包括仅含空 type/properties 的等价形态）规范化为封闭的零参数合同；受控 Generator 未给 output 时，服务端仅按所属 Composition 画布/fps/背景与 Clip 整数时间窗推导，不能精确整除为帧时仍拒绝。网页 Generator 图片只能复制准备结果中的 `fixed_resource` 完整身份，不能把 web Snapshot 与某个 view 的文件路径拼成资源。
-
-旋转轨道消费者已验证 Agent 原创三轨道、几何符号及差速/反向运动；初版与 `speed_multiplier` 修订各有独立 program digest 和精确预览，固定媒体与原生 Text/Image 同版合成，重试准备复用同一固定媒体而不重新创作。该出口是 run-less 领域消费者证据，不代表正式 Chat 计费旅程已通过。
-
-image-generation 当前只声明 `producer/prompt/provider/model/parameters/output`，首个消费者固定 provider=`minimax`、model=`image-01`、16:9 单图，不暴露种子、参考图或任意供应商参数。设计与修订只保存请求；授权图片生成缺失固定媒体时先在对应执行键持久化 `submitted` 标记，再发出一次非幂等生成 POST。MiniMax 同步 image-01 接口未文档化幂等键、客户端请求 ID 或历史结果查询；传输/响应解析失败，或恢复时只读到 submitted 而没有固定媒体，均按“结果未确认”失败闭，不自动再次提交，不把未知供应商消费记成 0 或 1 张。该标记只保证同一执行键的恢复不盲重放，不承诺供应商恰好一次执行；用户明确重新生成须绑定新的原生调用，按该请求重新取得费用授权。
-
-图片生成成功后，Agent 从媒体回执取得所属项目、固定 SourceSnapshot、实际尺寸和 digest，再决定是否绑定到内容。供应商未知时按原记录核对。
+图像与视频生成统一经 `MediaJob` 授权执行，生成完成后保存为项目级 `SourceSnapshot`（含实际尺寸与 SHA-256），再由 `insert_visual` 或 `ProgramObject.asset_ids` / `video_slots` 引用。供应商未知或超时的调用按失败闭处理，不自动盲重放。
 
 Generator 的内部画面只在声明的参数、源程序或模型请求层面可修改，修改后须重新生产；不会自动获得文字/路径等原生对象的逐项可编辑性。最终 video-spec 把固定结果编译为普通 muted video 或静态 image 与合成属性，不含生成任务、程序、prompt 或模型调用。能保留来源不保证第三方模型再次生成完全相同的像素，固定结果本身才是可靠复用依据。
 
@@ -618,18 +599,13 @@ VideoTemplate/Preset 实例化后展开进 CompositionVersion；之后修改 Ski
 
 ## 8. Chat、原生工具与正式导出
 
-Agent 在普通 Chat 中读取素材、创建作品、检查时间线并执行所需编辑。每次已提交的编辑都有不可变版本。局部预览使用确切版本和时间窗；Agent 根据观察决定是否再改。旁白、配乐、图片按需通过 MediaJob 固定后，由编辑工具插入。正式导出固定已预览的版本和 video-spec，ExportJob 校验 MP4 并提交 Output。审片和交付分别使用 review_video 与 deliver_video。
+Agent 在普通 Chat 中读取素材、初始化作品、检查时间线并执行所需编辑。每次已提交的编辑都有不可变版本。整片或局部预览使用确切版本和时间窗；独立审片 `review_video`（整片或 `at_seconds` 定点复核）拿到最新版实帧证据后同步刷新导出预览版本。旁白、配乐、图片与视频生成按需通过 `MediaJob` 固定后由编辑工具插入。正式导出通过 `export_video(cover_frame? | cover_snapshot_id?)` 固定已预览版本与可选独立封面 PNG，`ExportJob` 校验 MP4（含无损 `attached_pic` 封面轨）并提交 `Output` 自动回执至原对话。
 
-### 8.1.1 生成媒体与程序化画面的生产边界（draw-2d / remotion-project / image-generation 已接）
+### 8.1.1 代码动效与生成媒体的生产边界
 
-- 内容版本用 GeneratorObject 保存可审阅的程序或模型请求，语义见 §4.3.2。draw-2d 与隔离部署下的 remotion-project 都可以保存程序来源并烘焙。§4.3.2 的局部调速样本验证了领域层的再生产，完整 Chat 参数续改仍待验。Generator 的代码与诊断只围绕目标 Clip，不与整片共享一份巨型 JSON；完成后的 Generator Clip 属于作品版本，重要原生文字、字幕和音频不随之烘焙失去身份。
-- 预览与生产始终使用相同源码、完整画布、fps 与时间窗，并标明对应 program_digest；修改后不得沿用旧预览冒充新版。保存 CompositionVersion 后，可在正式导出 前准备有界的本地程序预览并读取真实代表帧；模型媒体仍按授权与费用规则执行。预览失败只诊断对应 Generator，不要求重交其他 Scene/Track/Clip。
-- 预览和纠错复用现有有界 agent/harness，冻结实际尝试次数、资源与费用上限；不新建开放式自主循环或通用 look 平台。运行器缺失、容量、超时、内存/临时空间、传输与缓存完整性错误不当作源码修复，也不降级成截图、静态图或短循环。首个程序消费者须给出可播放短预览或动态序列、执行诊断及 Agent 可读取的代表画面；模型无法看图时如实声明并接受用户视觉反馈。
-- 生成输入须固定用户素材/参考、请求参数、供应商及模型版本（可获得时）、程序与依赖资源身份、尺寸/时长等输出约束；相关费用与授权进入 MediaJob。image-generation 的设计/修订只保存请求，报价按本次缺失图片数计算，授权制作才真实生成。供应商私有参数留在 provider 边界，不进入通用 VideoObject。
-- 本地受控的程序生产与导入外部 Skill 脚本分开：外部 scripts/ 不因引入程序画面而获得执行权限。代码画面运行须隔离可用能力、依赖、时间/资源与外部访问；只围绕实际样例建立最小执行边界，不开发通用插件平台。
-- 生成成功后将实际媒体、资源 digest 与请求/执行血缘固定在执行 manifest，编译为 renderer 可消费的资源；不得回写原不可变版本。后续版本只在来源 digest 与同一 Composition/Object 的固定执行结果匹配时复用；把既有结果当独立素材时，经正常内容写口显式绑定其快照。
-- 准备/渲染重试复用已成功结果，不重新随机采样或更换模型/程序。用户明确重新生成属于新的制作请求与执行身份，若改变内容要求则先形成新内容版本；失败保持已有作品与成片，不伪造可交付结果。
-- 程序化生产可以输出烘焙媒体，不把 React/Three.js/回调注入 video-spec。需要精确内部编辑的内容优先采用支持的原生图元；两条路径共享最终合成与交付，但不能声称编辑粒度等价。
+- 视觉程序统一以 `ProgramObject` 保存在视觉轨道上，写入前须通过 `POST /audit-program`（AST 静态安全检查 + 常驻热 Chromium 池 3 帧冒烟），预览与导出共享同一确定性 HTML 运行时与离线 Tailwind CSS v4 编译器。
+- AI 生成图片/视频/旁白/音乐统一走 `MediaJob` 授权与固定 `SourceSnapshot`，供应商私有参数留在 provider 边界，不进入通用 `video-spec`。
+- 外部 Skill 的只读脚本与参考源码不因 `ProgramObject` 获得执行权限；代码画面严格运行于无网、无业务 DB/计费权限的确定性沙箱内。
 
 ### 8.1.2 创作与上下文
 
@@ -641,18 +617,13 @@ Skill 的方法、项目来源及用户约束与当前作品共同进入普通 C
 
 ### 8.3 Prompt 与 validator 分座
 
-当前 Chat 使用原生工具 schema，见 [CHAT_ARCHITECTURE](CHAT_ARCHITECTURE.md)。下列 Director 草稿协议记录此前专用生产实现的边界，不能作为新 Agent 首稿的提交格式。
+当前 Chat 使用原生工具 schema（`submit_proposal` / `configure_timeline` / `insert_*` / `edit_*` / `set_*` / `preview` / `review_video` / `export_video`），见 [CHAT_ARCHITECTURE](CHAT_ARCHITECTURE.md)：
 
-- Chat prompt：对话、工具选择、呈现和授权规则。
-- Skill instructions：创作方法与风格判断。
-- Director schema：当前支持的创意内容/槽位、精确脚本与 `visual_description`；`video/draw_2d_director` 承载 draw-2d 的受控来源/参数，`video/remotion_project_director` 承载 1–6 幕完整作品的受控多文件 TSX、固定图片与原生旁白拆分，`video/aligned_narration_director` 在真实对齐时间窗内选择至多一个 draw-2d 或 remotion-project 主视觉，`video/generated_image_director` 承载首个 image-generation 背景请求与独立标题。模板槽位不是永久创作边界，散文字段 null 读容忍；修码反馈只携带当前源码与世界诊断，不携带 assistant 言语草稿。
-- VideoTemplate：声明式结构，不携带 assistant 言语草稿。
-- Project validator：身份、来源、grounding、时间、布局、容量和完整草稿闭包。
-- Director 结构修正只暴露报错的顶层字段；代码保留已通过字段、组装修正结果并再次完整校验，不要求模型重写整份分镜。可选快捷文字/图层的 null 或空字符串按空数组读取，实际文字与素材身份不据此补造。原生文字层按自己的入场与阅读时间窗校验，不把所有层再合并成整幕段落重复计时；快捷文字按整幕校验。
-- 只有用户明确要求逐字或精确文案时才投影 `verbatim_copy`；普通简报不由模型自造全局逐字限制。确有逐字要求时保持全文与顺序；否则允许忠实翻译或概括。改编文案以 `copy_evidence` 关联实际屏幕文字、已绑定 snapshot_id 与冻结原文 quote，引用来源随版本绑定、对应关系写入版本 provenance；代码校验来源身份、引文存在和屏幕文字对应，不用原文子串匹配判断翻译，也不宣称已完成语义忠实度自动审查。产品事实、数字、单位与交互结果仍不得编造。一次语义校验汇总时间、来源、动画、文案证据、镜头实现及显式要求的全部诊断，再进入唯一修正机会。
-- `scene_count / target_seconds / aspect / background` 仅在用户明确固定时进入硬约束。首稿 wire 只开放这些已固定字段并限定为实际值；续接和保存由服务端从当前用户原话、user-stated Brief 或草稿的 `user_constraints` 恢复，绕开精简 wire 的提交仍由执行门拒绝。未指定时使用服务端默认值或正常创作自由度，助手自己的提案和默认画幅不升级为用户要求。无固定总时长、无旁白的新宣传片首稿由代码按阅读下限单调扩展原生时间边界，所有后续入场/离场同步顺延，保留原有先后和重叠关系；不改内容与固定媒体源窗，不对已保存设计自动重定时，30 秒单幕与 118 秒总容量保持校验。
-- 正式导出检查当前授权、确切版本、可验证预览、来源与费用。
-- video-spec schema：Renderer 输入合法性与能力边界。
+- Chat prompt：单一 `chat/video_editor.j2` 负责对话、工具选择、呈现和授权规则。
+- Skill instructions：单一事实源 `apps/api/app/skills/<skill-id>/SKILL.md` 负责题材创作方法与工艺标尺。
+- Project validator：身份、来源、grounding、时间、布局、容量、音频量化与摄像机边界闭包。
+- 正式导出检查当前授权、确切版本、可验证预览、来源、封面快照与费用。
+- `video-spec` schema：Renderer 输入合法性与能力边界。
 
 一部法只在一个座位说；工具观察只返回世界事实与指回规则座位，不携带可转述的 assistant 文案。
 
@@ -825,7 +796,7 @@ SFX/Music 候选与音频 Inspector 共用真实 `WaveformPlayer` 的 play/pause
 - 禁让 `visual_description` 描述不存在的元素/动画，或在视觉修改后保留失实摘要。
 - 禁把每个字符默认持久化为独立 Clip，禁文本变更后静默错配动画。
 - 禁让 Skill 执行任意脚本、授予工具权限、绕过 grounding/授权/计费或拥有第二执行链。
-- 禁让 Renderer 概念进入通用 Track/Clip/Object、VideoTemplate 或 video-spec；唯一例外是受控 GeneratorObject 的不可变生产来源，`remotion-project` 可保存 Agent 编写的完整工程，现役生产只经声明 runner 上游烘焙，最终 spec 仍只含普通媒体。
+- 禁让外部不受控运行时或未审计脚本进入 `CompositionVersion` / `video-spec`；代码动效一律经 `ProgramObject` 与 `POST /audit-program` 真 Chrome 沙箱审计后入轨。
 - 音效来源可扩展，固定音频沿用现有 Clip、video-spec 和交付链，禁用确定性模拟 bars 冒充真实音频分析或真实播放进度；共享波形播放器不携带录音器、随机重生成波形或第二内容写口。
 - 禁以“未来可替换”为由把 PreviewAdapter、能力矩阵和替代实现验收省略。
 - 禁建设旧 Film 数据迁移层；也不得借“不迁移数据”提前删除仍需对照的当前实现。

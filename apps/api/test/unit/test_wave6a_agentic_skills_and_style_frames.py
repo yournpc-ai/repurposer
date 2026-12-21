@@ -41,6 +41,7 @@ def test_new_internal_craft_skills_concise_and_zero_hardcoded_coords():
     assert "feed-and-talking-head-craft" not in INTERNAL_CRAFT_SKILLS
 
     expected = {
+        "narration-and-evidence-craft": 38,
         "talking-head-craft": 38,
         "feed-performance-ad-craft": 30,
         "editorial-art-direction-craft": 38,
@@ -55,6 +56,9 @@ def test_new_internal_craft_skills_concise_and_zero_hardcoded_coords():
         "竖屏放右上",
         "可直接发布",
         "海外",
+        "小Lin",
+        "Zymix",
+        "OxValue",
     )
     for skill_id, max_lines in expected.items():
         assert skill_id in SKILL_REGISTRY
@@ -332,16 +336,91 @@ def test_wave7b_tailwind_default_and_talking_head_craft_defaults():
     assert "bg-bg" in src_desc and "text-accent" in src_desc
 
     th = (_API_ROOT / "app" / "skills" / "talking-head-craft" / "SKILL.md").read_text(encoding="utf-8")
-    assert "Tailwind CSS v4" in th
-    assert "默认优先使用圆形头肩画中画" in th
-    assert "逐拍揭示" in th
     assert "纯人声优先（默认推荐，零 BGM）" in th
+    assert "narration-and-evidence-craft" in th
+
+    ne = (_API_ROOT / "app" / "skills" / "narration-and-evidence-craft" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "A/B-Roll" in ne
+    assert "J-Cut" in ne and "L-Cut" in ne
+    assert "set_mask" in ne and "diagonal_wipe" in ne and "iris_circle" in ne
+    assert "corner_radius=500" in ne and "形态由画面气质决定" in ne
+    assert "逐拍揭示" in ne
+    assert "Tailwind CSS v4" in ne
+    assert "export_video(cover_frame=" in ne
 
     ad = (_API_ROOT / "app" / "skills" / "minimalist-product-ad" / "SKILL.md").read_text(encoding="utf-8")
-    assert "Tailwind CSS v4" in ad
     assert "56–72px" in ad
-    assert "export_video(cover_frame=" in ad
-    assert "export_video(cover_frame=" in th
+    assert "narration-and-evidence-craft" in ad
+
+    assert "勿每帧用 `ctx.root.innerHTML` 重建槽位" not in th
+    assert "fixed integer seed" in src_desc and "roughjs" in src_desc
+
+
+@pytest.mark.asyncio
+async def test_style_frame_passes_optional_theme_style_into_video_spec():
+    from app.editing.styles import CompositionStyle
+    from app.tools.video.style_frames import render_png
+
+    args = StyleFrameArgs(
+        width=1280,
+        height=720,
+        at_seconds=2.0,
+        intent="00:02 · Warm paper diagram",
+        kind="html",
+        source="export function render(ctx){ return `<div class='w-full h-full bg-bg text-ink'>ok</div>`; }",
+        style=CompositionStyle(theme="light", canvas_bg="#F7F1E3", accent_color="#C84B31"),
+    )
+    captured: dict = {}
+
+    class _FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"frames": [{"frame": 0, "png": "AA=="}]}
+
+    class _FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, *, json, headers):
+            captured["spec"] = json["spec"]
+            return _FakeResp()
+
+    with (
+        patch("app.tools.video.style_frames.audited_program", new=AsyncMock(return_value={"sha256": "a" * 64})),
+        patch("app.tools.video.style_frames.ensure_font_resources", new=AsyncMock()),
+        patch("app.tools.video.style_frames.httpx.AsyncClient", return_value=_FakeClient()),
+    ):
+        await render_png(args, {}, uuid4(), uuid4())
+
+    assert captured["spec"]["background"] == "#F7F1E3"
+    assert captured["spec"]["style"]["theme"] == "light"
+    assert captured["spec"]["style"]["canvas_bg"] == "#F7F1E3"
+    assert captured["spec"]["style"]["accent"] == "#C84B31"
+
+
+def test_insert_audio_accepts_alignment_without_source_id_and_record_decision_batchable():
+    from app.chat.editor import InsertAudioArgs
+
+    aligned = InsertAudioArgs(
+        narration_alignment_id=uuid4(),
+        role="dialogue",
+        captions=True,
+        start_seconds=0.0,
+    )
+    assert aligned.source_id is None and aligned.narration_alignment_id is not None
+
+    # Verify record_creative_decision is batchable so approval + configure_timeline run cleanly in one batch.
+    import inspect
+    from app.chat import turn_tools as tt
+    src = inspect.getsource(tt)
+    assert 'name="record_creative_decision", terminal=False, batchable=True' in src
 
 
 @pytest.mark.asyncio

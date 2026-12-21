@@ -151,7 +151,18 @@ async def _draw(turn, args):
         frame, _ = await check_receipt(turn.db, project, cached)
         return frame, await asyncio.to_thread(inspect_png, await png_bytes(cached), args)
 
-    data = await render_png(args, images, review.basis.work_id, turn.turn_id)
+    effective_style = args.style
+    if effective_style is None and review.version_id is not None:
+        from app.editing.store import content_of
+        from app.models.tables import CompositionVersion
+
+        base_version = await turn.db.get(CompositionVersion, review.version_id)
+        if base_version is not None:
+            effective_style = content_of(base_version).settings.style
+
+    data = await render_png(
+        args, images, review.basis.work_id, turn.turn_id, style=effective_style
+    )
     observation = await asyncio.to_thread(inspect_png, data, args)
     finished = now_utc()
     # An opaque path keeps the public-read storage adapter out of the Chat URL contract.

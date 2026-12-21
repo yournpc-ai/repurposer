@@ -429,3 +429,67 @@ def test_t2a_spoken_symbol_forms_keep_the_approved_financial_claim():
     assert cue["text"] == script
     with pytest.raises(VoiceError, match="expected"):
         _parse_subtitle_cues([{**sentence, "text": "R and D, 42 percent"}], source_text=script)
+
+
+def test_t2a_coalesces_repeated_multisyllable_digit_tokens_without_merging_real_repeats():
+    from app.providers.voice import _parse_subtitle_cues
+
+    # MiniMax T2A emits repeated timestamped_words entries for multi-syllable digits ("2007年", "$39.3B")
+    # while echoing the original digits in sentence text.
+    source = "2007年，哈哈，营收$39.3B。"
+    cues = _parse_subtitle_cues([{
+        "text": source,
+        "time_begin": 0,
+        "time_end": 2200,
+        "timestamped_words": [
+            {"word": "2007年", "time_begin": 0, "time_end": 120},
+            {"word": "2007年", "time_begin": 120, "time_end": 240},
+            {"word": "2007年", "time_begin": 240, "time_end": 360},
+            {"word": "2007年", "time_begin": 360, "time_end": 500},
+            {"word": "哈", "time_begin": 520, "time_end": 650},
+            {"word": "哈", "time_begin": 650, "time_end": 780},
+            {"word": "营收", "time_begin": 800, "time_end": 1100},
+            {"word": "$39.3B", "time_begin": 1100, "time_end": 1450},
+            {"word": "$39.3B", "time_begin": 1450, "time_end": 1850},
+            {"word": "$39.3B", "time_begin": 1850, "time_end": 2150},
+        ],
+    }], source_text=source)
+    cue, = cues
+    assert cue["text"] == source
+    assert [(w["word"], w["time_begin"], w["time_end"]) for w in cue["words"]] == [
+        ("2007年，", 0, 500),
+        ("哈", 520, 650),
+        ("哈，", 650, 780),
+        ("营收", 800, 1100),
+        ("$39.3B。", 1100, 2150),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_insert_audio_with_narration_alignment_id_resolves_snapshot(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from app.chat.editor import InsertAudioArgs, _track_insert_source
+    from app.models.tables import SourceSnapshot
+
+    owner_id, project_id, align_id, snap_id = uuid4(), uuid4(), uuid4(), uuid4()
+    project = SimpleNamespace(id=project_id, user_id=owner_id)
+    snapshot = SourceSnapshot(
+        id=snap_id,
+        origin_project_id=project_id,
+        owner_id=owner_id,
+        kind="audio",
+        storage_key="audio/test.mp3",
+        digest="b" * 64,
+        duration_ticks=900000,
+        meta={},
+    )
+    fake_ready = AsyncMock(return_value=(SimpleNamespace(id=align_id), snapshot, SimpleNamespace(words=[])))
+    monkeypatch.setattr("app.tools.video.alignment_store.ready_alignment", fake_ready)
+
+    args = InsertAudioArgs(narration_alignment_id=align_id, start_seconds=0.0, captions=True)
+    resolved = await _track_insert_source(AsyncMock(), project, args, {})
+    assert resolved is snapshot
+    fake_ready.assert_awaited_once()

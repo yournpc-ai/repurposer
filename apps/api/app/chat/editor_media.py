@@ -109,6 +109,13 @@ async def _record_image(db, project, receipt, asset):
              "asset_id": str(snapshot.asset_id), "dimensions": asset["analysis"]["media_facts"]["dimensions"], "review": review["status"],
              "review_summary": review["summary"], "cache_hit": asset.get("cache_hit", False),
              "added_to_composition": False}
+    if receipt.intent.get("silent_chat_receipt"):
+        # This generated image is a film production input. Keep its measured evidence
+        # and charge on the tool receipt without creating a standalone Chat deliverable.
+        receipt.intent = {**receipt.intent, "media_result": {**facts, "delivered_to_chat": False}}
+        receipt.content = ""
+        receipt.blocks = []
+        return receipt
     receipt.intent = {**receipt.intent, "media_result": facts}
     receipt.blocks = [{"kind": "image_preview", "project_id": str(project.id), "snapshot_id": str(snapshot.id),
                        "digest": snapshot.digest, "description": review["summary"]}]
@@ -659,8 +666,10 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                         **({"export_cover": prepared.cover} if prepared.cover else {}),
                         "activity_id": str(activity_id) if activity_id else None},
             )
-            # Pin the audio's purpose before dispatch, including across a fee confirmation.
-            if name in {"generate_voice", "generate_music"} and review and review.can_make and not review.single_operation:
+            # Pin production inputs' purpose before dispatch, including across a fee confirmation:
+            # assets generated for a full film stay on tool receipts & asset library rather than
+            # rendering stray standalone PNG/video/audio cards above the final film delivery.
+            if name in {"generate_voice", "generate_music", "generate_image", "generate_video"} and review and review.can_make and not review.single_operation:
                 receipt.intent = {**receipt.intent, "silent_chat_receipt": True}
             if name == "extract_subject":
                 if "items" in params:

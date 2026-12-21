@@ -86,6 +86,19 @@ type Timing = {
   audioOffset?: number;
 };
 
+export type SpringOptions = {
+  stiffness?: number;
+  damping?: number;
+  mass?: number;
+  bounce?: number;
+  visualDuration?: number;
+};
+
+export type KeyframesOptions = {
+  ease?: string | ((t: number) => number);
+  clamp?: boolean;
+};
+
 export type ProgramContext = Timing & {
   root: Surface | CanvasRenderingContext2D;
   canvas?: HTMLCanvasElement;
@@ -107,10 +120,68 @@ export type ProgramContext = Timing & {
   assetMeta: Record<string, AssetMetaEntry>;
   videos: Record<string, ProgramVideoEntry>;
   measureText(text: string, opts?: TextMeasureOptions): TextMetricsBox;
+  spring(delaySec?: number, opts?: SpringOptions): number;
+  mixColor(from: string, to: string, progress: number): string;
+  keyframes(times: readonly number[], values: readonly number[], opts?: KeyframesOptions): number;
   rand(seed?: number): () => number;
   noise2D(x: number, y: number, seed?: number): number;
   libs: typeof libs & { THREE?: typeof import("three") };
 };
+
+const _springCache = new Map<string, ReturnType<typeof motion.spring>>();
+const _EASE_BY_NAME: Record<string, (t: number) => number> = {
+  easeIn: motion.easeIn,
+  easeOut: motion.easeOut,
+  easeInOut: motion.easeInOut,
+  circIn: motion.circIn,
+  circOut: motion.circOut,
+  circInOut: motion.circInOut,
+  backIn: motion.backIn,
+  backOut: motion.backOut,
+  backInOut: motion.backInOut,
+  anticipate: motion.anticipate,
+};
+
+function sampleSpringAt(localTime: number, delaySec = 0, opts?: SpringOptions): number {
+  const dt = localTime - (Number.isFinite(delaySec) ? delaySec : 0);
+  if (dt <= 0) return 0;
+  const spec = opts && typeof opts === "object" ? opts : { stiffness: 260, damping: 24, mass: 1 };
+  const key = JSON.stringify(spec);
+  let gen = _springCache.get(key);
+  if (!gen) {
+    gen = motion.spring({ keyframes: [0, 1], ...(spec as Record<string, unknown>) });
+    if (_springCache.size >= 64) _springCache.delete(_springCache.keys().next().value!);
+    _springCache.set(key, gen);
+  }
+  const res = gen.next(dt * 1000);
+  return Number.isFinite(res.value) ? res.value : 1;
+}
+
+function sampleMixColor(from: string, to: string, progress: number): string {
+  const p = motion.clamp(0, 1, Number.isFinite(progress) ? progress : 0);
+  return String(motion.mixColor(from, to)(p));
+}
+
+function sampleKeyframesAt(
+  localTime: number,
+  times: readonly number[],
+  values: readonly number[],
+  opts?: KeyframesOptions,
+): number {
+  const resolvedEase =
+    typeof opts?.ease === "string"
+      ? _EASE_BY_NAME[opts.ease] ?? motion.easeOut
+      : opts?.ease;
+  const fn = motion.transform(
+    [...times],
+    [...values],
+    {
+      ...(resolvedEase ? { ease: resolvedEase } : {}),
+      ...(opts?.clamp !== undefined ? { clamp: opts.clamp } : {}),
+    },
+  );
+  return fn(localTime);
+}
 
 export type Paint = (ctx: ProgramContext) => void | string | Promise<void | string>;
 
@@ -469,6 +540,10 @@ export function authoredDraw(
       assetMeta,
       videos,
       measureText: browserMeasureText,
+      spring: (delaySec = 0, opts?: SpringOptions) => sampleSpringAt(currentLocalTime, delaySec, opts),
+      mixColor: sampleMixColor,
+      keyframes: (times: readonly number[], values: readonly number[], opts?: KeyframesOptions) =>
+        sampleKeyframesAt(currentLocalTime, times, values, opts),
       rand: (seed?: number) => createSeededRng(seed ?? defaultSeed),
       noise2D: (x: number, y: number, seed?: number) => deterministicNoise2D(x, y, seed ?? defaultSeed),
       libs: libraries,

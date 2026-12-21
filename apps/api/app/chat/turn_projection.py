@@ -293,6 +293,11 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 }
             else:
                 media[(intent.get("tool"), intent.get("native_call_id"))] = media_receipt(intent)
+    has_film_delivery = any(
+        (r.intent or {}).get("tool") == "export_video"
+        or bool((r.intent or {}).get("output_refs"))
+        for r in rows
+    )
     for row in rows:
         intent = row.intent or {}
         kind = intent.get("type")
@@ -302,7 +307,12 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         turn["seq"] = max(turn["seq"], row.seq or 0, intent.get("revision_seq", 0))
         if row.id == opening.id:
             continue
+        suppress_intermediate_visual = bool(intent.get("silent_chat_receipt")) or (
+            has_film_delivery and intent.get("tool") in {"generate_image", "generate_video"}
+        )
         for block in row.blocks or []:
+            if suppress_intermediate_visual and block.get("kind") in {"image_preview", "video_preview"}:
+                continue
             if block.get("kind") == "director_script":
                 block = director_script_view(block)
                 # Project separately from the signed document, including older invitations.

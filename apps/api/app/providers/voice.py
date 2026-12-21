@@ -427,6 +427,7 @@ def _parse_subtitle_cues(payload: object, *, source_text: str) -> list[dict]:
         parsed_words: list[dict] = []
         word_cursor = consumed - len(words)
         last_end = start
+        last_token: str | None = None
         for raw_word in raw_words or []:
             if not isinstance(raw_word, dict):
                 raise invalid(f"invalid word data for {cue_text[:35]!r}")
@@ -441,12 +442,21 @@ def _parse_subtitle_cues(payload: object, *, source_text: str) -> list[dict]:
                     for v in (wb, we)) or not last_end <= wb <= we <= finish):
                 raise invalid(f"{token!r}, invalid word interval {wb!r}–{we!r} ms within {start}–{finish} ms")
             if not normalized.startswith(token, word_cursor, consumed):
+                # MiniMax T2A emits one timestamped_words entry per spoken syllable of
+                # multi-syllable digit/symbol tokens (e.g. "2007年" -> five "2007年" entries,
+                # or "$39.3B" repeated across syllables). Coalesce consecutive repeats into
+                # the previous word's full acoustic span when the script does not repeat it.
+                if parsed_words and last_token is not None and token == last_token:
+                    parsed_words[-1]["time_end"] = we
+                    last_end = we
+                    continue
                 raise invalid(f"word {token[:35]!r} differs near {clean_source[source_positions[word_cursor]:][:35]!r}"
                               if word_cursor < consumed else f"unexpected extra word {token[:35]!r}")
             word_start = source_positions[word_cursor] if parsed_words else begin
             word_cursor += len(token)
             word_end = source_positions[word_cursor] if word_cursor < consumed else end
             parsed_words.append({"word": clean_source[word_start:word_end], "time_begin": wb, "time_end": we})
+            last_token = token
             last_end = we
         if raw_words and word_cursor != consumed:
             raise invalid(f"word timings omit {clean_source[source_positions[word_cursor]:end][:35]!r}")

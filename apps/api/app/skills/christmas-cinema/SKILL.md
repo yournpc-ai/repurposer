@@ -1,6 +1,6 @@
 ---
 name: christmas-cinema
-description: "100% English 4K Christmas & 2026 Year-in-Review videos — Tactile 3D Collage Zine & Story Journal (cotton paper, 3D corner_pin photo spreads, real-photo die-cut cutouts, subtle washi-tape/doodle accents & cohesive paper/obsidian finale), 365 Days Cinema Story Montage, Champagne Gold Gala, or Royal Crimson Velvet with European scores and two-gate direction."
+description: "全英文 4K 圣诞贺卡与 2026 年度回顾短片：支持 3D 拼贴手账（3D Collage Zine）、365 天电影混剪、香槟金盛典或皇家深红丝绒四条视觉路线，配欧洲管弦乐。"
 license: Proprietary
 metadata:
   version: "5.0.0"

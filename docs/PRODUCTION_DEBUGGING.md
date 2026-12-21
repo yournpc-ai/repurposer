@@ -1,6 +1,6 @@
 # Production Debugging & Deployment
 
-> Status: 活跃操作手册（2026-12-15）
+> Status: 活跃操作手册（2026-12-21）
 
 线上排障先做**只读取证**，再做状态变更。日志、容器状态、镜像元数据、数据库 `SELECT` 都属于取证；重启、重建、删数据、手工改库必须另有明确授权。
 
@@ -63,7 +63,7 @@
 | 浏览器 SSE | `turn.started`、`work.item.update`、`reply.delta`、`delivery.set`、`turn.settled` | 按 `turn_id` 和 `seq` 对照历史 TurnView |
 | API | `http_request` / `http_error` / `tool_loop_*` / `agent_call_*` / `llm_provider_ready` | 请求是否到达、工具 loop 是否结束、思考深度与模型参数是否正确 |
 | Worker | `asset_processed` / `web_capture_*` / `export_job_*` / `media_job_*` | 素材处理、网页采集、`ExportJob` / `MediaJob` 认领与上传是否正常 |
-| Render | `video-spec` HTML/Canvas/Motion 渲染请求 / `GET /health`（返回 `{"status":"ok"}`） | Chromium / ffmpeg 渲染崩溃、字体或素材拉取失败 |
+| Render | `video-spec` HTML/Tailwind/Canvas/Motion 渲染请求、启动 `chrome_pool_ready` 常驻池状态、`/audit-program` 与 `GET /health`（返回 `{"status":"ok"}`） | Chromium 常驻池异常、ffmpeg 渲染/封面混流崩溃、字体或素材拉取失败 |
 
 连接关闭前检查最后一帧的 `turn.status`，再按同一个 `turn_id` 对照服务端日志。
 
@@ -234,7 +234,7 @@ ssh sabma "cd C:\Users\xym\repurposer && docker compose build gateway && docker 
 ### 8.3 部署后验收顺序
 
 1. `docker compose ps` 确认全部 7 个容器（`db` / `api` / `worker` / `render` / `web` / `gateway` / `cloudflared`）均为 Up / healthy。
-2. 如有 `render` 更新，检查 `render` `/health` 返回 `{"status":"ok"}`。
+2. 如有 `render` 更新，检查 `render` 启动日志出现 `chrome_pool_ready`、`GET /health` 返回 `{"status":"ok"}`，以及 `POST /audit-program` 真 Chrome 冒烟返回 `200`。
 3. 检查 `api` 启动日志确认 `Application startup complete.` 且无异常报错（留意 `MINIMAX_MODEL` / `MINIMAX_BASE_URL` / `alembic` 版本）。
 4. 本机公网实测：
    - `https://rookie.neuronworks.co.uk/` → `HTTP 200`

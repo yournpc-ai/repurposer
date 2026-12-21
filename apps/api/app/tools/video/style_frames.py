@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.config import settings
 from app.editing.schemas import CompositionContent, VersionSettings
 from app.editing.sources import snapshot_accessible_in_project
+from app.editing.styles import CompositionStyle, resolve_style_tokens
 from app.editing.video_spec import compile_video_spec
 from app.models.schemas import MediaInput, MediaInputType, canonical_json_hash
 from app.models.tables import SourceSnapshot
@@ -48,7 +49,8 @@ class StyleFrameArgs(BaseModel):
         max_length=32768,
         description=(
             "Self-contained insert_program export function render(ctx). Pose at t=0. "
-            "Use ctx.width, height, root, ctx2d, assets[id] URL or assetMeta[id].image. "
+            "Use ctx.width, height, root, ctx2d, libs {d3, rough}, assets[id] URL or assetMeta[id].image. "
+            "For HTML styling, prefer offline Tailwind CSS v4 utilities + @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line, font-display, font-sans; e.g. class=\"relative w-full h-full bg-bg text-ink font-sans p-16 flex flex-col justify-between\") paired with the style field. "
             "No network, timers or random."
         ),
     )
@@ -58,6 +60,15 @@ class StyleFrameArgs(BaseModel):
         description=(
             "List only fixed image snapshot IDs actually referenced verbatim in source. "
             "Empty for an illustration."
+        ),
+    )
+    style: CompositionStyle | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Optional theme/palette for @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line) "
+            "when posing a light/warm/branded HTML or SVG style frame (e.g. {theme: 'light', canvas_bg: '#F7F1E3', accent_color: '#C84B31'}). "
+            "Omit to inherit the current composition style or dark default."
         ),
     )
 
@@ -128,9 +139,11 @@ async def render_png(args, images, work_id, opening_id, *, style=None):
     audit = await audited_program(
         ProgramArgs(kind=args.kind, source=args.source, asset_ids=args.asset_ids)
     )
+    effective_style = style if style is not None else args.style
     settings_kwargs = {"width": args.width, "height": args.height}
-    if style is not None:
-        settings_kwargs["style"] = style
+    if effective_style is not None:
+        settings_kwargs["style"] = effective_style
+        settings_kwargs["background"] = resolve_style_tokens(effective_style)["canvas_bg"]
     settings_for_frame = VersionSettings(**settings_kwargs)
     content = CompositionContent.model_validate(
         {

@@ -34,10 +34,10 @@ describe("landing create handoff", () => {
     const handoff = {
       skill: {
         kind: "builtin",
-        skill_id: "vox-editorial-explainer",
-        version: "1.0.0",
+        skill_id: "minimalist-product-ad",
+        version: "2.2.0",
       },
-      promptKey: "landing.gallery.items.knowledge-explainer.prompt",
+      promptKey: "landing.gallery.items.product-promo.prompt",
     } as const
 
     stageLandingCreate(handoff)
