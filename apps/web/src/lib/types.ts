@@ -102,6 +102,7 @@ export interface OutputPayload {
 export interface OutputFiles {
   video?: string
   image?: string
+  poster?: string
 }
 
 export interface OutputSourceRef {

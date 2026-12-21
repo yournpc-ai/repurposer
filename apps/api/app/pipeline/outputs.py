@@ -65,6 +65,7 @@ async def export_file_referenced(db, location, output_id):
     for query in (
         select(Output.id).where((Output.id == output_id) | (Output.files["video"].astext == location)
                                 | (Output.files["image"].astext == location)
+                                | (Output.files["poster"].astext == location)
                                 | (Output.publishing["cover_image_url"].astext == location)),
         select(SourceSnapshot.id).where(SourceSnapshot.storage_key == location),
         select(Asset.id).where(Asset.file_url == location),

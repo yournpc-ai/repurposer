@@ -123,11 +123,14 @@ def inspect_png(data, args):
         )
 
 
-async def render_png(args, images, work_id, opening_id):
+async def render_png(args, images, work_id, opening_id, *, style=None):
     audit = await audited_program(
         ProgramArgs(kind=args.kind, source=args.source, asset_ids=args.asset_ids)
     )
-    settings_for_frame = VersionSettings(width=args.width, height=args.height)
+    settings_kwargs = {"width": args.width, "height": args.height}
+    if style is not None:
+        settings_kwargs["style"] = style
+    settings_for_frame = VersionSettings(**settings_kwargs)
     content = CompositionContent.model_validate(
         {
             "settings": settings_for_frame,
@@ -207,3 +210,77 @@ async def png_bytes(snapshot):
     except Exception as exc:
         raise ValueError("Frame storage is unavailable.") from exc
     raise ValueError("The frame bytes have changed.")
+
+
+async def render_cover_frame(db, project, composition, version, opening_id, cover_frame) -> dict[str, str]:
+    """Render an audited single-frame editorial cover PNG at the composition's exact canvas & theme."""
+    from uuid import uuid5
+
+    from sqlalchemy import select
+
+    from app.editing.store import content_of
+
+    content = content_of(version)
+    comp_settings = content.settings
+    images = await fixed_images(db, project, cover_frame.asset_ids)
+    frame_args = StyleFrameArgs(
+        width=comp_settings.width,
+        height=comp_settings.height,
+        at_seconds=0.0,
+        intent="Cover poster frame",
+        kind=cover_frame.kind,
+        source=cover_frame.source,
+        asset_ids=cover_frame.asset_ids,
+    )
+    png_data = await render_png(
+        frame_args,
+        images,
+        composition.id,
+        opening_id,
+        style=comp_settings.style,
+    )
+    inspect_png(png_data, frame_args)
+    digest = hashlib.sha256(png_data).hexdigest()
+    key = f"{storage.get_project_output_dir(project.id, project.user_id)}/covers/cover-{digest[:16]}.png"
+    if not await storage.exists(key):
+        await storage.save(key, png_data, content_type="image/png")
+    existing = await db.scalar(
+        select(SourceSnapshot)
+        .where(
+            SourceSnapshot.owner_id == project.user_id,
+            SourceSnapshot.origin_project_id == project.id,
+            SourceSnapshot.digest == digest,
+            SourceSnapshot.kind == "image",
+        )
+        .order_by(SourceSnapshot.id)
+        .limit(1)
+    )
+    if existing is not None:
+        snap = existing
+        if not snap.storage_key:
+            snap.storage_key = key
+    else:
+        snap_id = uuid5(composition.id, f"cover:{digest}")
+        snap = await db.get(SourceSnapshot, snap_id)
+        if snap is None:
+            snap = SourceSnapshot(
+                id=snap_id,
+                owner_id=project.user_id,
+                origin_project_id=project.id,
+                kind="image",
+                storage_key=key,
+                digest=digest,
+                meta={
+                    "cover_frame": True,
+                    "width": comp_settings.width,
+                    "height": comp_settings.height,
+                    "content_type": "image/png",
+                },
+            )
+            db.add(snap)
+            await db.flush()
+    return {
+        "snapshot_id": str(snap.id),
+        "storage_key": snap.storage_key or key,
+        "digest": digest,
+    }

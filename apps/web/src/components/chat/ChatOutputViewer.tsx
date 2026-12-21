@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { AtSign, FileWarning, Scan } from "@/components/ui/icons"
+import { AtSign, FileWarning, Image, Scan } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { Spinner } from "@/components/ui/spinner-clean"
@@ -8,7 +8,7 @@ import { MediaLightbox, type MediaLightboxData } from "@/components/results/Medi
 import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import { apiFetch, toAbsoluteUrl } from "@/lib/api"
 import { anchorCardOf, anchorLabel, isChatVideoOutput } from "@/lib/anchorCards"
-import { useOutputPoster } from "@/lib/outputPoster"
+import { downloadOutputPoster, useOutputPoster } from "@/lib/outputPoster"
 import { outputAspect } from "@/lib/outputAspect"
 import type { ChatOutputEntry, Output } from "@/lib/types"
 
@@ -116,6 +116,18 @@ export function ChatOutputViewer({
           >
             <Scan className="size-4" /><span className="max-sm:hidden">{t("chat.outputViewer.selectRegion")}</span>
           </Button>
+          {poster ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="h-9 max-sm:w-9 max-sm:px-0"
+              aria-label={t("chat.outputViewer.downloadCover")}
+              title={t("chat.outputViewer.downloadCover")}
+              onClick={() => void downloadOutputPoster(selectedOutput.id, poster, `${data?.title ?? selectedOutput.id}-cover.png`)}
+            >
+              <Image className="size-4" /><span className="max-sm:hidden">{t("chat.outputViewer.downloadCover")}</span>
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             size="sm"

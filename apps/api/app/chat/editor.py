@@ -68,8 +68,60 @@ from app.tools.video.programs import ProgramArgs, audited_program
 from app.models.tables import CompositionVersion, Message
 
 
+class ExportCoverFrameArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["html", "svg", "canvas2d", "webgl"] = Field(
+        default="html",
+        description="Renderer kind for the bespoke cover PNG. Prefer 'html' with Tailwind CSS v4 utilities and global @theme tokens.",
+    )
+    source: str = Field(
+        min_length=1,
+        max_length=32768,
+        description=(
+            "Self-contained export function render(ctx) posed at t=0 for the standalone editorial cover PNG "
+            "(Instagram/YouTube/Douyin poster quality: crisp subject/product visual + bold hook headline + optional key badge, "
+            "zero messy dialogue captions). Inherits the composition's exact width, height, fonts, and @theme tokens "
+            "(bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line, font-display, font-sans)."
+        ),
+    )
+    asset_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=16,
+        description="Fixed image snapshot IDs referenced verbatim in source (e.g. extracted speaker frame/cutout, product visual, logo).",
+    )
+
+    @model_validator(mode="after")
+    def _validate_cover_assets(self) -> "ExportCoverFrameArg":
+        if len(set(self.asset_ids)) != len(self.asset_ids) or any(
+            str(sid) not in self.source for sid in self.asset_ids
+        ):
+            raise ValueError("Use each listed cover asset_id verbatim in cover_frame.source.")
+        return self
+
+
 class ExportVideoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    cover_frame: ExportCoverFrameArg | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Recommended: bespoke standalone cover/poster PNG rendered at the exact video dimensions using HTML + Tailwind v4 "
+            "and embedded into the MP4 header (attached_pic, zero playback flash) plus saved as the downloadable poster PNG."
+        ),
+    )
+    cover_snapshot_id: UUID | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional existing project image snapshot ID to use as the video's cover PNG. Mutually exclusive with cover_frame.",
+    )
+
+    @model_validator(mode="after")
+    def _exclusive_cover(self) -> "ExportVideoArgs":
+        if self.cover_frame is not None and self.cover_snapshot_id is not None:
+            raise ValueError("Provide either cover_frame or cover_snapshot_id, not both.")
+        return self
 
 
 class OnsetAnchor(BaseModel):
@@ -1876,7 +1928,10 @@ class InstantiateTemplateArgs(BaseModel):
 
 EDITOR_TOOLS = (
     _editor_tool(
-        "export_video", "Deliver the selected previewed version as a 1080p MP4 in Chat. Approved new films include export unless limited to a draft. Billing follows user settings.",
+        "export_video",
+        "Deliver the selected previewed version as a 1080p MP4 in Chat. Approved new films include export unless limited to a draft. "
+        "By default, attach a bespoke standalone editorial cover PNG via cover_frame (HTML + Tailwind v4 + global @theme tokens + crisp speaker/product image + bold hook headline, no dialogue captions) "
+        "so the delivered card, share preview, downloadable cover PNG, and MP4 file thumbnail (attached_pic) look Instagram/YouTube-ready without altering 0:00 playback. Billing follows user settings.",
         ExportVideoArgs, "exportVideo",
     ),
     _editor_tool(

@@ -55,4 +55,29 @@ export async function normalizeLoudness(
   }
 }
 
+export async function attachCoverArtToMp4(videoPath: string, coverImagePath: string): Promise<void> {
+  const ext = path.extname(coverImagePath).toLowerCase();
+  const coverCodec = ext === ".jpg" || ext === ".jpeg" ? "copy" : ext === ".png" ? "copy" : "png";
+  const tmpPath = path.join(path.dirname(videoPath), `.cover-${randomUUID()}.mp4`);
+  try {
+    await runFfmpeg([
+      "-v", "error", "-y",
+      "-i", videoPath,
+      "-i", coverImagePath,
+      "-map", "0:v:0",
+      "-map", "0:a?",
+      "-map", "1:v:0",
+      "-c:v:0", "copy",
+      "-c:a", "copy",
+      "-c:v:1", coverCodec,
+      "-disposition:v:1", "attached_pic",
+      "-movflags", "+faststart",
+      tmpPath,
+    ]);
+    await fs.rename(tmpPath, videoPath);
+  } finally {
+    await fs.rm(tmpPath, { force: true });
+  }
+}
+
 export { cachedFourBusAudio, mixFourBusAudio, muxVideoWithCachedAudio } from "./four-bus";

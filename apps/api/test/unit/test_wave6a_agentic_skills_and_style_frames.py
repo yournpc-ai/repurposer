@@ -340,4 +340,47 @@ def test_wave7b_tailwind_default_and_talking_head_craft_defaults():
     ad = (_API_ROOT / "app" / "skills" / "minimalist-product-ad" / "SKILL.md").read_text(encoding="utf-8")
     assert "Tailwind CSS v4" in ad
     assert "56–72px" in ad
+    assert "export_video(cover_frame=" in ad
+    assert "export_video(cover_frame=" in th
+
+
+@pytest.mark.asyncio
+async def test_export_video_cover_frame_contract_and_custom_poster_preservation():
+    from app.chat.editor import ExportCoverFrameArg, ExportVideoArgs
+    from app.pipeline.output_posters import ensure_output_poster
+
+    sid = uuid4()
+    valid = ExportVideoArgs(
+        cover_frame=ExportCoverFrameArg(
+            kind="html",
+            source=f"export function render(ctx){{ ctx.root.innerHTML = `<img src='${{ctx.assets['{sid}']}}' class='w-full h-full object-cover'/>`; }}",
+            asset_ids=[sid],
+        )
+    )
+    assert valid.cover_frame is not None and valid.cover_snapshot_id is None
+
+    with pytest.raises(ValidationError):
+        ExportVideoArgs(
+            cover_frame=ExportCoverFrameArg(kind="html", source="export function render(ctx){}"),
+            cover_snapshot_id=sid,
+        )
+
+    with pytest.raises(ValidationError):
+        ExportCoverFrameArg(
+            kind="html",
+            source="export function render(ctx){}",
+            asset_ids=[sid],  # not referenced verbatim in source
+        )
+
+    fake_output = SimpleNamespace(
+        id=uuid4(),
+        project_id=uuid4(),
+        render_status="completed",
+        files={"video": "users/u/p/v.mp4", "poster": "users/u/p/covers/cover-1234.png"},
+        publishing={"cover_image_url": "users/u/p/covers/cover-1234.png"},
+    )
+    with patch("app.pipeline.output_posters.storage.exists", new=AsyncMock(return_value=True)):
+        key = await ensure_output_poster(fake_output, uuid4())
+    assert key == "users/u/p/covers/cover-1234.png"
+
 

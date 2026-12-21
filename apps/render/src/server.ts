@@ -118,16 +118,28 @@ const renderInput = z.object({
   spec: videoSpecSchema, audio_buses: audioBusesSchema.optional(), engine: z.literal("html").optional(),
 }).strict();
 
+const coverImageSchema = z.object({
+  url: z.string().min(1),
+  digest: z.string().min(1).optional(),
+}).strict();
+
 const exportInput = renderInput.extend({
   render_id: z.string().optional(), upload_only: z.boolean().optional(),
+  cover_image: coverImageSchema.optional(),
   outputs: z.object({ video: z.object({
     key: z.string(), put_url: z.string(), content_type: z.string().optional(),
     create_only: z.boolean().optional(), upload_id: z.string().optional(),
   }).strict() }).strict().optional(),
 });
 
-async function artifactInput({ spec, audio_buses }: z.infer<typeof renderInput>) {
-  return { spec, ...(audio_buses && { audio_buses }), engine: "html", scene_digests: (await htmlScenePlan(spec)).scenes.map(s => s.scene_digest) };
+async function artifactInput({ spec, audio_buses, cover_image }: z.infer<typeof exportInput>) {
+  return {
+    spec,
+    ...(audio_buses && { audio_buses }),
+    ...(cover_image && { cover_image: cover_image.digest ?? cover_image.url }),
+    engine: "html",
+    scene_digests: (await htmlScenePlan(spec)).scenes.map(s => s.scene_digest),
+  };
 }
 
 async function artifactsForRequest(
@@ -411,7 +423,9 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
     const { videoPath } = await artifactsForRequest(
       { id: render_id ?? outputs!.video!.key, ...await artifactInput(parsed.data) },
       upload_only === true,
-      (outDir) => renderVideo(parsed.data.spec, outDir, "video", parsed.data.audio_buses),
+      (outDir) => renderVideo(parsed.data.spec, outDir, "video", parsed.data.audio_buses, {
+        coverImage: parsed.data.cover_image,
+      }),
     );
     if (prepareOnly) {
       res.json({ ready: true, single_put: true, upload_identity: true });

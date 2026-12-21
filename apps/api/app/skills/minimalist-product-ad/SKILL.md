@@ -21,4 +21,4 @@ metadata:
 
 **媒介自由，质感至上。** 原生图层（`insert_visual` / `insert_text` / `insert_shape` / `set_camera` / `set_mask` / `animate_object`）与 `insert_program`（全画幅 HTML/CSS/SVG/D3/WebGL 场景舞台或局部组件，均可原生嵌入 `asset_ids` 真图与 `video_slots` 60fps 帧同步真视频）完全平等、按画面需要自由混排；编写 `html` 程序舞台时**优先使用 Tailwind CSS v4 工具类与全局 `@theme` token**（`bg-bg`、`bg-surface`、`text-ink`、`text-muted`、`text-accent`、`border-line`、`font-display`、`font-sans`）来统一间距、版式与全片风格，仅把 `style="..."` 留给逐帧动态插值（`opacity`/`transform`/动态宽高），大幅精简代码并锁稳审美一致性。
 
-**克制声效与锐利画面。** 声音落在关键动作与转折上（留白本身也是力量）；极简白底、SaaS 界面与数据表守住 1px 锐度，不叠浑浊滤镜。
+**克制声效、锐利画面与独立封面。** 声音落在关键动作与转折上（留白本身也是力量）；极简白底、SaaS 界面与数据表守住 1px 锐度，不叠浑浊滤镜。导出时默认通过 `export_video(cover_frame=...)` 附带一张独立设计的**主海报级封面 PNG**（Tailwind v4 + 全局 `@theme` token + 清晰产品/品牌主角与一句短钩子，写入 MP4 `attached_pic` 且可单独下载，不影响 `0:00` 开播）。

@@ -2177,6 +2177,7 @@ const zh: Resources = {
     },
     outputViewer: {
       downloadError: "下载失败，请重试。",
+      downloadCover: "下载封面",
       title: "已交付产物",
       selectRegion: "局部选择",
       referenceAsset: "引用此素材",

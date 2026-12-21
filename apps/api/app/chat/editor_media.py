@@ -449,6 +449,7 @@ class _PreparedMediaSubmission:
     params: dict[str, Any]
     spec: Any = None
     preview: dict[str, Any] | None = None
+    cover: dict[str, str] | None = None
     missing: list[Any] | None = None
 
 
@@ -456,11 +457,36 @@ async def _prepare_media_submission(
     db, *, turn, project, opening, name, args, raw_params, composition, version, version_id
 ) -> _PreparedMediaSubmission:
     if name == "export_video":
+        from app.editing.sources import snapshot_accessible_in_project
+        from app.models.tables import SourceSnapshot
         from app.tools.video.export import fixed_export_spec
+        from app.tools.video.style_frames import render_cover_frame
 
         preview = getattr(turn, "_editor_last_preview", None) or {}
         spec, missing = await fixed_export_spec(db, project, composition, version)
-        return _PreparedMediaSubmission(params=raw_params, spec=spec, preview=preview, missing=missing)
+        cover: dict[str, str] | None = None
+        if not missing:
+            if getattr(args, "cover_snapshot_id", None) is not None:
+                snap = await db.get(SourceSnapshot, args.cover_snapshot_id, populate_existing=True)
+                if (
+                    not snapshot_accessible_in_project(
+                        snap, owner_id=project.user_id, project_id=project.id, kind="image"
+                    )
+                    or not snap.storage_key
+                ):
+                    raise ValueError("Select an accessible project image snapshot for cover_snapshot_id.")
+                cover = {
+                    "snapshot_id": str(snap.id),
+                    "storage_key": snap.storage_key,
+                    "digest": snap.digest,
+                }
+            elif getattr(args, "cover_frame", None) is not None:
+                cover = await render_cover_frame(
+                    db, project, composition, version, opening.id, args.cover_frame
+                )
+        return _PreparedMediaSubmission(
+            params=raw_params, spec=spec, preview=preview, cover=cover, missing=missing
+        )
     if name in {"generate_image", "generate_video"}:
         if name == "generate_video":
             from app.models.tables import MediaJob
@@ -630,6 +656,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                         "composition_id": composition_id, "version_id": version_id, "tool": name,
                         **({"run_id": turn.run_id} if getattr(turn, "run_id", None) else {}),
                         **({"export_preview": prepared.preview} if prepared.preview else {}),
+                        **({"export_cover": prepared.cover} if prepared.cover else {}),
                         "activity_id": str(activity_id) if activity_id else None},
             )
             # Pin the audio's purpose before dispatch, including across a fee confirmation.

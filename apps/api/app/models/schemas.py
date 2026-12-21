@@ -2810,7 +2810,7 @@ class OutputResponse(BaseModel):
 
         from app.providers.storage import is_export_location
 
-        for key in ("video", "image"):
+        for key in ("video", "image", "poster"):
             if key == "video" and is_export_location(self.files.get(key)):
                 self.files[key] = f"/api/v1/outputs/{self.id}/playback"
             elif self.files.get(key):
