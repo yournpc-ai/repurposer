@@ -798,26 +798,26 @@ export function ProjectConversationsTree({
       data-slot="project-conversations-tree"
       className="mt-3 flex min-h-0 flex-1 flex-col gap-1"
     >
+      {hasRunning && (
+        <section className="mb-2 flex shrink-0 flex-col gap-1" aria-label={t("conversations.running")}>
+          <h3 className={headingClass}>{t("conversations.running")}</h3>
+          {pendingFirstChat && (
+            <div
+              data-slot="pending-conversation-row"
+              data-active="true"
+              className="flex h-8 shrink-0 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-2 pr-2.5 text-foreground"
+            >
+              <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium">
+                {t("conversations.defaultTitle")}
+              </span>
+              <ConversationActivityDots />
+            </div>
+          )}
+          {running.map((row) => renderConversation(row, { flat: true }))}
+        </section>
+      )}
+      {idleProjects.length > 0 && <h3 className={cn(headingClass, "shrink-0")}>{t("conversations.idle")}</h3>}
       <div className="thin-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-        {hasRunning && (
-          <section className="mb-3 flex shrink-0 flex-col gap-1" aria-label={t("conversations.running")}>
-            <h3 className={headingClass}>{t("conversations.running")}</h3>
-            {pendingFirstChat && (
-              <div
-                data-slot="pending-conversation-row"
-                data-active="true"
-                className="flex h-8 shrink-0 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-2 pr-2.5 text-foreground"
-              >
-                <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium">
-                  {t("conversations.defaultTitle")}
-                </span>
-                <ConversationActivityDots />
-              </div>
-            )}
-            {running.map((row) => renderConversation(row, { flat: true }))}
-          </section>
-        )}
-        {idleProjects.length > 0 && <h3 className={headingClass}>{t("conversations.idle")}</h3>}
         {visibleProjects.map(({ proj, items }) => {
           const isExpanded = expandedIds.has(proj.id)
           const isLoaded = conversationsByProject[proj.id] !== undefined
