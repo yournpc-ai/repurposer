@@ -1,6 +1,6 @@
 ---
 name: talking-head-craft
-description: 跨横竖屏（16:9 / 9:16 / 3:4）真人口播精剪工艺：原声气口防吃字、连续原声防接缝、讲者露面与证据舞台的自由空间调度、竖屏信息流平台 UI 安全区与走心卸妆留白。
+description: 跨横竖屏真人口播与访谈精剪工艺：原声气口防吃字与限定词保留、连续原声、纯人声零 BGM 优先、同机位眼线微跳、动态抠像零秒对齐、竖屏安全区与走心卸妆留白。
 license: Proprietary
 metadata:
   version: "1.0.0"

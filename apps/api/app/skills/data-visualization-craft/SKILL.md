@@ -1,6 +1,6 @@
 ---
 name: data-visualization-craft
-description: Internal visual craft reference for data charts, KPI comparisons, probability curves, rankings, and analytical graphics in SVG/D3 or WebGL. Color-agnostic and optional—consult when planning any data or chart scene.
+description: Color-agnostic craft for data charts, KPI comparisons, probability curves, rankings, and analytical graphics in SVG/D3 or WebGL. Consult for any data scene.
 license: Proprietary
 metadata:
   version: "2.1.0"

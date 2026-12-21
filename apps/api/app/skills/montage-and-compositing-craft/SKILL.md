@@ -1,6 +1,6 @@
 ---
 name: montage-and-compositing-craft
-description: Cross-genre craft reference for high-density burst montage, subject-locked background cycling, freeze-frame silhouette teasers, diagonal/blinds multi-pane collages, 1–2 frame FX pulses, match cuts, and reverse speed ramps.
+description: Cross-genre craft for burst montage, subject-locked background cycling, silhouette teasers, multi-pane collages, FX pulses, match cuts, and speed ramps.
 license: Proprietary
 metadata:
   version: "1.0.0"

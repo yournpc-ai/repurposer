@@ -1,6 +1,6 @@
 ---
 name: beat-vlog
-description: Cut travel, city, fitness, or everyday footage to music with rhythmic range—from breathing film diaries to high-density burst collages and creative transitions—while preserving the sound of the place.
+description: Cut travel, city, fitness, or everyday footage to music—from breathing film diaries to burst collages and creative transitions—while preserving place sound.
 license: Proprietary
 metadata:
   version: "1.0.0"
