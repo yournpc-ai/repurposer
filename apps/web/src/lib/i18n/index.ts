@@ -54,6 +54,13 @@ const registry = ((globalThis as Record<string, unknown>).__repurposerI18n ??= {
   fallback: null as I18n | null,
 }) as { active: I18n | null; fallback: I18n | null }
 
+// Dev HMR: when en.ts / zh.ts change, refresh the already-mounted i18next instance live.
+if (import.meta.hot && registry.active) {
+  registry.active.addResourceBundle("zh", "translation", zh, true, true)
+  registry.active.addResourceBundle("en", "translation", en, true, true)
+  void registry.active.changeLanguage(registry.active.language)
+}
+
 export function setActiveI18n(instance: I18n) {
   registry.active = instance
 }
