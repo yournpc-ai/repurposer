@@ -4,11 +4,13 @@
 import type { ProviderId } from "../agents/types"
 import type { AutomationInput, LeadPatch } from "../ledger/store"
 import { LOCAL_PROVIDERS, type LocalLlmProviderId } from "../models/catalog"
+import type { LocalTurnImageInput, StartLocalTurnInput } from "../sessions/types"
 
 const PROVIDERS: readonly ProviderId[] = ["agy", "claude-code"]
 const LOCAL_LLM_PROVIDERS: readonly LocalLlmProviderId[] = LOCAL_PROVIDERS.map((p) => p.id)
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const ID = /^[A-Za-z0-9-]{1,64}$/
+const LOCAL_SESSION_ID = /^local:[A-Za-z0-9-]{1,64}$/
 
 export class InvalidInput extends Error {}
 
@@ -143,4 +145,55 @@ export function optionalModelId(value: unknown): string | undefined {
   if (value === undefined || value === null || value === "") return undefined
   if (typeof value !== "string" || value.length > 128) fail("Invalid model id")
   return value.trim()
+}
+
+export function localSessionId(value: unknown): string {
+  return typeof value === "string" && LOCAL_SESSION_ID.test(value) ? value : fail("Invalid sessionId")
+}
+
+export function startLocalTurnInput(value: unknown): StartLocalTurnInput {
+  const v = (value ?? {}) as Record<string, unknown>
+  const projectId = id(v.projectId, "projectId")
+  const sessionId = v.sessionId === undefined || v.sessionId === null ? undefined : localSessionId(v.sessionId)
+  const providerId = cliProviderId(v.providerId)
+  const model = text(v.model, "model", 128)!
+  const effort =
+    v.effort === undefined || v.effort === null || v.effort === ""
+      ? undefined
+      : typeof v.effort === "string" && ["low", "medium", "high", "xhigh", "max"].includes(v.effort)
+        ? v.effort
+        : fail("Invalid effort")
+  const prompt = text(v.prompt, "prompt", 64_000)!
+
+  let images: LocalTurnImageInput[] | undefined
+  if (v.images !== undefined) {
+    if (!Array.isArray(v.images) || v.images.length > 8) fail("Too many images (max 8)")
+    images = v.images.map((raw) => {
+      const obj = (raw ?? {}) as Record<string, unknown>
+      const mimeType = typeof obj.mimeType === "string" ? obj.mimeType.trim() : ""
+      const dataBase64 = typeof obj.dataBase64 === "string" ? obj.dataBase64.trim() : ""
+      if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(mimeType)) fail("Unsupported image mimeType")
+      if (!dataBase64 || dataBase64.length > 16 * 1024 * 1024) fail("Invalid image data")
+      const name = typeof obj.name === "string" ? obj.name.slice(0, 128) : undefined
+      return { name, mimeType, dataBase64 }
+    })
+  }
+
+  const userAssets = Array.isArray(v.userAssets) ? v.userAssets.slice(0, 16) : undefined
+  const selectionContext =
+    v.selectionContext && typeof v.selectionContext === "object" && !Array.isArray(v.selectionContext)
+      ? (v.selectionContext as Record<string, unknown>)
+      : undefined
+
+  return {
+    projectId,
+    sessionId,
+    providerId,
+    model,
+    effort,
+    prompt,
+    images,
+    userAssets,
+    selectionContext,
+  }
 }

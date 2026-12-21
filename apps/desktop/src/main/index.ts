@@ -31,6 +31,12 @@ import { LocalCliModelStore } from "./models/cliStore"
 import { LocalModelRelay } from "./models/relay"
 import { LocalProviderStore, type SecretCipher } from "./models/store"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
+import { AgyAcpClient } from "./sessions/acpClient"
+import { ClaudeSessionRunner } from "./sessions/claudeRunner"
+import { LocalMcpBridge } from "./sessions/localMcpBridge"
+import { ProjectMcpKeyStore } from "./sessions/projectKeys"
+import { LocalSessionService } from "./sessions/service"
+import type { DesktopAgentStreamEvent } from "./sessions/types"
 import { TaskService, type AutomationRunEvent } from "./tasks/service"
 import { BUILTIN_TASKS } from "./tasks/templates"
 import { loadWindowState, saveWindowState } from "./windowState"
@@ -54,6 +60,8 @@ let services: {
   models: LocalProviderStore
   cliModels: LocalCliModelStore
   relay: LocalModelRelay
+  projectKeys: ProjectMcpKeyStore
+  sessions: LocalSessionService
 } | null = null
 let shutdown: "none" | "pending" | "done" = "none"
 let ready = false
@@ -224,6 +232,17 @@ function registerIpc(): void {
   const builtinIds = new Set(BUILTIN_TASKS.map((t) => t.id))
 
   handle(IPC.providers, () => Promise.all((Object.keys(ADAPTERS) as ProviderId[]).map((id) => svc().runner.detect(id))))
+  handle(IPC.agentsListSessions, (projectId) =>
+    svc().sessions.listSessions(
+      projectId === undefined || projectId === null ? undefined : v.id(projectId, "projectId"),
+    ),
+  )
+  handle(IPC.agentsGetSessionTurns, (sessionId) => svc().sessions.getSessionTurns(v.localSessionId(sessionId)))
+  handle(IPC.agentsStartTurn, (input) => svc().sessions.startTurn(v.startLocalTurnInput(input)))
+  handle(IPC.agentsCancelTurn, (sessionId, turnId) =>
+    svc().sessions.cancelTurn(v.localSessionId(sessionId), typeof turnId === "string" ? turnId : undefined),
+  )
+  handle(IPC.agentsDeleteSession, (sessionId) => svc().sessions.deleteSession(v.localSessionId(sessionId)))
   handle(IPC.automationsList, () => svc().ledger.listAutomations())
   handle(IPC.automationsUpsert, (input) => svc().ledger.upsertAutomation(v.automationInput(input)))
   handle(IPC.automationsRemove, (taskId) => {
@@ -275,7 +294,9 @@ function registerIpc(): void {
   })
   handle(IPC.modelsRelayStatus, () => svc().relay.getStatus())
   handle(IPC.modelsSyncAuth, (token) => {
-    svc().relay.syncAuth(v.optionalAuthToken(token))
+    const parsed = v.optionalAuthToken(token)
+    svc().relay.syncAuth(parsed)
+    svc().projectKeys.syncAuth(parsed)
   })
 }
 
@@ -354,14 +375,39 @@ function startServices(): void {
   const relay = new LocalModelRelay({
     apiOrigin: config.apiOrigin,
     store: models,
-    cliStore: cliModels,
-    runner,
-    workRoot,
     onStatus: (status) => {
       if (!quitting && services) sendToPage(IPC.modelsChanged, { relay: status })
     },
   })
-  services = { ledger, runner, tasks, models, cliModels, relay }
+  const projectKeys = new ProjectMcpKeyStore({
+    dataDir,
+    apiOrigin: config.apiOrigin,
+    cipher,
+  })
+  const mcpBridge = new LocalMcpBridge({
+    apiOrigin: config.apiOrigin,
+    keyStore: projectKeys,
+  })
+  const acpClient = new AgyAcpClient({
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+  })
+  const claudeRunner = new ClaudeSessionRunner({
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+  })
+  const sessionsRoot = join(dataDir, "local-sessions")
+  mkdirSync(sessionsRoot, { recursive: true, mode: 0o700 })
+  const sessions = new LocalSessionService({
+    ledger,
+    cliStore: cliModels,
+    mcpBridge,
+    acpClient,
+    claudeRunner,
+    sessionsRoot,
+    emit: (ev: DesktopAgentStreamEvent) => {
+      if (!quitting) sendToPage(IPC.agentsEvent, ev)
+    },
+  })
+  services = { ledger, runner, tasks, models, cliModels, relay, projectKeys, sessions }
 }
 
 /** Stop running agents and close the ledger before the process exits. Always finishes. */
@@ -371,7 +417,7 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shutdown === "pending") return
   shutdown = "pending"
-  const { tasks, ledger, relay } = services
+  const { tasks, ledger, relay, sessions } = services
   const finish = () => {
     if (shutdown === "done") return
     try {
@@ -391,13 +437,10 @@ function onBeforeQuit(event: Electron.Event): void {
     app.exit(0)
   }
   const deadline = setTimeout(finish, 10_000)
-  void tasks
-    .dispose()
-    .catch(() => undefined)
-    .finally(() => {
-      clearTimeout(deadline)
-      finish()
-    })
+  void Promise.allSettled([tasks.dispose(), sessions.dispose()]).finally(() => {
+    clearTimeout(deadline)
+    finish()
+  })
 }
 
 function lockDownSession(): void {

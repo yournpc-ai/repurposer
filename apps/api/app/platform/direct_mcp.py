@@ -28,7 +28,7 @@ from app.editing.store import (
 from app.editing.timing import SOURCE_TIMEBASE
 from app.models.schemas import VideoVersionRef
 from app.models.tables import Asset, Composition, Project, SourceSnapshot
-from app.platform import draft_images, draft_mcp, timeline_mcp
+from app.platform import draft_images, draft_mcp, studio_mcp, timeline_mcp
 
 logger = structlog.get_logger()
 
@@ -150,8 +150,8 @@ def reply(payload, images=(), *, error=False):
 
 
 def _catalog(key):
-    tools = timeline_mcp.TOOLS + TOOLS + draft_images.MEDIA_TOOLS
-    inputs = timeline_mcp.INPUTS | _INPUTS | draft_images.MEDIA_INPUTS
+    tools = timeline_mcp.TOOLS + studio_mcp.TOOLS + TOOLS + draft_images.MEDIA_TOOLS
+    inputs = timeline_mcp.INPUTS | studio_mcp.INPUTS | _INPUTS | draft_images.MEDIA_INPUTS
     if key.key_prefix.startswith(draft_mcp.KEY_PREFIX):
         tools += draft_mcp.TOOLS
         inputs |= draft_mcp.INPUTS
@@ -167,7 +167,7 @@ def tools_for(key):
 
 def account_tools():
     result = []
-    for tool in timeline_mcp.TOOLS + TOOLS + draft_images.MEDIA_TOOLS:
+    for tool in timeline_mcp.TOOLS + studio_mcp.TOOLS + TOOLS + draft_images.MEDIA_TOOLS:
         schema = tool["inputSchema"]
         result.append(
             {
@@ -190,7 +190,7 @@ async def dispatch(db, key, name, arguments, web_origin, *, owner_id=None):
         owner, project, key_id = key.user_id, key.mcp_project_id, key.id
         _, inputs = _catalog(key)
     else:
-        inputs = timeline_mcp.INPUTS | _INPUTS | draft_images.MEDIA_INPUTS
+        inputs = timeline_mcp.INPUTS | studio_mcp.INPUTS | _INPUTS | draft_images.MEDIA_INPUTS
         arguments = dict(arguments)
         try:
             project = UUID(str(arguments.pop("project_id", "")))
@@ -227,6 +227,8 @@ async def dispatch(db, key, name, arguments, web_origin, *, owner_id=None):
             result = await draft_mcp.save(
                 db, owner, project, args, "draft:" + str(uuid5(key_id, str(args.request_id)))
             )
+        elif name in studio_mcp.INPUTS:
+            result, images = await studio_mcp.dispatch_studio_tool(db, owner, project, name, args)
         elif name == INSPECT:
             result = await inspect_recordings(db, owner, project, args)
         elif name == SWAP:

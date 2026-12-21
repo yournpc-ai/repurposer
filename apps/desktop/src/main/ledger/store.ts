@@ -135,6 +135,26 @@ CREATE TABLE IF NOT EXISTS leads (
   updated_at TEXT NOT NULL,
   UNIQUE(day, post_url)
 );
+CREATE TABLE IF NOT EXISTS local_sessions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  model TEXT NOT NULL,
+  title TEXT NOT NULL,
+  remote_session_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS local_sessions_project ON local_sessions(project_id, updated_at DESC);
+CREATE TABLE IF NOT EXISTS local_turns (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES local_sessions(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL DEFAULT 0,
+  turn_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS local_turns_session ON local_turns(session_id, created_at ASC);
 `
 
 type Row = Record<string, unknown>
@@ -314,6 +334,125 @@ export class Ledger {
       )
       .get(day) as Row
     return { day, leads: num(row.leads), videos: num(row.videos), comments: num(row.comments), skipped: num(row.skipped) }
+  }
+
+  // ---- Local CLI Chat Sessions (Path B: ACP / MCP) -------------------------
+
+  listLocalSessions(projectId?: string): Array<{
+    id: string
+    projectId: string
+    providerId: ProviderId
+    model: string
+    title: string
+    remoteSessionId: string | null
+    createdAt: string
+    updatedAt: string
+  }> {
+    const rows = (
+      projectId
+        ? this.db
+            .prepare("SELECT * FROM local_sessions WHERE project_id = ? ORDER BY updated_at DESC LIMIT 50")
+            .all(projectId)
+        : this.db
+            .prepare("SELECT * FROM local_sessions ORDER BY updated_at DESC LIMIT 50")
+            .all()
+    ) as Row[]
+    return rows.map((r) => ({
+      id: String(r.id),
+      projectId: String(r.project_id),
+      providerId: r.provider_id as ProviderId,
+      model: String(r.model),
+      title: String(r.title),
+      remoteSessionId: str(r.remote_session_id),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }))
+  }
+
+  getLocalSession(sessionId: string) {
+    const r = this.db.prepare("SELECT * FROM local_sessions WHERE id = ?").get(sessionId) as Row | undefined
+    if (!r) return null
+    return {
+      id: String(r.id),
+      projectId: String(r.project_id),
+      providerId: r.provider_id as ProviderId,
+      model: String(r.model),
+      title: String(r.title),
+      remoteSessionId: str(r.remote_session_id),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }
+  }
+
+  createLocalSession(input: {
+    id?: string
+    projectId: string
+    providerId: ProviderId
+    model: string
+    title: string
+    remoteSessionId?: string | null
+  }) {
+    const id = input.id ?? `local:${randomUUID()}`
+    const t = this.stamp()
+    this.db
+      .prepare(
+        `INSERT INTO local_sessions (id, project_id, provider_id, model, title, remote_session_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, input.projectId, input.providerId, input.model, input.title, input.remoteSessionId ?? null, t, t)
+    return this.getLocalSession(id)!
+  }
+
+  updateLocalSession(
+    sessionId: string,
+    patch: { title?: string; model?: string; remoteSessionId?: string | null },
+  ): void {
+    const existing = this.getLocalSession(sessionId)
+    if (!existing) return
+    this.db
+      .prepare(
+        `UPDATE local_sessions SET title = ?, model = ?, remote_session_id = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        patch.title ?? existing.title,
+        patch.model ?? existing.model,
+        patch.remoteSessionId === undefined ? existing.remoteSessionId : patch.remoteSessionId,
+        this.stamp(),
+        sessionId,
+      )
+  }
+
+  deleteLocalSession(sessionId: string): void {
+    this.db.prepare("DELETE FROM local_sessions WHERE id = ?").run(sessionId)
+  }
+
+  listLocalTurns(sessionId: string): Array<Record<string, unknown>> {
+    const rows = this.db
+      .prepare("SELECT turn_json FROM local_turns WHERE session_id = ? ORDER BY created_at ASC")
+      .all(sessionId) as Row[]
+    const out: Array<Record<string, unknown>> = []
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(String(r.turn_json)) as Record<string, unknown>
+        out.push(parsed)
+      } catch {
+        // Skip corrupted row
+      }
+    }
+    return out
+  }
+
+  upsertLocalTurn(sessionId: string, turnId: string, seq: number, turn: Record<string, unknown>): void {
+    const t = this.stamp()
+    const payload = JSON.stringify(turn)
+    this.db
+      .prepare(
+        `INSERT INTO local_turns (id, session_id, seq, turn_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET seq = excluded.seq, turn_json = excluded.turn_json, updated_at = excluded.updated_at`,
+      )
+      .run(turnId, sessionId, seq, payload, t, t)
+    this.db.prepare("UPDATE local_sessions SET updated_at = ? WHERE id = ?").run(t, sessionId)
   }
 }
 

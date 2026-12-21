@@ -1,9 +1,4 @@
-import { mkdirSync } from "node:fs"
-
-import type { AgentRunner, RunHandle } from "../agents/runner"
-import type { ProviderId } from "../agents/types"
 import { buildProviderAuthHeaders, isAllowedProviderUrl, type LocalLlmProviderId } from "./catalog"
-import type { LocalCliModelStore } from "./cliStore"
 import type { LocalProviderStore } from "./store"
 
 export interface RelayStatus {
@@ -21,18 +16,8 @@ interface RelayRequestMessage {
   body?: string | null
 }
 
-interface RelayCliRequestMessage {
-  type: "cli_request"
-  requestId: string
-  cli: ProviderId
-  model?: string
-  effort?: string
-  prompt: string
-  jsonSchema?: Record<string, unknown> | null
-}
-
 interface RelayCancelMessage {
-  type: "llm_cancel" | "cli_cancel"
+  type: "llm_cancel"
   requestId: string
 }
 
@@ -57,24 +42,17 @@ function wsUrlFromApiOrigin(apiOrigin: string): string {
 export interface LocalModelRelayOptions {
   apiOrigin: string
   store: LocalProviderStore
-  cliStore?: LocalCliModelStore
-  runner?: AgentRunner
-  workRoot?: string
   fetchImpl?: typeof fetch
   onStatus?: (status: RelayStatus) => void
 }
 
 /**
- * Plan A + CLI reverse WebSocket tunnel: Rookie API sends key-free LLM requests or local
- * CLI subscription turns; Desktop runs them locally using the OS Keychain or installed CLI
- * and streams deltas back. Credentials never leave this machine.
+ * Plan A reverse WebSocket tunnel: Rookie API sends key-free HTTP LLM requests; Desktop attaches
+ * the user's Keychain API key strictly to allowlisted vendor hosts and streams bytes back.
  */
 export class LocalModelRelay {
   private readonly apiOrigin: string
   private readonly store: LocalProviderStore
-  private readonly cliStore?: LocalCliModelStore
-  private readonly runner?: AgentRunner
-  private readonly workRoot?: string
   private readonly fetchImpl: typeof fetch
   private readonly onStatus?: (status: RelayStatus) => void
 
@@ -85,22 +63,12 @@ export class LocalModelRelay {
   private disposed = false
   private status: RelayStatus = { state: "disconnected" }
   private readonly inFlight = new Map<string, AbortController>()
-  private readonly inFlightCli = new Map<string, RunHandle>()
 
   constructor(options: LocalModelRelayOptions) {
     this.apiOrigin = options.apiOrigin
     this.store = options.store
-    this.cliStore = options.cliStore
-    this.runner = options.runner
-    this.workRoot = options.workRoot
     this.fetchImpl = options.fetchImpl ?? fetch
     this.onStatus = options.onStatus
-  }
-
-  private async hasLocalCapability(): Promise<boolean> {
-    if (this.store.hasAnyConfiguredKey()) return true
-    if (this.cliStore) return await this.cliStore.hasAnyEnabledCliModel()
-    return false
   }
 
   getStatus(): RelayStatus {
@@ -112,22 +80,20 @@ export class LocalModelRelay {
     this.onStatus?.(next)
   }
 
-  /** Called when the user signs in/out or updates local provider keys / CLI models. */
+  /** Called when the user signs in/out or updates local provider API keys. */
   syncAuth(token: string | null): void {
     const normalized = token?.trim() || null
     const changed = normalized !== this.token
     this.token = normalized
-    void this.hasLocalCapability().then((hasCap) => {
-      if (this.disposed) return
-      if (!this.token || !hasCap) {
-        this.disconnect()
-        return
-      }
-      if (changed || !this.ws || this.ws.readyState === WebSocket.CLOSED) {
-        this.reconnectDelayMs = 1500
-        this.connect()
-      }
-    })
+    if (this.disposed) return
+    if (!this.token || !this.store.hasAnyConfiguredKey()) {
+      this.disconnect()
+      return
+    }
+    if (changed || !this.ws || this.ws.readyState === WebSocket.CLOSED) {
+      this.reconnectDelayMs = 1500
+      this.connect()
+    }
   }
 
   refreshConnection(): void {
@@ -146,8 +112,6 @@ export class LocalModelRelay {
     }
     for (const ac of this.inFlight.values()) ac.abort()
     this.inFlight.clear()
-    for (const run of this.inFlightCli.values()) void this.runner?.cancel(run.runId)
-    this.inFlightCli.clear()
     if (this.ws) {
       const sock = this.ws
       this.ws = null
@@ -181,7 +145,6 @@ export class LocalModelRelay {
 
     sock.addEventListener("open", () => {
       if (this.ws !== sock || !this.token) return
-      // Authenticate via first frame — never place Bearer tokens in URL query strings.
       sock.send(JSON.stringify({ type: "auth", token: this.token }))
     })
 
@@ -200,15 +163,10 @@ export class LocalModelRelay {
         this.sendJson({ type: "pong" })
       } else if (msg.type === "llm_request") {
         void this.handleRequest(msg as unknown as RelayRequestMessage)
-      } else if (msg.type === "cli_request") {
-        void this.handleCliRequest(msg as unknown as RelayCliRequestMessage)
-      } else if (msg.type === "llm_cancel" || msg.type === "cli_cancel") {
+      } else if (msg.type === "llm_cancel") {
         const cancel = msg as unknown as RelayCancelMessage
         this.inFlight.get(cancel.requestId)?.abort()
         this.inFlight.delete(cancel.requestId)
-        const cliRun = this.inFlightCli.get(cancel.requestId)
-        if (cliRun) void this.runner?.cancel(cliRun.runId)
-        this.inFlightCli.delete(cancel.requestId)
       }
     })
 
@@ -217,13 +175,10 @@ export class LocalModelRelay {
       this.ws = null
       for (const ac of this.inFlight.values()) ac.abort()
       this.inFlight.clear()
-      for (const run of this.inFlightCli.values()) void this.runner?.cancel(run.runId)
-      this.inFlightCli.clear()
       if (this.disposed || !this.token) {
         this.setStatus({ state: "disconnected" })
         return
       }
-      // 4401 = rejected/expired token; don't hammer reconnect until page refreshes auth.
       if (ev.code === 4401) {
         this.setStatus({ state: "error", error: "Session expired" })
         return
@@ -270,7 +225,6 @@ export class LocalModelRelay {
       }
       for (const [authKey, authVal] of Object.entries(buildProviderAuthHeaders(provider, apiKey))) {
         const lower = authKey.toLowerCase()
-        // Never let upstream headers override the key; preserve explicit anthropic-version if sent.
         if (lower === "anthropic-version" && Object.keys(cleanHeaders).some((k) => k.toLowerCase() === lower)) {
           continue
         }
@@ -315,72 +269,6 @@ export class LocalModelRelay {
       }
     } finally {
       this.inFlight.delete(requestId)
-    }
-  }
-
-  private async handleCliRequest(req: RelayCliRequestMessage): Promise<void> {
-    const { requestId, cli, model, effort, prompt, jsonSchema } = req
-    if (!this.runner || !this.workRoot) {
-      this.sendJson({ type: "cli_error", requestId, error: "Local CLI runner is unavailable" })
-      return
-    }
-    if (cli !== "agy" && cli !== "claude-code") {
-      this.sendJson({ type: "cli_error", requestId, error: `Unsupported local CLI: ${String(cli)}` })
-      return
-    }
-    mkdirSync(this.workRoot, { recursive: true, mode: 0o700 })
-    const resolved = this.cliStore?.resolveModelForEffort(
-      cli,
-      model || undefined,
-      typeof effort === "string" && effort ? effort : undefined,
-    ) ?? {
-      model: model || undefined,
-      effort: typeof effort === "string" && effort ? effort : undefined,
-    }
-    const handle = this.runner.run(
-      {
-        provider: cli,
-        prompt,
-        cwd: this.workRoot,
-        access: "chat",
-        model: resolved.model,
-        effort: resolved.effort,
-        jsonSchema: jsonSchema && typeof jsonSchema === "object" ? jsonSchema : undefined,
-        timeoutSec: 300,
-      },
-      (ev) => {
-        if (ev.kind === "text" && ev.text) {
-          this.sendJson({ type: "cli_delta", requestId, text: ev.text })
-        }
-      },
-    )
-    this.inFlightCli.set(requestId, handle)
-    try {
-      const outcome = await handle.done
-      if (outcome.status === "succeeded") {
-        this.sendJson({
-          type: "cli_end",
-          requestId,
-          text: outcome.text,
-          structured: outcome.structured ?? null,
-          usage: outcome.usage ?? null,
-        })
-      } else {
-        this.sendJson({
-          type: "cli_error",
-          requestId,
-          error: outcome.error || `Local CLI ${cli} failed (${outcome.status})`,
-        })
-      }
-    } catch (err) {
-      this.sendJson({
-        type: "cli_error",
-        requestId,
-        error: err instanceof Error ? err.message : "Local CLI run failed",
-      })
-    } finally {
-      this.inFlightCli.delete(requestId)
-      if (cli === "agy") this.cliStore?.invalidateQuotas("agy")
     }
   }
 }

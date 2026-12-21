@@ -199,6 +199,82 @@ export interface DesktopDaySummary {
   skipped: number
 }
 
+export interface DesktopLocalSessionSummary {
+  id: string
+  projectId: string
+  providerId: DesktopProviderId
+  model: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  running: boolean
+}
+
+export interface DesktopLocalTurnImageInput {
+  name?: string
+  mimeType: string
+  dataBase64: string
+}
+
+export interface DesktopStartLocalTurnInput {
+  projectId: string
+  sessionId?: string
+  providerId: DesktopProviderId
+  model: string
+  effort?: string
+  prompt: string
+  images?: DesktopLocalTurnImageInput[]
+  userAssets?: unknown[]
+  selectionContext?: Record<string, unknown>
+}
+
+export type DesktopAgentStreamEvent =
+  | {
+      type: "frame"
+      sessionId: string
+      projectId: string
+      frame: Record<string, unknown>
+    }
+  | {
+      type: "context_usage"
+      sessionId: string
+      projectId: string
+      usage: {
+        conversation_id: string
+        input_tokens: number
+        capacity: number
+        estimated: boolean
+        observed_at: number
+      }
+    }
+  | {
+      type: "workbench_version_updated"
+      projectId: string
+      versionRef: {
+        composition_id?: string
+        composition_version_id: string
+        version?: number
+        content_digest?: string
+      }
+    }
+  | {
+      type: "sessions_changed"
+      projectId: string
+    }
+
+export function isLocalSessionId(id: string | null | undefined): id is string {
+  return typeof id === "string" && id.startsWith("local:")
+}
+
+export function parseCliModelId(
+  model: string | null | undefined,
+): { providerId: DesktopProviderId; model: string } | null {
+  if (typeof model !== "string") return null
+  const m = /^cli:(agy|claude-code):(.+)$/.exec(model)
+  if (!m) return null
+  return { providerId: m[1] as DesktopProviderId, model: m[2]! }
+}
+
 export interface RookieDesktopBridge {
   readonly env: { isDesktop: true; appVersion: string; platform: DesktopPlatform }
   readonly app?: {
@@ -212,6 +288,12 @@ export interface RookieDesktopBridge {
   }
   readonly agents?: {
     listProviders(): Promise<DesktopProviderStatus[]>
+    listSessions?(projectId?: string): Promise<DesktopLocalSessionSummary[]>
+    getSessionTurns?(sessionId: string): Promise<Array<Record<string, unknown>>>
+    startTurn?(input: DesktopStartLocalTurnInput): Promise<{ sessionId: string; turnId: string }>
+    cancelTurn?(sessionId: string, turnId?: string): Promise<boolean>
+    deleteSession?(sessionId: string): Promise<void>
+    onEvent?(listener: (event: DesktopAgentStreamEvent) => void): () => void
   }
   readonly models?: {
     listProviders(): Promise<DesktopLocalProviderView[]>

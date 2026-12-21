@@ -933,7 +933,7 @@ async def mcp_endpoint(
     key = getattr(request.state, "mcp_key", None)
     restricted = key is not None and key.mcp_project_id is not None
 
-    if method == "notifications/initialized":
+    if method.startswith("notifications/"):
         return Response(status_code=status.HTTP_202_ACCEPTED)
     if method == "ping":
         return _jsonrpc_result(req_id, {})

@@ -7,17 +7,9 @@ _LOCAL_SENTINEL_KEY = "__rookie_desktop_local__"
 
 
 def get_llm_client() -> LLMClient:
-    """Return the active turn's local BYOK / CLI client or the deployment's cloud client."""
+    """Return the active turn's local BYOK client or the deployment's cloud client."""
     local = current_local_llm()
     if local is not None:
-        if local.kind == "cli":
-            from app.providers.llm.cli_local import LocalCliClient
-
-            return LocalCliClient(
-                user_id=local.user_id,
-                cli=local.provider,
-                model=local.model,
-            )
         if local.provider == "deepseek":
             from app.providers.llm.deepseek import DeepSeekClient
 

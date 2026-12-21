@@ -4,6 +4,7 @@ import {
   IPC,
   type AuthSession,
   type AutomationRunEvent,
+  type DesktopAgentStreamEvent,
   type DesktopAppAction,
   type DesktopEnv,
   type RelayStatus,
@@ -48,6 +49,12 @@ function expose(): void {
     },
     agents: {
       listProviders: invoke(IPC.providers),
+      listSessions: invoke(IPC.agentsListSessions),
+      getSessionTurns: invoke(IPC.agentsGetSessionTurns),
+      startTurn: invoke(IPC.agentsStartTurn),
+      cancelTurn: invoke(IPC.agentsCancelTurn),
+      deleteSession: invoke(IPC.agentsDeleteSession),
+      onEvent: (listener: (event: DesktopAgentStreamEvent) => void) => subscribe(IPC.agentsEvent, listener),
     },
     models: {
       listProviders: invoke(IPC.modelsListProviders),

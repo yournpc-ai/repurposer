@@ -8,6 +8,14 @@ export type { LocalLlmProviderId, LocalModelSpec } from "../main/models/catalog"
 export type { CliModelOption, CliProviderView, EnabledCliModel } from "../main/models/cliStore"
 export type { RelayStatus } from "../main/models/relay"
 export type { EnabledLocalModel, LocalProviderView, ProviderTestResult } from "../main/models/store"
+export type {
+  DesktopAgentStreamEvent,
+  LocalContextUsage,
+  LocalSessionSummary,
+  LocalTurnImageInput,
+  StartLocalTurnInput,
+  WorkbenchVersionRef,
+} from "../main/sessions/types"
 export type { AutomationRunEvent } from "../main/tasks/service"
 
 import type { ProviderId, ProviderStatus } from "../main/agents/types"
@@ -17,11 +25,22 @@ import type { LocalLlmProviderId } from "../main/models/catalog"
 import type { CliProviderView, EnabledCliModel } from "../main/models/cliStore"
 import type { RelayStatus } from "../main/models/relay"
 import type { EnabledLocalModel, LocalProviderView, ProviderTestResult } from "../main/models/store"
+import type {
+  DesktopAgentStreamEvent,
+  LocalSessionSummary,
+  StartLocalTurnInput,
+} from "../main/sessions/types"
 import type { AutomationRunEvent } from "../main/tasks/service"
 
 export const IPC = {
   env: "rookie:env",
   providers: "rookie:agents.providers",
+  agentsListSessions: "rookie:agents.listSessions",
+  agentsGetSessionTurns: "rookie:agents.getSessionTurns",
+  agentsStartTurn: "rookie:agents.startTurn",
+  agentsCancelTurn: "rookie:agents.cancelTurn",
+  agentsDeleteSession: "rookie:agents.deleteSession",
+  agentsEvent: "rookie:agents.event",
   automationsList: "rookie:automations.list",
   automationsUpsert: "rookie:automations.upsert",
   automationsRemove: "rookie:automations.remove",
@@ -76,6 +95,12 @@ export interface RookieDesktopBridge {
   }
   readonly agents: {
     listProviders(): Promise<ProviderStatus[]>
+    listSessions(projectId?: string): Promise<LocalSessionSummary[]>
+    getSessionTurns(sessionId: string): Promise<Array<Record<string, unknown>>>
+    startTurn(input: StartLocalTurnInput): Promise<{ sessionId: string; turnId: string }>
+    cancelTurn(sessionId: string, turnId?: string): Promise<boolean>
+    deleteSession(sessionId: string): Promise<void>
+    onEvent(listener: (event: DesktopAgentStreamEvent) => void): () => void
   }
   readonly models: {
     listProviders(): Promise<LocalProviderView[]>

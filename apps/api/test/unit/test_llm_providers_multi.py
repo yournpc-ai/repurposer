@@ -11,6 +11,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.platform.desktop_relay import DesktopRelayHub
+from app.platform import direct_mcp, studio_mcp
 from app.providers.llm import get_llm_client, price_text_tokens
 from app.providers.llm.anthropic import (
     AnthropicClient,
@@ -22,11 +23,6 @@ from app.providers.llm.base import (
     bind_reasoning_effort,
     parse_local_chat_model,
     validate_chat_model,
-)
-from app.providers.llm.cli_local import (
-    LocalCliClient,
-    _extract_tool_calls_and_prose,
-    _render_messages_prompt,
 )
 from app.providers.llm.gemini import GeminiClient, _project_messages as _gemini_project
 from app.providers.llm.openai import OpenAIClient
@@ -381,166 +377,34 @@ def test_openai_payload_handles_reasoning_vs_standard_models():
 
 
 # ---------------------------------------------------------------------------
-# Unleashed LocalCliClient tests (zero truncation + hardened parsing/buffering)
+# Studio MCP zero-credit tool catalog tests (for Desktop ACP / Claude Code)
 # ---------------------------------------------------------------------------
 
 
-def test_cli_prompt_has_zero_tool_or_param_truncation():
-    # 50 tools, each with 20 parameters, nested objects, enums, and long descriptions
-    tools = []
-    for i in range(50):
-        props = {
-            f"param_{j}": {
-                "type": "string",
-                "enum": [f"val_{i}_{j}_a", f"val_{i}_{j}_b"],
-                "description": f"Detailed parameter {j} for tool {i}",
-            }
-            for j in range(20)
-        }
-        tools.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": f"rookie_tool_{i}",
-                    "description": f"Full multi-line description for tool {i}.\nSecond line must not be dropped.",
-                    "parameters": {"type": "object", "properties": props, "required": ["param_0", "param_19"]},
-                },
-            }
-        )
+def test_studio_mcp_tools_are_registered_in_direct_mcp_and_read_skills():
+    class _FakeKey:
+        key_prefix = "rookie_mcp_12345"
 
-    prompt = _render_messages_prompt(
-        [{"role": "user", "content": "Edit my video"}],
-        tools=tools,
-        tool_choice="required",
-    )
-    assert "rookie_tool_0" in prompt
-    assert "rookie_tool_49" in prompt  # No 32-tool cap!
-    assert "param_19" in prompt  # No 12-param cap!
-    assert "val_49_19_b" in prompt  # Full enum preserved!
-    assert "Second line must not be dropped." in prompt  # Full description preserved!
-    assert "REQUIRED IN THIS TURN" in prompt
+    tool_names = {t["name"] for t in direct_mcp.tools_for(_FakeKey())}
+    for required in (
+        "rookie_read_timeline",
+        "rookie_write_timeline",
+        "rookie_preview_timeline",
+        "rookie_read_media",
+        "rookie_editor_schema",
+        "rookie_project_info",
+        "rookie_list_skills",
+        "rookie_read_skill",
+        "rookie_search_music",
+        "rookie_search_stickers",
+        "rookie_search_stock_media",
+        "rookie_list_outputs",
+    ):
+        assert required in tool_names
 
-
-def test_cli_prompt_real_editor_tools_fit_well_under_agy_limit_and_compact_old_history():
-    from app.chat.editor import EDITOR_TOOLS
-
-    specs = [
-        {
-            "type": "function",
-            "function": {
-                "name": t.name,
-                "description": t.description,
-                "parameters": t.params_model.model_json_schema() if t.params_model else {"type": "object", "properties": {}},
-            },
-        }
-        for t in EDITOR_TOOLS
-    ]
-    prompt = _render_messages_prompt(
-        [
-            {"role": "system", "content": "S" * 35_000},
-            {"role": "user", "content": "hello"},
-        ],
-        tools=specs,
-    )
-    # Every single real Rookie editor tool must be present AND total stays well under 148 KB!
-    for t in EDITOR_TOOLS:
-        assert f"`{t.name}(" in prompt
-    assert "hello" in prompt
-    assert len(prompt.encode("utf-8")) < 100_000
-
-    # When old tool results would blow past max_bytes, only old tool results are compacted;
-    # the latest user turn and tool catalog remain untouched.
-    huge_old = "Z" * 80_000
-    compacted = _render_messages_prompt(
-        [
-            {"role": "system", "content": "System prompt"},
-            {"role": "tool", "name": "old_tool", "tool_call_id": "c1", "content": huge_old},
-            {"role": "assistant", "content": "Done checking."},
-            {"role": "user", "content": "FINAL_USER_MESSAGE"},
-        ],
-        tools=specs,
-        max_bytes=70_000,
-    )
-    assert "FINAL_USER_MESSAGE" in compacted
-    assert "earlier tool output compacted" in compacted
-    assert len(compacted.encode("utf-8")) <= 70_000
-
-
-def test_cli_extract_tool_calls_handles_bare_fenced_and_preamble_hybrid():
-    # 1. Pure JSON
-    prose, calls = _extract_tool_calls_and_prose('{"tool_calls":[{"name":"get_timeline","arguments":{"v":1}}]}')
-    assert prose == ""
-    assert len(calls) == 1 and calls[0].name == "get_timeline" and calls[0].arguments == {"v": 1}
-
-    # 2. Preamble + fenced JSON
-    prose, calls = _extract_tool_calls_and_prose(
-        '我先检查当前轨道。\n```json\n{"tool_calls":[{"name":"inspect","arguments":{"a":1,}}]}\n```'
-    )
-    assert prose == "我先检查当前轨道。"
-    assert len(calls) == 1 and calls[0].name == "inspect" and calls[0].arguments == {"a": 1}
-
-    # 3. Preamble + unfenced JSON
-    prose, calls = _extract_tool_calls_and_prose(
-        'Checking assets now:\n{"tool_calls":[{"name":"list_assets","arguments":{}},{"name":"get_state","arguments":{}}]}'
-    )
-    assert prose == "Checking assets now:"
-    assert [c.name for c in calls] == ["list_assets", "get_state"]
-    assert calls[0].id != calls[1].id
-
-    # 4. Plain markdown with code block (NOT a tool call)
-    prose, calls = _extract_tool_calls_and_prose('Here is an example:\n```json\n{"hello": "world"}\n```')
-    assert calls == []
-    assert '{"hello": "world"}' in prose
-
-
-@pytest.mark.asyncio
-async def test_cli_stream_guards_midstream_tool_json_and_flushes_normal_markdown():
-    hub = DesktopRelayHub()
-    uid = uuid4()
-    ws = _FakeWebSocket()
-    conn = hub.register(uid, ws)  # type: ignore[arg-type]
-
-    chunks_to_send = [
-        "我先看一下",
-        "时间线。\n```json\n",
-        '{"tool_calls":[{"name":"read_timeline","arguments":{}}]}\n```',
-    ]
-
-    async def respond(msg: dict) -> None:
-        if msg["type"] != "cli_request":
-            return
-        req_id = msg["requestId"]
-        for c in chunks_to_send:
-            conn.handle_message({"type": "cli_delta", "requestId": req_id, "text": c})
-        conn.handle_message({
-            "type": "cli_end",
-            "requestId": req_id,
-            "text": "".join(chunks_to_send),
-            "usage": {"inputTokens": 200, "outputTokens": 30},
-        })
-
-    ws.on_send = respond
-
-    import app.providers.llm.cli_local as cli_mod
-
-    orig_hub = cli_mod.desktop_relay_hub
-    cli_mod.desktop_relay_hub = hub
-    try:
-        streamed: list[str] = []
-        called: list[str] = []
-        client = LocalCliClient(user_id=uid, cli="agy", model="gemini-4-neon-high")
-        gen = await client.generate_stream_with_tools(
-            messages=[{"role": "user", "content": "Check timeline"}],
-            tools=[{"type": "function", "function": {"name": "read_timeline", "parameters": {"type": "object"}}}],
-            on_delta=lambda d: streamed.append(d),
-            on_tool_call=lambda n: called.append(n),
-        )
-    finally:
-        cli_mod.desktop_relay_hub = orig_hub
-
-    assert "".join(streamed) == "我先看一下时间线。\n"
-    assert "tool_calls" not in "".join(streamed)
-    assert called == ["read_timeline"]
-    assert gen.content == "我先看一下时间线。"
-    assert len(gen.tool_calls) == 1
-    assert gen.tool_calls[0].name == "read_timeline"
+    skills_res = studio_mcp.list_skills()
+    assert len(skills_res["skills"]) > 0
+    first_id = skills_res["skills"][0]["skill_id"]
+    manual = studio_mcp.read_skill(studio_mcp.ReadSkillArgs(skill_id=first_id))
+    assert manual["skill_id"] == first_id
+    assert len(manual["body"]) > 50

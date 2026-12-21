@@ -31,15 +31,14 @@ class _FakeWebSocket:
 def test_validate_and_parse_local_chat_models():
     assert validate_chat_model("MiniMax-M4") == "MiniMax-M4"
     assert validate_chat_model("local:deepseek:deepseek-chat") == "local:deepseek:deepseek-chat"
-    assert validate_chat_model("cli:agy:gemini-4-neon-high") == "cli:agy:gemini-4-neon-high"
+    assert validate_chat_model("local:anthropic:claude-sonnet-4-6") == "local:anthropic:claude-sonnet-4-6"
     assert parse_local_chat_model("local:gemini:gemini-2.5-pro") == ("api_key", "gemini", "gemini-2.5-pro")
-    assert parse_local_chat_model("cli:agy:gemini-4-neon-high") == ("cli", "agy", "gemini-4-neon-high")
     assert parse_local_chat_model("MiniMax-M4") is None
 
     with pytest.raises(ValueError):
         validate_chat_model("local:evil:gpt-4")
     with pytest.raises(ValueError):
-        validate_chat_model("cli:evil:gemini")
+        validate_chat_model("cli:agy:gemini-4-neon-high")
     with pytest.raises(ValueError):
         validate_chat_model("local:openai:bad model with spaces")
 
@@ -54,14 +53,14 @@ def test_get_llm_client_routes_to_local_provider_client():
         client = get_llm_client()
         assert client.provider == "deepseek"
         assert client.model == "deepseek-chat"
-    with bind_chat_model("cli:agy:gemini-4-neon-high", user_id=uid):
+    with bind_chat_model("local:anthropic:claude-sonnet-4-6", user_id=uid):
         client = get_llm_client()
-        assert client.provider == "agy"
-        assert client.model == "gemini-4-neon-high"
+        assert client.provider == "anthropic"
+        assert client.model == "claude-sonnet-4-6"
         from app.chat.intent import intent_router
 
-        assert intent_router.client.provider == "agy"
-        assert intent_router.client.model == "gemini-4-neon-high"
+        assert intent_router.client.provider == "anthropic"
+        assert intent_router.client.model == "claude-sonnet-4-6"
 
 
 @pytest.mark.asyncio
@@ -152,41 +151,3 @@ async def test_local_model_metering_logs_tokens_and_charges_zero_credits():
     assert getattr(row, "cost_usd") == 0.0
     assert getattr(row, "prompt_tokens") == 1200
     assert getattr(row, "completion_tokens") == 350
-
-
-@pytest.mark.asyncio
-async def test_cli_relay_streams_deltas_and_returns_result():
-    hub = DesktopRelayHub()
-    uid = uuid4()
-    ws = _FakeWebSocket()
-    conn = hub.register(uid, ws)  # type: ignore[arg-type]
-
-    async def respond(msg: dict) -> None:
-        if msg["type"] != "cli_request":
-            return
-        req_id = msg["requestId"]
-        assert msg["cli"] == "agy"
-        assert msg["model"] == "gemini-4-neon-high"
-        conn.handle_message({"type": "cli_delta", "requestId": req_id, "text": "Hello "})
-        conn.handle_message({"type": "cli_delta", "requestId": req_id, "text": "from Gemini!"})
-        conn.handle_message(
-            {
-                "type": "cli_end",
-                "requestId": req_id,
-                "text": "Hello from Gemini!",
-                "usage": {"inputTokens": 42, "outputTokens": 10},
-            }
-        )
-
-    ws.on_send = respond
-    deltas: list[str] = []
-    res = await hub.run_cli_turn(
-        uid,
-        cli="agy",
-        model="gemini-4-neon-high",
-        prompt="Say hi",
-        on_delta=lambda d: deltas.append(d),
-    )
-    assert "".join(deltas) == "Hello from Gemini!"
-    assert res["text"] == "Hello from Gemini!"
-    assert res["usage"]["inputTokens"] == 42

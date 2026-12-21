@@ -25,6 +25,7 @@ import { IconButton } from "@/components/ui/icon-button-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { apiFetch } from "@/lib/api"
+import { desktopBridge, isLocalSessionId } from "@/lib/desktop"
 import {
   compactConversation,
   CONVERSATION_ACTIVITY_EVENT,
@@ -144,8 +145,26 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
     const sequence = (conversationRequests.current.get(pid) ?? 0) + 1
     conversationRequests.current.set(pid, sequence)
     try {
-      const list = await listProjectConversations(pid)
-      if (conversationRequests.current.get(pid) === sequence && Array.isArray(list)) {
+      const [cloudList, localList] = await Promise.all([
+        listProjectConversations(pid),
+        desktopBridge()?.agents?.listSessions?.(pid).catch(() => []) ?? Promise.resolve([]),
+      ])
+      const localMapped: ProjectConversationSummary[] = (localList ?? []).map((s) => ({
+        id: s.id,
+        project_id: s.projectId,
+        title: s.title,
+        created_at: s.createdAt,
+        updated_at: s.updatedAt,
+        message_count: 1,
+        has_active_job: s.running,
+        session_state: s.running ? "working" : "idle",
+        compacted: false,
+        compacted_at: null,
+      }))
+      const list = [...localMapped, ...(Array.isArray(cloudList) ? cloudList : [])].sort((a, b) =>
+        (b.updated_at ?? b.created_at).localeCompare(a.updated_at ?? a.created_at),
+      )
+      if (conversationRequests.current.get(pid) === sequence) {
         setConversationsByProject((prev) => ({ ...prev, [pid]: list }))
         settleBackgroundBusyConversations(pid, list.map((c) => c.id))
       }
@@ -159,10 +178,13 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
     if (!enabled) return
     const sequence = ++projectRequest.current
     try {
-      const res = await apiFetch(
-        "/api/v1/projects?skip=0&limit=50&include_thumbnail=false",
-        { toast: false },
-      )
+      const [res, localSessions] = await Promise.all([
+        apiFetch(
+          "/api/v1/projects?skip=0&limit=50&include_thumbnail=false",
+          { toast: false },
+        ),
+        desktopBridge()?.agents?.listSessions?.().catch(() => []) ?? Promise.resolve([]),
+      ])
       if (!res.ok) return
       const rows = (await res.json()) as {
         id?: string
@@ -173,7 +195,7 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
         updated_at?: string | null
       }[]
       if (sequence !== projectRequest.current || !Array.isArray(rows)) return
-      const parsed = rows
+      const parsed: SidebarProject[] = rows
         .filter((r): r is { id: string } & typeof r => Boolean(r?.id))
         .map((r) => ({
           id: r.id,
@@ -183,7 +205,46 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
           created_at: r.created_at ?? null,
           updated_at: r.updated_at ?? null,
         }))
-      setProjects(parsed)
+
+      const localLatestByProject = new Map<string, { title: string; updatedAt: string; createdAt: string }>()
+      for (const s of localSessions ?? []) {
+        const prev = localLatestByProject.get(s.projectId)
+        if (!prev || s.updatedAt > prev.updatedAt) {
+          localLatestByProject.set(s.projectId, {
+            title: s.title,
+            updatedAt: s.updatedAt,
+            createdAt: s.createdAt,
+          })
+        }
+      }
+      if (localLatestByProject.size === 0) {
+        setProjects(parsed)
+        return
+      }
+
+      const merged = parsed.map((p) => {
+        const local = localLatestByProject.get(p.id)
+        if (!local) return p
+        const cloudTs = p.updated_at ?? p.created_at ?? ""
+        return local.updatedAt > cloudTs ? { ...p, updated_at: local.updatedAt } : p
+      })
+      const existingIds = new Set(merged.map((p) => p.id))
+      for (const [pid, local] of localLatestByProject.entries()) {
+        if (!existingIds.has(pid)) {
+          merged.push({
+            id: pid,
+            title: local.title,
+            created_at: local.createdAt,
+            updated_at: local.updatedAt,
+          })
+        }
+      }
+      merged.sort((a, b) => {
+        const ta = Date.parse(a.updated_at ?? a.created_at ?? "") || 0
+        const tb = Date.parse(b.updated_at ?? b.created_at ?? "") || 0
+        return tb - ta
+      })
+      setProjects(merged)
     } catch {
       // Keep existing project list on transient fetch error
     }
@@ -309,13 +370,21 @@ export function ProjectConversationsTree({
       list.push(p.title ? p : { ...p, title: t("common.untitled") })
     }
     if (projectId && !seen.has(projectId)) {
-      list.push({
+      const latestConv = conversationsByProject[projectId]?.[0]
+      const entry: SidebarProject = {
         id: projectId,
-        title: t("nav.myProjects"),
-      })
+        title: latestConv?.title || t("nav.myProjects"),
+        created_at: latestConv?.created_at,
+        updated_at: latestConv?.updated_at ?? latestConv?.created_at,
+      }
+      if (latestConv && isLocalSessionId(latestConv.id)) {
+        list.unshift(entry)
+      } else {
+        list.push(entry)
+      }
     }
     return list
-  }, [projects, projectId, t])
+  }, [projects, projectId, conversationsByProject, t])
 
   // Running conversations can belong to an unopened folder, even beyond the first five.
   // The recent-project request is bounded, and loadConversations deduplicates by project.
@@ -1032,7 +1101,11 @@ export function ProjectConversationsTree({
         onConfirm={async () => {
           if (!deletingConv) return
           const target = deletingConv
-          await deleteConversation(target.id, target.project_id)
+          if (isLocalSessionId(target.id)) {
+            await desktopBridge()?.agents?.deleteSession?.(target.id)
+          } else {
+            await deleteConversation(target.id, target.project_id)
+          }
           const remaining = (
             conversationsByProject[target.project_id] ?? []
           ).filter((c) => c.id !== target.id)
