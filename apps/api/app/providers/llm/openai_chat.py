@@ -45,7 +45,7 @@ async def _pooled_client() -> AsyncIterator[httpx.AsyncClient]:
     from app.providers.llm.base import current_local_llm
 
     local = current_local_llm()
-    if local is not None:
+    if local is not None and local.kind == "api_key":
         from app.platform.desktop_relay import desktop_relay_hub
 
         transport = desktop_relay_hub.transport_for(local.user_id, local.provider)

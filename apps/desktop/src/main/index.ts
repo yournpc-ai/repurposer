@@ -341,7 +341,7 @@ function startServices(): void {
     decrypt: (enc) => safeStorage.decryptString(Buffer.from(enc, "base64")),
   }
   const notifyModels = () => {
-    if (services) sendToPage(IPC.modelsChanged, { relay: services.relay.getStatus() })
+    if (!quitting && services) sendToPage(IPC.modelsChanged, { relay: services.relay.getStatus() })
   }
   const models = new LocalProviderStore({ dataDir, cipher, onChanged: notifyModels })
   const cliModels = new LocalCliModelStore({
@@ -357,7 +357,9 @@ function startServices(): void {
     cliStore: cliModels,
     runner,
     workRoot,
-    onStatus: (status) => sendToPage(IPC.modelsChanged, { relay: status }),
+    onStatus: (status) => {
+      if (!quitting && services) sendToPage(IPC.modelsChanged, { relay: status })
+    },
   })
   services = { ledger, runner, tasks, models, cliModels, relay }
 }

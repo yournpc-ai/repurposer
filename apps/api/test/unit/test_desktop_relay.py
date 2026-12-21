@@ -58,6 +58,10 @@ def test_get_llm_client_routes_to_local_provider_client():
         client = get_llm_client()
         assert client.provider == "agy"
         assert client.model == "gemini-4-neon-high"
+        from app.chat.intent import intent_router
+
+        assert intent_router.client.provider == "agy"
+        assert intent_router.client.model == "gemini-4-neon-high"
 
 
 @pytest.mark.asyncio

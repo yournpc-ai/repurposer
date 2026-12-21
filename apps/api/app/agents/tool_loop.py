@@ -861,13 +861,21 @@ class ToolLoopAgent:
         self.tools = tools
         self.turn_timeout_seconds = turn_timeout_seconds
         self.max_iterations = max_iterations
-        self.client = client or get_llm_client()
+        self._explicit_client = client
         self.packs = packs or []
         self.service_per_call = service_per_call
         self.per_tool_breaker = per_tool_breaker
         if name in AGENTS:
             raise RuntimeError(f"Duplicate agent declaration: {name}")
         AGENTS[name] = self
+
+    @property
+    def client(self):
+        return self._explicit_client if self._explicit_client is not None else get_llm_client()
+
+    @client.setter
+    def client(self, value) -> None:
+        self._explicit_client = value
 
     @turn_trace.trace_loop()
     async def call_loop(
