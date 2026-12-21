@@ -11,7 +11,6 @@ import {
   Clapperboard,
   Copy,
   ExternalLink,
-  FolderOpen,
   Globe,
   LogIn,
   Play,
@@ -107,11 +106,15 @@ export function CommunityLeadsPane({
     }
   }
 
-  const handleRevealExtension = async () => {
-    if (!bridge?.browser?.revealExtension) return
+  const handleInstallExtension = async () => {
+    if (!bridge?.browser?.installExtension) return
     try {
-      const res = await bridge.browser.revealExtension()
-      toast.success(t("automations.browser.extFolderOpened", { path: res.path }))
+      const res = await bridge.browser.installExtension()
+      toast.success(
+        res.mode === "store"
+          ? t("automations.browser.extStoreOpened")
+          : t("automations.browser.extGuideOpened"),
+      )
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
     }
@@ -242,19 +245,19 @@ export function CommunityLeadsPane({
               description={t("automations.community.loginCardDesc", { platform: loginPlatformLabel })}
             />
             <CardFooter className="flex flex-wrap items-center gap-2">
-              {!browserStatus?.extensionConnected && bridge?.browser?.revealExtension ? (
+              {!browserStatus?.extensionConnected && bridge?.browser?.installExtension ? (
                 <Button
                   variant={loginSatisfied ? "secondary" : "primary"}
                   size="sm"
-                  icon={<FolderOpen className="size-3.5" />}
-                  onClick={() => void handleRevealExtension()}
+                  icon={<ExternalLink className="size-3.5" />}
+                  onClick={() => void handleInstallExtension()}
                 >
-                  {t("automations.browser.openExtFolder")}
+                  {t("automations.browser.installExt")}
                 </Button>
               ) : null}
               <Button
                 variant={
-                  loginSatisfied || (!browserStatus?.extensionConnected && Boolean(bridge?.browser?.revealExtension))
+                  loginSatisfied || (!browserStatus?.extensionConnected && Boolean(bridge?.browser?.installExtension))
                     ? "secondary"
                     : "primary"
                 }

@@ -404,7 +404,7 @@ function registerIpc(): void {
   handle(IPC.browserOpenLogin, (platform) => svc().browser.openLogin(v.communityPlatform(platform)))
   handle(IPC.browserLogout, (platform) => svc().browser.logout(v.communityPlatform(platform)))
   handle(IPC.browserOpenReply, (input) => svc().browser.openReplyInBrowser(v.openReplyInput(input)))
-  handle(IPC.browserRevealExtension, () => svc().browser.revealExtensionFolder())
+  handle(IPC.browserInstallExtension, () => svc().browser.openExtensionInstall())
 }
 
 /** Send to the main window only while it shows a trusted Rookie page. */
@@ -507,6 +507,7 @@ function startServices(): void {
   const extensionPath = existsSync(devExtPath) ? devExtPath : packagedExtPath
   let browser!: CommunityBrowserService
   const extensionBridge = new ExtensionBridgeServer({
+    extensionPath,
     onChanged: () => {
       if (!quitting && browser) void browser.emitStatus()
     },
@@ -515,6 +516,7 @@ function startServices(): void {
   browser = new CommunityBrowserService({
     extensionBridge,
     extensionPath,
+    storeUrl: process.env.ROOKIE_CHROME_EXTENSION_STORE_URL,
     onChanged: (status) => {
       if (!quitting) sendToPage(IPC.browserChanged, status)
     },

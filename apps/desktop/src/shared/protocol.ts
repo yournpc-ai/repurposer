@@ -6,6 +6,7 @@ export type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 export type {
   CommunityBrowserStatus,
   CommunityPlatform,
+  ExtensionInstallResult,
   OpenReplyInput,
   OpenReplyResult,
   PlatformAccessMode,
@@ -41,6 +42,7 @@ import type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 import type {
   CommunityBrowserStatus,
   CommunityPlatform,
+  ExtensionInstallResult,
   OpenReplyInput,
   OpenReplyResult,
 } from "../main/browser/communityBrowserHelpers"
@@ -106,7 +108,7 @@ export const IPC = {
   browserOpenLogin: "rookie:browser.openLogin",
   browserLogout: "rookie:browser.logout",
   browserOpenReply: "rookie:browser.openReply",
-  browserRevealExtension: "rookie:browser.revealExtension",
+  browserInstallExtension: "rookie:browser.installExtension",
   browserChanged: "rookie:browser.changed",
 } as const
 
@@ -189,7 +191,7 @@ export interface RookieDesktopBridge {
     openLogin(platform: CommunityPlatform): Promise<CommunityBrowserStatus>
     logout(platform: CommunityPlatform): Promise<CommunityBrowserStatus>
     openReply(input: OpenReplyInput): Promise<OpenReplyResult>
-    revealExtension(): Promise<{ path: string }>
+    installExtension(): Promise<ExtensionInstallResult>
     onChanged(listener: (status: CommunityBrowserStatus) => void): () => void
   }
 }

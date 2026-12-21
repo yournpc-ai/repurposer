@@ -370,7 +370,7 @@ export class TaskService {
               "",
               `当前尚未检测到可用的 **${platformLabel}** 登录态，已暂停本次巡检以避免弹窗打扰。`,
               "",
-              `- **推荐（直接复用你主 Chrome 的登录状态）**：在右侧「**社区线索**」边栏点击 **打开 Chrome 扩展目录**，到 \`chrome://extensions\` 开启开发者模式并加载该文件夹，即可零重复登录直接联动主浏览器。`,
+              `- **推荐（直接复用你主 Chrome 的登录状态）**：在右侧「**社区线索**」边栏点击 **去 Chrome 安装扩展**，按打开的引导页把高亮的扩展文件夹拖进 Chrome 即可零重复登录协同。`,
               `- **备选（独立隔离环境）**：点击右侧边栏的 **内置窗口登录 ${platformLabel}**，完成后点击 **重新运行**。`,
             ].join("\n")
             syncTurn("completed", loginMarkdown, task.platform)

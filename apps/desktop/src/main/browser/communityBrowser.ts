@@ -10,6 +10,7 @@ import {
   type BrowserScoutResult,
   type CommunityBrowserStatus,
   type CommunityPlatform,
+  type ExtensionInstallResult,
   type OpenReplyInput,
   type OpenReplyResult,
   type PlatformAccessMode,
@@ -107,12 +108,26 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+function resolveAllowedStoreUrl(raw: string | undefined): string | null {
+  if (!raw || !raw.trim()) return null
+  try {
+    const u = new URL(raw.trim())
+    if (u.protocol !== "https:") return null
+    const h = u.hostname.toLowerCase()
+    if (h === "chromewebstore.google.com" || h === "chrome.google.com") return u.toString()
+    return null
+  } catch {
+    return null
+  }
+}
+
 export interface CommunityBrowserOptions {
   extensionBridge?: ExtensionBridgeServer
   extensionPath: string
+  storeUrl?: string
   onChanged?: (status: CommunityBrowserStatus) => void
   openExternal?: (url: string) => Promise<void> | void
-  revealPath?: (path: string) => Promise<string> | void
+  showItemInFolder?: (path: string) => void
 }
 
 /**
@@ -130,17 +145,19 @@ export class CommunityBrowserService {
   private loginWindows = new Map<CommunityPlatform, BrowserWindow>()
   private readonly extensionBridge?: ExtensionBridgeServer
   private readonly extensionPath: string
+  private readonly storeUrl: string | null
   private readonly onChanged?: (status: CommunityBrowserStatus) => void
   private readonly openExternalFn: (url: string) => Promise<void> | void
-  private readonly revealPathFn: (path: string) => Promise<string> | void
+  private readonly showItemInFolderFn: (path: string) => void
   private uaConfigured = false
 
   constructor(options: CommunityBrowserOptions) {
     this.extensionBridge = options.extensionBridge
     this.extensionPath = options.extensionPath
+    this.storeUrl = resolveAllowedStoreUrl(options.storeUrl)
     this.onChanged = options.onChanged
     this.openExternalFn = options.openExternal ?? ((u) => shell.openExternal(u))
-    this.revealPathFn = options.revealPath ?? ((p) => shell.openPath(p))
+    this.showItemInFolderFn = options.showItemInFolder ?? ((p) => shell.showItemInFolder(p))
   }
 
   private getSession() {
@@ -208,9 +225,28 @@ export class CommunityBrowserService {
     return status
   }
 
-  async revealExtensionFolder(): Promise<{ path: string }> {
-    await this.revealPathFn(this.extensionPath)
-    return { path: this.extensionPath }
+  async openExtensionInstall(): Promise<ExtensionInstallResult> {
+    if (this.storeUrl) {
+      await this.openExternalFn(this.storeUrl)
+      return {
+        mode: "store",
+        target: this.storeUrl,
+        path: this.extensionPath,
+        copiedUrl: false,
+      }
+    }
+    // Guided unpacked install: copy chrome://extensions, highlight extension folder in Finder
+    // (ready for drag-and-drop), and open the local guided install webpage in Chrome.
+    clipboard.writeText("chrome://extensions")
+    this.showItemInFolderFn(this.extensionPath)
+    const installUrl = this.extensionBridge?.installGuideUrl ?? "http://127.0.0.1:47318/install"
+    await this.openExternalFn(installUrl)
+    return {
+      mode: "guided",
+      target: installUrl,
+      path: this.extensionPath,
+      copiedUrl: true,
+    }
   }
 
   async openLogin(platform: CommunityPlatform): Promise<CommunityBrowserStatus> {

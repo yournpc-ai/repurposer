@@ -138,6 +138,13 @@ export interface DesktopOpenReplyResult {
   via: "extension" | "builtin" | "external"
 }
 
+export interface DesktopExtensionInstallResult {
+  mode: "store" | "guided"
+  target: string
+  path: string
+  copiedUrl: boolean
+}
+
 export interface DesktopAutomation {
   id: string
   name: string
@@ -392,7 +399,7 @@ export interface RookieDesktopBridge {
       url: string
       commentDraft: string
     }): Promise<DesktopOpenReplyResult>
-    revealExtension?(): Promise<{ path: string }>
+    installExtension?(): Promise<DesktopExtensionInstallResult>
     onChanged(listener: (status: DesktopCommunityBrowserStatus) => void): () => void
   }
 }

@@ -45,6 +45,13 @@ export interface OpenReplyResult {
   via: "extension" | "builtin" | "external"
 }
 
+export interface ExtensionInstallResult {
+  mode: "store" | "guided"
+  target: string
+  path: string
+  copiedUrl: boolean
+}
+
 export const COMMUNITY_PARTITION = "persist:rookie-community"
 
 const YOUTUBE_LOGIN_COOKIES = new Set(["SID", "SAPISID", "__Secure-3PSID", "LOGIN_INFO"])
