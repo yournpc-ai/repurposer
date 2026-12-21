@@ -53,12 +53,15 @@ export interface DesktopCliModelOption {
   quality: number
 }
 
+export interface DesktopCliQuotaWindow {
+  label: string
+  remainingPct: number
+  resetsAt?: string
+}
+
 export interface DesktopCliQuotaBucket {
   group: string
-  fiveHourPct?: number
-  fiveHourResetsAt?: string
-  weeklyPct?: number
-  weeklyResetsAt?: string
+  windows: DesktopCliQuotaWindow[]
 }
 
 export interface DesktopCliProviderView {

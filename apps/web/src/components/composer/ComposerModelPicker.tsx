@@ -1,6 +1,7 @@
 import { useRef } from "react"
 import { useTranslation } from "react-i18next"
 
+import { DesktopModelPicker, type DesktopPickerModel } from "@/components/composer/DesktopModelPicker"
 import { ModelPicker, type ModelEffort, type PickerModel } from "@/components/ui/model-picker-clean"
 import type { useComposerModels } from "@/lib/composerModels"
 import { useDesktopShell } from "@/lib/desktop"
@@ -63,12 +64,75 @@ export function ComposerModelPicker({
   const { t } = useTranslation()
   const { isDesktop } = useDesktopShell()
   const lastExtended = useRef<ModelEffort>("xhigh")
-  const { model, catalog, localModels = [], selectModel } = selection
+  const { model, catalog, localModels = [], cliQuotas = [], refreshLocalModels, selectModel } = selection
   if (!model || !catalog?.models.length) {
     return (
       <ReasoningEffortPill
         value={effort}
         onChange={onEffortChange}
+        disabled={disabled}
+        side={side}
+        data-tour={tour}
+      />
+    )
+  }
+
+  const mediaDetailsNode = (
+    <dl className="grid gap-1.5 py-1.5 pr-2 pl-5">
+      {modalities.map((kind) => (
+        <div key={kind} className="grid grid-cols-[64px_1fr] items-baseline gap-2 text-xs">
+          <dt className="text-muted-foreground">{t(`composer.modelPicker.media.${kind}`)}</dt>
+          <dd className="m-0 text-right font-medium text-foreground">{catalog.media[kind]}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+
+  if (isDesktop) {
+    const desktopCliItems: DesktopPickerModel[] = localModels
+      .filter((item) => item.kind === "cli" || item.id.startsWith("cli:"))
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        group: item.providerName,
+        groupMeta: t("composer.modelPicker.localFreeMeta"),
+        isLocalCli: true,
+      }))
+    const desktopApiItems: DesktopPickerModel[] = localModels
+      .filter((item) => item.kind !== "cli" && !item.id.startsWith("cli:"))
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        group: t("composer.modelPicker.localGroup"),
+        groupMeta: t("composer.modelPicker.localFreeMeta"),
+        isLocalCli: false,
+      }))
+    const desktopCloudItems: DesktopPickerModel[] = catalog.models.map((id) => ({
+      id,
+      name: MODEL_PROFILES[id]?.name ?? id,
+      group: t("composer.modelPicker.cloudGroup"),
+      groupMeta: t("composer.modelPicker.cloudCreditsMeta"),
+      isLocalCli: false,
+    }))
+
+    return (
+      <DesktopModelPicker
+        models={[...desktopCliItems, ...desktopApiItems, ...desktopCloudItems]}
+        value={model}
+        onChange={selectModel}
+        quotas={cliQuotas}
+        onRefresh={refreshLocalModels ? () => refreshLocalModels(true) : undefined}
+        thinking={effort !== "low"}
+        effort={effort === "low" ? lastExtended.current : effort}
+        onThinkingChange={(enabled) => {
+          if (effort !== "low") lastExtended.current = effort
+          onEffortChange(enabled ? lastExtended.current : "low")
+        }}
+        onEffortChange={onEffortChange}
+        mediaDetails={mediaDetailsNode}
+        onManage={() =>
+          window.dispatchEvent(new CustomEvent("repurposer:open-settings", { detail: { section: "localModels" } }))
+        }
         disabled={disabled}
         side={side}
         data-tour={tour}
@@ -105,30 +169,18 @@ export function ComposerModelPicker({
   const cliItems: PickerModel[] = isDesktop
     ? localModels
         .filter((item) => item.kind === "cli" || item.id.startsWith("cli:"))
-        .map((item) => {
-          const fiveHour = item.quota?.fiveHourPct
-          const weekly = item.quota?.weeklyPct
-          const badge =
-            typeof fiveHour === "number"
-              ? t("composer.modelPicker.cliQuotaBadge", { pct: fiveHour })
-              : t("composer.modelPicker.cliBadge")
-          const captionText =
-            typeof fiveHour === "number" && typeof weekly === "number"
-              ? t("composer.modelPicker.cliQuotaRate", { fiveHour, weekly })
-              : t("composer.modelPicker.cliRate")
-          return {
-            id: item.id,
-            name: item.name,
-            icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
-            description: item.description,
-            speed: item.speed,
-            quality: item.quality,
-            cost: 0,
-            group: t("composer.modelPicker.cliGroup"),
-            badge,
-            captionText,
-          }
-        })
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
+          description: item.description,
+          speed: item.speed,
+          quality: item.quality,
+          cost: 0,
+          group: t("composer.modelPicker.cliGroup"),
+          badge: t("composer.modelPicker.cliBadge"),
+          captionText: t("composer.modelPicker.cliRate"),
+        }))
     : []
 
   const apiKeyItems: PickerModel[] = isDesktop

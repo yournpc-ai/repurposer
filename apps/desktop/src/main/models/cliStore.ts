@@ -18,12 +18,15 @@ export interface CliModelOption {
   quality: number
 }
 
+export interface CliQuotaWindow {
+  label: string
+  remainingPct: number
+  resetsAt?: string
+}
+
 export interface CliQuotaBucket {
   group: string
-  fiveHourPct?: number
-  fiveHourResetsAt?: string
-  weeklyPct?: number
-  weeklyResetsAt?: string
+  windows: CliQuotaWindow[]
 }
 
 export interface CliProviderView {
@@ -114,6 +117,15 @@ export function parseAgyModelsOutput(stdout: string): CliModelOption[] {
 
 const QUOTA_CACHE_TTL_MS = 60_000
 
+function normalizeWindowLabel(raw: string): string {
+  const trimmed = raw.trim()
+  if (/five\s*hour/i.test(trimmed)) return "5h limit"
+  if (/weekly/i.test(trimmed)) return "Weekly limit"
+  if (/daily/i.test(trimmed)) return "Daily limit"
+  if (/monthly/i.test(trimmed)) return "Monthly limit"
+  return trimmed.replace(/\s+remaining$/i, "").trim() || trimmed
+}
+
 /** Parses `agy usage` tab-separated quota output (`<group>\t<window>\t<pct>%\t<isoReset>`). */
 export function parseAgyUsageOutput(stdout: string): CliQuotaBucket[] {
   const byGroup = new Map<string, CliQuotaBucket>()
@@ -123,19 +135,19 @@ export function parseAgyUsageOutput(stdout: string): CliQuotaBucket[] {
     const cols = line.split(/\t+/)
     if (cols.length < 3) continue
     const group = cols[0]?.trim()
-    const windowLabel = cols[1]?.trim() ?? ""
+    const windowLabel = normalizeWindowLabel(cols[1] ?? "")
     const pctMatch = (cols[2]?.trim() ?? "").match(/^(\d+(?:\.\d+)?)%$/)
-    if (!group || !pctMatch) continue
-    const pct = Math.max(0, Math.min(100, Math.round(Number(pctMatch[1]))))
+    if (!group || !windowLabel || !pctMatch) continue
+    const remainingPct = Math.max(0, Math.min(100, Math.round(Number(pctMatch[1]))))
     const resetsAt = cols[3]?.trim() || undefined
 
-    const bucket = byGroup.get(group) ?? { group }
-    if (/five\s*hour|5\s*h/i.test(windowLabel)) {
-      bucket.fiveHourPct = pct
-      if (resetsAt) bucket.fiveHourResetsAt = resetsAt
-    } else if (/week|7\s*d/i.test(windowLabel)) {
-      bucket.weeklyPct = pct
-      if (resetsAt) bucket.weeklyResetsAt = resetsAt
+    const bucket = byGroup.get(group) ?? { group, windows: [] }
+    const existing = bucket.windows.find((w) => w.label === windowLabel)
+    if (existing) {
+      existing.remainingPct = remainingPct
+      existing.resetsAt = resetsAt
+    } else {
+      bucket.windows.push({ label: windowLabel, remainingPct, resetsAt })
     }
     byGroup.set(group, bucket)
   }

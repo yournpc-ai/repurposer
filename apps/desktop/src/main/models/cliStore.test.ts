@@ -65,7 +65,7 @@ test("LocalCliModelStore does not scan or enable models until explicitly authori
   }
 })
 
-test("parseAgyUsageOutput parses 5-hour and weekly quota buckets and matchQuotaForModel routes Gemini vs Claude", () => {
+test("parseAgyUsageOutput parses arbitrary quota windows and matchQuotaForModel routes Gemini vs Claude", () => {
   const sample = [
     "Gemini Models\tWeekly Limit Remaining\t88%\t2026-12-26T22:01:40Z",
     "Gemini Models\tFive Hour Limit Remaining\t91%\t2026-12-21T12:02:43Z",
@@ -76,11 +76,21 @@ test("parseAgyUsageOutput parses 5-hour and weekly quota buckets and matchQuotaF
   const quotas = parseAgyUsageOutput(sample)
   assert.equal(quotas.length, 2)
   assert.equal(quotas[0]?.group, "Gemini Models")
-  assert.equal(quotas[0]?.fiveHourPct, 91)
-  assert.equal(quotas[0]?.weeklyPct, 88)
-  assert.equal(quotas[1]?.fiveHourPct, 0)
-  assert.equal(quotas[1]?.weeklyPct, 39)
+  assert.deepEqual(
+    quotas[0]?.windows.map((w) => [w.label, w.remainingPct]),
+    [
+      ["Weekly limit", 88],
+      ["5h limit", 91],
+    ],
+  )
+  assert.deepEqual(
+    quotas[1]?.windows.map((w) => [w.label, w.remainingPct]),
+    [
+      ["Weekly limit", 39],
+      ["5h limit", 0],
+    ],
+  )
 
-  assert.equal(matchQuotaForModel("gemini-4-neon-high", quotas)?.fiveHourPct, 91)
-  assert.equal(matchQuotaForModel("claude-opus-5-5-high", quotas)?.fiveHourPct, 0)
+  assert.equal(matchQuotaForModel("gemini-4-neon-high", quotas)?.group, "Gemini Models")
+  assert.equal(matchQuotaForModel("claude-opus-5-5-high", quotas)?.group, "Claude and GPT models")
 })

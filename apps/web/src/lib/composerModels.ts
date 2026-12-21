@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 
 import { apiFetch } from "@/lib/api"
-import { desktopBridge, type DesktopEnabledLocalModel } from "@/lib/desktop"
+import { desktopBridge, type DesktopCliQuotaBucket, type DesktopEnabledLocalModel } from "@/lib/desktop"
 
 export interface ComposerModelCatalog {
   models: string[]
@@ -17,6 +17,8 @@ const modelChangedEvent = "repurposer:chat-model-changed"
 export interface ComposerModelSelection {
   catalog: ComposerModelCatalog | null
   localModels?: DesktopEnabledLocalModel[]
+  cliQuotas?: DesktopCliQuotaBucket[]
+  refreshLocalModels?: (force?: boolean) => Promise<void>
   model: string | null | undefined
   selectModel: (id: string) => void
 }
@@ -24,6 +26,7 @@ export interface ComposerModelSelection {
 export function useComposerModels(): ComposerModelSelection {
   const [catalog, setCatalog] = useState<ComposerModelCatalog | null>(null)
   const [localModels, setLocalModels] = useState<DesktopEnabledLocalModel[]>([])
+  const [cliQuotas, setCliQuotas] = useState<DesktopCliQuotaBucket[]>([])
   const [preference, setPreference] = useState<string | null>(null)
 
   useEffect(() => {
@@ -53,10 +56,11 @@ export function useComposerModels(): ComposerModelSelection {
     let unsubscribe: (() => void) | undefined
     if (desktopModels) {
       const refreshLocal = () => {
-        void desktopModels
-          .listEnabled()
-          .then((list) => {
-            if (!controller.signal.aborted) setLocalModels(list)
+        void Promise.all([desktopModels.listEnabled(), desktopModels.listCliProviders(false)])
+          .then(([list, providers]) => {
+            if (controller.signal.aborted) return
+            setLocalModels(list)
+            setCliQuotas(providers.flatMap((p) => (p.installed && p.quotas ? p.quotas : [])))
           })
           .catch(() => undefined)
       }
@@ -72,6 +76,21 @@ export function useComposerModels(): ComposerModelSelection {
     }
   }, [])
 
+  async function refreshLocalModels(force = false) {
+    const desktopModels = desktopBridge()?.models
+    if (!desktopModels) return
+    try {
+      const [providers, list] = await Promise.all([
+        desktopModels.listCliProviders(force),
+        desktopModels.listEnabled(),
+      ])
+      setLocalModels(list)
+      setCliQuotas(providers.flatMap((p) => (p.installed && p.quotas ? p.quotas : [])))
+    } catch {
+      /* Ignore refresh errors. */
+    }
+  }
+
   function selectModel(id: string) {
     setPreference(id)
     try {
@@ -85,5 +104,5 @@ export function useComposerModels(): ComposerModelSelection {
   const validCloud = Boolean(preference && catalog?.models.includes(preference))
   const validLocal = Boolean(preference && localModels.some((m) => m.id === preference))
   const model = validCloud || validLocal ? preference : catalog?.default_model
-  return { catalog, localModels, model, selectModel }
+  return { catalog, localModels, cliQuotas, refreshLocalModels, model, selectModel }
 }

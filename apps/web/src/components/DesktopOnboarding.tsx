@@ -605,7 +605,7 @@ export function DesktopOnboarding() {
                         <div className="grid gap-2">
                           {cliList.map((m) => {
                             const active = selection.model === m.id
-                            const fiveHour = m.quota?.fiveHourPct
+                            const primaryWin = m.quota?.windows.find((w) => /5h/i.test(w.label)) ?? m.quota?.windows[0]
                             return (
                               <button
                                 key={m.id}
@@ -622,9 +622,9 @@ export function DesktopOnboarding() {
                                   <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                                     <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
                                     <span className="truncate">{m.name}</span>
-                                    {typeof fiveHour === "number" ? (
+                                    {primaryWin ? (
                                       <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
-                                        {t("composer.modelPicker.cliQuotaBadge", { pct: fiveHour })}
+                                        {t("composer.modelPicker.leftPct", { pct: primaryWin.remainingPct })}
                                       </span>
                                     ) : null}
                                   </div>
