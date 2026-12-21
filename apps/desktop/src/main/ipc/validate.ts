@@ -123,3 +123,24 @@ export function optionalAuthToken(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 8192) fail("Invalid session token")
   return value
 }
+
+export function cliProviderId(value: unknown): ProviderId {
+  return PROVIDERS.includes(value as ProviderId) ? (value as ProviderId) : fail("Invalid CLI provider")
+}
+
+export function saveCliProviderInput(value: unknown): { provider: ProviderId; enabledModels: string[] } {
+  const v = (value ?? {}) as Record<string, unknown>
+  const provider = cliProviderId(v.provider)
+  if (!Array.isArray(v.enabledModels) || v.enabledModels.length > 20) fail("Invalid enabledModels")
+  const enabledModels = v.enabledModels.map((item) => {
+    if (typeof item !== "string" || item.trim().length === 0 || item.length > 128) fail("Invalid model id")
+    return item.trim()
+  })
+  return { provider, enabledModels }
+}
+
+export function optionalModelId(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined
+  if (typeof value !== "string" || value.length > 128) fail("Invalid model id")
+  return value.trim()
+}

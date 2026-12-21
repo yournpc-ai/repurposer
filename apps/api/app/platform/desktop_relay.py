@@ -45,12 +45,19 @@ class _PendingCall:
     done: bool = False
 
 
+@dataclass
+class _PendingCliCall:
+    events: asyncio.Queue[tuple[str, Any]] = field(default_factory=asyncio.Queue)
+    done: bool = False
+
+
 class _DesktopConnection:
     def __init__(self, user_id: UUID, websocket: WebSocket) -> None:
         self.user_id = user_id
         self.connection_id = uuid.uuid4().hex
         self.websocket = websocket
         self.pending: dict[str, _PendingCall] = {}
+        self.pending_cli: dict[str, _PendingCliCall] = {}
         self._send_lock = asyncio.Lock()
         self.closed = False
 
@@ -70,11 +77,45 @@ class _DesktopConnection:
                 call.done = True
                 call.chunks.put_nowait(err)
         self.pending.clear()
+        for cli_call in list(self.pending_cli.values()):
+            if not cli_call.done:
+                cli_call.done = True
+                cli_call.events.put_nowait(("error", err))
+        self.pending_cli.clear()
 
     def handle_message(self, msg: dict[str, Any]) -> None:
         msg_type = msg.get("type")
         req_id = msg.get("requestId")
         if not isinstance(req_id, str):
+            return
+        if msg_type in {"cli_delta", "cli_end", "cli_error"}:
+            cli_call = self.pending_cli.get(req_id)
+            if cli_call is None:
+                return
+            if msg_type == "cli_delta":
+                text = msg.get("text")
+                if isinstance(text, str) and text and not cli_call.done:
+                    cli_call.events.put_nowait(("delta", text))
+            elif msg_type == "cli_end":
+                if not cli_call.done:
+                    cli_call.done = True
+                    cli_call.events.put_nowait(
+                        (
+                            "end",
+                            {
+                                "text": str(msg.get("text") or ""),
+                                "structured": msg.get("structured"),
+                                "usage": msg.get("usage") if isinstance(msg.get("usage"), dict) else None,
+                            },
+                        )
+                    )
+                self.pending_cli.pop(req_id, None)
+            elif msg_type == "cli_error":
+                detail = str(msg.get("error") or "Local CLI run failed")
+                if not cli_call.done:
+                    cli_call.done = True
+                    cli_call.events.put_nowait(("error", LLMError(detail, user_key="provider_unavailable")))
+                self.pending_cli.pop(req_id, None)
             return
         call = self.pending.get(req_id)
         if call is None:
@@ -133,6 +174,69 @@ class DesktopRelayHub:
 
     def transport_for(self, user_id: UUID, provider: str) -> httpx.AsyncBaseTransport:
         return LocalDesktopTransport(self, user_id, provider)
+
+    async def run_cli_turn(
+        self,
+        user_id: UUID,
+        *,
+        cli: str,
+        model: str,
+        prompt: str,
+        json_schema: dict[str, Any] | None = None,
+        on_delta=None,
+        timeout_s: float = 240.0,
+    ) -> dict[str, Any]:
+        conn = self.get(user_id)
+        if conn is None:
+            raise LLMError(
+                "Rookie Desktop local CLI tunnel is offline. Open Rookie Desktop and retry.",
+                user_key="provider_unavailable",
+            )
+        request_id = uuid.uuid4().hex
+        call = _PendingCliCall()
+        conn.pending_cli[request_id] = call
+        try:
+            await conn.send_json(
+                {
+                    "type": "cli_request",
+                    "requestId": request_id,
+                    "cli": cli,
+                    "model": model,
+                    "prompt": prompt,
+                    "jsonSchema": json_schema,
+                }
+            )
+            deadline = asyncio.get_running_loop().time() + timeout_s
+            while True:
+                remaining = max(0.5, deadline - asyncio.get_running_loop().time())
+                kind, payload = await asyncio.wait_for(call.events.get(), timeout=remaining)
+                if kind == "delta":
+                    if on_delta is not None:
+                        res = on_delta(payload)
+                        if asyncio.iscoroutine(res):
+                            await res
+                elif kind == "end":
+                    return payload
+                elif kind == "error":
+                    raise payload
+        except TimeoutError as exc:
+            conn.pending_cli.pop(request_id, None)
+            if not conn.closed:
+                try:
+                    await conn.send_json({"type": "cli_cancel", "requestId": request_id})
+                except Exception:  # noqa: BLE001
+                    pass
+            raise LLMError("Local CLI turn timed out.", user_key="provider_unavailable") from exc
+        except asyncio.CancelledError:
+            conn.pending_cli.pop(request_id, None)
+            if not conn.closed:
+                try:
+                    await conn.send_json({"type": "cli_cancel", "requestId": request_id})
+                except Exception:  # noqa: BLE001
+                    pass
+            raise
+        finally:
+            conn.pending_cli.pop(request_id, None)
 
 
 desktop_relay_hub = DesktopRelayHub()

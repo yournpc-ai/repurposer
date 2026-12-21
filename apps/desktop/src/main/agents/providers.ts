@@ -47,6 +47,16 @@ const AGY_RESEARCH_SETTINGS = {
   },
 }
 
+const AGY_CHAT_SETTINGS = {
+  toolPermission: "request-review",
+  agentMode: "",
+  artifactReviewPolicy: "always-proceed",
+  permissions: {
+    allow: [],
+    deny: ["command(*)", "write_file(*)", "read_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
+  },
+}
+
 const AGY_SILENT_STEPS = new Set(["user_input", "finish", "agent_response"])
 
 export function createAgyParser(): StreamParser {
@@ -116,11 +126,12 @@ export const agyAdapter: ProviderAdapter = {
   versionArgs: ["-version"],
   envPrefixes: ["AGY_", "GEMINI_", "GOOGLE_"],
   buildArgs(req: AgentRunRequest) {
+    const settingsObj = req.access === "chat" ? AGY_CHAT_SETTINGS : AGY_RESEARCH_SETTINGS
     const args = [
       "-p", safePrompt(req.prompt),
       "--output-format", "stream-json",
       "--print-timeout", `${Math.max(1, Math.floor(req.timeoutSec))}s`,
-      "--settings", JSON.stringify(AGY_RESEARCH_SETTINGS),
+      "--settings", JSON.stringify(settingsObj),
     ]
     if (req.jsonSchema) args.push("--json-schema", JSON.stringify(req.jsonSchema))
     if (req.model) args.push("--model", req.model)

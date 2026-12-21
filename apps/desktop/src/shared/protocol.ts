@@ -5,14 +5,16 @@ export type { AgentEvent, ProviderId, ProviderStatus } from "../main/agents/type
 export type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 export type { Automation, AutomationInput, AutomationRun, DaySummary, LeadPatch, LeadRecord } from "../main/ledger/store"
 export type { LocalLlmProviderId, LocalModelSpec } from "../main/models/catalog"
+export type { CliModelOption, CliProviderView, EnabledCliModel } from "../main/models/cliStore"
 export type { RelayStatus } from "../main/models/relay"
 export type { EnabledLocalModel, LocalProviderView, ProviderTestResult } from "../main/models/store"
 export type { AutomationRunEvent } from "../main/tasks/service"
 
-import type { ProviderStatus } from "../main/agents/types"
+import type { ProviderId, ProviderStatus } from "../main/agents/types"
 import type { AuthSession, OAuthProvider } from "../main/auth/desktopAuth"
 import type { Automation, AutomationInput, AutomationRun, DaySummary, LeadPatch, LeadRecord } from "../main/ledger/store"
 import type { LocalLlmProviderId } from "../main/models/catalog"
+import type { CliProviderView, EnabledCliModel } from "../main/models/cliStore"
 import type { RelayStatus } from "../main/models/relay"
 import type { EnabledLocalModel, LocalProviderView, ProviderTestResult } from "../main/models/store"
 import type { AutomationRunEvent } from "../main/tasks/service"
@@ -37,13 +39,23 @@ export const IPC = {
   modelsListProviders: "rookie:models.listProviders",
   modelsSaveProvider: "rookie:models.saveProvider",
   modelsTestProvider: "rookie:models.testProvider",
+  modelsListCliProviders: "rookie:models.listCliProviders",
+  modelsSaveCliProvider: "rookie:models.saveCliProvider",
+  modelsTestCliProvider: "rookie:models.testCliProvider",
+  modelsLaunchCliLogin: "rookie:models.launchCliLogin",
   modelsListEnabled: "rookie:models.listEnabled",
   modelsRelayStatus: "rookie:models.relayStatus",
   modelsSyncAuth: "rookie:models.syncAuth",
   modelsChanged: "rookie:models.changed",
 } as const
 
-export type DesktopAppAction = "new-project" | "open-settings" | "toggle-sidebar" | "go-back" | "go-forward"
+export type DesktopAppAction =
+  | "new-project"
+  | "open-settings"
+  | "open-search"
+  | "toggle-sidebar"
+  | "go-back"
+  | "go-forward"
 
 export interface DesktopEnv {
   isDesktop: true
@@ -73,7 +85,11 @@ export interface RookieDesktopBridge {
       enabledModels?: string[]
     }): Promise<LocalProviderView>
     testProvider(provider: LocalLlmProviderId): Promise<ProviderTestResult>
-    listEnabled(): Promise<EnabledLocalModel[]>
+    listCliProviders(forceRefresh?: boolean): Promise<CliProviderView[]>
+    saveCliProvider(input: { provider: ProviderId; enabledModels: string[] }): Promise<CliProviderView>
+    testCliProvider(provider: ProviderId, model?: string): Promise<ProviderTestResult>
+    launchCliLogin(provider: ProviderId): Promise<void>
+    listEnabled(): Promise<Array<(EnabledLocalModel & { kind: "api_key" }) | (EnabledCliModel & { kind: "cli" })>>
     relayStatus(): Promise<RelayStatus>
     syncAuth(token: string | null): Promise<void>
     onChanged(listener: (payload: { relay: RelayStatus }) => void): () => void

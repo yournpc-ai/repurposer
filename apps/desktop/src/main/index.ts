@@ -27,6 +27,7 @@ import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth
 import * as v from "./ipc/validate"
 import { Ledger } from "./ledger/store"
 import { installAppMenu } from "./menu"
+import { LocalCliModelStore } from "./models/cliStore"
 import { LocalModelRelay } from "./models/relay"
 import { LocalProviderStore, type SecretCipher } from "./models/store"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
@@ -51,6 +52,7 @@ let services: {
   runner: AgentRunner
   tasks: TaskService
   models: LocalProviderStore
+  cliModels: LocalCliModelStore
   relay: LocalModelRelay
 } | null = null
 let shutdown: "none" | "pending" | "done" = "none"
@@ -249,7 +251,28 @@ function registerIpc(): void {
     return saved
   })
   handle(IPC.modelsTestProvider, (provider) => svc().models.testProvider(v.localLlmProviderId(provider)))
-  handle(IPC.modelsListEnabled, () => svc().models.listEnabledModels())
+  handle(IPC.modelsListCliProviders, (forceRefresh) => svc().cliModels.listProviders(forceRefresh === true))
+  handle(IPC.modelsSaveCliProvider, async (input) => {
+    const saved = await svc().cliModels.saveProvider(v.saveCliProviderInput(input))
+    svc().relay.refreshConnection()
+    return saved
+  })
+  handle(IPC.modelsTestCliProvider, (provider, model) =>
+    svc().cliModels.testProvider(v.cliProviderId(provider), v.optionalModelId(model)),
+  )
+  handle(IPC.modelsLaunchCliLogin, (provider) => {
+    svc().cliModels.launchLogin(v.cliProviderId(provider))
+  })
+  handle(IPC.modelsListEnabled, async () => {
+    const [apiModels, cliModels] = await Promise.all([
+      Promise.resolve(svc().models.listEnabledModels()),
+      svc().cliModels.listEnabledModels(),
+    ])
+    return [
+      ...cliModels.map((m) => ({ ...m, kind: "cli" as const })),
+      ...apiModels.map((m) => ({ ...m, kind: "api_key" as const })),
+    ]
+  })
   handle(IPC.modelsRelayStatus, () => svc().relay.getStatus())
   handle(IPC.modelsSyncAuth, (token) => {
     svc().relay.syncAuth(v.optionalAuthToken(token))
@@ -321,12 +344,22 @@ function startServices(): void {
     if (services) sendToPage(IPC.modelsChanged, { relay: services.relay.getStatus() })
   }
   const models = new LocalProviderStore({ dataDir, cipher, onChanged: notifyModels })
+  const cliModels = new LocalCliModelStore({
+    dataDir,
+    workRoot,
+    runner,
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+    onChanged: notifyModels,
+  })
   const relay = new LocalModelRelay({
     apiOrigin: config.apiOrigin,
     store: models,
+    cliStore: cliModels,
+    runner,
+    workRoot,
     onStatus: (status) => sendToPage(IPC.modelsChanged, { relay: status }),
   })
-  services = { ledger, runner, tasks, models, relay }
+  services = { ledger, runner, tasks, models, cliModels, relay }
 }
 
 /** Stop running agents and close the ledger before the process exits. Always finishes. */

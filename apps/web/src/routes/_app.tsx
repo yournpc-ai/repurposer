@@ -12,6 +12,7 @@ import { createServerFn } from "@tanstack/react-start"
 import { useAuth } from "@/lib/auth-context"
 import { desktopBridge, useDesktopShell } from "@/lib/desktop"
 import { AppSidebar, SIDEBAR_COOKIE_NAME } from "@/components/app-sidebar"
+import { DesktopCommandSearch } from "@/components/DesktopCommandSearch"
 import { DesktopTopBar } from "@/components/DesktopTopBar"
 import { StudioHeader } from "@/components/StudioHeader"
 import { StudioHeaderProvider } from "@/components/StudioHeaderContext"
@@ -85,6 +86,7 @@ function AppLayout() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(
     sidebarCookie === null ? true : sidebarCookie,
   )
+  const [searchOpen, setSearchOpen] = useState(false)
   const toggleDesktopSidebar = useCallback(() => {
     setDesktopSidebarOpen((prev) => {
       const next = !prev
@@ -93,13 +95,27 @@ function AppLayout() {
     })
   }, [])
 
-  // Native menu actions sent from Electron main process (Cmd+N, Cmd+,, Cmd+B, Back/Forward).
+  // Global Cmd+K / Ctrl+K shortcut for desktop command search.
+  useEffect(() => {
+    if (!isDesktop) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        setSearchOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [isDesktop])
+
+  // Native menu actions sent from Electron main process (Cmd+N, Cmd+,, Cmd+B, Cmd+K, Back/Forward).
   useEffect(() => {
     if (!isDesktop) return
     const app = desktopBridge()?.app
     if (!app) return
     return app.onAction((action) => {
       if (action === "open-settings") openSettings("personal")
+      else if (action === "open-search") setSearchOpen(true)
       else if (action === "new-project") void navigate({ to: "/home" })
       else if (action === "toggle-sidebar") toggleDesktopSidebar()
       else if (action === "go-back") window.history.back()
@@ -141,6 +157,12 @@ function AppLayout() {
         <DesktopTopBar
           sidebarExpanded={desktopSidebarOpen}
           onToggleSidebar={toggleDesktopSidebar}
+          onOpenSearch={() => setSearchOpen(true)}
+        />
+        <DesktopCommandSearch
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          onOpenSettings={(sec) => openSettings(sec ?? "personal")}
         />
         <div className="flex min-h-0 min-w-0 flex-1">
           <AppSidebar

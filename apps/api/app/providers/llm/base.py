@@ -44,31 +44,40 @@ _reasoning_effort_var: contextvars.ContextVar[ReasoningEffort | None] = contextv
 
 CLOUD_CHAT_MODELS = frozenset({"MiniMax-M4", "DeepSeek-Flash", "MiniMax-M3.1-Flash"})
 LOCAL_LLM_PROVIDERS = frozenset({"minimax", "deepseek", "gemini", "openai"})
+LOCAL_CLI_PROVIDERS = frozenset({"agy", "claude-code"})
 _LOCAL_MODEL_RE = re.compile(r"^local:(minimax|deepseek|gemini|openai):([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})$")
+_CLI_MODEL_RE = re.compile(r"^cli:(agy|claude-code):([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})$")
 
 
 @dataclass(frozen=True)
 class LocalLlmBinding:
     user_id: UUID
-    provider: Literal["minimax", "deepseek", "gemini", "openai"]
+    kind: Literal["api_key", "cli"]
+    provider: Literal["minimax", "deepseek", "gemini", "openai", "agy", "claude-code"]
     model: str
 
     @property
     def full_id(self) -> str:
-        return f"local:{self.provider}:{self.model}"
+        prefix = "cli" if self.kind == "cli" else "local"
+        return f"{prefix}:{self.provider}:{self.model}"
 
 
-def parse_local_chat_model(model: str | None) -> tuple[Literal["minimax", "deepseek", "gemini", "openai"], str] | None:
+def parse_local_chat_model(
+    model: str | None,
+) -> tuple[Literal["api_key", "cli"], Literal["minimax", "deepseek", "gemini", "openai", "agy", "claude-code"], str] | None:
     if not isinstance(model, str):
         return None
     m = _LOCAL_MODEL_RE.match(model)
-    if not m:
-        return None
-    return m.group(1), m.group(2)  # type: ignore[return-value]
+    if m:
+        return "api_key", m.group(1), m.group(2)  # type: ignore[return-value]
+    c = _CLI_MODEL_RE.match(model)
+    if c:
+        return "cli", c.group(1), c.group(2)  # type: ignore[return-value]
+    return None
 
 
 def validate_chat_model(value: str) -> str:
-    if value in CLOUD_CHAT_MODELS or _LOCAL_MODEL_RE.match(value):
+    if value in CLOUD_CHAT_MODELS or _LOCAL_MODEL_RE.match(value) or _CLI_MODEL_RE.match(value):
         return value
     raise ValueError(f"Unsupported chat_model: {value!r}")
 
@@ -90,9 +99,11 @@ def current_local_llm() -> LocalLlmBinding | None:
 def bind_chat_model(model: str | None, *, user_id: UUID | None = None):
     parsed = parse_local_chat_model(model)
     if parsed is not None and user_id is not None:
-        provider, inner_model = parsed
+        kind, provider, inner_model = parsed
         model_token = _chat_model_var.set(inner_model)
-        local_token = _local_llm_var.set(LocalLlmBinding(user_id=user_id, provider=provider, model=inner_model))
+        local_token = _local_llm_var.set(
+            LocalLlmBinding(user_id=user_id, kind=kind, provider=provider, model=inner_model)
+        )
         try:
             yield
         finally:

@@ -41,6 +41,8 @@ const PROVIDER_GLYPH: Record<string, string> = {
   deepseek: "D",
   gemini: "G",
   openai: "O",
+  agy: "A",
+  "claude-code": "C",
 }
 
 export function ComposerModelPicker({
@@ -100,22 +102,41 @@ export function ComposerModelPicker({
     }
   })
 
-  const localItems: PickerModel[] = isDesktop
-    ? localModels.map((item) => ({
-        id: item.id,
-        name: item.name,
-        icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
-        description: item.description,
-        speed: item.speed,
-        quality: item.quality,
-        cost: 0,
-        group: t("composer.modelPicker.localGroup"),
-        badge: t("composer.modelPicker.localBadge"),
-        captionText: t("composer.modelPicker.localKeyRate"),
-      }))
+  const cliItems: PickerModel[] = isDesktop
+    ? localModels
+        .filter((item) => item.kind === "cli" || item.id.startsWith("cli:"))
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
+          description: item.description,
+          speed: item.speed,
+          quality: item.quality,
+          cost: 0,
+          group: t("composer.modelPicker.cliGroup"),
+          badge: t("composer.modelPicker.cliBadge"),
+          captionText: t("composer.modelPicker.cliRate"),
+        }))
     : []
 
-  const models = [...cloudItems, ...localItems]
+  const apiKeyItems: PickerModel[] = isDesktop
+    ? localModels
+        .filter((item) => item.kind !== "cli" && !item.id.startsWith("cli:"))
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
+          description: item.description,
+          speed: item.speed,
+          quality: item.quality,
+          cost: 0,
+          group: t("composer.modelPicker.localGroup"),
+          badge: t("composer.modelPicker.localBadge"),
+          captionText: t("composer.modelPicker.localKeyRate"),
+        }))
+    : []
+
+  const models = [...cloudItems, ...cliItems, ...apiKeyItems]
 
   return (
     <ModelPicker

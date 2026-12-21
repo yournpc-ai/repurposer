@@ -2,8 +2,8 @@
 
 export type ProviderId = "agy" | "claude-code"
 
-/** Least-privilege profile for a run. `research` = web search/read only, no shell, no file writes. */
-export type AccessProfile = "research"
+/** Least-privilege profile for a run. `research` = web search/read only; `chat` = pure text reasoning, no local tools. */
+export type AccessProfile = "research" | "chat"
 
 export interface AgentRunRequest {
   provider: ProviderId

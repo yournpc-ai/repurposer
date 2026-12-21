@@ -300,7 +300,9 @@ async def fold_conversation_usage(
     provider = accrued.get("provider")
     model = accrued.get("model")
     model = model or get_llm_client().model
-    is_local = accrued.get("source") == "local" or (isinstance(model, str) and model.startswith("local:"))
+    is_local = accrued.get("source") == "local" or (
+        isinstance(model, str) and (model.startswith("local:") or model.startswith("cli:"))
+    )
     if is_local:
         cost = 0.0
     elif accrued.get("cost_usd") is not None:

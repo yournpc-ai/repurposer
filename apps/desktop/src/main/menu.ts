@@ -64,6 +64,7 @@ export function installAppMenu(handlers: AppMenuHandlers): void {
       label: "View",
       submenu: [
         { label: "Toggle Sidebar", accelerator: "CmdOrCtrl+B", click: () => onAction("toggle-sidebar") },
+        { label: "Search…", accelerator: "CmdOrCtrl+K", click: () => onAction("open-search") },
         { label: "Back", accelerator: isMac ? "Cmd+[" : "Alt+Left", click: () => onAction("go-back") },
         { label: "Forward", accelerator: isMac ? "Cmd+]" : "Alt+Right", click: () => onAction("go-forward") },
         { type: "separator" },

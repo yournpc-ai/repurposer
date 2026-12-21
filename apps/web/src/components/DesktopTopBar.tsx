@@ -1,9 +1,9 @@
 "use client"
 
-import type { CSSProperties } from "react"
+import { useEffect, useRef, useState, type CSSProperties } from "react"
 import { useRouterState } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
-import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/ui/icons"
+import { ArrowLeft, ArrowRight, PanelLeft, Search } from "@/components/ui/icons"
 
 import { CreditsPill } from "@/components/credits/CreditsPill"
 import { NotificationBell } from "@/components/notifications/NotificationBell"
@@ -14,15 +14,27 @@ import { WorkbenchTabStrip } from "@/components/workbench/WorkbenchPane"
 import { useDesktopShell } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
 
+function currentHistoryIndex(): number {
+  if (typeof window === "undefined") return 0
+  const state = window.history.state as { __TSR_index?: unknown; key?: unknown } | null
+  if (state && typeof state.__TSR_index === "number" && Number.isFinite(state.__TSR_index)) {
+    return state.__TSR_index
+  }
+  return 0
+}
+
 export function DesktopTopBar({
   sidebarExpanded,
   onToggleSidebar,
+  onOpenSearch,
 }: {
   sidebarExpanded: boolean
   onToggleSidebar: () => void
+  onOpenSearch: () => void
 }) {
   const { t } = useTranslation()
   const { platform } = useDesktopShell()
+  const locationHref = useRouterState({ select: (state) => state.location.href })
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const onProjectChat = /^\/projects\/[^/]+/.test(pathname)
   const { left, actions, hideNotifications } = useStudioHeaderSlot()
@@ -31,19 +43,45 @@ export function DesktopTopBar({
   const workbenchOpen = Boolean(workbench?.isOpen)
   const isMac = platform === "darwin"
 
-  const navBtn =
-    "desktop-no-drag grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground active:bg-white/[0.09]"
+  // Track forward/back availability from TanStack Router's monotonic history index.
+  const baseIndexRef = useRef<number | null>(null)
+  const maxIndexRef = useRef<number>(0)
+  const [navState, setNavState] = useState({ canBack: false, canForward: false })
+
+  useEffect(() => {
+    const sync = () => {
+      const idx = currentHistoryIndex()
+      if (baseIndexRef.current === null) {
+        baseIndexRef.current = idx
+        maxIndexRef.current = idx
+      } else if (idx > maxIndexRef.current) {
+        maxIndexRef.current = idx
+      }
+      setNavState({
+        canBack: idx > baseIndexRef.current,
+        canForward: idx < maxIndexRef.current,
+      })
+    }
+    sync()
+    window.addEventListener("popstate", sync)
+    return () => window.removeEventListener("popstate", sync)
+  }, [locationHref])
+
+  const iconBtn =
+    "desktop-no-drag grid size-7 shrink-0 place-items-center rounded-full text-foreground/75 transition-colors hover:bg-foreground/[0.08] hover:text-foreground active:bg-foreground/[0.12]"
+  const disabledArrowBtn =
+    "desktop-no-drag grid size-7 shrink-0 place-items-center rounded-full text-foreground/25 !cursor-default"
 
   return (
     <header
       data-slot="desktop-topbar"
       className="desktop-drag-region desktop-chrome relative z-30 flex h-10 shrink-0 items-center justify-between gap-2 select-none"
     >
-      {/* Left chrome: macOS traffic-light clearance + sidebar toggle + history arrows */}
+      {/* Left chrome: macOS traffic-light clearance + sidebar toggle + history arrows + search */}
       <div
         className={cn(
-          "flex shrink-0 items-center gap-1 transition-[width] duration-300",
-          isMac ? "pl-[78px]" : "pl-2.5",
+          "flex shrink-0 items-center gap-1.5 transition-[width] duration-300",
+          isMac ? "pl-[88px]" : "pl-3",
           sidebarExpanded ? "w-[240px] pr-2" : "pr-1",
         )}
       >
@@ -59,47 +97,74 @@ export function DesktopTopBar({
             aria-label={t(sidebarExpanded ? "a11y.toggleSidebar" : "a11y.openSidebar")}
             aria-expanded={sidebarExpanded}
             onClick={onToggleSidebar}
-            className={navBtn}
+            className={iconBtn}
           >
             <PanelLeft className="size-4" />
           </button>
         </Tooltip>
+
         <Tooltip
           content={t("desktopShell.goBack")}
           shortcut={isMac ? "⌘[" : "Alt+←"}
           side="bottom"
           offset={6}
           delay={300}
+          disabled={!navState.canBack}
         >
           <button
             type="button"
             aria-label={t("desktopShell.goBack")}
-            onClick={() => window.history.back()}
-            className={navBtn}
+            disabled={!navState.canBack}
+            onClick={() => {
+              if (navState.canBack) window.history.back()
+            }}
+            className={navState.canBack ? iconBtn : disabledArrowBtn}
           >
-            <ArrowLeft className="size-3.5" />
+            <ArrowLeft className="size-4" />
           </button>
         </Tooltip>
+
         <Tooltip
           content={t("desktopShell.goForward")}
           shortcut={isMac ? "⌘]" : "Alt+→"}
           side="bottom"
           offset={6}
           delay={300}
+          disabled={!navState.canForward}
         >
           <button
             type="button"
             aria-label={t("desktopShell.goForward")}
-            onClick={() => window.history.forward()}
-            className={navBtn}
+            disabled={!navState.canForward}
+            onClick={() => {
+              if (navState.canForward) window.history.forward()
+            }}
+            className={navState.canForward ? iconBtn : disabledArrowBtn}
           >
-            <ArrowRight className="size-3.5" />
+            <ArrowRight className="size-4" />
+          </button>
+        </Tooltip>
+
+        <Tooltip
+          content={t("desktopShell.searchTitle")}
+          shortcut={isMac ? "⌘K" : "Ctrl+K"}
+          side="bottom"
+          offset={6}
+          delay={300}
+        >
+          <button
+            type="button"
+            aria-label={t("desktopShell.searchTitle")}
+            onClick={onOpenSearch}
+            className={iconBtn}
+          >
+            <Search className="size-[15px]" />
           </button>
         </Tooltip>
       </div>
 
       {/* Workspace breadcrumb (project routes only — pages with their own H1 stay uncluttered) */}
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pr-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pl-1 pr-2">
         {left ? (
           <div
             data-slot="studio-header-left"

@@ -8,7 +8,13 @@ import type { AuthUser } from "@/lib/auth"
  */
 export type DesktopPlatform = "darwin" | "win32" | "linux"
 export type DesktopOAuthProvider = "google" | "github"
-export type DesktopAppAction = "new-project" | "open-settings" | "toggle-sidebar" | "go-back" | "go-forward"
+export type DesktopAppAction =
+  | "new-project"
+  | "open-settings"
+  | "open-search"
+  | "toggle-sidebar"
+  | "go-back"
+  | "go-forward"
 export type DesktopProviderId = "agy" | "claude-code"
 export type DesktopLocalLlmProviderId = "minimax" | "deepseek" | "gemini" | "openai"
 
@@ -39,9 +45,31 @@ export interface DesktopLocalProviderView {
   lastTest: DesktopProviderTestResult | null
 }
 
+export interface DesktopCliModelOption {
+  id: string
+  name: string
+  description: string
+  speed: number
+  quality: number
+}
+
+export interface DesktopCliProviderView {
+  id: DesktopProviderId
+  name: string
+  installed: boolean
+  path?: string
+  version?: string
+  enabledModels: string[]
+  availableModels: DesktopCliModelOption[]
+  lastTest: DesktopProviderTestResult | null
+  loginCommand: string
+  installUrl: string
+}
+
 export interface DesktopEnabledLocalModel {
   id: string
-  provider: DesktopLocalLlmProviderId
+  kind?: "api_key" | "cli"
+  provider: DesktopLocalLlmProviderId | DesktopProviderId
   providerName: string
   model: string
   name: string
@@ -177,6 +205,10 @@ export interface RookieDesktopBridge {
       enabledModels?: string[]
     }): Promise<DesktopLocalProviderView>
     testProvider(provider: DesktopLocalLlmProviderId): Promise<DesktopProviderTestResult>
+    listCliProviders(forceRefresh?: boolean): Promise<DesktopCliProviderView[]>
+    saveCliProvider(input: { provider: DesktopProviderId; enabledModels: string[] }): Promise<DesktopCliProviderView>
+    testCliProvider(provider: DesktopProviderId, model?: string): Promise<DesktopProviderTestResult>
+    launchCliLogin(provider: DesktopProviderId): Promise<void>
     listEnabled(): Promise<DesktopEnabledLocalModel[]>
     relayStatus(): Promise<DesktopRelayStatus>
     syncAuth(token: string | null): Promise<void>
