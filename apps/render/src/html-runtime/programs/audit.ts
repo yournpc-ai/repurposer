@@ -28,8 +28,11 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 export function auditProgram(input: unknown) {
   const {kind, source} = programSubmission.parse(input);
   const ast = parse(source, { ecmaVersion: "latest", sourceType: "module" });
-  if (!ast.body.some(s => s.type === "ExportNamedDeclaration" && s.declaration?.type === "FunctionDeclaration"
-    && s.declaration.id?.name === "render" && !s.declaration.generator))
+  const hasExportedRender = ast.body.some(s => s.type === "ExportNamedDeclaration" && s.declaration?.type === "FunctionDeclaration"
+    && s.declaration.id?.name === "render" && !s.declaration.generator);
+  const hasTopLevelRender = !hasExportedRender && ast.body.some(s => s.type === "FunctionDeclaration"
+    && s.id?.name === "render" && !s.generator);
+  if (!hasExportedRender && !hasTopLevelRender)
     throw new Error("Export a render(ctx) function");
 
   function checkLiteral(value:unknown) {
@@ -83,7 +86,7 @@ export function auditProgram(input: unknown) {
     }
   }
   visit(ast);
-  return {kind, source, sha256:hash(source)};
+  return {kind, source, sha256:hash(source), needsExportShim: hasTopLevelRender};
 }
 
 // Scene descriptors and mount validation may resolve the same module many times.
@@ -91,8 +94,9 @@ const compiled = new Map<string, {source:string; sha256:string; asset_path:strin
 export function compileProgram(program: ReturnType<typeof auditProgram>) {
   const cached = compiled.get(program.sha256);
   if (cached) return cached;
+  const compileSource = program.needsExportShim ? `${program.source}\nexport { render };\n` : program.source;
   const source = buildSync({
-    stdin: {contents:program.source, resolveDir:fileURLToPath(new URL("../../../", import.meta.url)), sourcefile:"scene.mjs"},
+    stdin: {contents:compileSource, resolveDir:fileURLToPath(new URL("../../../", import.meta.url)), sourcefile:"scene.mjs"},
     write:false, platform:"browser", target:"chrome120", bundle:true, format:"esm", minify:true,
     legalComments:"inline", logLevel:"silent",
   }).outputFiles[0].text;
@@ -260,6 +264,23 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
             speechActive: () => false,
           },
           measureText,
+          spring: (delaySec = 0, opts) => {
+            const dt = localTime - (Number.isFinite(delaySec) ? delaySec : 0);
+            if (dt <= 0) return 0;
+            const spec = opts && typeof opts === "object" ? opts : { stiffness: 260, damping: 24, mass: 1 };
+            const gen = window.__ROOKIE_AUDIT_LIBS__.motion.spring({ keyframes: [0, 1], ...spec });
+            const res = gen.next(dt * 1000);
+            return Number.isFinite(res.value) ? res.value : 1;
+          },
+          mixColor: (from, to, p) => {
+            const m = window.__ROOKIE_AUDIT_LIBS__.motion;
+            return m.mixColor(from, to)(m.clamp(0, 1, Number.isFinite(p) ? p : 0));
+          },
+          keyframes: (times, values, opts) => {
+            const m = window.__ROOKIE_AUDIT_LIBS__.motion;
+            const ease = typeof opts?.ease === "string" ? (m[opts.ease] || m.easeOut) : opts?.ease;
+            return m.transform([...times], [...values], { ...(ease ? { ease } : {}), ...(opts?.clamp !== undefined ? { clamp: opts.clamp } : {}) })(localTime);
+          },
           rand: (seed) => smokeRng(seed ?? 1337),
           noise2D: (x, y) => Math.sin(x * 1.7 + y * 2.3) * 0.5,
           root: ctx2d ?? el,

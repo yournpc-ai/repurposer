@@ -177,12 +177,11 @@ class InsertAudioArgs(OnsetWindow):
 
     @model_validator(mode="after")
     def one_audio_source(self):
-        if sum(value is not None for value in (self.source_id, self.music_id, self.sfx_slug)) != 1:
-            raise ValueError("Specify exactly one source_id, music_id or sfx_slug")
-        if self.role == "dialogue" and not self.source_id:
-            raise ValueError("Dialogue requires a recording source_id")
-        if self.narration_alignment_id and not self.source_id:
-            raise ValueError("Aligned dialogue requires a fixed source_id.")
+        has_recording = self.source_id is not None or self.narration_alignment_id is not None
+        if sum(bool(value) for value in (has_recording, self.music_id is not None, self.sfx_slug is not None)) != 1:
+            raise ValueError("Specify exactly one source_id (or narration_alignment_id), music_id or sfx_slug")
+        if self.role == "dialogue" and not has_recording:
+            raise ValueError("Dialogue requires a recording source_id or narration_alignment_id")
         if self.role == "music" and (self.sfx_slug or self.narration_alignment_id):
             raise ValueError("A music bed requires an audio source without narration alignment.")
         if self.captions and not self.narration_alignment_id:
@@ -1936,7 +1935,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_program",
-        "Create or replace audited motion graphics (html/svg/canvas2d/webgl) in place — either a full-canvas scene stage (omit layout) or a clickable local component (layout in canvas px or '%', optional parent_clip_id) — using ctx (localTime/localDuration/localFrame/localProgress, state/onDispose, theme, safeArea, audio, measureText, assets/assetMeta via asset_ids, frame-synced videos via video_slots / <div data-video-slot>, libs {motion, d3, rough, THREE}, rand/noise2D). Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update in place.",
+        "Create or replace audited motion graphics (html/svg/canvas2d/webgl) in place — either a full-canvas scene stage (omit layout) or a clickable local component (layout in canvas px or '%', optional parent_clip_id) — using ctx (localTime/localDuration/localFrame/localProgress, spring/mixColor/keyframes, state/onDispose, theme, safeArea, audio, measureText, assets/assetMeta via asset_ids, frame-synced videos via video_slots / <div data-video-slot>, libs {d3, rough, motion, THREE}, rand/noise2D). HTML uses offline Tailwind CSS v4 utilities + global @theme tokens for styling (reserve inline style for per-frame animated values). Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update in place.",
         TrackEdit[InsertProgramArgs], "insertProgram",
     ),
     _editor_tool("insert_shape", "Place a vector annotation, geometric graphic, or Lucide UI icon in a canvas box (px or explicit '%' strings). Set rough for seeded hand drawing. Path coordinates are local pixels.",
@@ -2499,7 +2498,7 @@ async def _track_insert_source(db, project, args, sources):
     from app.models.tables import SourceSnapshot
 
     is_visual = isinstance(args, (InsertVisualArgs, BurstSourceItem))
-    reference = args.asset_id if is_visual else (args.music_id or args.sfx_slug)
+    reference = args.asset_id if is_visual else (args.music_id or args.sfx_slug or args.narration_alignment_id)
     key = (type(args), args.source_id, reference)
     if key in sources:
         return sources[key]
@@ -2536,8 +2535,17 @@ async def _track_insert_source(db, project, args, sources):
         source = await snapshot_music_track(db, track, owner_id=project.user_id)
     else:
         from app.tools.video.library_sfx import freeze_library_sfx
-        source = (await freeze_library_sfx(db, project, args.sfx_slug) if args.sfx_slug
-                  else await db.get(SourceSnapshot, args.source_id))
+        if args.sfx_slug:
+            source = await freeze_library_sfx(db, project, args.sfx_slug)
+        elif args.source_id is not None:
+            source = await db.get(SourceSnapshot, args.source_id)
+        elif args.narration_alignment_id is not None:
+            from app.tools.video.alignment_store import ready_alignment
+            _, source, _ = await ready_alignment(
+                db, owner_id=project.user_id, alignment_id=args.narration_alignment_id
+            )
+        else:
+            source = None
         _require_audio_source(source, project)
     sources[key] = source
     return source

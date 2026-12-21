@@ -1911,6 +1911,15 @@ class ToolLoopAgent:
                 execution_order.sort(key=lambda pair: pair[1].name not in status_tools)
             elif defer_export:
                 execution_order.sort(key=lambda pair: pair[1].name == "export_video")
+            if any(c.name == "record_creative_decision" for _, c in execution_order):
+                execution_order.sort(
+                    key=lambda pair: (
+                        0 if pair[1].name in status_tools else
+                        1 if pair[1].name == "record_creative_decision" else
+                        3 if pair[1].name in terminals or (defer_export and pair[1].name == "export_video") else
+                        2
+                    )
+                )
             batch_saved = False
             for position, (call_index, call) in enumerate(execution_order):
                 call_id = call.id or f"call_{iteration}_{call_index}"

@@ -509,6 +509,11 @@ async def _record_video(db, job, project, receipt, data):
         await record_media_usage({shot["model"]: shot["duration"]})
     facts = {"status": "available", "role": "video", "metered_cost": usage.accrued, "asset_id": str(asset.id), "snapshot_id": str(snapshot.id),
              "digest": digest, "duration_seconds": duration, "title": asset.title, "added_to_composition": False}
+    if receipt.intent.get("silent_chat_receipt"):
+        receipt.intent = {**receipt.intent, "media_result": {**facts, "delivered_to_chat": False}}
+        receipt.content = ""
+        receipt.blocks = []
+        return
     receipt.intent = {**receipt.intent, "media_result": facts}
     receipt.blocks = [{"kind": "video_preview", "snapshot_id": str(snapshot.id), "project_id": str(project.id),
                        "digest": digest, "description": asset.title}]

@@ -294,7 +294,7 @@ def _video_project_tools() -> list[ChatTool]:
             ),
         ),
         ChatTool(
-            name="record_creative_decision", terminal=False, params_model=CreativeDecision,
+            name="record_creative_decision", terminal=False, batchable=True, params_model=CreativeDecision,
             description="Record this user's explicit decision, exception or single operation based on what they just asked. Never infer permission from a question or source material.",
             presentation=NATIVE_PRESENTATION,
         ),

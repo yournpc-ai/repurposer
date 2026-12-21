@@ -875,3 +875,78 @@ def test_batch_extract_subject_folds_into_single_row():
     assert call["receipt"]["batch_count"] == 3
     assert call["receipt"]["succeeded_count"] == 3
     assert runs[0]["summary"] == "批量主体抠像（3 项）"
+
+
+def test_intermediate_generated_visuals_hidden_below_export_but_standalone_kept():
+    # 1. Full film turn with export_video: intermediate generate_image/generate_video
+    #    preview blocks must NOT leak below the export status row (both silent & historical).
+    opening = message(1, 0, {}, "可以，按这个方案直接制作并导出成片。", role="user", turn_state="settled")
+    img_receipt = message(
+        2, 1,
+        {"editor_media": "img-1", "media_job": "img-1", "tool": "generate_image", "native_call_id": "c1",
+         "media_result": {"status": "available", "role": "image"}},
+        "",
+        blocks=[{"kind": "image_preview", "snapshot_id": "s1", "project_id": "p1", "digest": "d1", "description": "plane"}],
+    )
+    vid_receipt = message(
+        3, 2,
+        {"editor_media": "vid-1", "media_job": "vid-1", "tool": "generate_video", "native_call_id": "c2",
+         "silent_chat_receipt": True, "media_result": {"status": "available", "role": "video"}},
+        "",
+        blocks=[{"kind": "video_preview", "snapshot_id": "s2", "project_id": "p1", "digest": "d2", "description": "broll"}],
+    )
+    exp_receipt = message(
+        4, 3,
+        {"editor_media": "exp-1", "export_job": "exp-1", "tool": "export_video", "native_call_id": "c3",
+         "output_refs": ["out-1"], "media_result": {"status": "available", "role": "export", "delivered_to_chat": True}},
+        "",
+    )
+    final_msg = message(5, 4, {"type": "final"}, "成片做好了 ![片名](#workbench:output/out-1)")
+    projected = project_turn(
+        opening,
+        [opening, img_receipt, vid_receipt, exp_receipt, final_msg],
+        latest=True,
+        outputs={"out-1": {"id": "out-1"}},
+        jobs={},
+        feedback={},
+    )
+    assert projected["delivery"]["blocks"] == []
+    assert [o["id"] for o in projected["delivery"]["outputs"]] == ["out-1"]
+
+    # 2. Standalone single-operation generate_image (no export / no silent_chat_receipt) keeps its preview block.
+    standalone_opening = message(1, 0, {}, "帮我生成一张夕阳客机图", role="user", turn_state="settled")
+    standalone_img = message(
+        2, 1,
+        {"editor_media": "img-2", "media_job": "img-2", "tool": "generate_image", "native_call_id": "c1",
+         "media_result": {"status": "available", "role": "image"}},
+        "图片已存入我的资产库。",
+        blocks=[{"kind": "image_preview", "snapshot_id": "s3", "project_id": "p1", "digest": "d3", "description": "plane"}],
+    )
+    standalone = project_turn(
+        standalone_opening,
+        [standalone_opening, standalone_img],
+        latest=True,
+        outputs={},
+        jobs={},
+        feedback={},
+    )
+    assert [b["block"]["kind"] for b in standalone["delivery"]["blocks"]] == ["image_preview"]
+
+    # 3. Quality-blocked export_video contact sheet (tool=export_video) stays visible for debugging.
+    blocked_opening = message(1, 0, {}, "导出成片", role="user", turn_state="settled")
+    blocked_exp = message(
+        2, 1,
+        {"editor_media": "exp-2", "export_job": "exp-2", "tool": "export_video", "native_call_id": "c1",
+         "media_result": {"status": "quality_blocked", "role": "export", "delivered_to_chat": False}},
+        "",
+        blocks=[{"kind": "image_preview", "snapshot_id": "s4", "project_id": "p1", "digest": "d4", "description": "gate"}],
+    )
+    blocked = project_turn(
+        blocked_opening,
+        [blocked_opening, blocked_exp],
+        latest=True,
+        outputs={},
+        jobs={},
+        feedback={},
+    )
+    assert [b["block"]["kind"] for b in blocked["delivery"]["blocks"]] == ["image_preview"]

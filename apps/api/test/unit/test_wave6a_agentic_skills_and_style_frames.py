@@ -354,6 +354,74 @@ def test_wave7b_tailwind_default_and_talking_head_craft_defaults():
     assert "56–72px" in ad
     assert "narration-and-evidence-craft" in ad
 
+    assert "勿每帧用 `ctx.root.innerHTML` 重建槽位" not in th
+    assert "fixed integer seed" in src_desc and "roughjs" in src_desc
+
+
+@pytest.mark.asyncio
+async def test_style_frame_passes_optional_theme_style_into_video_spec():
+    from app.editing.styles import CompositionStyle
+    from app.tools.video.style_frames import render_png
+
+    args = StyleFrameArgs(
+        width=1280,
+        height=720,
+        at_seconds=2.0,
+        intent="00:02 · Warm paper diagram",
+        kind="html",
+        source="export function render(ctx){ return `<div class='w-full h-full bg-bg text-ink'>ok</div>`; }",
+        style=CompositionStyle(theme="light", canvas_bg="#F7F1E3", accent_color="#C84B31"),
+    )
+    captured: dict = {}
+
+    class _FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"frames": [{"frame": 0, "png": "AA=="}]}
+
+    class _FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, *, json, headers):
+            captured["spec"] = json["spec"]
+            return _FakeResp()
+
+    with (
+        patch("app.tools.video.style_frames.audited_program", new=AsyncMock(return_value={"sha256": "a" * 64})),
+        patch("app.tools.video.style_frames.ensure_font_resources", new=AsyncMock()),
+        patch("app.tools.video.style_frames.httpx.AsyncClient", return_value=_FakeClient()),
+    ):
+        await render_png(args, {}, uuid4(), uuid4())
+
+    assert captured["spec"]["background"] == "#F7F1E3"
+    assert captured["spec"]["style"]["theme"] == "light"
+    assert captured["spec"]["style"]["canvas_bg"] == "#F7F1E3"
+    assert captured["spec"]["style"]["accent"] == "#C84B31"
+
+
+def test_insert_audio_accepts_alignment_without_source_id_and_record_decision_batchable():
+    from app.chat.editor import InsertAudioArgs
+
+    aligned = InsertAudioArgs(
+        narration_alignment_id=uuid4(),
+        role="dialogue",
+        captions=True,
+        start_seconds=0.0,
+    )
+    assert aligned.source_id is None and aligned.narration_alignment_id is not None
+
+    # Verify record_creative_decision is batchable so approval + configure_timeline run cleanly in one batch.
+    import inspect
+    from app.chat import turn_tools as tt
+    src = inspect.getsource(tt)
+    assert 'name="record_creative_decision", terminal=False, batchable=True' in src
+
 
 @pytest.mark.asyncio
 async def test_export_video_cover_frame_contract_and_custom_poster_preservation():

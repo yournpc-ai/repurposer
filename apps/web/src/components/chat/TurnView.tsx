@@ -231,14 +231,16 @@ export function TurnView({
       {work && <WorkFold work={work} status={turn.status} hydrated={hydrated} restored={restored?.work} paused={preview?.paused} />}
       {delivery && (
         <>
-          <AnchorCards
-            outputs={
-              turn.final_reply?.text
-                ? delivery.outputs.filter((o) => !embeddedWorkbenchIds(turn.final_reply!.text, "output").has(o.id))
-                : delivery.outputs
-            }
-            onOpen={onOpen}
-          />
+          {turn.status !== "working" && turn.status !== "streaming_final" && (
+            <AnchorCards
+              outputs={
+                turn.final_reply?.text
+                  ? delivery.outputs.filter((o) => !embeddedWorkbenchIds(turn.final_reply!.text, "output").has(o.id))
+                  : delivery.outputs
+              }
+              onOpen={onOpen}
+            />
+          )}
           {delivery.blocks.map(({ message_id, block }, index) => {
             const key = `${message_id}-${index}`
             if (block.kind === "director_script") return null

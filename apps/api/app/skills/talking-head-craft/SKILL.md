@@ -23,5 +23,5 @@ metadata:
 ## 空间与镜头纪律（与 `narration-and-evidence-craft` 配合）
 - **满幅 A-roll 是信任锚点**：真人口播的感染力来自眼神与面部细节，默认敢给满幅近景/中景 A-roll（同机位跳剪可用 3 档克制景别微跳 `1.00x / 1.08–1.12x / 1.22–1.28x` 且锁齐眼线）。切忌像幻灯片一样把讲者长期关进空底小方框、上方再放一句复读底部字幕的大字。
 - **证据舞台、蒙版转场与 PiP 协同**：需要 A/B-Roll 全屏交换、J/L-Cut 声画抢拍、蒙版转场、伴随 PiP（圆框/破框/分屏）与多点逐拍揭示时，同批加载 `narration-and-evidence-craft` 组合调度。
-- **动态抠像 `extract_subject` 零秒对齐**：单帧 `extract_subject(at_seconds=...)` 透明 PNG 仅用于风格帧或 1–2 秒定格强调；持续说话必须用活视频。动态抠像返回的透明 WebM **自身从 `0.0s` 起播**，叠回主轨 `[S, E]` 时务必传 `source_start_seconds=0.0`、`muted=True`、`fit="contain"` 且不加矩形边框；`insert_program` 使用 `<div data-video-slot>` 时首次挂载后仅更新样式与 `transform`，勿每帧用 `ctx.root.innerHTML` 重建槽位。
+- **动态抠像 `extract_subject` 零秒对齐**：单帧 `extract_subject(at_seconds=...)` 透明 PNG 仅用于风格帧或 1–2 秒定格强调；持续说话必须用活视频。动态抠像返回的透明 WebM **自身从 `0.0s` 起播**，叠回主轨 `[S, E]` 时务必传 `source_start_seconds=0.0`、`muted=True`、`fit="contain"` 且不加矩形边框。
 - **走心卸妆留白与高效收敛**：关键观点独白与情绪收尾敢于撤掉包装与 B-roll，回归满幅纯净真人、眼神与简洁字幕；商业转化收口则让清晰结论与行动入口落稳。同工种尽量批量 `items=[...]` 提交，1–2 轮 `preview()` 收敛再整片审片。

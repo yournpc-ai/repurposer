@@ -5,6 +5,10 @@ import type { Turn } from "./store/threadReducer"
 import { TurnView } from "./TurnView"
 
 vi.mock("./rows/MessageActionBar", () => ({ MessageActionBar: () => <div data-testid="actions" /> }))
+vi.mock("./AnchorCards", () => ({
+  AnchorCards: ({ outputs }: { outputs: Array<{ id: string }> }) =>
+    outputs.length > 0 ? <div data-testid="anchor-cards">{outputs.map((o) => o.id).join(",")}</div> : null,
+}))
 vi.mock("./rows/UserMessage", () => ({ UserBubble: () => <div /> }))
 vi.mock("./rows/AssistantText", () => ({ AssistantText: ({ text }: { text: string }) => <p>{text}</p> }))
 const turn: Turn = {
@@ -94,4 +98,59 @@ it("tracks exact visible Unicode code points on streaming replies for Stop trunc
   )
   const replyEl = dom.container.querySelector("[data-visible-chars]")!
   expect(Number(replyEl.getAttribute("data-visible-chars"))).toBe(Array.from(bulk).length)
+})
+
+it("does not flash fallback AnchorCards above final reply while export turn is working or streaming", () => {
+  const out = { id: "out-1" } as unknown as NonNullable<Turn["delivery"]>["outputs"][number]
+  const workingTurn: Turn = {
+    ...turn,
+    status: "working",
+    final_reply: undefined,
+    delivery: { blocks: [], outputs: [out], candidates: [] },
+  }
+  const dom = render(<TurnView turn={workingTurn} hydrated={false} onOpen={() => {}} onSelect={() => {}} />)
+  expect(dom.queryByTestId("anchor-cards")).toBeNull()
+
+  dom.rerender(
+    <TurnView
+      turn={{
+        ...workingTurn,
+        status: "streaming_final",
+        final_reply: { role: "final", message_id: "m1", text: "成片做好了，", streaming: true },
+      }}
+      hydrated={false}
+      onOpen={() => {}}
+      onSelect={() => {}}
+    />,
+  )
+  expect(dom.queryByTestId("anchor-cards")).toBeNull()
+
+  // Once settled, inline-embedded output stays deduplicated; unembedded output falls back cleanly.
+  dom.rerender(
+    <TurnView
+      turn={{
+        ...workingTurn,
+        status: "completed",
+        final_reply: { role: "final", message_id: "m1", text: "成片做好了\n\n![成片](#workbench:output/out-1)" },
+      }}
+      hydrated={false}
+      onOpen={() => {}}
+      onSelect={() => {}}
+    />,
+  )
+  expect(dom.queryByTestId("anchor-cards")).toBeNull()
+
+  dom.rerender(
+    <TurnView
+      turn={{
+        ...workingTurn,
+        status: "completed",
+        final_reply: { role: "final", message_id: "m1", text: "成片做好了（未内联嵌入）" },
+      }}
+      hydrated={false}
+      onOpen={() => {}}
+      onSelect={() => {}}
+    />,
+  )
+  expect(dom.getByTestId("anchor-cards").textContent).toBe("out-1")
 })

@@ -41,40 +41,34 @@ metadata:
 - **反 PPT 翻页感**：严禁连续多幕套用“固定左上白字页眉 + 居中单图卡 + 缓慢 crossfade”。通过景别反差、满幅巨号数字推近、动势切镜与纵深视差驱动叙事；落定后保持极克制焦点游走或微呼吸，不入场即钉死。
 - **停帧即海报四层结构**：结论式眉题与主标题（写判断而非图型名）、Hero KPI 或主图+侧栏榜单（宽屏高密镜头）、克制峰值标注（Top-2/3 或起止点）、底部低对比来源口径行。
 
-## 四、3 段极简 D3 几何起手式（替换成当前项目语义色即可）
-优先 `kind="svg"` + `libs.d3` 保证矢量锐利，所有生长与高亮由 `localTime` / `localProgress` 配合缓动（如 `quarticOut`）帧精确驱动，前 25%–40% 完成错峰生长，后 60% 留足阅读。
+## 四、3 段通用 D3 几何起手式（`kind="html"` 内嵌 `<svg>` 与 `kind="svg"` 通用）
+`ctx.libs.d3` 在 `html` 与 `svg` 中全量可用：**用 D3 承担比例尺、弧线、平滑曲线、树图与力导向的数学/路径计算，直接输出坐标或 `d` 路径喂给内嵌 `<svg>`**（无需绑定 `kind="svg"` 的 `d3.select(ctx.root)`）。所有生长与高亮由 `localTime` / `localProgress` 帧精确驱动，前 25%–40% 错峰生长，后 60% 留足阅读。
 
 ```js
-// 1) 可数等距横档柱（1 档 = unit 单位，每 5 档加微刻度点）
-const g = d3.select(ctx.root).append("g");
-const ticks = Math.round(val / unit), step = 6;
-for (let k = 0; k < Math.round(ticks * ease); k++) {
-  const y = baseY - k * step;
-  g.append("line").attr("x1", x).attr("x2", x + barW).attr("y1", y).attr("y2", y)
-   .attr("stroke", isHero ? ACCENT : INK_SEC).attr("stroke-width", k % 5 === 4 ? 2.4 : 1.4);
-}
+// 1) 比例尺 + 可数等距横档柱（html 内嵌 <svg> 直接拼出精准坐标）
+const d3 = ctx.libs.d3;
+const x = d3.scaleBand().domain(items.map(d => d.k)).range([80, 1120]).padding(0.28);
+const y = d3.scaleLinear().domain([0, d3.max(items, d => d.v)]).range([560, 80]);
+const bars = items.map(d => {
+  const top = y(d.v * ease), h = 560 - top;
+  return `<rect x="${x(d.k)}" y="${top}" width="${x.bandwidth()}" height="${h}" fill="${d.hero ? ACCENT : INK_SEC}"/>`;
+}).join("");
 ```
 
 ```js
-// 2) 100 刻度机械表盘环（按占比点亮前 N 根放射刻度）
-const active = Math.round(pct * ease);
-for (let i = 0; i < 100; i++) {
-  const a = -Math.PI / 2 + (i / 100) * Math.PI * 2;
-  const r1 = i % 10 === 0 ? R - 18 : R - 11;
-  g.append("line")
-   .attr("x1", cx + Math.cos(a) * r1).attr("y1", cy + Math.sin(a) * r1)
-   .attr("x2", cx + Math.cos(a) * R).attr("y2", cy + Math.sin(a) * R)
-   .attr("stroke", i < active ? ACCENT : HAIRLINE).attr("stroke-width", i % 10 === 0 ? 2.4 : 1.3);
-}
+// 2) 精确圆弧 / 100 刻度表盘环（d3.arc 直接产出矢量 path d）
+const d3 = ctx.libs.d3;
+const arcPath = d3.arc().innerRadius(150).outerRadius(182).startAngle(0).endAngle(Math.PI * 2 * pct * ease)();
+const ring = `<g transform="translate(260,260)"><path d="${arcPath}" fill="${ACCENT}"/></g>`;
 ```
 
 ```js
-// 3) 哑铃对比（前后/双模型跃迁）+ 右侧增量标注
-const x = d3.scaleLinear().domain([0, maxV]).range([leftX, rightX]);
-const x0 = x(before), x1 = x(before + (after - before) * ease);
-g.append("line").attr("x1", x0).attr("x2", x1).attr("y1", y).attr("y2", y).attr("stroke", ACCENT).attr("stroke-width", 3);
-g.append("circle").attr("cx", x0).attr("cy", y).attr("r", 6).attr("fill", SURFACE).attr("stroke", INK_SEC).attr("stroke-width", 2);
-g.append("circle").attr("cx", x1).attr("cy", y).attr("r", 7.5).attr("fill", ACCENT);
+// 3) 平滑趋势曲线 / 哑铃连线（d3.line + curveCatmullRom 消除手算折角）
+const d3 = ctx.libs.d3;
+const sx = d3.scalePoint().domain(pts.map(d => d.q)).range([90, 1100]);
+const sy = d3.scaleLinear().domain([minV, maxV]).range([420, 60]);
+const lineD = d3.line().x(d => sx(d.q)).y(d => sy(d.v)).curve(d3.curveCatmullRom.alpha(0.5))(pts);
+const svgLine = `<path d="${lineD}" fill="none" stroke="${ACCENT}" stroke-width="3.5"/>`;
 ```
 
 ## 五、零翻车硬底线
