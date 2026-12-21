@@ -1,6 +1,6 @@
 # API Specification
 
-> Status: Current API reference (2026-10-25). Route and schema code remains the field-level source of truth; discrepancies must be checked against the current router before client implementation.
+> Status: Current API reference (2026-12-21). Route and schema code remains the field-level source of truth; discrepancies must be checked against the current router before client implementation.
 
 ## 1. Basics
 
@@ -349,9 +349,13 @@ The Agent issues native calls through the Chat turn. Generation and export pin t
 
 ## 9. Output management
 
-GET /api/v1/outputs/{output_id} reads an owned Output. GET /api/v1/outputs/{output_id}/playback resolves the owned playback or download location. POST /api/v1/outputs/{output_id}/poster resolves its poster. DELETE /api/v1/outputs/{output_id} checks pending publication before deletion.
-
-POST /api/v1/outputs/{output_id}/regenerate accepts eligible output types and sends an owned Output mention to the project conversation. Its response contains message_id and conversation_id. Editing a delivered video proceeds from its pinned version through Chat.
+- `GET /api/v1/outputs/{output_id}` reads an owned Output (resolving `files.video`, `files.image`, `files.poster`, and `publishing.cover_image_url`).
+- `GET /api/v1/outputs/{output_id}/playback` resolves the owned playback or download location (`?download=true`).
+- `POST /api/v1/outputs/{output_id}/poster` returns the bespoke cover PNG (`files.poster` / `publishing.cover_image_url`) when present, or deterministically extracts a real frame poster otherwise.
+- `GET /api/v1/outputs/{output_id}/poster/download` returns a presigned download URL and `.png`/`.jpg` filename for the standalone cover image.
+- `POST /api/v1/outputs/{output_id}/share`, `DELETE /api/v1/outputs/{output_id}/share`, and public `GET /api/v1/outputs/shared/{share_token}` manage login-free shareable video pages (`/v/{share_token}`) with OG poster metadata.
+- `DELETE /api/v1/outputs/{output_id}` checks pending publication before deletion.
+- `POST /api/v1/outputs/{output_id}/regenerate` accepts eligible output types and sends an owned Output mention to the project conversation (`message_id`, `conversation_id`). Editing a delivered video proceeds from its pinned version through Chat.
 
 ## 10. Music Library
 
@@ -391,7 +395,7 @@ DELETE /api/v1/music/{music_id}
 
 ## 11. Video export
 
-The Agent calls export_video for the selected CompositionVersion. ExportJob owns the render claim, object verification, wallet settlement and final Output. review_video reads that Output, and deliver_video writes its reviewed reference to the conversation.
+The Agent calls `export_video(cover_frame? | cover_snapshot_id?)` for the previewed `CompositionVersion`. When `cover_frame` is provided, the API renders an audited standalone cover PNG at the composition's exact dimensions and `@theme` tokens via the warm Chromium pool, binds it to `Output.files.poster` and `Output.publishing.cover_image_url`, and instructs the renderer to embed it losslessly into the MP4 header (`attached_pic`). `ExportJob` owns the render claim, object verification, wallet settlement, and final `Output`, which auto-attaches to the original Chat receipt on completion. `review_video(output_id=...)` can review any delivered Output.
 
 ## 12. Chat
 

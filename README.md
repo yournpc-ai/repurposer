@@ -4,10 +4,10 @@ Repurposer is a professional AI video editor operated through natural language. 
 
 Complex edits should grow from a few composable actions. Four capabilities serve this editing loop:
 
-- **Native Tools** inspect sources, edit tracks, clips, objects and audio, preview a version and deliver it. Composition edits use `apply_composition_edits` to save an immutable `CompositionVersion`.
-- **Motion and playback** use HTML and frame-addressable Chromium (CDP) for native compositions. Motion Math drives typography, masks and transitions. [Rendering contract](docs/RENDERING.md)
-- **Sound Engine v3** runs pure-TS deterministic audio synthesis (`@rookie/sound-engine`, 24 categories / 80 recipes, 48 kHz stereo WAV) shared across browser Studio Sound Lab and server-side Renderer, controllable directly in Chat via `generate_sfx` and `edit_audio_clip`. [Sound contract](docs/MUSIC_ARCHITECTURE.md)
-- **Skills & Dual Master-Clock** dynamically route across 7 built-in skills (`brand-promo`, `kinetic-launch`, `text-animation`, `generative-motion`, `knowledge-explainer`, `talking-head-video`, `vlog-editing`) anchored to either a narration-driven or beat-driven master clock.
+- **Native Tools** inspect sources, edit tracks, clips, objects and audio, preview a version, review it independently, and deliver a 1080p MP4 with a bespoke standalone cover PNG (`attached_pic`). Composition edits use `apply_composition_edits` to save an immutable `CompositionVersion`.
+- **Motion and playback** compile `video-spec` into deterministic, frame-addressable HTML with offline Tailwind CSS v4 + `@theme` tokens and render through a persistent warm Chromium (CDP) pool. Motion Math drives typography, masks and transitions. [Rendering contract](docs/RENDERING.md)
+- **Sound Engine v3** runs pure-TS deterministic audio synthesis (`@rookie/sound-engine`, 24 categories / 80 recipes, 48 kHz stereo WAV) shared across browser Studio Sound Lab and server-side Renderer, controllable directly in Chat via `insert_sfx` and `edit_audio_clip`. [Sound contract](docs/MUSIC_ARCHITECTURE.md)
+- **Single-Source Skills & Dual Master-Clock** auto-discover `apps/api/app/skills/*/SKILL.md` (`public` scene skills like `minimalist-product-ad`, `beat-vlog`, `christmas-cinema`, `vox-editorial-explainer`, `paper-collage-explainer`, `story-talking-head`, `pro-interview-cut`, `reference-recreator`, plus `internal` craft packs loaded on demand via batch `load_skill`), anchored to either a narration-driven or beat-driven master clock.
 
 Chat shows actual tool activity, live roadmap steps, director `ask_user` cards, previews and auto-delivered MP4 outputs, with a per-turn reasoning effort pill (`low`–`max`, default `xhigh`) in the composer. See the end-to-end Turn / Chat / Tool-Loop architecture and Mermaid flowcharts in [Chat Architecture](docs/CHAT_ARCHITECTURE.md) and [Agent Architecture](docs/AGENT_ARCHITECTURE.md).
 

@@ -18,8 +18,8 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 |---|---|
 | `apps/api/app/tools/video/export.py` | 固定版本的规格与报价 |
 | `apps/api/app/editing/video_spec.py` / `packages/video-spec` | Python 编译与共享 TS schema、定时/动画契约 |
-| `apps/render/src/html-runtime/` | 原生 HTML 编译、浏览器运行时（统一 `TextObject` 原生 HTML+CSS 渲染与 grid 分层描边防啃字、Resolve 光学 LUT/Halation/色散、Adjustment Layer/Power Window、AE Track Matte、一等 `ProgramObject`、亚像素 `translate3d`、定向模糊转场）、实拍 PTS 索引（含转场 edge-clamp）及 Node/CDP 帧核 |
-| `apps/render/src/server.ts` / `video/` | `/render`、`/preview`、`/runtime-bundle`、`/audit-program`（含 3 帧 VM 冒烟审计）与 `/upload`、场景分片缓存与四总线音频混音 |
+| `apps/render/src/html-runtime/` | 原生 HTML 编译、离线 Tailwind CSS v4 + `@theme` token 编译（`tailwind.ts`）、常驻热 Chromium 池（`chrome-pool.ts`）、浏览器运行时（统一 `TextObject` 原生 HTML+CSS 渲染与 grid 分层描边防啃字、Resolve 光学 LUT/Halation/色散、Adjustment Layer/Power Window、AE Track Matte、一等 `ProgramObject`、亚像素 `translate3d`、定向模糊转场）、实拍 PTS 索引（含转场 edge-clamp）及 Node/CDP 帧核 |
+| `apps/render/src/server.ts` / `video/` | `/render`、`/prepare-export`、`/preview`、`/preview-frames`、`/runtime-bundle`、`/audit-program`（AST 静态审计 + 常驻真 Chrome 3 帧冒烟）与 `/upload`、场景分片缓存、四总线音频混音与无损 MP4 `attached_pic` 封面写入 |
 | `apps/api/app/pipeline/rendering.py` / `render_probe.py` / `export_jobs.py` | 编排、探测、围栏、缓存重传与结果落库 |
 
 ### 确定性代码动效（`ProgramObject`）
@@ -40,14 +40,14 @@ export function render({ localTime, root }) {
 
 `insert_program` 在视觉轨道创建代码动效片段，`layer` 控制叠放位置。原位修改传真实 `clip_id`。片段支持与实拍/图片相同的 `set_mask`、`set_transition`、`set_color_grade`、`animate_object` 与 `set_layer_order`。
 
-- **编辑态秒级静态 + 3 帧 VM 冒烟审计**：写入版本前调用 `POST /audit-program` 做 AST 静态安全检查（禁止 `Math.random`/`Date`/`performance`/`fetch` 等非确定性源）并在 Node `vm` 中模拟 `localFrame = 0 / mid / end` 跑 3 帧冒烟测试，捕获运行时空指针/语法错并以真实错误堆栈秒级返回模型修复；通过即签发 SHA-256 并保存不可变版本。
-- **预览/导出态统一 HTML 运行时**：`ProgramObject` 编译进同一份 `runtime-bundle` 沙箱，入口提供片段局部时钟（`localFrame`、`localDurationFrames`、`localProgress`、`ctx2d`、`el`）与全局绝对帧时钟，预览与 CDP 导出像素级一致。
+- **编辑态毫秒级静态 + 常驻真 Chrome 3 帧冒烟审计**：写入版本前调用 `POST /audit-program` 先做 AST 静态安全检查（禁止 `Math.random`/`Date`/`performance`/`fetch` 等非确定性源），再在常驻热 Chromium 池（`chrome-pool.ts` 随服务启动预热，按请求隔离 `BrowserContext` 并行执行）中真实编译离线 Tailwind CSS v4 与 `@theme` token 并渲染 `localFrame = 0 / mid / end` 3 帧，完整支持真实 DOM（`querySelector`/`SVG`/`Canvas2D`/`WebGL`）并校验中点非空输出；通过即签发 SHA-256 并保存不可变版本。
+- **预览/导出态统一 HTML 运行时与离线 Tailwind v4**：`ProgramObject` 与离线编译的按需 Tailwind CSS v4 工具类及项目 `@theme` token（`bg-bg`、`bg-surface`、`text-ink`、`text-muted`、`text-accent`、`text-accent-secondary`、`border-line`、`font-display`、`font-sans`）一并内联进 `runtime-bundle` 沙箱，入口提供片段局部时钟（`localTime`、`localFrame`、`localDurationFrames`、`localProgress`、`ctx2d`、`el`）与全局绝对帧时钟，预览与 CDP 导出像素级一致。
 
 ## 3. video-spec 字段契约
 
 字段与类型由 `packages/video-spec/src/schema.ts` 和 API 编译器定义。时间、画幅、动画、图像、纯色彩调色（`color_grade`：`s_curve`/`shadows_tint`/`highlights_tint` 等）、独立正交后处理光学与物理介质栈（`post_process`：`bloom`/`bloom_threshold`/`anamorphic_streak`/`anamorphic_tint`/`halation`/`chromatic_aberration`/`grain`/`vignette`/`surface_texture`/`surface_opacity`/`caption_scope` 与单层 `post_process_bypass`）、调整层（`adjustment`）、跨层轨道遮罩（`mask.shape="matte"`）、声画交错（`audio_lead_seconds`/`audio_trail_seconds`）、一等代码动效（`program`）与音轨均由该合同定义；预览按确切版本切片。spec 只含最终合成需要的固定数据与媒体引用，不含业务数据库引用、生成请求或预签名上传控制字段。
 
-**网页状态仍是 WebObject**：CapturePlan 的 populated/full/cutout/blank_plate/hero 制品冻结为同一 web SourceSnapshot 下的独立 `view_id`；普通网页层仍由 `WebObject + view_id` 引用。受控 Generator 的显式派生 image Snapshot 资源由上游准备层校验 owner、原 web/view 与精确 digest，不能直接将 web 清单当 image 使用。共享相机的 RGBA cutout 按配对目标盒无缩放补齐透明全画布，保存原裁切与配对 digest；renderer 只消费固定 Generator 视频与独立原生文字，不拼采集坐标。selected 特写使用冻结元素盒与既有相机数学，before/after 使用普通 centered crossfade，原生 plate/cutout 使用普通 opacity/transform 动画；video-spec 不新增网页状态或 renderer 字段。
+**网页证据与独立封面制品**：网页采集直接提取页面原生 `<video>`、保留 Alpha 的 `<img>`/`<picture>`、高倍栅格化官方 `<svg>` 与状态截屏，全部冻结为普通 `ImageObject` / `VideoObject`（视觉轨道收敛为 6 个正交对象，`video-spec` 不含特殊网页对象）。导出支持随 `export_video(cover_frame | cover_snapshot_id)` 附带独立封面 PNG：API 通过 `/preview-frames`（`picture_only=true`）按成片画幅与项目 `@theme` 渲染封面 PNG 并保存至 `Output.files.poster` 与 `Output.publishing.cover_image_url`，Renderer 在最终 MP4 混流后以 `-c:v:0 copy -c:a copy -disposition:v:1 attached_pic` 无损写入文件头封面轨（不重编码、不影响 `0:00` 正常开播）。
 
 
 ## 4. 预览

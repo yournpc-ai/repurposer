@@ -96,14 +96,11 @@
 | 画面描述 | `Scene.visual_description` | LLM 对当前真实视觉元素与运动的用户可读摘要；视觉修改必须更新或清空 | 不是 renderer 输入、结构真相或可失实保留的旧文案 |
 | 片段 | `Clip` | Track 上有输出时间窗的编辑项，内含 Object，可引用 SourceSnapshot/source_range | 不再专指旧 clip-spec；不是 `is_clip` 布尔变体 |
 | 对象 | `Object` | Clip 内可渲染、可变换、可动画的内容 | 不自行决定 Track 和输出时间 |
-| 生成对象 | `GeneratorObject`（`kind="generator"`） | 创作层保留程序或模型请求及参数，受控生产固定媒体后参与合成；目标以 `producer = draw-2d / remotion-project / image-generation` 区分生产方式 | 不是执行节点 `prototype="generator"`、Run 或每供应商子类，不向 video-spec 注入可执行代码或模型请求 |
-| 2D 程序绘制 | `draw-2d` | Agent 编写受控 2D 绘制程序并生产固定媒体；替代旧名 `drawing-v1` | 不是自由 DOM、业务执行图或原生矢量对象的逐项可编辑承诺 |
-| Remotion 工程 | `remotion-project` | Agent 编写完整、不可变的多文件 Remotion 工程，经隔离 runner 烘焙为固定媒体；替代旧名 `component-v1`，不再以单组件为创作上限 | 不是外部 Skill 脚本权限、动态 npm/网络/DB 权限或最终 spec 对象 |
-| 图像生成 | `image-generation` | 保存模型图像生成请求，授权制作后固定实际图片；替代旧名 `image-v1` | 不是固定 ImageObject、任意供应商参数或免授权生成 |
+| 程序动效对象 | `ProgramObject`（`kind="program"`） | 视觉轨道上的一等确定性代码动效对象（`html`/`svg`/`canvas2d`/`webgl`），原生支持离线 Tailwind CSS v4 + `@theme` token、`d3`/`rough`/`motion`/`THREE`、`asset_ids` 与 `video_slots`，经 AST 静态检查与常驻真 Chrome 3 帧冒烟审计并签发 SHA-256 | 不是独立渲染引擎、外部不受控脚本或平行执行链 |
+| 调整层对象 | `AdjustmentObject`（`kind="adjustment"`） | 跨底层全部视觉轨道生效的调色/光学调整层，叠加羽化 `mask` 即 Power Window | 不是只作用于单镜的普通 `color_grade` |
+| 独立封面帧 | `cover_frame` / `Output.files.poster` | 导出时随 `export_video` 渲染并绑定的独立海报级 PNG，同时作为站内/分享封面、可下载 PNG 与 MP4 无损 `attached_pic` 封面轨 | 不是从正片硬截的随机字幕帧，不改变正片 `0:00` 播放 |
 | 镜头卡 | shot card | Skill 包内的镜头意图、参数、能量、已知坑与参考实现位置 | 不是新作品层、运行期镜头注册表或 renderer 组件身份 |
 | 镜头静态索引 | `library.json` | 卡名、变体、分类与预览的发现/消歧索引 | 不是动态 import、执行注册表或第二作品模型 |
-
-`GeneratorObject` 的字段为 `producer`；旧 `runtime` 与旧值只在既有 CompositionVersion 读兼容、迁移合同和历史证据中保留，不作为活跃写口。
 | 音效 | SFX | 固定音频来源，经 Audio Clip 参与作品 | 与配乐、旁白共用编辑和预览 |
 | 波形播放器 | `WaveformPlayer` | SFX 候选与音频 Inspector 共用的真实播放/seek/进度组件；bars 是绑定稳定音频身份的确定性视觉表达 | 不是 VoiceRecorder、随机波形、真实音频分析、候选写口或第二作品编辑器 |
 | 动画 | `Animation` | 所属 Clip 内针对 Object/TextPart 属性的关键帧序列与分段 easing | 不是 Clip 间 Transition，不是 Text 专属能力 |
@@ -117,9 +114,9 @@
 | 提示词模板 | `PromptTemplate` | composer 可见预填；当前 Recipe 的目标语义 | 不携带隐藏执行参数，不叫 VideoTemplate，不要求 UI 出现“配方” |
 | 视频渲染契约 | `video-spec` | CompositionVersion 编译出的 renderer-neutral 自足渲染输入 | 不含 React/Remotion/DOM/任意 CSS，不是 CompositionVersion 本身 |
 
-**命名裁决**：Project 是 Chat/执行上下文，Composition 是影片身份，CompositionVersion 是内容版本，Timeline 是内部时间结构。选 Composition 表达 MG/网页/文字/媒体的时空组合，不同时引入 Sequence、Work / WorkDocument。用户面沿用影片名称、画面、字幕、版本；首稿使用 create_video，后续按实际编辑操作选择原生 Tool，正式导出使用 export_video。
+**命名裁决**：Project 是 Chat/执行上下文，Composition 是影片身份，CompositionVersion 是内容版本，Timeline 是内部时间结构。选 Composition 表达实拍/图片/文字/图形/调整层/代码动效的时空组合，不同时引入 Sequence、Work / WorkDocument。用户面沿用影片名称、画面、字幕、版本；时间线初始化用 `configure_timeline`，按编辑语义选择原生 `insert_*` / `edit_*` / `set_*` 工具，提案用 `submit_proposal`，正式导出与独立封面绑定用 `export_video`。
 
-当前内置 Skill id：产品宣传沿用 `launch-film`，口播动效 = `talking-head-video`，文字动画 = `text-animation`，知识讲解 = `knowledge-explainer`。新增核心宣传 Skill = `promo-video`，用户面 zh = `/宣传视频制作`、en = `/Promo video`；其实现与 Home 新入口绑定归 `tasks/skill-package-promo-video.md` P4，旧 launch-film 的既有绑定和 provenance 不改名。这些是内部引用与包名；picker/chip 的 zh 用户面名称依次为 `/产品宣传视频制作`、`/口播动效视频制作`、`/文字动画视频制作`、`/知识讲解视频制作`，en 依次为 `/Product promo video`、`/Talking-head motion video`、`/Text animation video`、`/Knowledge explainer video`，永不把内部 id 当作用户面 Slash 名称。十六个原生 Preset id 固定为 `caption-phrases` / `text-reveal` / `text-impact` / `typewriter` / `keyword-fill` / `word-cycle` / `claim-layout` / `highlight-sweep` / `path-underline` / `callout` / `flow-steps` / `comparison-columns` / `card-stack` / `list-reveal` / `notification-stack` / `title-lockup`；它们是展开注册表条目，不是 Object kind、renderer component 或 mention。
+内置 Skill 以 `apps/api/app/skills/<skill-id>/SKILL.md` 为唯一注册源，由 frontmatter `metadata.visibility` 决定可见性：`public` 场景导演 Skill 进入前端选择器（如 `minimalist-product-ad`、`beat-vlog`、`christmas-cinema`、`vox-editorial-explainer`、`paper-collage-explainer`、`story-talking-head`、`pro-interview-cut`、`reference-recreator`），`internal` 后台工艺包仅投影进模型 `available_skills` 供按需批量 `load_skill`（如 `talking-head-craft`、`feed-performance-ad-craft`、`editorial-art-direction-craft`、`data-visualization-craft`、`kinetic-typography-craft`、`montage-and-compositing-craft`、`viral-storytelling-craft`、`visual-acting-and-spatial-craft`）。面向用户严禁暴露内部 skill id 或英文工艺 slug。
 
 
 内容修订产生 CompositionVersion。历史交付和跨 Chat 引用钉住具体 Output 与版本。

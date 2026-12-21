@@ -107,20 +107,20 @@ flowchart TD
 
 **跳过问题**　交权型问答的下一条 opening 保留原素材访问范围，`inherited_attachment_ids` 区分沿用和本次新增。历史对话和用户气泡仅在新增时展示对应附件。原地问答仍属同一 opening。组内已经选的项照实保留，未答项标作 `muted`，工作上下文的 `mode=bail` 保留可改的建议。默认值不写作用户原话，不改变导出意图，不授予制作或费用许可。费用卡按原有批准或拒绝协议处理。
 
-**改稿交付**　待审整稿只讨论时，用 `answer.feedback` 标明局部意见或澄清并引用原话。普通咨询仍可直接回答。改稿须提交完整文档，正文中 `current` 只在同一条消息创建新块时解析。工具循环在裸回复、收尾与 `answer` 路径检查交付。漏稿、伪目标或原文仅改空白时先反馈纠正，未通过的链接不进入直播或手记。独立更换附帧遵守原风格帧合同。补交仍失败要明示，旧稿保留为修订依据，不能据此确认新版。回看按文档 ID 打开，缺失时关闭侧栏并提示。
+**改稿交付**　待审整稿只讨论时，可直接文字回复说明意见或经 `record_creative_decision` 标明局部认可与修改项。改稿须通过非终结工具 `submit_proposal` 提交完整文档，正文中 `current` 只在同一条消息创建新块时解析。工具循环在回复与收尾路径检查交付；漏稿、伪目标或原文仅改空白时先反馈纠正，未通过的链接不进入直播或手记。独立更换附帧遵守原风格帧合同。补交仍失败要明示，旧稿保留为修订依据，不能据此确认新版。回看按文档 ID 打开，缺失时关闭侧栏并提示。
 
-**风格帧随 Turn 交付**　`render_style_frame` 仅在开工前试排，同轮最多三张不同的成功候选，默认展示一张。`intent` 用不超过 120 字的单行短标题，回执同时返回 `markdown_embed`（`![图注](#workbench:frame/<snapshot_id>)`）。`answer(document, frame_ids, review_scope, awaiting_approval=true)` 附本轮成功回执，style 附镜头构想，script 附完整稿。模型可直接在正文最自然位置内联嵌入，未内联时 TurnView 在正文后兜底显示原比例图片。用户在原 Chat 直接提改图意见，历史 `proposal_frame` 只供参考。
+**风格帧随 Turn 交付**　`render_style_frame` 仅在开工前试排，同轮最多三张不同的成功候选，默认展示一张。`intent` 用不超过 120 字的单行短标题，回执同时返回 `markdown_embed`（`![图注](#workbench:frame/<snapshot_id>)`）。提案通过 `submit_proposal(document, frame_ids, review_scope, awaiting_approval=true)` 附本轮成功回执，style 附镜头构想，script 附完整稿，随后在正文自然位置内联嵌入并邀请拍板，未内联时 TurnView 在正文后兜底显示原比例图片。用户在原 Chat 直接提改图意见，历史 `proposal_frame` 只供参考。
 
-原图经项目鉴权的 `GET /api/v1/chat/projects/{project_id}/style-frames/{snapshot_id}` 读出。浏览器解码且页面及图片进入可见区后向同路径 `POST /visible`，首次时间按 opening 和图片幂等记录。该事件只供观测。确认时核对附图归属和文件完整性，无需等待可见回执。加载失败可重试，渲染失败可以继续讨论。失效图、旧链接及局部认可都不能批准当前制作。
+原图经项目鉴权的 `GET /api/v1/chat/projects/{project_id}/style-frames/{snapshot_id}` 读出。确认时核对附图归属和文件完整性。加载失败可重试，渲染失败可以继续讨论。失效图、旧链接及局部认可都不能批准当前制作。
 
-**共同审稿**　按[制片原则](DIRECTING.md)，写稿前值得用户定调的创意取舍和必要的事实澄清都用 `ask_user`。即使资料完备，传播对象、希望促成的行动、品牌承诺或情绪重心若会改变故事，先以真实发现、推荐理由和具体拍法邀请用户讨论。答题或跳过只确定方向，已定调不重问。完整提案用同一次 `answer(awaiting_approval=true, document={title, subtitle, content})` 收尾。原句、括号画面与声音留在文档中。用户直接回复，无需固定口令或额外问题卡。提案和邀请由模型在同一次有效的 answer 中写出，包括重交。正文为空时退回模型，服务端不拼接话术，也不拿被拒提案覆盖本次正文。独立风格认可后写稿。整稿认可后默认制作、预览、审片并自动导出成片，明确只要草稿或先别导出时停在网页草稿。扣费沿用用户全局偏好。只要文稿或仍有阻塞问题时不邀请开工。
+**共同审稿**　按[制片原则](DIRECTING.md)，写稿前值得用户定调的创意取舍和必要的事实澄清都用 `ask_user`。即使资料完备，传播对象、希望促成的行动、品牌承诺或情绪重心若会改变故事，先以真实发现、推荐理由和具体拍法邀请用户讨论。答题或跳过只确定方向，已定调不重问。完整提案通过非终结工具 `submit_proposal(awaiting_approval=true, document={title, subtitle, content})` 入库，随后在同一轮正文写出简短导读并邀请拍板。原句、括号画面与声音留在文档中。用户直接回复，无需固定口令或额外问题卡。正文为空时退回模型，服务端不拼接话术，也不拿被拒提案覆盖本次正文。独立风格认可后写稿。整稿认可后默认制作、预览、审片并自动导出成片，明确只要草稿或先别导出时停在网页草稿。扣费沿用用户全局偏好。只要文稿或仍有阻塞问题时不邀请开工。
 
-`PlanTurn._answer` 把正文与 `director_script` 存在同一条消息，按 `awaiting_approval` 设置 `intent.review_pause`。Turn 可以为 `completed`，用户反馈另开一轮。只委托写脚本时传文档和 `awaiting_approval=false`。审稿改动保留认可部分，提交完整新文档再次等确认，旧消息仍指向旧稿。未被压缩的历史通过 `conversation_messages` 回灌原文。正文推断的等待标记无法代替文档。
+`submit_proposal` 将 `director_script` 与正文持久化在同轮终答消息上，按 `awaiting_approval` 设置 `intent.review_pause`。Turn 可以为 `completed`，用户反馈另开一轮。只委托写脚本时传文档和 `awaiting_approval=false`。审稿改动保留认可部分，提交完整新文档再次等确认，旧消息仍指向旧稿。未被压缩的历史通过 `conversation_messages` 回灌原文。正文推断的等待标记无法代替文档。
 
 **确认对象与恢复**　[creative_review.py](../apps/api/app/chat/creative_review.py) 将当前作品的确认依据保存在 opening 与呈稿消息的 `intent.creative_review`。正文推测出的 `review_pause`、Steps、`active_goal.wants_delivery` 和打开文档均不授予制作权限。呈稿在终答事务内保存，只有服务端登记的邀请能成为待确认稿。相同项目的多部作品按 @Output、运行时点选、唯一名称或作品 ID 定位。没有明确引用时，只承接能唯一确定的作品，旧版本只供回看。
 
 - 短答由 `approves_review` 整句匹配，须紧邻已落定的同作品邀请，无其他问题、切换、附件、冲突或未决事项，且原文摘要和基线版本一致。只确认 style 后继续出稿。整稿与帧同呈并邀请整稿时按 script 一次批准。两个不同对象可连续回复同一句「可以」。
-- 复杂回复交给本轮模型。用 `answer.feedback` 记局部认可、改稿或待澄清，`keep/change` 逐项核对用户原话。自然语言明确批准、跳过、声画定稿或单项操作用 `record_creative_decision` 引用本轮完整原话。已有可编辑作品的续改轮（`status="edit"` 且无待审提案）直接隐藏 `record_creative_decision` 且禁止 `revise` 降级剪辑权限，避免续改自锁。整稿确认须带当前 document_id，定稿须提供用户的画面与声音依据。只认可局部不得报整稿批准。问题答案与费用授权沿用各自入口。
+- 复杂回复交给本轮模型。自然语言明确批准、跳过、声画定稿、局部修改决议或单项操作用 `record_creative_decision` 引用本轮完整原话；需要解除待答问题时按需调用 `resolve_pending_question`。已有可编辑作品的续改轮（`status="edit"` 且无待审提案）直接隐藏 `record_creative_decision` 且禁止 `revise` 降级剪辑权限，避免续改自锁。整稿确认须带当前 document_id，定稿须提供用户的画面与声音依据。只认可局部不得报整稿批准。问题答案与费用授权沿用各自入口。
 - `creative_review` 在模型动态输入中给出当前批准、待确认原文、用户决定、阻塞项和阶段上限。压缩摘要不参与判权。原始历史独立保存，模型侧用户原话窗口为首条与最近 11 条，另保留已摘录的逐字保留项和修改项。Stop 续做复用 opening 和已提交版本。ThreadScreen 为每次发送生成 `client_request_id`（UUID），普通消息在同会话重放同一个键时由准入锁返回原 turn_id 和冲突。首条开场仍有独立的一次性限制。无此键的不同发送无法普遍区分重试与新委托，短答只消费当前邀请。SSE 与历史仍共用 TurnView。
 - 版本、附件及审片读口见[工程 §3](VIDEO_PROJECT.md#3-编导脚本时间定位与现存-scene-依赖)。
 
