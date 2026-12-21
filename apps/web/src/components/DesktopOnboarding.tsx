@@ -123,6 +123,24 @@ export function DesktopOnboarding() {
 
   const storageKey = user?.id ? `${ONBOARDING_STORAGE_PREFIX}${user.id}` : null
 
+  const syncExistingScanState = useCallback(async () => {
+    const models = desktopBridge()?.models
+    if (!models) return
+    try {
+      const list = await models.listCliProviders(false)
+      if (list.some((p) => p.scanned)) {
+        setCliProviders(list)
+        setScanned(true)
+      } else {
+        setCliProviders([])
+        setScanned(false)
+      }
+    } catch {
+      setCliProviders([])
+      setScanned(false)
+    }
+  }, [])
+
   // Show once per signed-in user on Desktop.
   useEffect(() => {
     if (!isDesktop || !isAuthenticated || !storageKey) return
@@ -131,11 +149,12 @@ export function DesktopOnboarding() {
         setStep("appearance")
         setRevealingOut(false)
         setOpen(true)
+        void syncExistingScanState()
       }
     } catch {
       // Ignore storage failures
     }
-  }, [isDesktop, isAuthenticated, storageKey])
+  }, [isDesktop, isAuthenticated, storageKey, syncExistingScanState])
 
   // Allow replaying anytime from Settings → Preferences.
   useEffect(() => {
@@ -144,10 +163,11 @@ export function DesktopOnboarding() {
       setStep("appearance")
       setRevealingOut(false)
       setOpen(true)
+      void syncExistingScanState()
     }
     window.addEventListener(REPLAY_DESKTOP_ONBOARDING_EVENT, onReplay)
     return () => window.removeEventListener(REPLAY_DESKTOP_ONBOARDING_EVENT, onReplay)
-  }, [isDesktop])
+  }, [isDesktop, syncExistingScanState])
 
   const refreshEnabledModels = useCallback(async () => {
     const models = desktopBridge()?.models
@@ -436,23 +456,36 @@ export function DesktopOnboarding() {
               {step === "agents" ? (
                 <div className="flex flex-col gap-4">
                   {!scanned ? (
-                    <div className="flex flex-col items-center rounded-2xl border border-subtle bg-card/60 px-6 py-8 text-center">
-                      <div className="grid size-11 place-items-center rounded-xl border border-subtle bg-background text-foreground">
-                        <Lock className="size-5" />
+                    <div className="flex flex-col gap-3">
+                      <div className="flex flex-col items-center rounded-2xl border border-subtle bg-card/60 px-6 py-7 text-center">
+                        <div className="grid size-11 place-items-center rounded-xl border border-subtle bg-background text-foreground">
+                          <Lock className="size-5" />
+                        </div>
+                        <p className="mt-4 max-w-[390px] text-xs leading-relaxed text-muted-foreground">
+                          {t("desktopOnboarding.scanPrivacyNote")}
+                        </p>
+                        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                          <Button
+                            size="md"
+                            variant="primary"
+                            loading={scanning}
+                            onClick={() => void runScan()}
+                          >
+                            {t(scanning ? "desktopOnboarding.scanning" : "desktopOnboarding.scanButton")}
+                          </Button>
+                          <Button
+                            size="md"
+                            variant="secondary"
+                            disabled={scanning}
+                            onClick={() => setStep("model")}
+                          >
+                            {t("desktopOnboarding.skipAgents")}
+                          </Button>
+                        </div>
                       </div>
-                      <p className="mt-4 max-w-[380px] text-xs leading-relaxed text-muted-foreground">
-                        {t("desktopOnboarding.scanPrivacyNote")}
+                      <p className="px-2 text-center text-xs leading-relaxed text-muted-foreground">
+                        {t("desktopOnboarding.skipAgentsNote")}
                       </p>
-                      <div className="mt-5">
-                        <Button
-                          size="md"
-                          variant="primary"
-                          loading={scanning}
-                          onClick={() => void runScan()}
-                        >
-                          {t(scanning ? "desktopOnboarding.scanning" : "desktopOnboarding.scanButton")}
-                        </Button>
-                      </div>
                     </div>
                   ) : (
                     <>
@@ -661,8 +694,8 @@ export function DesktopOnboarding() {
               ) : null}
 
               {/* Footer navigation */}
-              <div className="mt-8 flex items-center justify-between gap-3">
-                <div>
+              <div className="mt-8 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+                <div className="justify-self-start">
                   {step !== "appearance" ? (
                     <Button
                       size="md"
@@ -688,7 +721,7 @@ export function DesktopOnboarding() {
                   ))}
                 </div>
 
-                <div>
+                <div className="justify-self-end">
                   {step === "appearance" ? (
                     <Button
                       size="md"
@@ -699,14 +732,16 @@ export function DesktopOnboarding() {
                       {t("desktopOnboarding.next")}
                     </Button>
                   ) : step === "agents" ? (
-                    <Button
-                      size="md"
-                      variant="primary"
-                      iconRight={<ArrowRight className="size-4" />}
-                      onClick={() => setStep("model")}
-                    >
-                      {t("desktopOnboarding.next")}
-                    </Button>
+                    scanned ? (
+                      <Button
+                        size="md"
+                        variant="primary"
+                        iconRight={<ArrowRight className="size-4" />}
+                        onClick={() => setStep("model")}
+                      >
+                        {t("desktopOnboarding.next")}
+                      </Button>
+                    ) : null
                   ) : (
                     <Button
                       size="md"

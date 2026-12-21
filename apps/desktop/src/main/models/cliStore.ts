@@ -21,6 +21,7 @@ export interface CliModelOption {
 export interface CliProviderView {
   id: ProviderId
   name: string
+  scanned: boolean
   installed: boolean
   path?: string
   version?: string
@@ -43,6 +44,7 @@ export interface EnabledCliModel {
 }
 
 interface StoredCliConfig {
+  authorized?: boolean
   providers: Partial<
     Record<
       ProviderId,
@@ -149,8 +151,27 @@ export class LocalCliModelStore {
   }
 
   private loadConfig(): StoredCliConfig {
-    const raw = readJson<StoredCliConfig>(this.configPath, { providers: {} })
-    return { providers: raw && typeof raw.providers === "object" && raw.providers ? raw.providers : {} }
+    const raw = readJson<StoredCliConfig>(this.configPath, { authorized: false, providers: {} })
+    const providers = raw && typeof raw.providers === "object" && raw.providers ? raw.providers : {}
+    // Backward compatibility: existing configs that already saved provider state count as authorized.
+    const authorized =
+      typeof raw?.authorized === "boolean" ? raw.authorized : Object.keys(providers).length > 0
+    return { authorized, providers }
+  }
+
+  private unscannedViews(): CliProviderView[] {
+    const ids: ProviderId[] = ["agy", "claude-code"]
+    return ids.map((id) => ({
+      id,
+      name: id === "agy" ? "Antigravity (Gemini / Claude 订阅)" : "Claude Code",
+      scanned: false,
+      installed: false,
+      enabledModels: [],
+      availableModels: id === "agy" ? [...AGY_CURATED_DEFAULTS] : [...CLAUDE_CURATED_DEFAULTS],
+      lastTest: null,
+      loginCommand: id === "agy" ? "agy login" : "claude login",
+      installUrl: id === "agy" ? "https://antigravity.google" : "https://docs.anthropic.com/en/docs/claude-code",
+    }))
   }
 
   private async discoverAgyModels(binaryPath: string): Promise<CliModelOption[]> {
@@ -172,7 +193,14 @@ export class LocalCliModelStore {
 
   async listProviders(forceRefresh = false): Promise<CliProviderView[]> {
     const cfg = this.loadConfig()
+    if (!cfg.authorized && !forceRefresh) {
+      return this.unscannedViews()
+    }
     let cfgDirty = false
+    if (!cfg.authorized && forceRefresh) {
+      cfg.authorized = true
+      cfgDirty = true
+    }
     const ids: ProviderId[] = ["agy", "claude-code"]
     const views: CliProviderView[] = []
 
@@ -194,7 +222,7 @@ export class LocalCliModelStore {
       }
 
       const saved = cfg.providers[id] ?? {}
-      // Zero-config UX: auto-enable curated Antigravity Gemini models once `agy` is detected,
+      // Zero-config UX: auto-enable curated Antigravity Gemini models once the user authorizes scanning,
       // unless the user has explicitly customized their selection.
       if (status.installed && !saved.customized && (!saved.enabledModels || saved.enabledModels.length === 0)) {
         const autoIds = AUTO_ENABLE_BY_PROVIDER[id].filter((mid) => available!.some((m) => m.id === mid))
@@ -212,6 +240,7 @@ export class LocalCliModelStore {
       views.push({
         id,
         name: id === "agy" ? "Antigravity (Gemini / Claude 订阅)" : "Claude Code",
+        scanned: true,
         installed: status.installed,
         path: status.path,
         version: status.version,
@@ -231,10 +260,12 @@ export class LocalCliModelStore {
   }
 
   async listEnabledModels(): Promise<EnabledCliModel[]> {
+    const cfg = this.loadConfig()
+    if (!cfg.authorized) return []
     const providers = await this.listProviders(false)
     const out: EnabledCliModel[] = []
     for (const p of providers) {
-      if (!p.installed) continue
+      if (!p.scanned || !p.installed) continue
       const byId = new Map(p.availableModels.map((m) => [m.id, m]))
       for (const modelId of p.enabledModels) {
         const known = byId.get(modelId)
@@ -259,6 +290,7 @@ export class LocalCliModelStore {
 
   async saveProvider(input: { provider: ProviderId; enabledModels: string[] }): Promise<CliProviderView> {
     const cfg = this.loadConfig()
+    cfg.authorized = true
     const cleaned = Array.from(
       new Set(input.enabledModels.map((m) => m.trim()).filter((m) => MODEL_ID_RE.test(m))),
     ).slice(0, 12)

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
 
-import { parseAgyModelsOutput } from "./cliStore"
+import type { AgentRunner } from "../agents/runner"
+import { LocalCliModelStore, parseAgyModelsOutput } from "./cliStore"
 
 test("parseAgyModelsOutput parses tab-separated agy models lines cleanly", () => {
   const sample = [
@@ -17,4 +21,46 @@ test("parseAgyModelsOutput parses tab-separated agy models lines cleanly", () =>
   assert.equal(models[0]?.id, "gemini-4-neon-high")
   assert.equal(models[0]?.name, "Gemini Neon (High)")
   assert.equal(models[2]?.id, "claude-opus-5-5-high")
+})
+
+test("LocalCliModelStore does not scan or enable models until explicitly authorized via forceRefresh", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rookie-cli-store-"))
+  let detectCalls = 0
+  const fakeRunner = {
+    async detect(id: string) {
+      detectCalls += 1
+      return id === "agy"
+        ? { id, installed: true, path: "/nonexistent/agy", version: "1.5.31" }
+        : { id, installed: false }
+    },
+  } as unknown as AgentRunner
+
+  try {
+    const store = new LocalCliModelStore({
+      dataDir: dir,
+      workRoot: join(dir, "work"),
+      runner: fakeRunner,
+      shellEnv: async () => ({}),
+    })
+
+    // Fresh install: no scanning, no auto-enabled models
+    assert.deepEqual(await store.listEnabledModels(), [])
+    const before = await store.listProviders(false)
+    assert.equal(detectCalls, 0)
+    assert.equal(before.every((p) => p.scanned === false && p.installed === false), true)
+
+    // User authorizes scan (forceRefresh = true)
+    const after = await store.listProviders(true)
+    assert.equal(detectCalls, 2)
+    const agy = after.find((p) => p.id === "agy")
+    assert.equal(agy?.scanned, true)
+    assert.equal(agy?.installed, true)
+    assert.ok((agy?.enabledModels.length ?? 0) > 0)
+
+    // Subsequent calls remember authorization and return enabled models
+    const enabled = await store.listEnabledModels()
+    assert.ok(enabled.length > 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

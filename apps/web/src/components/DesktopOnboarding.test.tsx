@@ -12,6 +12,7 @@ const testCliProvider = vi.fn()
 const launchCliLogin = vi.fn()
 
 let mockIsDesktop = true
+let mockScanned = false
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
@@ -71,29 +72,51 @@ vi.mock("@/lib/desktop", () => ({
 
 beforeEach(() => {
   mockIsDesktop = true
+  mockScanned = false
   window.localStorage.clear()
   savePref.mockClear()
   selectModel.mockClear()
-  listCliProviders.mockReset().mockResolvedValue([
-    {
-      id: "agy",
-      name: "Antigravity (agy)",
-      installed: true,
-      version: "1.5.31",
-      enabledModels: ["gemini-4-neon-high"],
-      loginCommand: "agy login",
-      installUrl: "https://example.com",
-    },
-  ])
-  listEnabled.mockReset().mockResolvedValue([
-    {
-      id: "cli:agy:gemini-4-neon-high",
-      kind: "cli",
-      name: "Gemini Neon (High)",
-      description: "Antigravity local subscription",
-      providerId: "agy",
-    },
-  ])
+  listCliProviders.mockReset().mockImplementation(async (forceRefresh?: boolean) => {
+    if (forceRefresh) mockScanned = true
+    if (!mockScanned) {
+      return [
+        {
+          id: "agy",
+          name: "Antigravity (agy)",
+          scanned: false,
+          installed: false,
+          enabledModels: [],
+          loginCommand: "agy login",
+          installUrl: "https://example.com",
+        },
+      ]
+    }
+    return [
+      {
+        id: "agy",
+        name: "Antigravity (agy)",
+        scanned: true,
+        installed: true,
+        version: "1.5.31",
+        enabledModels: ["gemini-4-neon-high"],
+        loginCommand: "agy login",
+        installUrl: "https://example.com",
+      },
+    ]
+  })
+  listEnabled.mockReset().mockImplementation(async () =>
+    mockScanned
+      ? [
+          {
+            id: "cli:agy:gemini-4-neon-high",
+            kind: "cli",
+            name: "Gemini Neon (High)",
+            description: "Antigravity local subscription",
+            providerId: "agy",
+          },
+        ]
+      : [],
+  )
 })
 
 afterEach(() => {
@@ -107,6 +130,21 @@ describe("DesktopOnboarding", () => {
     expect(container.querySelector('[data-slot="desktop-onboarding"]')).toBeNull()
   })
 
+  it("skips Step 2 cleanly with zero local models shown in Step 3 when user opts not to scan", async () => {
+    render(<DesktopOnboarding />)
+
+    fireEvent.click(screen.getByText("desktopOnboarding.next"))
+    expect(screen.getByText("desktopOnboarding.step2Title")).toBeTruthy()
+    expect(screen.getByText("desktopOnboarding.skipAgentsNote")).toBeTruthy()
+
+    // Skip local agent scan -> uses Rookie account credits
+    fireEvent.click(screen.getByText("desktopOnboarding.skipAgents"))
+    expect(listCliProviders).not.toHaveBeenCalledWith(true)
+    expect(screen.getByText("desktopOnboarding.step3Title")).toBeTruthy()
+    expect(screen.getByText("MiniMax M4")).toBeTruthy()
+    expect(screen.queryByText("Gemini Neon (High)")).toBeNull()
+  })
+
   it("walks through appearance -> authorized agent scan -> optional model -> persists completion and supports replay", async () => {
     render(<DesktopOnboarding />)
 
@@ -118,8 +156,7 @@ describe("DesktopOnboarding", () => {
     // Move to Step 2: Authorized local agent scan
     fireEvent.click(screen.getByText("desktopOnboarding.next"))
     expect(screen.getByText("desktopOnboarding.step2Title")).toBeTruthy()
-    // Should NOT scan automatically before user authorizes
-    expect(listCliProviders).not.toHaveBeenCalled()
+    expect(listCliProviders).not.toHaveBeenCalledWith(true)
 
     fireEvent.click(screen.getByText("desktopOnboarding.scanButton"))
     await waitFor(() => expect(listCliProviders).toHaveBeenCalledWith(true))

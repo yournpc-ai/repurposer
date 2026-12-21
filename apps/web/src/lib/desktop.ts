@@ -56,6 +56,7 @@ export interface DesktopCliModelOption {
 export interface DesktopCliProviderView {
   id: DesktopProviderId
   name: string
+  scanned?: boolean
   installed: boolean
   path?: string
   version?: string

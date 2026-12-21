@@ -583,13 +583,32 @@ export function LocalModelsSection() {
           </Button>
         </div>
         <div className="flex flex-col gap-3">
-          {cliProviders.map((provider) => (
-            <CliProviderCard
-              key={provider.id}
-              provider={provider}
-              onUpdated={(next) => setCliProviders((prev) => prev.map((p) => (p.id === next.id ? next : p)))}
-            />
-          ))}
+          {cliProviders.length > 0 && cliProviders.every((p) => p.scanned === false) ? (
+            <div className="flex flex-col items-start justify-between gap-3 rounded-xl border border-subtle bg-white/[0.02] p-4 sm:flex-row sm:items-center">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">{t("localModels.cliNotScannedTitle")}</div>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  {t("localModels.cliNotScannedHint")}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={scanningCli}
+                onClick={() => void loadAll(true)}
+              >
+                {t("localModels.cliScanNow")}
+              </Button>
+            </div>
+          ) : (
+            cliProviders.map((provider) => (
+              <CliProviderCard
+                key={provider.id}
+                provider={provider}
+                onUpdated={(next) => setCliProviders((prev) => prev.map((p) => (p.id === next.id ? next : p)))}
+              />
+            ))
+          )}
         </div>
       </div>
 
