@@ -670,7 +670,7 @@ export function ProjectConversationsTree({
         data-flat-project={flat ? proj.id : undefined}
         data-active={active || undefined}
         className={cn(
-          "group relative flex h-8 items-center rounded-lg border transition-colors",
+          "group relative flex h-8 shrink-0 items-center rounded-lg border transition-colors",
           active
             ? "border-foreground/15 bg-[var(--select)] text-foreground"
             : "border-transparent text-muted-foreground hover:bg-[var(--hover)] hover:text-foreground",
@@ -683,7 +683,7 @@ export function ProjectConversationsTree({
             statusLabel,
           )}
           side="right"
-          offset={18}
+          offset={28}
           delay={380}
           className="ui-sidebar-hover-card"
         >
@@ -798,15 +798,15 @@ export function ProjectConversationsTree({
       data-slot="project-conversations-tree"
       className="mt-3 flex min-h-0 flex-1 flex-col gap-1"
     >
-      <div className="thin-scroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
+      <div className="thin-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
         {hasRunning && (
-          <section className="mb-3 flex flex-col gap-0.5" aria-label={t("conversations.running")}>
+          <section className="mb-3 flex shrink-0 flex-col gap-1" aria-label={t("conversations.running")}>
             <h3 className={headingClass}>{t("conversations.running")}</h3>
             {pendingFirstChat && (
               <div
                 data-slot="pending-conversation-row"
                 data-active="true"
-                className="flex h-8 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-2 pr-2.5 text-foreground"
+                className="flex h-8 shrink-0 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-2 pr-2.5 text-foreground"
               >
                 <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium">
                   {t("conversations.defaultTitle")}
@@ -828,13 +828,13 @@ export function ProjectConversationsTree({
             return renderConversation(items[0], { flat: true })
           }
           return (
-            <div key={proj.id} className="flex flex-col gap-0.5">
+            <div key={proj.id} className="flex shrink-0 flex-col gap-1">
               {/* Project Folder Row — owns expand/collapse with AppShell hover chevron, hover ⋮ menu, and + new chat */}
-              <div className="group/proj relative flex h-8 items-center rounded-lg border border-transparent text-muted-foreground transition-colors hover:bg-[var(--hover)] hover:text-foreground">
+              <div className="group/proj relative flex h-8 shrink-0 items-center rounded-lg border border-transparent text-muted-foreground transition-colors hover:bg-[var(--hover)] hover:text-foreground">
                 <Tooltip
                   content={renderProjectHoverCard(proj)}
                   side="right"
-                  offset={18}
+                  offset={28}
                   delay={400}
                   className="ui-sidebar-hover-card"
                 >
@@ -911,7 +911,7 @@ export function ProjectConversationsTree({
 
               {/* Indented Conversations under this Project — pl-8 + 1px border aligns flush with project title (1px + px-2 + size-4 + gap-2 = 33px) */}
               {isExpanded ? (
-                <div className="flex flex-col gap-0.5">
+                <div className="flex shrink-0 flex-col gap-1">
                   {isLoaded && items.length === 0 ? (
                     <p className="py-1 pl-[33px] pr-2 text-xs text-muted-foreground/60">
                       {t("conversations.empty")}
