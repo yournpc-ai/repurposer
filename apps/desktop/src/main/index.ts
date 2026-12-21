@@ -28,6 +28,7 @@ import { loginShellEnv } from "./agents/shellEnv"
 import type { ProviderId } from "./agents/types"
 import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth"
 import { CommunityBrowserService } from "./browser/communityBrowser"
+import { COMMUNITY_PARTITION } from "./browser/communityBrowserHelpers"
 import * as v from "./ipc/validate"
 import { Ledger } from "./ledger/store"
 import { installAppMenu } from "./menu"
@@ -106,7 +107,35 @@ function isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
   return Boolean(frame && frame.parent === null && isTrustedUrl(frame.url, config))
 }
 
+function guardCommunityContents(contents: WebContents): void {
+  const isAllowedNav = (url: string) => {
+    try {
+      const u = new URL(url)
+      return u.protocol === "https:" || u.protocol === "about:"
+    } catch {
+      return false
+    }
+  }
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedNav(url)) {
+      void contents.loadURL(url)
+    }
+    return { action: "deny" }
+  })
+  const keepHttps = (event: Electron.Event, url: string) => {
+    if (isAllowedNav(url)) return
+    event.preventDefault()
+  }
+  contents.on("will-navigate", keepHttps)
+  contents.on("will-redirect", keepHttps)
+  contents.on("will-attach-webview", (event) => event.preventDefault())
+}
+
 function guardContents(contents: WebContents): void {
+  if (contents.session === session.fromPartition(COMMUNITY_PARTITION)) {
+    guardCommunityContents(contents)
+    return
+  }
   // No in-app popups. Web links open in the system browser.
   contents.setWindowOpenHandler(({ url }) => {
     openExternally(url)

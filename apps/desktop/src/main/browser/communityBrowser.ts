@@ -102,12 +102,25 @@ export class CommunityBrowserService {
   private loginWindows = new Map<CommunityPlatform, BrowserWindow>()
   private readonly onChanged?: (status: CommunityBrowserStatus) => void
 
+  private uaConfigured = false
+
   constructor(options: { onChanged?: (status: CommunityBrowserStatus) => void } = {}) {
     this.onChanged = options.onChanged
   }
 
   private getSession() {
-    return session.fromPartition(COMMUNITY_PARTITION)
+    const ses = session.fromPartition(COMMUNITY_PARTITION)
+    if (!this.uaConfigured) {
+      this.uaConfigured = true
+      // Strip Electron / RookieDesktop tokens so Google/YouTube & X sign-in treat this as standard Chrome.
+      const cleanUa = ses
+        .getUserAgent()
+        .replace(/\s*Electron\/[^\s]+/g, "")
+        .replace(/\s*RookieDesktop\/[^\s]+/g, "")
+        .replace(/\s*Rookie\/[^\s]+/g, "")
+      ses.setUserAgent(cleanUa)
+    }
+    return ses
   }
 
   async getStatus(): Promise<CommunityBrowserStatus> {
@@ -139,16 +152,17 @@ export class CommunityBrowserService {
 
     const startUrl =
       platform === "youtube"
-        ? "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/"
+        ? "https://www.youtube.com/"
         : "https://x.com/i/flow/login"
 
+    const ses = this.getSession()
     const win = new BrowserWindow({
       width: 1080,
       height: 760,
       title: platform === "youtube" ? "Sign in to YouTube · Rookie" : "Sign in to X · Rookie",
       show: true,
       webPreferences: {
-        partition: COMMUNITY_PARTITION,
+        session: ses,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -199,13 +213,14 @@ export class CommunityBrowserService {
       }
     }
 
+    const ses = this.getSession()
     const url = buildPlatformSearchUrl(platform, query)
     const win = new BrowserWindow({
       width: 1280,
       height: 900,
       show: false,
       webPreferences: {
-        partition: COMMUNITY_PARTITION,
+        session: ses,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -278,13 +293,14 @@ export class CommunityBrowserService {
       copiedToClipboard = true
     }
 
+    const ses = this.getSession()
     const win = new BrowserWindow({
       width: 1180,
       height: 820,
       title: input.platform === "youtube" ? "YouTube · Rookie Reply Assist" : "X · Rookie Reply Assist",
       show: true,
       webPreferences: {
-        partition: COMMUNITY_PARTITION,
+        session: ses,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
