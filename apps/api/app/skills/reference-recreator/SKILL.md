@@ -1,6 +1,6 @@
 ---
 name: reference-recreator
-description: Study the rhythm and framing of a reference and adapt them to your own material.
+description: 参考片复刻与「拍同款」工艺：先拆解参考片的节奏密度、切点、构图与声画关系，再全部用用户自己的产品或实拍素材重拍，绝不挪用参考片原画面或品牌色。
 license: Proprietary
 metadata:
   version: "1.0.0"

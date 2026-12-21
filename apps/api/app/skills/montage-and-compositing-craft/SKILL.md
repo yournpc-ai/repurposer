@@ -1,6 +1,6 @@
 ---
 name: montage-and-compositing-craft
-description: Cross-genre craft for burst montage, subject-locked background cycling, silhouette teasers, multi-pane collages, FX pulses, match cuts, and speed ramps.
+description: 跨题材高密度蒙太奇与合成工艺：涵盖高频连闪（Burst Montage）、前景锁定换背景、定格剪影预告、多格拼贴、1–2 帧脉冲特效、Match Cut 匹配连切、变速倒放与 3D 贴屏跟踪。
 license: Proprietary
 metadata:
   version: "1.0.0"

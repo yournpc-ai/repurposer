@@ -1,6 +1,6 @@
 ---
 name: beat-vlog
-description: Cut travel, city, fitness, or everyday footage to music—from breathing film diaries to burst collages and creative transitions—while preserving place sound.
+description: 旅行、城市、健身与日常实拍配乐剪辑：自由跨度涵盖胶片呼吸感日记、高能卡点拼贴与创意空间转场，依音乐段落密度调度节奏并保留现场环境声。
 license: Proprietary
 metadata:
   version: "1.0.0"

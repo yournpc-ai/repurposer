@@ -1,6 +1,6 @@
 ---
 name: data-visualization-craft
-description: Color-agnostic craft for data charts, KPI comparisons, probability curves, rankings, and analytical graphics in SVG/D3 or WebGL. Consult for any data scene.
+description: 跨画风数据可视化与信息图工艺（SVG/D3/WebGL）：适用于图表、KPI 对比、概率曲线、排行榜与财报数据解读，颜色随项目走，含 Glance/Editorial 双阅读速度与零伪造密度底线。
 license: Proprietary
 metadata:
   version: "2.1.0"

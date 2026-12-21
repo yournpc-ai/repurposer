@@ -1,6 +1,6 @@
 ---
 name: minimalist-product-ad
-description: Product demos, SaaS/App launches and brand films. Turn real evidence and interactive changes into cinema-grade 60fps visual storytelling.
+description: 产品演示、SaaS/App 发布与品牌宣传片：以官网真实界面、交互录屏与材质光影替代空洞形容词，按 60fps 电影级叙事把「谁终于能做什么」拍成停帧即海报的视觉证明。
 license: Proprietary
 metadata:
   version: "2.2.0"
