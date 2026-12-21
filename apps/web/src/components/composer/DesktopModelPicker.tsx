@@ -11,6 +11,7 @@ import {
   Settings,
 } from "@/components/ui/icons"
 
+import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
 import type { DesktopCliQuotaBucket, DesktopCliQuotaWindow } from "@/lib/desktop"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { cn } from "@/lib/utils"
@@ -18,6 +19,7 @@ import { cn } from "@/lib/utils"
 export interface DesktopPickerModel {
   id: string
   name: string
+  providerId?: string
   description?: string
   group: string
   sourceLabel?: string
@@ -356,6 +358,11 @@ export function DesktopModelPicker({
           open && "bg-muted text-foreground",
         )}
       >
+        <ModelBrandIcon
+          model={selected?.name ?? selected?.id ?? value}
+          provider={selected?.providerId}
+          className="size-3.5"
+        />
         <span className="max-w-[150px] truncate">{selected?.name ?? value}</span>
         {selected?.efforts && selected.efforts.length > 0 ? (
           <span className="text-[11px] font-normal text-muted-foreground">
@@ -446,7 +453,12 @@ export function DesktopModelPicker({
                                       : "text-foreground/90 hover:bg-foreground/[0.05]",
                                 )}
                               >
-                                <span className="inline-flex min-w-0 items-center gap-1.5">
+                                <span className="inline-flex min-w-0 items-center gap-2">
+                                  <ModelBrandIcon
+                                    model={m.name || m.id}
+                                    provider={m.providerId}
+                                    className="size-3.5"
+                                  />
                                   <span className="truncate">{m.name}</span>
                                   {active && rated ? <Check className="size-3.5 shrink-0 text-foreground" /> : null}
                                 </span>
@@ -498,8 +510,15 @@ export function DesktopModelPicker({
                     <div className="space-y-2.5">
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-semibold text-foreground">
-                            {activeHovered.name}
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <ModelBrandIcon
+                              model={activeHovered.name || activeHovered.id}
+                              provider={activeHovered.providerId}
+                              className="size-3.5"
+                            />
+                            <span className="truncate text-xs font-semibold text-foreground">
+                              {activeHovered.name}
+                            </span>
                           </span>
                           <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                             {activeHovered.sourceLabel ?? activeHovered.group}

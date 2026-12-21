@@ -2,6 +2,7 @@ import { useRef } from "react"
 import { useTranslation } from "react-i18next"
 
 import { DesktopModelPicker, type DesktopPickerModel } from "@/components/composer/DesktopModelPicker"
+import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
 import { ModelPicker, type ModelEffort, type PickerModel } from "@/components/ui/model-picker-clean"
 import type { useComposerModels } from "@/lib/composerModels"
 import { useDesktopShell } from "@/lib/desktop"
@@ -35,15 +36,6 @@ const MODEL_PROFILES: Record<
     speed: 5,
     quality: 2,
   },
-}
-
-const PROVIDER_GLYPH: Record<string, string> = {
-  minimax: "M",
-  deepseek: "D",
-  gemini: "G",
-  openai: "O",
-  agy: "A",
-  "claude-code": "C",
 }
 
 export function ComposerModelPicker({
@@ -125,6 +117,7 @@ export function ComposerModelPicker({
       .map((item) => ({
         id: item.id,
         name: item.name,
+        providerId: item.provider,
         description: cleanLocalDesc(item.description),
         group: localGroupLabel,
         sourceLabel: item.providerName,
@@ -139,6 +132,7 @@ export function ComposerModelPicker({
       .map((item) => ({
         id: item.id,
         name: item.name,
+        providerId: item.provider,
         description: item.description,
         group: localGroupLabel,
         sourceLabel: item.providerName,
@@ -208,7 +202,7 @@ export function ComposerModelPicker({
     return {
       id,
       name: profile.name,
-      icon: profile.icon,
+      icon: <ModelBrandIcon model={profile.name || id} className="size-3.5" />,
       description: t(profile.descKey),
       speed: profile.speed,
       quality: profile.quality,
@@ -225,7 +219,7 @@ export function ComposerModelPicker({
         .map((item) => ({
           id: item.id,
           name: item.name,
-          icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
+          icon: <ModelBrandIcon model={item.name || item.model} provider={item.provider} className="size-3.5" />,
           description: item.description,
           speed: item.speed,
           quality: item.quality,
@@ -242,7 +236,7 @@ export function ComposerModelPicker({
         .map((item) => ({
           id: item.id,
           name: item.name,
-          icon: PROVIDER_GLYPH[item.provider] ?? item.providerName.slice(0, 1).toUpperCase(),
+          icon: <ModelBrandIcon model={item.name || item.model} provider={item.provider} className="size-3.5" />,
           description: item.description,
           speed: item.speed,
           quality: item.quality,

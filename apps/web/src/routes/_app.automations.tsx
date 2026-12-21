@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { useStudioHeader } from "@/components/StudioHeaderContext"
+import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
 import { GmailConnectorCard } from "@/components/settings/GmailConnectorCard"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
@@ -314,6 +315,7 @@ function AutomationsPage() {
 
   // Unified model selector options matching Home Composer (Cloud credits + BYOK + Host CLI)
   const modelSelectOptions = useMemo<SelectOption[]>(() => {
+    const homeModelId = composerModels.model ?? composerModels.catalog?.default_model ?? "DeepSeek-Flash"
     const homeModelLabel = shortModelLabel(
       composerModels.model ?? null,
       composerModels.catalog?.default_model ?? "DeepSeek-Flash",
@@ -323,6 +325,7 @@ function AutomationsPage() {
         value: COMPOSER_DEFAULT_SENTINEL,
         label: t("automations.task.modelComposerDefault", { model: homeModelLabel }),
         description: t("automations.task.modelComposerDefaultBadge"),
+        icon: <ModelBrandIcon model={homeModelId} className="size-3.5" />,
       },
     ]
     for (const m of composerModels.catalog?.models ?? ["DeepSeek-Flash", "MiniMax-M4"]) {
@@ -330,6 +333,7 @@ function AutomationsPage() {
         value: m,
         label: m,
         description: t("automations.task.modelCloudQuota"),
+        icon: <ModelBrandIcon model={m} className="size-3.5" />,
       })
     }
     for (const local of composerModels.localModels ?? []) {
@@ -340,6 +344,7 @@ function AutomationsPage() {
           local.kind === "cli"
             ? t("automations.task.modelCliQuota")
             : t("automations.task.modelByokQuota"),
+        icon: <ModelBrandIcon model={local.name || local.model} provider={local.provider} className="size-3.5" />,
       })
     }
     return opts
@@ -1157,7 +1162,16 @@ function AutomationsPage() {
                         ) : null}
                         <Badge tone="neutral">{kindLabel(task.kind)}</Badge>
                         <Badge tone="neutral">
-                          {shortModelLabel(task.model, t("automations.task.modelComposerDefaultBadge"))}
+                          <span className="inline-flex items-center gap-1.5">
+                            <ModelBrandIcon
+                              model={task.model ?? composerModels.model ?? composerModels.catalog?.default_model ?? "DeepSeek-Flash"}
+                              provider={task.providerId === "rookie" ? undefined : task.providerId}
+                              className="size-3"
+                            />
+                            <span>
+                              {shortModelLabel(task.model, t("automations.task.modelComposerDefaultBadge"))}
+                            </span>
+                          </span>
                         </Badge>
                         {task.cronExpr ? (
                           <Badge tone={task.enabled ? "info" : "neutral"} dot={task.enabled}>

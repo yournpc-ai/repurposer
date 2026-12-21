@@ -518,6 +518,11 @@ export function ModelPicker({
         onClick={() => setOpen(!isOpen, isOpen ? undefined : "list")}
         onKeyDown={onTriggerKey}
       >
+        {chosen?.icon ? (
+          <span className="inline-flex shrink-0 items-center justify-center" aria-hidden="true">
+            {chosen.icon}
+          </span>
+        ) : null}
         <span className="ui-mdpc__name" title={chosen?.name}>
           <Swap id={chosen?.id ?? "none"}>{chosen?.name ?? t("composer.modelPicker.title")}</Swap>
         </span>

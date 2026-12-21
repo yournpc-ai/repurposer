@@ -14,11 +14,11 @@ import {
   Monitor,
   Moon,
   RefreshCw,
-  Sparkles,
   Sun,
 } from "@/components/ui/icons"
 
 import { LogoMark } from "@/components/LogoMark"
+import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
 import { useAccountSettings } from "@/components/settings/account-settings-context"
 import { Button } from "@/components/ui/button-clean"
 import { useAuth } from "@/lib/auth-context"
@@ -501,6 +501,7 @@ export function DesktopOnboarding() {
                                     provider.installed ? "bg-emerald-500" : "bg-muted-foreground/35",
                                   )}
                                 />
+                                <ModelBrandIcon model={provider.name} provider={provider.id} className="size-4" />
                                 <span className="truncate text-sm font-medium text-foreground">
                                   {provider.name}
                                 </span>
@@ -620,7 +621,7 @@ export function DesktopOnboarding() {
                               >
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                                    <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
+                                    <ModelBrandIcon model={m.name || m.model} provider={m.provider} className="size-3.5" />
                                     <span className="truncate">{m.name}</span>
                                     {primaryWin ? (
                                       <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
@@ -659,7 +660,10 @@ export function DesktopOnboarding() {
                                 )}
                               >
                                 <div className="min-w-0">
-                                  <div className="truncate text-sm font-medium text-foreground">{m.name}</div>
+                                  <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                                    <ModelBrandIcon model={m.name || m.model} provider={m.provider} className="size-3.5" />
+                                    <span className="truncate">{m.name}</span>
+                                  </div>
                                   <div className="mt-0.5 truncate text-xs text-muted-foreground">{m.description}</div>
                                 </div>
                                 {active ? <Check className="size-4 shrink-0 text-foreground" /> : null}
@@ -691,7 +695,10 @@ export function DesktopOnboarding() {
                                 )}
                               >
                                 <div className="min-w-0">
-                                  <div className="truncate text-sm font-medium text-foreground">{m.name}</div>
+                                  <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                                    <ModelBrandIcon model={m.name || m.id} className="size-3.5" />
+                                    <span className="truncate">{m.name}</span>
+                                  </div>
                                   <div className="mt-0.5 truncate text-xs text-muted-foreground">{m.desc}</div>
                                 </div>
                                 {active ? <Check className="size-4 shrink-0 text-foreground" /> : null}

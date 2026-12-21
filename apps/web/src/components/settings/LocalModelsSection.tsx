@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { Check, ExternalLink, Lock, LogIn, Plus, RefreshCw, Trash2 } from "@/components/ui/icons"
 
 import { QuotaWindowRow } from "@/components/composer/DesktopModelPicker"
+import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
 import { Button } from "@/components/ui/button-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import {
@@ -131,6 +132,7 @@ function CliProviderCard({
       <div className="settings-row">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
+            <ModelBrandIcon model={provider.name} provider={provider.id} className="size-4" />
             <b>{provider.name}</b>
             {statusPill}
           </div>
@@ -207,7 +209,10 @@ function CliProviderCard({
                 key={bucket.group}
                 className="rounded-lg border border-subtle bg-foreground/[0.02] px-3 py-2.5"
               >
-                <div className="mb-1 truncate text-xs font-semibold text-foreground">{bucket.group}</div>
+                <div className="mb-1 flex items-center gap-1.5 truncate text-xs font-semibold text-foreground">
+                  <ModelBrandIcon model={bucket.group} provider={provider.id} className="size-3.5" />
+                  <span className="truncate">{bucket.group}</span>
+                </div>
                 <div className="divide-y divide-border/40">
                   {bucket.windows.map((win) => (
                     <QuotaWindowRow key={`${bucket.group}:${win.label}`} win={win} />
@@ -240,6 +245,7 @@ function CliProviderCard({
                   )}
                 >
                   {active ? <Check className="size-3" /> : <Plus className="size-3 opacity-60" />}
+                  <ModelBrandIcon model={m.name || m.id} provider={provider.id} className="size-3.5" />
                   <span>{m.name}</span>
                 </button>
               )
@@ -252,6 +258,7 @@ function CliProviderCard({
                 className="inline-flex items-center gap-1.5 rounded-full! border! border-foreground/30! bg-foreground/[0.08]! px-3! py-1! font-mono text-xs font-medium text-foreground! transition-colors"
               >
                 <Check className="size-3" />
+                <ModelBrandIcon model={modelId} provider={provider.id} className="size-3.5" />
                 <span>{modelId}</span>
               </button>
             ))}
@@ -406,6 +413,7 @@ function ProviderCard({
       <div className="settings-row">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
+            <ModelBrandIcon model={provider.name} provider={provider.id} className="size-4" />
             <b>{provider.name}</b>
             {statusPill}
           </div>
@@ -497,6 +505,7 @@ function ProviderCard({
                   )}
                 >
                   {active ? <Check className="size-3" /> : <Plus className="size-3 opacity-60" />}
+                  <ModelBrandIcon model={m.name || m.id} provider={provider.id} className="size-3.5" />
                   <span>{m.name}</span>
                 </button>
               )
@@ -509,6 +518,7 @@ function ProviderCard({
                 className="inline-flex items-center gap-1.5 rounded-full! border! border-foreground/30! bg-foreground/[0.08]! px-3! py-1! font-mono text-xs font-medium text-foreground! transition-colors"
               >
                 <Check className="size-3" />
+                <ModelBrandIcon model={modelId} provider={provider.id} className="size-3.5" />
                 <span>{modelId}</span>
               </button>
             ))}
