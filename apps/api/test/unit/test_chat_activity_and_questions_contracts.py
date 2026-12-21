@@ -178,8 +178,8 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
         ),
         (
             "configure_timeline",
-            ConfigureTimelineArgs(style_preset="vox_editorial"),
-            {"kind": "style", "preset": "vox_editorial"},
+            ConfigureTimelineArgs(theme="light", backdrop_style="editorial_paper"),
+            {"kind": "style", "theme": "light", "backdrop": "editorial_paper"},
         ),
         (
             "insert_text",
@@ -699,3 +699,25 @@ async def test_ask_user_rejects_empty_prose_only_for_turn_ending_docked_question
     )
     assert err_text is None
     assert dock_mock.await_count == 2
+
+    # 4. Empty prose with explicit `framing` -> allowed immediately.
+    runner_framing = make_runner()
+    err_framing = await runner_framing._ask_user(
+        PlanAskArgs(
+            question="What shape should the Skillin film take?",
+            framing="I checked the clip — here are two distinct directions:",
+            options=options,
+            inline=False,
+        ),
+        prose="",
+    )
+    assert err_framing is None
+    assert dock_mock.await_count == 3
+
+    # 5. Second empty-prose retry on the same runner degrades cleanly instead of looping.
+    err_retry = await runner._ask_user(
+        PlanAskArgs(question="What shape should the Skillin film take?", options=options, inline=False),
+        prose="",
+    )
+    assert err_retry is None
+    assert dock_mock.await_count == 4

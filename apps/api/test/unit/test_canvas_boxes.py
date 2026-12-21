@@ -33,11 +33,17 @@ def test_canvas_units_use_the_corresponding_axis_without_clamping():
     ) == LayoutBox(x=0.4, y=270, width=2112, height=0.25)
 
 
-@pytest.mark.parametrize("bad", ["120", "1em", "1 px", "1e2%", ".3%", "+5px", "1PX", "NaN",
+@pytest.mark.parametrize("bad", ["1em", "1 px", "1e2%", ".3%", "+5px", "1PX", "NaN",
                                  "9" * 320 + "px", True, None, float("inf"), float("nan")])
 def test_invalid_canvas_coordinates(bad):
     with pytest.raises(ValueError):
         resolve_canvas_box({**CARD, "x": bad}, 1920, 1080)
+
+
+def test_bare_numeric_string_resolves_as_canvas_pixels():
+    assert resolve_canvas_box({**CARD, "x": "120", "y": "-12.5"}, 1920, 1080) == LayoutBox(
+        x=120, y=-12.5, width=480, height=120,
+    )
 
 
 def test_invalid_box_dimensions_and_fraction_guard_boundaries():

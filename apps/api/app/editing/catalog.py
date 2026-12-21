@@ -489,22 +489,8 @@ def sound_spec_digest(spec: dict[str, Any]) -> str:
 
 
 def editor_catalog_guidance() -> dict[str, Any]:
-    """Bounded composition style and mixing guidance for the editor."""
-    from app.editing.styles import STYLE_PRESET_CATALOG
-
+    """Bounded composition mixing and directing guidance for the editor."""
     return {
-        "style_presets": [
-            {
-                "id": s["id"],
-                "name": s["name"],
-                "desc": s["desc"],
-                "visual_signature": s["visual_signature"],
-                "default_transition": s["default_transition"],
-                "bgm_mood": s["bgm_mood"],
-                "sfx_palette": list(s["sfx_palette"]),
-            }
-            for s in STYLE_PRESET_CATALOG.values()
-        ],
         "mixing_guidelines": {
             "bgm_under_dialogue_db": [-26, -22],
             "sfx_normalized_peak_dbfs": -2.0,

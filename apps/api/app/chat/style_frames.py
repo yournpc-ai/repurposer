@@ -252,7 +252,18 @@ async def execute_style_frame(turn, args):
             if snap.meta["proposal_frame"]["work_id"] != str(turn.creative_review.basis.work_id):
                 raise ValueError("Select this frame's work first.")
             image = await asyncio.to_thread(inspect_png, await png_bytes(snap), drawing)
-            payload = {"reference_only": str(snap.id), "drawing": drawing.model_dump(mode="json")}
+            payload = {
+                "reference_only": str(snap.id),
+                "intent": drawing.intent,
+                "width": drawing.width,
+                "height": drawing.height,
+                "at_seconds": drawing.at_seconds,
+                "asset_ids": [str(a) for a in drawing.asset_ids],
+                "note": (
+                    "Visual reference only: anchor palette, typography feel, material, and lighting mood from this frame. "
+                    "Do not copy its HTML/layout shell across acts; compose each scene's stage fresh for its own narrative beat."
+                ),
+            }
         else:
             frame, image = await _draw(turn, args)
             turn.frame_failed = False
@@ -267,7 +278,8 @@ async def execute_style_frame(turn, args):
                 "delivery": (
                     "Pass frame_ids in submit_proposal(document, frame_ids, review_scope, awaiting_approval=true). "
                     "After success, place the markdown_embed right inside your reply where you introduce this visual direction. "
-                    "For style only, use a brief shot note as document."
+                    "For style only, use a brief shot note as document. "
+                    "This frame anchors palette, typography feel, material, and lighting mood only — never copy its layout shell across acts."
                 ),
             }
             if len(candidates) > 1:

@@ -10,6 +10,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from functools import cache
+from typing import Any
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
@@ -124,9 +125,41 @@ def store_working_context(conversation, working):
     conversation.context = {**(conversation.context or {}), "working_context": working}
 
 
+def loaded_skill_ids(arguments: dict[str, Any] | None, text: str | None = None) -> list[str]:
+    """Extract resolved skill IDs from a load_skill call (single or batch)."""
+    ids: list[str] = []
+    if isinstance(text, str) and text.startswith("{"):
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict):
+            skills = payload.get("skills")
+            if isinstance(skills, list):
+                for entry in skills:
+                    if isinstance(entry, dict) and isinstance(entry.get("skill_id"), str) and entry["skill_id"].strip():
+                        ids.append(entry["skill_id"].strip())
+            elif isinstance(payload.get("skill_id"), str) and payload["skill_id"].strip():
+                ids.append(payload["skill_id"].strip())
+    if ids:
+        return list(dict.fromkeys(ids))
+    if isinstance(arguments, dict):
+        raw_many = arguments.get("skill_ids")
+        if isinstance(raw_many, list):
+            for raw in raw_many:
+                if isinstance(raw, str) and raw.strip():
+                    ids.append(raw.strip())
+        raw_one = arguments.get("skill_id")
+        if isinstance(raw_one, str) and raw_one.strip():
+            ids.append(raw_one.strip())
+    return list(dict.fromkeys(ids))
+
+
 def _method_visible(item, reference, active_skills=()):
     # get_skill_shot is the historical name retained in stored receipts.
-    if item["tool"] == "load_skill" and item["arguments"].get("skill_id") in active_skills:
+    if item["tool"] == "load_skill" and any(
+        sid in active_skills for sid in loaded_skill_ids(item.get("arguments"), item.get("text"))
+    ):
         return True
     return item["tool"] not in {
         "load_skill", "read_skill_reference", "list_skill_shots", "get_skill_shot", "read_skill_demo", "get_skill_preview",
@@ -292,11 +325,13 @@ class ConversationContext:
                 raise TurnStopped(str(self.turn_id))
             conversation = await lock_context(db, self.conversation_id, owner_id=self.owner_id)
             if item["tool"] == "load_skill" and item["ok"]:
-                working = working_context(conversation)
-                working["active_skills"] = list(dict.fromkeys([
-                    *working.get("active_skills", []), exchange.arguments["skill_id"],
-                ]))
-                store_working_context(conversation, working)
+                loaded_ids = loaded_skill_ids(exchange.arguments, item.get("text"))
+                if loaded_ids:
+                    working = working_context(conversation)
+                    working["active_skills"] = list(dict.fromkeys([
+                        *working.get("active_skills", []), *loaded_ids,
+                    ]))
+                    store_working_context(conversation, working)
             items = context_items(conversation.context)
             items = [prior for prior in items if prior["id"] != item["id"]]
             conversation.context = {**(conversation.context or {}), "schema_version": 1, "items": [*items, item]}

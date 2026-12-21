@@ -139,11 +139,18 @@ def test_outline_preset_and_craft_skill_registration():
     assert TEXT_STYLE_PRESETS["outline"]["strokes"] == [{"color": "#0F0F12", "width": 3, "opacity": 0.92}]
     assert KARAOKE_ACTIVE_SCALE == 1.08
 
-    assert "feed-and-talking-head-craft" in INTERNAL_CRAFT_SKILLS
-    assert "feed-and-talking-head-craft" in SKILL_REGISTRY
+    assert "feed-and-talking-head-craft" not in INTERNAL_CRAFT_SKILLS
+    assert "feed-and-talking-head-craft" not in SKILL_REGISTRY
     assert "feed-talking-head" not in SKILL_REGISTRY
-    opt = get_builtin_skill_option("feed-and-talking-head-craft")
-    assert opt.skill_id == "feed-and-talking-head-craft"
+    for new_skill_id in (
+        "talking-head-craft",
+        "feed-performance-ad-craft",
+        "editorial-art-direction-craft",
+    ):
+        assert new_skill_id in INTERNAL_CRAFT_SKILLS
+        assert new_skill_id in SKILL_REGISTRY
+        opt = get_builtin_skill_option(new_skill_id)
+        assert opt.skill_id == new_skill_id
 
 
 def test_preview_layout_checks_flag_fullscreen_hole_mask_but_allow_shrunk_pip():

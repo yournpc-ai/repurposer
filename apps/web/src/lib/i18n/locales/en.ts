@@ -2262,6 +2262,7 @@ const en = {
     },
     outputViewer: {
       downloadError: "Download failed. Please try again.",
+      downloadCover: "Download cover",
       title: "Delivered output",
       selectRegion: "Select region",
       referenceAsset: "Reference this asset",

@@ -8,7 +8,7 @@ import path from "node:path";
 import type { AudioBusGroup } from "@rookie/html-runtime-contract";
 import type { VideoSpec } from "@rookie/video-spec";
 
-import { cachedFourBusAudio, muxVideoWithCachedAudio } from "../audio";
+import { attachCoverArtToMp4, cachedFourBusAudio, muxVideoWithCachedAudio } from "../audio";
 import { defaultAudioBuses, videoAudioPlan } from "./audio-plan";
 import { renderCachedScenes, type SceneCacheResult } from "./scene-cache";
 import { stageVideoSpecSources } from "./staging";
@@ -24,6 +24,7 @@ export interface VideoRenderOptions {
   observer?: CdpObserver;
   frameFormat?: FrameFormat;
   preview?: boolean;
+  coverImage?: { url: string; digest?: string };
 }
 
 export interface VideoRenderResult {
@@ -142,6 +143,10 @@ export async function renderVideo(
     if (audio.status === "rejected") throw audio.reason;
     if (audio.value) await muxVideoWithCachedAudio(silent, audio.value.path, videoPath, input.duration_samples);
     else await fs.rename(silent, videoPath);
+    if (options.coverImage?.url) {
+      const stagedCover = await stageRemoteSource(options.coverImage.url, undefined, options.coverImage.digest);
+      await attachCoverArtToMp4(videoPath, stagedCover);
+    }
     return { videoPath, engine: "html", sceneCache: visual.value,
       audioCache: audio.value && { digest: audio.value.digest, hit: audio.value.hit } };
   } finally {

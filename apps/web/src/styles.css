@@ -649,6 +649,13 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 }
 .mention-menu__empty svg { width: 25px; height: 25px; }
 .mention-menu__skeleton { display: flex; align-items: center; gap: 9px; height: 36px; padding: 3px 8px; }
+@media (max-width: 639px) {
+  .mention-menu { max-width: 100%; }
+  .mention-menu__header { padding: 4px 10px 8px; }
+  .mention-menu__header .ui-segc { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .mention-menu__filters { gap: 6px; margin-top: 6px; }
+  .mention-menu__type-face { padding-inline: 8px; }
+}
 .mention-list {
   height: 100%;
   position: relative;

@@ -55,7 +55,7 @@ class CanvasBoxArg(BaseModel):
     def validate_unit(cls, value: CanvasCoord) -> CanvasCoord:
         if isinstance(value, str):
             value = value.strip()
-            if not re.fullmatch(r"-?\d+(?:\.\d+)?(?:px|%)", value):
+            if not re.fullmatch(r"-?\d+(?:\.\d+)?(?:px|%)?", value):
                 raise ValueError(
                     "Use canvas pixels (120 or '120px') or an explicit percentage ('40%')."
                 )
@@ -65,7 +65,12 @@ class CanvasBoxArg(BaseModel):
 def _pixels(value: CanvasCoord, axis: int) -> float:
     if not isinstance(value, str):
         return value
-    pixels = float(value[:-1]) * axis / 100 if value.endswith("%") else float(value[:-2])
+    if value.endswith("%"):
+        pixels = float(value[:-1]) * axis / 100
+    elif value.endswith("px"):
+        pixels = float(value[:-2])
+    else:
+        pixels = float(value)
     if not math.isfinite(pixels):
         raise ValueError("Canvas coordinates must resolve to finite pixels.")
     return pixels

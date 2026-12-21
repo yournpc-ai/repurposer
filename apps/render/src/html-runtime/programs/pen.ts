@@ -303,12 +303,24 @@ export function authoredDraw(
   const context = canvas?.getContext("2d") ?? undefined;
   const libraries = gpu && ROOKIE_HEAVY ? { ...libs, THREE: require("three") } : libs;
   const assetMeta: Record<string, AssetMetaEntry> = {};
+  const decodeImage = async (url: string): Promise<HTMLImageElement> => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.src = url;
+      try {
+        await image.decode();
+        checkReadable(image);
+        return image;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError;
+  };
   const images = Promise.all(Object.entries(timing.assets).map(async ([id, url]) => {
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.src = url;
-    await image.decode();
-    checkReadable(image);
+    const image = await decodeImage(url);
     assetMeta[id] = { url, width: image.naturalWidth || 0, height: image.naturalHeight || 0, image };
   }));
   const slots = timing.videoSlots ?? [];
@@ -331,11 +343,7 @@ export function authoredDraw(
   async function loadPlate(url: string): Promise<HTMLImageElement> {
     const cached = plateCache.get(url);
     if (cached) return cached;
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.src = url;
-    await img.decode();
-    checkReadable(img);
+    const img = await decodeImage(url);
     if (plateCache.size >= 64) {
       const oldest = plateCache.keys().next().value;
       if (oldest !== undefined) plateCache.delete(oldest);
@@ -503,7 +511,35 @@ export function authoredDraw(
       animation.currentTime = localFrame * 1000 / timing.fps;
     }
     if (gpu) context!.drawImage(gpu, 0, 0);
-    await Promise.all(Array.from(surface.querySelectorAll("img"), image => image.decode()));
+    const imgElements = Array.from(surface.querySelectorAll("img")).filter(
+      image => (image.getAttribute("src") ?? "").trim().length > 0,
+    );
+    await Promise.all(imgElements.map(async image => {
+      try {
+        await image.decode();
+      } catch {
+        const src = image.currentSrc || image.getAttribute("src") || "";
+        if (!src) return;
+        await decodeImage(src);
+        await image.decode();
+      }
+    }));
+    // Pre-decode any CSS background-image URLs mounted by HTML programs so large
+    // sprite sheets (e.g. 4x web screenshots) never paint blank on cold frames.
+    if (kind === "html") {
+      const bgUrls = new Set<string>();
+      for (const el of surface.querySelectorAll<HTMLElement>("[style*='url(']")) {
+        const bg = el.style.backgroundImage;
+        if (!bg || bg === "none") continue;
+        for (const match of bg.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) {
+          const candidate = match[1]?.trim();
+          if (candidate && !candidate.startsWith("#")) bgUrls.add(candidate);
+        }
+      }
+      if (bgUrls.size > 0) {
+        await Promise.all(Array.from(bgUrls, url => loadPlate(url).catch(() => undefined)));
+      }
+    }
   }) as AuthoredDrawHandle;
 
   draw.dispose = () => {

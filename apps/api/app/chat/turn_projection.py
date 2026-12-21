@@ -128,6 +128,9 @@ def append_call(items, row_id, frame, start, zh, *, run_id=None):
         else:
             call.pop("key", None)
             label = "核对审片条件" if zh else "Check review request"
+    if frame.get("tool_name") == "extract_subject" and (batch_count := frame.get("batch_count")):
+        call.pop("key", None)
+        label = f"批量主体抠像（{batch_count} 项）" if zh else f"Batch subject cutout ({batch_count} items)"
     if frame.get("tool_name") == "export_video" and "receipt" not in frame:
         call.pop("key", None)
         label = "核对导出请求" if zh else "Check export request"
@@ -245,10 +248,51 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
     media = {}
     represented = set()
     retry_keys = {}
+    rows_by_id = {str(r.id): r for r in rows}
+    folded_extract_siblings: set[str] = set()
     for row in rows:
         intent = row.intent or {}
         if intent.get("editor_media") and (intent.get("media_job") or intent.get("export_job")):
-            media[(intent.get("tool"), intent.get("native_call_id"))] = media_receipt(intent)
+            sibling_ids = intent.get("sibling_receipts") or []
+            if intent.get("tool") == "extract_subject" and sibling_ids:
+                group = [row]
+                for sid in sibling_ids:
+                    if sib := rows_by_id.get(str(sid)):
+                        group.append(sib)
+                        folded_extract_siblings.add(str(sid))
+                total = len(group)
+                results = [(r.intent or {}).get("media_result") or {} for r in group]
+                succeeded = sum(1 for res in results if res.get("status") == "available")
+                failed = sum(1 for res in results if res.get("status") in {"failed", "quality_blocked"})
+                cancelled = sum(1 for res in results if res.get("status") == "cancelled")
+                settled_count = succeeded + failed + cancelled
+                if settled_count < total:
+                    agg_status = "active"
+                elif succeeded > 0:
+                    agg_status = "completed"
+                elif cancelled == total:
+                    agg_status = "cancelled"
+                else:
+                    agg_status = "failed"
+                first_error = next((res["error"] for res in results if res.get("error")), None)
+                agg_receipt = {
+                    "status": "available" if succeeded > 0 else ("cancelled" if cancelled == total else "failed"),
+                    "role": "foreground",
+                    "batch_count": total,
+                    "succeeded_count": succeeded,
+                    "failed_count": failed,
+                    "charged_credits": 0,
+                    "reserved_credits": 0,
+                    **({"error": first_error} if first_error and succeeded == 0 else {}),
+                }
+                media[(intent.get("tool"), intent.get("native_call_id"))] = {
+                    "tool_name": "extract_subject",
+                    "status": agg_status,
+                    "batch_count": total,
+                    "receipt": agg_receipt,
+                }
+            else:
+                media[(intent.get("tool"), intent.get("native_call_id"))] = media_receipt(intent)
     for row in rows:
         intent = row.intent or {}
         kind = intent.get("type")
@@ -391,6 +435,8 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 }
                 end = at
         elif intent.get("editor_media") and (intent.get("media_job") or intent.get("export_job")):
+            if mid in folded_extract_siblings:
+                continue
             key = (intent.get("tool"), intent.get("native_call_id"))
             if key not in represented:
                 append_call(items, mid, media[key], at, zh, run_id=f"run:{run_anchor}")

@@ -276,7 +276,7 @@ async def test_configure_timeline_atomic_commit_caption_and_audio_laws(database)
             conversation_id=chat.id,
             call_id="call_vox",
             base=base_ref,
-            args=ConfigureTimelineArgs(style_preset="vox_editorial"),
+            args=ConfigureTimelineArgs(canvas_bg="#F7F0E6", accent_color="#D94626", theme="light", backdrop_style="editorial_paper"),
         )
         assert res_vox["style_summary"]["captions_updated"] == 1
         assert res_vox["style_summary"]["independent_captions_preserved"] == 1
@@ -284,22 +284,22 @@ async def test_configure_timeline_atomic_commit_caption_and_audio_laws(database)
 
         _, v2 = await get_video_version(db, owner_id=owner, version_id=UUID(res_vox["version_id"]))
         c2 = content_of(v2)
-        assert c2.settings.style == CompositionStyle(preset_id="vox_editorial")
+        assert c2.settings.style == CompositionStyle(
+            preset_id="custom", canvas_bg="#F7F0E6", accent_color="#D94626", theme="light", backdrop_style="editorial_paper"
+        )
         assert c2.settings.background == "#F7F0E6"
         clips_v2 = {clip.clip_id: clip for track in c2.timeline.tracks for clip in track.clips}
         for clip in initial.timeline.tracks[0].clips:
             assert clips_v2[clip.clip_id].object == clip.object
-        # Derived caption got Vox compact dark pill; independent caption & plain text untouched!
-        assert clips_v2["clp_cap_derived"].object.style.background == "#FEF08A"
-        assert clips_v2["clp_cap_derived"].object.style.color == "#141413"
-        assert clips_v2["clp_cap_derived"].object.style.font_size == 42
+        # Derived caption adapts to light theme; independent caption & plain text untouched!
+        assert clips_v2["clp_cap_derived"].object.style.color == "#18181B"
         assert clips_v2["clp_cap_independent"].object.model_dump(mode="json") == independent_cap.object.model_dump(mode="json")
         assert clips_v2["clp_plain_title"].object.model_dump(mode="json") == plain_text.object.model_dump(mode="json")
-        # Audio track byte-identical; transition preserved when update_transitions=False
+        # Audio track byte-identical; transition preserved
         assert clips_v2["clp_vo"].model_dump(mode="json") == audio_clip.model_dump(mode="json")
         assert c2.timeline.transitions[0].kind == "crossfade"
 
-        # 2. Switch to kinetic_anime with update_transitions=True & verify background=None on derived caption
+        # 2. Switch to dark atomic tone & verify derived caption adapts while preserving independent captions
         base_ref_v2 = {
             "composition_id": str(comp.id),
             "composition_version_id": str(v2.id),
@@ -313,19 +313,17 @@ async def test_configure_timeline_atomic_commit_caption_and_audio_laws(database)
             conversation_id=chat.id,
             call_id="call_kin",
             base=base_ref_v2,
-            args=ConfigureTimelineArgs(style_preset="kinetic_anime", update_transitions=True),
+            args=ConfigureTimelineArgs(canvas_bg="#111220", accent_color="#38BDF8", theme="dark", backdrop_style="clean"),
         )
         _, v3 = await get_video_version(db, owner_id=owner, version_id=UUID(res_kin["version_id"]))
         c3 = content_of(v3)
         clips_v3 = {c.clip_id: c for t in c3.timeline.tracks for c in t.clips}
         assert c3.settings.background == "#111220"
         assert clips_v3["clp_cap_derived"].object.style.background is None
-        assert clips_v3["clp_cap_derived"].object.strokes[0].opacity == 0.92
-        assert clips_v3["clp_cap_derived"].object.shadows[0].opacity == 0.35
-        assert clips_v3["clp_cap_derived"].object.style.weight == 700
+        assert clips_v3["clp_cap_derived"].object.style.color == "#F8FAFC"
         assert clips_v3["clp_cap_independent"].object.model_dump(mode="json") == independent_cap.object.model_dump(mode="json")
         assert clips_v3["clp_vo"].model_dump(mode="json") == audio_clip.model_dump(mode="json")
-        assert c3.timeline.transitions[0].kind == "whip_pan"
+        assert c3.timeline.transitions[0].kind == "crossfade"
 
         local_ops, _ = composition_style_ops(initial, preset_id="swiss_paper")
         c_with_local = apply_ops(initial, local_ops, {image.id: image.digest, audio_id: audio_digest})
@@ -1524,7 +1522,7 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
                         ToolCall(
                             id="c_style_2",
                             name="configure_timeline",
-                            arguments={"style_preset": "vox_editorial"},
+                            arguments={"canvas_bg": "#F7F0E6", "theme": "light", "backdrop_style": "editorial_paper"},
                         )
                     ],
                 ),
@@ -1574,7 +1572,7 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
         assert len(versions) == 4
         head = next(v for v in versions if v["is_head"])
         assert head["version"] == 4
-        assert head["style_preset"] == "vox_editorial"
+        assert head["style_preset"] == "custom"
 
 
 @pytest.mark.asyncio
@@ -1954,7 +1952,7 @@ async def test_rich_text_and_shape_tools_commit_replay_and_stop(database, monkey
 
     from test.support.chat_http import scripted_chat, tool
 
-    style = {"style_preset": "custom", "canvas_bg": "#777777", "accent_color": "#55AA00",
+    style = {"canvas_bg": "#777777", "accent_color": "#55AA00",
              "theme": "dark", "backdrop_style": "clean"}
     llm, _ = await scripted_chat(database, monkeypatch, owner, project_id, "Keep the green star and restyle the canvas.", [
         tool("edit_shape", {"clip_id": saved["clip_id"], "geometry": {"fill": "#22AA00"}}),

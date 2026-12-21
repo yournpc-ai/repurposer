@@ -1273,13 +1273,17 @@ class PlanTurn:
                 }
             )
 
+        effective_prose = (prose or "").strip() or (params.framing or "").strip()
         has_dock = bool(params.options or group_items or params.input_kind == "upload")
-        if not params.inline and has_dock and not prose.strip():
-            return (
-                "Your assistant message content outside the tool call was empty, so only the raw "
-                "question title would appear above the card. Write 1–2 concise sentences of findings "
-                "or recommendation in the message text (in the user's language) alongside calling ask_user."
-            )
+        if not params.inline and has_dock and not effective_prose:
+            if not getattr(self, "_asked_empty_prose_once", False):
+                self._asked_empty_prose_once = True
+                return (
+                    "Your assistant message content outside the tool call was empty, so only the raw "
+                    "question title would appear above the card. Write 1–2 concise sentences of findings "
+                    "or recommendation in the message text (or pass `framing` inside ask_user) in the user's language."
+                )
+            effective_prose = params.question.strip()
 
         from app.editing.service import video_carry_state  # deferred: editing seam
         self.project.pending_brief = ProjectBrief(
@@ -1305,7 +1309,7 @@ class PlanTurn:
         # invalidate any LLM-written id the same way.
         recommended_id = resolve_recommended_id(params.recommended_id, params.options)
         ask = QuestionProposal(
-            prose=prose or "",
+            prose=effective_prose,
             question=params.question,
             input_kind=params.input_kind,
             upload=params.upload,

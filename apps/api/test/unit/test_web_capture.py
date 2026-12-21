@@ -1060,3 +1060,57 @@ async def test_native_download_rechecks_redirect_before_request():
         await capture_module._native_bytes(page, "https://example.com/demo", timeout=15000, limit=1024)
     page.context.request.get.assert_awaited_once_with("https://example.com/demo", timeout=15000, max_redirects=0)
     response.dispose.assert_awaited_once()
+
+
+def test_aia_ssl_error_classifier_and_self_signed_root_rejection():
+    import datetime as dt
+    import ssl
+    import httpx
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    err_missing_ca = ssl.SSLCertVerificationError(20, "unable to get local issuer certificate")
+    err_expired = ssl.SSLCertVerificationError(10, "certificate has expired")
+    wrapped = httpx.ConnectError("tls", request=httpx.Request("GET", "https://example.com"))
+    wrapped.__cause__ = err_missing_ca
+    assert capture_module._is_missing_intermediate_ssl_error(wrapped) is True
+    wrapped_expired = httpx.ConnectError("tls", request=httpx.Request("GET", "https://example.com"))
+    wrapped_expired.__cause__ = err_expired
+    assert capture_module._is_missing_intermediate_ssl_error(wrapped_expired) is False
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = dt.datetime.now(dt.timezone.utc)
+    # Self-signed root MUST be rejected by _decode_non_root_intermediate_pem
+    root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Rogue Root")])
+    root_cert = (
+        x509.CertificateBuilder()
+        .subject_name(root_name)
+        .issuer_name(root_name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=1))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    assert capture_module._decode_non_root_intermediate_pem(
+        root_cert.public_bytes(serialization.Encoding.DER)
+    ) is None
+
+    # Non-self-signed intermediate MUST be parsed to PEM
+    inter_cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Trusted Intermediate")]))
+        .issuer_name(root_name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=1))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    parsed = capture_module._decode_non_root_intermediate_pem(
+        inter_cert.public_bytes(serialization.Encoding.DER)
+    )
+    assert parsed is not None
+    assert "BEGIN CERTIFICATE" in parsed[0]

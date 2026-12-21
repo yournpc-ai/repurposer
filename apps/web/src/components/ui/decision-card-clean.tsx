@@ -14,10 +14,12 @@ import {
 import {
   ArrowLeft,
   ArrowRight,
+  AudioLines,
   Check,
   ChevronDown,
   CircleHelp,
   Loader2,
+  Music2,
   Pause,
   Play,
   X,
@@ -502,7 +504,7 @@ function DecisionBody({
   const box = useRef<HTMLDivElement>(null);
   const own = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const [audioState, setAudioState] = useState<{ id: string; status: "loading" | "playing" } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -511,24 +513,32 @@ function DecisionBody({
         audioRef.current.src = "";
         audioRef.current = null;
       }
+      setAudioState(null);
     };
   }, [d.id]);
 
   const toggleAudio = (rowId: string, url: string) => {
-    if (playingAudioId === rowId && audioRef.current) {
+    if (audioState?.id === rowId && audioRef.current) {
       audioRef.current.pause();
-      setPlayingAudioId(null);
+      setAudioState(null);
       return;
     }
     if (audioRef.current) {
       audioRef.current.pause();
     }
     const el = new Audio(url);
+    el.preload = "auto";
     audioRef.current = el;
-    setPlayingAudioId(rowId);
-    el.addEventListener("ended", () => setPlayingAudioId((cur) => (cur === rowId ? null : cur)));
-    el.addEventListener("error", () => setPlayingAudioId((cur) => (cur === rowId ? null : cur)));
-    void el.play().catch(() => setPlayingAudioId((cur) => (cur === rowId ? null : cur)));
+    setAudioState({ id: rowId, status: "loading" });
+    el.addEventListener("playing", () =>
+      setAudioState((cur) => (cur?.id === rowId ? { id: rowId, status: "playing" } : cur)),
+    );
+    el.addEventListener("waiting", () =>
+      setAudioState((cur) => (cur?.id === rowId ? { id: rowId, status: "loading" } : cur)),
+    );
+    el.addEventListener("ended", () => setAudioState((cur) => (cur?.id === rowId ? null : cur)));
+    el.addEventListener("error", () => setAudioState((cur) => (cur?.id === rowId ? null : cur)));
+    void el.play().catch(() => setAudioState((cur) => (cur?.id === rowId ? null : cur)));
   };
 
   const formatAudioDuration = (seconds?: number | null) => {
@@ -695,6 +705,12 @@ function DecisionBody({
           >
             {rows.map((r, i) => {
               const isPicked = isBatch ? selectedOptionId === r.id : submitting && pickedRowId === r.id;
+              const hasRowMeta = Boolean(
+                r.audio ||
+                  r.recommended ||
+                  (submitting && !isBatch && pickedRowId === r.id) ||
+                  (isBatch && isPicked),
+              );
               return (
                 <button
                   key={r.id}
@@ -717,7 +733,7 @@ function DecisionBody({
                     </span>
                   )}
                   {tiles && r.recommended && <span className="ui-dcc__tag ui-dcc__tag--tile">{L.recommended}</span>}
-                  <span className="ui-dcc__row">
+                  <span className="ui-dcc__row" data-has-meta={hasRowMeta ? "" : undefined}>
                     <span className="ui-dcc__key ui-dcc__num" aria-hidden="true">
                       {i + 1}
                     </span>
@@ -731,41 +747,72 @@ function DecisionBody({
                         </span>
                       )}
                     </span>
-                    {r.audio ? (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        aria-label={playingAudioId === r.id ? "Pause preview" : "Play preview"}
-                        title={playingAudioId === r.id ? "Pause" : "Preview"}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          toggleAudio(r.id, r.audio!.url);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.stopPropagation();
-                            e.preventDefault();
-                            toggleAudio(r.id, r.audio!.url);
-                          }
-                        }}
-                        className="inline-flex shrink-0 self-center items-center justify-center gap-1 rounded-full border border-[var(--border-subtle,rgba(128,128,128,0.28))] bg-[var(--surface-raised,rgba(128,128,128,0.1))] px-2 py-0.5 text-[11px] font-medium text-current transition-colors hover:bg-[var(--surface-hover,rgba(128,128,128,0.2))]"
-                      >
-                        {playingAudioId === r.id ? (
-                          <Pause className="size-3" aria-hidden="true" />
-                        ) : (
-                          <Play className="size-3" aria-hidden="true" />
-                        )}
-                        {formatAudioDuration(r.audio.duration_seconds) ? (
-                          <span className="tabular-nums">{formatAudioDuration(r.audio.duration_seconds)}</span>
+                    {hasRowMeta ? (
+                      <span className="ui-dcc__meta">
+                        {r.audio ? (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            aria-label={
+                              audioState?.id === r.id
+                                ? audioState.status === "loading"
+                                  ? "Loading audio preview"
+                                  : "Pause preview"
+                                : r.audio.kind === "voice"
+                                  ? "Play voice preview"
+                                  : "Play music preview"
+                            }
+                            title={
+                              audioState?.id === r.id
+                                ? audioState.status === "loading"
+                                  ? "Loading…"
+                                  : "Pause"
+                                : r.audio.kind === "voice"
+                                  ? "Voice preview"
+                                  : "Music preview"
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              toggleAudio(r.id, r.audio!.url);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                toggleAudio(r.id, r.audio!.url);
+                              }
+                            }}
+                            className="inline-flex shrink-0 self-center items-center justify-center gap-1 rounded-full border border-[var(--border-subtle,rgba(128,128,128,0.28))] bg-[var(--surface-raised,rgba(128,128,128,0.1))] px-2 py-0.5 text-[11px] font-medium text-current transition-colors hover:bg-[var(--surface-hover,rgba(128,128,128,0.2))]"
+                          >
+                            {audioState?.id === r.id ? (
+                              audioState.status === "loading" ? (
+                                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Pause className="size-3" aria-hidden="true" />
+                              )
+                            ) : (
+                              <>
+                                {r.audio.kind === "voice" ? (
+                                  <AudioLines className="size-3 opacity-70" aria-hidden="true" />
+                                ) : (
+                                  <Music2 className="size-3 opacity-70" aria-hidden="true" />
+                                )}
+                                <Play className="size-3" aria-hidden="true" />
+                              </>
+                            )}
+                            {formatAudioDuration(r.audio.duration_seconds) ? (
+                              <span className="tabular-nums">{formatAudioDuration(r.audio.duration_seconds)}</span>
+                            ) : null}
+                          </span>
+                        ) : null}
+                        {r.recommended && <span className="ui-dcc__tag ui-dcc__tag--row">{L.recommended}</span>}
+                        {submitting && !isBatch && pickedRowId === r.id ? (
+                          <Loader2 className="ui-dcc__check size-3.5 animate-spin" aria-hidden="true" />
+                        ) : isBatch && isPicked ? (
+                          <Check className="ui-dcc__check size-3.5" aria-hidden="true" />
                         ) : null}
                       </span>
-                    ) : null}
-                    {r.recommended && <span className="ui-dcc__tag ui-dcc__tag--row">{L.recommended}</span>}
-                    {submitting && !isBatch && pickedRowId === r.id ? (
-                      <Loader2 className="ui-dcc__check size-3.5 animate-spin" aria-hidden="true" />
-                    ) : isBatch && isPicked ? (
-                      <Check className="ui-dcc__check size-3.5" aria-hidden="true" />
                     ) : null}
                   </span>
                 </button>
@@ -1055,6 +1102,7 @@ const css = /* css */ `
 .ui-dcc__text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .ui-dcc__title { font-size: 13px; font-weight: 500; line-height: 20px; overflow-wrap: break-word; }
 .ui-dcc__summary { margin-top: 1px; font-size: 12px; line-height: 17px; color: var(--ui-dcc-muted); overflow-wrap: break-word; }
+.ui-dcc__meta { display: inline-flex; flex: none; align-items: center; align-self: center; gap: 10px; }
 .ui-dcc__tag {
   flex: none;
   align-self: center;
@@ -1179,6 +1227,43 @@ const css = /* css */ `
   .ui-dcc__frame { order: 1; flex: none; width: 54px; padding: 3px; border-radius: 6px; }
   .ui-dcc__tile .ui-dcc__tag--tile { display: none; }
   .ui-dcc__tile .ui-dcc__tag--row { display: block; }
+}
+
+@media (max-width: 639px) {
+  .ui-dcc__opt .ui-dcc__row {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    column-gap: 8px;
+    row-gap: 4px;
+    align-items: start;
+  }
+  .ui-dcc__opt .ui-dcc__row[data-has-meta] {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+  }
+  .ui-dcc__opt .ui-dcc__key {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .ui-dcc__opt .ui-dcc__text {
+    display: contents;
+  }
+  .ui-dcc__opt .ui-dcc__title {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .ui-dcc__opt .ui-dcc__meta {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: start;
+    justify-self: end;
+    gap: 6px;
+  }
+  .ui-dcc__opt .ui-dcc__summary {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    margin-top: 0;
+  }
 }
 
 @media (pointer: coarse) {

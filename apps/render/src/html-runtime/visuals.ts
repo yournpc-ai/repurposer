@@ -105,7 +105,14 @@ export function createLayer(
   const grade = "color_grade" in obj ? obj.color_grade : undefined;
   const visualFx = obj.visual_fx;
   const hasFilterFx = Boolean(
-    visualFx && (visualFx.invert || visualFx.thermal || visualFx.posterize || visualFx.hue_rotate || visualFx.fisheye),
+    visualFx && (
+      visualFx.invert ||
+      visualFx.thermal ||
+      visualFx.gradient_map ||
+      visualFx.posterize ||
+      visualFx.hue_rotate ||
+      visualFx.fisheye
+    ),
   );
   const effects = (grade || hasFilterFx || isAdjustment || clip.animations.some(
     a => a.property.startsWith("color_grade.") || a.property.startsWith("filter.") || a.property.startsWith("fx."),
@@ -162,6 +169,7 @@ export function createLayer(
       const fxState = effects ? {
         invert: numberValue(prop(clip, "fx.invert", local), visualFx?.invert ?? 0),
         thermal: numberValue(prop(clip, "fx.thermal", local), visualFx?.thermal ?? 0),
+        gradientMapMix: numberValue(prop(clip, "fx.gradient_map_mix", local), visualFx?.gradient_map?.mix ?? 0),
         posterize: numberValue(prop(clip, "fx.posterize", local), visualFx?.posterize ?? 0),
         hueRotate: numberValue(prop(clip, "fx.hue_rotate", local), visualFx?.hue_rotate ?? 0),
         fisheye: numberValue(prop(clip, "fx.fisheye", local), visualFx?.fisheye ?? 0),

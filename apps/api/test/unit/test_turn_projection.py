@@ -826,3 +826,52 @@ def test_repair_done_after_inline_ask_stays_in_pre_ask_run_and_keeps_ask_active(
     assert resumed_items[1]["summary"] == "核对创作要求、换了个方式"
     assert resumed_items[2]["status"] == "answered"
     assert resumed["status"] == "working"
+
+
+def test_batch_extract_subject_folds_into_single_row():
+    opening = message(1, 0, {}, "帮我抠这 3 张贴纸", role="user", turn_state="settled")
+    sib1 = message(
+        4, 3,
+        {
+            "editor_media": "job-2", "media_job": "job-2", "tool": "extract_subject",
+            "native_call_id": "call_m.2",
+            "media_result": {"status": "available", "role": "foreground", "charged_credits": 0, "reserved_credits": 0},
+        },
+        "透明人物前景已存入资产库。",
+    )
+    sib2 = message(
+        5, 4,
+        {
+            "editor_media": "job-3", "media_job": "job-3", "tool": "extract_subject",
+            "native_call_id": "call_m.3",
+            "media_result": {"status": "available", "role": "foreground", "charged_credits": 0, "reserved_credits": 0},
+        },
+        "透明人物前景已存入资产库。",
+    )
+    act = message(
+        2, 1,
+        {"type": "activity", "frame": {"tool_name": "extract_subject", "call_id": "call_m", "key": "chat.activity.extractSubjectDone", "status": "completed"}},
+    )
+    primary = message(
+        3, 2,
+        {
+            "editor_media": "job-1", "media_job": "job-1", "tool": "extract_subject",
+            "native_call_id": "call_m",
+            "sibling_receipts": [str(sib1.id), str(sib2.id)],
+            "media_result": {"status": "available", "role": "foreground", "charged_credits": 0, "reserved_credits": 0},
+        },
+        "透明人物前景已存入资产库。",
+    )
+    projected = project_turn(
+        opening, [opening, act, primary, sib1, sib2],
+        latest=True, outputs={}, jobs={}, feedback={},
+    )
+    runs = [it for it in projected["work"]["items"] if it["kind"] == "action_run"]
+    assert len(runs) == 1
+    assert len(runs[0]["calls"]) == 1
+    call = runs[0]["calls"][0]
+    assert call["label"] == "批量主体抠像（3 项）"
+    assert "key" not in call
+    assert call["receipt"]["batch_count"] == 3
+    assert call["receipt"]["succeeded_count"] == 3
+    assert runs[0]["summary"] == "批量主体抠像（3 项）"

@@ -278,6 +278,32 @@ async def ensure_poster(
     return OutputPosterResponse(output_id=output.id, poster_url=poster_url)
 
 
+@router.get("/{output_id}/poster/download")
+async def download_poster(
+    output_id: UUID,
+    db: DBDep,
+    response: Response,
+    current_user: User = Depends(get_current_user_required),
+):
+    """Return a presigned download URL for the output's standalone cover PNG/JPG."""
+    output = await get_output_for_user(db, output_id, UUID(str(current_user.id)))
+    poster_key = (
+        (output.files or {}).get("poster")
+        or (output.publishing or {}).get("cover_image_url")
+    )
+    if not isinstance(poster_key, str) or not poster_key:
+        try:
+            poster_key = await ensure_output_poster(output, current_user.id)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    ext = "png" if poster_key.lower().endswith(".png") else "jpg"
+    filename = f"{output.id}-cover.{ext}"
+    response.headers["Cache-Control"] = "private, no-store"
+    ttl = 300
+    url = await presign_download(poster_key, ttl=ttl, filename=filename)
+    return {"url": url, "filename": filename, "expires_in": ttl}
+
+
 @router.delete("/{output_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_output(
     output_id: UUID, db: DBDep,

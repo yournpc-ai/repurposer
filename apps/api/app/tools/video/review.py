@@ -7,12 +7,16 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
+import subprocess
+import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from fractions import Fraction
+from pathlib import Path
 from statistics import median
 from time import perf_counter_ns
 from typing import Any, Literal
@@ -66,6 +70,7 @@ _MOTION_SAMPLES_PER_SECOND = 2
 _FRAME_LONG_EDGE = 1280
 _REVIEW_SCHEMA_VERSION = 6
 REVIEW_VIDEO_MAX_BYTES = 12 * 1024 * 1024
+REVIEW_VIDEO_MAX_DURATION_SECONDS = 300.0
 
 
 class ReviewError(ValueError):
@@ -841,6 +846,42 @@ def reviewer_supports_video() -> bool:
     return getattr(getattr(video_reviewer.client, "capabilities", None), "supports_video_input", False)
 
 
+def fit_review_video_bytes(video: bytes, max_bytes: int = REVIEW_VIDEO_MAX_BYTES) -> bytes | None:
+    """Return MP4 bytes within max_bytes, compacting oversized long cuts locally via FFmpeg."""
+    if not video:
+        return None
+    if len(video) <= max_bytes:
+        return video
+    ffmpeg = os.environ.get("ROOKIE_FFMPEG") or "ffmpeg"
+    profiles = (
+        ("scale='if(gt(iw,ih),-2,360)':'if(gt(iw,ih),360,-2)'", "15", "30", ["-c:a", "aac", "-b:a", "48k"]),
+        ("scale='if(gt(iw,ih),-2,288)':'if(gt(iw,ih),288,-2)'", "12", "33", ["-an"]),
+    )
+    try:
+        with tempfile.TemporaryDirectory(prefix="rookie-review-fit-") as tmp:
+            src = Path(tmp) / "in.mp4"
+            src.write_bytes(video)
+            for idx, (vf, fps, crf, audio_args) in enumerate(profiles):
+                dst = Path(tmp) / f"out_{idx}.mp4"
+                cmd = [
+                    ffmpeg, "-y", "-nostdin", "-hide_banner", "-v", "error",
+                    "-i", str(src),
+                    "-vf", vf, "-r", fps,
+                    "-c:v", "libx264", "-crf", crf, "-preset", "veryfast",
+                    "-movflags", "+faststart",
+                    *audio_args,
+                    str(dst),
+                ]
+                res = subprocess.run(cmd, capture_output=True, timeout=60, check=False)
+                if res.returncode == 0 and dst.exists():
+                    out = dst.read_bytes()
+                    if 0 < len(out) <= max_bytes:
+                        return out
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
 def review_video_input(video: bytes) -> MediaInput:
     return MediaInput(
         type=MediaInputType.VIDEO, mime="video/mp4",
@@ -1290,7 +1331,12 @@ async def review_video(
         db, project_id=project_id, owner_id=owner_id, timeline=version.timeline,
         requirements=req_json, pins=source_pins(basis),
     )
-    attach_video = args.motion_scene_id is None and len(video) <= REVIEW_VIDEO_MAX_BYTES and reviewer_supports_video()
+    fitted_video = (
+        await asyncio.to_thread(fit_review_video_bytes, video)
+        if args.motion_scene_id is None and reviewer_supports_video()
+        else None
+    )
+    attach_video = fitted_video is not None
     craft_skills = _reviewer_craft_skills(active_skills)
     # A frame-only report cannot satisfy a video review, or a different craft brief.
     requirements = hashlib.sha256(json.dumps(
@@ -1381,8 +1427,8 @@ async def review_video(
         media = _media_inputs(frames, pages)
     index = {f.frame_id: {"time_seconds": f.time_seconds, "frame": f.frame, "scene_id": f.scene_id}
              for f in review_frames}
-    if attach_video:
-        media.insert(0, review_video_input(video))
+    if attach_video and fitted_video is not None:
+        media.insert(0, review_video_input(fitted_video))
         index["VIDEO"] = {}
     media, style_scope = append_references(media, style_images, dossier, execution, spec, index)
     access = {

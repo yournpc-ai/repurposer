@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react"
-import { PanelRight, Play, Video } from "@/components/ui/icons"
+import { Image, PanelRight, Play, Video } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { anchorCardOf, anchorLabel, isChatVideoOutput } from "@/lib/anchorCards"
 import { authorizePlayback, playbackPath, toAbsoluteUrl } from "@/lib/api"
-import { useOutputPoster } from "@/lib/outputPoster"
+import { downloadOutputPoster, useOutputPoster } from "@/lib/outputPoster"
 import { outputAspect } from "@/lib/outputAspect"
 import { cn, formatDuration } from "@/lib/utils"
 import type { Output } from "@/lib/types"
@@ -136,21 +136,39 @@ export function OutputDeliveryCard({
               </span>
             </button>
           )}
-          <button
-            type="button"
-            aria-label={t("chat.anchorCards.view", { name: label })}
-            title={t("chat.anchorCards.view", { name: label })}
-            onClick={(event) => {
-              event.stopPropagation()
-              handleOpenWorkbench()
-            }}
+          <div
             className={cn(
-              "absolute top-2.5 right-2.5 z-10 flex size-8 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/20 backdrop-blur-md transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white",
+              "absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5 transition-opacity",
               "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100",
             )}
           >
-            <PanelRight className="size-4" />
-          </button>
+            {poster ? (
+              <button
+                type="button"
+                aria-label={t("chat.outputViewer.downloadCover")}
+                title={t("chat.outputViewer.downloadCover")}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void downloadOutputPoster(output.id, poster, `${label}-cover.png`)
+                }}
+                className="flex size-8 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/20 backdrop-blur-md hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-white"
+              >
+                <Image className="size-4" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-label={t("chat.anchorCards.view", { name: label })}
+              title={t("chat.anchorCards.view", { name: label })}
+              onClick={(event) => {
+                event.stopPropagation()
+                handleOpenWorkbench()
+              }}
+              className="flex size-8 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/20 backdrop-blur-md hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-white"
+            >
+              <PanelRight className="size-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

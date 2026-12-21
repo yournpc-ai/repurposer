@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chat.context import compact_cutoff
+from app.chat.conversation_context import loaded_skill_ids
 from app.models.schemas import (
     RewindComposition,
     RewindDocument,
@@ -172,11 +173,10 @@ def _rewind_context(context, rows, start):
             ],
             "active_skills": list(
                 dict.fromkeys(
-                    item["arguments"]["skill_id"]
+                    sid
                     for item in items
-                    if item.get("tool") == "load_skill"
-                    and item.get("ok")
-                    and item.get("arguments", {}).get("skill_id")
+                    if item.get("tool") == "load_skill" and item.get("ok")
+                    for sid in loaded_skill_ids(item.get("arguments"), item.get("text"))
                 )
             ),
         }
@@ -226,7 +226,11 @@ async def rewind_turn(
 
     target = (
         await db.execute(
-            select(Message.seq, Message.content).where(
+            select(
+                Message.seq,
+                Message.content,
+                Message.intent["answered_question_id"].astext.label("answered_question_id"),
+            ).where(
                 *opening,
                 Message.id == turn_id,
                 Message.seq.is_not(None),
@@ -317,12 +321,39 @@ async def rewind_turn(
             ),
         )
     )
+    removed_ids = {str(r.id) for r in rows}
+    reopened_question_ids: list[UUID] = []
+    for row in rows:
+        qid = row.answered_question_id
+        if qid and qid not in removed_ids:
+            try:
+                reopened_question_ids.append(UUID(qid))
+            except ValueError:
+                pass
+    reopened_target_question = False
+    if reopened_question_ids:
+        surviving_asks = list(
+            await db.scalars(
+                select(Message).where(
+                    *scope,
+                    Message.id.in_(reopened_question_ids),
+                    Message.seq < target.seq,
+                )
+            )
+        )
+        for ask_msg in surviving_asks:
+            ask_msg.answer = None
+            ask_msg.intent = {
+                k: v for k, v in (ask_msg.intent or {}).items() if k != "answer_turn_id"
+            }
+            if target.answered_question_id == str(ask_msg.id):
+                reopened_target_question = True
     for work, change in changes:
         work.current_version_id = change.target_version_id
     conversation.context = _rewind_context(conversation.context, rows, target.seq)
     await db.commit()
     return RewindResultResponse(
-        restored_user_text=target.content or "",
+        restored_user_text="" if reopened_target_question else (target.content or ""),
         retracted_turn_count=count,
         retracted_document_ids=[d.id for d in documents],
         reverted_compositions=compositions,

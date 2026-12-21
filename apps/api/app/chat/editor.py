@@ -68,8 +68,60 @@ from app.tools.video.programs import ProgramArgs, audited_program
 from app.models.tables import CompositionVersion, Message
 
 
+class ExportCoverFrameArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["html", "svg", "canvas2d", "webgl"] = Field(
+        default="html",
+        description="Renderer kind for the bespoke cover PNG. Prefer 'html' with Tailwind CSS v4 utilities and global @theme tokens.",
+    )
+    source: str = Field(
+        min_length=1,
+        max_length=32768,
+        description=(
+            "Self-contained export function render(ctx) posed at t=0 for the standalone editorial cover PNG "
+            "(Instagram/YouTube/Douyin poster quality: crisp subject/product visual + bold hook headline + optional key badge, "
+            "zero messy dialogue captions). Inherits the composition's exact width, height, fonts, and @theme tokens "
+            "(bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line, font-display, font-sans)."
+        ),
+    )
+    asset_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=16,
+        description="Fixed image snapshot IDs referenced verbatim in source (e.g. extracted speaker frame/cutout, product visual, logo).",
+    )
+
+    @model_validator(mode="after")
+    def _validate_cover_assets(self) -> "ExportCoverFrameArg":
+        if len(set(self.asset_ids)) != len(self.asset_ids) or any(
+            str(sid) not in self.source for sid in self.asset_ids
+        ):
+            raise ValueError("Use each listed cover asset_id verbatim in cover_frame.source.")
+        return self
+
+
 class ExportVideoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    cover_frame: ExportCoverFrameArg | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Recommended: bespoke standalone cover/poster PNG rendered at the exact video dimensions using HTML + Tailwind v4 "
+            "and embedded into the MP4 header (attached_pic, zero playback flash) plus saved as the downloadable poster PNG."
+        ),
+    )
+    cover_snapshot_id: UUID | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional existing project image snapshot ID to use as the video's cover PNG. Mutually exclusive with cover_frame.",
+    )
+
+    @model_validator(mode="after")
+    def _exclusive_cover(self) -> "ExportVideoArgs":
+        if self.cover_frame is not None and self.cover_snapshot_id is not None:
+            raise ValueError("Provide either cover_frame or cover_snapshot_id, not both.")
+        return self
 
 
 class OnsetAnchor(BaseModel):
@@ -627,12 +679,35 @@ class MotionBlurPrimitiveArg(BaseModel):
     shutter_angle_deg: float = Field(default=180.0, ge=0.0, le=360.0, allow_inf_nan=False, description="Shutter angle for kind='directional'.")
 
 
+class GradientMapArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stops: list[str] = Field(
+        min_length=2,
+        max_length=5,
+        description="2 to 5 #RRGGBB hex color stops mapped evenly from shadow luminance (0.0) to highlight luminance (1.0), e.g. ['#161618', '#EAE3D5'] for duotone or ['#161618', '#1D4E9E', '#EAE3D5', '#D94626'] for 4-ink risograph.",
+    )
+    mix: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False, description="Gradient map blend strength [0..1] (0=original, 1=full palette map).")
+
+    @model_validator(mode="after")
+    def _valid_stops(self) -> "GradientMapArg":
+        for s in self.stops:
+            if not isinstance(s, str) or len(s) != 7 or not s.startswith("#"):
+                raise ValueError(f"gradient_map stop must be #RRGGBB hex, got {s!r}")
+            try:
+                int(s[1:], 16)
+            except ValueError as exc:
+                raise ValueError(f"gradient_map stop must be #RRGGBB hex, got {s!r}") from exc
+        return self
+
+
 class SetVisualFxArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     clip_id: str = Field(min_length=1, max_length=64)
     clear: bool = Field(default=False, description="Clear all visual FX, keying, mirror_tile, and motion_blur primitives on this clip.")
     invert: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="Negative color inversion [0..1].")
     thermal: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="False-color thermal/infrared palette blend [0..1].")
+    gradient_map: GradientMapArg | None = Field(default=None, description="Alpha-preserving N-stop luminance-to-palette gradient map (duotone / risograph / ink remap) with 2..5 #RRGGBB stops and mix [0..1].")
+    clear_gradient_map: bool = False
     posterize: int | None = Field(default=None, ge=0, le=16, description="Pop-art / comic color quantization levels (0=off, or 2..16).")
     hue_rotate: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False, description="Hue rotation in degrees [-360..360].")
     fisheye: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False, description="Radial lens distortion [-1..1] (positive=barrel/fisheye, negative=pincushion).")
@@ -975,7 +1050,10 @@ class VideoShot(VisualShot):
         return self
 
 
-class ExtractSubjectArgs(BaseModel):
+MAX_EXTRACT_SUBJECT_BATCH = 16
+
+
+class ExtractSubjectItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_id: UUID | None = Field(default=None, description="Fixed image or video snapshot.")
     clip_id: str | None = Field(default=None, min_length=1, max_length=128,
@@ -1022,6 +1100,83 @@ class ExtractSubjectArgs(BaseModel):
         if self.start_seconds is not None and self.end_seconds is not None and self.end_seconds <= self.start_seconds:
             raise ValueError("end_seconds must exceed start_seconds.")
         return self
+
+
+class ExtractSubjectArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[ExtractSubjectItem] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_EXTRACT_SUBJECT_BATCH,
+        description=f"Optional batch of 1..{MAX_EXTRACT_SUBJECT_BATCH} foreground extraction requests to run locally for zero credits. When provided, omit top-level source_id/clip_id.",
+    )
+    source_id: UUID | None = Field(default=None, description="Fixed image or video snapshot (single-item mode).")
+    clip_id: str | None = Field(default=None, min_length=1, max_length=128,
+                                description="Visual clip whose underlying source to extract (single-item mode).")
+    at_seconds: float | None = Field(
+        default=None, ge=0.0, allow_inf_nan=False,
+        description="Optional single timestamp (video only) to extract one crisp still-frame transparent PNG or silhouette without processing the full video.",
+    )
+    start_seconds: float | None = Field(
+        default=None, ge=0.0, allow_inf_nan=False,
+        description="Optional source start second for extracting only a short window (video only).",
+    )
+    end_seconds: float | None = Field(
+        default=None, gt=0.0, allow_inf_nan=False,
+        description="Optional exclusive source end second for window extraction (video only).",
+    )
+    subject_mode: Literal["auto", "portrait", "object"] = Field(
+        default="auto",
+        description="'auto' (default): tries portrait matting first and automatically falls back to general salient object segmentation for non-human items; 'portrait': strictly isolate human portraits/hair; 'object': isolate any salient object (products, hardware, cups, vehicles, buildings, animals, collage props).",
+    )
+    output_style: Literal["alpha", "silhouette"] = Field(
+        default="alpha",
+        description="'alpha': transparent foreground cutout; 'silhouette': solid color subject silhouette (ideal for freeze-frame teasers).",
+    )
+    silhouette_color: str = Field(
+        default="#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$",
+        description="Fill color for output_style='silhouette' (or outline color when outline_px > 0).",
+    )
+    outline_px: int = Field(
+        default=0, ge=0, le=32,
+        description="Optional crisp sticker/cutout outline thickness in pixels.",
+    )
+    tight_crop: bool = Field(
+        default=False,
+        description="For still PNG cutouts or silhouettes, tightly crop the output to the isolated subject's alpha bounding box (+margin) so small or off-center subjects center and scale cleanly on canvas.",
+    )
+
+    @model_validator(mode="after")
+    def validate_single_or_batch(self):
+        if self.items is not None:
+            if self.source_id is not None or self.clip_id is not None:
+                raise ValueError("Specify either items (batch) or top-level source_id/clip_id (single), not both.")
+            return self
+        if (self.source_id is None) == (self.clip_id is None):
+            raise ValueError("Specify exactly one source_id or clip_id (or pass items for batch extraction).")
+        if self.at_seconds is not None and (self.start_seconds is not None or self.end_seconds is not None):
+            raise ValueError("Choose either at_seconds (still frame) or start_seconds/end_seconds (video window), not both.")
+        if self.start_seconds is not None and self.end_seconds is not None and self.end_seconds <= self.start_seconds:
+            raise ValueError("end_seconds must exceed start_seconds.")
+        return self
+
+    def resolved_items(self) -> list[ExtractSubjectItem]:
+        if self.items is not None:
+            return list(self.items)
+        return [
+            ExtractSubjectItem(
+                source_id=self.source_id,
+                clip_id=self.clip_id,
+                at_seconds=self.at_seconds,
+                start_seconds=self.start_seconds,
+                end_seconds=self.end_seconds,
+                subject_mode=self.subject_mode,
+                output_style=self.output_style,
+                silhouette_color=self.silhouette_color,
+                outline_px=self.outline_px,
+                tight_crop=self.tight_crop,
+            )
+        ]
 
 
 class GenerateImageArgs(BaseModel):
@@ -1281,7 +1436,6 @@ class ConfigureTimelineArgs(BaseModel):
                     "use 24 for cinematic/brand storytelling; use 30 only when matching 30fps live footage or requested by the user.",
     )
     caption_font_id: FontId | None = None
-    style_preset: StylePresetId | None = None
     accent_color: str | None = Field(
         default=None,
         pattern=r"^#[0-9a-fA-F]{6}$",
@@ -1298,15 +1452,11 @@ class ConfigureTimelineArgs(BaseModel):
     )
     theme: Literal["dark", "light"] | None = Field(
         default=None,
-        description="Optional light/dark polarity override on top of the preset.",
+        description="Optional light/dark polarity override.",
     )
     update_captions: bool = Field(
         default=True,
-        description="When true (default), update derived captions to match the style's caption tokens while preserving independent user-edited captions and non-caption text.",
-    )
-    update_transitions: bool = Field(
-        default=False,
-        description="When true, also switch existing adjacent scene transitions to the preset's default_transition. Defaults to false.",
+        description="When true (default), update derived captions to match the timeline's caption tokens while preserving independent user-edited captions and non-caption text.",
     )
 
 
@@ -1778,7 +1928,10 @@ class InstantiateTemplateArgs(BaseModel):
 
 EDITOR_TOOLS = (
     _editor_tool(
-        "export_video", "Deliver the selected previewed version as a 1080p MP4 in Chat. Approved new films include export unless limited to a draft. Billing follows user settings.",
+        "export_video",
+        "Deliver the selected previewed version as a 1080p MP4 in Chat. Approved new films include export unless limited to a draft. "
+        "By default, attach a bespoke standalone editorial cover PNG via cover_frame (HTML + Tailwind v4 + global @theme tokens + crisp speaker/product image + bold hook headline, no dialogue captions) "
+        "so the delivered card, share preview, downloadable cover PNG, and MP4 file thumbnail (attached_pic) look Instagram/YouTube-ready without altering 0:00 playback. Billing follows user settings.",
         ExportVideoArgs, "exportVideo",
     ),
     _editor_tool(
@@ -1827,7 +1980,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_visual_fx",
-        "Apply, fine-tune, or clear orthogonal per-clip pixel FX, keying, and optical distortion: invert, thermal false-color, posterize, hue_rotate, fisheye lens warp, chroma_key/luma_key background removal, mirror_tile, and radial/directional motion_blur. Orthogonal to set_color_grade and set_post_process.",
+        "Apply, fine-tune, or clear orthogonal per-clip pixel FX, keying, and optical distortion: invert, thermal false-color, gradient_map (alpha-preserving N-stop luminance-to-palette map for duotone/risograph), posterize, hue_rotate, fisheye lens warp, chroma_key/luma_key background removal, mirror_tile, and radial/directional motion_blur. Orthogonal to set_color_grade and set_post_process.",
         TrackEdit[SetVisualFxArgs], "setVisualFx",
     ),
     _editor_tool(
@@ -1876,7 +2029,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "configure_timeline",
-        "Configure project name, aspect, fps, canvas_bg (background), style and default caption font. Omitted settings are preserved.",
+        "Configure project name, aspect, fps, and direct atomic visual tone (canvas_bg, accent_color, backdrop_style, theme, caption_font_id). Omitted settings are preserved.",
         ConfigureTimelineArgs, "configureTimeline",
     ),
     _editor_tool(
@@ -1901,7 +2054,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "extract_subject",
-        "Extract foreground portraits OR general objects (products, hardware, cups, props, animals, vehicles) locally for zero credits and report normalized subject_bbox. Use subject_mode='auto' (default), 'portrait', or 'object'; pass at_seconds on video for a single crisp still PNG, start_seconds/end_seconds for a video window, tight_crop=true on still PNGs to trim empty margins, or output_style='silhouette' (+ silhouette_color / outline_px) for solid teasers or die-cut sticker outlines.",
+        "Extract foreground portraits OR general objects (products, hardware, cups, props, animals, vehicles) locally for zero credits and report normalized subject_bbox (supports single flat args or batch items[1..16]). Use subject_mode='auto' (default), 'portrait', or 'object'; pass at_seconds on video for a single crisp still PNG, start_seconds/end_seconds for a video window, tight_crop=true on still PNGs to trim empty margins, or output_style='silhouette' (+ silhouette_color / outline_px) for solid teasers or die-cut sticker outlines. Extracted video WebMs always start at their own 0.0s (pass source_start_seconds=0.0 in insert_visual), use fit='contain', and omit border_width/corner_radius.",
         ExtractSubjectArgs, "extractSubject",
     ),
     _editor_tool(
@@ -2818,6 +2971,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             clear=args.clear,
             invert=args.invert,
             thermal=args.thermal,
+            gradient_map=args.gradient_map.model_dump() if args.gradient_map is not None else None,
+            clear_gradient_map=args.clear_gradient_map,
             posterize=args.posterize,
             hue_rotate=args.hue_rotate,
             fisheye=args.fisheye,
@@ -4190,17 +4345,15 @@ async def edit_clip(
 
         settings = content.settings
         style_fields = {"accent_color", "canvas_bg", "backdrop_style", "theme"}
-        requested_style = args.model_fields_set & (style_fields | {"style_preset", "update_transitions", "update_captions"})
+        requested_style = args.model_fields_set & (style_fields | {"update_captions"})
         if requested_style == {"canvas_bg"} and args.canvas_bg == settings.background:
             requested_style.clear()
         if requested_style:
             style = settings.style.model_dump(exclude_none=True) if settings.style else {"canvas_bg": settings.background}
-            if args.style_preset is not None and args.style_preset != style.get("preset_id"):
-                style = {"preset_id": args.style_preset}
             style.update(args.model_dump(include=style_fields, exclude_none=True))
-            style.setdefault("preset_id", "custom")
+            style["preset_id"] = "custom"
             ops, summary = composition_style_ops(content, **style, update_captions=args.update_captions,
-                                                  update_transitions=args.update_transitions)
+                                                  update_transitions=False)
             extra.update(style=summary["style"], style_summary=summary)
             if ops and isinstance(ops[0], SetSettings):
                 settings = ops.pop(0).settings
@@ -5175,7 +5328,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                             gain_delta_db=round(g_after - g_before, 2),
                         )
                     if "style_summary" in result:
-                        receipt["style_preset"] = result["style_summary"].get("preset_id")
+                        receipt["style"] = result["style_summary"].get("style")
                     if "program" in result:
                         receipt["program"] = result["program"]
                     if "programs" in result:

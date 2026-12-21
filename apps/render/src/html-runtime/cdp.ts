@@ -49,33 +49,70 @@ export async function launchChrome(profile: string) {
   const lines = createInterface({ input: child.stderr });
   const deadline = setTimeout(() => child.kill("SIGKILL"), 20_000);
   try {
-    const endpoint = await new Promise<string>((resolve, reject) => {
+    const { endpoint, browserWsUrl } = await new Promise<{ endpoint: string; browserWsUrl: string }>((resolve, reject) => {
       let last = "";
       lines.on("line", line => {
         last = line;
-        const m = /DevTools listening on ws:\/\/(127\.0\.0\.1:\d+)\//.exec(line);
-        if (m) resolve("http://" + m[1]);
+        const m = /DevTools listening on (ws:\/\/(127\.0\.0\.1:\d+)\/\S+)/.exec(line);
+        if (m) resolve({ endpoint: "http://" + m[2], browserWsUrl: m[1] });
       });
       child.once("error", reject);
       child.once("exit", code => reject(new Error("Chrome exited " + code + ": " + last)));
     });
-    return { endpoint, close };
+    const alive = () => child.exitCode === null && child.signalCode === null;
+    return { endpoint, browserWsUrl, alive, close };
   } catch (error) { await close(); throw error; }
   finally { clearTimeout(deadline); lines.close(); child.stderr.resume(); }
 }
 
 type Body = Record<string, any>; // The typed runtime boundary sits above the JSON CDP wire.
 export type FrameFormat = "png" | "jpeg";
-export async function createPage(endpoint: string, url: string, width: number, height: number, preload: string) {
-  const target = await fetch(endpoint + "/json/new?about:blank", { method: "PUT", signal: AbortSignal.timeout(10_000) });
-  if (!target.ok) throw new Error("Cannot create Chrome target: " + target.status);
-  const { id, webSocketDebuggerUrl } = await target.json() as { id: string; webSocketDebuggerUrl: string };
+export type CreatePageOptions = {
+  /** Optional browser-level CDP allocator for an isolated incognito BrowserContext. */
+  allocateTarget?: () => Promise<{ id: string; webSocketDebuggerUrl: string; release: () => Promise<void> }>;
+  /** JS expression awaited after Page.loadEventFired. Set to null to skip waiting. */
+  waitReadyExpr?: string | null;
+  /** Allow data: URLs / subresources only within page origin (default true). */
+  enforceOfflineOrigin?: boolean;
+};
+
+export async function createPage(
+  endpoint: string,
+  url: string,
+  width: number,
+  height: number,
+  preload: string,
+  options: CreatePageOptions = {},
+) {
+  let id: string;
+  let webSocketDebuggerUrl: string;
+  let releaseTarget: () => Promise<void>;
+  if (options.allocateTarget) {
+    const allocated = await options.allocateTarget();
+    id = allocated.id;
+    webSocketDebuggerUrl = allocated.webSocketDebuggerUrl;
+    releaseTarget = allocated.release;
+  } else {
+    const target = await fetch(endpoint + "/json/new?about:blank", { method: "PUT", signal: AbortSignal.timeout(10_000) });
+    if (!target.ok) throw new Error("Cannot create Chrome target: " + target.status);
+    const created = await target.json() as { id: string; webSocketDebuggerUrl: string };
+    id = created.id;
+    webSocketDebuggerUrl = created.webSocketDebuggerUrl;
+    releaseTarget = async () => {
+      const response = await fetch(endpoint + "/json/close/" + id, { signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) throw new Error("Cannot close Chrome target " + id);
+    };
+  }
   const ws = new WebSocket(webSocketDebuggerUrl);
+  let closed = false;
   const close = async () => {
+    if (closed) return;
+    closed = true;
     ws.close();
-    const response = await fetch(endpoint + "/json/close/" + id, { signal: AbortSignal.timeout(10_000) });
-    if (!response.ok) throw new Error("Cannot close Chrome target " + id);
+    await releaseTarget();
   };
+  const enforceOrigin = options.enforceOfflineOrigin !== false;
+  const waitReadyExpr = options.waitReadyExpr === undefined ? "window.__ROOKIE_RUNTIME__.ready" : options.waitReadyExpr;
   try {
     await once(ws, "open", { signal: AbortSignal.timeout(10_000) });
     let seq = 0, failure: Error | undefined;
@@ -91,8 +128,9 @@ export async function createPage(endpoint: string, url: string, width: number, h
       if (m.method === "Page.loadEventFired") loaded?.();
       if (m.method === "Runtime.exceptionThrown") failure = new Error(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
       if (m.method === "Fetch.requestPaused") {
-        const allowed = m.params.request.url.startsWith(new URL(url).origin + "/");
-        if (!allowed) failure = new Error("Blocked offline request: " + m.params.request.url);
+        const reqUrl = String(m.params.request.url ?? "");
+        const allowed = !enforceOrigin || reqUrl.startsWith("data:") || reqUrl.startsWith(new URL(url).origin + "/");
+        if (!allowed) failure = new Error("Blocked offline request: " + reqUrl);
         void send(allowed ? "Fetch.continueRequest" : "Fetch.failRequest", {
           requestId: m.params.requestId, ...(allowed ? {} : { errorReason: "BlockedByClient" }),
         }).catch(error => { failure = error; });
@@ -131,7 +169,7 @@ export async function createPage(endpoint: string, url: string, width: number, h
       const [navigation] = await Promise.all([send("Page.navigate", { url }), load]);
       if (navigation.errorText) throw new Error(navigation.errorText);
     } finally { loaded = undefined; clearTimeout(timeout!); }
-    await evaluate("window.__ROOKIE_RUNTIME__.ready");
+    if (waitReadyExpr) await evaluate(waitReadyExpr);
     return { evaluate, screenshot: async (scale = 1, format: FrameFormat = "png") => {
       const shot = await send("Page.captureScreenshot", { format, ...(format === "jpeg" && {quality: 98}),
         fromSurface: true, optimizeForSpeed: true,

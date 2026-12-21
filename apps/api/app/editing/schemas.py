@@ -243,6 +243,26 @@ class LumaKey(BaseModel):
     invert: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
+class GradientMap(BaseModel):
+    """Luminance-to-palette gradient map (2..5 hex stops from shadows 0.0 to highlights 1.0)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    stops: list[str] = Field(min_length=2, max_length=5)
+    mix: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _valid_stops(self) -> GradientMap:
+        for s in self.stops:
+            if not isinstance(s, str) or len(s) != 7 or not s.startswith("#"):
+                raise ValueError(f"gradient_map stop must be #RRGGBB hex, got {s!r}")
+            try:
+                int(s[1:], 16)
+            except ValueError as exc:
+                raise ValueError(f"gradient_map stop must be #RRGGBB hex, got {s!r}") from exc
+        return self
+
+
 class VisualFx(BaseModel):
     """单镜像素风格化、镜头畸变与键控特效，与纯调色（ColorGrade）和全片光学（PostProcessStack）正交。"""
 
@@ -250,6 +270,7 @@ class VisualFx(BaseModel):
 
     invert: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     thermal: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    gradient_map: GradientMap | None = Field(default=None, exclude_if=lambda v: v is None)
     posterize: int = Field(default=0, ge=0, le=16, exclude_if=lambda v: v == 0)
     hue_rotate: float = Field(default=0.0, ge=-360.0, le=360.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     fisheye: float = Field(default=0.0, ge=-1.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
@@ -697,7 +718,7 @@ class ProgramObject(BaseModel):
     label: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
     source: str = Field(min_length=1, max_length=524288)
     sha256: str = Field(min_length=64, max_length=64)
-    asset_ids: list[str] = Field(default_factory=list, max_length=8, exclude_if=lambda v: not v)
+    asset_ids: list[str] = Field(default_factory=list, max_length=24, exclude_if=lambda v: not v)
     video_slots: list[ProgramVideoSlot] = Field(default_factory=list, max_length=6, exclude_if=lambda v: not v)
     layout: LayoutBox
     transform: Transform = Transform()
@@ -865,6 +886,7 @@ AnimatableProperty = Literal[
     "color_grade.saturation",
     "fx.invert",
     "fx.thermal",
+    "fx.gradient_map_mix",
     "fx.posterize",
     "fx.hue_rotate",
     "fx.fisheye",

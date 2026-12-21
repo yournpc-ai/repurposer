@@ -442,7 +442,7 @@ def _validate_animation(
                 _fail(problems, f"animation {anim.animation_id}: color_grade.intensity out of [0, 1]")
             elif anim.property == "color_grade.saturation" and not -1 <= kf.value <= 1:
                 _fail(problems, f"animation {anim.animation_id}: color_grade.saturation out of [-1, 1]")
-            elif anim.property in {"fx.invert", "fx.thermal"} and not 0 <= kf.value <= 1:
+            elif anim.property in {"fx.invert", "fx.thermal", "fx.gradient_map_mix"} and not 0 <= kf.value <= 1:
                 _fail(problems, f"animation {anim.animation_id}: {anim.property} out of [0, 1]")
             elif anim.property == "fx.posterize" and not 0 <= kf.value <= 16:
                 _fail(problems, f"animation {anim.animation_id}: fx.posterize out of [0, 16]")

@@ -245,9 +245,9 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
 
     async def _turn1_handler(step: int, kwargs: dict):
         if step == 1:
-            return tool("search_voices", {"language": "en", "style_preset": "institutional_dark"})
+            return tool("search_voices", {"language": "en", "query": "institutional"})
         if step == 2:
-            return tool("search_music", {"style_preset": "institutional_dark"})
+            return tool("search_music", {"query": "institutional"})
         if step == 3:
             return tool("ask_user", {"question": "Which sample do you prefer?", "options": [
                 {"id": "voice", "label": "OxValue", "audio_ref": {"kind": "voice", "id": str(v_private_a_id)}},

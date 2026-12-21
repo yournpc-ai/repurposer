@@ -221,10 +221,18 @@ export const lumaKeySchema = z
   })
   .strict();
 
+export const gradientMapSchema = z
+  .object({
+    stops: z.array(hexColor).min(2).max(5),
+    mix: z.number().finite().min(0).max(1).default(1),
+  })
+  .strict();
+
 export const visualFxSchema = z
   .object({
     invert: z.number().finite().min(0).max(1).optional(),
     thermal: z.number().finite().min(0).max(1).optional(),
+    gradient_map: gradientMapSchema.optional(),
     posterize: z.number().int().min(0).max(16).refine((v) => v === 0 || v >= 2, {
       message: "posterize must be 0 (off) or an integer in [2, 16]",
     }).optional(),
@@ -530,7 +538,7 @@ const programObjectSchema = z
     }).strict().refine(s => s.start < s.end && s.end <= s.duration && s.offset < s.duration).optional(),
     source: z.string().min(1).max(524288),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    asset_ids: z.array(z.string().min(1)).max(8).optional(),
+    asset_ids: z.array(z.string().min(1)).max(24).optional(),
     video_slots: z.array(programVideoSlotSchema).max(6).optional(),
     asset_path: z.string().min(1).optional(),
     layout: layoutBoxSchema,
@@ -659,6 +667,7 @@ const animationSchema = z
       "color_grade.saturation",
       "fx.invert",
       "fx.thermal",
+      "fx.gradient_map_mix",
       "fx.posterize",
       "fx.hue_rotate",
       "fx.fisheye",
@@ -733,7 +742,7 @@ const animationSchema = z
           (typeof keyframe.value !== "number" || keyframe.value < -1 || keyframe.value > 1)) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "color_grade.saturation must stay in [-1, 1]", path: ["keyframes", index, "value"] });
       }
-      if ((animation.property === "fx.invert" || animation.property === "fx.thermal") &&
+      if ((animation.property === "fx.invert" || animation.property === "fx.thermal" || animation.property === "fx.gradient_map_mix") &&
           (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 1)) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${animation.property} must stay in [0, 1]`, path: ["keyframes", index, "value"] });
       }

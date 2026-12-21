@@ -39,7 +39,6 @@ _BUILTIN_VIDEO_CAPABILITIES = {
     ),
     "data-visualization-craft": ("native_motion_graphics", "insert_shape"),
     "kinetic-typography-craft": ("native_motion_graphics", "edit_text", "beat_led_typography"),
-    "feed-and-talking-head-craft": ("timed_captions", "extract_subject", "mixed_real_video", "insert_shape"),
     "christmas-cinema": ("native_motion_graphics", "edit_text", "beat_led_typography", "audio_profile"),
 }
 
@@ -51,7 +50,6 @@ _EXPLICIT_ONLY_BUILTIN_SKILLS = frozenset({"promo-video"})
 _LEGACY_INTERNAL_CRAFT_SKILLS = frozenset({
     "data-visualization-craft",
     "kinetic-typography-craft",
-    "feed-and-talking-head-craft",
     "christmas-cinema",
 })
 

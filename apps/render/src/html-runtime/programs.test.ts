@@ -427,3 +427,134 @@ test("ProgramObject with video_slots is never classified as static in frame-stat
   assert.equal(reuse(1), false);
   assert.equal(reuse(2), false);
 });
+
+test("real-Chrome smokeTestProgram supports querySelector on innerHTML and flags ctx.state-guarded empty midpoint", async () => {
+  const { smokeTestProgram } = await import("./programs/audit");
+  // Previously crashed fake DOM because querySelector returned null!
+  const good = auditProgram({
+    kind: "html",
+    source: `export function render(ctx) {
+      ctx.root.innerHTML = '<div id="band" class="flex items-center p-6 bg-accent"><span data-k="0">ok</span></div>';
+      const band = ctx.root.querySelector('#band');
+      const items = ctx.root.querySelectorAll('[data-k]');
+      band.style.opacity = String(0.5 + 0.5 * ctx.localProgress);
+      items[0].style.color = '#fff';
+    }`,
+  });
+  await smokeTestProgram(good);
+
+  // Guarding DOM build behind ctx.state renders empty at midpoint because pen.ts provides a fresh root each frame.
+  const staleState = auditProgram({
+    kind: "html",
+    source: `export function render(ctx) {
+      if (!ctx.state.ready) {
+        ctx.state.ready = true;
+        ctx.root.innerHTML = '<div>only frame 0</div>';
+      }
+    }`,
+  });
+  await assert.rejects(
+    () => smokeTestProgram(staleState),
+    /fresh empty element on every frame/,
+  );
+});
+
+test("offline Tailwind CSS v4 utilities and global theme tokens render exact pixels in headless Chrome", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-prog-tw-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = `export function render(ctx) {
+    ctx.root.innerHTML = '<div class="w-full h-full flex items-center justify-center bg-bg p-2">'
+      + '<div class="w-full h-full rounded-none bg-accent"></div>'
+      + '</div>';
+  }`;
+  const audited = auditProgram({ kind: "html", source });
+  const spec = videoSpecSchema.parse({
+    family: "video",
+    format: 1,
+    width: 64,
+    height: 64,
+    duration_frames: 2,
+    background: "#0B0F16",
+    style: {
+      preset_id: "custom",
+      theme: "dark",
+      backdrop_style: "clean",
+      canvas_bg: "#0B0F16",
+      surface_bg: "#161B26",
+      ink: "#F5F5F7",
+      secondary_ink: "#9A9AA4",
+      line_color: "#2C3444",
+      accent: "#FF5A36",
+      accent_secondary: "#38BDF8",
+      accent_ink: "#FFFFFF",
+      accent_text: "#FF5A36",
+      card_treatment: "minimal_hairline",
+      headline_treatment: "clean",
+      heading_weight: 700,
+      default_transition: "crossfade",
+      caption_style: {
+        color: "#FFFFFF",
+        background: "#000000",
+        weight: 700,
+        strokes: [],
+        shadows: [],
+      },
+    },
+    fonts: [],
+    sample_rate: 48000,
+    fps: { num: 30, den: 1 },
+    provenance: {
+      composition_id: "4d32b964-15c4-4698-9cd8-b44105cc4651",
+      composition_version_id: "dfa47897-c356-47e9-a6fb-b0511c29e42a",
+      content_digest: HASH,
+    },
+    tracks: [{
+      track_id: "main",
+      order: 0,
+      role: "main",
+      kind: "visual",
+      clips: [{
+        clip_id: "prog_tw",
+        scene_id: "s1",
+        start_frame: 0,
+        end_frame: 2,
+        source: null,
+        animations: [],
+        object: {
+          kind: "program",
+          object_id: "obj_prog_tw",
+          program_kind: "html",
+          source,
+          sha256: audited.sha256,
+          asset_path: "assets/programs/placeholder.mjs",
+          layout: { x: 0, y: 0, width: 64, height: 64 },
+          transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+          opacity: 1,
+        },
+      }],
+    }],
+  });
+  const bundleDir = path.join(dir, "bundle");
+  const scenes = describeRuntimeScenes(spec).map(({ seed: _seed, ...s }) => ({ ...s, scene_digest: HASH }));
+  const manifest = await compileRuntimeBundle(spec, bundleDir, {
+    mode: "export_offline",
+    scenes,
+    runtime: { contract_version: 1, runtime_digest: HASH, compiler_digest: HASH, renderer_digest: HASH },
+    audioBuses: BUSES,
+    resolveAsset: () => { throw new Error("unexpected asset"); },
+  });
+  const renderer = await createCdpRenderer(bundleDir, manifest, spec);
+  t.after(() => renderer.close());
+  const shots = new Map<number, Buffer>();
+  await renderer.capture([0], (frame, bytes) => { shots.set(frame, bytes); }, { singlePage: true, frameFormat: "png" });
+  const png = shots.get(0);
+  assert.ok(png);
+  const rgb = await pngToRgb(dir, png);
+  const center = rgbAt(rgb, 64, 32, 32);
+  const edge = rgbAt(rgb, 64, 1, 1);
+  // Center is bg-accent (#FF5A36 -> 255, 90, 54); 1px border (p-2 = 8px padding) is bg-bg (#0B0F16 -> 11, 15, 22)!
+  assert.ok(Math.abs(center[0] - 255) <= 4 && Math.abs(center[1] - 90) <= 4 && Math.abs(center[2] - 54) <= 4,
+    `expected center bg-accent (255,90,54), got ${center.join(",")}`);
+  assert.ok(Math.abs(edge[0] - 11) <= 4 && Math.abs(edge[1] - 15) <= 4 && Math.abs(edge[2] - 22) <= 4,
+    `expected edge bg-bg (11,15,22), got ${edge.join(",")}`);
+});

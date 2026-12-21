@@ -57,6 +57,13 @@ def extract_poster(video: bytes) -> bytes:
 
 async def ensure_output_poster(output: Output, owner_id: UUID) -> str:
     """Return an immutable poster key without mutating active or archived rows."""
+    custom_poster = (
+        (output.files or {}).get("poster")
+        or (output.publishing or {}).get("cover_image_url")
+    )
+    if isinstance(custom_poster, str) and custom_poster and not custom_poster.startswith(("http://", "https://")):
+        if await storage.exists(custom_poster):
+            return custom_poster
     video_key = (output.files or {}).get("video")
     render_status = getattr(output.render_status, "value", output.render_status)
     if render_status != "completed" or not isinstance(video_key, str) or not video_key:

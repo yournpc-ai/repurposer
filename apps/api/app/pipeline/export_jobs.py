@@ -17,7 +17,7 @@ from app.models.database import AsyncSessionLocal
 from app.models.schemas import RenderStatus
 from app.models.tables import Composition, CompositionVersion, ExportJob, Message, Output, Project
 from app.pipeline.outputs import export_file_referenced
-from app.pipeline.rendering import _absolutize, _probe_artifacts
+from app.pipeline.rendering import _absolutize, _probe_artifacts, _resolve_url
 from app.platform.project_context import lock_project_for_job
 from app.platform.billing import hold_export, settle_export
 from app.providers import storage
@@ -60,6 +60,8 @@ async def enqueue_export(db, project, receipt, spec, credits):
     owner = project.user_id
     ref = spec["provenance"]
     preview = receipt.intent["export_preview"]
+    requested_cover = receipt.intent.get("export_cover") or {}
+    requested_poster_key = requested_cover.get("storage_key")
     prior = (
         await db.execute(
             select(Output, ExportJob.receipt_id)
@@ -75,6 +77,8 @@ async def enqueue_export(db, project, receipt, spec, credits):
             .limit(1)
         )
     ).first()
+    if prior and requested_poster_key and (prior[0].files or {}).get("poster") != requested_poster_key:
+        prior = None
     if prior:
         output, receipt_id = prior
         if not matches_export_location(output.files["video"], owner, project.id, output.id):
@@ -175,6 +179,11 @@ async def _finish(db, job, project, status, error=None, files=None, gate=None):
             "duration": seconds,
             "aspect": f"{spec['width'] // divisor}:{spec['height'] // divisor}",
         }
+        publishing = (
+            {"cover_image_url": files["poster"]}
+            if isinstance(files, dict) and isinstance(files.get("poster"), str)
+            else {}
+        )
         db.add(
             Output(
                 id=job.id,
@@ -188,6 +197,7 @@ async def _finish(db, job, project, status, error=None, files=None, gate=None):
                 payload=payload,
                 render_spec=spec,
                 files=files,
+                publishing=publishing,
                 render_status=RenderStatus.COMPLETED,
             )
         )
@@ -384,11 +394,22 @@ async def execute_export(job_id, token):
             location = receipt.intent["export_location"]
             upload_id = receipt.intent.get("upload_started_by")
             upload_outcome = receipt.intent.get("upload_outcome")
+            export_cover = receipt.intent.get("export_cover") or {}
+            cover_key = export_cover.get("storage_key") if isinstance(export_cover, dict) else None
+            cover_digest = export_cover.get("digest") if isinstance(export_cover, dict) else None
             spec = copy.deepcopy(job.render_spec)
         failure_message = "The renderer could not deliver a verified MP4."
         gate = None
         try:
             spec = _absolutize(spec)
+            cover_image_payload = (
+                {
+                    "url": _resolve_url(cover_key),
+                    **({"digest": cover_digest} if isinstance(cover_digest, str) and cover_digest else {}),
+                }
+                if isinstance(cover_key, str) and cover_key
+                else None
+            )
             if not matches_export_location(location, project.user_id, project.id, job_id):
                 raise ValueError("The authorized export destination is unavailable.")
             key = location
@@ -405,6 +426,7 @@ async def execute_export(job_id, token):
                 payload = {
                     "spec": spec,
                     "render_id": str(job_id),
+                    **({"cover_image": cover_image_payload} if cover_image_payload else {}),
                     "outputs": {
                         "video": {
                             "key": key,
@@ -426,7 +448,11 @@ async def execute_export(job_id, token):
                     root = settings.render_url.removesuffix("/render")
                     response = await client.post(
                         root + "/prepare-export",
-                        json={"spec": spec, "render_id": str(job_id)},
+                        json={
+                            "spec": spec,
+                            "render_id": str(job_id),
+                            **({"cover_image": cover_image_payload} if cover_image_payload else {}),
+                        },
                         headers=render_headers,
                     )
                     response.raise_for_status()
@@ -456,8 +482,15 @@ async def execute_export(job_id, token):
             if not await _announce(job_id, token, "Checking the uploaded MP4.", "正在校验成片。"):
                 return
             violations, digest, gate = await _probe_artifacts(spec, key, owner_id=project.user_id, project_id=project.id)
-            files = ({"video": key, "video_sha256": digest}
-                     if digest and not violations and gate["status"] == "passed" else None)
+            files = (
+                {
+                    "video": key,
+                    "video_sha256": digest,
+                    **({"poster": cover_key} if isinstance(cover_key, str) and cover_key else {}),
+                }
+                if digest and not violations and gate["status"] == "passed"
+                else None
+            )
         except Exception as exc:
             if isinstance(exc, httpx.HTTPStatusError):
                 try:

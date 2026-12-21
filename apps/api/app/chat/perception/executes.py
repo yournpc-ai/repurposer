@@ -52,10 +52,6 @@ class SearchMusicParams(CatalogFilters):
         default=None,
         description="用于匹配曲目标题、标签、情绪或提示词的关键词。null 或空字符串表示按复用优先级列出可用曲库。",
     )
-    style_preset: str | None = Field(
-        default=None,
-        description="可选的情绪、调性或风格关键词，优先匹配兼容配乐。",
-    )
     mood: str | None = Field(
         default=None,
         description="可选的曲目情绪标签（如 editorial-warm, tech-pulse, calm, cinematic）。",
@@ -76,10 +72,6 @@ class SearchVoicesParams(CatalogFilters):
     language: str | None = Field(
         default=None,
         description="目标配音语言代码（如 'en', 'zh', 'fr', 'de', 'es', 'it'）。",
-    )
-    style_preset: str | None = Field(
-        default=None,
-        description="可选的情绪、调性或风格关键词。",
     )
     tone: str | None = Field(
         default=None,
@@ -210,7 +202,6 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
     from app.pipeline.music import list_music, search_music_library
 
     query = (getattr(params, "query", None) or "").strip()
-    style_preset = (getattr(params, "style_preset", None) or "").strip() or None
     mood = (getattr(params, "mood", None) or "").strip() or None
     tags = getattr(params, "tags", None) or None
     instrumental_only = params.instrumental_only and (not params.ids or "instrumental_only" in params.model_fields_set)
@@ -218,7 +209,6 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
     matches = await search_music_library(
         db,
         owner_id=project.user_id,
-        style_preset=style_preset,
         mood=mood,
         tags=tags,
         query=query or None,
@@ -236,7 +226,7 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         )
     header = (
         f"Music library — {len(matches)} match(es)"
-        if (query or style_preset or mood or tags)
+        if (query or mood or tags)
         else f"Music library — {len(matches)} reusable track(s)"
     )
     lines = [header + ":"]
@@ -283,7 +273,6 @@ async def search_voices(db: AsyncSession, project: Project, params: SearchVoices
     from app.pipeline.voices import search_voices as query_voices
 
     language = (getattr(params, "language", None) or "").strip() or None
-    style_preset = (getattr(params, "style_preset", None) or "").strip() or None
     tone = (getattr(params, "tone", None) or "").strip() or None
     query = (getattr(params, "query", None) or "").strip() or None
     limit = int(getattr(params, "limit", 12) or 12)
@@ -292,7 +281,6 @@ async def search_voices(db: AsyncSession, project: Project, params: SearchVoices
         db,
         owner_id=project.user_id,
         language=language, pacing=params.pacing,
-        style_preset=style_preset,
         tone=tone,
         query=query,
         limit=max(limit, len(params.ids)), queries=params.queries, categories=params.categories, ids=params.ids,

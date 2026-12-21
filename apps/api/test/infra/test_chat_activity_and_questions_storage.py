@@ -235,7 +235,8 @@ async def test_semantic_detail_persists_through_activity_row_lifecycle(database,
 
     projector.name_known("configure_timeline")
     params = ConfigureTimelineArgs(
-        style_preset="vox_editorial"
+        theme="light",
+        backdrop_style="editorial_paper",
     )
     await emit(ReadExecuting("configure_timeline", params, "call-mb-1"))
     await emit(ReadAccepted("configure_timeline", ok=True))
@@ -244,4 +245,4 @@ async def test_semantic_detail_persists_through_activity_row_lifecycle(database,
         row = (await db.scalars(select(Message).where(Message.conversation_id == conversation_id))).one()
         frame = row.intent["frame"]
         assert frame["status"] == "completed"
-        assert frame["detail"] == {"kind": "style", "preset": "vox_editorial"}
+        assert frame["detail"] == {"kind": "style", "theme": "light", "backdrop": "editorial_paper"}
