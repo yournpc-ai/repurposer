@@ -2,7 +2,7 @@ const BRIDGE_BASE = "http://127.0.0.1:47318"
 const ALARM_NAME = "rookie-bridge-keepalive"
 
 const YOUTUBE_LOGIN_COOKIES = new Set(["SID", "SAPISID", "__Secure-3PSID", "LOGIN_INFO"])
-const X_LOGIN_COOKIES = new Set(["auth_token"])
+const X_LOGIN_COOKIES = new Set(["auth_token", "twid"])
 
 let polling = false
 let lastConnected = false
@@ -13,10 +13,16 @@ function delay(ms) {
 }
 
 async function checkPlatformStatus() {
-  const [ytCookies, xCookies] = await Promise.all([
+  const [ytByUrl, ytByDomain, xByUrl, xByDomain, twByUrl, twByDomain] = await Promise.all([
+    chrome.cookies.getAll({ url: "https://www.youtube.com/" }).catch(() => []),
     chrome.cookies.getAll({ domain: "youtube.com" }).catch(() => []),
+    chrome.cookies.getAll({ url: "https://x.com/" }).catch(() => []),
     chrome.cookies.getAll({ domain: "x.com" }).catch(() => []),
+    chrome.cookies.getAll({ url: "https://twitter.com/" }).catch(() => []),
+    chrome.cookies.getAll({ domain: "twitter.com" }).catch(() => []),
   ])
+  const ytCookies = [...ytByUrl, ...ytByDomain]
+  const xCookies = [...xByUrl, ...xByDomain, ...twByUrl, ...twByDomain]
   const youtube = ytCookies.some((c) => YOUTUBE_LOGIN_COOKIES.has(c.name) && c.value && c.value.length > 4)
   const x = xCookies.some((c) => X_LOGIN_COOKIES.has(c.name) && c.value && c.value.length > 4)
   lastStatus = { youtube, x }

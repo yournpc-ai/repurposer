@@ -176,12 +176,13 @@ export class CommunityBrowserService {
 
   async getStatus(): Promise<CommunityBrowserStatus> {
     const ses = this.getSession()
-    const [ytCookies, xCookies] = await Promise.all([
-      ses.cookies.get({ domain: "youtube.com" }).catch(() => []),
-      ses.cookies.get({ domain: "x.com" }).catch(() => []),
+    const [ytCookies, xCookies, twCookies] = await Promise.all([
+      ses.cookies.get({ url: "https://www.youtube.com/" }).catch(() => []),
+      ses.cookies.get({ url: "https://x.com/" }).catch(() => []),
+      ses.cookies.get({ url: "https://twitter.com/" }).catch(() => []),
     ])
     const builtinYt = hasPlatformLoginCookie("youtube", ytCookies)
-    const builtinX = hasPlatformLoginCookie("x", xCookies)
+    const builtinX = hasPlatformLoginCookie("x", [...xCookies, ...twCookies])
     const ext = this.extensionBridge?.getSnapshot() ?? {
       connected: false,
       youtubeSignedIn: false,

@@ -55,7 +55,7 @@ export interface ExtensionInstallResult {
 export const COMMUNITY_PARTITION = "persist:rookie-community"
 
 const YOUTUBE_LOGIN_COOKIES = new Set(["SID", "SAPISID", "__Secure-3PSID", "LOGIN_INFO"])
-const X_LOGIN_COOKIES = new Set(["auth_token"])
+const X_LOGIN_COOKIES = new Set(["auth_token", "twid"])
 
 export function hasPlatformLoginCookie(
   platform: CommunityPlatform,
