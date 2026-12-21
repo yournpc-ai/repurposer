@@ -107,7 +107,7 @@ function Journal({
               }}
             >
               <div className="relative mx-auto w-full max-w-3xl px-4 pb-4 md:px-6">
-                <MessageScrollerButton className="bottom-full mb-3" />
+                <MessageScrollerButton className="bottom-[calc(100%+18px)]" />
                 {footer}
               </div>
             </div>
