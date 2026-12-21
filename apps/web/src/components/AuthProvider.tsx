@@ -291,6 +291,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }}
     >
       <AccountSettingsProvider token={token}>{children}</AccountSettingsProvider>
+      {isDesktop && !mounted && !isPublicPath ? (
+        <div aria-hidden="true" className="fixed inset-0 z-[60] bg-background" />
+      ) : null}
       <LoginDialog
         open={loginOpen || (isDesktop && shouldBlock)}
         onOpenChange={handleLoginOpenChange}

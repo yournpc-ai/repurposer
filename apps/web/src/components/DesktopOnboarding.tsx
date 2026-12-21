@@ -38,6 +38,15 @@ export const REPLAY_DESKTOP_ONBOARDING_EVENT = "rookie:replay-desktop-onboarding
 
 type StepId = "appearance" | "agents" | "model" | "reveal"
 
+function readOnboardingDone(storageKey: string | null): boolean {
+  if (!storageKey || typeof window === "undefined") return true
+  try {
+    return window.localStorage.getItem(storageKey) === "done"
+  } catch {
+    return true
+  }
+}
+
 function ThemePreviewThumb({ mode }: { mode: Theme }) {
   if (mode === "system") {
     return (
@@ -101,7 +110,8 @@ export function DesktopOnboarding() {
   const selection = useComposerModels()
   const reduceMotion = useReducedMotion()
 
-  const [open, setOpen] = useState(false)
+  const [replaying, setReplaying] = useState(false)
+  const [dismissedForKey, setDismissedForKey] = useState<string | null>(null)
   const [step, setStep] = useState<StepId>("appearance")
   const [revealingOut, setRevealingOut] = useState(false)
   const timersRef = useRef<number[]>([])
@@ -122,6 +132,15 @@ export function DesktopOnboarding() {
   const [localModels, setLocalModels] = useState<DesktopEnabledLocalModel[]>([])
 
   const storageKey = user?.id ? `${ONBOARDING_STORAGE_PREFIX}${user.id}` : null
+  // Computed synchronously on render so the onboarding canvas covers the screen on the
+  // exact same commit that LoginDialog closes — zero flash of /home underneath.
+  const needsInitial =
+    isDesktop &&
+    isAuthenticated &&
+    Boolean(storageKey) &&
+    dismissedForKey !== storageKey &&
+    !readOnboardingDone(storageKey)
+  const open = replaying || needsInitial || step === "reveal"
 
   const syncExistingScanState = useCallback(async () => {
     const models = desktopBridge()?.models
@@ -141,20 +160,11 @@ export function DesktopOnboarding() {
     }
   }, [])
 
-  // Show once per signed-in user on Desktop.
+  // Sync existing scan status whenever onboarding is shown.
   useEffect(() => {
-    if (!isDesktop || !isAuthenticated || !storageKey) return
-    try {
-      if (window.localStorage.getItem(storageKey) !== "done") {
-        setStep("appearance")
-        setRevealingOut(false)
-        setOpen(true)
-        void syncExistingScanState()
-      }
-    } catch {
-      // Ignore storage failures
-    }
-  }, [isDesktop, isAuthenticated, storageKey, syncExistingScanState])
+    if (!open || step === "reveal") return
+    void syncExistingScanState()
+  }, [open, step, syncExistingScanState])
 
   // Allow replaying anytime from Settings → Preferences.
   useEffect(() => {
@@ -162,7 +172,7 @@ export function DesktopOnboarding() {
     const onReplay = () => {
       setStep("appearance")
       setRevealingOut(false)
-      setOpen(true)
+      setReplaying(true)
       void syncExistingScanState()
     }
     window.addEventListener(REPLAY_DESKTOP_ONBOARDING_EVENT, onReplay)
@@ -231,8 +241,10 @@ export function DesktopOnboarding() {
 
   const finishWithReveal = () => {
     markDone()
+    setDismissedForKey(storageKey)
+    setReplaying(false)
     if (reduceMotion) {
-      setOpen(false)
+      setStep("appearance")
       return
     }
     for (const id of timersRef.current) window.clearTimeout(id)
@@ -241,15 +253,10 @@ export function DesktopOnboarding() {
     timersRef.current.push(
       window.setTimeout(() => setRevealingOut(true), 620),
       window.setTimeout(() => {
-        setOpen(false)
+        setStep("appearance")
         setRevealingOut(false)
       }, 1120),
     )
-  }
-
-  const skipAll = () => {
-    markDone()
-    setOpen(false)
   }
 
   if (!isDesktop || !isAuthenticated || !open) return null
@@ -292,17 +299,7 @@ export function DesktopOnboarding() {
       className="fixed inset-0 z-[60] flex flex-col bg-background text-foreground select-none"
     >
       {/* Draggable macOS top bar */}
-      <div className="desktop-drag-region flex h-10 shrink-0 items-center justify-end px-4">
-        {step !== "reveal" ? (
-          <button
-            type="button"
-            onClick={skipAll}
-            className="desktop-no-drag rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-          >
-            {t("desktopOnboarding.skip")}
-          </button>
-        ) : null}
-      </div>
+      <div className="desktop-drag-region h-10 shrink-0" />
 
       {/* Main centered stage */}
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">
