@@ -14,6 +14,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AppAssetsRouteImport } from './routes/_app.assets'
+import { Route as AppAutomationsRouteImport } from './routes/_app.automations'
 import { Route as AppBrandTemplateRouteImport } from './routes/_app.brand-template'
 import { Route as AppHomeRouteImport } from './routes/_app.home'
 import { Route as AppPersonasRouteImport } from './routes/_app.personas'
@@ -50,6 +51,11 @@ const TermsRoute = TermsRouteImport.update({
 const AppAssetsRoute = AppAssetsRouteImport.update({
   id: '/assets',
   path: '/assets',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAutomationsRoute = AppAutomationsRouteImport.update({
+  id: '/automations',
+  path: '/automations',
   getParentRoute: () => AppRoute,
 } as any)
 const AppBrandTemplateRoute = AppBrandTemplateRouteImport.update({
@@ -123,6 +129,7 @@ export interface FileRoutesByFullPath {
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/assets': typeof AppAssetsRoute
+  '/automations': typeof AppAutomationsRoute
   '/brand-template': typeof AppBrandTemplateRoute
   '/home': typeof AppHomeRoute
   '/personas': typeof AppPersonasRouteWithChildren
@@ -142,6 +149,7 @@ export interface FileRoutesByTo {
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/assets': typeof AppAssetsRoute
+  '/automations': typeof AppAutomationsRoute
   '/brand-template': typeof AppBrandTemplateRoute
   '/home': typeof AppHomeRoute
   '/presets': typeof AppPresetsRoute
@@ -161,6 +169,7 @@ export interface FileRoutesById {
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/_app/assets': typeof AppAssetsRoute
+  '/_app/automations': typeof AppAutomationsRoute
   '/_app/brand-template': typeof AppBrandTemplateRoute
   '/_app/home': typeof AppHomeRoute
   '/_app/personas': typeof AppPersonasRouteWithChildren
@@ -182,6 +191,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/terms'
     | '/assets'
+    | '/automations'
     | '/brand-template'
     | '/home'
     | '/personas'
@@ -201,6 +211,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/terms'
     | '/assets'
+    | '/automations'
     | '/brand-template'
     | '/home'
     | '/presets'
@@ -219,6 +230,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/terms'
     | '/_app/assets'
+    | '/_app/automations'
     | '/_app/brand-template'
     | '/_app/home'
     | '/_app/personas'
@@ -279,6 +291,13 @@ declare module '@tanstack/react-router' {
       path: '/assets'
       fullPath: '/assets'
       preLoaderRoute: typeof AppAssetsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/automations': {
+      id: '/_app/automations'
+      path: '/automations'
+      fullPath: '/automations'
+      preLoaderRoute: typeof AppAutomationsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/brand-template': {
@@ -405,6 +424,7 @@ const AppProjectsRouteWithChildren = AppProjectsRoute._addFileChildren(
 
 interface AppRouteChildren {
   AppAssetsRoute: typeof AppAssetsRoute
+  AppAutomationsRoute: typeof AppAutomationsRoute
   AppBrandTemplateRoute: typeof AppBrandTemplateRoute
   AppHomeRoute: typeof AppHomeRoute
   AppPersonasRoute: typeof AppPersonasRouteWithChildren
@@ -415,6 +435,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAssetsRoute: AppAssetsRoute,
+  AppAutomationsRoute: AppAutomationsRoute,
   AppBrandTemplateRoute: AppBrandTemplateRoute,
   AppHomeRoute: AppHomeRoute,
   AppPersonasRoute: AppPersonasRouteWithChildren,

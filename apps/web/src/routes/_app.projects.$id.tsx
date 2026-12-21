@@ -48,7 +48,9 @@ function ProjectThreadPage({
 }) {
   const { t } = useTranslation()
   const location = useLocation()
-  const firstMessage = (location.state as { firstMessage?: FirstMessageHandoff }).firstMessage
+  const routeState = location.state as { firstMessage?: FirstMessageHandoff; prefillPrompt?: string }
+  const firstMessage = routeState.firstMessage
+  const prefillPrompt = routeState.prefillPrompt
   const { isOpen: workbenchOpen, toggleWorkbench, workbench, openWorkbench } = useWorkbench()
   const openedHash = useRef("")
   useEffect(() => {
@@ -188,6 +190,7 @@ function ProjectThreadPage({
           projectId={projectId}
           conversationId={conversationId}
           firstMessage={conversationId ? undefined : firstMessage}
+          prefillPrompt={conversationId ? undefined : prefillPrompt}
           onProjectChanged={fetchResults}
         />
       </div>

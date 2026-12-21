@@ -66,10 +66,14 @@ export const IPC = {
   modelsRelayStatus: "rookie:models.relayStatus",
   modelsSyncAuth: "rookie:models.syncAuth",
   modelsChanged: "rookie:models.changed",
+  filesListFolders: "rookie:files.listFolders",
+  filesPickFolder: "rookie:files.pickFolder",
+  filesRemoveFolder: "rookie:files.removeFolder",
 } as const
 
 export type DesktopAppAction =
   | "new-project"
+  | "open-automations"
   | "open-settings"
   | "open-search"
   | "toggle-sidebar"
@@ -132,5 +136,10 @@ export interface RookieDesktopBridge {
     list(day?: string): Promise<LeadRecord[]>
     update(id: string, patch: LeadPatch): Promise<LeadRecord | null>
     summary(day?: string): Promise<DaySummary>
+  }
+  readonly files: {
+    listAuthorizedFolders(): Promise<string[]>
+    pickAuthorizedFolder(): Promise<string[]>
+    removeAuthorizedFolder(folder: string): Promise<string[]>
   }
 }

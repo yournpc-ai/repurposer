@@ -25,5 +25,8 @@ export const BUILTIN_TASKS: AutomationInput[] = [
     providerId: "agy",
     prompt: DAILY_LEADS_PROMPT,
     timeoutSec: 900,
+    enabled: true,
+    cronExpr: "0 9 * * *",
+    catchUpOnWake: true,
   },
 ]

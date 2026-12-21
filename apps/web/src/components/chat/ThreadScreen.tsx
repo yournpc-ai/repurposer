@@ -167,11 +167,13 @@ export function ThreadScreen({
   projectId,
   conversationId,
   firstMessage,
+  prefillPrompt,
   onProjectChanged,
 }: {
   projectId: string
   conversationId?: string
   firstMessage?: FirstMessageHandoff | null
+  prefillPrompt?: string | null
   onProjectChanged: () => void
 }) {
   const { t } = useTranslation()
@@ -202,6 +204,14 @@ export function ThreadScreen({
   const history = useRef(new Set<string>())
   const restored = useRef<Turn | undefined>(undefined)
   const firstSent = useRef(false)
+  const prefillApplied = useRef(false)
+  useEffect(() => {
+    if (!prefillPrompt || prefillApplied.current || loading) return
+    prefillApplied.current = true
+    requestAnimationFrame(() => {
+      editorRef.current?.replacePlainText(prefillPrompt, { focus: true })
+    })
+  }, [prefillPrompt, loading])
   const stopping = useRef<string | null>(null)
   const latest = turns.at(-1)
   const dockTurn = [...turns].reverse().find((turn) => turn.active_dock)

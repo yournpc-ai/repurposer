@@ -19,6 +19,11 @@ export interface Automation {
   prompt: string
   model: string | null
   timeoutSec: number
+  enabled: boolean
+  cronExpr: string | null
+  timezone: string | null
+  catchUpOnWake: boolean
+  nextRunAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -31,6 +36,10 @@ export interface AutomationInput {
   prompt: string
   model?: string | null
   timeoutSec?: number
+  enabled?: boolean
+  cronExpr?: string | null
+  timezone?: string | null
+  catchUpOnWake?: boolean
 }
 
 export interface AutomationRun {
@@ -213,15 +222,55 @@ export class Ledger {
   upsertAutomation(input: AutomationInput): Automation {
     const now = this.stamp()
     const id = input.id ?? randomUUID()
+    const existing = input.id ? this.getAutomation(input.id) : null
+    const enabled = input.enabled ?? existing?.enabled ?? true
+    const cronExpr = input.cronExpr !== undefined ? input.cronExpr : (existing?.cronExpr ?? null)
+    const timezone = input.timezone !== undefined ? input.timezone : (existing?.timezone ?? null)
+    const catchUpOnWake = input.catchUpOnWake ?? existing?.catchUpOnWake ?? true
+    const cronChanged = existing !== null && (existing.cronExpr !== cronExpr || existing.enabled !== enabled)
+    const nextRunAt = cronChanged ? null : (existing?.nextRunAt ?? null)
     this.db
       .prepare(
-        `INSERT INTO automations (id, name, kind, provider_id, prompt, model, timeout_sec, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind, provider_id = excluded.provider_id,
-           prompt = excluded.prompt, model = excluded.model, timeout_sec = excluded.timeout_sec, updated_at = excluded.updated_at`,
+        `INSERT INTO automations (
+           id, name, kind, provider_id, prompt, model, timeout_sec,
+           enabled, cron_expr, timezone, catch_up_on_wake, next_run_at, created_at, updated_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           kind = excluded.kind,
+           provider_id = excluded.provider_id,
+           prompt = excluded.prompt,
+           model = excluded.model,
+           timeout_sec = excluded.timeout_sec,
+           enabled = excluded.enabled,
+           cron_expr = excluded.cron_expr,
+           timezone = excluded.timezone,
+           catch_up_on_wake = excluded.catch_up_on_wake,
+           next_run_at = excluded.next_run_at,
+           updated_at = excluded.updated_at`,
       )
-      .run(id, input.name, input.kind, input.providerId, input.prompt, input.model ?? null, input.timeoutSec ?? 900, now, now)
+      .run(
+        id,
+        input.name,
+        input.kind,
+        input.providerId,
+        input.prompt,
+        input.model ?? null,
+        input.timeoutSec ?? 900,
+        enabled ? 1 : 0,
+        cronExpr,
+        timezone,
+        catchUpOnWake ? 1 : 0,
+        nextRunAt,
+        now,
+        now,
+      )
     return this.getAutomation(id)!
+  }
+
+  setAutomationNextRun(id: string, nextRunAt: string | null): void {
+    this.db.prepare("UPDATE automations SET next_run_at = ? WHERE id = ?").run(nextRunAt, id)
   }
 
   removeAutomation(id: string): void {
@@ -231,11 +280,30 @@ export class Ledger {
   /** Insert built-in templates once, never overwriting user edits. */
   seed(templates: AutomationInput[]): void {
     const insert = this.db.prepare(
-      `INSERT OR IGNORE INTO automations (id, name, kind, provider_id, prompt, model, timeout_sec, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO automations (
+         id, name, kind, provider_id, prompt, model, timeout_sec,
+         enabled, cron_expr, timezone, catch_up_on_wake, created_at, updated_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     const now = this.stamp()
-    for (const t of templates) insert.run(t.id!, t.name, t.kind, t.providerId, t.prompt, t.model ?? null, t.timeoutSec ?? 900, now, now)
+    for (const t of templates) {
+      insert.run(
+        t.id!,
+        t.name,
+        t.kind,
+        t.providerId,
+        t.prompt,
+        t.model ?? null,
+        t.timeoutSec ?? 900,
+        (t.enabled ?? true) ? 1 : 0,
+        t.cronExpr ?? null,
+        t.timezone ?? null,
+        (t.catchUpOnWake ?? true) ? 1 : 0,
+        now,
+        now,
+      )
+    }
   }
 
   // --- runs --------------------------------------------------------------
@@ -467,6 +535,11 @@ function toAutomation(r: Row): Automation {
     prompt: String(r.prompt),
     model: str(r.model),
     timeoutSec: num(r.timeout_sec),
+    enabled: num(r.enabled) !== 0,
+    cronExpr: str(r.cron_expr),
+    timezone: str(r.timezone),
+    catchUpOnWake: num(r.catch_up_on_wake) !== 0,
+    nextRunAt: str(r.next_run_at),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   }

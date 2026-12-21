@@ -10,6 +10,7 @@ export type DesktopPlatform = "darwin" | "win32" | "linux"
 export type DesktopOAuthProvider = "google" | "github"
 export type DesktopAppAction =
   | "new-project"
+  | "open-automations"
   | "open-settings"
   | "open-search"
   | "toggle-sidebar"
@@ -114,11 +115,16 @@ export interface DesktopProviderStatus {
 export interface DesktopAutomation {
   id: string
   name: string
-  kind: "leads" | "research"
-  provider: DesktopProviderId
+  kind: "leads"
+  providerId: DesktopProviderId
   prompt: string
+  model: string | null
+  timeoutSec: number
   enabled: boolean
-  scheduleCron: string | null
+  cronExpr: string | null
+  timezone: string | null
+  catchUpOnWake: boolean
+  nextRunAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -126,68 +132,80 @@ export interface DesktopAutomation {
 export interface DesktopAutomationInput {
   id?: string
   name: string
-  kind?: "leads" | "research"
-  provider: DesktopProviderId
+  kind: "leads"
+  providerId: DesktopProviderId
   prompt: string
+  model?: string | null
+  timeoutSec?: number
   enabled?: boolean
-  scheduleCron?: string | null
+  cronExpr?: string | null
+  timezone?: string | null
+  catchUpOnWake?: boolean
+}
+
+export interface DesktopAgentUsage {
+  inputTokens?: number
+  outputTokens?: number
+  costUsd?: number
 }
 
 export interface DesktopAutomationRun {
   id: string
-  automationId: string
-  provider: DesktopProviderId
-  status: "running" | "succeeded" | "failed" | "cancelled"
+  taskId: string
+  trigger: "manual" | "cron" | "wake_catchup"
+  status: "running" | "succeeded" | "failed" | "cancelled" | "timed_out"
+  providerId: DesktopProviderId
   startedAt: string
   finishedAt: string | null
-  durationMs: number | null
-  tokens: number | null
-  summary: string | null
+  outputText: string | null
   error: string | null
+  usage: DesktopAgentUsage | null
+  leadCount: number
 }
 
-export interface DesktopAutomationRunEvent {
-  runId: string
-  automationId: string
-  type: "started" | "text" | "tool" | "finished"
-  text?: string
-  tool?: string
-  status?: DesktopAutomationRun["status"]
-  summary?: string
-  error?: string
-}
+export type DesktopAgentProgressEvent =
+  | { type: "start"; provider: DesktopProviderId; sessionId?: string }
+  | { type: "text"; delta: string }
+  | { type: "tool"; name: string; input?: unknown }
+  | { type: "result"; text: string; structured?: unknown; usage?: DesktopAgentUsage }
+  | { type: "error"; message: string }
+
+export type DesktopAutomationRunEvent =
+  | { type: "started"; run: DesktopAutomationRun }
+  | { type: "progress"; runId: string; event: DesktopAgentProgressEvent }
+  | { type: "finished"; run: DesktopAutomationRun }
 
 export interface DesktopLeadRecord {
   id: string
   day: string
-  automationId: string | null
   runId: string | null
-  platform: string
   productName: string
-  title: string
   postUrl: string
-  author: string | null
-  productUrl: string | null
-  summary: string
+  platform?: string
+  websiteUrl?: string
+  publishedAt?: string
+  commentCount?: number
+  visualAngle?: string
   commentDraft: string
-  videoPrompt: string
-  commentStatus: "pending" | "commented" | "skipped"
-  commentUrl: string | null
-  commentedAt: string | null
-  projectId: string | null
+  composerPrompt: string
   videoCreated: boolean
+  commented: boolean
+  skipped: boolean
+  actualComment: string | null
+  commentUrl: string | null
+  projectId: string | null
   notes: string | null
   createdAt: string
   updatedAt: string
 }
 
 export interface DesktopLeadPatch {
-  commentDraft?: string
-  videoPrompt?: string
-  commentStatus?: "pending" | "commented" | "skipped"
+  videoCreated?: boolean
+  commented?: boolean
+  skipped?: boolean
+  actualComment?: string | null
   commentUrl?: string | null
   projectId?: string | null
-  videoCreated?: boolean
   notes?: string | null
 }
 
@@ -325,6 +343,11 @@ export interface RookieDesktopBridge {
     list(day?: string): Promise<DesktopLeadRecord[]>
     update(id: string, patch: DesktopLeadPatch): Promise<DesktopLeadRecord | null>
     summary(day?: string): Promise<DesktopDaySummary>
+  }
+  readonly files?: {
+    listAuthorizedFolders(): Promise<string[]>
+    pickAuthorizedFolder(): Promise<string[]>
+    removeAuthorizedFolder(folder: string): Promise<string[]>
   }
 }
 

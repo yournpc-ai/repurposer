@@ -8,8 +8,10 @@ import {
   Notification,
   Tray,
   app,
+  dialog,
   ipcMain,
   nativeImage,
+  powerMonitor,
   safeStorage,
   screen,
   session,
@@ -40,6 +42,7 @@ import { LocalMcpBridge } from "./sessions/localMcpBridge"
 import { ProjectMcpKeyStore } from "./sessions/projectKeys"
 import { LocalSessionService } from "./sessions/service"
 import type { DesktopAgentStreamEvent } from "./sessions/types"
+import { AutomationScheduler } from "./tasks/scheduler"
 import { TaskService, type AutomationRunEvent } from "./tasks/service"
 import { BUILTIN_TASKS } from "./tasks/templates"
 import { loadWindowState, saveWindowState } from "./windowState"
@@ -60,12 +63,15 @@ let services: {
   ledger: Ledger
   runner: AgentRunner
   tasks: TaskService
+  scheduler: AutomationScheduler
   models: LocalProviderStore
   cliModels: LocalCliModelStore
   relay: LocalModelRelay
   projectKeys: ProjectMcpKeyStore
+  folders: AuthorizedFoldersStore
   sessions: LocalSessionService
 } | null = null
+const activeAutomationRuns = new Map<string, string>() // runId -> taskName
 let shutdown: "none" | "pending" | "done" = "none"
 let ready = false
 const queuedDeepLinks: string[] = []
@@ -194,13 +200,34 @@ function showWindow(): void {
   mainWindow.focus()
 }
 
-function createTray(): void {
-  const icon = nativeImage.createFromPath(join(__dirname, "tray.png")).resize({ width: 18, height: 18 })
-  tray = new Tray(icon)
-  tray.setToolTip("Rookie")
+function updateTrayMenu(): void {
+  if (!tray) return
+  const runningNames = [...activeAutomationRuns.values()]
+  const statusItems: Electron.MenuItemConstructorOptions[] =
+    runningNames.length > 0
+      ? [
+          {
+            label: `Running: ${runningNames.slice(0, 2).join(", ")}${runningNames.length > 2 ? ` +${runningNames.length - 2}` : ""}`,
+            enabled: false,
+          },
+          { type: "separator" },
+        ]
+      : []
+
+  tray.setToolTip(
+    runningNames.length > 0 ? `Rookie — Running ${runningNames[0]}` : "Rookie",
+  )
   tray.setContextMenu(
     Menu.buildFromTemplate([
+      ...statusItems,
       { label: "Open Rookie", click: showWindow },
+      {
+        label: "Open Automations & Leads",
+        click: () => {
+          showWindow()
+          sendToPage(IPC.appAction, "open-automations" satisfies DesktopAppAction)
+        },
+      },
       { type: "separator" },
       {
         label: "Quit Rookie",
@@ -211,6 +238,12 @@ function createTray(): void {
       },
     ]),
   )
+}
+
+function createTray(): void {
+  const icon = nativeImage.createFromPath(join(__dirname, "tray.png")).resize({ width: 18, height: 18 })
+  tray = new Tray(icon)
+  updateTrayMenu()
   tray.on("click", showWindow)
 }
 
@@ -247,12 +280,17 @@ function registerIpc(): void {
   )
   handle(IPC.agentsDeleteSession, (sessionId) => svc().sessions.deleteSession(v.localSessionId(sessionId)))
   handle(IPC.automationsList, () => svc().ledger.listAutomations())
-  handle(IPC.automationsUpsert, (input) => svc().ledger.upsertAutomation(v.automationInput(input)))
+  handle(IPC.automationsUpsert, (input) => {
+    const saved = svc().ledger.upsertAutomation(v.automationInput(input))
+    svc().scheduler.syncSchedules()
+    return svc().ledger.getAutomation(saved.id) ?? saved
+  })
   handle(IPC.automationsRemove, (taskId) => {
     const id = v.id(taskId)
     if (builtinIds.has(id)) throw new Error("Built-in tasks can be edited but not removed")
     if (svc().ledger.listRuns(id, 1)[0]?.status === "running") throw new Error("Stop the running task before removing it")
     svc().ledger.removeAutomation(id)
+    svc().scheduler.syncSchedules()
   })
   handle(IPC.automationsRun, (taskId) => svc().tasks.runNow(v.id(taskId)))
   handle(IPC.automationsCancel, (runId) => svc().tasks.cancel(v.id(runId, "runId")))
@@ -301,6 +339,21 @@ function registerIpc(): void {
     svc().relay.syncAuth(parsed)
     svc().projectKeys.syncAuth(parsed)
   })
+  handle(IPC.filesListFolders, () => svc().folders.list())
+  handle(IPC.filesPickFolder, async () => {
+    const res = await dialog.showOpenDialog(mainWindow ?? undefined, {
+      properties: ["openDirectory", "createDirectory"],
+      title: "Authorize local media folder for Rookie",
+    })
+    if (!res.canceled && res.filePaths[0]) {
+      return svc().folders.add(res.filePaths[0])
+    }
+    return svc().folders.list()
+  })
+  handle(IPC.filesRemoveFolder, (folder) => {
+    if (typeof folder !== "string" || !folder.trim()) throw new Error("Invalid folder path")
+    return svc().folders.remove(folder)
+  })
 }
 
 /** Send to the main window only while it shows a trusted Rookie page. */
@@ -339,6 +392,34 @@ function registerProtocol(): void {
 }
 
 function broadcast(event: AutomationRunEvent): void {
+  if (event.type === "started") {
+    const taskName = services?.ledger.getAutomation(event.run.taskId)?.name ?? "Automation"
+    activeAutomationRuns.set(event.run.id, taskName)
+    updateTrayMenu()
+  } else if (event.type === "finished") {
+    const taskName =
+      activeAutomationRuns.get(event.run.id) ??
+      services?.ledger.getAutomation(event.run.taskId)?.name ??
+      "Automation"
+    activeAutomationRuns.delete(event.run.id)
+    updateTrayMenu()
+    if (!quitting && Notification.isSupported() && event.run.status !== "cancelled") {
+      const title =
+        event.run.status === "succeeded"
+          ? `${taskName} · ${event.run.leadCount > 0 ? `发现 ${event.run.leadCount} 条线索` : "运行完成"}`
+          : `${taskName} · 运行失败`
+      const body =
+        event.run.status === "succeeded"
+          ? "点击查看今日推广线索并一键用 Rookie 开拍。"
+          : (event.run.error || "请在定时任务工作台查看详情。").slice(0, 180)
+      const n = new Notification({ title, body })
+      n.on("click", () => {
+        showWindow()
+        sendToPage(IPC.appAction, "open-automations" satisfies DesktopAppAction)
+      })
+      n.show()
+    }
+  }
   const contents = mainWindow?.webContents
   if (contents && !contents.isDestroyed() && isTrustedUrl(contents.getURL(), config)) contents.send(IPC.automationsEvent, event)
 }
@@ -358,6 +439,7 @@ function startServices(): void {
   let shellEnv: Promise<Record<string, string>> | undefined
   const runner = new AgentRunner({ adapters: ADAPTERS, shellEnv: () => (shellEnv ??= loginShellEnv()) })
   const tasks = new TaskService(ledger, runner, workRoot, broadcast)
+  const scheduler = new AutomationScheduler({ ledger, tasks })
 
   const cipher: SecretCipher = {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
@@ -432,7 +514,14 @@ function startServices(): void {
   })
   // Background best-effort CLI capability warm-up (never blocks startup).
   void Promise.allSettled([capabilities.discover("agy"), capabilities.discover("claude-code")])
-  services = { ledger, runner, tasks, models, cliModels, relay, projectKeys, sessions }
+  services = { ledger, runner, tasks, scheduler, models, cliModels, relay, projectKeys, folders, sessions }
+  scheduler.start()
+  powerMonitor.on("resume", () => {
+    services?.scheduler.handleWake()
+  })
+  powerMonitor.on("unlock-screen", () => {
+    services?.scheduler.handleWake()
+  })
 }
 
 /** Stop running agents and close the ledger before the process exits. Always finishes. */
@@ -442,7 +531,8 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shutdown === "pending") return
   shutdown = "pending"
-  const { tasks, ledger, relay, sessions } = services
+  const { tasks, scheduler, ledger, relay, sessions } = services
+  scheduler.stop()
   const finish = () => {
     if (shutdown === "done") return
     try {

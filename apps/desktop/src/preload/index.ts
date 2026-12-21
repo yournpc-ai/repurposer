@@ -83,6 +83,11 @@ function expose(): void {
       update: invoke(IPC.leadsUpdate),
       summary: invoke(IPC.leadsSummary),
     },
+    files: {
+      listAuthorizedFolders: invoke(IPC.filesListFolders),
+      pickAuthorizedFolder: invoke(IPC.filesPickFolder),
+      removeAuthorizedFolder: invoke(IPC.filesRemoveFolder),
+    },
   } as RookieDesktopBridge)
   contextBridge.exposeInMainWorld("rookieDesktop", bridge)
 }

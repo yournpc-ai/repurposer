@@ -136,6 +136,7 @@ export function AppSidebar({
   const nav = (
     <StudioNavigation
       expanded={mobile || expanded}
+      desktopMode={desktopMode}
       onNavigate={() => setMobileOpen(false)}
     />
   )

@@ -60,6 +60,10 @@ export function automationInput(value: unknown): AutomationInput {
   if (timeoutSec !== undefined && !(typeof timeoutSec === "number" && Number.isInteger(timeoutSec) && timeoutSec >= 60 && timeoutSec <= 3600)) {
     fail("timeoutSec must be 60–3600")
   }
+  const cronExpr = nullableText(v.cronExpr, "cronExpr", 64)
+  if (cronExpr && cronExpr.split(/\s+/).length !== 5) {
+    fail("cronExpr must be a 5-field cron expression")
+  }
   return {
     id: v.id === undefined ? undefined : id(v.id),
     name: text(v.name, "name", 100)!,
@@ -68,6 +72,10 @@ export function automationInput(value: unknown): AutomationInput {
     prompt: text(v.prompt, "prompt", 8000)!,
     model: nullableText(v.model, "model", 100) ?? null,
     timeoutSec: timeoutSec as number | undefined,
+    enabled: flag(v.enabled, "enabled"),
+    cronExpr,
+    timezone: nullableText(v.timezone, "timezone", 64),
+    catchUpOnWake: flag(v.catchUpOnWake, "catchUpOnWake"),
   }
 }
 
