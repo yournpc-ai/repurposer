@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button-clean"
@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state-clean"
 import {
   ArrowUpRight, Download, Library, MessageSquarePlus, Mic, Music2, Search, Sparkles, Trash2, Upload,
 } from "@/components/ui/icons"
+import { Pagination } from "@/components/ui/pagination-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { TextField } from "@/components/ui/text-field-clean"
@@ -30,6 +31,22 @@ interface StoredMedia {
   created_at: string | null
 }
 
+interface LibraryGalleryItemDto {
+  category: "uploads" | "exports" | "audio" | "skills"
+  id: string
+  title: string
+  media_kind: string
+  created_at: string | null
+  project_id?: string | null
+  project_title?: string | null
+  preview_url?: string | null
+  poster_url?: string | null
+  duration_seconds?: number | null
+  description?: string | null
+  audio_kind?: "music" | "voice" | null
+  tags?: string[]
+}
+
 interface AssetLibrary {
   uploads: (StoredMedia & { type: string; stream_url: string; thumbnail_url?: string | null })[]
   exports: (StoredMedia & { video_url: string; poster_url: string | null })[]
@@ -50,8 +67,14 @@ interface AssetLibrary {
     duration_s: number | null
     created_at: string | null
   }[]
+  items?: LibraryGalleryItemDto[]
+  total?: number
+  page?: number
+  page_size?: number
+  has_any?: boolean
 }
 
+const PAGE_SIZE = 24
 const categories = ["all", "exports", "uploads", "audio", "skills"] as const
 type Category = typeof categories[number]
 
@@ -71,6 +94,28 @@ type Entry = {
   | { category: "audio"; audioKind: "music" | "voice"; tags: string[] }
   | { category: "skills" }
 )
+
+function mapDtoToEntry(item: LibraryGalleryItemDto): Entry {
+  const base = {
+    id: item.id,
+    title: item.title,
+    mediaKind: assetTypeKind(item.media_kind),
+    createdAt: item.created_at,
+    projectId: item.project_id ?? null,
+    projectTitle: item.project_title ?? null,
+    previewUrl: item.preview_url ?? null,
+    posterUrl: item.poster_url ?? null,
+    durationSeconds: item.duration_seconds ?? null,
+    description: item.description ?? null,
+  }
+  if (item.category === "audio") {
+    return { ...base, category: "audio", audioKind: item.audio_kind ?? "music", tags: item.tags ?? [] }
+  }
+  if (item.category === "skills") {
+    return { ...base, category: "skills" }
+  }
+  return { ...base, category: item.category }
+}
 
 function galleryEntries(data: AssetLibrary): Entry[] {
   const entries: Entry[] = []
@@ -137,42 +182,95 @@ export function AssetsPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [entries, setEntries] = useState<Entry[] | null>(null)
+  const [total, setTotal] = useState(0)
+  const [hasAny, setHasAny] = useState(false)
+  const [loadingPage, setLoadingPage] = useState(false)
   const [failed, setFailed] = useState(false)
   const [tab, setTab] = useState<Category>("all")
   const [query, setQuery] = useState("")
+  const [debouncedQuery, setDebouncedQuery] = useState("")
+  const [page, setPage] = useState(1)
   const [preview, setPreview] = useState<Entry | null>(null)
   const [uploading, setUploading] = useState(false)
   const uploadInput = useRef<HTMLInputElement>(null)
   const request = useRef<AbortController | null>(null)
+  const pageRoot = useRef<HTMLDivElement>(null)
 
-  const fetchLibrary = useCallback(async () => {
+  useEffect(() => {
+    const trimmed = query.trim()
+    if (trimmed === debouncedQuery) return
+    if (trimmed === "") {
+      setDebouncedQuery("")
+      setPage(1)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed)
+      setPage(1)
+    }, 180)
+    return () => window.clearTimeout(timer)
+  }, [query, debouncedQuery])
+
+  const fetchLibrary = useCallback(async (opts?: { category?: Category; q?: string; page?: number }) => {
+    const targetCategory = opts?.category ?? tab
+    const targetQuery = opts?.q ?? debouncedQuery
+    const targetPage = opts?.page ?? page
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
     setFailed(false)
+    setLoadingPage(true)
     try {
-      const res = await apiFetch("/api/v1/assets/library", { signal: controller.signal, toast: false })
+      const params = new URLSearchParams({
+        category: targetCategory,
+        page: String(targetPage),
+        page_size: String(PAGE_SIZE),
+      })
+      if (targetQuery) params.set("q", targetQuery)
+      const res = await apiFetch(`/api/v1/assets/library?${params.toString()}`, {
+        signal: controller.signal,
+        toast: false,
+      })
       if (!res.ok) throw new Error("Failed to load assets")
       const data: AssetLibrary = await res.json()
-      if (!controller.signal.aborted) setEntries(galleryEntries(data))
+      if (controller.signal.aborted) return
+
+      if (Array.isArray(data.items)) {
+        setEntries(data.items.map(mapDtoToEntry))
+        setTotal(typeof data.total === "number" ? data.total : data.items.length)
+        setHasAny(typeof data.has_any === "boolean" ? data.has_any : (data.total ?? data.items.length) > 0)
+        if (typeof data.page === "number" && data.page !== targetPage) {
+          setPage(data.page)
+        }
+      } else {
+        // Fallback for legacy/unpaginated payloads (e.g. older mocks).
+        const all = galleryEntries(data)
+        const needle = targetQuery.toLowerCase()
+        const filtered = all.filter((entry) => {
+          if (targetCategory !== "all" && targetCategory !== entry.category) return false
+          return !needle || [
+            entry.title,
+            entry.projectTitle,
+            entry.description,
+            ...(entry.category === "audio" ? entry.tags : []),
+          ].some((value) => value?.toLowerCase().includes(needle))
+        })
+        const start = (targetPage - 1) * PAGE_SIZE
+        setEntries(filtered.slice(start, start + PAGE_SIZE))
+        setTotal(filtered.length)
+        setHasAny(all.length > 0)
+      }
     } catch {
       if (!controller.signal.aborted) setFailed(true)
+    } finally {
+      if (!controller.signal.aborted) setLoadingPage(false)
     }
-  }, [])
+  }, [tab, debouncedQuery, page])
 
   useEffect(() => {
     void fetchLibrary()
     return () => request.current?.abort()
   }, [fetchLibrary])
-
-  const visible = useMemo(() => {
-    const search = query.trim().toLowerCase()
-    return entries?.filter(entry => {
-      if (tab !== "all" && tab !== entry.category) return false
-      return !search || [entry.title, entry.projectTitle, entry.description,
-        ...(entry.category === "audio" ? entry.tags : [])].some(value => value?.toLowerCase().includes(search))
-    }) ?? []
-  }, [entries, query, tab])
 
   function handleUseInChat(entry: Entry) {
     if (entry.category === "audio") {
@@ -191,18 +289,36 @@ export function AssetsPage() {
     }
   }
 
-  function resetFilters() {
-    setQuery("")
-    setTab("all")
+  function handleTabChange(nextTab: Category) {
+    setTab(nextTab)
+    setDebouncedQuery(query.trim())
+    setPage(1)
   }
 
+  function handlePageChange(nextPage: number) {
+    setPage(nextPage)
+    const scroller = pageRoot.current?.closest("main")?.firstElementChild
+    if (scroller instanceof HTMLElement && typeof scroller.scrollTo === "function") {
+      scroller.scrollTo({ top: 0, behavior: "smooth" })
+    }
+  }
+
+  function resetFilters() {
+    setQuery("")
+    setDebouncedQuery("")
+    setTab("all")
+    setPage(1)
+  }
+
+  const visible = entries ?? []
+
   return (
-    <div className="projects-page grid-cols-1">
+    <div ref={pageRoot} className="projects-page grid-cols-1">
       <h1 className="text-2xl font-medium leading-8">{t("assetsPage.title")}</h1>
       <section className="min-w-0">
         <div className="project-toolbar mb-5">
           <SegmentedControl kind="tabs" variant="buttons" aria-label={t("assetsPage.filterTabs")}
-            value={tab} onChange={setTab}
+            value={tab} onChange={handleTabChange}
             options={categories.map(value => ({ value, label: t(`assetsPage.tabs.${value}`), controls: "assets-panel" }))} />
           <div className="project-tools">
             <TextField type="search" className="project-search" size="sm" prefix={<Search size={16} aria-hidden />}
@@ -218,7 +334,7 @@ export function AssetsPage() {
               try {
                 await uploadLibraryMaterial(file)
                 resetFilters()
-                await fetchLibrary()
+                await fetchLibrary({ category: "all", q: "", page: 1 })
               } catch {
                 // apiFetch reports the upload failure.
               } finally {
@@ -231,7 +347,7 @@ export function AssetsPage() {
         <div role="tabpanel" id="assets-panel" aria-label={t(`assetsPage.tabs.${tab}`)}>
           {failed ? (
             <EmptyState title={t("common.requestFailed")}
-              action={<Button variant="secondary" onClick={fetchLibrary}>{t("credits.retry")}</Button>} />
+              action={<Button variant="secondary" onClick={() => void fetchLibrary()}>{t("credits.retry")}</Button>} />
           ) : !entries ? (
             <Loading label={t("common.loading")} className={grid}>
               {[120, 96, 136, 108].map(width => (
@@ -242,7 +358,7 @@ export function AssetsPage() {
                 </div>
               ))}
             </Loading>
-          ) : !entries.length ? (
+          ) : !hasAny && tab === "all" && !debouncedQuery ? (
             <EmptyState icon={<Library />} title={t("assetsPage.emptyTitle")} text={t("assetsPage.emptyDesc")}
               action={<Button variant="secondary" onClick={() => void navigate({ to: "/home" })}>
                 {t("assetsPage.startCreating")}
@@ -251,12 +367,25 @@ export function AssetsPage() {
             <EmptyState icon={<Search />} title={t("assetsPage.noResultsTitle")} text={t("assetsPage.noResultsDesc")}
               action={<Button variant="secondary" onClick={resetFilters}>{t("projects.resetFilters")}</Button>} />
           ) : (
-            <div className={grid}>
-              {visible.map(entry => (
-                <GalleryCard key={`${entry.category}:${entry.id}`} entry={entry}
-                  onPreview={() => setPreview(entry)} onUse={() => handleUseInChat(entry)} />
-              ))}
-            </div>
+            <>
+              <div className={grid}>
+                {visible.map(entry => (
+                  <GalleryCard key={`${entry.category}:${entry.id}`} entry={entry}
+                    onPreview={() => setPreview(entry)} onUse={() => handleUseInChat(entry)} />
+                ))}
+              </div>
+              {total > PAGE_SIZE ? (
+                <div className="mt-8 border-t border-subtle pt-4">
+                  <Pagination
+                    page={page}
+                    total={total}
+                    pageSize={PAGE_SIZE}
+                    disabled={loadingPage}
+                    onPageChange={handlePageChange}
+                  />
+                </div>
+              ) : null}
+            </>
           )}
         </div>
       </section>
@@ -264,9 +393,12 @@ export function AssetsPage() {
       {preview && (
         <AssetPreview entry={preview} onClose={() => setPreview(null)} onUse={() => handleUseInChat(preview)}
           onDelete={() => {
+            const nextPage = visible.length <= 1 && page > 1 ? page - 1 : page
             setPreview(null)
             setEntries(prev => prev?.filter(item => item !== preview) ?? null)
-            void fetchLibrary()
+            setTotal(prev => Math.max(0, prev - 1))
+            if (nextPage !== page) setPage(nextPage)
+            else void fetchLibrary({ page: nextPage })
           }} />
       )}
     </div>

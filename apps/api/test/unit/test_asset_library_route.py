@@ -154,6 +154,64 @@ async def test_get_asset_library_aggregates_owned_entities_and_filters_undeliver
 
     assert len(resp.audio) == 2
     assert {item.kind for item in resp.audio} == {"music", "voice"}
+    assert resp.total == 4
+    assert resp.has_any is True
+    assert len(resp.items) == 4
+
+
+@pytest.mark.asyncio
+async def test_get_asset_library_supports_pagination_category_and_search() -> None:
+    owner_id = uuid4()
+    proj_id = uuid4()
+    uploads = [
+        SimpleNamespace(
+            id=uuid4(),
+            user_id=owner_id,
+            project_id=proj_id,
+            type=AssetType.IMAGE,
+            file_url=f"{owner_id}/uploads/projects/{proj_id}/img-{idx}.png",
+            display_name=f"Slide {idx}.png",
+            duration_seconds=None,
+            meta={},
+            processing_status=AssetStatus.COMPLETED,
+            created_at=datetime(2026, 11, 27, 1, idx, tzinfo=timezone.utc),
+        )
+        for idx in range(5)
+    ]
+    project_row = SimpleNamespace(id=proj_id, user_id=owner_id, title="Launch Deck")
+
+    def make_db():
+        db = MagicMock()
+        db.scalars = AsyncMock(
+            side_effect=[
+                _scalars_result(uploads),
+                _scalars_result([]),
+                _scalars_result([project_row]),
+                _scalars_result([]),
+                _scalars_result([]),
+                _scalars_result([]),
+            ]
+        )
+        return db
+
+    current_user = SimpleNamespace(id=owner_id)
+    with patch("app.pipeline.routes.library.public_url", side_effect=lambda key: f"https://cdn.example/{key}"):
+        page1 = await get_asset_library(db=make_db(), current_user=current_user, page=1, page_size=2)
+        page2 = await get_asset_library(db=make_db(), current_user=current_user, page=2, page_size=2)
+        clamped = await get_asset_library(db=make_db(), current_user=current_user, page=99, page_size=2)
+        searched = await get_asset_library(db=make_db(), current_user=current_user, q="Slide 3", page=1, page_size=2)
+        empty_cat = await get_asset_library(db=make_db(), current_user=current_user, category="exports", page=1, page_size=2)
+
+    assert page1.total == 5
+    assert page1.page == 1
+    assert [i.title for i in page1.items] == ["Slide 4.png", "Slide 3.png"]
+    assert [i.title for i in page2.items] == ["Slide 2.png", "Slide 1.png"]
+    assert clamped.page == 3
+    assert [i.title for i in clamped.items] == ["Slide 0.png"]
+    assert searched.total == 1
+    assert [i.title for i in searched.items] == ["Slide 3.png"]
+    assert empty_cat.total == 0
+    assert empty_cat.has_any is True
 
 
 @pytest.mark.asyncio
