@@ -850,10 +850,10 @@ export function PublishHubSection({
           }
         }}
         className={cn(
-          "flex cursor-pointer flex-col gap-1.5 rounded-[9px] px-2.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2",
+          "relative flex cursor-pointer flex-col gap-2 rounded-[10px] px-3 py-3.5 text-left transition-colors before:pointer-events-none before:absolute before:top-0 before:right-3 before:left-3 before:h-px before:bg-border before:transition-opacity first:before:hidden [&:hover]:before:opacity-0 [&:hover+*]:before:opacity-0 focus-visible:outline-2 focus-visible:outline-offset-2",
           isSelected
-            ? "bg-background shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)]"
-            : "hover:bg-foreground/[0.04]",
+            ? "bg-background shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_2px_rgba(0,0,0,0.05)] before:opacity-0 [&+*]:before:opacity-0"
+            : "hover:bg-foreground/[0.035]",
         )}
       >
         <div className="flex items-center justify-between gap-2">
@@ -908,14 +908,14 @@ export function PublishHubSection({
   ) => (
     <div
       key={key}
-      className="flex min-h-[220px] flex-col gap-1 rounded-xl bg-foreground/[0.02] p-2.5"
+      className="flex min-h-[220px] flex-col gap-2 rounded-xl bg-foreground/[0.025] p-3"
     >
-      <div className="flex items-center justify-between px-2 pb-1.5 pt-0.5">
+      <div className="flex items-center justify-between border-b border-border px-2 pb-2.5 pt-0.5">
         <div className="flex items-center gap-2">
           <span aria-hidden="true" className={cn("size-1.5 rounded-full", dotClass)} />
-          <span className="text-[12px] font-medium text-muted-foreground">{title}</span>
+          <span className="text-[12px] font-medium text-foreground/80">{title}</span>
         </div>
-        <span className="text-[11.5px] font-medium text-muted-foreground/70 tabular-nums">
+        <span className="text-[11.5px] font-medium text-muted-foreground tabular-nums">
           {items.length}
         </span>
       </div>
@@ -925,7 +925,7 @@ export function PublishHubSection({
           {t("ops.publish.colEmpty")}
         </div>
       ) : (
-        <div className="flex flex-col gap-0.5">{items.map(renderBoardRow)}</div>
+        <div className="flex flex-col">{items.map(renderBoardRow)}</div>
       )}
     </div>
   )
@@ -949,7 +949,7 @@ export function PublishHubSection({
       {/* Center Column — Board / List Canvas */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* Compact Toolbar */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <SegmentedControl<ViewMode>
               size="sm"
@@ -1137,7 +1137,7 @@ export function PublishHubSection({
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto px-5 py-4">
-            <div className="hidden grid-cols-[minmax(140px,180px)_minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border/45 px-2.5 pb-2 text-[11.5px] font-medium text-muted-foreground/70 sm:grid">
+            <div className="hidden grid-cols-[minmax(140px,180px)_minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border px-2.5 pb-2 text-[11.5px] font-medium text-muted-foreground/70 sm:grid">
               <span>{t("ops.publish.filterPlatform")}</span>
               <span>{t("ops.publish.copyTitleLabel")}</span>
               <span className="text-right">{t("ops.publish.videoFileLabel")}</span>
@@ -1150,7 +1150,7 @@ export function PublishHubSection({
                 return (
                   <div
                     key={pub.id}
-                    className="border-b border-border/45 py-0.5 last:border-b-0"
+                    className="border-b border-border py-0.5 last:border-b-0"
                   >
                     <div
                       role="button"
@@ -1224,7 +1224,7 @@ export function PublishHubSection({
         {effectiveRightMode === "composer" ? (
           <>
             {/* Composer Sticky Top Bar */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-5 py-3">
               <div className="min-w-0">
                 <h2 className="truncate text-[13px] font-medium text-foreground">
                   {t("ops.publish.composerTitle")}
@@ -1332,7 +1332,7 @@ export function PublishHubSection({
                 onChange={(e) => setSourceTitle(e.target.value)}
               />
 
-              <div className="border-t border-border/45 pt-3">
+              <div className="border-t border-border pt-3">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1407,7 +1407,7 @@ export function PublishHubSection({
                 ) : null}
               </div>
 
-              <div className="flex flex-col gap-2.5 border-t border-border/45 pt-4">
+              <div className="flex flex-col gap-2.5 border-t border-border pt-4">
                 <span className="text-[11.5px] font-medium text-muted-foreground/70">
                   {t("ops.publish.targetPlatformsLabel")}
                 </span>
@@ -1439,7 +1439,7 @@ export function PublishHubSection({
               ) : null}
 
               {draftCopies.length > 0 && activeDraft && activeDraftMeta ? (
-                <div className="flex flex-col gap-4 border-t border-border/45 pt-5">
+                <div className="flex flex-col gap-4 border-t border-border pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[13px] font-medium text-foreground">
@@ -1548,7 +1548,7 @@ export function PublishHubSection({
                     }
                   />
 
-                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/45 pt-3.5">
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3.5">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -1578,7 +1578,7 @@ export function PublishHubSection({
             </div>
 
             {/* Composer Sticky Footer */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-5 py-3">
               <span className="min-w-0 truncate text-[11px] text-muted-foreground">
                 {canGenerate ? t("ops.publish.inspectorTitle") : t("ops.publish.readyHint")}
               </span>
@@ -1613,7 +1613,7 @@ export function PublishHubSection({
         ) : (
           <>
             {/* Inspector Sticky Top Bar */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-5 py-3">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {renderPlatformTile(selectedPub.platform)}
                 <span className="text-[13px] font-medium text-foreground">
@@ -1818,7 +1818,7 @@ export function PublishHubSection({
                   normalize={normalizeTag}
                 />
 
-                <div className="border-t border-border/45 pt-4">
+                <div className="border-t border-border pt-4">
                   <Switch
                     placement="end"
                     size="sm"
@@ -1830,7 +1830,7 @@ export function PublishHubSection({
                 </div>
 
                 {/* Local MP4 Row */}
-                <div className="flex items-center justify-between gap-2 border-t border-border/45 pt-4">
+                <div className="flex items-center justify-between gap-2 border-t border-border pt-4">
                   <span className="inline-flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
                     <span
                       aria-hidden="true"
@@ -1874,7 +1874,7 @@ export function PublishHubSection({
             </div>
 
             {/* Inspector Sticky Footer */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-5 py-3">
               <div>
                 {selectedPub.publishedUrl ? (
                   <a

@@ -78,7 +78,7 @@ interface ParsedSchedule {
 }
 
 const ROW_DIVIDER_CLASS =
-  "relative rounded-[10px] transition-colors [&:not(:first-child)]:before:pointer-events-none [&:not(:first-child)]:before:absolute [&:not(:first-child)]:before:top-0 [&:not(:first-child)]:before:right-2.5 [&:not(:first-child)]:before:left-2.5 [&:not(:first-child)]:before:h-px [&:not(:first-child)]:before:bg-border/45 [&:not(:first-child)]:before:transition-opacity [&:hover]:before:opacity-0 [&[data-open=true]]:before:opacity-0 [&:hover+*]:before:opacity-0 [&[data-open=true]+*]:before:opacity-0"
+  "relative rounded-[10px] transition-colors before:pointer-events-none before:absolute before:top-0 before:right-2.5 before:left-2.5 before:h-px before:bg-border before:transition-opacity first:before:hidden [&:hover]:before:opacity-0 [&[data-open=true]]:before:opacity-0 [&:hover+*]:before:opacity-0 [&[data-open=true]+*]:before:opacity-0"
 
 const ICON_TILE_CLASS =
   "grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_1px_1.5px_rgba(0,0,0,0.35)]"
@@ -888,7 +888,7 @@ function AutomationsPage() {
     if (!creatingNew && !effectiveSelectedTask) {
       return (
         <div className="flex h-full min-h-0 flex-col">
-          <div className="flex shrink-0 items-center gap-2.5 border-b border-border/45 px-5 py-3.5">
+          <div className="flex shrink-0 items-center gap-2.5 border-b border-border px-5 py-3.5">
             <span className={ICON_TILE_LG_CLASS}>
               <Clock className="size-3.5" />
             </span>
@@ -931,7 +931,7 @@ function AutomationsPage() {
     return (
       <div className="flex h-full min-h-0 flex-col">
         {/* Sticky flat header */}
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/45 px-5 py-3.5">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-3.5">
           <div className="flex min-w-0 items-start gap-2.5">
             <span className={cn(ICON_TILE_LG_CLASS, "mt-0.5")}>
               {activePlatform === "web" ? (
@@ -1104,7 +1104,7 @@ function AutomationsPage() {
           </div>
 
           {/* Section 2: Model & Schedule */}
-          <div className="flex flex-col gap-3.5 border-t border-border/45 pt-4">
+          <div className="flex flex-col gap-3.5 border-t border-border pt-4">
             <Select
               label={t("automations.task.modelLabel")}
               value={taskModel}
@@ -1176,7 +1176,7 @@ function AutomationsPage() {
           </div>
 
           {/* Section 3: Prompt */}
-          <div className="border-t border-border/45 pt-4">
+          <div className="border-t border-border pt-4">
             <TextArea
               label={t("automations.task.promptLabel")}
               minRows={4}
@@ -1189,7 +1189,7 @@ function AutomationsPage() {
 
           {/* Recent Runs for this Task */}
           {!creatingNew && selectedTaskRecentRuns.length > 0 ? (
-            <div className="flex flex-col gap-2 border-t border-border/45 pt-4">
+            <div className="flex flex-col gap-2 border-t border-border pt-4">
               <span className="text-[12px] font-medium text-muted-foreground">
                 {t("automations.studio.taskRecentRuns")}
               </span>
@@ -1234,7 +1234,7 @@ function AutomationsPage() {
         </div>
 
         {/* Sticky flat footer */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-5 py-3">
           {creatingNew ? (
             <Button variant="ghost" size="sm" onClick={handleCancelNewTask}>
               {t("common.cancel")}
@@ -1272,7 +1272,7 @@ function AutomationsPage() {
   const renderRunSidePanel = () => (
     <div className="flex h-full min-h-0 flex-col">
       {/* Sticky flat header */}
-      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/45 px-5 py-3.5">
+      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-3.5">
         <div className="flex min-w-0 items-start gap-2.5">
           <span
             className={cn(
@@ -1356,7 +1356,7 @@ function AutomationsPage() {
             ) : null}
 
             {selectedRunLiveText ? (
-              <div className="flex flex-col gap-2 border-t border-border/45 pt-4">
+              <div className="flex flex-col gap-2 border-t border-border pt-4">
                 <span className="text-[12px] font-medium text-muted-foreground">
                   {t("automations.studio.liveOutput")}
                 </span>
@@ -1371,7 +1371,7 @@ function AutomationsPage() {
 
       {/* Sticky flat footer */}
       {effectiveSelectedRun ? (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-5 py-3">
           {effectiveSelectedRun.status === "running" ? (
             <Button
               variant="secondary"
@@ -1415,7 +1415,7 @@ function AutomationsPage() {
 
   const renderFoldersSidePanel = () => (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2.5 border-b border-border/45 px-5 py-3.5">
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-border px-5 py-3.5">
         <span className={ICON_TILE_LG_CLASS}>
           <FolderOpen className="size-3.5" />
         </span>
@@ -1436,7 +1436,7 @@ function AutomationsPage() {
           {t("automations.studio.foldersInspectorDesc")}
         </p>
 
-        <div className="flex flex-col border-t border-border/45 pt-3">
+        <div className="flex flex-col border-t border-border pt-3">
           {LOCAL_MEDIA_CAPABILITIES.map((cap) => (
             <div
               key={cap}

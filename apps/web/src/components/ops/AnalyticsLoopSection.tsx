@@ -511,7 +511,7 @@ export function AnalyticsLoopSection({
             <div className="overflow-x-auto border-t border-border/50">
               <table className="w-full min-w-[700px] border-collapse text-left text-[12.5px]">
                 <thead>
-                  <tr className="border-b border-border/45 text-[11.5px] font-medium text-muted-foreground/70">
+                  <tr className="border-b border-border text-[11.5px] font-medium text-muted-foreground/70">
                     <th className="px-2.5 py-2.5 font-medium">{t("ops.analytics.colWork")}</th>
                     <th className="px-2.5 py-2.5 font-medium">{t("ops.analytics.colPlatform")}</th>
                     <th className="px-2.5 py-2.5 font-medium">{t("ops.analytics.colWindow")}</th>
@@ -533,7 +533,7 @@ export function AnalyticsLoopSection({
                         key={pub.id}
                         onClick={() => setSelectedPubId(pub.id)}
                         className={cn(
-                          "cursor-pointer border-b border-border/45 transition-colors last:border-b-0",
+                          "cursor-pointer border-b border-border transition-colors last:border-b-0",
                           isSelected
                             ? "bg-foreground/[0.05]"
                             : "hover:bg-foreground/[0.03]",
@@ -647,7 +647,7 @@ export function AnalyticsLoopSection({
           </section>
 
           {/* 2. Selected Work Snapshots */}
-          <section className="flex shrink-0 flex-col gap-3 border-t border-border/45 pt-5">
+          <section className="flex shrink-0 flex-col gap-3 border-t border-border pt-5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[13px] font-medium text-foreground">
                 {t("ops.analytics.inspectorWorkTitle")}
@@ -708,7 +708,7 @@ export function AnalyticsLoopSection({
                       </dd>
                     </div>
                     {typeof selectedPubLatestSnap.completionRate === "number" ? (
-                      <div className="col-span-2 border-t border-border/45 pt-1.5 text-[11.5px] text-muted-foreground tabular-nums">
+                      <div className="col-span-2 border-t border-border pt-1.5 text-[11.5px] text-muted-foreground tabular-nums">
                         {`${t("ops.analytics.avgCompletion")}: ${selectedPubLatestSnap.completionRate.toFixed(1)}%`}
                       </div>
                     ) : null}
@@ -724,7 +724,7 @@ export function AnalyticsLoopSection({
                     {selectedPubSnapshots.slice(0, 5).map((snap) => (
                       <div
                         key={snap.id}
-                        className="flex items-center justify-between gap-2 border-b border-border/45 py-2 text-[11.5px] last:border-b-0"
+                        className="flex items-center justify-between gap-2 border-b border-border py-2 text-[11.5px] last:border-b-0"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <Badge tone="neutral">
@@ -758,7 +758,7 @@ export function AnalyticsLoopSection({
           </section>
 
           {/* 3. Weekly Feedback Digest */}
-          <section className="flex shrink-0 flex-col gap-3 border-t border-border/45 pt-5">
+          <section className="flex shrink-0 flex-col gap-3 border-t border-border pt-5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-[13px] font-medium text-foreground">

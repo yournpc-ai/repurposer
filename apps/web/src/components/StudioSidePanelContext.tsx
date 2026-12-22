@@ -20,8 +20,8 @@ import { PanelRight } from "@/components/ui/icons"
 import { cn } from "@/lib/utils"
 
 const WIDTH_STORAGE_KEY = "rookie-ops-side-panel-width"
-const DEFAULT_WIDTH = 430
-const MIN_WIDTH = 360
+const DEFAULT_WIDTH = 390
+const MIN_WIDTH = 320
 
 interface StudioSidePanelContextValue {
   hostEl: HTMLDivElement | null
@@ -164,7 +164,7 @@ export function StudioSidePanelHost({
               : { type: "spring", stiffness: 420, damping: 36 }
           }
           style={{ width }}
-          className="rookie-semantic-badges relative hidden min-h-0 shrink-0 flex-col overflow-hidden border-l border-border/60 bg-background lg:flex"
+          className="rookie-semantic-badges relative hidden min-h-0 shrink-0 flex-col overflow-hidden border-l border-border bg-background md:flex"
         >
           {/* Left-edge drag-resize handle (matches Chat WorkbenchPane) */}
           <div
@@ -178,7 +178,7 @@ export function StudioSidePanelHost({
             )}
           />
           {/* Level 48px Right Inspector Bar (matches affectUI AppShell / agent-skills red-box header) */}
-          <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4">
+          <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
             <span className="inline-flex h-6 items-center rounded-md bg-foreground/[0.04] px-2 text-[12px] font-medium text-foreground/85">
               {t("ops.publish.inspectorTitle")}
             </span>

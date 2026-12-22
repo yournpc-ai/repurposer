@@ -416,7 +416,7 @@ export function ViralRadarSection({
     <div className={cn("overflow-x-auto", compact && "max-h-56 overflow-y-auto")}>
       <table className="w-full min-w-[660px] border-collapse text-left text-[12.5px]">
         <thead className={cn(compact && "sticky top-0 z-10 bg-background")}>
-          <tr className="border-b border-border/45 text-[11.5px] font-medium text-muted-foreground/70">
+          <tr className="border-b border-border text-[11.5px] font-medium text-muted-foreground/70">
             <th className="px-2.5 py-2 font-medium">{t("ops.radar.colAccount")}</th>
             <th className="px-2.5 py-2 font-medium">{t("ops.radar.colPlatform")}</th>
             {!compact ? (
@@ -433,7 +433,7 @@ export function ViralRadarSection({
             <tr
               key={account.id}
               className={cn(
-                "border-b border-border/45 transition-colors last:border-b-0 hover:bg-foreground/[0.03]",
+                "border-b border-border transition-colors last:border-b-0 hover:bg-foreground/[0.03]",
                 !account.enabled && "opacity-60",
               )}
             >
@@ -519,7 +519,7 @@ export function ViralRadarSection({
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
       {/* Center Pane: Toolbar + Watchlist / Breakout Feed */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
           <div className="flex flex-wrap items-center gap-3">
             <SegmentedControl<RadarSubView>
               size="sm"
@@ -701,7 +701,7 @@ export function ViralRadarSection({
 
               {/* Viral Breakout Feed List */}
               <div className="flex flex-col gap-2">
-                <div className="flex items-baseline justify-between gap-2 border-b border-border/45 pb-2.5">
+                <div className="flex items-baseline justify-between gap-2 border-b border-border pb-2.5">
                   <div>
                     <h2 className="text-[13px] font-medium text-foreground">
                       {t("ops.radar.feedTitle")}
@@ -743,7 +743,7 @@ export function ViralRadarSection({
                       return (
                         <div
                           key={item.id}
-                          className="border-b border-border/45 py-0.5 last:border-b-0"
+                          className="border-b border-border py-0.5 last:border-b-0"
                         >
                           <div
                             role="button"
@@ -844,7 +844,7 @@ export function ViralRadarSection({
 
       {/* Right Persistent Inspector: Hook Breakdown & Shoot in Rookie Workbench */}
       <StudioSidePanelPortal fallbackClassName="lg:w-[400px] xl:w-[430px]">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="truncate text-[13px] font-medium text-foreground">
               {t("ops.radar.inspectorTitle")}
@@ -968,7 +968,7 @@ export function ViralRadarSection({
 
               {/* Structured 3-Part Hook Breakdown */}
               {selectedItem.hookBreakdown ? (
-                <div className="flex flex-col gap-3 border-t border-border/45 pt-4">
+                <div className="flex flex-col gap-3 border-t border-border pt-4">
                   <p className="text-[11.5px] font-medium text-muted-foreground/70">
                     {t("ops.radar.hookTitle")}
                   </p>
@@ -1003,7 +1003,7 @@ export function ViralRadarSection({
 
               {/* Reference Rookie Video Prompt Preview */}
               {selectedItem.composerPrompt ? (
-                <div className="flex flex-col gap-2 border-t border-border/45 pt-4">
+                <div className="flex flex-col gap-2 border-t border-border pt-4">
                   <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground/70">
                     <Clapperboard className="size-3.5 shrink-0" />
                     <span>{t("ops.leads.videoPitch")}</span>
@@ -1016,7 +1016,7 @@ export function ViralRadarSection({
             </div>
 
             {/* Sticky Footer */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
               <div className="flex items-center gap-1.5">
                 {selectedItem.status !== "saved" ? (
                   <Button

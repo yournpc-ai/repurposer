@@ -385,7 +385,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
       {/* Center Pane: Compact Toolbar + Flat Hairline-Divided Lead Queue */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-1">
               <IconButton
@@ -452,7 +452,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
 
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
           {/* Queue Header + Compact Daily Tallies */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/45 px-2.5 pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-2.5 pb-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11.5px] font-medium text-muted-foreground/70">
                 {t("ops.leads.inboxQueueTitle")}
@@ -524,7 +524,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
                 return (
                   <div
                     key={lead.id}
-                    className="border-b border-border/45 py-0.5 last:border-b-0"
+                    className="border-b border-border py-0.5 last:border-b-0"
                   >
                     <div
                       role="button"
@@ -613,7 +613,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
             )}
           >
             {/* Sticky Inspector Header */}
-            <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border/45 px-5 py-3.5">
+            <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border px-5 py-3.5">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="truncate text-[13px] font-medium text-foreground">
@@ -713,7 +713,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
                     <div
                       className={cn(
                         "flex flex-col gap-0.5",
-                        selectedLead.visualAngle && "border-t border-border/45 pt-2.5",
+                        selectedLead.visualAngle && "border-t border-border pt-2.5",
                       )}
                     >
                       <dt className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground/70">
@@ -758,7 +758,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
               </div>
 
               {selectedLead.commentUrl || selectedLead.notes ? (
-                <div className="flex flex-wrap items-center gap-2 border-t border-border/45 pt-3.5 text-[12px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3.5 text-[12px] text-muted-foreground">
                   {selectedLead.commentUrl ? (
                     <a
                       href={selectedLead.commentUrl}
@@ -776,7 +776,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
             </div>
 
             {/* Sticky Action Footer */}
-            <div className="flex shrink-0 flex-col gap-2 border-t border-border/45 px-5 py-3">
+            <div className="flex shrink-0 flex-col gap-2 border-t border-border px-5 py-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   variant="primary"

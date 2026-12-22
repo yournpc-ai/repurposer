@@ -312,7 +312,7 @@ function OpsPage() {
   return (
     <div className="rookie-semantic-badges flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
       {/* Compact Command Bar (exact 48px height aligned with right sidebar hairline) */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border/50 px-5">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-5">
         <SegmentedControl<OpsTab>
           size="sm"
           variant="tray"

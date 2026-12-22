@@ -101,7 +101,7 @@ const DEFAULT_FORM: ProfileFormState = {
 }
 
 const ROW_DIVIDER_CLASS =
-  "relative rounded-[10px] transition-colors [&:not(:first-child)]:before:pointer-events-none [&:not(:first-child)]:before:absolute [&:not(:first-child)]:before:top-0 [&:not(:first-child)]:before:right-2.5 [&:not(:first-child)]:before:left-2.5 [&:not(:first-child)]:before:h-px [&:not(:first-child)]:before:bg-border/45 [&:not(:first-child)]:before:transition-opacity [&:hover]:before:opacity-0 [&[data-open=true]]:before:opacity-0 [&:hover+*]:before:opacity-0 [&[data-open=true]+*]:before:opacity-0"
+  "relative rounded-[10px] transition-colors before:pointer-events-none before:absolute before:top-0 before:right-2.5 before:left-2.5 before:h-px before:bg-border before:transition-opacity first:before:hidden [&:hover]:before:opacity-0 [&[data-open=true]]:before:opacity-0 [&:hover+*]:before:opacity-0 [&[data-open=true]+*]:before:opacity-0"
 
 const ICON_TILE_CLASS =
   "grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_1px_1.5px_rgba(0,0,0,0.35)]"
@@ -1053,7 +1053,7 @@ export function CreatorProfileSection({
           ) : null}
 
           {/* Live Copy Guardrail Tester (.ui-agd-test unified flat box) */}
-          <section className="flex flex-col gap-2.5 border-t border-border/45 pt-5">
+          <section className="flex flex-col gap-2.5 border-t border-border pt-5">
             <div className="flex flex-col gap-0.5">
               <h3 className="text-[12px] font-medium leading-4 text-muted-foreground">
                 {t("ops.profiles.testerTitle")}
