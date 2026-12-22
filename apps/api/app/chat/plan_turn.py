@@ -2401,6 +2401,7 @@ async def run_plan_turn(
             on_delta=on_delta,
             on_reasoning=on_reasoning,
             on_tool_call=on_tool_call,
+            on_tool_stream=on_tool_stream,
             on_interim_prose=interim_prose_hook,
             on_loop_event=on_loop_event,
             refresh_context=context_reader,

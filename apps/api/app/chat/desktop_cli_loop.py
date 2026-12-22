@@ -269,6 +269,7 @@ async def run_desktop_cli_loop(
     on_delta: _Hook | None = None,
     on_reasoning: _Hook | None = None,
     on_tool_call: _Hook | None = None,
+    on_tool_stream: _Hook | None = None,
     on_interim_prose: _Hook | None = None,
     on_loop_event: _Hook | None = None,
     refresh_context: Callable[[], Awaitable[ContextSnapshot]] | None = None,
@@ -695,7 +696,17 @@ async def run_desktop_cli_loop(
                     )
                     await _invoke(on_loop_event, context_usage)
                 elif ev_type == "cli_tool_event":
-                    logger.debug("desktop_cli_tool_event", request_id=request_id, provider=local_binding.provider)
+                    phase = event.get("phase")
+                    ev_name = event.get("name")
+                    if phase == "start" and isinstance(ev_name, str) and ev_name in tools_by_name:
+                        await _invoke(on_tool_stream, ev_name)
+                    logger.debug(
+                        "desktop_cli_tool_event",
+                        request_id=request_id,
+                        provider=local_binding.provider,
+                        phase=phase,
+                        tool=ev_name,
+                    )
                 elif ev_type == "cli_turn_end":
                     err = event.get("error")
                     finished = True

@@ -27,6 +27,22 @@ function safeConversationDirName(conversationId: string): string {
   return `conv_${conversationId.replace(/[^A-Za-z0-9_-]/g, "_")}`
 }
 
+function normalizeStreamToolName(rawName: string, rawInput?: Record<string, unknown>): string | null {
+  const trimmed = rawName.trim()
+  if (!trimmed) return null
+  if (trimmed === "call_mcp_tool") {
+    const inner = typeof rawInput?.ToolName === "string" ? rawInput.ToolName.trim() : ""
+    return inner || null
+  }
+  if (trimmed.startsWith("mcp__rookie__")) {
+    return trimmed.slice("mcp__rookie__".length) || null
+  }
+  if (trimmed === "read_file" || trimmed === "view_file" || trimmed === "Read") {
+    return null
+  }
+  return trimmed
+}
+
 interface ConversationCliRuntime {
   conversationId: string
   projectId: string
@@ -191,6 +207,13 @@ export class RelayCliExecutor {
                   emittedAny = true
                   send({ type: "cli_text_delta", requestId: req.requestId, text: content.text })
                 }
+              } else if (kind === "tool_call") {
+                const rawName = String(update.name || "")
+                const rawInput = (update.rawInput ?? update.args) as Record<string, unknown> | undefined
+                const toolName = normalizeStreamToolName(rawName, rawInput)
+                if (toolName) {
+                  send({ type: "cli_tool_event", requestId: req.requestId, phase: "start", name: toolName })
+                }
               } else if (kind === "usage_update") {
                 const used = typeof update.used === "number" ? update.used : 0
                 const size =
@@ -272,7 +295,13 @@ export class RelayCliExecutor {
               send({ type: "cli_text_delta", requestId: req.requestId, text })
             }
           },
-          onToolStart: () => undefined,
+          onToolStart: (_callId, rawName) => {
+            if (cancelled) return
+            const toolName = normalizeStreamToolName(rawName)
+            if (toolName) {
+              send({ type: "cli_tool_event", requestId: req.requestId, phase: "start", name: toolName })
+            }
+          },
           onToolDone: () => undefined,
           onUsage: ({ inputTokens }) => {
             if (inputTokens > 0) {
