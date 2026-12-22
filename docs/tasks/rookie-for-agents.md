@@ -1,6 +1,6 @@
 # Rookie for Agents · 需求优先级与验收
 
-> 2026-12-13 · 当前验收合同。仅适用于个人 Agent 方向。[全局排期](../PROGRESS.md#02-active-batch-与开放事项)另行管理。本地隔离验证覆盖五秒换镜、候选官网安装、Studio 工程授权、个人 Codex CLI 自主上传视频、图片与音频并多轨创作、预览、手改、另开会话续改和撤销。生产入口和正式交付待验。
+> 2026-12-13 · 历史隔离验证与五秒换镜基线（仅适用于个人 Agent 早期回归参照）。**后续 Direct MCP 能力扩展（现已通过 `studio_mcp.py` + `editor_mcp_bridge.py` 扩展至 53 个零积分工程工具）与 Rookie Desktop 架构迭代统一归口 [Open in Agent 与 Rookie Desktop 合同](desktop-app.md)**；[全局排期](../PROGRESS.md#02-active-batch-与开放事项)另行管理。本地隔离验证覆盖五秒换镜、候选官网安装、Studio 工程授权、个人 Codex CLI 自主上传视频、图片与音频并多轨创作、预览、手改、另开会话续改和撤销。生产入口和正式交付待验。
 
 ## 用户入口
 

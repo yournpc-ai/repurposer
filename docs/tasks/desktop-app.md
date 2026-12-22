@@ -1,356 +1,231 @@
 # Open in Agent 与 Rookie Desktop——统一架构与迭代合同
 
-> Status: ACTIVE（2026-12-21）· 所有 **Open in Agent** 相关迭代（Rookie Desktop 自用宣发闭环、本机模型接入、本地任务、辅助评论与发布交接、Direct MCP 能力透出、Web 外跳与插件分发）的唯一架构与施工指导合同。M1 施工中：桌面壳已在 `feat/desktop-shell` 落码（见 §8）。早期隔离验证与五秒换镜基线保留于 [Rookie for Agents](rookie-for-agents.md)；全局排期归 [PROGRESS §0](../PROGRESS.md#0-当前里程碑与施工序列)。
-
-## 0. 北极星、轨道边界与减法原则
-
-### 0.1 北极星：先让团队自己用 Rookie 稳定运营账号
-
-本线的第一个用户是我们自己。**用 Rookie Desktop 每天稳定完成「找线索与选题 → 用 Rookie 做片 → 辅助互动 → 发布 → 记账复盘」**，用持续产出的真实作品和账号增长证明 Rookie 的视频引擎，这比任何演示都有说服力。
-
-因此里程碑按「自用宣发闭环优先」排序：先交付 **Electron 外壳 + 本机 CLI 运行器（用自有 Agent 额度）+ 手动运行的任务 + 桌面端自有台账 + 一键开拍**，再做辅助评论与发布交接，然后做本机模型接入 Rookie 做片（§4.8，先方案 A 后方案 B），最后扩充对外的 Direct MCP 与插件分发。定时调度（Cron）在手动运行跑顺后补上。
-
-### 0.2 轨道边界（只管接入与桌面端，不管成片主线）
-
-- **与成片主线解耦**：成片审美、导演方法论、渲染画质、音效/CV 底层能力与原生 Chat 制片体验由成片主线独立迭代。本线只负责「桌面端集成、本机 CLI 接入、定时任务与宣发闭环、Direct MCP 能力透出、外部 Agent 分发」，直接复用主线已有能力，**不另造剪辑/导演引擎，不承担成片主观审美验收**。
-- **同一条能力总线，服务两种入口**：Web `Open in Agent`（外跳本机 Codex / Claude Code / Cursor / DSH）与 Rookie Desktop（内嵌本机 CLI）共用同一套 Direct MCP + 公开 Skill。
-
-### 0.3 减法原则
-
-沿用 [LANDING §2](../LANDING.md#长期品牌人格) 的单助手原则：**一条片子内绝不拆导演/剪辑/调色/声音/审片多 Bot**。桌面端只有两种节奏：
-
-- **做片子（同步）**：单一 Rookie 项目工作台，可选云端 Rookie 或本机 CLI。
-- **定时任务（异步）**：跨项目的循环工作（线索、选题、竞品、互动草稿）。本质是本地闹钟：到点拉起本机 CLI 跑指令/Skill → 产出清单 → 人工挑选后开拍或互动。
-
-### 0.4 Monorepo 纪律
-
-- 同仓新增 `apps/desktop`（Electron + TypeScript），短分支开发、按里程碑尽早合回 `main`；严禁长期分叉。
-- 成片主线与本线并行施工。本线在独立 `git worktree`（`.worktrees/desktop`，分支 `feat/desktop-shell`，经 `.git/info/exclude` 忽略）中开发，不在主线工作树里切分支、安装依赖或改写 `pnpm-lock.yaml`。
-- Desktop 以远程外壳加载 `apps/web`，不维护第二套 UI。
-- 本机对话、定时任务与运营草稿留在桌面端本地；绝不向 `apps/api` 回灌外部对话表、社媒爬虫或选题中台。
+> Status: ACTIVE（更新于 2026-12-22 · 分支 `feat/desktop-shell`，已同步合入 `main`）· 所有 **Open in Agent** 与 **Rookie Desktop** 迭代（Electron 原生壳、多厂商 BYOK 中继、持久 ACP/CLI 本机做片、53+7 零积分 MCP 能力总线、定时任务与 3 档 Chrome 浏览器社区协同、Web 外跳与插件分发）的唯一权威架构与施工合同。早期 Codex 隔离验证与五秒换镜基线归档于 [Rookie for Agents](rookie-for-agents.md)；全局排期归 [PROGRESS §0](../PROGRESS.md#0-当前里程碑与施工序列)。
 
 ---
 
-## 1. 自用宣发闭环（Phase 1 主路径）
+## 0. 北极星、轨道边界与产品铁律
+
+### 0.1 北极星：桌面端闭环运营 + 自带额度零积分剪片
+
+本线的核心目标有两条并行主轴：
+1. **社区增长闭环**：用 Rookie Desktop 稳定完成 **「后台巡检社区（YouTube / X / 全网）→ 自动建会话与右侧社区线索工作台 → 一键用 Rookie 开拍回应短片 / 主 Chrome 预填评论人工发送 → 记账复盘」**。
+2. **自带额度全能力剪片**：支持用户自带 **API Key（方案 A）** 或 **本机 CLI 订阅（方案 B：agy / Claude Code）** 驱动 Rookie 完整的视频剪辑、网页采集、素材管理与预览能力（推理 0 积分，仅云端媒体生成与正式 MP4 导出按原规则计费）。
+
+### 0.2 轨道边界与单助手减法原则
+
+- **与成片主线解耦**：成片审美、导演提示词、渲染内核画质与原生 Chat 制片体验由成片主线独立演进。本线只管「桌面壳、本机模型/CLI 接入、Direct MCP 能力桥接、定时任务与浏览器协同、Web 外跳与插件分发」，**直接复用主线 `EDITOR_TOOLS` / 技能 / 渲染器，绝不另造第二套剪辑引擎**。
+- **单助手原则**：一条片子内不拆多 Bot；桌面端只有「同步做片子」与「异步定时巡检」两种节奏，且定时任务每次运行直接沉淀为侧栏标准会话 + 右侧工作台 Tab，与正常聊天完全同构。
+- **Monorepo 与隔离纪律**：
+  - 同仓新增 `apps/desktop`（Electron + TypeScript，**零运行时 npm 依赖**）与 `apps/browser-extension`（Chrome MV3 伴侣扩展，**零构建步骤**）。
+  - 本线在独立 `git worktree`（`/Users/sylas/repurposer/.worktrees/desktop`，分支 `feat/desktop-shell`）开发；**严禁触碰主仓 `/Users/sylas/repurposer` 及 `:3000`/`:8000` 服务**。
+  - Desktop 以远程外壳加载 `apps/web`，不维护第二套前端；`apps/web` **零 Electron 运行时硬耦合**（纯 Web 环境下 `window.rookieDesktop === undefined`，定时任务、桌面顶栏、本地模型页签全部自动隐藏）。
+
+---
+
+## 1. 社区定时巡检与宣发闭环（已落码）
 
 ```mermaid
 flowchart LR
-    A["本地任务<br/>本机 CLI 找线索/选题"] --> B["桌面端台账<br/>leads"]
-    B --> C["一键开拍<br/>预填 composerPrompt 进 Rookie"]
-    C --> D["Rookie 做片<br/>云端 Rookie；后续可选本机模型"]
-    B --> E["辅助评论<br/>逐条打开原帖 + 草稿，人工发送"]
-    D --> F["发布交接<br/>官方接口优先，人工确认"]
-    E --> G["记账<br/>桌面端台账"]
-    F --> G
-    G --> H["每日复盘<br/>按日汇总"]
+    A["定时任务 / 手动运行<br/>YouTube · X · 全网"] --> B["3 档浏览器协同抓 live 动态<br/>Chrome 扩展 / YouTube 公开直连 / 内置隔离窗口"]
+    B --> C["统一执行引擎<br/>Rookie 云端 / BYOK / 本机 CLI"]
+    C --> D["自动建 Rookie Project<br/>+ 侧栏 local:* 会话 + Markdown 简报"]
+    C --> E["桌面端 SQLite 台账<br/>leads（按日/按 runId）"]
+    D --> F["右侧工作台「社区线索」Tab<br/>CommunityLeadsPane"]
+    E --> F
+    F --> G["一键「填入输入框开拍」<br/>同会话直接用 Rookie 拍回应短片"]
+    F --> H["一键「浏览器打开并预填评论」<br/>主 Chrome 预填草稿 · 人工点击发送"]
 ```
 
-### 1.1 桌面端自有台账（字段与 rookie-ops 对齐，数据不共用）
+### 1.1 桌面端自有台账（本地 SQLite `desktop.db`）
 
-桌面端自己保存线索与动作记录，**不与 Antigravity 里的 `rookie-ops` 插件共用数据文件**。该插件以 `ops_log.json` 整体重写且无写锁，两个程序并发写入会丢记录。字段沿用其 lead 结构，便于日后导出或合并：
+- **存储**：Electron 内置 Node 的 `node:sqlite`（WAL + `busy_timeout`），路径 `~/Library/Application Support/Rookie/desktop.db`（`0600`），完全独立于外部插件，主进程是唯一写入者。
+- **核心表结构**（见 [store.ts](../../apps/desktop/src/main/ledger/store.ts)）：
+  - `automations`：`id`, `name`, `kind`（`leads` | `general`）, `platform`（`youtube` | `x` | `web`）, `search_query`, `provider_id`, `prompt`, `model`（`null` 表示跟随首页 Composer 默认模型）, `timeout_sec`, `enabled`, `cron_expr`, `timezone`, `catch_up_on_wake`, `next_run_at`。
+  - `automation_runs`：`id`, `task_id`, `trigger`（`manual` | `cron` | `wake_catchup`）, `status`, `provider_id`, `started_at`, `finished_at`, `output_text`, `error`, `usage_json`, `lead_count`, `project_id`, `session_id`。
+  - `leads`：`product_name`, `platform`, `post_url`, `website_url`, `published_at`, `comment_count`, `visual_angle`, `comment_draft`, `composer_prompt`, `video_created`, `commented`, `skipped`, `actual_comment`, `comment_url`, `project_id`, `run_id`, `notes`，唯一键 `(day, post_url)`。
+  - `local_sessions` & `local_turns`：持久化本机 CLI 做片会话与定时任务生成的侧栏会话（`local:*`）。
+- **内置模板**（[templates.ts](../../apps/desktop/src/main/tasks/templates.ts)）：`builtin-youtube-scout`（YouTube 热门视频巡检）、`builtin-x-scout`（X 社区动态巡检）、`builtin-daily-leads`（每日全网推广线索）；可编辑不可删除。
+- **调度与唤醒**（[scheduler.ts](../../apps/desktop/src/main/tasks/scheduler.ts)）：本地 Cron 调度器 + macOS `powerMonitor`（`resume` / `unlock-screen`）唤醒补跑（跨触发点**至多补跑 1 次**，绝不刷屏）；前端采用人类可读频率选择器（每天 / 工作日 / 每周 / 每隔几小时 / 仅手动），**绝不向用户暴露原始 Cron 字符串**。
 
-| lead 字段 | 桌面端用途 |
-|---|---|
-| `productName`、`platform`、`postUrl`、`websiteUrl`、`publishedAt`、`commentCount` | 线索卡片与原帖打开 |
-| `commentDraft` | 辅助评论草稿（§5.2） |
-| `visualAngle`、`composerPrompt` | 一键开拍预填 Rookie Composer |
+### 1.2 自动会话化与右侧工作台交互
 
-- **存储**：本地 SQLite（Electron 内置 Node 的 `node:sqlite`，WAL + `busy_timeout`），文件位于应用数据目录（`~/Library/Application Support/Rookie/desktop.db`，`0600`）。
-- **线索写入**：任务运行时附带 lead JSON Schema，本机 CLI 在非交互模式下按 `--json-schema` 校验最终答案（agy 与 Claude Code 均支持）。主进程对结果再做一次规范化（去重、只接受 http(s) 链接、限量）后写库。**主进程是台账唯一写入者**，无需台账 MCP。同日同一原帖重复写入时刷新草稿、保留已完成动作。
-- **动作记账**：Automations 页面以 lead 为单位展示「开拍」「辅助评论」「标记完成」，完成后由主进程直接写台账（`videoCreated` / `commented` / `actualComment` / `commentUrl`），每日复盘按日期汇总。
-
-### 1.2 一键开拍与做片
-
-- 点击「用 Rookie 开拍」：桌面端以登录态调用 `POST /api/v1/projects` 建项，打开 `/projects/$id` 并把 `composerPrompt`（附 `websiteUrl`）预填进 Composer。
-- M1 做片使用**现役云端 Rookie**。本机模型接入做片见 §4.8。
-
----
-
-## 2. Direct MCP 能力透出合同（对外扩展，后置）
-
-现役直连仅暴露 10 个底层工具（时间线读写/Schema/预览、媒体读/传/登记、录屏换源）。音效合成、曲库、免费图库/贴纸、端侧抠像与跟踪、风格帧、模板与 12 个工艺 Skill、网页实录、正式导出交接均未透出（详见 [editor.py](../../apps/api/app/chat/editor.py)、[direct_mcp.py](../../apps/api/app/platform/direct_mcp.py)）。
-
-所有新增直连工具遵守同一底线：**严禁在直连工具内部调用 Rookie 云端 LLM 或静默扣费**。分为「零积分确定性工具」与「付费动作交接工具（仅生成报价与 Studio 确认链接）」。
-
-### 2.1 Batch A（零积分高杠杆）
-
-| 工具组 | 新增 MCP 工具 | 复用座位 |
-|---|---|---|
-| 工艺 Skill 只读 | `rookie_list_skills`、`rookie_read_skill` | `app/skills/resolution.py`（仅审核通过的创作/工艺 Skill） |
-| 模板 | `rookie_list_templates`、`rookie_instantiate_template` | `app/templates/service.py` + 现役 `instantiate_template` |
-| 声音与音效 | `rookie_insert_sfx`、`rookie_search_music`、`rookie_search_sfx_library` | `@rookie/sound-engine` v3 + `app/catalog/search.py` |
-| 免费图库与贴纸 | `rookie_search_stock_media`、`rookie_import_stock_media`、`rookie_search_stickers` | 现役免 Key 图库与贴纸检索 |
-| 端侧 CV 与风格帧 | `rookie_extract_subject`、`rookie_track_motion`、`rookie_extract_frame`、`rookie_render_style_frame` | 现役抠像、跟踪、定格、`/preview-frames` |
-
-### 2.2 Batch B（采集、高频写口与付费交接）
-
-- `rookie_capture_web`、`rookie_probe_reference_video`、`rookie_align_recording`：仅确定性采集/探针/对齐，禁止触发云端 LLM 分析。
-- `rookie_insert_text`、`rookie_insert_burst_montage`：只按实测高失败率补封装，不照搬全部 Chat 工具。
-- `rookie_quote_export`、`rookie_request_export`（后续 `rookie_request_voice` / `rookie_request_media`）：外部 Agent 只生成报价与带确认锚点的 `studio_url`，用户在 Studio 确认后入队；**外部 Agent 永不直接预占或扣费**。
-
-### 2.3 公共 Skill
-
-升级 [render_public_skill_markdown](../../apps/api/app/platform/api_keys.py#L300) 为「精简接入 + 直连工具分层地图 + 按题材 `rookie_read_skill` + 零积分铁律」，正文保持精炼。
+- 每次定时任务启动，[TaskService](../../apps/desktop/src/main/tasks/service.ts) 自动调用 `POST /api/v1/projects` 建项并创建侧栏 `local:*` 会话，实时推送 `TurnView` 进度帧；完成后：
+  - 会话正文输出结构化 Markdown 简报；
+  - Sidebar 后台完成会话自动亮起**蓝色未读圆点**（点击查看后消除）；
+  - 系统原生通知点击直跳对应 `/projects/$projectId?c=$sessionId`；
+  - 打开该会话时，右侧工作台自动打开 **「社区线索」Tab**（[CommunityLeadsPane.tsx](../../apps/web/src/components/workbench/CommunityLeadsPane.tsx)），支持一键预填评论（人工发送）、一键填入当前会话 Composer 开拍、标记已评论/跳过；若平台缺登录态则在会话与侧栏优雅提示引导，绝不强弹登录窗口打扰用户。
 
 ---
 
-## 3. Web `Open in Agent` 修复与插件分发（后置）
+## 2. Direct MCP 能力总线（53 云端 + 7 桌面原生 = 60 零积分工具）
+
+### 2.1 架构：薄桥接单一事实源（已落码）
+
+不再手工维护一份容易漂移的第二套工具定义。后端通过薄桥接层动态把现役零积分 `EDITOR_TOOLS` 与确定性 Studio/素材能力透出至 `/api/v1/mcp`（Streamable HTTP JSON-RPC 2.0），遵循同一底线：**严禁在直连 MCP 工具内部调用 Rookie 云端 LLM 或静默扣费**。
+
+| 分层模块 | 工具数量 | 代表工具（全量零积分） | 源码座位 |
+|---|---:|---|---|
+| **时间线与版本核心** | 5 | `rookie_read_timeline`、`rookie_read_media`、`rookie_editor_schema`、`rookie_write_timeline`、`rookie_preview_timeline` | [timeline_mcp.py](../../apps/api/app/platform/timeline_mcp.py) |
+| **Studio 信息、Skill 与免费素材库** | 7 | `rookie_project_info`、`rookie_list_skills`、`rookie_read_skill`、`rookie_search_music`、`rookie_search_stickers`、`rookie_search_stock_media`、`rookie_list_outputs` | [studio_mcp.py](../../apps/api/app/platform/studio_mcp.py) |
+| **薄桥接剪辑与采集工具** | 36 | 动态映射零积分 `EDITOR_TOOLS`（`rookie_insert_program`、`rookie_insert_visual`、`rookie_insert_text`、`rookie_insert_audio`、`rookie_insert_shape`、`rookie_insert_burst_montage`、`rookie_insert_adjustment`、`rookie_set_camera`/`mask`/`visual_fx`/`clip_speed`/`color_grade`/`post_process`/`transition`/`layer_order`、`rookie_animate_object`、`rookie_edit_text`/`shape`/`audio_clip`、`rookie_update_visual`、`rookie_move`/`trim`/`split`/`remove_clip`、`rookie_inspect_timeline`/`clip`/`source_frames`、`rookie_extract_frame`、`rookie_track_motion`、`rookie_configure_timeline`、`rookie_preview`）+ 5 个确定性扩展（`rookie_capture_web`、`rookie_search_sfx_library`、`rookie_search_voices`、`rookie_probe_reference_video`、`rookie_quote_export`） | [editor_mcp_bridge.py](../../apps/api/app/platform/editor_mcp_bridge.py) |
+| **录屏快捷换源** | 3 | `rookie_inspect_recordings`、`rookie_replace_recording`、`rookie_preview_recording` | [direct_mcp.py](../../apps/api/app/platform/direct_mcp.py) |
+| **签名上传与登记** | 2 | `rookie_create_media_upload`、`rookie_register_media` | [draft_images.py](../../apps/api/app/platform/draft_images.py) |
+| **桌面端本地原生扩展（仅 Desktop MCP 代理合并）** | 7 | `desktop_list_authorized_folders`、`desktop_scan_folder`、`desktop_probe_local_media`（`ffprobe`）、`desktop_extract_local_frames`（`ffmpeg`）、`desktop_upload_local_file`（直传云端 TOS 并登记）、`desktop_list_leads`、`desktop_notify` | [desktopTools.ts](../../apps/desktop/src/main/sessions/desktopTools.ts)、[localMcpBridge.ts](../../apps/desktop/src/main/sessions/localMcpBridge.ts) |
+
+- **明确排除的高风险/付费异步工具**（`EXCLUDED_EDITOR_TOOLS`）：`export_video`、`generate_image`、`generate_video`、`generate_voice`、`design_voice`、`extract_subject`、`insert_sfx`、`instantiate_template`（外部 Agent 永不静默扣费；导出通过 `rookie_quote_export` 返回精确报价与 `studio_url`，由用户在 Studio 确认）。
+- **尚待按需补齐的 MCP 项（M5/M6）**：
+  - 模板只读/实例化（`rookie_list_templates`、`rookie_instantiate_template`）；
+  - 确定性风格帧预览与端侧抠像（`rookie_render_style_frame`、`rookie_extract_subject`、`rookie_insert_sfx`）；
+  - 付费动作带确认锚点的交接工具（`rookie_request_export` / `rookie_request_voice` / `rookie_request_media`）。
+- **公开 Skill 同步**：[render_public_skill_markdown](../../apps/api/app/platform/api_keys.py#L300)（`/api/v1/agent/skill.md`）已同步声明完整的 53 工具分层地图与零积分铁律。
+
+---
+
+## 3. Web `Open in Agent` 修复与插件分发（M5 待开工）
 
 改造 [OpenInAgentMenu.tsx](../../apps/web/src/components/settings/OpenInAgentMenu.tsx) 与 [agentHandoff.ts](../../apps/web/src/lib/agentHandoff.ts)：
-
-1. **按宿主能力诚实分组**：本地 MCP 宿主（Codex、Claude Code、DSH、WorkBuddy、Cursor）保留唤起/复制并默认工程级直连 Key；网页版 ChatGPT / Claude 在 OAuth 远程 MCP 就绪前不再发送 `codex mcp add` / `$ROOKIE_API_KEY` 命令行提示。
-2. **Deeplink 剪贴板兜底**：点击 `codex://` / `claude://` 时同步复制提示词并弹出 Toast，避免未装客户端时静默失灵。
+1. **按宿主能力诚实分组**：本地 MCP 宿主（Codex、Claude Code、DSH、WorkBuddy、Cursor）默认签发工程级直连 Key；网页版 ChatGPT / Claude 在 OAuth 远程 MCP 就绪前不发 `codex mcp add` / `$ROOKIE_API_KEY` 命令行提示。
+2. **Deeplink 剪贴板兜底**：点击 `codex://` / `claude://` 时同步复制提示词并弹出 Toast。
 3. **缩短建 Key 路径**：项目页菜单提供「为当前项目生成直连 Key（0 积分）」。
-4. **标准插件包**：提供与 `/api/v1/agent/skill.md` 同源的 `.claude-plugin/plugin.json`、`.cursor-plugin/plugin.json` 与 Codex Skill 安装说明，不含硬编码密钥。
+4. **标准插件包**：提供与 `/api/v1/agent/skill.md` 同源的 `.claude-plugin/plugin.json`、`.cursor-plugin/plugin.json` 与 Codex Skill 安装说明（无硬编码密钥）。
 
 ---
 
-## 4. Rookie Desktop 架构
-
-### 4.1 阶段切分
-
-| 能力域 | Phase 1（本合同） | Phase 2（预留） |
-|---|---|---|
-| 壳与平台 | Electron 远程外壳，**macOS 先行**（团队自用 + 种子用户），预留 Windows 适配层 | Windows 打包、签名/公证与自动更新 |
-| 本机模型 | 任务运行器：**P0 agy（Antigravity CLI，团队主力）+ Claude Code**，Codex 安装后接入；做片：方案 A（API Key 转发）→ 方案 B（CLI 订阅），见 §4.8 | DSH、Ollama |
-| 宣发闭环 | 手动运行任务 + 桌面端自有台账 + 一键开拍 + 辅助评论 + 发布交接；Cron 随后补上 | 按真实痛点补去重记忆、夜间自动出草稿、外部推送 |
-| 对话与工作台 | 本地 SQLite + 同构 `TurnView` + 右侧 Studio 热刷 | — |
-| 素材与渲染 | 工程、预览与正式导出在云端；预览抽帧本地落盘 | `apps/render` 下沉本地渲染 |
-
-### 4.2 总体架构
+## 4. Rookie Desktop 总体架构（现役实现）
 
 ```mermaid
 flowchart TD
-    subgraph Desktop["apps/desktop (Electron Main + Preload)"]
-        W["Window & Tray<br/>远程加载 apps/web · 托盘常驻 · 唤醒监听"]
+    subgraph Chrome["用户主 Chrome（可选 · 推荐）"]
+        EXT["apps/browser-extension (MV3 零构建)<br/>后台非激活页巡检 · 一键预填回复 · Cookie 不离浏览器"]
+    end
+
+    subgraph Desktop["apps/desktop (Electron Main + Preload · 零运行时依赖)"]
+        W["Window & Tray<br/>macOS hiddenInset · 托盘常驻 · 唤醒监听 · 原生通知"]
         P["Preload Bridge (sandbox)<br/>白名单 Origin · window.rookieDesktop"]
-        A["Local CLI Runner<br/>Claude Code · Codex（定时任务与做片共用）"]
-        T["TurnProjector<br/>CLI 流 → 同构 TurnView 事件"]
-        K["Keychain (safeStorage)<br/>工程级受限 MCP Key"]
-        S["Automations Scheduler<br/>Cron · 唤醒补跑 · 超时清理"]
-        B["Assist Browser<br/>独立登录态窗口 · 草稿辅助"]
-        DB[("Local SQLite<br/>sessions · automations · runs")]
+        R["LocalModelRelay (方案 A)<br/>WebSocket 反向中继 · Keychain 加密 Key · 白名单直连"]
+        SESS["LocalSessionService (方案 B)<br/>AgyAcpClient (持久 ACP) · ClaudeSessionRunner<br/>CliCapabilityRegistry · Single-Owner 权限仲裁"]
+        MCP["LocalMcpBridge (127.0.0.1 临时口)<br/>上游 53 云端工具 + 7 desktop_* 工具<br/>预览图落盘 · Studio 热刷"]
+        TASK["TaskService + AutomationScheduler<br/>Cron · 唤醒补跑(最多1次) · AbortSignal 立即停止"]
+        BR["CommunityBrowserService + ExtensionBridgeServer<br/>127.0.0.1:47318 多 Profile 隔离长轮询 RPC<br/>3 档协同：Chrome 扩展 / YouTube 公开直连 / 内置隔离窗"]
+        DB[("Local SQLite desktop.db (0600)<br/>automations · runs · leads · local_sessions · local_turns")]
     end
 
     subgraph Cloud["现有云端服务"]
-        WEB["apps/web"]
-        API["apps/api · /api/v1/mcp"]
-        REN["apps/render"]
+        WEB["apps/web (TanStack Start SSR · 零 Electron 耦合)"]
+        API["apps/api<br/>/chat · /desktop/llm-relay · /automations/run · /mcp · /auth/oauth"]
+        REN["apps/render (HTML+CDP 渲染引擎)"]
     end
 
-    OPS[("rookie-ops 运营台账")]
-
+    EXT <-->|"HTTP Long-Poll RPC (cid/remotePort 隔离)"| BR
     W --> WEB
     WEB <--> P
-    P <--> A
-    P <--> S
-    P <--> K
-    P <--> B
-    A --> T --> P
-    S --> A
-    A --> DB
-    S --> DB
-    A -->|save_daily_leads| OPS
-    P -->|log_ops_entry| OPS
-    K -->|登录态签发 mcp_project_id Key| API
-    A -->|ROOKIE_API_KEY + skill.md| API
+    P <--> R
+    P <--> SESS
+    P <--> TASK
+    P <--> BR
+    SESS <--> MCP
+    TASK --> BR
+    TASK --> DB
+    SESS --> DB
+    R <-->|"WS 反向通道 (Key 不出本机)"| API
+    MCP -->|"工程级 MCP Key (safeStorage)"| API
+    TASK -->|"云端/BYOK 走 /automations/run；CLI 走本机"| API
     API --> REN
 ```
 
-### 4.3 Electron 远程外壳与安全红线
+### 4.1 Electron 原生外壳、安全红线与 OAuth 鉴权
 
-选型理由：复用 `apps/web` 的 TanStack Start SSR（[vite.config.ts](../../apps/web/vite.config.ts)）、登录态与 Live 预览 `ROOKIE_PREVIEW_PARENT_ORIGIN` 校验（[RENDERING.md §4](../RENDERING.md#4-预览)）；跨平台统一 Chromium，与 CDP 导出一致并为 Phase 2 内嵌 Node 渲染器留路。Rust 仅用于独立二进制或 napi-rs 原生模块（首个候选为本机 MCP 代理，见 §4.5），不作为主壳。
+- **窗口与导航**：macOS `titleBarStyle: "hiddenInset"` + `DesktopTopBar`（红绿灯留空、侧栏开关、前进/后退、`⌘K` 全局命令搜索、右侧工作台页签条透传、窗口几何持久化）；UA 携带 `RookieDesktop/<version>` 让 `apps/web` SSR 首屏即渲染桌面壳，零闪烁。
+- **安全红线**：`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`webSecurity: true`；所有 IPC 校验顶层受信 Origin；Live 预览 iframe、离线页与第三方页面拿不到 `window.rookieDesktop`；外部链接交系统浏览器（仅 `persist:rookie-community` 隔离登录窗豁免，允许 HTTPS 登录跳转并剥离 Electron UA 标识）。
+- **桌面 OAuth 登录**（[desktopAuth.ts](../../apps/desktop/src/main/auth/desktopAuth.ts)）：系统浏览器完成 Google/GitHub OAuth（RFC 8252 + PKCE S256），经 `rookie://auth/callback` 回跳主进程换取会话并推送给渲染进程；同时在登录/登出时经 `models.syncAuth(token)` 同步 Bearer token 至主进程内存（供 `LocalModelRelay`、`ProjectMcpKeyStore`、`TaskService` 使用）。
 
-- `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`webSecurity: true`。
-- 所有 IPC 处理器校验 `event.senderFrame.url` 属于受信 Origin 且为顶层框架；Live 预览 iframe、离线页与第三方页面不得访问 `window.rookieDesktop`。`ROOKIE_DESKTOP_URL` 可覆盖起始页，仅接受 HTTPS 或回环地址 HTTP。
-- 只暴露窄语义 IPC，严禁 `exec`、`spawn` 或任意路径读写。
-- 非白名单链接交系统浏览器（辅助评论窗口除外，见 §5.2）；断网展示本地重试页；平台差异收敛到 `apps/desktop/main/platform/`。
-- 使用标准标题栏。`apps/web` 没有窗口拖动区，内嵌式标题栏会压住侧栏。
+### 4.2 方案 A：本机 BYOK 多厂商中继（已落码）
 
-**登录态事实（依据 [auth.ts](../../apps/web/src/lib/auth.ts)）**：Rookie Web 用邮箱验证码与 Google One Tap 登录，会话是存在 `localStorage` 的 Bearer token，**没有登录 Cookie**。因此：
+- **后端原生多厂商 Provider**（[apps/api/app/providers/llm/](../../apps/api/app/providers/llm/)）：原生实现 `anthropic.py`、`openai.py`、`gemini.py` 与 `openai_chat.py`（MiniMax / DeepSeek），与云端 ToolLoop 完整兼容（多模态图片/工具调用全放开，不截断、不向 SSE/前端暴露思考流）。
+- **桌面端白名单中继**（[models/store.ts](../../apps/desktop/src/main/models/store.ts)、[models/relay.ts](../../apps/desktop/src/main/models/relay.ts)）：API Key 经 macOS Keychain（`safeStorage`）加密存本地，服务器永不触碰明文 Key；桌面端经 `/api/v1/desktop/llm-relay` WebSocket 接收无 Key 请求，仅向官方白名单主机转发并流式回传；本机推理记入 `conversation_usage` 但 **0 积分**；断线不降级扣服务器额度。
 
-- 主进程需要代表用户调用 API 时，由 Web 在登录/登出时经受信 IPC `auth.setSession({ token, user })` / `auth.clearSession()` 交给主进程，主进程只保存在内存。
-- Google One Tap 在 Electron 内可能被 Google 拒绝（嵌入式浏览器限制），邮箱验证码登录可用；M1 以邮箱登录验收。
-- Stripe Checkout 在系统浏览器中完成，支付返回页也在系统浏览器打开；桌面端余额在窗口重新获得焦点或刷新后更新。
+### 4.3 方案 B：本机 CLI 订阅持久会话（已落码）
 
-### 4.4 本机对话归属与工作台联动
+- **持久会话引擎**（[sessions/service.ts](../../apps/desktop/src/main/sessions/service.ts)、[acpClient.ts](../../apps/desktop/src/main/sessions/acpClient.ts)、[claudeRunner.ts](../../apps/desktop/src/main/sessions/claudeRunner.ts)）：
+  - **agy（Antigravity CLI）**：使用持久 `agy --acp` 协议（多轮上下文完整保活、支持多模态图片附件直传、精确 `--effort` 思考档位与真实配额读取）；**彻底弃用早期无状态 `-p` 单轮拼接黑客方案**。
+  - **Claude Code**：支持多轮会话持久化与模型档位选择。
+  - **零配置工程级 MCP Key**（[projectKeys.ts](../../apps/desktop/src/main/sessions/projectKeys.ts)）：首次为项目启动本机 CLI 自动签发 `mcp_project_id` 受限 Key 存 Keychain，`401` 自动清缓存重签，登出自动吊销。
+  - **Single-Owner 权限仲裁器 & 能力探测**（[capabilities.ts](../../apps/desktop/src/main/sessions/capabilities.ts)）：启动后异步探测 CLI 原生工具清单；在 ACP 权限回调中，对 Rooke 专属能力（如 `rookie_capture_web`）强制路由到 Rookie MCP，同时放行宿主原生搜索/生图等互补能力。
+  - **本地 MCP 代理与 Studio 热刷**（[localMcpBridge.ts](../../apps/desktop/src/main/sessions/localMcpBridge.ts)）：聚合 53 云端工具 + 7 个 `desktop_*` 本机工具；把 MCP 返回的预览帧图片落盘到 `0700` 会话目录防止 CLI 吞图；捕获任何带 `version_ref` 的写入回执即推送 `workbench_version_updated` 触发右侧 Studio 实时热刷。
 
-- 本地会话存入 `~/Library/Application Support/Rookie/desktop.db`（`0600`），`local_sessions`、`local_turns`、`local_work_items` 按 `project_id` 关联云端项目；不回写云端 `conversations` / `messages`，不触碰计费与 `ToolLoop`。
-- `TurnProjector` 将 CLI 流翻译为 [CHAT_ARCHITECTURE §2](../CHAT_ARCHITECTURE.md#2-turnview-协议) 同构事件，渲染进现役 `TurnView` / `AssistantText`。
-- 捕获 `rookie_write_timeline` / `rookie_preview_timeline` 新 `version_ref` 即推送 `workbench.versionUpdated`；本机 CLI、云端 Chat、Studio 手改共用同一 `CompositionVersion`（CAS 保护）。
-- `apps/web` 仅在 `window.rookieDesktop` 存在时激活：Composer「本机 Agent（免积分）」分组、侧栏并列本机会话与 **Automations** 入口（中英 `i18n`）、登出钩子。
+### 4.4 IPC 契约（现役源码真相）
 
-### 4.5 本机 CLI 适配与零配置鉴权
+完整契约见 [apps/desktop/src/shared/protocol.ts](../../apps/desktop/src/shared/protocol.ts)（Web 端类型镜像于 [apps/web/src/lib/desktop.ts](../../apps/web/src/lib/desktop.ts)），包含 9 个只读冻结命名空间：
 
-- **BYOS 合规**：只以子进程调用官方 CLI，不读取或托管第三方 OAuth 凭据；启动前剥离无关 `*KEY*` / `*SECRET*` / `*TOKEN*` / `*PASSWORD*`；Stop 或退出回收整棵进程树。
-- **PATH 解析**：从 Finder 启动的应用只有系统默认 PATH，用户的 CLI 常装在 `~/.bun/bin`、`/opt/homebrew/bin`、nvm 目录。运行器启动时用登录 shell（`$SHELL -ilc`）解析一次 PATH 并缓存。
-- **最小权限（`research` 配置）**：任务只能联网搜索与读网页，在每次运行新建的空临时目录中执行，结束后删除。agy 经一次性 `--settings` 拒绝 `command(*)`、`write_file(*)`、`execute_url(*)`、`download_url(*)`，只放行 `read_url(*)`；Claude Code 使用 `--strict-mcp-config`，只放行 `WebSearch`/`WebFetch`，禁用 `Bash`/`Write`/`Edit`/`NotebookEdit`。子进程环境变量按白名单传递（会话基础变量、代理、`LC_*` 与该供应商自己的前缀），应用里无关的密钥不会传给 CLI。
-- **统一接口 `LocalAgentAdapter`**：`detect()`、`runTurn(input, emit)`、`cancel(turnId)`、`dispose()`。任务与做片共用同一运行器，区别只在挂载哪些 MCP 与是否投影到 `TurnView`。
-- **按任务挂载 MCP**：做片会话注入 Rookie 工程级 MCP；任务运行不挂载任何 MCP，也不携带 Rookie 密钥。
-- **工程级 Key 自动签发**：建项走桌面端登录态；首次为某 `project_id` 启动 CLI 时查 Keychain，未命中由主进程以 `auth.setSession` 交来的 Bearer token 调 `POST /api/v1/api-keys`（`mcp_project_id`）并经 `safeStorage` 加密保存；明文不进提示词或日志；`401` 清缓存重签，登出清空并吊销。
-- **本机 MCP 代理 `rookie-local-mcp-proxy`**：透传云端 `/api/v1/mcp`，把预览/抽帧图片落盘到会话专属 `0700` 目录并附本地路径，避免部分 CLI 吞图。候选实现为独立 Rust 静态二进制，桌面端内置并可单独分发给 Web `Open in Agent` 用户。
-
-### 4.6 本地任务（Automations）
-
-M1 只做**手动运行**与运行历史；Cron、唤醒补跑在手动运行跑顺后补上，表结构提前预留。本地三张 SQLite 表：
-
-- `automations`：`id`, `name`, `kind`（M1 只有 `leads`）, `provider_id`, `prompt`, `model`, `timeout_sec`（默认 900），以及为 Cron 预留的 `enabled`, `cron_expr`, `timezone`, `catch_up_on_wake`, `next_run_at`。
-- `automation_runs`：`id`, `task_id`, `trigger`（`manual` | `cron` | `wake_catchup`）, `status`（`running` | `succeeded` | `failed` | `cancelled` | `timed_out`）, `provider_id`, `started_at`, `finished_at`, `output_text`, `error`, `usage_json`, `conversation_id`。
-- `leads`：§1.1 字段加动作字段（`video_created`, `commented`, `skipped`, `actual_comment`, `comment_url`, `project_id`, `notes`），唯一键 `(day, post_url)`。
-
-运行纪律：
-
-- 关窗驻留托盘。Cron 上线后监听 `powerMonitor`（`resume` / `unlock-screen`）与冷启动，错过触发点合并补跑**至多 1 次**；Mac 合盖期间任务不运行。
-- 同任务互斥（已在运行时拒绝新运行），全局并发默认 `2`，超时与取消强杀整棵进程树，崩溃重启把遗留 `running` 收敛为 `failed`，退出应用前取消并等待所有运行入账。
-- 内置任务模板：**每日推广线索**（默认 agy，产出 §1.1 lead）。可编辑不可删除。「选题/竞品动态」需要自己的输出结构，放在 M1 之后。
-
-### 4.7 IPC 契约（`window.rookieDesktop`）
-
-现役实现以 [protocol.ts](../../apps/desktop/src/shared/protocol.ts) 为准（M1 已有 `env`、`agents.listProviders`、`automations.*`、`leads.*`）。下列为目标形态，其余部分随里程碑补齐。
-
-```ts
-export interface RookieDesktopBridge {
-  readonly env: { isDesktop: true; appVersion: string; platform: "darwin" | "win32" | "linux" }
-  auth: {
-    setSession(session: { token: string; user: { id: string; email: string } }): Promise<void>
-    clearSession(): Promise<void>
-  }
-  agents: {
-    listProviders(): Promise<ProviderStatus[]>
-    recheckProviders(): Promise<ProviderStatus[]>
-    listSessions(projectId: string): Promise<LocalSessionSummary[]>
-    getSessionTurns(sessionId: string): Promise<LocalTurnView[]>
-    startTurn(req: {
-      projectId: string
-      sessionId?: string
-      providerId: LocalProviderId
-      prompt: string
-      localFiles?: string[]
-      selectionContext?: Record<string, unknown>
-    }): Promise<{ sessionId: string; turnId: string }>
-    cancelTurn(sessionId: string, turnId: string): Promise<void>
-    deleteSession(sessionId: string): Promise<void>
-    onEvent(listener: (ev: DesktopAgentStreamEvent) => void): () => void
-  }
-  automations: {
-    list(): Promise<AutomationTask[]>
-    upsert(input: AutomationTaskInput): Promise<AutomationTask>
-    remove(taskId: string): Promise<void>
-    runNow(taskId: string): Promise<{ runId: string }>
-    cancelRun(runId: string): Promise<void>
-    listRuns(taskId?: string, limit?: number): Promise<AutomationRun[]>
-    onRunEvent(listener: (ev: AutomationRunEvent) => void): () => void
-  }
-  assist: {
-    openPostWithDraft(req: { postUrl: string; draft: string; leadKey: string }): Promise<void>
-    markDone(req: { leadKey: string; actualComment?: string; commentUrl?: string }): Promise<void>
-    openPublishTarget(req: { platform: string; videoUrl: string; caption: string }): Promise<void>
-  }
-  files: {
-    pickMediaFiles(): Promise<string[]>
-    pickDirectory(): Promise<string | null>
-    openExternal(url: string): Promise<void>
-    revealInFolder(path: string): Promise<void>
-  }
-}
-```
-
-### 4.8 本机模型接入 Rookie 做片：方案 A 与方案 B
-
-目标是「同一套 Rookie 能力，只把推理换成用户自己的额度」。云端 Rookie 的工具循环、导演提示词、Skill、过稿、审片与 `TurnView` 都在服务器上；按用户额度的类型分两种接法。
-
-| 额度类型 | 接法 | 效果 |
-|---|---|---|
-| API Key（MiniMax、DeepSeek、Gemini API、OpenAI API） | **A：Chat 接口增加「本机模型」选项，桌面端代为调用** | 与云端 Rookie 完全一致 |
-| 订阅（Claude Code、Codex、Gemini CLI） | **B：官方 CLI 当大脑，Rookie 经 MCP 提供工具与 Skill** | 使用订阅的唯一合规方式；能力随工具透出补齐 |
-
-订阅没有对外调用接口，绕过 CLI 直接调用订阅额度违反服务条款，因此订阅只能走 B。
-
-**已拍板（2026-12-21）**
-
-- 两种都做，先 A 后 B。
-- API Key 只存本机 Keychain（`safeStorage`），由桌面端代为调用，**服务器永远拿不到 Key**。
-- 本机模型只替换对话推理；配音、配乐、生成视频与正式导出仍按现行积分规则。
-
-**方案 A 设计要点**
-
-- **桌面端是持 Key 的转发器**：服务器照常由现役 Provider 适配层构造请求（思考参数、缓存、工具 Schema 等不变），把「不含 Key 的请求」交给桌面端；桌面端附加 Key、发往供应商、把流式响应原样回传。服务器侧的工具循环与提示词不改。
-- **防止 Key 外泄**：桌面端只向白名单供应商主机转发（`api.minimax.io`、`api.deepseek.com`、`generativelanguage.googleapis.com`、`api.openai.com`），拒绝其他目标。
-- **反向通道**：桌面端以用户 Bearer token 与 API 建立长连接（WebSocket），回合只路由到发起该回合的桌面端会话。现役 API 为单个 uvicorn 进程；多实例部署时用 Postgres `LISTEN/NOTIFY` 跨进程路由（现有栈无 Redis）。
-- **断线与休眠**：桌面端断线或合盖时，等待中的调用按超时失败并以可重试错误结束本轮，不自动改用服务器 Key。
-- **计量与计费**：本机 Key 的调用照常记入 `conversation_usage`，标记来源为本机且不扣积分。
-- **路由范围**：本轮工具循环内的模型调用走本机；素材理解、启动预热、标题生成等后台调用留在服务器。本机模型不支持所需模态时（如视频审片）的处理见 §7 开放项。
-
-**顺序说明**：团队自用时服务器 Key 本来就归我们管，可以在服务端切换供应商；方案 A 的价值主要在外部用户自带 Key。因此它排在自用宣发闭环（M1、M2）之后。
+- `env`：`isDesktop`, `appVersion`, `platform`
+- `app`：`onAction`（菜单与通知动作：`new-project` / `open-automations` / `open-settings` / `open-search` / `toggle-sidebar` / `go-back` / `go-forward` / `{ type: "open-conversation", projectId, sessionId }`）
+- `auth`：`startBrowserLogin`, `onSession`, `onError`
+- `agents`：`listProviders`, `listSessions`, `getSessionTurns`, `startTurn`, `cancelTurn`, `deleteSession`, `onEvent`
+- `models`：`listProviders`, `saveProvider`, `testProvider`, `listCliProviders`, `saveCliProvider`, `testCliProvider`, `launchCliLogin`, `listEnabled`, `relayStatus`, `syncAuth`, `onChanged`
+- `automations`：`list`, `upsert`, `remove`, `runNow`, `cancelRun`, `listRuns`, `syncDefaultModel`, `onRunEvent`
+- `leads`：`list`, `listByRun`, `update`, `summary`
+- `files`：`listAuthorizedFolders`, `pickAuthorizedFolder`, `removeAuthorizedFolder`
+- `browser`：`getStatus`, `openLogin`, `logout`, `openReply`, `installExtension`, `onChanged`
 
 ---
 
-## 5. 辅助评论与发布交接合同
+## 5. 3 档浏览器协同与人工确认红线（已落码）
 
-### 5.1 总红线
+### 5.1 绝对红线
+- **绝不做无人值守社媒写操作**：无论是 Chrome 扩展还是内置浏览器，**永不点击发送/发布/点赞/关注**；仅做只读巡检和打开原帖预填评论草稿，最后一步永远由用户本人点击发送。
+- **Cookie 永不离开 Chrome**：扩展只向 `127.0.0.1:47318` 上报 `yt=0|1` / `x=0|1` 布尔状态与 DOM 抽取的帖子元数据，严禁导出或传输原始 Cookie。
 
-- **禁止无人值守的社媒写操作**：不自动发送评论、私信、点赞、关注，不批量发帖，不绕过验证码或反爬。
-- **最后一步永远由人完成**：评论的发送键、发布的确认键由用户本人点击。
-- **只操作本人账号**：辅助窗口使用用户自己登录的独立浏览器配置，不托管多账号、不轮换身份。
+### 5.2 三档协同策略（[communityBrowser.ts](../../apps/desktop/src/main/browser/communityBrowser.ts)）
 
-### 5.2 辅助评论（推荐模式）
+| 档位 | 触发条件 | 巡检方式 | 回复交接方式 |
+|---|---|---|---|
+| **Tier 1（主推）** | 已加载 [apps/browser-extension](../../apps/browser-extension)（MV3）并连上 `127.0.0.1:47318` | 在主 Chrome 后台开非激活标签页（`active: false`）静默抓取，直接复用主 Chrome 登录态与代理；支持多 Chrome Profile 并发连接（按 `cid` / `remotePort` 隔离，无 204 互踢闪烁），自动路由到已登录目标平台的 Profile | 在主 Chrome 激活打开原帖、滚动到评论区并预填草稿（同步复制剪贴板） |
+| **Tier 2（零扩展兜底）** | 未安装扩展 | YouTube 走快速公开 HTML（`ytInitialData`）直连抓取（<1s，免登录，响应 `AbortSignal` 立即停止）；X 提示连接扩展或内置登录 | 复制草稿到剪贴板并用系统默认浏览器打开原帖 |
+| **Tier 3（可选独立小号）** | 用户主动点击「内置窗口登录」 | Electron `persist:rookie-community` 隐藏无声窗口抓取（响应 `AbortSignal` 立即销毁） | 在内置独立窗口打开原帖并预填草稿 |
 
-1. 定时任务产出线索与 `commentDraft`（针对原帖内容个性化，禁止模板化群发话术）。
-2. 用户在 Automations 页面逐条点「去评论」：桌面端在**独立登录态辅助窗口**（独立 `partition`，与 Rookie 主窗口 Cookie 隔离，不注入 `window.rookieDesktop`）打开 `postUrl`，侧边显示草稿与「复制草稿」按钮。
-3. 用户阅读原帖、按需改写、**自行粘贴并点击发送**。
-4. 用户点「已评论」，可回填实际评论文本与评论链接，桌面端写入自有台账。
-
-辅助窗口不对第三方页面执行自动填写、自动点击或脚本注入；效率来自线索筛选、草稿生成和逐条串联，而不是代替人发送。
-
-### 5.3 本人账号发布
-
-- **官方接口优先**：TikTok 内容发布接口、Instagram Graph API（商业/创作者账号）、YouTube Data API 等。复用仓库现有分发代码（见 [DISTRIBUTION.md](../DISTRIBUTION.md)），开发者权限申请进度归 [PROGRESS §3](../PROGRESS.md#3-外部依赖与决策点)；发布前由用户在 Studio 确认成片、标题与平台。
-- **无接口平台的兜底**：桌面端在辅助窗口打开平台上传页，并在侧边提供成片下载、标题与描述的一键复制；上传与发布由用户完成。后续若引入 computer use 自动填写上传表单，须单独评审平台条款，且最终发布仍由用户点击。
-- 发布完成后同样写入自有台账（`videoCreated` 与发布链接写入 `notes`）。
+- **安装体验**：定时任务页与右侧边栏均采用**内联折叠展开 3 步指引**（[ExtensionInstallDisclosure.tsx](../../apps/web/src/components/automations/ExtensionInstallDisclosure.tsx)）+ 访达高亮选中 `browser-extension` 文件夹直接拖入 Chrome；未来上架 Chrome Web Store 后配置 `ROOKIE_CHROME_EXTENSION_STORE_URL` 环境变量即可无缝切换为商店一键直跳。
+- **本人账号发布（M2 剩余项）**：官方 API（TikTok / Instagram / YouTube Data API）优先 + 无接口平台上传页交接，留待权限就绪后按 [DISTRIBUTION.md](../DISTRIBUTION.md) 接入。
 
 ---
 
-## 6. 里程碑与验收门禁（自用宣发优先）
+## 6. 里程碑全景与当前施工状态（2026-12-22）
 
-| 里程碑 | 范围 | 必过验收条件（真实运行证据） |
-|---|---|---|
-| **M1 · 自用宣发最小闭环** | `apps/desktop` 接入 workspace；Electron 远程外壳与安全基线；托盘常驻；本机 CLI 运行器（Claude Code + Codex）；手动运行任务与历史；桌面端自有台账；一键开拍 | ① macOS 加载 Web 并用邮箱登录，Live 预览与框选无回归，预览 iframe、离线页与第三方页面拿不到 `window.rookieDesktop`；② 「每日推广线索」任务用本机 agy 或 Claude Code 手动跑完并写入桌面端台账，全程 0 Rookie 模型调用；③ 取消与超时回收整棵进程树；④ 从 lead 一键建项并预填 `composerPrompt`，团队用 Rookie 完成至少一条宣发成片 |
-| **M2 · 辅助评论、发布交接与 Cron** | §5.2 辅助窗口与草稿串联、台账记账；§5.3 官方接口发布（权限就绪的平台）与无接口平台兜底；§4.6 Cron 与唤醒补跑 | ① 连续 7 天用桌面端完成线索 → 辅助评论 → 记账，每日汇总完整；② 辅助窗口与主窗口会话隔离，未发生任何自动发送；③ 至少一个平台走通「Studio 确认 → 发布 → 记账」；④ 合盖跨触发点后唤醒仅补跑 1 次 |
-| **M3 · 方案 A：本机 API Key 做片** | §4.8 方案 A：Keychain 存 Key、桌面端白名单转发器、API 反向通道、Chat 接口本机模型选项、本机来源计量 | ① 用本机 MiniMax 或 DeepSeek Key 在 Rookie Chat 内完成一条作品，过稿、工具、`TurnView` 与云端一致；② 服务器日志、数据库与 Trace 中无 Key；③ 对话推理 0 积分、媒体与导出按原规则计费；④ 合盖或断网时本轮按超时可重试地失败，不改用服务器 Key |
-| **M4 · 方案 B：本机 CLI 订阅做片** | 工程级 Key 自动签发入 Keychain、本机 MCP 代理、`TurnProjector`、工作台热刷、Composer 本机 Agent 分组；把 Chat 工具注册表整体转接为 MCP 工具 | ① 零手动配 Key，用本机 CLI 在 Rookie 工作台内完成新建/编辑作品；② 写入后右侧自动刷新；③ 云端 Chat / Studio 手改 / 本机 CLI 三向接力不丢修改、旧基线被拒；④ 0 Rookie 推理调用、0 积分、0 明文密钥泄露 |
-| **M5 · Direct MCP Batch A + Web Open in Agent + 插件包** | §2.1、§2.3、§3 | ① 干净 Codex CLI 用工程级 Key 调通全部 Batch A 工具并完成多轨写入与预览，0 Rookie 模型调用、0 积分（只验确定性与回执）；② Web 外跳不再向网页版宿主发命令行提示，deeplink 带剪贴板兜底；③ 插件清单可被 Claude Code / Cursor / Codex 干净安装 |
-| **M6 · Batch B 与扩展发布（按需）** | §2.2；Gemini CLI 做片、DSH；macOS 签名/公证、Windows 打包 | ① 外部 Agent 发起导出报价 → Studio 确认 → `rookie_list_outputs` 读回 MP4，拒绝不扣费；② 各 CLI 通过 M4 回归；③ 干净安装 `.dmg` 无 Gatekeeper 阻断；④ 评估 Phase 2 本地渲染 |
-
----
-
-## 7. 明确不做与开放项
-
-### 明确不做
-
-- 不触碰成片主线的导演提示词、渲染画质与主观审美验收。
-- 不拆制片多 Bot。
-- 不抓取或托管第三方模型账号凭据。
-- 直连 MCP 与工程密钥不隐性调用 Rookie 云端 LLM、不直接扣费。
-- 不把本机对话写回云端 `conversations` / `messages`，不在 `apps/api` 新增社媒爬虫或选题中台表。
-- 不做无人值守社媒写操作，不托管多账号，不绕过验证码。
-- Phase 1 不打包 `apps/render`，不把 `apps/web` 改为离线静态包。
-
-### 待拍板
-
-1. **方案 A 模态不足时怎么办**：本机模型不支持视频审片等模态时，是改用服务器模型并按积分计费（明确提示），还是跳过该步骤。M3 开工前确认。
-2. **工艺 Skill 对外白名单**：M5 前确认哪些内置 Skill 经 `rookie_read_skill` 对外开放。
-3. **文档登记**：合入 `main` 时登记 [docs/README.md](../README.md)，在 [PROGRESS.md](../PROGRESS.md) 标注 M1 状态，并在 [rookie-for-agents.md](rookie-for-agents.md) 顶部注明后续迭代归口本文。
+| 里程碑 | 范围 | 当前状态 | 已验证证据 | 尚未完成的实机/后续项 |
+|---|---|---|---|---|
+| **M1 · 原生桌面壳与 CLI 底座** | Electron 原生壳（`hiddenInset`、顶栏、`⌘K`、托盘、OAuth PKCE、Onboarding）、登录 Shell PATH 解析、SQLite 台账、一键开拍 | **已落码并实机跑通壳体** | Desktop 67/67 单测、Web 74/74 文件（384/384 用例）全绿、API OAuth 16 单测；`smoke` / `smoke:auth` 实机通过 | 连接生产域名验证真实 Google/GitHub OAuth 回跳、Live 预览 iframe 桥隔离与框选回归 |
+| **M2 · 定时任务、Cron 与 3 档浏览器协同** | `/automations` 工作台、统一 3 额度任务引擎、本地 Cron + macOS 休眠唤醒补跑（最多 1 次）、自动建侧栏会话 + 右侧「社区线索」Tab + 未读蓝点、Chrome MV3 伴侣扩展 + 3 档协同 | **核心已落码，Chrome 扩展已实机连上 YouTube** | `scheduler.test.ts`、`service.test.ts`、`extensionBridge.test.ts`（含多 Profile 隔离防闪烁）、`communityBrowser.test.ts` 全通过 | ① 实机点一次 X / YouTube 完整巡检 → 侧栏会话 → 右侧线索预填评论 → 填入 Composer 开拍出片闭环；② 本人账号发布交接（§5.3）；③ Chrome 扩展打包上架 Web Store（可选） |
+| **M3 · 方案 A：本机 API Key 多厂商中继** | Keychain 加密存 Key、白名单转发器、`/api/v1/desktop/llm-relay` WS 反向通道、原生 Anthropic/OpenAI/Gemini/MiniMax/DeepSeek Provider、0 积分计量、彩色品牌图标模型选择器 | **已落码** | `test_desktop_relay.py`、`test_llm_providers_multi.py`、Desktop `store.test.ts` 全通过 | 填入真实供应商 API Key 在桌面端完整跑通 1 条视频成片回合，验证断线/合盖不降级与 0 积分计量 |
+| **M4 · 方案 B：本机 CLI 订阅持久做片** | `agy --acp` 持久会话、`ClaudeSessionRunner`、工程级 MCP Key 自动签发、53 云端 + 7 `desktop_*` MCP 代理、预览图落盘、Studio 热刷、Single-Owner 权限仲裁、能力探测 | **已落码** | `localMcpBridge.test.ts`、`projectKeys.test.ts`、`acpClient` 权限仲裁单测全通过 | 用真实 agy / Claude Code 订阅在桌面端完成 1 条 0 积分多轨成片 + Studio 手改后三向接力实机验收 |
+| **M5 · 剩余 Direct MCP + Web Open in Agent + 插件包** | 补齐模板/风格帧/抠像 MCP 工具、`OpenInAgentMenu.tsx` 诚实分组与 deeplink 兜底、`.claude-plugin` / `.cursor-plugin` / Codex Skill 公开包 | **待开工** | 53 工具已就位且 `skill.md` 已更新 | 补齐剩余 3~4 个零积分工具、改造 Web `OpenInAgentMenu`、产出标准插件清单并在干净 Codex/Claude Code 实测 |
+| **M6 · 付费交接、打包分发与跨平台** | `rookie_request_export` 确认锚点交接、Codex CLI 接入、macOS `.dmg` 签名公证 + 自动更新、Windows 适配、Phase 2 本地渲染评估 | **待开工** | `rookie_quote_export` 报价工具已就位 | 签名公证流水线、Windows 壳适配与正式发布演练 |
 
 ---
 
-## 8. M1 施工状态
+## 7. 明确不做与已否决撤回项（严禁回潮）
 
-| 步骤 | 内容 | 状态 |
-|---|---|---|
-| 1 | 桌面壳：`apps/desktop` 接入 workspace，远程加载 `apps/web`，托盘常驻，受信 Origin 与顶层框架校验，外链交系统浏览器，断网重试页，权限默认拒绝，单实例；桌面端系统浏览器 OAuth（RFC 8252 + PKCE S256 + `rookie://auth/callback` 回跳 + 登录等待态）；Antigravity 风格原生壳适配（macOS `hiddenInset` 标题栏与交通灯、UA SSR 首屏零闪烁、窗口几何持久化、原生菜单与快捷键、统一可拖拽顶栏、默认展开侧栏与本机 CLI 状态、独立全窗登录页、去 Web 营销装饰） | 已落码。桌面端类型检查与 44 项单测、API 16 项 OAuth 单测、Web 类型检查与单测通过；`pnpm --dir apps/desktop smoke:auth` 7/7 与 `smoke` 15/15 实机通过；实机连本地 `apps/web` 验证 SSR `data-desktop="true"` 首屏生效并截屏核对登录页与工作台壳。**未运行**：连接部署后的线上后端/前端走真实 Google 账号登录、登录后 Live 预览 iframe 与离线页的桥隔离、框选回归 |
-| 2 | 本机 CLI 运行器：agy 与 Claude Code 适配、登录 shell 环境解析、环境变量白名单、进程树回收、超时与并发上限 | 已落码。**agy 实测通过**：`research` 权限下一次真实线索任务用时 146 秒、50,525 tokens，返回 2 条昨天的真实 Show HN 线索并通过校验。Claude Code 的解析与权限参数有单测，但**本机实测未通过**：本机 Claude Code 配置的模型 `k3.1-pro` 无法识别，需用户在 Claude Code 里改回可用模型。Codex 未安装，未接入 |
-| 3 | 桌面端台账（SQLite）、任务服务、内置「每日推广线索」、IPC 与入参校验 | 已落码。单测 33 项通过；`pnpm --dir apps/desktop smoke` 在模拟 Finder 启动的最小 PATH 下实机 14 项通过（找到 agy 与 Claude Code、内置任务已写入、每日汇总可读、非法入参被拒、内置任务不可删）。**未运行**：在桌面端里经 IPC 触发一次真实任务并入账 |
-| 4 | Automations 页面与一键开拍（由网页用自己的登录态建项并预填 Composer，M1 不把登录凭证交给主进程） | 未开始 |
-| 5 | 方案 A（提前落码）：桌面端 Keychain（`safeStorage`）多 Provider API Key 管理与白名单连通测试、Settings「本机模型与 Agent」独立配置页、`ComposerModelPicker` 本机模型分组接入、WebSocket 反向转发通道（`/api/v1/desktop/llm-relay`）与本机推理 0 积分计量 | 已落码。桌面端 47 项单测、API 21 项单测（含 relay 脱敏流式转发、断线不降级、0 积分计量）、Web 类型检查与单测通过。**未运行**：在实机桌面端填入真实供应商 API Key 完整跑通一轮视频剪辑回合 |
+- **已明确否决并彻底移除（切勿重新引入）**：
+  - ❌ **Gmail OAuth / Resend 邮件 / 日报系统（`daily_report`）/ 本地 Git 提交日报 / Webhook 投递**（偏离视频产品核心，用户已明确叫停撤回）；
+  - ❌ **UI 中展示原始 Cron 字符串**（如 `0 9 * * *`）——一律用人类可读频率描述；
+  - ❌ **SSE 或前端 UI 展示模型思考流（reasoning/thinking）**——架构红线，只传 tool 调用与正文回复；
+  - ❌ **为扩展安装新开多余的 `127.0.0.1` 引导网页标签页**——统一使用桌面端卡片内联展开组件。
+- **长期不可逾越红线**：
+  - 不触碰成片主线导演提示词、渲染画质与主观审美；
+  - 不做无人值守社媒自动发帖/评论/点赞，不绕过验证码，不托管多账号，不把 Chrome 原始 Cookie 传出浏览器；
+  - 直连 MCP 永不静默调用 Rookie 云端 LLM 或扣费；
+  - 本机对话、定时任务与线索台账留在 `desktop.db`，不回灌 `apps/api` 数据库。
 
-本地开发：在 `.worktrees/desktop` 执行 `pnpm --dir apps/desktop dev`（默认加载 `http://localhost:3000/home`）；用 `ROOKIE_DESKTOP_URL=https://rookie.neuronworks.co.uk/home` 指向线上。网络经代理时，Electron 安装脚本的 `fetch` 不走系统代理，可按 `node_modules/electron/checksums.json` 校验后手动放置官方发布包。
+### 待拍板项
+1. **方案 A 模态不足兜底**：本机 BYOK 模型不支持视频审片等模态时，是明确提示改走服务器模型计费还是跳过该步骤（M3 实机验收前确认）。
+2. **合并到 `main` 时机**：当前 `feat/desktop-shell` 已合入 `main`（无冲突，全量单测全绿），待用户完成 M2/M3/M4 实机走查后即可合回 `main`。
+
+---
+
+## 8. 本地隔离预览启动方式
+
+> 严禁改动主仓 `/Users/sylas/repurposer` 及其 `:3000`/`:8000` 服务。全部命令在 `/Users/sylas/repurposer/.worktrees/desktop` 执行。
+
+1. **隔离 API（`:8018`）**：加载主仓 `.env` 并覆盖 `CORS_ORIGINS` / `API_PUBLIC_URL=http://localhost:8018` / `WEB_PUBLIC_URL=http://localhost:3018` 启动 `uvicorn app.main:app --host 127.0.0.1 --port 8018`。
+2. **隔离 Web（`:3018`）**：`cd apps/web && VITE_API_URL=http://localhost:8018 pnpm exec vite dev --host 127.0.0.1 --port 3018 --strictPort`。
+3. **Rookie Desktop**：`ROOKIE_DESKTOP_URL="http://127.0.0.1:3018/home" ROOKIE_DESKTOP_API_URL="http://127.0.0.1:8018" pnpm --dir apps/desktop dev`。
+4. **Chrome 伴侣扩展**：在 Chrome `chrome://extensions` 开启开发者模式，把 `apps/browser-extension` 拖入页面（代码改动后点击扩展卡片 **↻ 刷新** 即可生效）。
