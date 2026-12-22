@@ -4,8 +4,9 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { Badge, type BadgeTone } from "@/components/ui/badge-clean"
+import { StudioSidePanelPortal } from "@/components/StudioSidePanelContext"
 import { Button } from "@/components/ui/button-clean"
-import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card-clean"
+import { Card } from "@/components/ui/card-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import {
@@ -15,6 +16,9 @@ import {
 } from "@/components/ui/filter-menu-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clapperboard,
   ExternalLink,
   Plus,
@@ -51,6 +55,7 @@ interface ViralRadarSectionProps {
 
 type ViralFilter = "all" | DesktopViralItemStatus
 type VelocityBucket = "hot" | "rising" | "normal"
+type RadarSubView = "feed" | "watchlist"
 
 const SCOUTABLE_PLATFORMS = SOCIAL_PLATFORM_CATALOG.filter((p) => p.supportsScout)
 
@@ -105,6 +110,11 @@ export function ViralRadarSection({
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [shootingId, setShootingId] = useState<string | null>(null)
   const [updatingItemId, setUpdatingItemId] = useState<string | null>(null)
+
+  // Sub-view & selection
+  const [subView, setSubView] = useState<RadarSubView>("feed")
+  const [watchlistOpen, setWatchlistOpen] = useState(true)
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<ViralFilter>("all")
@@ -356,454 +366,670 @@ export function ViralRadarSection({
     })
   }, [facetFilters, statusFilter, viralItems])
 
-  return (
-    <div className="flex flex-col gap-6">
-      {/* Benchmark Watchlist — Clean Airy Table */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
-                {t("ops.radar.watchlistTitle")}
-              </h2>
-              {watchlist.length > 0 ? (
-                <Badge tone="neutral" count={watchlist.length} />
+  const effectiveSelectedItemId = useMemo(() => {
+    if (filteredItems.length === 0) return null
+    if (selectedItemId && filteredItems.some((item) => item.id === selectedItemId)) {
+      return selectedItemId
+    }
+    return filteredItems[0]!.id
+  }, [filteredItems, selectedItemId])
+
+  const selectedIdx = useMemo(
+    () => filteredItems.findIndex((item) => item.id === effectiveSelectedItemId),
+    [effectiveSelectedItemId, filteredItems],
+  )
+  const selectedItem = selectedIdx >= 0 ? filteredItems[selectedIdx]! : null
+  const selectedVelocityTone =
+    selectedItem && typeof selectedItem.velocityScore === "number"
+      ? velocityTone(selectedItem.velocityScore)
+      : null
+
+  const renderWatchlistTable = (compact: boolean) => (
+    <Card className="overflow-hidden p-0">
+      <div className={cn("overflow-x-auto", compact && "max-h-56 overflow-y-auto")}>
+        <table className="w-full min-w-[660px] border-collapse text-left text-[12.5px]">
+          <thead className={cn(compact && "sticky top-0 z-10")}>
+            <tr className="border-b border-subtle bg-muted/40 text-[11.5px] font-medium text-muted-foreground">
+              <th className="px-3.5 py-2">{t("ops.radar.colAccount")}</th>
+              <th className="px-2.5 py-2">{t("ops.radar.colPlatform")}</th>
+              {!compact ? (
+                <th className="px-2.5 py-2">{t("ops.radar.colCategory")}</th>
               ) : null}
-            </div>
-            <p className="mt-0.5 text-[13px] text-muted-foreground">
-              {t("ops.radar.watchlistDesc")}
-            </p>
-          </div>
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<Plus className="size-3.5" />}
-            onClick={() => {
-              resetAccountForm()
-              setAccountModalOpen(true)
-            }}
-          >
-            {t("ops.radar.addAccount")}
-          </Button>
-        </div>
-
-        {watchlist.length === 0 ? (
-          <EmptyState
-            icon={<Scan className="size-6" />}
-            title={t("ops.radar.watchlistEmptyTitle")}
-            text={t("ops.radar.watchlistEmptyText")}
-            action={
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<Plus className="size-3.5" />}
-                onClick={() => setAccountModalOpen(true)}
+              <th className="px-2.5 py-2 text-right">{t("ops.radar.colFollowers")}</th>
+              <th className="px-2.5 py-2">{t("ops.radar.colLastScan")}</th>
+              <th className="px-2.5 py-2 text-center">{t("ops.radar.colActive")}</th>
+              <th className="px-3.5 py-2 text-right">{t("ops.radar.colActions")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {watchlist.map((account) => (
+              <tr
+                key={account.id}
+                className={cn(
+                  "border-b border-subtle transition-colors last:border-b-0 hover:bg-muted/25",
+                  !account.enabled && "opacity-60",
+                )}
               >
-                {t("ops.radar.addAccount")}
-              </Button>
-            }
-          />
-        ) : (
-          <Card className="overflow-hidden p-0">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] border-collapse text-left text-[12.5px]">
-                <thead>
-                  <tr className="border-b border-subtle bg-muted/30 text-[11.5px] font-medium text-muted-foreground">
-                    <th className="px-4 py-2.5">{t("ops.radar.colAccount")}</th>
-                    <th className="px-3 py-2.5">{t("ops.radar.colPlatform")}</th>
-                    <th className="px-3 py-2.5">{t("ops.radar.colCategory")}</th>
-                    <th className="px-3 py-2.5 text-right">{t("ops.radar.colFollowers")}</th>
-                    <th className="px-3 py-2.5">{t("ops.radar.colLastScan")}</th>
-                    <th className="px-3 py-2.5 text-center">{t("ops.radar.colActive")}</th>
-                    <th className="px-4 py-2.5 text-right">{t("ops.radar.colActions")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {watchlist.map((account) => (
-                    <tr
-                      key={account.id}
-                      className={cn(
-                        "border-b border-subtle transition-colors last:border-b-0 hover:bg-muted/25",
-                        !account.enabled && "opacity-60",
-                      )}
-                    >
-                      <td className="max-w-[260px] px-4 py-3">
-                        <div className="flex flex-col gap-0.5">
-                          <span className="truncate font-semibold text-foreground">
-                            {account.displayName || account.handle}
-                          </span>
-                          <a
-                            href={account.profileUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex w-fit items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline"
-                          >
-                            <ExternalLink className="size-3" />
-                            <span className="truncate">{account.handle}</span>
-                          </a>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3">
-                        <Badge tone="info">
-                          {t(`ops.platforms.${account.platform}`)}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-3">
-                        {account.category ? (
-                          <Badge tone="neutral">{account.category}</Badge>
-                        ) : (
-                          <span className="text-muted-foreground">--</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground">
-                        {account.followerCount !== null
-                          ? formatCompactMetric(account.followerCount)
-                          : "--"}
-                      </td>
-                      <td className="px-3 py-3 text-[12px] text-muted-foreground">
-                        {account.lastScannedAt
-                          ? account.lastScannedAt.slice(0, 16).replace("T", " ")
-                          : t("ops.radar.neverScanned")}
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="flex justify-center">
-                          <Switch
-                            size="sm"
-                            aria-label={t("ops.radar.enabledLabel")}
-                            checked={account.enabled}
-                            disabled={togglingId === account.id}
-                            onChange={() => void handleToggleEnabled(account)}
-                          />
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            loading={scanningId === account.id}
-                            icon={<Scan className="size-3.5" />}
-                            onClick={() => void handleScanAccount(account)}
-                          >
-                            {scanningId === account.id
-                              ? t("ops.radar.scanning")
-                              : t("ops.radar.scanNow")}
-                          </Button>
-                          <IconButton
-                            variant="ghost"
-                            size="sm"
-                            disabled={removingId === account.id}
-                            icon={<Trash2 className="size-3.5" />}
-                            label={t("common.delete")}
-                            onClick={() => void handleRemoveAccount(account)}
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        )}
-      </div>
-
-      {/* Viral Breakdown Feed */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
-              {t("ops.radar.feedTitle")}
-            </h2>
-            <p className="mt-0.5 text-[13px] text-muted-foreground">
-              {t("ops.radar.feedDesc")}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <SegmentedControl<ViralFilter>
-              size="sm"
-              variant="underline"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={(["all", "new", "saved", "filmed", "dismissed"] as const).map(
-                (f) => ({
-                  value: f,
-                  label:
-                    f === "all"
-                      ? t("ops.radar.allStatuses")
-                      : t(`ops.radar.status.${f}`),
-                }),
-              )}
-            />
-
-            <div className="relative inline-flex">
-              <Button
-                variant={activeFacetCount > 0 ? "primary" : "secondary"}
-                size="sm"
-                icon={<SlidersHorizontal className="size-3.5" />}
-                aria-expanded={filterOpen}
-                onClick={() => setFilterOpen((prev) => !prev)}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <span>{t("ops.radar.filterButton")}</span>
-                  {activeFacetCount > 0 ? (
-                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-current/25 px-1 text-[10px] font-semibold leading-none tabular-nums">
-                      {activeFacetCount}
+                <td className="max-w-[220px] px-3.5 py-2">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="truncate font-semibold text-foreground">
+                      {account.displayName || account.handle}
                     </span>
-                  ) : null}
-                </span>
-              </Button>
-              <Popover
-                open={filterOpen}
-                onClose={() => setFilterOpen(false)}
-                side="bottom"
-                align="end"
-                unstyled
-                width={300}
-              >
-                <FilterMenu
-                  title={t("ops.radar.filterButton")}
-                  groups={filterGroups}
-                  value={facetFilters}
-                  onChange={setFacetFilters}
-                  defaultOpen={["platform", "velocity"]}
-                  hints={false}
-                />
-              </Popover>
-            </div>
-          </div>
-        </div>
-
-        {/* Active Filter Chips */}
-        {activeFilterChips.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {activeFilterChips.map((chip) => (
-              <Button
-                key={`${chip.groupId}:${chip.optionId}`}
-                variant="secondary"
-                size="sm"
-                iconRight={<X className="size-3" />}
-                onClick={() => removeFacetChip(chip.groupId, chip.optionId)}
-              >
-                {chip.label}
-              </Button>
+                    <a
+                      href={account.profileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex w-fit items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      <ExternalLink className="size-3" />
+                      <span className="truncate">{account.handle}</span>
+                    </a>
+                  </div>
+                </td>
+                <td className="px-2.5 py-2">
+                  <Badge tone="info">
+                    {t(`ops.platforms.${account.platform}`)}
+                  </Badge>
+                </td>
+                {!compact ? (
+                  <td className="px-2.5 py-2">
+                    {account.category ? (
+                      <Badge tone="neutral">{account.category}</Badge>
+                    ) : (
+                      <span className="text-muted-foreground">--</span>
+                    )}
+                  </td>
+                ) : null}
+                <td className="px-2.5 py-2 text-right font-mono tabular-nums text-foreground">
+                  {account.followerCount !== null
+                    ? formatCompactMetric(account.followerCount)
+                    : "--"}
+                </td>
+                <td className="px-2.5 py-2 text-[11.5px] text-muted-foreground">
+                  {account.lastScannedAt
+                    ? account.lastScannedAt.slice(0, 16).replace("T", " ")
+                    : t("ops.radar.neverScanned")}
+                </td>
+                <td className="px-2.5 py-2">
+                  <div className="flex justify-center">
+                    <Switch
+                      size="sm"
+                      aria-label={t("ops.radar.enabledLabel")}
+                      checked={account.enabled}
+                      disabled={togglingId === account.id}
+                      onChange={() => void handleToggleEnabled(account)}
+                    />
+                  </div>
+                </td>
+                <td className="px-3.5 py-2">
+                  <div className="flex items-center justify-end gap-1">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={scanningId === account.id}
+                      icon={<Scan className="size-3.5" />}
+                      onClick={() => void handleScanAccount(account)}
+                    >
+                      {scanningId === account.id
+                        ? t("ops.radar.scanning")
+                        : t("ops.radar.scanNow")}
+                    </Button>
+                    <IconButton
+                      variant="ghost"
+                      size="sm"
+                      disabled={removingId === account.id}
+                      icon={<Trash2 className="size-3.5" />}
+                      label={t("common.delete")}
+                      onClick={() => void handleRemoveAccount(account)}
+                    />
+                  </div>
+                </td>
+              </tr>
             ))}
-            <Button variant="ghost" size="sm" onClick={clearFacetFilters}>
-              {t("ops.radar.clearFilters")}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  )
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+      {/* Center Pane: Toolbar + Watchlist / Breakout Feed */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-subtle px-5 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <SegmentedControl<RadarSubView>
+              size="sm"
+              variant="tray"
+              value={subView}
+              onChange={setSubView}
+              options={[
+                {
+                  value: "feed",
+                  label: t("ops.radar.subTabRadar"),
+                  count: viralItems.length,
+                },
+                {
+                  value: "watchlist",
+                  label: t("ops.radar.subTabWatchlist"),
+                  count: watchlist.length,
+                },
+              ]}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {subView === "feed" ? (
+              <>
+                <SegmentedControl<ViralFilter>
+                  size="sm"
+                  variant="underline"
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={(["all", "new", "saved", "filmed", "dismissed"] as const).map(
+                    (f) => ({
+                      value: f,
+                      label:
+                        f === "all"
+                          ? t("ops.radar.allStatuses")
+                          : t(`ops.radar.status.${f}`),
+                    }),
+                  )}
+                />
+
+                <div className="relative inline-flex">
+                  <Button
+                    variant={activeFacetCount > 0 ? "primary" : "secondary"}
+                    size="sm"
+                    icon={<SlidersHorizontal className="size-3.5" />}
+                    aria-expanded={filterOpen}
+                    onClick={() => setFilterOpen((prev) => !prev)}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{t("ops.radar.filterButton")}</span>
+                      {activeFacetCount > 0 ? (
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-current/25 px-1 text-[10px] font-semibold leading-none tabular-nums">
+                          {activeFacetCount}
+                        </span>
+                      ) : null}
+                    </span>
+                  </Button>
+                  <Popover
+                    open={filterOpen}
+                    onClose={() => setFilterOpen(false)}
+                    side="bottom"
+                    align="end"
+                    unstyled
+                    width={300}
+                  >
+                    <FilterMenu
+                      title={t("ops.radar.filterButton")}
+                      groups={filterGroups}
+                      value={facetFilters}
+                      onChange={setFacetFilters}
+                      defaultOpen={["platform", "velocity"]}
+                      hints={false}
+                    />
+                  </Popover>
+                </div>
+              </>
+            ) : null}
+
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Plus className="size-3.5" />}
+              onClick={() => {
+                resetAccountForm()
+                setAccountModalOpen(true)
+              }}
+            >
+              {t("ops.radar.addAccount")}
             </Button>
           </div>
-        ) : null}
+        </div>
 
-        {filteredItems.length === 0 ? (
-          <EmptyState
-            icon={<Zap className="size-6" />}
-            title={t("ops.radar.feedEmptyTitle")}
-            text={t("ops.radar.feedEmptyText")}
-            action={
-              activeFacetCount > 0 || statusFilter !== "all" ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    clearFacetFilters()
-                    setStatusFilter("all")
-                  }}
-                >
-                  {t("ops.radar.clearFilters")}
-                </Button>
-              ) : undefined
-            }
-          />
-        ) : (
-          <div className="flex flex-col gap-3">
-            {filteredItems.map((item) => {
-              const vTone =
-                typeof item.velocityScore === "number"
-                  ? velocityTone(item.velocityScore)
-                  : null
-              return (
-                <Card
-                  key={item.id}
-                  className={cn(
-                    "transition-shadow",
-                    item.status === "dismissed" && "opacity-65",
-                  )}
-                >
-                  <CardHeader
-                    title={
-                      <div className="flex flex-col gap-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone="info">
-                            {t(`ops.platforms.${item.platform}`)}
-                          </Badge>
-                          {typeof item.velocityScore === "number" && vTone ? (
-                            <Badge
-                              tone={vTone}
-                              icon={
-                                item.velocityScore >= 3 ? (
-                                  <Zap className="size-3" />
-                                ) : undefined
-                              }
-                            >
-                              {t("ops.radar.velocityBadge", {
-                                score: item.velocityScore.toFixed(1),
-                              })}
-                            </Badge>
-                          ) : null}
-                          <Badge tone={viralStatusTone(item.status)} dot>
-                            {t(`ops.radar.status.${item.status}`)}
-                          </Badge>
-                        </div>
-                        <span className="text-[14.5px] font-semibold leading-snug tracking-tight text-foreground">
-                          {item.title}
-                        </span>
-                      </div>
-                    }
-                    description={
-                      <span className="mt-0.5 flex flex-wrap items-center gap-2.5 text-[12px]">
-                        <span className="font-medium text-foreground/80">
-                          {item.authorName || item.authorHandle}
-                        </span>
-                        <a
-                          href={item.sourceUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
-                        >
-                          <ExternalLink className="size-3" />
-                          <span>{t("ops.radar.openSource")}</span>
-                        </a>
-                      </span>
-                    }
-                  />
+        {/* Scrollable Center Body */}
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-5">
+          {subView === "watchlist" ? (
+            <div className="flex flex-col gap-3">
+              <div className="min-w-0">
+                <h2 className="text-[14px] font-semibold tracking-tight text-foreground">
+                  {t("ops.radar.watchlistTitle")}
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                  {t("ops.radar.watchlistDesc")}
+                </p>
+              </div>
+              {watchlist.length === 0 ? (
+                <EmptyState
+                  icon={<Scan className="size-6" />}
+                  title={t("ops.radar.watchlistEmptyTitle")}
+                  text={t("ops.radar.watchlistEmptyText")}
+                  action={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Plus className="size-3.5" />}
+                      onClick={() => setAccountModalOpen(true)}
+                    >
+                      {t("ops.radar.addAccount")}
+                    </Button>
+                  }
+                />
+              ) : (
+                renderWatchlistTable(false)
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Active Filter Chips */}
+              {activeFilterChips.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeFilterChips.map((chip) => (
+                    <Button
+                      key={`${chip.groupId}:${chip.optionId}`}
+                      variant="secondary"
+                      size="sm"
+                      iconRight={<X className="size-3" />}
+                      onClick={() => removeFacetChip(chip.groupId, chip.optionId)}
+                    >
+                      {chip.label}
+                    </Button>
+                  ))}
+                  <Button variant="ghost" size="sm" onClick={clearFacetFilters}>
+                    {t("ops.radar.clearFilters")}
+                  </Button>
+                </div>
+              ) : null}
 
-                  <CardContent className="flex flex-col gap-3.5">
-                    {/* 4-Column Metric Bar */}
-                    <div className="grid grid-cols-2 gap-y-2 rounded-lg border border-subtle bg-muted/25 px-3 py-2.5 sm:grid-cols-4 sm:gap-y-0 sm:divide-x sm:divide-subtle">
-                      <div className="flex flex-col gap-0.5 px-2 sm:first:pl-1">
-                        <span className="text-[11px] text-muted-foreground">
-                          {t("ops.radar.views")}
-                        </span>
-                        <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">
-                          {formatCompactMetric(item.views)}
-                        </span>
-                      </div>
-                      <div className="flex flex-col gap-0.5 px-2">
-                        <span className="text-[11px] text-muted-foreground">
-                          {t("ops.radar.likes")}
-                        </span>
-                        <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">
-                          {formatCompactMetric(item.likes)}
-                        </span>
-                      </div>
-                      <div className="flex flex-col gap-0.5 px-2">
-                        <span className="text-[11px] text-muted-foreground">
-                          {t("ops.radar.bookmarks")}
-                        </span>
-                        <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">
-                          {formatCompactMetric(item.bookmarks)}
-                        </span>
-                      </div>
-                      <div className="flex flex-col gap-0.5 px-2 sm:last:pr-1">
-                        <span className="text-[11px] text-muted-foreground">
-                          {t("ops.radar.comments")}
-                        </span>
-                        <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">
-                          {formatCompactMetric(item.comments)}
-                        </span>
-                      </div>
+              {/* Collapsible Quick Watchlist Strip (keeps Scan now 1 click away) */}
+              {watchlist.length > 0 ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={watchlistOpen}
+                      onClick={() => setWatchlistOpen((open) => !open)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault()
+                          setWatchlistOpen((open) => !open)
+                        }
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-semibold text-foreground/85 hover:text-foreground"
+                    >
+                      <ChevronDown
+                        className={cn(
+                          "size-3.5 transition-transform",
+                          watchlistOpen && "rotate-180",
+                        )}
+                      />
+                      <span>{t("ops.radar.watchlistTitle")}</span>
+                      <Badge tone="neutral" count={watchlist.length} />
                     </div>
+                  </div>
+                  {watchlistOpen ? renderWatchlistTable(true) : null}
+                </div>
+              ) : null}
 
-                    {/* Structured 3-Part Hook Breakdown */}
-                    {item.hookBreakdown ? (
-                      <div className="flex flex-col gap-2">
-                        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                          {t("ops.radar.hookTitle")}
-                        </p>
-                        <div className="grid grid-cols-1 gap-3 text-[12.5px] sm:grid-cols-3">
-                          <div className="border-l-2 border-foreground/30 pl-3">
-                            <p className="text-[11px] font-medium text-muted-foreground">
-                              {t("ops.radar.openingHook")}
-                            </p>
-                            <p className="mt-1 leading-relaxed text-foreground/95">
-                              {item.hookBreakdown.openingHook}
-                            </p>
-                          </div>
-                          <div className="border-l-2 border-foreground/15 pl-3">
-                            <p className="text-[11px] font-medium text-muted-foreground">
-                              {t("ops.radar.pacingStructure")}
-                            </p>
-                            <p className="mt-1 leading-relaxed text-foreground/90">
-                              {item.hookBreakdown.pacingStructure}
-                            </p>
-                          </div>
-                          <div className="border-l-2 border-foreground/15 pl-3">
-                            <p className="text-[11px] font-medium text-muted-foreground">
-                              {t("ops.radar.takeaway")}
-                            </p>
-                            <p className="mt-1 leading-relaxed text-foreground/90">
-                              {item.hookBreakdown.takeaway}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    ) : null}
-                  </CardContent>
+              {/* Viral Breakout Feed List */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <h2 className="text-[14px] font-semibold tracking-tight text-foreground">
+                      {t("ops.radar.feedTitle")}
+                    </h2>
+                    <p className="text-[12px] text-muted-foreground">
+                      {t("ops.radar.feedDesc")}
+                    </p>
+                  </div>
+                </div>
 
-                  <CardFooter className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {item.status !== "saved" ? (
+                {filteredItems.length === 0 ? (
+                  <EmptyState
+                    icon={<Zap className="size-6" />}
+                    title={t("ops.radar.feedEmptyTitle")}
+                    text={t("ops.radar.feedEmptyText")}
+                    action={
+                      activeFacetCount > 0 || statusFilter !== "all" ? (
                         <Button
                           variant="secondary"
                           size="sm"
-                          disabled={updatingItemId === item.id}
-                          onClick={() => void handleUpdateItemStatus(item, "saved")}
+                          onClick={() => {
+                            clearFacetFilters()
+                            setStatusFilter("all")
+                          }}
                         >
-                          {t("ops.radar.saveItem")}
+                          {t("ops.radar.clearFilters")}
                         </Button>
-                      ) : null}
-                      {item.status !== "dismissed" ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={updatingItemId === item.id}
-                          onClick={() => void handleUpdateItemStatus(item, "dismissed")}
+                      ) : undefined
+                    }
+                  />
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {filteredItems.map((item) => {
+                      const isSelected = item.id === effectiveSelectedItemId
+                      const vTone =
+                        typeof item.velocityScore === "number"
+                          ? velocityTone(item.velocityScore)
+                          : null
+                      return (
+                        <div
+                          key={item.id}
+                          role="button"
+                          tabIndex={0}
+                          aria-pressed={isSelected}
+                          onClick={() => setSelectedItemId(item.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault()
+                              setSelectedItemId(item.id)
+                            }
+                          }}
+                          className={cn(
+                            "flex cursor-pointer flex-col gap-2 rounded-xl border px-3.5 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1",
+                            isSelected
+                              ? "border-primary/40 bg-primary/[0.06]"
+                              : "border-subtle bg-background/70 hover:bg-muted/35",
+                            item.status === "dismissed" && "opacity-65",
+                          )}
                         >
-                          {t("ops.radar.dismissItem")}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={updatingItemId === item.id}
-                          onClick={() => void handleUpdateItemStatus(item, "new")}
-                        >
-                          {t("ops.radar.restoreItem")}
-                        </Button>
-                      )}
-                    </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge tone="info">
+                                {t(`ops.platforms.${item.platform}`)}
+                              </Badge>
+                              {typeof item.velocityScore === "number" && vTone ? (
+                                <Badge
+                                  tone={vTone}
+                                  icon={
+                                    item.velocityScore >= 3 ? (
+                                      <Zap className="size-3" />
+                                    ) : undefined
+                                  }
+                                >
+                                  {t("ops.radar.velocityBadge", {
+                                    score: item.velocityScore.toFixed(1),
+                                  })}
+                                </Badge>
+                              ) : null}
+                              <Badge tone={viralStatusTone(item.status)} dot>
+                                {t(`ops.radar.status.${item.status}`)}
+                              </Badge>
+                            </div>
+                            <span className="text-[11.5px] font-medium text-muted-foreground">
+                              {item.authorName || item.authorHandle}
+                            </span>
+                          </div>
 
-                    <Button
-                      variant={item.projectId ? "secondary" : "primary"}
-                      size="sm"
-                      loading={shootingId === item.id}
-                      icon={<Clapperboard className="size-3.5" />}
-                      onClick={() => void handleShootNow(item)}
-                    >
-                      {item.projectId
-                        ? t("ops.radar.openProject")
-                        : shootingId === item.id
-                          ? t("ops.radar.shooting")
-                          : t("ops.radar.shootNow")}
-                    </Button>
-                  </CardFooter>
-                </Card>
-              )
-            })}
-          </div>
-        )}
+                          <p className="line-clamp-2 text-[13.5px] font-semibold leading-snug tracking-tight text-foreground">
+                            {item.title}
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted-foreground tabular-nums">
+                            <span>
+                              {t("ops.radar.views")}{" "}
+                              <span className="font-mono font-medium text-foreground">
+                                {formatCompactMetric(item.views)}
+                              </span>
+                            </span>
+                            <span>
+                              {t("ops.radar.likes")}{" "}
+                              <span className="font-mono font-medium text-foreground">
+                                {formatCompactMetric(item.likes)}
+                              </span>
+                            </span>
+                            <span>
+                              {t("ops.radar.bookmarks")}{" "}
+                              <span className="font-mono font-medium text-foreground">
+                                {formatCompactMetric(item.bookmarks)}
+                              </span>
+                            </span>
+                            <span>
+                              {t("ops.radar.comments")}{" "}
+                              <span className="font-mono font-medium text-foreground">
+                                {formatCompactMetric(item.comments)}
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
+
+      {/* Right Persistent Inspector: Hook Breakdown & Shoot in Rookie Workbench */}
+      <StudioSidePanelPortal fallbackClassName="lg:w-[400px] xl:w-[430px]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <h3 className="truncate text-[13px] font-semibold text-foreground">
+              {t("ops.radar.inspectorTitle")}
+            </h3>
+            {selectedItem && typeof selectedItem.velocityScore === "number" && selectedVelocityTone ? (
+              <Badge
+                tone={selectedVelocityTone}
+                icon={selectedItem.velocityScore >= 3 ? <Zap className="size-3" /> : undefined}
+              >
+                {t("ops.radar.velocityBadge", {
+                  score: selectedItem.velocityScore.toFixed(1),
+                })}
+              </Badge>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {selectedItem ? (
+              <a
+                href={selectedItem.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={t("ops.radar.openSource")}
+                className="inline-flex size-7 items-center justify-center rounded-md border border-subtle bg-background text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+              >
+                <ExternalLink className="size-3.5" />
+              </a>
+            ) : null}
+            <IconButton
+              variant="secondary"
+              size="sm"
+              disabled={selectedIdx <= 0}
+              icon={<ChevronLeft className="size-4" />}
+              label={t("ops.leads.prevLead")}
+              onClick={() => {
+                const prev = filteredItems[selectedIdx - 1]
+                if (prev) setSelectedItemId(prev.id)
+              }}
+            />
+            <IconButton
+              variant="secondary"
+              size="sm"
+              disabled={selectedIdx < 0 || selectedIdx >= filteredItems.length - 1}
+              icon={<ChevronRight className="size-4" />}
+              label={t("ops.leads.nextLead")}
+              onClick={() => {
+                const next = filteredItems[selectedIdx + 1]
+                if (next) setSelectedItemId(next.id)
+              }}
+            />
+          </div>
+        </div>
+
+        {!selectedItem ? (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <EmptyState
+              icon={<Zap className="size-6" />}
+              title={t("ops.radar.inspectorTitle")}
+              text={t("ops.radar.selectItemHint")}
+            />
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+              {/* Identity + Badges */}
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone="info">
+                    {t(`ops.platforms.${selectedItem.platform}`)}
+                  </Badge>
+                  <Badge tone={viralStatusTone(selectedItem.status)} dot>
+                    {t(`ops.radar.status.${selectedItem.status}`)}
+                  </Badge>
+                </div>
+                <h4 className="text-[15px] font-semibold leading-snug tracking-tight text-foreground">
+                  {selectedItem.title}
+                </h4>
+                <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
+                  <span className="font-medium text-foreground/85">
+                    {selectedItem.authorName || selectedItem.authorHandle}
+                  </span>
+                  <span className="text-muted-foreground/60">·</span>
+                  <span>{selectedItem.authorHandle}</span>
+                </div>
+              </div>
+
+              {/* 4-Column Metric Strip */}
+              <div className="grid grid-cols-2 gap-y-2 rounded-lg border border-subtle bg-background px-2.5 py-2.5 sm:grid-cols-4 sm:gap-y-0 sm:divide-x sm:divide-subtle">
+                <div className="flex flex-col gap-0.5 px-2 sm:first:pl-1">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("ops.radar.views")}
+                  </span>
+                  <span className="font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+                    {formatCompactMetric(selectedItem.views)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5 px-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("ops.radar.likes")}
+                  </span>
+                  <span className="font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+                    {formatCompactMetric(selectedItem.likes)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5 px-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("ops.radar.bookmarks")}
+                  </span>
+                  <span className="font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+                    {formatCompactMetric(selectedItem.bookmarks)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5 px-2 sm:last:pr-1">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("ops.radar.comments")}
+                  </span>
+                  <span className="font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+                    {formatCompactMetric(selectedItem.comments)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Structured 3-Part Hook Breakdown */}
+              {selectedItem.hookBreakdown ? (
+                <div className="flex flex-col gap-2.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t("ops.radar.hookTitle")}
+                  </p>
+                  <div className="flex flex-col gap-3 rounded-lg border border-subtle bg-background p-3 text-[12.5px]">
+                    <div className="border-l-2 border-primary/60 pl-3">
+                      <p className="text-[11px] font-medium text-muted-foreground">
+                        {t("ops.radar.openingHook")}
+                      </p>
+                      <p className="mt-1 leading-relaxed text-foreground">
+                        {selectedItem.hookBreakdown.openingHook}
+                      </p>
+                    </div>
+                    <div className="border-l-2 border-foreground/20 pl-3">
+                      <p className="text-[11px] font-medium text-muted-foreground">
+                        {t("ops.radar.pacingStructure")}
+                      </p>
+                      <p className="mt-1 leading-relaxed text-foreground/90">
+                        {selectedItem.hookBreakdown.pacingStructure}
+                      </p>
+                    </div>
+                    <div className="border-l-2 border-foreground/20 pl-3">
+                      <p className="text-[11px] font-medium text-muted-foreground">
+                        {t("ops.radar.takeaway")}
+                      </p>
+                      <p className="mt-1 leading-relaxed text-foreground/90">
+                        {selectedItem.hookBreakdown.takeaway}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Reference Rookie Video Prompt Preview */}
+              {selectedItem.composerPrompt ? (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <Clapperboard className="size-3.5 text-primary" />
+                    <span>{t("ops.leads.videoPitch")}</span>
+                  </div>
+                  <div className="rounded-lg border border-subtle bg-muted/35 px-3 py-2.5 text-[12.5px] leading-relaxed text-foreground/90">
+                    {selectedItem.composerPrompt}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Sticky Footer */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-subtle bg-card/50 px-4 py-3">
+              <div className="flex items-center gap-1.5">
+                {selectedItem.status !== "saved" ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={updatingItemId === selectedItem.id}
+                    onClick={() => void handleUpdateItemStatus(selectedItem, "saved")}
+                  >
+                    {t("ops.radar.saveItem")}
+                  </Button>
+                ) : null}
+                {selectedItem.status !== "dismissed" ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={updatingItemId === selectedItem.id}
+                    onClick={() => void handleUpdateItemStatus(selectedItem, "dismissed")}
+                  >
+                    {t("ops.radar.dismissItem")}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={updatingItemId === selectedItem.id}
+                    onClick={() => void handleUpdateItemStatus(selectedItem, "new")}
+                  >
+                    {t("ops.radar.restoreItem")}
+                  </Button>
+                )}
+              </div>
+
+              <Button
+                variant={selectedItem.projectId ? "secondary" : "primary"}
+                size="sm"
+                loading={shootingId === selectedItem.id}
+                icon={<Clapperboard className="size-3.5" />}
+                onClick={() => void handleShootNow(selectedItem)}
+              >
+                {selectedItem.projectId
+                  ? t("ops.radar.openProject")
+                  : shootingId === selectedItem.id
+                    ? t("ops.radar.shooting")
+                    : t("ops.radar.shootNow")}
+              </Button>
+            </div>
+          </>
+        )}
+      </StudioSidePanelPortal>
 
       {/* Add Watchlist Account Dialog */}
       <Dialog

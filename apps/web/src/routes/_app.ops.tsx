@@ -4,30 +4,21 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { useStudioHeader } from "@/components/StudioHeaderContext"
+import { useOptionalStudioSidePanel } from "@/components/StudioSidePanelContext"
 import { ExtensionInstallDisclosure } from "@/components/automations/ExtensionInstallDisclosure"
 import { AnalyticsLoopSection } from "@/components/ops/AnalyticsLoopSection"
 import { CommunityLeadsSection } from "@/components/ops/CommunityLeadsSection"
 import { CreatorProfileSection } from "@/components/ops/CreatorProfileSection"
 import { PublishHubSection } from "@/components/ops/PublishHubSection"
 import { ViralRadarSection } from "@/components/ops/ViralRadarSection"
-import { AwaySummary, type AwayItem } from "@/components/ui/away-summary-clean"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
-import { Card } from "@/components/ui/card-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
-import {
-  Layers,
-  Monitor,
-  RefreshCw,
-  Scan,
-  Sparkles,
-  Upload,
-  Zap,
-} from "@/components/ui/icons"
+import { IconButton } from "@/components/ui/icon-button-clean"
+import { Layers, Monitor, PanelRight, RefreshCw } from "@/components/ui/icons"
+import { Popover } from "@/components/ui/popover-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select, type SelectOption } from "@/components/ui/select-clean"
-import { StatCard } from "@/components/ui/stat-card-clean"
-import { TrendChart } from "@/components/ui/trend-chart-clean"
 import {
   desktopBridge,
   useDesktopShell,
@@ -36,7 +27,6 @@ import {
 } from "@/lib/desktop"
 import {
   SOCIAL_PLATFORM_CATALOG,
-  formatCompactMetric,
   getDesktopOpsBridge,
   type DesktopCreatorProfile,
   type DesktopMetricSnapshot,
@@ -46,19 +36,43 @@ import {
   type DesktopWatchlistAccount,
   type SocialPlatformId,
 } from "@/lib/opsTypes"
+import { cn } from "@/lib/utils"
 
-type OpsTab = "publish" | "leads" | "radar" | "analytics" | "profiles"
+type OpsTab = "publish" | "intel" | "analytics" | "guardrails"
+type IntelSubTab = "leads" | "radar"
+type SearchOpsTab = OpsTab | "leads" | "radar" | "profiles"
 
-const VALID_OPS_TABS = new Set<OpsTab>(["publish", "leads", "radar", "analytics", "profiles"])
+const VALID_SEARCH_TABS = new Set<SearchOpsTab>([
+  "publish",
+  "intel",
+  "analytics",
+  "guardrails",
+  "leads",
+  "radar",
+  "profiles",
+])
 
 interface OpsSearch {
-  tab?: OpsTab
+  tab?: SearchOpsTab
+}
+
+function resolveSearchTab(raw?: SearchOpsTab): {
+  tab: OpsTab
+  intelSubTab?: IntelSubTab
+} {
+  if (raw === "leads") return { tab: "intel", intelSubTab: "leads" }
+  if (raw === "radar") return { tab: "intel", intelSubTab: "radar" }
+  if (raw === "profiles") return { tab: "guardrails" }
+  if (raw === "intel" || raw === "analytics" || raw === "guardrails" || raw === "publish") {
+    return { tab: raw }
+  }
+  return { tab: "publish" }
 }
 
 export const Route = createFileRoute("/_app/ops")({
   validateSearch: (search: Record<string, unknown>): OpsSearch => {
     const raw = typeof search.tab === "string" ? search.tab : ""
-    return VALID_OPS_TABS.has(raw as OpsTab) ? { tab: raw as OpsTab } : {}
+    return VALID_SEARCH_TABS.has(raw as SearchOpsTab) ? { tab: raw as SearchOpsTab } : {}
   },
   component: OpsPage,
 })
@@ -98,20 +112,28 @@ function readPlatformSession(
 }
 
 function OpsPage() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { isDesktop } = useDesktopShell()
   const search = Route.useSearch()
   const ops = getDesktopOpsBridge()
+  const sidePanel = useOptionalStudioSidePanel()
 
-  const [tab, setTab] = useState<OpsTab>(() => search.tab ?? "publish")
+  const initialRoute = resolveSearchTab(search.tab)
+  const [tab, setTab] = useState<OpsTab>(initialRoute.tab)
+  const [intelSubTab, setIntelSubTab] = useState<IntelSubTab>(
+    initialRoute.intelSubTab ?? "leads",
+  )
   const [loading, setLoading] = useState(false)
+  const [chromePopoverOpen, setChromePopoverOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [todayLeadsCount, setTodayLeadsCount] = useState(0)
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date>(() => new Date())
 
   useEffect(() => {
-    if (search.tab && VALID_OPS_TABS.has(search.tab)) {
-      setTab(search.tab)
+    if (!search.tab || !VALID_SEARCH_TABS.has(search.tab)) return
+    const resolved = resolveSearchTab(search.tab)
+    setTab(resolved.tab)
+    if (resolved.intelSubTab) {
+      setIntelSubTab(resolved.intelSubTab)
     }
   }, [search.tab])
 
@@ -172,7 +194,6 @@ function OpsPage() {
             null
           setActiveProfileId((prev) => prev ?? fallbackDefault)
         }
-        setLastRefreshedAt(new Date())
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
       } finally {
@@ -242,92 +263,20 @@ function OpsPage() {
 
   const extConnected = Boolean(browserStatus?.extensionConnected)
 
+  const signedInCount = useMemo(
+    () =>
+      SOCIAL_PLATFORM_CATALOG.reduce(
+        (count, p) => count + (readPlatformSession(browserStatus, p.id)?.signedIn ? 1 : 0),
+        0,
+      ),
+    [browserStatus],
+  )
+
   const pendingViralCount =
     overview?.pendingViralCount ??
     viralItems.filter((item) => item.status === "new" || item.status === "saved").length
-  const publishedCount =
-    overview?.publishedCount ??
-    publications.filter((item) => item.status === "published").length
-  const awaitingPublishCount = useMemo(
-    () =>
-      publications.filter(
-        (p) => p.status === "draft" || p.status === "awaiting_user",
-      ).length,
-    [publications],
-  )
 
-  const viewsSparkline = useMemo(() => {
-    const sorted = [...snapshots]
-      .filter((s) => typeof s.views === "number" && Number.isFinite(s.views))
-      .sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))
-    if (sorted.length < 2) return undefined
-    const labels = sorted.map((s) => s.windowTag || s.capturedAt.slice(5, 10))
-    const values = sorted.map((s) => s.views ?? 0)
-    return (
-      <TrendChart
-        variant="sparkline"
-        labels={labels}
-        series={[{ label: t("ops.kpi.totalViews"), values }]}
-        height={32}
-        axis={false}
-        tooltip={false}
-        format={formatCompactMetric}
-      />
-    )
-  }, [snapshots, t])
-
-  const awayItems = useMemo<AwayItem[]>(() => {
-    const list: AwayItem[] = []
-    if (!extConnected) {
-      list.push({
-        id: "ext-offline",
-        kind: "failed",
-        title: t("ops.away.extOfflineTitle"),
-        detail: t("ops.away.extOfflineDetail"),
-        action: t("ops.away.extOfflineAction"),
-      })
-    }
-    if (todayLeadsCount > 0) {
-      list.push({
-        id: "pending-leads",
-        kind: "needs-you",
-        title: t("ops.away.pendingLeadsTitle"),
-        detail: t("ops.away.pendingLeadsDetail", { count: todayLeadsCount }),
-        action: t("ops.away.pendingLeadsAction"),
-      })
-    }
-    if (pendingViralCount > 0) {
-      list.push({
-        id: "pending-viral",
-        kind: "needs-you",
-        title: t("ops.away.pendingViralTitle"),
-        detail: t("ops.away.pendingViralDetail", { count: pendingViralCount }),
-        action: t("ops.away.pendingViralAction"),
-      })
-    }
-    if (awaitingPublishCount > 0) {
-      list.push({
-        id: "awaiting-publish",
-        kind: "done",
-        title: t("ops.away.awaitingPublishTitle"),
-        detail: t("ops.away.awaitingPublishDetail", { count: awaitingPublishCount }),
-        action: t("ops.away.awaitingPublishAction"),
-      })
-    }
-    return list
-  }, [awaitingPublishCount, extConnected, pendingViralCount, t, todayLeadsCount])
-
-  const handleAwayAction = (id: string) => {
-    if (id === "ext-offline") {
-      void handleConnectChrome()
-    } else if (id === "pending-leads") {
-      setTab("leads")
-    } else if (id === "pending-viral") {
-      setTab("radar")
-    } else if (id === "awaiting-publish") {
-      setTab("publish")
-    }
-  }
+  const intelBadgeCount = pendingViralCount + todayLeadsCount
 
   if (!isDesktop || !ops) {
     return (
@@ -360,23 +309,42 @@ function OpsPage() {
     )
   }
 
-  const kpiInitialLoading = loading && !overview
-
   return (
-    <div className="rookie-semantic-badges mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7">
-      {/* Command Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            {t("ops.title")}
-          </h1>
-          <p className="mt-1 text-[13px] text-muted-foreground">
-            {t("ops.subtitle")}
-          </p>
-        </div>
+    <div className="rookie-semantic-badges flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
+      {/* Compact Command Bar (~52px) */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-subtle px-5 py-2.5">
+        <SegmentedControl<OpsTab>
+          size="sm"
+          variant="tray"
+          kind="tabs"
+          aria-label={t("ops.title")}
+          value={tab}
+          onChange={setTab}
+          options={[
+            {
+              value: "publish",
+              label: t("ops.tabs.publish"),
+              badge: publications.length > 0 ? publications.length : undefined,
+            },
+            {
+              value: "intel",
+              label: t("ops.tabs.intel"),
+              badge: intelBadgeCount > 0 ? intelBadgeCount : undefined,
+            },
+            {
+              value: "analytics",
+              label: t("ops.tabs.analytics"),
+            },
+            {
+              value: "guardrails",
+              label: t("ops.tabs.guardrails"),
+              badge: profiles.length > 0 ? profiles.length : undefined,
+            },
+          ]}
+        />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-52">
+        <div className="flex items-center gap-2">
+          <div className="w-44">
             <Select
               size="sm"
               aria-label={t("ops.profileSwitcher.label")}
@@ -385,216 +353,191 @@ function OpsPage() {
               onChange={(val) => void handleProfileSwitch(val)}
             />
           </div>
-          <Button
+
+          <div className="relative">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setChromePopoverOpen((open) => !open)}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    extConnected ? "bg-emerald-500" : "bg-muted-foreground/50",
+                  )}
+                />
+                <span>
+                  {extConnected
+                    ? t("ops.statusStrip.pillConnected", {
+                        signedIn: signedInCount,
+                        total: SOCIAL_PLATFORM_CATALOG.length,
+                      })
+                    : t("ops.statusStrip.pillDisconnected")}
+                </span>
+              </span>
+            </Button>
+
+            <Popover
+              open={chromePopoverOpen}
+              onClose={() => setChromePopoverOpen(false)}
+              align="end"
+              width={360}
+              title={t("ops.statusStrip.popoverTitle")}
+              description={t("ops.statusStrip.popoverDesc")}
+            >
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Badge tone={extConnected ? "success" : "neutral"} live={extConnected} dot>
+                    {extConnected
+                      ? t("ops.statusStrip.extConnected")
+                      : t("ops.statusStrip.extDisconnected")}
+                  </Badge>
+                  <div className="flex items-center gap-1.5">
+                    {!extConnected ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void handleConnectChrome()}
+                      >
+                        {t("ops.statusStrip.connectChrome")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setGuideOpen((open) => !open)}
+                    >
+                      {guideOpen
+                        ? t("ops.statusStrip.hideGuide")
+                        : t("ops.statusStrip.openGuide")}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2.5 rounded-lg border border-subtle bg-muted/20 p-2.5">
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] font-medium text-muted-foreground">
+                      {t("ops.regions.global")}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {GLOBAL_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] font-medium text-muted-foreground">
+                      {t("ops.regions.cn")}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CN_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
+                    </div>
+                  </div>
+                </div>
+
+                <ExtensionInstallDisclosure
+                  open={guideOpen}
+                  extensionPath={browserStatus?.extensionPath}
+                  connected={extConnected}
+                  onAutoCollapse={() => setGuideOpen(false)}
+                />
+              </div>
+            </Popover>
+          </div>
+
+          <IconButton
             variant="secondary"
             size="sm"
-            loading={loading}
-            icon={<RefreshCw className="size-3.5" />}
+            icon={<RefreshCw className={loading ? "size-3.5 animate-spin" : "size-3.5"} />}
+            label={t("ops.refresh")}
             onClick={() => void refreshAll(activeProfileId)}
-          >
-            {t("ops.refresh")}
-          </Button>
-        </div>
-      </div>
-
-      {/* Compact Live Chrome Extension 8-Platform Status Strip */}
-      <Card className="gap-2.5 p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-foreground">
-              {t("ops.statusStrip.title")}
-            </span>
-            <Badge tone={extConnected ? "success" : "neutral"} live={extConnected} dot>
-              {extConnected
-                ? t("ops.statusStrip.extConnected")
-                : t("ops.statusStrip.extDisconnected")}
-            </Badge>
-          </div>
-          <div className="flex items-center gap-1.5">
-            {!extConnected ? (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => void handleConnectChrome()}
-              >
-                {t("ops.statusStrip.connectChrome")}
-              </Button>
-            ) : null}
-            <Button
-              variant="ghost"
+          />
+          {sidePanel?.hasContent ? (
+            <IconButton
+              variant={sidePanel.isOpen ? "secondary" : "ghost"}
               size="sm"
-              onClick={() => setGuideOpen((open) => !open)}
-            >
-              {guideOpen
-                ? t("ops.statusStrip.hideGuide")
-                : t("ops.statusStrip.openGuide")}
-            </Button>
-          </div>
+              icon={<PanelRight className="size-3.5" />}
+              label={t("ops.publish.inspectorTitle")}
+              aria-pressed={sidePanel.isOpen}
+              onClick={() => sidePanel.toggleOpen()}
+            />
+          ) : null}
         </div>
-
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {t("ops.regions.global")}
-            </span>
-            {GLOBAL_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {t("ops.regions.cn")}
-            </span>
-            {CN_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
-          </div>
-        </div>
-
-        <ExtensionInstallDisclosure
-          open={guideOpen}
-          extensionPath={browserStatus?.extensionPath}
-          connected={extConnected}
-          onAutoCollapse={() => setGuideOpen(false)}
-        />
-      </Card>
-
-      {/* Top KPI Overview Bar (affectUI Pro StatCard) */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard
-          label={t("ops.kpi.watchlist")}
-          icon={<Scan className="size-4" />}
-          value={overview?.watchlistCount ?? watchlist.length}
-          footer={t("ops.kpi.watchlistFoot")}
-          loading={kpiInitialLoading}
-          onClick={() => setTab("radar")}
-          selected={tab === "radar" ? true : undefined}
-        />
-        <StatCard
-          label={t("ops.kpi.pendingViral")}
-          icon={<Zap className="size-4" />}
-          value={pendingViralCount}
-          footer={t("ops.kpi.pendingViralFoot")}
-          loading={kpiInitialLoading}
-          onClick={() => setTab("radar")}
-        />
-        <StatCard
-          label={t("ops.kpi.published")}
-          icon={<Upload className="size-4" />}
-          value={publishedCount}
-          footer={t("ops.kpi.publishedFoot")}
-          loading={kpiInitialLoading}
-          onClick={() => setTab("publish")}
-        />
-        <StatCard
-          label={t("ops.kpi.totalViews")}
-          icon={<Sparkles className="size-4" />}
-          value={overview?.totalViews ?? 0}
-          format={(n) => formatCompactMetric(n)}
-          footer={t("ops.kpi.totalViewsFoot")}
-          loading={kpiInitialLoading}
-          layout={viewsSparkline ? "inline" : "stacked"}
-          chart={viewsSparkline}
-          onClick={() => setTab("analytics")}
-        />
       </div>
 
-      {/* Contextual Ops Briefing */}
-      {awayItems.length > 0 ? (
-        <AwaySummary
-          since={lastRefreshedAt}
-          timeStyle="clock"
-          locale={i18n.language}
-          items={awayItems}
-          onAction={handleAwayAction}
-          labels={{
-            title: t("ops.away.title"),
-            gotIt: t("ops.away.gotIt"),
-            showMore: (n) => t("ops.away.showMore", { count: n }),
-            showLess: t("ops.away.showLess"),
-            collapsed: (_away, n) => t("ops.away.collapsed", { count: n }),
-            needsYou: (n) => t("ops.away.needsYou", { count: n }),
-            done: (n) => t("ops.away.done", { count: n }),
-            failed: (n) => t("ops.away.failed", { count: n }),
-          }}
-        />
-      ) : null}
+      {/* Full-Height Active Domain Body */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {tab === "publish" ? (
+          <PublishHubSection
+            ops={ops}
+            publications={publications}
+            activeProfileId={activeProfileId}
+            onChanged={() => refreshAll(activeProfileId)}
+          />
+        ) : null}
 
-      {/* Main View Switcher */}
-      <SegmentedControl<OpsTab>
-        size="md"
-        variant="tray"
-        kind="tabs"
-        value={tab}
-        onChange={setTab}
-        options={[
-          {
-            value: "publish",
-            label: t("ops.tabs.publish"),
-            badge: publications.length > 0 ? publications.length : undefined,
-          },
-          {
-            value: "leads",
-            label: t("ops.tabs.leads"),
-            badge: todayLeadsCount > 0 ? todayLeadsCount : undefined,
-          },
-          {
-            value: "radar",
-            label: t("ops.tabs.radar"),
-            badge: pendingViralCount > 0 ? pendingViralCount : undefined,
-          },
-          {
-            value: "analytics",
-            label: t("ops.tabs.analytics"),
-          },
-          {
-            value: "profiles",
-            label: t("ops.tabs.profiles"),
-            badge: profiles.length > 0 ? profiles.length : undefined,
-          },
-        ]}
-      />
+        {tab === "intel" ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex shrink-0 items-center justify-between border-b border-subtle px-5 py-2">
+              <SegmentedControl<IntelSubTab>
+                size="sm"
+                variant="tray"
+                kind="tabs"
+                aria-label={t("ops.tabs.intel")}
+                value={intelSubTab}
+                onChange={setIntelSubTab}
+                options={[
+                  {
+                    value: "leads",
+                    label: t("ops.radar.subTabLeads"),
+                    badge: todayLeadsCount > 0 ? todayLeadsCount : undefined,
+                  },
+                  {
+                    value: "radar",
+                    label: t("ops.radar.subTabRadar"),
+                    badge: pendingViralCount > 0 ? pendingViralCount : undefined,
+                  },
+                ]}
+              />
+            </div>
 
-      {/* Active Tab Panel */}
-      {tab === "publish" ? (
-        <PublishHubSection
-          ops={ops}
-          publications={publications}
-          activeProfileId={activeProfileId}
-          onChanged={() => refreshAll(activeProfileId)}
-        />
-      ) : null}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {intelSubTab === "leads" ? (
+                <CommunityLeadsSection
+                  onSummaryChange={(sum) => setTodayLeadsCount(sum.leads)}
+                />
+              ) : (
+                <ViralRadarSection
+                  ops={ops}
+                  watchlist={watchlist}
+                  viralItems={viralItems}
+                  activeProfileId={activeProfileId}
+                  onChanged={() => refreshAll(activeProfileId)}
+                />
+              )}
+            </div>
+          </div>
+        ) : null}
 
-      {tab === "leads" ? (
-        <CommunityLeadsSection
-          onSummaryChange={(sum) => setTodayLeadsCount(sum.leads)}
-        />
-      ) : null}
+        {tab === "analytics" ? (
+          <AnalyticsLoopSection
+            ops={ops}
+            weeklyDigest={overview?.weeklyDigest ?? ""}
+            publications={publications}
+            snapshots={snapshots}
+            onChanged={() => refreshAll(activeProfileId)}
+          />
+        ) : null}
 
-      {tab === "radar" ? (
-        <ViralRadarSection
-          ops={ops}
-          watchlist={watchlist}
-          viralItems={viralItems}
-          activeProfileId={activeProfileId}
-          onChanged={() => refreshAll(activeProfileId)}
-        />
-      ) : null}
-
-      {tab === "analytics" ? (
-        <AnalyticsLoopSection
-          ops={ops}
-          weeklyDigest={overview?.weeklyDigest ?? ""}
-          publications={publications}
-          snapshots={snapshots}
-          onChanged={() => refreshAll(activeProfileId)}
-        />
-      ) : null}
-
-      {tab === "profiles" ? (
-        <CreatorProfileSection
-          ops={ops}
-          profiles={profiles}
-          activeProfileId={activeProfileId}
-          onChanged={() => refreshAll(activeProfileId)}
-        />
-      ) : null}
+        {tab === "guardrails" ? (
+          <CreatorProfileSection
+            ops={ops}
+            profiles={profiles}
+            activeProfileId={activeProfileId}
+            onChanged={() => refreshAll(activeProfileId)}
+          />
+        ) : null}
+      </div>
     </div>
   )
 }

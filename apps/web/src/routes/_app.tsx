@@ -24,6 +24,10 @@ import { DesktopTopBar } from "@/components/DesktopTopBar"
 import { StudioHeader } from "@/components/StudioHeader"
 import { StudioHeaderProvider } from "@/components/StudioHeaderContext"
 import {
+  StudioSidePanelHost,
+  StudioSidePanelProvider,
+} from "@/components/StudioSidePanelContext"
+import {
   useSettingsDialog,
   type CheckoutReturn,
   type CheckoutReturnSurface,
@@ -229,6 +233,7 @@ function AppLayout() {
     // resets the topbar Back/Forward history stack.
     return (
       <StudioHeaderProvider>
+        <StudioSidePanelProvider>
         <div
           ref={appRef}
           className="ui-as-app ui-as-app--desktop"
@@ -271,14 +276,18 @@ function AppLayout() {
                 <WorkbenchPane containerRef={appRef} tabsInHeader />
               </WorkbenchProvider>
             ) : (
-              <main className="ui-as-main">
-                <div className="min-h-0 flex-1 overflow-auto">
-                  <Outlet />
-                </div>
-              </main>
+              <>
+                <main className="ui-as-main">
+                  <div className="min-h-0 flex-1 overflow-auto">
+                    <Outlet />
+                  </div>
+                </main>
+                <StudioSidePanelHost containerRef={appRef} />
+              </>
             )}
           </div>
         </div>
+        </StudioSidePanelProvider>
       </StudioHeaderProvider>
     )
   }

@@ -272,6 +272,8 @@ describe("PublishHubSection", () => {
       />,
     )
 
+    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.newPackButton }))
+
     fireEvent.change(
       screen.getByPlaceholderText(en.ops.publish.sourceTitlePlaceholder),
       { target: { value: "60s launch cut" } },
@@ -389,6 +391,7 @@ describe("PublishHubSection", () => {
       />,
     )
 
+    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.newPackButton }))
     fireEvent.click(screen.getByRole("button", { name: en.ops.publish.pickVideo }))
     await waitFor(() => {
       expect(ops.pickMediaFile).toHaveBeenCalledWith("video")
@@ -398,11 +401,14 @@ describe("PublishHubSection", () => {
     ) as HTMLInputElement
     expect(titleInput.value).toBe("")
 
+    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.closeComposer }))
     fireEvent.click(screen.getByRole("button", { name: en.ops.publish.prefillUpload }))
     await waitFor(() => {
       expect(toastInfoMock).toHaveBeenCalledWith(
         lookupEn("ops.publish.prefillVideoOnly", { platform: "WeChat Channels" }),
       )
+      expect(screen.getByText(en.ops.publish.interventionTitleVideoOnly)).toBeTruthy()
+      expect(screen.getByRole("button", { name: en.ops.publish.actionRetryPrefill })).toBeTruthy()
     })
   })
 })

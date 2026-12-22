@@ -4,8 +4,8 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge-clean"
+import { StudioSidePanelPortal } from "@/components/StudioSidePanelContext"
 import { Button } from "@/components/ui/button-clean"
-import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
@@ -369,447 +369,450 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
 
   if (!bridge?.leads) {
     return (
-      <EmptyState
-        icon={<Clock className="size-6" />}
-        title={t("ops.leads.title")}
-        text={t("ops.leads.desktopOnly")}
-      />
+      <div className="flex h-full min-h-0 flex-1 items-center justify-center p-6">
+        <EmptyState
+          icon={<Clock className="size-6" />}
+          title={t("ops.leads.title")}
+          text={t("ops.leads.desktopOnly")}
+        />
+      </div>
     )
   }
 
   const isToday = day === formatLocalDay()
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* Section Header & Date Selector */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
-            {t("ops.leads.title")}
-          </h2>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">
-            {t("ops.leads.subtitle")}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
-            <IconButton
-              variant="secondary"
-              size="sm"
-              icon={<ChevronLeft className="size-4" />}
-              label={t("automations.date.prevDay")}
-              onClick={() => setDay((d) => shiftDay(d, -1))}
-            />
-            <Button
-              variant="secondary"
-              size="sm"
-              className="font-mono text-xs"
-              onClick={() => setDay(formatLocalDay())}
-            >
-              {isToday ? `${t("automations.date.today")} · ${day}` : day}
-            </Button>
-            <IconButton
-              variant="secondary"
-              size="sm"
-              disabled={isToday}
-              icon={<ChevronRight className="size-4" />}
-              label={t("automations.date.nextDay")}
-              onClick={() => setDay((d) => shiftDay(d, 1))}
-            />
-          </div>
-
-          {leadsTask ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={runningScout}
-              icon={<Play className="size-3.5" />}
-              onClick={() => void handleRunScout()}
-            >
-              {t("ops.leads.runScoutNow")}
-            </Button>
-          ) : null}
-
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<Settings className="size-3.5" />}
-            onClick={() => void navigate({ to: "/automations" })}
-          >
-            {t("ops.leads.manageSchedule")}
-          </Button>
-        </div>
-      </div>
-
-      {/* Compact Daily Summary Row */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        {[
-          { key: "leads", label: t("automations.stats.leads"), value: summary.leads },
-          { key: "videos", label: t("automations.stats.videos"), value: summary.videos },
-          { key: "commented", label: t("automations.stats.commented"), value: summary.comments },
-          { key: "skipped", label: t("automations.stats.skipped"), value: summary.skipped },
-        ].map((stat) => (
-          <Card key={stat.key} className="flex-row items-baseline justify-between gap-2 px-3.5 py-2.5">
-            <span className="text-xs text-muted-foreground">{stat.label}</span>
-            <span className="text-lg font-semibold tabular-nums tracking-tight text-foreground">
-              {stat.value}
-            </span>
-          </Card>
-        ))}
-      </div>
-
-      {/* Filter Pills with Counts */}
-      <SegmentedControl<LeadFilter>
-        size="sm"
-        variant="underline"
-        value={leadFilter}
-        onChange={setLeadFilter}
-        options={(["all", "pending", "videos", "commented", "skipped"] as const).map((f) => ({
-          value: f,
-          label: t(`automations.filters.${f}`),
-          count: counts[f],
-        }))}
-      />
-
-      {/* Split Inbox Workspace */}
-      {!loading && filteredLeads.length === 0 ? (
-        <EmptyState
-          icon={<Clock className="size-6" />}
-          title={t("ops.leads.emptyTitle", { day })}
-          text={t("ops.leads.emptyText")}
-          action={
-            <div className="flex items-center gap-2">
-              {leadsTask ? (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={runningScout}
-                  icon={<Play className="size-3.5" />}
-                  onClick={() => void handleRunScout()}
-                >
-                  {t("ops.leads.runScoutNow")}
-                </Button>
-              ) : null}
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+      {/* Center Pane: Compact Toolbar + Scrollable Lead Queue */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-subtle px-5 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1">
+              <IconButton
+                variant="secondary"
+                size="sm"
+                icon={<ChevronLeft className="size-4" />}
+                label={t("automations.date.prevDay")}
+                onClick={() => setDay((d) => shiftDay(d, -1))}
+              />
               <Button
                 variant="secondary"
                 size="sm"
-                icon={<Settings className="size-3.5" />}
-                onClick={() => void navigate({ to: "/automations" })}
+                className="font-mono text-xs"
+                onClick={() => setDay(formatLocalDay())}
               >
-                {t("ops.leads.manageSchedule")}
+                {isToday ? `${t("automations.date.today")} · ${day}` : day}
               </Button>
+              <IconButton
+                variant="secondary"
+                size="sm"
+                disabled={isToday}
+                icon={<ChevronRight className="size-4" />}
+                label={t("automations.date.nextDay")}
+                onClick={() => setDay((d) => shiftDay(d, 1))}
+              />
             </div>
-          }
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Left Column: Compact Scannable Queue */}
-          <div className="lg:col-span-5">
-            <Card className="gap-1 p-2">
-              <div className="flex items-center justify-between gap-2 px-2 py-1.5">
-                <span className="text-xs font-semibold text-foreground">
-                  {t("ops.leads.inboxQueueTitle")}
-                </span>
-                <Badge tone={counts.pending > 0 ? "warning" : "neutral"}>
-                  {t("ops.leads.remainingCount", { count: counts.pending })}
-                </Badge>
-              </div>
-              <div className="flex max-h-[560px] flex-col gap-1 overflow-y-auto pr-0.5">
-                {filteredLeads.map((lead) => {
-                  const isSelected = lead.id === effectiveSelectedLeadId
-                  const snippet =
-                    lead.visualAngle || lead.composerPrompt || lead.commentDraft
-                  return (
-                    <div
-                      key={lead.id}
-                      role="button"
-                      tabIndex={0}
-                      aria-pressed={isSelected}
-                      onClick={() => setSelectedLeadId(lead.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault()
-                          setSelectedLeadId(lead.id)
-                        }
-                      }}
-                      className={cn(
-                        "flex cursor-pointer flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1",
-                        isSelected
-                          ? "border-primary/40 bg-primary/[0.06]"
-                          : "border-transparent hover:border-subtle hover:bg-muted/40",
-                        lead.skipped && "opacity-60",
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-[13px] font-semibold text-foreground">
-                            {lead.productName}
-                          </span>
-                          {lead.platform ? (
-                            <Badge tone="neutral" className="shrink-0">
-                              {lead.platform}
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {lead.videoCreated ? (
-                            <Badge tone="info" dot>
-                              {t("automations.lead.statusVideo")}
-                            </Badge>
-                          ) : null}
-                          {lead.commented ? (
-                            <Badge tone="success" dot>
-                              {t("automations.lead.statusCommented")}
-                            </Badge>
-                          ) : null}
-                          {lead.skipped ? (
-                            <Badge tone="neutral">
-                              {t("automations.lead.statusSkipped")}
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </div>
-                      {snippet ? (
-                        <p className="line-clamp-1 text-[12px] text-muted-foreground">
-                          {snippet}
-                        </p>
-                      ) : null}
-                    </div>
-                  )
-                })}
-              </div>
-            </Card>
+
+            <SegmentedControl<LeadFilter>
+              size="sm"
+              variant="underline"
+              value={leadFilter}
+              onChange={setLeadFilter}
+              options={(["all", "pending", "videos", "commented", "skipped"] as const).map((f) => ({
+                value: f,
+                label: t(`automations.filters.${f}`),
+                count: counts[f],
+              }))}
+            />
           </div>
 
-          {/* Right Column: Focused Reply & Video Workbench */}
-          <div className="lg:col-span-7">
-            {!selectedLead ? (
-              <EmptyState
-                icon={<Clock className="size-6" />}
-                title={t("ops.leads.selectLeadHint")}
-              />
-            ) : (
-              <Card className={cn(selectedLead.skipped && "opacity-80")}>
-                <CardHeader
-                  title={
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="truncate">
-                        {selectedLead.platform
-                          ? `${selectedLead.productName} · ${selectedLead.platform}`
-                          : `${selectedLead.productName} · ${t("ops.leads.replyWorkbenchTitle")}`}
-                      </span>
-                      {selectedLead.videoCreated ? (
-                        <Badge tone="info" dot>
-                          {t("automations.lead.statusVideo")}
-                        </Badge>
-                      ) : null}
-                      {selectedLead.commented ? (
-                        <Badge tone="success" dot>
-                          {t("automations.lead.statusCommented")}
-                        </Badge>
-                      ) : null}
-                      {selectedLead.skipped ? (
-                        <Badge tone="neutral">
-                          {t("automations.lead.statusSkipped")}
-                        </Badge>
-                      ) : null}
-                    </span>
-                  }
-                  description={
-                    <span className="flex flex-wrap items-center gap-3">
-                      <a
-                        href={selectedLead.postUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
-                      >
-                        <ExternalLink className="size-3" />
-                        <span>{t("automations.actions.openPost")}</span>
-                      </a>
-                      {selectedLead.websiteUrl ? (
-                        <a
-                          href={selectedLead.websiteUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
-                        >
-                          <Globe className="size-3" />
-                          <span>{t("automations.actions.openWebsite")}</span>
-                        </a>
-                      ) : null}
-                      {typeof selectedLead.commentCount === "number" ? (
-                        <span>
-                          {t("automations.lead.commentsCount", {
-                            count: selectedLead.commentCount,
-                          })}
-                        </span>
-                      ) : null}
-                      {selectedLead.publishedAt ? (
-                        <span>{selectedLead.publishedAt}</span>
-                      ) : null}
-                    </span>
-                  }
-                  action={
-                    <div className="flex items-center gap-1">
-                      <IconButton
-                        variant="secondary"
-                        size="sm"
-                        disabled={selectedIdx <= 0}
-                        icon={<ChevronLeft className="size-4" />}
-                        label={t("ops.leads.prevLead")}
-                        onClick={() => {
-                          const prev = filteredLeads[selectedIdx - 1]
-                          if (prev) setSelectedLeadId(prev.id)
-                        }}
-                      />
-                      <IconButton
-                        variant="secondary"
-                        size="sm"
-                        disabled={selectedIdx >= filteredLeads.length - 1}
-                        icon={<ChevronRight className="size-4" />}
-                        label={t("ops.leads.nextLead")}
-                        onClick={() => {
-                          const next = filteredLeads[selectedIdx + 1]
-                          if (next) setSelectedLeadId(next.id)
-                        }}
-                      />
-                    </div>
-                  }
-                />
+          <div className="flex items-center gap-1.5">
+            {leadsTask ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={runningScout}
+                icon={<Play className="size-3.5" />}
+                onClick={() => void handleRunScout()}
+              >
+                {t("ops.leads.runScoutNow")}
+              </Button>
+            ) : null}
 
-                <CardContent className="flex flex-col gap-3.5">
-                  {/* Context Strip */}
-                  {selectedLead.visualAngle ? (
-                    <div className="rounded-lg border border-subtle bg-muted/35 px-3 py-2 text-[12.5px] leading-relaxed text-foreground/90">
-                      <span className="mr-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        {t("ops.leads.sourceContext")}
-                      </span>
-                      {selectedLead.visualAngle}
-                    </div>
-                  ) : null}
-
-                  {selectedLead.composerPrompt ? (
-                    <div className="flex items-start gap-2 rounded-lg border border-subtle bg-background/70 px-3 py-2 text-[12.5px] leading-relaxed text-muted-foreground">
-                      <Clapperboard className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                      <div className="min-w-0">
-                        <span className="mr-1.5 text-[11px] font-semibold text-foreground">
-                          {t("ops.leads.videoPitch")}:
-                        </span>
-                        <span>{selectedLead.composerPrompt}</span>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* Interactive Reply Draft Workbench */}
-                  <div className="flex flex-col gap-2.5 rounded-xl border border-subtle bg-background p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-foreground">
-                        {t("ops.leads.replyWorkbenchTitle")}
-                      </span>
-                      <SegmentedControl<ReplyTone>
-                        size="sm"
-                        variant="tray"
-                        value={activeTone}
-                        onChange={(tone) => handleToneChange(selectedLead, tone)}
-                        options={[
-                          { value: "original", label: t("ops.leads.toneOriginal") },
-                          { value: "concise", label: t("ops.leads.toneConcise") },
-                          { value: "warm", label: t("ops.leads.toneWarm") },
-                        ]}
-                      />
-                    </div>
-                    <TextArea
-                      label={t("ops.leads.replyDraftLabel")}
-                      minRows={4}
-                      maxRows={10}
-                      value={activeDraftText}
-                      onChange={(e) =>
-                        setDraftEdits((prev) => ({
-                          ...prev,
-                          [selectedLead.id]: e.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-
-                  {selectedLead.commentUrl || selectedLead.notes ? (
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      {selectedLead.commentUrl ? (
-                        <a
-                          href={selectedLead.commentUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-foreground/80 hover:underline"
-                        >
-                          <ExternalLink className="size-3" />
-                          <span>{selectedLead.commentUrl}</span>
-                        </a>
-                      ) : null}
-                      {selectedLead.notes ? <span>· {selectedLead.notes}</span> : null}
-                    </div>
-                  ) : null}
-                </CardContent>
-
-                <CardFooter className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      loading={openingReplyLeadId === selectedLead.id}
-                      icon={<ExternalLink className="size-3.5" />}
-                      onClick={() => void handleOpenLeadReply(selectedLead, activeDraftText)}
-                    >
-                      {t("ops.leads.openAndPrefill")}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      loading={creatingLeadId === selectedLead.id}
-                      icon={<Clapperboard className="size-3.5" />}
-                      onClick={() => void handleStartVideo(selectedLead)}
-                    >
-                      {selectedLead.projectId
-                        ? t("automations.actions.openProject")
-                        : t("automations.actions.startVideo")}
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<Copy className="size-3.5" />}
-                      onClick={() => void handleCopyDraft(activeDraftText)}
-                    >
-                      {t("ops.leads.copyDraft")}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<Check className="size-3.5" />}
-                      onClick={() => openCommentModal(selectedLead, activeDraftText)}
-                    >
-                      {selectedLead.commented
-                        ? t("automations.actions.editComment")
-                        : t("automations.actions.markCommented")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void handleToggleSkip(selectedLead)}
-                    >
-                      {selectedLead.skipped
-                        ? t("automations.actions.unskip")
-                        : t("automations.actions.skip")}
-                    </Button>
-                  </div>
-                </CardFooter>
-              </Card>
-            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<Settings className="size-3.5" />}
+              onClick={() => void navigate({ to: "/automations" })}
+            >
+              {t("ops.leads.manageSchedule")}
+            </Button>
           </div>
         </div>
-      )}
+
+        <div className="flex flex-1 flex-col gap-1.5 overflow-y-auto p-4">
+          {/* Queue Header + Compact Daily Tallies */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-foreground">
+                {t("ops.leads.inboxQueueTitle")}
+              </span>
+              <Badge tone={counts.pending > 0 ? "warning" : "neutral"}>
+                {t("ops.leads.remainingCount", { count: counts.pending })}
+              </Badge>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-muted-foreground tabular-nums">
+              <span>
+                {t("automations.stats.leads")}:{" "}
+                <span className="font-medium text-foreground">{summary.leads}</span>
+              </span>
+              <span>
+                {t("automations.stats.videos")}:{" "}
+                <span className="font-medium text-foreground">{summary.videos}</span>
+              </span>
+              <span>
+                {t("automations.stats.commented")}:{" "}
+                <span className="font-medium text-foreground">{summary.comments}</span>
+              </span>
+              <span>
+                {t("automations.stats.skipped")}:{" "}
+                <span className="font-medium text-foreground">{summary.skipped}</span>
+              </span>
+            </div>
+          </div>
+
+          {!loading && filteredLeads.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center py-8">
+              <EmptyState
+                icon={<Clock className="size-6" />}
+                title={t("ops.leads.emptyTitle", { day })}
+                text={t("ops.leads.emptyText")}
+                action={
+                  <div className="flex items-center gap-2">
+                    {leadsTask ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        loading={runningScout}
+                        icon={<Play className="size-3.5" />}
+                        onClick={() => void handleRunScout()}
+                      >
+                        {t("ops.leads.runScoutNow")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Settings className="size-3.5" />}
+                      onClick={() => void navigate({ to: "/automations" })}
+                    >
+                      {t("ops.leads.manageSchedule")}
+                    </Button>
+                  </div>
+                }
+              />
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {filteredLeads.map((lead) => {
+                const isSelected = lead.id === effectiveSelectedLeadId
+                const snippet =
+                  lead.visualAngle || lead.composerPrompt || lead.commentDraft
+                return (
+                  <div
+                    key={lead.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedLeadId(lead.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault()
+                        setSelectedLeadId(lead.id)
+                      }
+                    }}
+                    className={cn(
+                      "flex cursor-pointer flex-col gap-1 rounded-lg border px-3.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1",
+                      isSelected
+                        ? "border-primary/40 bg-primary/[0.06]"
+                        : "border-subtle/70 bg-background/60 hover:border-subtle hover:bg-muted/40",
+                      lead.skipped && "opacity-60",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-[13px] font-semibold text-foreground">
+                          {lead.productName}
+                        </span>
+                        {lead.platform ? (
+                          <Badge tone="neutral" className="shrink-0">
+                            {lead.platform}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {lead.videoCreated ? (
+                          <Badge tone="info" dot>
+                            {t("automations.lead.statusVideo")}
+                          </Badge>
+                        ) : null}
+                        {lead.commented ? (
+                          <Badge tone="success" dot>
+                            {t("automations.lead.statusCommented")}
+                          </Badge>
+                        ) : null}
+                        {lead.skipped ? (
+                          <Badge tone="neutral">
+                            {t("automations.lead.statusSkipped")}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </div>
+                    {snippet ? (
+                      <p className="line-clamp-1 text-[12px] text-muted-foreground">
+                        {snippet}
+                      </p>
+                    ) : null}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Right Persistent Inspector: Focused Reply & Video Workbench */}
+      <StudioSidePanelPortal fallbackClassName="lg:w-[400px] xl:w-[430px]">
+        {!selectedLead ? (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <EmptyState
+              icon={<Clock className="size-6" />}
+              title={t("ops.leads.selectLeadHint")}
+            />
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 flex-col overflow-hidden",
+              selectedLead.skipped && "opacity-80",
+            )}
+          >
+            {/* Sticky Inspector Header */}
+            <div className="flex shrink-0 items-start justify-between gap-2 border-b border-subtle px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h3 className="truncate text-[14px] font-semibold text-foreground">
+                    {selectedLead.platform
+                      ? `${selectedLead.productName} · ${selectedLead.platform}`
+                      : `${selectedLead.productName} · ${t("ops.leads.replyWorkbenchTitle")}`}
+                  </h3>
+                  {selectedLead.videoCreated ? (
+                    <Badge tone="info" dot>
+                      {t("automations.lead.statusVideo")}
+                    </Badge>
+                  ) : null}
+                  {selectedLead.commented ? (
+                    <Badge tone="success" dot>
+                      {t("automations.lead.statusCommented")}
+                    </Badge>
+                  ) : null}
+                  {selectedLead.skipped ? (
+                    <Badge tone="neutral">
+                      {t("automations.lead.statusSkipped")}
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted-foreground">
+                  <a
+                    href={selectedLead.postUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
+                  >
+                    <ExternalLink className="size-3" />
+                    <span>{t("automations.actions.openPost")}</span>
+                  </a>
+                  {selectedLead.websiteUrl ? (
+                    <a
+                      href={selectedLead.websiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
+                    >
+                      <Globe className="size-3" />
+                      <span>{t("automations.actions.openWebsite")}</span>
+                    </a>
+                  ) : null}
+                  {typeof selectedLead.commentCount === "number" ? (
+                    <span className="tabular-nums">
+                      {t("automations.lead.commentsCount", {
+                        count: selectedLead.commentCount,
+                      })}
+                    </span>
+                  ) : null}
+                  {selectedLead.publishedAt ? (
+                    <span>{selectedLead.publishedAt}</span>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <IconButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={selectedIdx <= 0}
+                  icon={<ChevronLeft className="size-4" />}
+                  label={t("ops.leads.prevLead")}
+                  onClick={() => {
+                    const prev = filteredLeads[selectedIdx - 1]
+                    if (prev) setSelectedLeadId(prev.id)
+                  }}
+                />
+                <IconButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={selectedIdx >= filteredLeads.length - 1}
+                  icon={<ChevronRight className="size-4" />}
+                  label={t("ops.leads.nextLead")}
+                  onClick={() => {
+                    const next = filteredLeads[selectedIdx + 1]
+                    if (next) setSelectedLeadId(next.id)
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Scrollable Context & Editor */}
+            <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto p-4">
+              {selectedLead.visualAngle ? (
+                <div className="rounded-lg border border-subtle bg-muted/35 px-3 py-2 text-[12.5px] leading-relaxed text-foreground/90">
+                  <span className="mr-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t("ops.leads.sourceContext")}
+                  </span>
+                  {selectedLead.visualAngle}
+                </div>
+              ) : null}
+
+              {selectedLead.composerPrompt ? (
+                <div className="flex items-start gap-2 rounded-lg border border-subtle bg-background/70 px-3 py-2 text-[12.5px] leading-relaxed text-muted-foreground">
+                  <Clapperboard className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <span className="mr-1.5 text-[11px] font-semibold text-foreground">
+                      {t("ops.leads.videoPitch")}:
+                    </span>
+                    <span>{selectedLead.composerPrompt}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex flex-col gap-2.5 rounded-xl border border-subtle bg-background p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    {t("ops.leads.replyWorkbenchTitle")}
+                  </span>
+                  <SegmentedControl<ReplyTone>
+                    size="sm"
+                    variant="tray"
+                    value={activeTone}
+                    onChange={(tone) => handleToneChange(selectedLead, tone)}
+                    options={[
+                      { value: "original", label: t("ops.leads.toneOriginal") },
+                      { value: "concise", label: t("ops.leads.toneConcise") },
+                      { value: "warm", label: t("ops.leads.toneWarm") },
+                    ]}
+                  />
+                </div>
+                <TextArea
+                  label={t("ops.leads.replyDraftLabel")}
+                  minRows={5}
+                  maxRows={12}
+                  value={activeDraftText}
+                  onChange={(e) =>
+                    setDraftEdits((prev) => ({
+                      ...prev,
+                      [selectedLead.id]: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+
+              {selectedLead.commentUrl || selectedLead.notes ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  {selectedLead.commentUrl ? (
+                    <a
+                      href={selectedLead.commentUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-foreground/80 hover:underline"
+                    >
+                      <ExternalLink className="size-3" />
+                      <span className="truncate">{selectedLead.commentUrl}</span>
+                    </a>
+                  ) : null}
+                  {selectedLead.notes ? <span>· {selectedLead.notes}</span> : null}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Sticky Action Footer */}
+            <div className="flex shrink-0 flex-col gap-2 border-t border-subtle bg-card/50 px-4 py-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={openingReplyLeadId === selectedLead.id}
+                  icon={<ExternalLink className="size-3.5" />}
+                  onClick={() => void handleOpenLeadReply(selectedLead, activeDraftText)}
+                >
+                  {t("ops.leads.openAndPrefill")}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={creatingLeadId === selectedLead.id}
+                  icon={<Clapperboard className="size-3.5" />}
+                  onClick={() => void handleStartVideo(selectedLead)}
+                >
+                  {selectedLead.projectId
+                    ? t("automations.actions.openProject")
+                    : t("automations.actions.startVideo")}
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Check className="size-3.5" />}
+                    onClick={() => openCommentModal(selectedLead, activeDraftText)}
+                  >
+                    {selectedLead.commented
+                      ? t("automations.actions.editComment")
+                      : t("automations.actions.markCommented")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Copy className="size-3.5" />}
+                    onClick={() => void handleCopyDraft(activeDraftText)}
+                  >
+                    {t("ops.leads.copyDraft")}
+                  </Button>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleToggleSkip(selectedLead)}
+                >
+                  {selectedLead.skipped
+                    ? t("automations.actions.unskip")
+                    : t("automations.actions.skip")}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </StudioSidePanelPortal>
 
       {/* Mark Commented Dialog */}
       <Dialog
