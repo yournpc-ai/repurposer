@@ -21,6 +21,28 @@ interface RelayCancelMessage {
   requestId: string
 }
 
+export interface CliTurnStartMessage {
+  type: "cli_turn_start"
+  requestId: string
+  provider: "agy" | "claude-code"
+  model: string
+  effort?: string | null
+  reasoningEffort?: string | null
+  conversationId: string
+  projectId: string
+  systemPrompt: string
+  userPrompt: string
+  images?: Array<{ dataBase64: string; mimeType: string }>
+  toolNames?: string[]
+  mcpPath: string
+  mcpToken: string
+}
+
+export interface CliTurnCancelMessage {
+  type: "cli_turn_cancel"
+  requestId: string
+}
+
 const FORWARDED_REQ_HEADERS = new Set([
   "content-type",
   "accept",
@@ -44,31 +66,49 @@ export interface LocalModelRelayOptions {
   store: LocalProviderStore
   fetchImpl?: typeof fetch
   onStatus?: (status: RelayStatus) => void
+  hasLocalCliEnabled?: () => Promise<boolean> | boolean
+  onCliTurnStart?: (req: CliTurnStartMessage, send: (payload: Record<string, unknown>) => void) => Promise<void>
+  onCliTurnCancel?: (requestId: string) => void
+  onDisconnect?: () => void
 }
 
 /**
  * Plan A reverse WebSocket tunnel: Rookie API sends key-free HTTP LLM requests; Desktop attaches
  * the user's Keychain API key strictly to allowlisted vendor hosts and streams bytes back.
+ * Also relays unified local CLI turns (`cli_turn_start` / `cli_turn_cancel`) for `agy` and `claude-code`.
  */
 export class LocalModelRelay {
   private readonly apiOrigin: string
   private readonly store: LocalProviderStore
   private readonly fetchImpl: typeof fetch
   private readonly onStatus?: (status: RelayStatus) => void
+  private readonly hasLocalCliEnabled?: () => Promise<boolean> | boolean
+  private readonly onCliTurnStart?: (
+    req: CliTurnStartMessage,
+    send: (payload: Record<string, unknown>) => void,
+  ) => Promise<void>
+  private readonly onCliTurnCancel?: (requestId: string) => void
+  private readonly onDisconnect?: () => void
 
   private token: string | null = null
   private ws: WebSocket | null = null
   private reconnectTimer: NodeJS.Timeout | null = null
   private reconnectDelayMs = 1500
   private disposed = false
+  private syncSeq = 0
   private status: RelayStatus = { state: "disconnected" }
   private readonly inFlight = new Map<string, AbortController>()
+  private readonly activeCliRequests = new Set<string>()
 
   constructor(options: LocalModelRelayOptions) {
     this.apiOrigin = options.apiOrigin
     this.store = options.store
     this.fetchImpl = options.fetchImpl ?? fetch
     this.onStatus = options.onStatus
+    this.hasLocalCliEnabled = options.hasLocalCliEnabled
+    this.onCliTurnStart = options.onCliTurnStart
+    this.onCliTurnCancel = options.onCliTurnCancel
+    this.onDisconnect = options.onDisconnect
   }
 
   getStatus(): RelayStatus {
@@ -80,16 +120,56 @@ export class LocalModelRelay {
     this.onStatus?.(next)
   }
 
-  /** Called when the user signs in/out or updates local provider API keys. */
+  /** Called when the user signs in/out or updates local provider API keys or CLI models. */
   syncAuth(token: string | null): void {
     const normalized = token?.trim() || null
     const changed = normalized !== this.token
     this.token = normalized
+    const seq = ++this.syncSeq
     if (this.disposed) return
-    if (!this.token || !this.store.hasAnyConfiguredKey()) {
+    if (!this.token) {
       this.disconnect()
       return
     }
+    if (this.store.hasAnyConfiguredKey()) {
+      this.ensureConnected(changed)
+      return
+    }
+    if (!this.hasLocalCliEnabled) {
+      this.disconnect()
+      return
+    }
+    let result: Promise<boolean> | boolean
+    try {
+      result = this.hasLocalCliEnabled()
+    } catch {
+      this.disconnect()
+      return
+    }
+    if (typeof result === "boolean") {
+      if (result) {
+        this.ensureConnected(changed)
+      } else {
+        this.disconnect()
+      }
+      return
+    }
+    void Promise.resolve(result)
+      .then((enabled) => {
+        if (this.disposed || seq !== this.syncSeq || !this.token) return
+        if (enabled) {
+          this.ensureConnected(changed)
+        } else {
+          this.disconnect()
+        }
+      })
+      .catch(() => {
+        if (this.disposed || seq !== this.syncSeq) return
+        this.disconnect()
+      })
+  }
+
+  private ensureConnected(changed: boolean): void {
     if (changed || !this.ws || this.ws.readyState === WebSocket.CLOSED) {
       this.reconnectDelayMs = 1500
       this.connect()
@@ -102,7 +182,17 @@ export class LocalModelRelay {
 
   dispose(): void {
     this.disposed = true
+    this.syncSeq += 1
     this.disconnect()
+  }
+
+  private cancelActiveCliTurns(): void {
+    const pending = [...this.activeCliRequests]
+    this.activeCliRequests.clear()
+    for (const requestId of pending) {
+      this.onCliTurnCancel?.(requestId)
+    }
+    this.onDisconnect?.()
   }
 
   private disconnect(): void {
@@ -112,6 +202,8 @@ export class LocalModelRelay {
     }
     for (const ac of this.inFlight.values()) ac.abort()
     this.inFlight.clear()
+    const hadActiveCli = this.activeCliRequests.size > 0
+    const hadWs = this.ws !== null
     if (this.ws) {
       const sock = this.ws
       this.ws = null
@@ -120,6 +212,9 @@ export class LocalModelRelay {
       } catch {
         // Ignore close errors.
       }
+    }
+    if (hadActiveCli || hadWs) {
+      this.cancelActiveCliTurns()
     }
     this.setStatus({ state: "disconnected" })
   }
@@ -131,12 +226,14 @@ export class LocalModelRelay {
       this.reconnectTimer = null
     }
     if (this.ws) {
+      const prev = this.ws
+      this.ws = null
       try {
-        this.ws.close()
+        prev.close()
       } catch {
         // Ignore
       }
-      this.ws = null
+      this.cancelActiveCliTurns()
     }
 
     this.setStatus({ state: "connecting" })
@@ -167,6 +264,42 @@ export class LocalModelRelay {
         const cancel = msg as unknown as RelayCancelMessage
         this.inFlight.get(cancel.requestId)?.abort()
         this.inFlight.delete(cancel.requestId)
+      } else if (msg.type === "cli_turn_start") {
+        const cliReq = msg as unknown as CliTurnStartMessage
+        if (cliReq.requestId) {
+          this.activeCliRequests.add(cliReq.requestId)
+        }
+        const send = (payload: Record<string, unknown>) => {
+          if (payload.type === "cli_turn_end" && typeof payload.requestId === "string") {
+            this.activeCliRequests.delete(payload.requestId)
+          }
+          this.sendJson(payload)
+        }
+        if (this.onCliTurnStart) {
+          void this.onCliTurnStart(cliReq, send)
+            .catch((err) => {
+              const message = err instanceof Error ? err.message : "Local CLI turn failed"
+              send({
+                type: "cli_turn_end",
+                requestId: cliReq.requestId,
+                stopReason: "error",
+                error: message,
+              })
+            })
+            .finally(() => {
+              if (cliReq.requestId) {
+                this.activeCliRequests.delete(cliReq.requestId)
+              }
+            })
+        } else if (cliReq.requestId) {
+          this.activeCliRequests.delete(cliReq.requestId)
+        }
+      } else if (msg.type === "cli_turn_cancel") {
+        const requestId = String(msg.requestId || "")
+        if (requestId) {
+          this.activeCliRequests.delete(requestId)
+          this.onCliTurnCancel?.(requestId)
+        }
       }
     })
 
@@ -175,6 +308,7 @@ export class LocalModelRelay {
       this.ws = null
       for (const ac of this.inFlight.values()) ac.abort()
       this.inFlight.clear()
+      this.cancelActiveCliTurns()
       if (this.disposed || !this.token) {
         this.setStatus({ state: "disconnected" })
         return

@@ -47,6 +47,7 @@ import { ClaudeSessionRunner } from "./sessions/claudeRunner"
 import { AuthorizedFoldersStore, DesktopMcpToolProvider } from "./sessions/desktopTools"
 import { LocalMcpBridge } from "./sessions/localMcpBridge"
 import { ProjectMcpKeyStore } from "./sessions/projectKeys"
+import { RelayCliExecutor } from "./sessions/relayCliExecutor"
 import { LocalSessionService } from "./sessions/service"
 import type { DesktopAgentStreamEvent } from "./sessions/types"
 import { AutomationScheduler } from "./tasks/scheduler"
@@ -74,6 +75,7 @@ let services: {
   models: LocalProviderStore
   cliModels: LocalCliModelStore
   relay: LocalModelRelay
+  relayCliExecutor: RelayCliExecutor
   projectKeys: ProjectMcpKeyStore
   folders: AuthorizedFoldersStore
   extensionBridge: ExtensionBridgeServer
@@ -577,7 +579,10 @@ function startServices(): void {
   })
   const scheduler = new AutomationScheduler({ ledger, tasks })
   const notifyModels = () => {
-    if (!quitting && services) sendToPage(IPC.modelsChanged, { relay: services.relay.getStatus() })
+    if (!quitting && services) {
+      services.relay.refreshConnection()
+      sendToPage(IPC.modelsChanged, { relay: services.relay.getStatus() })
+    }
   }
   const models = new LocalProviderStore({ dataDir, cipher, onChanged: notifyModels })
   const cliModels = new LocalCliModelStore({
@@ -586,13 +591,6 @@ function startServices(): void {
     runner,
     shellEnv: () => (shellEnv ??= loginShellEnv()),
     onChanged: notifyModels,
-  })
-  const relay = new LocalModelRelay({
-    apiOrigin: config.apiOrigin,
-    store: models,
-    onStatus: (status) => {
-      if (!quitting && services) sendToPage(IPC.modelsChanged, { relay: status })
-    },
   })
   const projectKeys = new ProjectMcpKeyStore({
     dataDir,
@@ -628,6 +626,29 @@ function startServices(): void {
   })
   const sessionsRoot = join(dataDir, "local-sessions")
   mkdirSync(sessionsRoot, { recursive: true, mode: 0o700 })
+  const relayCliExecutor = new RelayCliExecutor({
+    apiOrigin: config.apiOrigin,
+    cliStore: cliModels,
+    mcpBridge,
+    acpClient,
+    claudeRunner,
+    capabilities,
+    folders,
+    sessionsRoot,
+    onVersionUpdated: (projectId, versionRef) =>
+      emitAgentEvent({ type: "workbench_version_updated", projectId, versionRef }),
+  })
+  const relay = new LocalModelRelay({
+    apiOrigin: config.apiOrigin,
+    store: models,
+    hasLocalCliEnabled: () => cliModels.hasAnyEnabledCliModel(),
+    onCliTurnStart: (req, send) => relayCliExecutor.handleStart(req, send),
+    onCliTurnCancel: (requestId) => relayCliExecutor.handleCancel(requestId),
+    onDisconnect: () => relayCliExecutor.cancelAll(),
+    onStatus: (status) => {
+      if (!quitting && services) sendToPage(IPC.modelsChanged, { relay: status })
+    },
+  })
   const sessions = new LocalSessionService({
     ledger,
     cliStore: cliModels,
@@ -660,6 +681,7 @@ function startServices(): void {
     models,
     cliModels,
     relay,
+    relayCliExecutor,
     projectKeys,
     folders,
     extensionBridge,
@@ -684,10 +706,15 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shutdown === "pending") return
   shutdown = "pending"
-  const { tasks, scheduler, ledger, relay, extensionBridge, browser, sessions } = services
+  const { tasks, scheduler, ledger, relay, relayCliExecutor, extensionBridge, browser, sessions } = services
   scheduler.stop()
   browser.dispose()
   extensionBridge.dispose()
+  try {
+    relayCliExecutor.dispose()
+  } catch {
+    // Closing relay CLI executor must never block quitting.
+  }
   const finish = () => {
     if (shutdown === "done") return
     try {

@@ -1,0 +1,680 @@
+"""Desktop local CLI loop (agy / claude-code) bridged onto the shared Rookie Chat layer.
+
+Keeps Rookie's canonical system prompt (``video_editor.j2``), ``round_assembler``,
+``tools`` (verbatim names and schemas), ``turn.execute()``, ``on_interim_prose``,
+``on_delta``, and ``on_loop_event`` semantics identical to ``ToolLoopAgent.call_loop``.
+MCP is strictly the wire protocol between the Desktop CLI process and this turn.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import time
+import uuid
+from collections import deque
+from collections.abc import Awaitable, Callable
+from typing import Any
+from uuid import UUID
+
+import structlog
+from pydantic import BaseModel, ValidationError
+
+from app.agents.tool_loop import (
+    ChatTool,
+    ContextSnapshot,
+    ContextUsage,
+    LoopExecute,
+    LoopResult,
+    ReadAccepted,
+    ReadExecuting,
+    RoundAssembly,
+    TerminalAccepted,
+    TerminalRefusal,
+    ToolObservation,
+    ToolRejected,
+    _context_capacity,
+    _unwrap_item_dialect,
+    compact_json_schema,
+)
+from app.agents.tool_progress import bind_progress
+from app.platform.desktop_relay import (
+    DesktopRelayHub,
+    desktop_relay_hub,
+    register_cli_mcp,
+    unregister_cli_mcp,
+)
+from app.providers.llm.base import LLMError, LocalLlmBinding
+
+logger = structlog.get_logger()
+
+_Hook = Callable[..., Awaitable[None] | None]
+
+_PRIOR_DIALOGUE_CHAR_BUDGET = 8000
+_TURN_END_TIMEOUT_SECONDS = 900.0
+_REFRESH_AFTER_TOOLS = frozenset(
+    {
+        "submit_proposal",
+        "render_style_frames",
+        "record_creative_decision",
+        "configure_timeline",
+        "insert_program",
+        "insert_visual",
+        "update_visual",
+        "insert_text",
+        "edit_text",
+        "remove_clip",
+        "set_color_grade",
+        "set_post_process",
+        "insert_adjustment",
+        "set_transition",
+        "set_clip_speed",
+        "set_mask",
+        "animate_object",
+        "set_layer_order",
+        "edit_audio_clip",
+        "insert_audio",
+        "insert_sfx",
+        "prepare_video_materials",
+        "import_stock_media",
+        "capture_web",
+        "resolve_pending_question",
+    }
+)
+
+
+async def _invoke(hook: _Hook | None, *args: Any) -> None:
+    if hook is None:
+        return
+    result = hook(*args)
+    if inspect.isawaitable(result):
+        await result
+
+
+async def _maybe_await(value: Any) -> Any:
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+def _parse_data_url(data_url: str | None) -> tuple[str, str] | None:
+    if not isinstance(data_url, str) or not data_url.startswith("data:") or ";base64," not in data_url:
+        return None
+    header, b64 = data_url.split(";base64,", 1)
+    mime = header[5:] or "image/jpeg"
+    if not b64:
+        return None
+    return mime, b64
+
+
+def _extract_images(media_items: tuple[Any, ...] | list[Any]) -> list[dict[str, str]]:
+    images: list[dict[str, str]] = []
+    for item in media_items or ():
+        parsed = _parse_data_url(getattr(item, "data_url", None))
+        if parsed is None:
+            continue
+        mime, b64 = parsed
+        if not mime.startswith("image/"):
+            continue
+        entry: dict[str, str] = {"mimeType": mime, "dataBase64": b64}
+        caption = getattr(item, "caption", None)
+        if isinstance(caption, str) and caption.strip():
+            entry["caption"] = caption.strip()
+        images.append(entry)
+    return images
+
+
+def _content_to_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "\n".join(parts)
+    return str(content) if content is not None else ""
+
+
+def _build_user_prompt(
+    snapshot: ContextSnapshot | None,
+    assembly: RoundAssembly,
+    dialogue: list[dict[str, Any]] | None,
+) -> str:
+    sections: list[str] = []
+    if snapshot is not None and assembly.include_project_context and snapshot.text:
+        sections.append(snapshot.text.strip())
+    if assembly.context:
+        sections.append(assembly.context.strip())
+
+    messages = dialogue or []
+    if len(messages) > 1:
+        prior = messages[:-1]
+        recap_lines: list[str] = []
+        remaining = _PRIOR_DIALOGUE_CHAR_BUDGET
+        for msg in reversed(prior):
+            role = str(msg.get("role") or "user").upper()
+            text = _content_to_text(msg.get("content")).strip()
+            if not text:
+                continue
+            clipped = text if len(text) <= 1200 else f"{text[:1197]}..."
+            line = f"{role}: {clipped}"
+            if len(line) > remaining:
+                break
+            recap_lines.append(line)
+            remaining -= len(line)
+        if recap_lines:
+            recap_lines.reverse()
+            sections.append("## Prior Conversation\n" + "\n".join(recap_lines))
+
+    if messages:
+        current_text = _content_to_text(messages[-1].get("content")).strip()
+        if current_text:
+            sections.append(current_text)
+
+    return "\n\n".join(part for part in sections if part)
+
+
+def _mcp_tool_specs(tools: list[ChatTool]) -> list[dict[str, Any]]:
+    specs: list[dict[str, Any]] = []
+    for tool in tools:
+        schema = (
+            compact_json_schema(tool.params_model.model_json_schema())
+            if tool.params_model is not None
+            else {"type": "object", "properties": {}}
+        )
+        specs.append(
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "inputSchema": schema,
+            }
+        )
+    return specs
+
+
+def _observation_to_mcp_content(obs: ToolObservation) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": obs.text or ("ok" if obs.ok else "failed")}]
+    for img in getattr(obs, "images", ()) or ():
+        parsed = _parse_data_url(getattr(img, "data_url", None))
+        if parsed is None:
+            continue
+        mime, b64 = parsed
+        if not mime.startswith("image/"):
+            continue
+        blocks.append({"type": "image", "mimeType": mime, "data": b64})
+        caption = getattr(img, "caption", None)
+        if isinstance(caption, str) and caption.strip():
+            blocks.append({"type": "text", "text": caption.strip()})
+    return blocks
+
+
+def _jsonrpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _jsonrpc_err(req_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _format_validation_error(exc: ValidationError) -> str:
+    errors = exc.errors(include_input=False, include_context=False, include_url=False)[:8]
+    parts = []
+    for err in errors:
+        loc = ".".join(str(p) for p in err.get("loc") or ())
+        msg = err.get("msg") or "invalid value"
+        parts.append(f"{loc}: {msg}" if loc else str(msg))
+    return "; ".join(parts) or str(exc)
+
+
+async def run_desktop_cli_loop(
+    execute: LoopExecute,
+    *,
+    dialogue: list[dict[str, Any]] | None = None,
+    tools: list[ChatTool],
+    round_assembler: Callable[..., RoundAssembly],
+    local_binding: LocalLlmBinding,
+    reasoning_effort: str | None = None,
+    conversation_id: UUID | None = None,
+    project_id: UUID | None = None,
+    on_delta: _Hook | None = None,
+    on_reasoning: _Hook | None = None,
+    on_tool_call: _Hook | None = None,
+    on_interim_prose: _Hook | None = None,
+    on_loop_event: _Hook | None = None,
+    refresh_context: Callable[[], Awaitable[ContextSnapshot]] | None = None,
+    on_context_event: _Hook | None = None,
+    relay_hub: DesktopRelayHub | None = None,
+) -> LoopResult:
+    """Execute one Rookie Chat turn via the user's Desktop local CLI over MCP."""
+    del on_reasoning, on_context_event  # Accepted for signature parity with call_loop.
+
+    hub = relay_hub if relay_hub is not None else desktop_relay_hub
+    snapshot: ContextSnapshot | None = (
+        await _maybe_await(refresh_context()) if refresh_context is not None else None
+    )
+
+    iterations = 0
+    interim_proses_sent = 0
+    version_saved = False
+
+    assembly: RoundAssembly = await _maybe_await(
+        round_assembler(
+            tools=tools,
+            snapshot=snapshot,
+            iteration=0,
+            interim_prose_count=0,
+            new_result=False,
+            new_result_tool=None,
+            version_saved=False,
+        )
+    )
+
+    offered_tools = list(assembly.tools)
+    tools_by_name: dict[str, ChatTool] = {tool.name: tool for tool in offered_tools}
+    mcp_tools = _mcp_tool_specs(offered_tools)
+
+    media_items: list[Any] = []
+    if snapshot is not None and assembly.include_project_context and snapshot.images:
+        media_items.extend(snapshot.images)
+    if assembly.media:
+        media_items.extend(assembly.media)
+    images = _extract_images(media_items)
+    user_prompt = _build_user_prompt(snapshot, assembly, dialogue)
+
+    calls: list[str] = []
+    observations: list[tuple[str, bool]] = []
+    rejections: list[ToolRejected] = []
+    context_usage: ContextUsage | None = None
+    terminal_tool: str | None = None
+    terminal_params: BaseModel | None = None
+    ended_by: str | None = None
+    refusal_facts: dict[str, Any] | None = None
+
+    segment_prose = ""
+    emitted_prose = ""
+    stop_requested = False
+    finished = False
+    request_id: str | None = None
+    pending_turn: Any = None
+    buffered_events: deque[dict[str, Any] | Exception | None] = deque()
+    tool_lock = asyncio.Lock()
+    cancel_tasks: set[asyncio.Task[None]] = set()
+
+    def _drain_pending_deltas() -> None:
+        nonlocal segment_prose
+        if pending_turn is None or stop_requested:
+            return
+        while True:
+            try:
+                queued = pending_turn.events.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if isinstance(queued, dict) and queued.get("type") == "cli_text_delta":
+                fragment = queued.get("text")
+                if not isinstance(fragment, str):
+                    fragment = queued.get("delta") if isinstance(queued.get("delta"), str) else ""
+                if fragment:
+                    segment_prose += fragment
+            else:
+                buffered_events.append(queued)
+
+    def _schedule_cancel() -> None:
+        if request_id is None:
+            return
+        task = asyncio.create_task(hub.cancel_cli_turn(local_binding.user_id, request_id))
+        cancel_tasks.add(task)
+        task.add_done_callback(cancel_tasks.discard)
+
+    async def _flush_interim_prose() -> str:
+        nonlocal segment_prose, emitted_prose, interim_proses_sent
+        note_text = segment_prose.strip()
+        if not note_text:
+            return ""
+        if assembly.project_reply is not None:
+            note_text = assembly.project_reply(note_text).strip()
+        if note_text and on_interim_prose is not None:
+            await _invoke(on_interim_prose, note_text)
+            interim_proses_sent += 1
+        segment_prose = ""
+        emitted_prose = ""
+        return note_text
+
+    async def _refresh_assembly(new_result_tool: str, new_result_ok: bool) -> None:
+        nonlocal snapshot, assembly
+        if refresh_context is not None:
+            snapshot = await _maybe_await(refresh_context())
+        assembly = await _maybe_await(
+            round_assembler(
+                tools=tools,
+                snapshot=snapshot,
+                iteration=iterations,
+                interim_prose_count=interim_proses_sent,
+                new_result=new_result_ok,
+                new_result_tool=new_result_tool if new_result_ok else None,
+                version_saved=version_saved,
+            )
+        )
+        for t in assembly.tools:
+            tools_by_name.setdefault(t.name, t)
+
+    async def _handle_mcp(body: dict[str, Any]) -> dict[str, Any] | None:
+        nonlocal iterations, version_saved, stop_requested
+        nonlocal terminal_tool, terminal_params, ended_by, refusal_facts
+
+        req_id = body.get("id")
+        method = body.get("method")
+        params = body.get("params") if isinstance(body.get("params"), dict) else {}
+
+        if isinstance(method, str) and method.startswith("notifications/"):
+            return None
+
+        if method == "initialize":
+            return _jsonrpc_ok(
+                req_id,
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "rookie-turn", "version": "1.0"},
+                },
+            )
+
+        if method == "tools/list":
+            return _jsonrpc_ok(req_id, {"tools": mcp_tools})
+
+        if method == "ping":
+            return _jsonrpc_ok(req_id, {})
+
+        if method != "tools/call":
+            return _jsonrpc_err(req_id, -32601, f"Method not found: {method}")
+
+        tool_name = params.get("name")
+        arguments = params.get("arguments")
+        if not isinstance(tool_name, str) or not tool_name:
+            return _jsonrpc_err(req_id, -32602, "Missing tool name")
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, dict):
+            return _jsonrpc_ok(
+                req_id,
+                {"content": [{"type": "text", "text": "Tool arguments must be a JSON object."}], "isError": True},
+            )
+
+        async with tool_lock:
+            started = time.monotonic()
+            if stop_requested:
+                return _jsonrpc_ok(
+                    req_id,
+                    {
+                        "content": [{"type": "text", "text": "Turn already completed. Stop calling tools."}],
+                        "isError": True,
+                    },
+                )
+
+            tool = tools_by_name.get(tool_name)
+            _drain_pending_deltas()
+            if (
+                tool is not None
+                and not tool.terminal
+                and tool.name != "submit_proposal"
+                and segment_prose.strip()
+            ):
+                await _flush_interim_prose()
+
+            if tool is None:
+                duration_ms = max(0, int((time.monotonic() - started) * 1000))
+                rej = ToolRejected(
+                    kind="unknown_tool",
+                    tool_name=tool_name,
+                    iteration=iterations,
+                    detail=None,
+                    duration_ms=duration_ms,
+                )
+                rejections.append(rej)
+                await _invoke(on_loop_event, rej)
+                return _jsonrpc_ok(
+                    req_id,
+                    {
+                        "content": [{"type": "text", "text": f"Unknown tool: {tool_name}"}],
+                        "isError": True,
+                    },
+                )
+
+            validated: BaseModel | None = None
+            if tool.params_model is not None:
+                schema = tool.params_model.model_json_schema()
+                unwrapped = _unwrap_item_dialect(arguments, schema)
+                try:
+                    validated = tool.params_model.model_validate(unwrapped)
+                except ValidationError as exc:
+                    duration_ms = max(0, int((time.monotonic() - started) * 1000))
+                    detail = _format_validation_error(exc)
+                    rej = ToolRejected(
+                        kind="params_validation",
+                        tool_name=tool.name,
+                        iteration=iterations,
+                        detail=detail,
+                        duration_ms=duration_ms,
+                    )
+                    rejections.append(rej)
+                    await _invoke(on_loop_event, rej)
+                    return _jsonrpc_ok(
+                        req_id,
+                        {
+                            "content": [{"type": "text", "text": f"Invalid arguments for {tool.name}: {detail}"}],
+                            "isError": True,
+                        },
+                    )
+
+            call_id = f"cli_{uuid.uuid4().hex[:12]}"
+            iterations += 1
+            calls.append(tool.name)
+            await _invoke(on_tool_call, tool.name)
+            if not tool.terminal:
+                await _invoke(
+                    on_loop_event,
+                    ReadExecuting(tool_name=tool.name, params=validated, call_id=call_id),
+                )
+
+            speech_arg = segment_prose.strip() if tool.terminal else ""
+            with bind_progress(call_id, None):
+                raw_res = await execute(tool.name, validated, speech_arg)
+
+            duration_ms = max(0, int((time.monotonic() - started) * 1000))
+
+            if isinstance(raw_res, TerminalRefusal):
+                rej = ToolRejected(
+                    kind="execute_guardrail",
+                    tool_name=tool.name,
+                    iteration=iterations - 1,
+                    detail=raw_res.reason,
+                    duration_ms=duration_ms,
+                )
+                rejections.append(rej)
+                await _invoke(on_loop_event, rej)
+                ended_by = tool.name
+                refusal_facts = raw_res.facts
+                stop_requested = True
+                _schedule_cancel()
+                return _jsonrpc_ok(
+                    req_id,
+                    {
+                        "content": [{"type": "text", "text": raw_res.reason}],
+                        "isError": True,
+                    },
+                )
+
+            if raw_res is None:
+                await _invoke(on_loop_event, TerminalAccepted(tool_name=tool.name))
+                terminal_tool = tool.name
+                terminal_params = validated
+                stop_requested = True
+                _schedule_cancel()
+                return _jsonrpc_ok(
+                    req_id,
+                    {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": '{"ok": true, "turn_complete": true, "note": "Accepted. End your turn now without further output."}',
+                            }
+                        ],
+                        "isError": False,
+                    },
+                )
+
+            if isinstance(raw_res, str):
+                rej = ToolRejected(
+                    kind="execute_guardrail",
+                    tool_name=tool.name,
+                    iteration=iterations - 1,
+                    detail=raw_res[:500],
+                    duration_ms=duration_ms,
+                )
+                rejections.append(rej)
+                await _invoke(on_loop_event, rej)
+                return _jsonrpc_ok(
+                    req_id,
+                    {
+                        "content": [{"type": "text", "text": raw_res}],
+                        "isError": True,
+                    },
+                )
+
+            if isinstance(raw_res, ToolObservation):
+                await _invoke(
+                    on_loop_event,
+                    ReadAccepted(
+                        tool_name=tool.name,
+                        ok=raw_res.ok,
+                        awaiting_authorization=raw_res.awaiting_authorization,
+                        receipt=raw_res.receipt,
+                    ),
+                )
+                observations.append((tool.name, raw_res.ok))
+                if raw_res.version_saved:
+                    version_saved = True
+                if raw_res.version_saved or tool.name in _REFRESH_AFTER_TOOLS:
+                    await _refresh_assembly(tool.name, raw_res.ok)
+                if raw_res.stop_after_observation:
+                    stop_requested = True
+                    _schedule_cancel()
+                return _jsonrpc_ok(
+                    req_id,
+                    {
+                        "content": _observation_to_mcp_content(raw_res),
+                        "isError": not raw_res.ok,
+                    },
+                )
+
+            return _jsonrpc_ok(
+                req_id,
+                {"content": [{"type": "text", "text": str(raw_res)}], "isError": False},
+            )
+
+    turn_token = register_cli_mcp(_handle_mcp)
+    try:
+        payload: dict[str, Any] = {
+            "provider": local_binding.provider,
+            "model": local_binding.model,
+            "effort": reasoning_effort,
+            "reasoningEffort": reasoning_effort,
+            "systemPrompt": assembly.system,
+            "userPrompt": user_prompt,
+            "images": images,
+            "mcpToken": turn_token,
+            "mcpPath": f"/api/v1/desktop/cli-mcp/{turn_token}",
+            "toolNames": [t["name"] for t in mcp_tools],
+            "conversationId": str(conversation_id) if conversation_id is not None else None,
+            "projectId": str(project_id) if project_id is not None else None,
+        }
+        request_id, pending = await hub.start_cli_turn(local_binding.user_id, payload)
+        pending_turn = pending
+
+        async with asyncio.timeout(_TURN_END_TIMEOUT_SECONDS):
+            while True:
+                if buffered_events:
+                    event = buffered_events.popleft()
+                else:
+                    event = await pending.events.get()
+                if event is None:
+                    finished = True
+                    break
+                if isinstance(event, Exception):
+                    if stop_requested:
+                        finished = True
+                        break
+                    raise event
+
+                ev_type = event.get("type")
+                if ev_type == "cli_text_delta":
+                    if stop_requested:
+                        continue
+                    fragment = event.get("text")
+                    if not isinstance(fragment, str):
+                        fragment = event.get("delta") if isinstance(event.get("delta"), str) else ""
+                    if not fragment:
+                        continue
+                    segment_prose += fragment
+                    safe = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
+                    if assembly.project_final is not None:
+                        safe = assembly.project_final(safe, False)
+                    if safe.startswith(emitted_prose) and len(safe) > len(emitted_prose):
+                        await _invoke(on_delta, safe[len(emitted_prose):])
+                        emitted_prose = safe
+                elif ev_type == "cli_usage":
+                    raw_input = event.get("inputTokens")
+                    if not isinstance(raw_input, (int, float)):
+                        raw_input = event.get("input_tokens") or 0
+                    raw_cap = event.get("capacity")
+                    capacity = int(raw_cap) if isinstance(raw_cap, (int, float)) else _context_capacity(local_binding.model)
+                    context_usage = ContextUsage(
+                        input_tokens=max(0, int(raw_input)),
+                        estimated=False,
+                        capacity=capacity,
+                    )
+                    await _invoke(on_loop_event, context_usage)
+                elif ev_type == "cli_tool_event":
+                    logger.debug("desktop_cli_tool_event", request_id=request_id, provider=local_binding.provider)
+                elif ev_type == "cli_turn_end":
+                    err = event.get("error")
+                    finished = True
+                    if err and not stop_requested:
+                        raise LLMError(str(err), user_key="provider_unavailable")
+                    break
+    except TimeoutError as exc:
+        raise LLMError(
+            "Timed out waiting for Rookie Desktop local CLI response.",
+            user_key="provider_unavailable",
+        ) from exc
+    finally:
+        unregister_cli_mcp(turn_token)
+        if not finished and request_id is not None:
+            await hub.cancel_cli_turn(local_binding.user_id, request_id)
+        if cancel_tasks:
+            await asyncio.gather(*cancel_tasks, return_exceptions=True)
+
+    final_prose = segment_prose.strip()
+    if not stop_requested:
+        projected = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
+        if assembly.project_final is not None:
+            projected = assembly.project_final(projected, True)
+            if projected.startswith(emitted_prose) and len(projected) > len(emitted_prose):
+                await _invoke(on_delta, projected[len(emitted_prose):])
+                emitted_prose = projected
+        final_prose = projected.strip()
+
+    return LoopResult(
+        prose=final_prose,
+        tool_name=terminal_tool,
+        params=terminal_params,
+        iterations=max(1, iterations),
+        calls=calls,
+        exhausted=False,
+        version_saved=version_saved,
+        ended_by=ended_by,
+        refusal_facts=refusal_facts,
+        context_usage=context_usage,
+        observations=observations,
+        rejections=rejections,
+    )

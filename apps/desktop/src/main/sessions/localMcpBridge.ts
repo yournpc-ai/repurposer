@@ -12,6 +12,8 @@ interface BridgeSessionRoute {
   projectId: string
   sessionDir: string
   framesDir: string
+  upstreamUrl?: string
+  upstreamToken?: string
   lastVersionId?: string
   onVersionUpdated?: (ref: WorkbenchVersionRef) => void
 }
@@ -104,7 +106,11 @@ export class LocalMcpBridge {
     sessionDir?: string
     framesDir: string
     onVersionUpdated?: (ref: WorkbenchVersionRef) => void
-  }): Promise<{ url: string; token: string }> {
+  }): Promise<{
+    url: string
+    token: string
+    setUpstream: (upstreamUrl: string | null, upstreamToken: string | null) => void
+  }> {
     const url = await this.ensureStarted()
     mkdirSync(route.framesDir, { recursive: true, mode: 0o700 })
     const token = randomBytes(24).toString("hex")
@@ -114,7 +120,25 @@ export class LocalMcpBridge {
       framesDir: route.framesDir,
       onVersionUpdated: route.onVersionUpdated,
     })
-    return { url, token }
+    return {
+      url,
+      token,
+      setUpstream: (upstreamUrl: string | null, upstreamToken: string | null) => {
+        this.setSessionUpstream(token, upstreamUrl, upstreamToken)
+      },
+    }
+  }
+
+  setSessionUpstream(token: string, upstreamUrl: string | null, upstreamToken: string | null): void {
+    const route = this.routes.get(token)
+    if (!route) return
+    if (upstreamUrl && upstreamToken) {
+      route.upstreamUrl = upstreamUrl
+      route.upstreamToken = upstreamToken
+    } else {
+      route.upstreamUrl = undefined
+      route.upstreamToken = undefined
+    }
   }
 
   unregisterSession(token: string): void {
@@ -203,12 +227,17 @@ export class LocalMcpBridge {
         return
       }
 
-      let apiKey = await this.keyStore.ensureKey(route.projectId)
-      let upstream = await this.forward(rawBody, apiKey)
-      if (upstream.status === 401) {
-        this.keyStore.invalidate(route.projectId)
-        apiKey = await this.keyStore.ensureKey(route.projectId)
+      let upstream: Response
+      if (route.upstreamUrl && route.upstreamToken) {
+        upstream = await this.forwardTo(route.upstreamUrl, rawBody, route.upstreamToken)
+      } else {
+        let apiKey = await this.keyStore.ensureKey(route.projectId)
         upstream = await this.forward(rawBody, apiKey)
+        if (upstream.status === 401) {
+          this.keyStore.invalidate(route.projectId)
+          apiKey = await this.keyStore.ensureKey(route.projectId)
+          upstream = await this.forward(rawBody, apiKey)
+        }
       }
 
       if (upstream.status === 202) {
@@ -250,10 +279,14 @@ export class LocalMcpBridge {
   }
 
   private forward(body: string, apiKey: string): Promise<Response> {
-    return this.fetchImpl(`${this.apiOrigin}/api/v1/mcp`, {
+    return this.forwardTo(`${this.apiOrigin}/api/v1/mcp`, body, apiKey)
+  }
+
+  private forwardTo(url: string, body: string, token: string): Promise<Response> {
+    return this.fetchImpl(url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Accept: "application/json",
       },
@@ -317,7 +350,7 @@ export class LocalMcpBridge {
     }
   }
 
-  private processToolCallResponse(raw: string, toolName: string, route: BridgeSessionRoute): string {
+  private processToolCallResponse(raw: string, _toolName: string, route: BridgeSessionRoute): string {
     let envelope: Record<string, unknown>
     try {
       envelope = JSON.parse(raw) as Record<string, unknown>
@@ -333,7 +366,7 @@ export class LocalMcpBridge {
     for (const item of content) {
       if (!item || typeof item !== "object") continue
       const block = item as Record<string, unknown>
-      if (block.type === "text" && typeof block.text === "string" && toolName.startsWith("rookie_")) {
+      if (block.type === "text" && typeof block.text === "string") {
         try {
           const data = JSON.parse(block.text) as Record<string, unknown>
           const rawRef = (data.version_ref ?? data.base_ref) as WorkbenchVersionRef | undefined

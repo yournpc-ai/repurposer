@@ -41,6 +41,7 @@ EXCLUDED_EDITOR_TOOLS: frozenset[str] = frozenset(
         "generate_voice",
         "design_voice",
         "extract_subject",
+        "generate_music",
         "insert_sfx",
         "instantiate_template",
         "search_stickers",  # Exposed as rookie_search_stickers in studio_mcp
@@ -185,7 +186,7 @@ async def _resolve_project_base_ref(db: Any, owner: UUID, project_id: UUID) -> d
             Composition.origin_project_id == project_id,
             Composition.current_version_id.is_not(None),
         )
-        .order_by(Composition.updated_at.desc())
+        .order_by(Composition.created_at.desc())
         .limit(1)
     )
     if comp is None or comp.current_version_id is None:
@@ -315,8 +316,8 @@ async def dispatch_editor_bridge(
                 "gender": v.gender,
                 "age_band": v.age_band,
                 "description": v.description,
-                "preview_url": storage.presigned_url(v.preview_s3_key, expires=3600)
-                if getattr(v, "preview_s3_key", None)
+                "preview_url": storage.public_url(voice_key)
+                if (voice_key := getattr(v, "preview_audio_key", None) or getattr(v, "reference_audio_key", None))
                 else None,
             }
             for v in rows

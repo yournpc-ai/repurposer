@@ -38,7 +38,8 @@ def test_validate_and_parse_local_chat_models():
     with pytest.raises(ValueError):
         validate_chat_model("local:evil:gpt-4")
     with pytest.raises(ValueError):
-        validate_chat_model("cli:agy:gemini-4-neon-high")
+        validate_chat_model("cli:evil:gemini-4-neon-high")
+    assert validate_chat_model("cli:agy:gemini-4-neon-high") == "cli:agy:gemini-4-neon-high"
     with pytest.raises(ValueError):
         validate_chat_model("local:openai:bad model with spaces")
 

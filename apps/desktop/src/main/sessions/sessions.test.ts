@@ -212,6 +212,14 @@ test("Single-Owner ACP permission broker enforces rookie_capture_web vs browser_
   assert.equal(evaluateAgyToolPermission({ name: "schedule" }, ctx), false)
   assert.equal(evaluateAgyToolPermission({ name: "call_mcp_tool", rawInput: { ServerName: "other" } }, ctx), false)
   assert.equal(evaluateAgyToolPermission({ name: "view_file", rawInput: { AbsolutePath: "/etc/passwd" } }, ctx), false)
+
+  // Bare MCP tool names allowed via allowedMcpTools or serverName === "rookie"
+  const ctxWithBare = { ...ctx, allowedMcpTools: new Set(["insert_program", "preview"]) }
+  assert.equal(evaluateAgyToolPermission({ name: "insert_program" }, ctxWithBare), true)
+  assert.equal(evaluateAgyToolPermission({ name: "configure_timeline", serverName: "rookie" }, ctx), true)
+  assert.equal(evaluateAgyToolPermission({ name: "configure_timeline", mcpServer: "rookie" }, ctx), true)
+  assert.equal(evaluateAgyToolPermission({ name: "unknown_tool" }, ctxWithBare), false)
+  assert.equal(evaluateAgyToolPermission({ name: "run_command", serverName: "rookie" }, ctxWithBare), false)
 })
 
 test("LocalMcpBridge merges desktop_* tools, runs desktop_upload_local_file, and hot-reloads Studio on any rookie_* version_ref", async () => {
@@ -357,6 +365,131 @@ test("LocalMcpBridge merges desktop_* tools, runs desktop_upload_local_file, and
     await rpc("tools/call", { name: "rookie_insert_text", arguments: {} })
     assert.equal(seenRefs.length, 1)
     assert.equal(seenRefs[0]?.composition_version_id, "cv_text_1")
+  } finally {
+    await bridge.close()
+    ledger.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("LocalMcpBridge routes dynamically to turn-scoped upstream without 401 retry and fires version_ref for bare tool names", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rookie-mcp-turn-"))
+  const framesDir = join(dir, "frames")
+  const ledger = new Ledger(join(dir, "desktop.db"))
+  const folders = new AuthorizedFoldersStore(dir)
+  const desktopTools = new DesktopMcpToolProvider({
+    folders,
+    ledger,
+    shellEnv: async () => ({ PATH: process.env.PATH ?? "" }),
+  })
+
+  let keyStoreCalls = 0
+  const keyStore = new ProjectMcpKeyStore({
+    dataDir: dir,
+    apiOrigin: "http://127.0.0.1:8018",
+    cipher: fakeCipher,
+    fetchImpl: (async () => {
+      keyStoreCalls += 1
+      return new Response(JSON.stringify({ id: "k1", api_key: "rookie_mcp_default_key" }), { status: 201 })
+    }) as typeof fetch,
+  })
+  keyStore.syncAuth("user-jwt")
+
+  const seenRequests: Array<{ url: string; auth: string }> = []
+  let return401OnTurn = false
+  const seenRefs: WorkbenchVersionRef[] = []
+
+  const bridge = new LocalMcpBridge({
+    apiOrigin: "http://127.0.0.1:8018",
+    keyStore,
+    desktopTools,
+    fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+      const targetUrl = String(url)
+      const auth = String((init?.headers as Record<string, string>)?.Authorization ?? "")
+      seenRequests.push({ url: targetUrl, auth })
+      if (return401OnTurn && targetUrl.includes("/turn/")) {
+        return new Response(JSON.stringify({ error: "expired turn token" }), { status: 401 })
+      }
+      const req = JSON.parse(String(init?.body || "{}")) as { id: unknown; method: string }
+      if (req.method === "tools/list") {
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { tools: [{ name: "insert_program" }] } }),
+          { status: 200 },
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: req.id,
+          result: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  version_ref: { composition_id: "c1", composition_version_id: "cv_bare_1" },
+                }),
+              },
+            ],
+            isError: false,
+          },
+        }),
+        { status: 200 },
+      )
+    }) as typeof fetch,
+  })
+
+  try {
+    const { url, token, setUpstream } = await bridge.registerSession({
+      projectId: "proj-turn",
+      framesDir,
+      onVersionUpdated: (ref) => seenRefs.push(ref),
+    })
+
+    const rpc = async (method: string, params?: Record<string, unknown>) => {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) }),
+      })
+      return { status: res.status, json: (await res.json()) as { result?: Record<string, unknown> } }
+    }
+
+    // Set dynamic turn-scoped upstream
+    setUpstream("http://127.0.0.1:8018/api/v1/mcp/turn/abc", "turn_secret_token")
+
+    // tools/list merges desktop_* with turn-scoped tools
+    const listRes = await rpc("tools/list")
+    const names = (listRes.json.result?.tools as Array<{ name: string }>).map((t) => t.name)
+    assert.equal(names.includes("insert_program"), true)
+    assert.equal(names.includes("desktop_list_authorized_folders"), true)
+
+    // Bare tool name (insert_program) triggers onVersionUpdated
+    const callRes = await rpc("tools/call", { name: "insert_program", arguments: {} })
+    assert.equal(callRes.status, 200)
+    assert.equal(seenRefs.length, 1)
+    assert.equal(seenRefs[0]?.composition_version_id, "cv_bare_1")
+    assert.equal(keyStoreCalls, 0)
+    assert.deepEqual(seenRequests[0], {
+      url: "http://127.0.0.1:8018/api/v1/mcp/turn/abc",
+      auth: "Bearer turn_secret_token",
+    })
+
+    // 401 on turn-scoped token does NOT retry via keyStore
+    return401OnTurn = true
+    const errRes = await rpc("tools/call", { name: "insert_program", arguments: {} })
+    assert.equal(errRes.status, 401)
+    assert.equal(keyStoreCalls, 0)
+
+    // Clearing upstream restores default /api/v1/mcp + keyStore path
+    return401OnTurn = false
+    setUpstream(null, null)
+    const defaultRes = await rpc("tools/call", { name: "rookie_insert_text", arguments: {} })
+    assert.equal(defaultRes.status, 200)
+    assert.equal(keyStoreCalls, 1)
+    assert.deepEqual(seenRequests[seenRequests.length - 1], {
+      url: "http://127.0.0.1:8018/api/v1/mcp",
+      auth: "Bearer rookie_mcp_default_key",
+    })
   } finally {
     await bridge.close()
     ledger.close()

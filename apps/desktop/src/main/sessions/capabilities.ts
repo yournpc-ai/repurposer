@@ -19,6 +19,7 @@ export interface AgyPermissionContext {
   authorizedFolders: string[]
   mcpSchemaRoot?: string
   antigravityBrainRoot?: string
+  allowedMcpTools?: ReadonlySet<string>
 }
 
 const DEFAULT_MCP_SCHEMA_ROOT = resolve(join(homedir(), ".gemini", "antigravity-cli", "mcp", "rookie"))
@@ -91,6 +92,10 @@ export function evaluateAgyToolPermission(
   if (name.startsWith("rookie_") || name.startsWith("desktop_")) {
     return true
   }
+  const serverName = String(toolCall.serverName ?? toolCall.mcpServer ?? "").toLowerCase()
+  if (serverName === "rookie" || ctx.allowedMcpTools?.has(name)) {
+    return true
+  }
 
   if (AGY_ALLOWED_NATIVE_TOOLS.has(name)) {
     // Directory browsing tools must stay within authorized folders or session sandbox
@@ -125,6 +130,51 @@ export function buildClaudeToolPolicy(): { allowedTools: string[]; disallowedToo
     allowedTools: ["mcp__rookie__*", "Read", "WebSearch", "WebFetch"],
     disallowedTools: ["Bash", "Write", "Edit", "NotebookEdit", "CronCreate", "CronDelete", "CronList"],
   }
+}
+
+/**
+ * Concise Desktop-only addendum appended after Rookie API's canonical `video_editor.j2` prompt.
+ * Never duplicates director workflow rules; strictly describes the local MCP & CLI tool bridge.
+ */
+export function buildDesktopCliAddendum(options: {
+  provider: ProviderId
+  nativeTools: readonly string[]
+  authorizedFolders: readonly string[]
+}): string {
+  const nativeSet = new Set(options.nativeTools)
+  const hasAgyImageGen = options.provider === "agy" && (nativeSet.size === 0 || nativeSet.has("generate_image"))
+  const hasWebSearch =
+    options.provider === "agy"
+      ? nativeSet.size === 0 || nativeSet.has("search_web")
+      : nativeSet.size === 0 || nativeSet.has("WebSearch")
+
+  const lines: string[] = [
+    "## Rookie Desktop Connection",
+    'You are connected to Rookie Studio through the "rookie" MCP server.',
+    '- All Rookie Studio tools (`ask_user`, `render_style_frames`, `submit_proposal`, `update_focus`, `update_steps`, `load_skill`, `configure_timeline`, `insert_*`, `preview`, `review_video`, `export_video`, etc.) are connected directly on "rookie" by their exact names.',
+    '- Desktop local tools are also available on "rookie": `desktop_list_authorized_folders`, `desktop_scan_folder`, `desktop_probe_local_media`, `desktop_extract_local_frames`, `desktop_upload_local_file`, `desktop_list_leads`, and `desktop_notify`.',
+  ]
+
+  if (hasAgyImageGen) {
+    lines.push(
+      "- For custom still visuals, you may use native `generate_image` (Nano Banana, 0 Rookie credits) and ingest the generated file with `desktop_upload_local_file` before placing it on the timeline.",
+    )
+  }
+  if (hasWebSearch) {
+    lines.push(
+      options.provider === "agy"
+        ? "- Use native `search_web` / `read_url_content` for factual web research. NEVER use `browser_*` tools (use `capture_web` instead) or shell/file-write tools (`run_command`, `write_to_file`)."
+        : "- Use native `WebSearch` / `WebFetch` for factual web research. NEVER use shell/file-write tools (`Bash`, `Write`, `Edit`).",
+    )
+  } else if (options.provider === "agy") {
+    lines.push(
+      "- NEVER use `browser_*` tools (use `capture_web` instead) or shell/file-write tools (`run_command`, `write_to_file`).",
+    )
+  }
+  if (options.authorizedFolders.length > 0) {
+    lines.push(`- Authorized local media folders: ${options.authorizedFolders.join(", ")}.`)
+  }
+  return lines.join("\n")
 }
 
 export function buildDirectorSystemPrompt(options: {

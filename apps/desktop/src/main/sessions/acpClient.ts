@@ -51,6 +51,7 @@ export class AgyAcpClient {
   private readonly pending = new Map<number, PendingRpc>()
   private readonly updateListeners = new Map<string, (update: Record<string, unknown>) => void>()
   private readonly sessionWorkDirs = new Map<string, string>()
+  private readonly sessionAllowedMcpTools = new Map<string, ReadonlySet<string>>()
 
   constructor(private readonly options: AgyAcpClientOptions) {}
 
@@ -186,6 +187,7 @@ export class AgyAcpClient {
     return evaluateAgyToolPermission(toolCall, {
       sessionDir,
       authorizedFolders: this.options.getAuthorizedFolders?.() ?? [],
+      allowedMcpTools: this.sessionAllowedMcpTools.get(sessionId),
     })
   }
 
@@ -223,6 +225,7 @@ export class AgyAcpClient {
     mcpUrl: string
     mcpToken: string
     systemPromptAppend: string
+    allowedMcpTools?: ReadonlySet<string>
   }): Promise<string> {
     await this.ensureReady()
     const res = await this.request<{ sessionId?: string }>("session/new", {
@@ -247,12 +250,19 @@ export class AgyAcpClient {
       throw new Error("Antigravity ACP did not return a sessionId.")
     }
     this.sessionWorkDirs.set(res.sessionId, input.cwd)
+    if (input.allowedMcpTools) {
+      this.sessionAllowedMcpTools.set(res.sessionId, input.allowedMcpTools)
+    }
     return res.sessionId
   }
 
   async setModel(sessionId: string, modelId: string): Promise<void> {
     await this.ensureReady()
     await this.request("session/set_model", { sessionId, modelId })
+  }
+
+  setAllowedMcpTools(sessionId: string, allowedMcpTools: ReadonlySet<string>): void {
+    this.sessionAllowedMcpTools.set(sessionId, allowedMcpTools)
   }
 
   async prompt(
@@ -287,6 +297,7 @@ export class AgyAcpClient {
 
   closeSession(sessionId: string): void {
     this.sessionWorkDirs.delete(sessionId)
+    this.sessionAllowedMcpTools.delete(sessionId)
     this.updateListeners.delete(sessionId)
     if (!this.proc?.stdin?.writable) return
     void this.request("session/close", { sessionId }).catch(() => {})
@@ -298,6 +309,7 @@ export class AgyAcpClient {
     this.readyPromise = null
     this.updateListeners.clear()
     this.sessionWorkDirs.clear()
+    this.sessionAllowedMcpTools.clear()
     for (const p of this.pending.values()) p.reject(new Error("ACP client disposed"))
     this.pending.clear()
     if (child && !child.killed) {

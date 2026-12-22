@@ -2235,6 +2235,10 @@ async def run_plan_turn(
     # unavailable, never an arbitrary ID absent from the project context.
     unavailable_pins = [str(uid) for uid in sorted(mentioned_ids) if str(uid) not in asset_mentions]
 
+    from app.providers.llm.base import current_local_llm, current_reasoning_effort
+
+    local_binding = current_local_llm()
+
     def assemble_round(**facts):
         import hashlib
         from app.chat.service import INTERACTION_POLICY_VERSION
@@ -2320,7 +2324,10 @@ async def run_plan_turn(
         if hidden_tools:
             assembly = replace(assembly, tools=[t for t in assembly.tools if t.name not in hidden_tools])
         try:
-            model_name = get_llm_client().model
+            if local_binding is not None and local_binding.kind == "cli":
+                model_name = local_binding.full_id
+            else:
+                model_name = get_llm_client().model
         except Exception:  # noqa: BLE001
             model_name = None
         turn._last_eval_meta = {
@@ -2351,27 +2358,49 @@ async def run_plan_turn(
         return opening_history
 
     available_tools = [*intent_router.tools, *context_tools]
+    selected_tools = tools_for_bound_skill(available_tools, turn.explicit_skill, has_template=bool(template_reference))
 
-    result = await intent_router.call_loop(
-        turn.execute,
-        dialogue=dialogue,
-        speech_language_hint=speech_language,
-        tools=tools_for_bound_skill(available_tools, turn.explicit_skill, has_template=bool(template_reference)),
-        round_assembler=assemble_round,
-        on_delta=on_delta,
-        on_reasoning=on_reasoning,
-        on_tool_call=on_tool_call,
-        on_tool_stream=on_tool_stream,
-        on_tool_ready=on_tool_ready,
-        on_interim_prose=interim_prose_hook,
-        on_loop_event=on_loop_event,
-        should_stop_rejection=video_rejection_stop,
-        reuse_observation=turn.observed_source,
-        refresh_context=context_reader,
-        restore_context=restore_opening_history if conversation_context else None,
-        on_context_event=conversation_context.record if conversation_context else None,
-        **turn.infer_kwargs,
-    )
+    if local_binding is not None and local_binding.kind == "cli":
+        from app.chat.desktop_cli_loop import run_desktop_cli_loop
+
+        result = await run_desktop_cli_loop(
+            turn.execute,
+            dialogue=dialogue,
+            tools=selected_tools,
+            round_assembler=assemble_round,
+            local_binding=local_binding,
+            reasoning_effort=current_reasoning_effort(),
+            conversation_id=turn.conversation_id,
+            project_id=project.id if project else None,
+            on_delta=on_delta,
+            on_reasoning=on_reasoning,
+            on_tool_call=on_tool_call,
+            on_interim_prose=interim_prose_hook,
+            on_loop_event=on_loop_event,
+            refresh_context=context_reader,
+            on_context_event=conversation_context.record if conversation_context else None,
+        )
+    else:
+        result = await intent_router.call_loop(
+            turn.execute,
+            dialogue=dialogue,
+            speech_language_hint=speech_language,
+            tools=selected_tools,
+            round_assembler=assemble_round,
+            on_delta=on_delta,
+            on_reasoning=on_reasoning,
+            on_tool_call=on_tool_call,
+            on_tool_stream=on_tool_stream,
+            on_tool_ready=on_tool_ready,
+            on_interim_prose=interim_prose_hook,
+            on_loop_event=on_loop_event,
+            should_stop_rejection=video_rejection_stop,
+            reuse_observation=turn.observed_source,
+            refresh_context=context_reader,
+            restore_context=restore_opening_history if conversation_context else None,
+            on_context_event=conversation_context.record if conversation_context else None,
+            **turn.infer_kwargs,
+        )
     outcome = await turn.finish(result)
     if result.context_usage is not None and turn_id is not None:
         from app.chat.conversation_context import lock_context
