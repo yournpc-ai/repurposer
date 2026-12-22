@@ -1,6 +1,6 @@
 # Open in Agent 与 Rookie Desktop——统一架构与迭代合同
 
-> Status: ACTIVE（更新于 2026-12-22 · 分支 `feat/desktop-shell`，已同步合入 `main`）· 所有 **Open in Agent** 与 **Rookie Desktop** 迭代（Electron 原生壳、多厂商 BYOK 中继、持久 ACP/CLI 本机做片、53+7 零积分 MCP 能力总线、定时任务与 3 档 Chrome 浏览器社区协同、Web 外跳与插件分发）的唯一权威架构与施工合同。早期 Codex 隔离验证与五秒换镜基线归档于 [Rookie for Agents](rookie-for-agents.md)；全局排期归 [PROGRESS §0](../PROGRESS.md#0-当前里程碑与施工序列)。
+> Status: ACTIVE（更新于 2026-12-22 · 分支 `feat/desktop-shell`，最新包含 **Creator Ops 创作者运营工作台**、**8 平台 Chrome 伴侣扩展 v0.2.2**、**扁平去卡片化三栏 Studio 布局**）· 所有 **Open in Agent**、**Rookie Desktop** 与 **创作者自媒体运营（`/ops`）** 迭代的唯一权威架构与施工合同。早期 Codex 隔离验证与五秒换镜基线归档于 [Rookie for Agents](rookie-for-agents.md)；全局排期归 [PROGRESS §0](../PROGRESS.md#0-当前里程碑与施工序列)。
 
 ---
 
@@ -82,13 +82,54 @@ flowchart LR
 
 ---
 
-## 3. Web `Open in Agent` 修复与插件分发（M5 待开工）
+## 3. Web `Open in Agent` 修复与插件分发（M5 待开工 · 已拍板聚焦 4 目标）
 
-改造 [OpenInAgentMenu.tsx](../../apps/web/src/components/settings/OpenInAgentMenu.tsx) 与 [agentHandoff.ts](../../apps/web/src/lib/agentHandoff.ts)：
-1. **按宿主能力诚实分组**：本地 MCP 宿主（Codex、Claude Code、DSH、WorkBuddy、Cursor）默认签发工程级直连 Key；网页版 ChatGPT / Claude 在 OAuth 远程 MCP 就绪前不发 `codex mcp add` / `$ROOKIE_API_KEY` 命令行提示。
-2. **Deeplink 剪贴板兜底**：点击 `codex://` / `claude://` 时同步复制提示词并弹出 Toast。
+改造 [OpenInAgentMenu.tsx](../../apps/web/src/components/settings/OpenInAgentMenu.tsx) 与 [agentHandoff.ts](../../apps/web/src/lib/agentHandoff.ts)（等主仓成片主线与音频并发施工稳定后启动）：
+1. **聚焦 4 个核心宿主（用户已明确放弃 Cursor 与 DSH）**：**WorkBuddy、ChatGPT、Claude、Gemini**。本地 MCP 宿主默认签发工程级直连 Key；网页版 ChatGPT / Claude / Gemini 在 OAuth 远程 MCP 就绪前绝不输出 `codex mcp add` / `$ROOKIE_API_KEY` 命令行黑话。
+2. **Deeplink 剪贴板兜底**：点击外跳协议时同步复制提示词并弹出 Toast。
 3. **缩短建 Key 路径**：项目页菜单提供「为当前项目生成直连 Key（0 积分）」。
-4. **标准插件包**：提供与 `/api/v1/agent/skill.md` 同源的 `.claude-plugin/plugin.json`、`.cursor-plugin/plugin.json` 与 Codex Skill 安装说明（无硬编码密钥）。
+4. **标准插件包**：提供与 `/api/v1/agent/skill.md` 同源的标准插件配置与安装说明（无硬编码密钥）。
+
+---
+
+## 3.5 Creator Ops 创作者运营工作台与 8 平台 L1 预填分发（已落码 · 实机跑通 6+ 平台）
+
+在保留独立 `/automations`（定时任务调度器）的前提下，新增桌面端专属 `/ops`（**创作者运营中心**），覆盖全球 + 国内 **8 大视频平台**（海外：YouTube、X、TikTok、Instagram；国内：小红书、抖音、B站、微信视频号）。
+
+### 3.5.1 本地存储与领域服务（共享 `desktop.db`）
+- **5 张新表**（[apps/desktop/src/main/ops/store.ts](../../apps/desktop/src/main/ops/store.ts)）：
+  - `creator_profiles`（创作者档案，内置不可删预设 `preset-rookie-growth`）
+  - `watchlist_accounts`（7 个可巡检平台的对标账号池；微信视频号显式标记 `supportsScout = false`）
+  - `viral_items`（高增速爆款池，含流速评分、`ViralHookBreakdown` 三段拆解与一键开拍 `composerPrompt`）
+  - `publications`（多平台分发台账，含本地 MP4/封面路径、AI 标识、状态机 `draft | prefilled | awaiting_user | published | failed`，**绝不自动标记 `published`**）
+  - `metric_snapshots`（24h / 72h / 7d / 手动复盘快照，自动汇总每周复盘摘要）
+- **核心服务与 IPC**（[platforms.ts](../../apps/desktop/src/main/ops/platforms.ts)、[service.ts](../../apps/desktop/src/main/ops/service.ts)、[ipcAdapter.ts](../../apps/desktop/src/main/ops/ipcAdapter.ts)）：
+  - 暴露第 10 个预加载命名空间 `window.rookieDesktop.ops`（21 个 IPC 通道，镜像于 [apps/web/src/lib/opsTypes.ts](../../apps/web/src/lib/opsTypes.ts)）。
+  - **一次性安全本地媒体分发**（[extensionBridge.ts](../../apps/desktop/src/main/browser/extensionBridge.ts)）：`GET http://127.0.0.1:47318/media/<one-time-token>` 严格校验 `X-Rookie-Extension: 1` 与 `chrome-extension://` Origin，用后即焚；扩展通过 `DataTransfer` 跨进程安全注入各平台 `<input type="file">`。
+  - **快速健康检查**：`GET /ping` 毫秒级响应（彻底消除弹窗连接状态等 20s 长轮询假离线）。
+
+### 3.5.2 Chrome 伴侣扩展 v0.2.2（纯原生 MV3 模块化 8 驱动）
+- 目录：[apps/browser-extension/](../../apps/browser-extension/)（零构建步骤，8 个独立驱动 `drivers/{youtube,x,tiktok,instagram,xiaohongshu,douyin,bilibili,channels}.js` + `drivers/index.js` + affectUI 风格 `popup.html`/`popup.js`）。
+- **核心能力（L1 人工确认铁律：永不点击发布/发送/发表按钮）**：
+  - 实时检测 8 平台登录态（Cookie 永不离开 Chrome，仅报布尔位）；
+  - **本地视频 + 原生文案预填**：
+    - **X**：桌面端直接生成原生 `https://x.com/intent/post?text=...` + `[role="dialog"]` 选区兜底 + 自动挂载本地 MP4（已实机验证 47s 视频 + 文案一次到位）；
+    - **YouTube Studio**：穿透 Shadow DOM 收集 `#textbox[contenteditable="true"]` 精准写入标题 + 说明（覆写裸文件名）+ 自动上传 MP4（已实机验证）；
+    - **TikTok / B站**：自动上传 MP4 + 标题/文案预填（已实机验证）；
+    - **小红书**：兼容新版标题与 TipTap/ProseMirror 正文编辑器（`ClipboardEvent("paste")` 优先）+ 180s `MutationObserver` 防覆盖延时补填；
+    - **微信视频号**：穿透 `<wujie-app>` Shadow DOM + 同源 `iframe`，使用 `el.ownerDocument` / `defaultView` 跨 frame 注入文件与短标题/视频描述 + 微信扫码检测；
+    - **抖音**：穿透 Shadow DOM / 同源 `iframe`，区分主站与 `creator.douyin.com` 独立登录/扫码态，非破坏性识别「未发布视频草稿」提示并回传非敏感诊断日志；
+  - **只读创作者后台数据同步**：支持同源只读读取作品数据并自动导入未匹配作品。
+
+### 3.5.3 扁平去卡片化三栏 Studio UI 规范（`/ops` 与 `/automations` 统一标准）
+- **统一单白底画布 + 1px 细线右面板**（[StudioSidePanelContext.tsx](../../apps/web/src/components/StudioSidePanelContext.tsx)、[_app.tsx](../../apps/web/src/routes/_app.tsx)）：
+  - 与「资产库 / 预设库」对齐为同一块完整圆角白底主画布（不留割裂灰缝）；中栏与右栏以 **1px 竖向细线（`border-l border-border`）** 隔开，左右顶栏严格齐平在 **48px（`h-12`）**，右上角配备 `PanelRight` 折叠/展开按钮，支持左边缘拖拽调宽与宽度持久化。
+- **彻底去卡片化（`agent-guardrails` + `agent-skills` 视觉语言）**：
+  - 全站 `/ops` 与 `/automations` **零 `<Card>` 框套框、零原生 `<button>/<input>/<select>/<textarea>`**（全部 affectUI Clean 组件 + Hugeicons）；
+  - 纯靠**字重对比 + 留白 spacing + 顶部 6px 分段状态条 + 56px 扁平网格行 + 22×22 微阴影图标贴片 + 内缩 1px 细线（悬停/选中隐去并浮起 3% 浅灰底）**表达层级；
+  - **拒绝 3 秒消失的敷衍 Toast**：预填遇到未登录 / 扫码 / 验证码 / 仅传了视频文案未命中时，在右栏顶部持久展示琥珀/红色「需要你介入」阻塞块 + 3 步执行轨迹 +「我已处理，立即重试」「复制完整文案」「标记已发布」动作；
+  - **4 个运营任务域**（[_app.ops.tsx](../../apps/web/src/routes/_app.ops.tsx)）：① **分发看板**（[PublishHubSection.tsx](../../apps/web/src/components/ops/PublishHubSection.tsx)，看板 3 泳道 + 列表视图 + 右栏精修/介入/新建包）、② **爆款与线索**（[CommunityLeadsSection.tsx](../../apps/web/src/components/ops/CommunityLeadsSection.tsx) + [ViralRadarSection.tsx](../../apps/web/src/components/ops/ViralRadarSection.tsx)）、③ **数据复盘**（[AnalyticsLoopSection.tsx](../../apps/web/src/components/ops/AnalyticsLoopSection.tsx)，`StatCard` + `TrendChart` + `CompactBreakdown`）、④ **品牌规范**（[CreatorProfileSection.tsx](../../apps/web/src/components/ops/CreatorProfileSection.tsx)，`agent-guardrails` 规则开关含「人工发布硬锁」+ 实时文案护栏试测器）。
+  - **同步升级的独立定时任务页**（[_app.automations.tsx](../../apps/web/src/routes/_app.automations.tsx)）：取消弹窗编辑，改为右栏实时配置 + 失败完整报错直显与一键重试。
 
 ---
 
@@ -156,10 +197,10 @@ flowchart TD
 
 ### 4.4 IPC 契约（现役源码真相）
 
-完整契约见 [apps/desktop/src/shared/protocol.ts](../../apps/desktop/src/shared/protocol.ts)（Web 端类型镜像于 [apps/web/src/lib/desktop.ts](../../apps/web/src/lib/desktop.ts)），包含 9 个只读冻结命名空间：
+完整契约见 [apps/desktop/src/shared/protocol.ts](../../apps/desktop/src/shared/protocol.ts)（Web 端类型镜像于 [apps/web/src/lib/desktop.ts](../../apps/web/src/lib/desktop.ts) 与 [apps/web/src/lib/opsTypes.ts](../../apps/web/src/lib/opsTypes.ts)），包含 **10 个**只读冻结命名空间：
 
 - `env`：`isDesktop`, `appVersion`, `platform`
-- `app`：`onAction`（菜单与通知动作：`new-project` / `open-automations` / `open-settings` / `open-search` / `toggle-sidebar` / `go-back` / `go-forward` / `{ type: "open-conversation", projectId, sessionId }`）
+- `app`：`onAction`（菜单与通知动作：`new-project` / `open-automations` / `open-ops` / `open-settings` / `open-search` / `toggle-sidebar` / `go-back` / `go-forward` / `{ type: "open-conversation", projectId, sessionId }`）
 - `auth`：`startBrowserLogin`, `onSession`, `onError`
 - `agents`：`listProviders`, `listSessions`, `getSessionTurns`, `startTurn`, `cancelTurn`, `deleteSession`, `onEvent`
 - `models`：`listProviders`, `saveProvider`, `testProvider`, `listCliProviders`, `saveCliProvider`, `testCliProvider`, `launchCliLogin`, `listEnabled`, `relayStatus`, `syncAuth`, `onChanged`
@@ -167,6 +208,7 @@ flowchart TD
 - `leads`：`list`, `listByRun`, `update`, `summary`
 - `files`：`listAuthorizedFolders`, `pickAuthorizedFolder`, `removeAuthorizedFolder`
 - `browser`：`getStatus`, `openLogin`, `logout`, `openReply`, `installExtension`, `onChanged`
+- `ops`：创作者运营 21 个通道（`getOverview`、`listProfiles`/`upsertProfile`/`setDefaultProfile`/`removeProfile`、`listWatchlist`/`upsertWatchlist`/`removeWatchlist`/`scanWatchlistAccount`、`listViralItems`/`updateViralItemStatus`、`generatePlatformCopies`/`listPublications`/`createPublishBatch`/`updatePublication`/`removePublication`/`launchPublishPrefill`/`pickMediaFile`、`listMetricSnapshots`/`recordMetricSnapshot`/`syncCreatorMetrics`）
 
 ---
 
@@ -195,9 +237,10 @@ flowchart TD
 |---|---|---|---|---|
 | **M1 · 原生桌面壳与 CLI 底座** | Electron 原生壳（`hiddenInset`、顶栏、`⌘K`、托盘、OAuth PKCE、Onboarding）、登录 Shell PATH 解析、SQLite 台账、一键开拍 | **已落码并实机跑通壳体** | Desktop 67/67 单测、Web 74/74 文件（384/384 用例）全绿、API OAuth 16 单测；`smoke` / `smoke:auth` 实机通过 | 连接生产域名验证真实 Google/GitHub OAuth 回跳、Live 预览 iframe 桥隔离与框选回归 |
 | **M2 · 定时任务、Cron 与 3 档浏览器协同** | `/automations` 工作台、统一 3 额度任务引擎、本地 Cron + macOS 休眠唤醒补跑（最多 1 次）、自动建侧栏会话 + 右侧「社区线索」Tab + 未读蓝点、Chrome MV3 伴侣扩展 + 3 档协同 | **核心已落码，Chrome 扩展已实机连上 YouTube** | `scheduler.test.ts`、`service.test.ts`、`extensionBridge.test.ts`（含多 Profile 隔离防闪烁）、`communityBrowser.test.ts` 全通过 | ① 实机点一次 X / YouTube 完整巡检 → 侧栏会话 → 右侧线索预填评论 → 填入 Composer 开拍出片闭环；② 本人账号发布交接（§5.3）；③ Chrome 扩展打包上架 Web Store（可选） |
-| **M3 · 方案 A：本机 API Key 多厂商中继** | Keychain 加密存 Key、白名单转发器、`/api/v1/desktop/llm-relay` WS 反向通道、原生 Anthropic/OpenAI/Gemini/MiniMax/DeepSeek Provider、0 积分计量、彩色品牌图标模型选择器 | **已落码** | `test_desktop_relay.py`、`test_llm_providers_multi.py`、Desktop `store.test.ts` 全通过 | 填入真实供应商 API Key 在桌面端完整跑通 1 条视频成片回合，验证断线/合盖不降级与 0 积分计量 |
+| **M2.5 · Creator Ops 创作者运营中心 & 8 平台扩展 v0.2.2** | `/ops` 扁平去卡片化三栏工作台（分发看板 / 爆款与线索 / 数据复盘 / 品牌规范）、独立 `/automations` 同步三栏扁平化、5 张 Ops SQLite 表、8 平台 MV3 伴侣扩展（含一次性安全本地视频注入、X 原生 Intent、YouTube Shadow DOM、视频号 `wujie` 跨 frame、小红书 TipTap、抖音诊断） | **已落码，YouTube/X/TikTok/B站/小红书/视频号实机跑通视频自动注入** | Desktop 88/88 单测、`ops-ui.test.tsx` 9/9、`parity.test.ts` 4/4、`monochrome-studio.test.tsx` 10/10、扩展 11 个 JS `node --check` 全绿 | 刷新扩展至 `0.2.2` 复验小红书/视频号标题正文与抖音上传诊断；按实机日志持续打磨创作者后台数据同步字段 |
+| **M3 · 方案 A：本机 API Key 多厂商中继** | Keychain 加密存 Key、白名单转发器、`/api/v1/desktop/llm-relay` WS 反向通道、原生 Anthropic/OpenAI/Gemini/MiniMax/DeepSeek Provider、0 积分计量、彩色品牌图标模型选择器 | **已落码（已定位审片回退待修点）** | `test_desktop_relay.py`、`test_llm_providers_multi.py`、Desktop `store.test.ts` 全通过 | ① 等主仓音频/主流程并行 Agent 收尾后，修复 `apps/api/app/tools/video/agents.py:51`（`video_reviewer` import 期硬绑定绕过 `current_local_llm()`）与 `preview.py:875` 纯文本模型审片回退；② 实机跑通 1 条 BYOK 成片回合 |
 | **M4 · 方案 B：本机 CLI 订阅持久做片** | `agy --acp` 持久会话、`ClaudeSessionRunner`、工程级 MCP Key 自动签发、53 云端 + 7 `desktop_*` MCP 代理、预览图落盘、Studio 热刷、Single-Owner 权限仲裁、能力探测 | **已落码** | `localMcpBridge.test.ts`、`projectKeys.test.ts`、`acpClient` 权限仲裁单测全通过 | 用真实 agy / Claude Code 订阅在桌面端完成 1 条 0 积分多轨成片 + Studio 手改后三向接力实机验收 |
-| **M5 · 剩余 Direct MCP + Web Open in Agent + 插件包** | 补齐模板/风格帧/抠像 MCP 工具、`OpenInAgentMenu.tsx` 诚实分组与 deeplink 兜底、`.claude-plugin` / `.cursor-plugin` / Codex Skill 公开包 | **待开工** | 53 工具已就位且 `skill.md` 已更新 | 补齐剩余 3~4 个零积分工具、改造 Web `OpenInAgentMenu`、产出标准插件清单并在干净 Codex/Claude Code 实测 |
+| **M5 · 剩余 Direct MCP + Web Open in Agent + 插件包** | 补齐模板/风格帧/抠像 MCP 工具、`OpenInAgentMenu.tsx` 聚焦 4 宿主（WorkBuddy / ChatGPT / Claude / Gemini）与 deeplink 兜底、标准插件公开包 | **待主仓主线稳定后开工** | 53 工具已就位且 `skill.md` 已更新 | 补齐剩余零积分工具（先对齐主线最新 `EDITOR_TOOLS` / 音频引擎）、改造 Web `OpenInAgentMenu`、产出标准插件清单 |
 | **M6 · 付费交接、打包分发与跨平台** | `rookie_request_export` 确认锚点交接、Codex CLI 接入、macOS `.dmg` 签名公证 + 自动更新、Windows 适配、Phase 2 本地渲染评估 | **待开工** | `rookie_quote_export` 报价工具已就位 | 签名公证流水线、Windows 壳适配与正式发布演练 |
 
 ---
