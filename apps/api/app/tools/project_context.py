@@ -21,7 +21,6 @@ from app.models.database import AsyncSessionLocal
 from app.models.schemas import AssetStatus, AssetType
 from app.models.tables import Asset, Composition, CompositionVersion, Conversation, PageReading, Project, SourceSnapshot
 from app.tools.material_evidence import accessible_asset, asset_record
-from app.tools.music.beats import working_audio_profile_summary
 from app.tools.world import normalize_page_url
 
 logger = structlog.get_logger()
@@ -33,6 +32,24 @@ MAX_RESOURCE_CHARS = 176_000
 def page_context_key(project_id: UUID, url: str, text: str) -> str:
     digest = hashlib.sha256(text.encode()).hexdigest()
     return f"page:{project_id}:{normalize_page_url(url)}:{digest}"
+
+
+def _compact_audio_summary(profile: Any) -> dict[str, Any]:
+    """Tiny scalar index for project context; full sections/onsets load on demand via load_audio_profiles."""
+    if not isinstance(profile, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in ("duration_s", "bpm", "lufs"):
+        val = profile.get(key)
+        if isinstance(val, (int, float)):
+            out[key] = round(float(val), 2)
+    onsets = profile.get("onsets")
+    if isinstance(onsets, list):
+        out["onset_count"] = len(onsets)
+    sections = profile.get("sections")
+    if isinstance(sections, list):
+        out["section_count"] = len(sections)
+    return out
 
 
 def source_context(snapshot: Any) -> dict[str, Any]:
@@ -106,8 +123,10 @@ def source_context(snapshot: Any) -> dict[str, Any]:
             "view_id": meta.get("view_id"),
             "web_snapshot_id": meta.get("web_snapshot_id"),
         })
-    if "audio_profile" in meta:
-        resource["audio_profile"] = working_audio_profile_summary(meta["audio_profile"], window_seconds=45.0, limit=16)
+    if isinstance(meta.get("audio_profile"), dict):
+        resource["has_audio_profile"] = True
+        if summary := _compact_audio_summary(meta["audio_profile"]):
+            resource["audio_summary"] = summary
     return resource
 
 
@@ -320,8 +339,10 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             "kind": "asset", **asset_record(asset),
             "captured_view_count": len((asset.meta or {}).get("shots") or []),
         }
-        if profile := (asset.meta or {}).get("audio_profile"):
-            entry["audio_profile"] = working_audio_profile_summary(profile, window_seconds=45.0, limit=12)
+        if isinstance(profile := (asset.meta or {}).get("audio_profile"), dict):
+            entry["has_audio_profile"] = True
+            if summary := _compact_audio_summary(profile):
+                entry["audio_summary"] = summary
         if asset.processing_status == AssetStatus.FAILED and asset.processing_error:
             entry["error"] = asset.processing_error
         resources.append((f"asset:{asset.id}", entry))
@@ -332,12 +353,6 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             (Asset.project_id == project_id) & (Asset.user_id == owner_id),
             SourceSnapshot.origin_project_id == project_id,
             SourceSnapshot.id.in_(bound_snapshot_ids),
-            (
-                SourceSnapshot.asset_id.is_(None)
-                & (SourceSnapshot.kind == "audio")
-                & SourceSnapshot.origin_project_id.is_(None)
-                & SourceSnapshot.meta.has_key("music")
-            ),
         ))
         .order_by(SourceSnapshot.captured_at)
     )).all()

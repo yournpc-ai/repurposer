@@ -282,7 +282,7 @@ async def render_png(args, images, work_id, opening_id, *, style=None):
         content_digest=drawing_digest(args, images),
     )
     await ensure_font_resources({font["digest"] for font in spec["fonts"]})
-    async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+    async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
         response = await client.post(
             settings.render_url.removesuffix("/render") + "/preview-frames",
             json={

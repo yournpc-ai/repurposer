@@ -48,7 +48,7 @@ from app.models.tables import (
 from app.pipeline.errors import user_error_line
 from app.providers.llm.base import LLMError
 from app.ui_locale import current_ui_language
-from app.platform.billing import CreditsInsufficientError
+from app.platform.billing import CreditsInsufficientError, peek_balance
 from app.platform.configs import get_config
 from app.platform.conversation_context import (
     latest_pending_question,
@@ -1613,39 +1613,50 @@ async def answer_question(
 
         activity_run_id = (source.intent or {}).get("run_id") if (source.intent or {}).get("inline") else None
         run_id = (activity_run_id if isinstance(activity_run_id, str) and activity_run_id else None) or run_id or str(turn_id)
-        with (
-            bind_conversation_turn(
-                conversation_id=conversation.id, turn_id=turn_id or message.id,
-                project_id=conversation.project_id,
-            ) as _usage_bind,
-            bind_reasoning_effort(data.reasoning_effort),
-            bind_chat_model(data.chat_model, user_id=user_id),
-            bind_media_models(data.media_models),
-        ):
-            follow_up = (
-                await _continue_chat_answer(
-                    db,
-                    user_id,
-                    conversation,
-                    question,
-                    data,
-                    answered_message=message,
-                    answered_activity=activity, on_row_update=on_row_update,
-                    on_delta=on_delta,
-                    on_phase=on_phase,
-                    on_tool_call=on_tool_call,
-                    on_tool_stream=on_tool_stream,
-                    on_tool_ready=on_tool_ready,
-                    on_interim_prose=on_interim_prose,
-                    on_loop_event=on_loop_event,
-                    on_activity=on_activity,
-                    on_candidates=on_candidates,
-                    on_row_append=on_row_append,
-                    on_decision_committed=on_decision_committed,
-                    turn_id=turn_id,
-                    run_id=run_id,
+        try:
+            with (
+                bind_conversation_turn(
+                    conversation_id=conversation.id, turn_id=turn_id or message.id,
+                    project_id=conversation.project_id,
+                ) as _usage_bind,
+                bind_reasoning_effort(data.reasoning_effort),
+                bind_chat_model(data.chat_model, user_id=user_id),
+                bind_media_models(data.media_models),
+            ):
+                follow_up = (
+                    await _continue_chat_answer(
+                        db,
+                        user_id,
+                        conversation,
+                        question,
+                        data,
+                        answered_message=message,
+                        answered_activity=activity, on_row_update=on_row_update,
+                        on_delta=on_delta,
+                        on_phase=on_phase,
+                        on_tool_call=on_tool_call,
+                        on_tool_stream=on_tool_stream,
+                        on_tool_ready=on_tool_ready,
+                        on_interim_prose=on_interim_prose,
+                        on_loop_event=on_loop_event,
+                        on_activity=on_activity,
+                        on_candidates=on_candidates,
+                        on_row_append=on_row_append,
+                        on_decision_committed=on_decision_committed,
+                        turn_id=turn_id,
+                        run_id=run_id,
+                    )
                 )
+        except CreditsInsufficientError as exc:
+            latest_bal = await _settle_interrupted_turn_usage(
+                user_id=user_id,
+                project_id=_usage_project_id,
+                accrued=_usage_bind.accrued,
+                turn_id=turn_id or message.id,
+                billing_phase="answer",
+                fallback_balance=exc.balance,
             )
+            raise CreditsInsufficientError(balance=latest_bal, required=exc.required) from exc
         await fold_conversation_usage(
             db,
             user_id=user_id,
@@ -1798,6 +1809,18 @@ async def prepare_chat_turn(
             if zh
             else f"At most {MAX_MENTIONS_PER_TURN} @-mentions per message.",
         )
+
+    # Gate cloud chat turns at the door when the wallet is at or below zero
+    # (BILLING.md §5: gate at the start, never mid-flight). Local Desktop BYOK/CLI
+    # models and zero-multiplier environments remain free.
+    from app.config import settings as _settings
+    from app.providers.llm.base import parse_local_chat_model
+
+    effective_model = (request.chat_model or "").strip() or _settings.llm_model or ""
+    if float(_settings.credits_cost_multiplier) > 0 and parse_local_chat_model(effective_model) is None:
+        bal = await peek_balance(db, user_id)
+        if bal <= 0:
+            raise CreditsInsufficientError(balance=bal, required=1)
 
     # Serialize opening admissions, including a manual send racing the Home
     # handoff. This transaction ends at the existing input-durability commit.
@@ -2364,6 +2387,38 @@ async def stamp_turn_failed(user_message_id) -> None:
         )
 
 
+async def _settle_interrupted_turn_usage(
+    *,
+    user_id: UUID,
+    project_id: UUID | None,
+    accrued: dict | None,
+    turn_id: UUID | None,
+    billing_phase: str,
+    fallback_balance: int,
+) -> int:
+    """Persist accrued LLM token usage into a fresh session when a turn halts mid-flight (e.g. credits.insufficient)."""
+    from app.models.database import AsyncSessionLocal
+
+    if turn_id is None or not accrued or not (accrued.get("prompt_tokens") or accrued.get("completion_tokens")):
+        return fallback_balance
+    try:
+        async with AsyncSessionLocal() as bill_db:
+            await fold_conversation_usage(
+                bill_db,
+                user_id=user_id,
+                project_id=project_id,
+                accrued=accrued,
+                turn_id=turn_id,
+                billing_phase=billing_phase,
+            )
+            latest = await peek_balance(bill_db, user_id)
+            await bill_db.commit()
+            return latest
+    except Exception as exc:  # noqa: BLE001 — never mask the shortfall error
+        logger.warning("interrupted_turn_usage_settle_failed", turn_id=str(turn_id), error=str(exc))
+        return fallback_balance
+
+
 async def execute_chat_turn(
     db: AsyncSession,
     prepared: PreparedTurn,
@@ -2384,26 +2439,37 @@ async def execute_chat_turn(
     """chat() phase 2: run the agent turn, commit once, assemble the response."""
     from app.providers.llm.base import bind_chat_model, bind_media_models, bind_reasoning_effort
 
-    with (
-        bind_conversation_turn(
-            conversation_id=prepared.conversation_id, turn_id=prepared.user_message.id,
+    try:
+        with (
+            bind_conversation_turn(
+                conversation_id=prepared.conversation_id, turn_id=prepared.user_message.id,
+                project_id=prepared.project.id,
+            ) as usage,
+            bind_reasoning_effort(request.reasoning_effort),
+            bind_chat_model(request.chat_model, user_id=prepared.user_id),
+            bind_media_models(request.media_models),
+        ):
+            assistant_message, answered = await _plan_turn(
+                db, prepared.user_id, prepared.conversation, prepared.project, request,
+                skill=prepared.skill,
+                recent=prepared.history, turn_id=prepared.user_message.id, run_id=run_id,
+                on_delta=on_delta, on_reasoning=on_reasoning, on_phase=on_phase,
+                on_tool_call=on_tool_call, on_tool_ready=on_tool_ready, on_interim_prose=on_interim_prose,
+                on_loop_event=on_loop_event, on_activity=on_activity, on_candidates=on_candidates,
+                on_row_append=on_row_append,
+            )
+            if answered is not None:
+                prepared.answered_question = answered
+    except CreditsInsufficientError as exc:
+        latest_bal = await _settle_interrupted_turn_usage(
+            user_id=prepared.user_id,
             project_id=prepared.project.id,
-        ) as usage,
-        bind_reasoning_effort(request.reasoning_effort),
-        bind_chat_model(request.chat_model, user_id=prepared.user_id),
-        bind_media_models(request.media_models),
-    ):
-        assistant_message, answered = await _plan_turn(
-            db, prepared.user_id, prepared.conversation, prepared.project, request,
-            skill=prepared.skill,
-            recent=prepared.history, turn_id=prepared.user_message.id, run_id=run_id,
-            on_delta=on_delta, on_reasoning=on_reasoning, on_phase=on_phase,
-            on_tool_call=on_tool_call, on_tool_ready=on_tool_ready, on_interim_prose=on_interim_prose,
-            on_loop_event=on_loop_event, on_activity=on_activity, on_candidates=on_candidates,
-            on_row_append=on_row_append,
+            accrued=usage.accrued,
+            turn_id=prepared.user_message.id,
+            billing_phase="turn",
+            fallback_balance=exc.balance,
         )
-        if answered is not None:
-            prepared.answered_question = answered
+        raise CreditsInsufficientError(balance=latest_bal, required=exc.required) from exc
     await fold_conversation_usage(
         db,
         user_id=prepared.user_id,

@@ -34,7 +34,7 @@
     "glass": {
       "color": "#F8FAFC", "weight": 600,
       "background": "#0C1018", "background_mode": "pill", "background_opacity": 0.68,
-      "background_padding": [24, 10], "background_radius": 999,
+      "background_padding": [26, 12], "background_radius": 16,
       "border": {"color": "#334155", "width": 1},
       "strokes": [], "shadows": [],
       "text_transform": "none", "secondary_line_scale": 0.76, "secondary_line_opacity": 0.88
@@ -42,7 +42,7 @@
     "subtitle_box": {
       "color": "#FFFFFF", "weight": 600,
       "background": "#0F1218", "background_mode": "box", "background_opacity": 0.74,
-      "background_padding": [20, 8], "background_radius": 8, "border": null,
+      "background_padding": [24, 12], "background_radius": 14, "border": null,
       "strokes": [], "shadows": [],
       "text_transform": "none", "secondary_line_scale": 0.76, "secondary_line_opacity": 0.88
     },

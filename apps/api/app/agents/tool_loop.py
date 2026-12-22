@@ -302,7 +302,7 @@ class RoundSpeech:
     _list = re.compile(r"(?:^|\n)\s*(?:[-*+] |\d+\. )")
     _link_target = re.compile(r"\]\(#workbench:[^\s)]*$")
 
-    def __init__(self, *, working, project, emit, on_tool, on_tool_stream=None, note=None, tools=(), sensitive=(), guarded=False, project_final=None):
+    def __init__(self, *, working, project, emit, on_tool, on_tool_stream=None, note=None, tools=(), sensitive=(), guarded=False, project_final=None, require_step_update: bool = False):
         self.working = working
         # Only an unguarded tool-free round is unambiguously final on its
         # first fragment. Documents, questions and working notes need a seat.
@@ -313,6 +313,7 @@ class RoundSpeech:
         self.on_tool = on_tool
         self.on_tool_stream = on_tool_stream
         self.note = note
+        self.require_step_update = require_step_update
         self.status_tools = {
             t.name for t in tools
             if not t.terminal and getattr(getattr(t, "presentation", None), "kind", None) in ("focus", "steps")
@@ -361,7 +362,12 @@ class RoundSpeech:
 
     async def tool(self, name):
         self.has_tool = True
-        if name in self.reads and name != "submit_proposal" and self.text.strip() and self.note and not self.seated:
+        should_emit_note = (
+            name == "update_steps"
+            if self.require_step_update
+            else (name in self.reads and name != "submit_proposal")
+        )
+        if should_emit_note and self.text.strip() and self.note and not self.seated:
             self.seated = True
             await _emit(self.note, (self.project(self.text) if self.project else self.text).strip())
         await _emit(self.on_tool, name)
@@ -613,6 +619,8 @@ def _context_capacity(model_name: str | None) -> int:
         return 200_000
     if "gpt-5" in name:
         return 400_000
+    if "deepseek-flash" in name or "deepseek-v4" in name:
+        return 1_000_000
     if "deepseek" in name or "gpt-4o" in name or "o3" in name or "o4" in name:
         return 128_000
     return 1_000_000
@@ -1031,6 +1039,7 @@ class ToolLoopAgent:
         interim_proses_sent = 0
         last_emitted_note: str | None = None
         activity_since_last_note = True
+        roadmap_established = False
         # Turn-summary observability (ADR-085 评审 2026-09-17 — 「不需要
         # dashboard，日志里能查就够」): ONE line per turn answers the
         # hit-rate questions — reads × interim_proses conversion (ADR-109:
@@ -1306,6 +1315,8 @@ class ToolLoopAgent:
                 assembled_result_count = len(observation_results)
             else:
                 assembled = RoundAssembly(tools=active_tools, system=effective_system)
+            if isinstance(assembled.context, str) and '"current_roadmap"' in assembled.context:
+                roadmap_established = True
             round_tools = assembled.tools
             now_loop = asyncio.get_running_loop().time()
             deadline_red = (
@@ -1566,6 +1577,7 @@ class ToolLoopAgent:
                                     emit=on_delta,
                                     on_tool=None if self.service_per_call else on_tool_call,
                                     on_tool_stream=on_tool_stream,
+                                    require_step_update=roadmap_established,
                                 )
                                 try:
                                     result = await self.client.generate_stream_with_tools(
@@ -1769,6 +1781,8 @@ class ToolLoopAgent:
             if defer_export:
                 prose = ""
             status_tools = {"update_steps", "update_focus"}
+            round_has_step_update = any(c.name == "update_steps" for c in result.tool_calls)
+            step_prose_allowed = (not roadmap_established) or round_has_step_update
             terminals = {"ask_user"}
             collaboration_batch = (batched and sum(c.name in terminals for c in result.tool_calls) == 1
                                    and all(c.name in terminals | status_tools for c in result.tool_calls))
@@ -1854,6 +1868,7 @@ class ToolLoopAgent:
                     and has_non_terminal
                     and not has_terminal
                     and not batch_will_reject
+                    and step_prose_allowed
                     and response_prose.strip()
                     and on_interim_prose is not None
                 ):
@@ -2074,6 +2089,7 @@ class ToolLoopAgent:
                 interim_prose_route = (
                     not tool.terminal
                     and dispatch_name != "submit_proposal"
+                    and step_prose_allowed
                     and (not is_status_only or (dispatch_name == "update_steps" and not non_status_calls))
                     and bool(prose.strip())
                     and on_interim_prose is not None
@@ -2088,7 +2104,7 @@ class ToolLoopAgent:
                         last_emitted_note = note_text
                         activity_since_last_note = False
                     interim_proses_sent += 1
-                elif not tool.terminal and not is_status_only:
+                elif not tool.terminal and not is_status_only and step_prose_allowed:
                     speech_parts.append(prose)
                 if not is_status_only and not tool.terminal:
                     activity_since_last_note = True
@@ -2157,6 +2173,8 @@ class ToolLoopAgent:
                         active_rejections[:] = [
                             r for r in active_rejections if r.tool_name != dispatch_name
                         ]
+                        if dispatch_name == "update_steps":
+                            roadmap_established = True
                     if outcome.ok and outcome.version_saved:
                         version_saved = batch_saved = True
                     accepted_reads.append(dispatch_name)

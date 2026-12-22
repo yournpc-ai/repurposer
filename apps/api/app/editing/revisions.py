@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import unicodedata
 from copy import deepcopy
 from typing import Annotated, Any, Literal
@@ -622,8 +623,17 @@ def text_safe_layout(
         mb = float(round(height * 0.23))
 
         if position == "bottom":
+            if role == "caption":
+                # Horizontally symmetric centered box that clears both bottom feed UI
+                # (~22.5%) and the right action rail (>=14%), avoiding left-skewed subtitles.
+                mx_cap = float(math.ceil(width * 0.14))
+                mb_cap = float(round(height * 0.225))
+                box_w = float(max(120, width - 2 * int(mx_cap)))
+                box_h = float(max(140, round(height * 0.115)))
+                y = float(max(0.0, height - mb_cap - box_h))
+                return LayoutBox(x=mx_cap, y=y, width=box_w, height=box_h)
             box_w = float(max(120, width - int(mx_left) - int(mx_right)))
-            box_h = float(max(130, round(height * (0.12 if role == "caption" else 0.14))))
+            box_h = float(max(130, round(height * 0.14)))
             y = float(max(0.0, height - mb - box_h))
             return LayoutBox(x=mx_left, y=y, width=box_w, height=box_h)
         if position in ("top", "center"):
@@ -1457,6 +1467,13 @@ def insert_aligned_captions_ops(
         object_id = f"obj_cap_{id_prefix}_{idx}"
         clip_range = TimeRange(start=int(cue["output_start"]), end=int(cue["output_end"]))
         caption_obj = cue["caption"]
+        cue_kwargs = deepcopy(text_kwargs)
+        cue_spans = cue.get("spans")
+        if cue_spans is not None:
+            cue_kwargs["spans"] = [
+                sp.model_copy(deep=True) if hasattr(sp, "model_copy") else deepcopy(sp)
+                for sp in cue_spans
+            ]
         clip = Clip(
             clip_id=clip_id,
             range=clip_range,
@@ -1470,7 +1487,7 @@ def insert_aligned_captions_ops(
                 layout=layout.model_copy(deep=True),
                 caption=caption_obj,
                 post_process_bypass=post_process_bypass,
-                **deepcopy(text_kwargs),
+                **cue_kwargs,
             ),
             animations=[],
         )
@@ -1504,6 +1521,15 @@ def insert_aligned_captions_ops(
         "position": eff_position,
         "preset_id": preset_id,
         "karaoke_clips": karaoke_count,
+        "cues": [
+            {
+                "clip_id": c.clip_id,
+                "start_seconds": round(c.range.start / content.settings.timebase, 3),
+                "end_seconds": round(c.range.end / content.settings.timebase, 3),
+                "text": c.object.text,
+            }
+            for c in clips
+        ],
     }
     return ops, summary
 

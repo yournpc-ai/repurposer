@@ -63,6 +63,7 @@ _ACTIVE_LABELS = {
     "export_video": ("正在导出成片…", "Exporting final video…"),
     "configure_timeline": ("正在设置时间线…", "Configuring timeline…"),
     "prepare_video_materials": ("正在整理素材…", "Preparing materials…"),
+    "load_audio_profiles": ("正在读取音频节拍与气口…", "Loading audio profiles…"),
 }
 
 
@@ -82,6 +83,7 @@ _VERBS = (
     (("instantiate_template",), "载入模板", "Apply template"),
     (("configure_timeline",), "设置时间线", "Configure the timeline"),
     (("load_skill",), "查阅制作方法", "Read the editing guide"),
+    (("load_audio_profiles",), "读取音频节拍与气口", "Load audio profiles"),
     (("extract_subject",), "主体抠像", "Cut out subject"),
     (("track_motion",), "运动跟踪", "Track motion"),
     (("search_stickers",), "检索贴纸", "Find stickers"),
@@ -124,17 +126,23 @@ def active_action_label(tool, zh):
 
 
 def append_call(items, row_id, frame, start, zh, *, run_id=None):
+    call_start = (
+        min(start, milliseconds(frame["stream_started_at"]))
+        if frame.get("stream_started_at")
+        else start
+    )
     if not items or items[-1]["kind"] != "action_run":
         items.append(
             {
                 "kind": "action_run",
                 "id": run_id or row_id,
-                "started_at_ms": start,
+                "started_at_ms": call_start,
                 "elapsed_ms": 0,
                 "calls": [],
             }
         )
     run = items[-1]
+    run["started_at_ms"] = min(run["started_at_ms"], call_start)
     label = action_label(frame.get("tool_name") or frame.get("key") or "", zh, key=frame.get("key"))
     call = {
         k: frame[k] for k in ("tool_name", "detail", "receipt", "error", "duration_ms", "key") if k in frame
@@ -178,7 +186,9 @@ def append_call(items, row_id, frame, start, zh, *, run_id=None):
         if frame.get("settled_at")
         else start + (frame.get("duration_ms") or 0)
     )
-    run["elapsed_ms"] = max(run["elapsed_ms"], end - run["started_at_ms"])
+    if frame.get("stream_started_at") and frame.get("settled_at"):
+        call["duration_ms"] = max(call.get("duration_ms") or 0, max(0, end - call_start))
+    run["elapsed_ms"] = max(run["elapsed_ms"], max(0, end - run["started_at_ms"]))
 
 
 def _fold_recovered_internal_failures(items, retry_keys, zh):

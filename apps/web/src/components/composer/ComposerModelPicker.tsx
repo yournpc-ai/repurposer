@@ -12,6 +12,7 @@ import {
   type PickerSection,
 } from "@/components/ui/model-picker-clean"
 import type { MediaModality, MediaModelOption, useComposerModels } from "@/lib/composerModels"
+import { formatContextTokens, modelContextCapacity } from "@/lib/contextUsage"
 import { useDesktopShell, type DesktopCliQuotaBucket } from "@/lib/desktop"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { cn } from "@/lib/utils"
@@ -253,12 +254,7 @@ function clampEffortToAllowed(
 }
 
 function contextLabelFor(id: string): string {
-  const lower = id.toLowerCase()
-  if (/claude|opus|sonnet|haiku/.test(lower)) return "200K"
-  if (/gpt-6/.test(lower)) return "1M"
-  if (/gpt-5/.test(lower)) return "400K"
-  if (/deepseek|gpt-4o|o3|o4/.test(lower)) return "128K"
-  return "1M"
+  return formatContextTokens(modelContextCapacity(id)).toUpperCase()
 }
 
 function effortsForApiModel(provider: string, modelId: string): ReasoningEffort[] | undefined {

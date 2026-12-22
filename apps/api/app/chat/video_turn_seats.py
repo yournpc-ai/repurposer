@@ -784,6 +784,123 @@ async def load_skill_seat(db, project, turn, args: LoadSkillArgs) -> ToolObserva
     return ToolObservation(json.dumps(payload, ensure_ascii=False), context_lifetime="turn", receipt=primary_receipt)
 
 
+async def load_audio_profiles_seat(db, project, args) -> ToolObservation:
+    """Batch-load measured audio_profile details on demand (mirroring load_skill)."""
+    from sqlalchemy import or_, select
+
+    from app.editing.sources import snapshot_accessible_in_project
+    from app.models.tables import Asset, Music, SourceSnapshot
+    from app.tools.material_evidence import accessible_asset
+    from app.tools.music.beats import audio_profile_summary, working_audio_profile_summary
+
+    def _project_profile(profile: dict[str, Any]) -> dict[str, Any]:
+        duration = float(profile.get("duration_s") or 0.0)
+        if args.start_seconds is not None or args.end_seconds is not None or args.min_strength > 0.0:
+            start = float(args.start_seconds or 0.0)
+            default_end = max(duration, start + 45.0) if duration > 0 else start + 45.0
+            end = float(args.end_seconds) if args.end_seconds is not None else min(default_end, start + 45.0)
+            if end <= start:
+                end = start + 1.0
+            return audio_profile_summary(
+                profile,
+                start,
+                end,
+                limit=128,
+                min_strength=float(args.min_strength),
+            )
+        return working_audio_profile_summary(profile, window_seconds=45.0, limit=24)
+
+    profiles: list[dict[str, Any]] = []
+    unavailable: list[dict[str, str]] = []
+
+    if args.snapshot_ids:
+        rows = (
+            await db.scalars(select(SourceSnapshot).where(SourceSnapshot.id.in_(args.snapshot_ids)))
+        ).all()
+        by_id = {row.id: row for row in rows}
+        for sid in args.snapshot_ids:
+            snap = by_id.get(sid)
+            if snap is None or not snapshot_accessible_in_project(
+                snap, owner_id=project.user_id, project_id=project.id
+            ):
+                unavailable.append({"kind": "snapshot", "id": str(sid), "reason": "not_accessible"})
+                continue
+            meta = snap.meta or {}
+            raw = meta.get("audio_profile")
+            if not isinstance(raw, dict):
+                unavailable.append({"kind": "snapshot", "id": str(sid), "reason": "no_audio_profile"})
+                continue
+            profiles.append({
+                "kind": "snapshot",
+                "snapshot_id": str(snap.id),
+                "title": meta.get("title") or (meta.get("music") or {}).get("title"),
+                "audio_profile": _project_profile(raw),
+            })
+
+    if args.asset_ids:
+        rows = (
+            await db.scalars(
+                select(Asset).where(
+                    Asset.id.in_(args.asset_ids),
+                    accessible_asset(project.user_id, project.id, library_ids=set(args.asset_ids)),
+                )
+            )
+        ).all()
+        by_id = {row.id: row for row in rows}
+        for aid in args.asset_ids:
+            asset = by_id.get(aid)
+            if asset is None:
+                unavailable.append({"kind": "asset", "id": str(aid), "reason": "not_accessible"})
+                continue
+            raw = (asset.meta or {}).get("audio_profile")
+            if not isinstance(raw, dict):
+                unavailable.append({"kind": "asset", "id": str(aid), "reason": "no_audio_profile"})
+                continue
+            profiles.append({
+                "kind": "asset",
+                "asset_id": str(asset.id),
+                "title": asset.filename,
+                "audio_profile": _project_profile(raw),
+            })
+
+    if args.music_ids:
+        rows = (
+            await db.scalars(
+                select(Music).where(
+                    Music.id.in_(args.music_ids),
+                    or_(Music.is_public.is_(True), Music.generated_by_user_id == project.user_id),
+                )
+            )
+        ).all()
+        by_id = {row.id: row for row in rows}
+        for mid in args.music_ids:
+            track = by_id.get(mid)
+            if track is None:
+                unavailable.append({"kind": "music", "id": str(mid), "reason": "not_accessible"})
+                continue
+            raw = (track.meta or {}).get("audio_profile")
+            if not isinstance(raw, dict):
+                unavailable.append({"kind": "music", "id": str(mid), "reason": "no_audio_profile"})
+                continue
+            profiles.append({
+                "kind": "music",
+                "music_id": str(track.id),
+                "title": track.title,
+                "audio_profile": _project_profile(raw),
+            })
+
+    if not profiles:
+        return ToolObservation(
+            json.dumps({"profiles": [], "unavailable": unavailable}, ensure_ascii=False),
+            ok=False,
+            persist=False,
+        )
+    payload: dict[str, Any] = {"profiles": profiles}
+    if unavailable:
+        payload["unavailable"] = unavailable
+    return ToolObservation(json.dumps(payload, ensure_ascii=False), context_lifetime="turn")
+
+
 async def skill_read_seat(
     *,
     project: Project,

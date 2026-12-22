@@ -1452,6 +1452,66 @@ class LoadSkillArgs(BaseModel):
         return merged
 
 
+class LoadAudioProfilesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=8,
+        description=(
+            "Batch of up to 8 audio/video SourceSnapshot IDs (from fixed_media) to load measured audio_profile "
+            "(sections, onsets, valleys, silences, bpm, lufs) on demand."
+        ),
+    )
+    asset_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Optional batch of up to 8 audio/video Asset IDs (from project_evidence.assets) to load measured audio_profile.",
+    )
+    music_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Optional batch of up to 8 library music IDs (from search_music) to load measured audio_profile.",
+    )
+    start_seconds: float | None = Field(
+        default=None,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="Optional window start in source seconds (defaults to 0.0).",
+    )
+    end_seconds: float | None = Field(
+        default=None,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="Optional window end in source seconds (defaults to first 45s or full duration).",
+    )
+    min_strength: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+        description="Optional minimum onset strength filter [0..1].",
+    )
+
+    @model_validator(mode="after")
+    def _validate_targets(self) -> "LoadAudioProfilesArgs":
+        self.snapshot_ids = list(dict.fromkeys(self.snapshot_ids))
+        self.asset_ids = list(dict.fromkeys(self.asset_ids))
+        self.music_ids = list(dict.fromkeys(self.music_ids))
+        total = len(self.snapshot_ids) + len(self.asset_ids) + len(self.music_ids)
+        if total == 0:
+            raise ValueError("Provide at least one ID in snapshot_ids, asset_ids, or music_ids.")
+        if total > 8:
+            raise ValueError("At most 8 unique audio items can be loaded in one call.")
+        if (
+            self.start_seconds is not None
+            and self.end_seconds is not None
+            and self.end_seconds <= self.start_seconds
+        ):
+            raise ValueError("end_seconds must be greater than start_seconds.")
+        return self
+
+
 class ShowVideoPresetsArgs(BaseModel):
     """展示 2–4 个已注册的原生 Preset，各候选的事实由服务端提供。"""
 

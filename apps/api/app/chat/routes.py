@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 
 from app.agents.contexts import output_one_liner
 from app.agents.tool_loop import BatchDeclared, BatchMember, ContextUsage, ReadExecuting
+from app.platform.billing import CreditsInsufficientError
 from app.chat.activity import (
     KIND_READ,
     KIND_RUN,
@@ -191,11 +192,17 @@ def _make_activity_persister(
             declared = []
             async with AsyncSessionLocal() as db:
                 for member in event.members:
+                    stream_started = (
+                        queue.consume_stream_start(member.tool_name)
+                        if hasattr(queue, "consume_stream_start")
+                        else None
+                    )
                     frame = {
                         "activity_id": member.call_id, "kind": KIND_READ, "status": STATUS_ACTIVE,
                         "key": member.key, "at": datetime.now(UTC).isoformat(), "group_id": member.group_id,
                         "call_id": member.call_id, "tool_name": member.tool_name, "call_index": member.call_index,
                         "call_count": member.call_count, "call_state": "queued",
+                        **({"stream_started_at": stream_started} if stream_started else {}),
                     }
                     row = await append_activity_row(
                         db, conversation_id, frame, turn_id=turn_id, run_id=run_id
@@ -254,6 +261,11 @@ def _make_activity_persister(
             return
         if kind not in (KIND_READ, KIND_DRAFT, KIND_RUN) or activity_id in open_rows:
             return None
+        stream_started = (
+            queue.consume_stream_start(event.tool_name)
+            if event is not None and hasattr(queue, "consume_stream_start")
+            else None
+        )
         await _append(
             {
                 "activity_id": activity_id,
@@ -262,6 +274,7 @@ def _make_activity_persister(
                 "status": STATUS_ACTIVE,
                 "key": key,
                 "at": datetime.now(UTC).isoformat(),
+                **({"stream_started_at": stream_started} if stream_started else {}),
                 **({"detail": detail} if detail is not None else {}),
             }
         )
@@ -377,6 +390,8 @@ def _failure_detail(
     decision_committed: bool = False,
 ) -> str | dict:
     """Map an exception into a user-safe localized line or typed structured payload."""
+    if isinstance(exc, CreditsInsufficientError):
+        return {"code": "credits.insufficient", "balance": exc.balance, "required": exc.required}
     if isinstance(exc, HTTPException):
         return exc.detail if isinstance(exc.detail, dict) else str(exc.detail)
     if isinstance(exc, LLMError):
@@ -515,8 +530,14 @@ class TurnStream:
         self.closing = None
         self.detached = False
         self.streaming_tool = None
+        self.streaming_tool_started_at: dict[str, str] = {}
         self.ui_language = "zh"
         self.lock = asyncio.Lock()
+
+    def consume_stream_start(self, tool_name: str | None) -> str | None:
+        if not tool_name:
+            return None
+        return self.streaming_tool_started_at.pop(tool_name, None)
 
     def send(self, event, payload):
         frame = _sse(event, json.dumps(payload, ensure_ascii=False))
@@ -602,6 +623,7 @@ class TurnStream:
             from app.models.database import AsyncSessionLocal
 
             self.streaming_tool = None
+            self.streaming_tool_started_at.clear()
             async with AsyncSessionLocal() as writer:
                 row = await persist_partial_prose(
                     writer, self.conversation_id, self.turn_id, fragment, message_id=self.partial_id
@@ -613,6 +635,7 @@ class TurnStream:
         async def note(*_args):
             self.partial_id = None
             self.streaming_tool = None
+            self.streaming_tool_started_at.clear()
             await self.refresh()
 
         async def tool(name):
@@ -623,6 +646,7 @@ class TurnStream:
             if not name or name in self._SILENT_STREAM_TOOLS or self.streaming_tool == name:
                 return
             self.streaming_tool = name
+            self.streaming_tool_started_at.setdefault(name, datetime.now(UTC).isoformat())
             await self.refresh(current_only=True)
 
         raw_loop_event = _make_loop_event_hook(self, projector, append, mirror, self.conversation_id)
@@ -631,6 +655,8 @@ class TurnStream:
             if self.streaming_tool is not None and not isinstance(event, ContextUsage):
                 self.streaming_tool = None
             await raw_loop_event(event)
+            if not isinstance(event, (ContextUsage, BatchDeclared, BatchMember, ReadExecuting)):
+                self.streaming_tool_started_at.clear()
 
         async def activity(key, count):
             await mirror(projector.explore_milestone(key, count=count))

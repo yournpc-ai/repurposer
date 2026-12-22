@@ -329,9 +329,12 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
         ready.sort(key=lambda r: r[0])
         return ready, []
 
+    render_sem = asyncio.Semaphore(3)
+
     async def _render_one(idx, a, imgs, dg, anchor):
         eff_style = a.style if a.style is not None else base_style
-        data = await render_png(a, imgs, review.basis.work_id, turn.turn_id, style=eff_style)
+        async with render_sem:
+            data = await render_png(a, imgs, review.basis.work_id, turn.turn_id, style=eff_style)
         obs = await asyncio.to_thread(inspect_png, data, a)
         finished = now_utc()
         directory = storage.snapshot_dir(project.user_id, project.id) + "/proposals/" + uuid4().hex
@@ -358,7 +361,15 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
         if isinstance(res, TurnStopped):
             raise res
         if isinstance(res, Exception):
-            failed.append({"index": idx, "intent": a.intent, "error": str(res)})
+            err_text = str(res).strip() or type(res).__name__
+            log.warning(
+                "style_frame_item_failed",
+                turn_id=str(turn.turn_id),
+                frame_index=idx,
+                error_type=type(res).__name__,
+                error=err_text[:240],
+            )
+            failed.append({"index": idx, "intent": a.intent, "error": err_text})
         else:
             rendered.append(res)
 

@@ -32,9 +32,18 @@ export function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec[
     textWrap: "balance",
   });
   (el.style as CSSStyleDeclaration & { webkitFontSmoothing?: string }).webkitFontSmoothing = "antialiased";
+  const isMultiline = /\r?\n/.test(obj.text.trim());
+  const effectivePadding: [number, number] = compact && isMultiline
+    ? [Math.max(s.background_padding[0], 24), Math.max(s.background_padding[1], 12)]
+    : [s.background_padding[0], s.background_padding[1]];
+  const effectiveRadius = s.background_mode === "pill"
+    ? (isMultiline
+        ? Math.min(24, s.background_radius > 0 && s.background_radius < 100 ? s.background_radius : 16)
+        : 999)
+    : s.background_radius;
   Object.assign(plate.style, {
-    padding: [...s.background_padding].reverse().map(px).join(" "),
-    borderRadius: px(s.background_mode === "pill" ? 999 : s.background_radius),
+    padding: [...effectivePadding].reverse().map(px).join(" "),
+    borderRadius: px(effectiveRadius),
     backgroundColor: s.background ? hexWithOpacity(s.background, s.background_opacity) : "",
     border: s.border ? px(s.border.width) + " solid " + s.border.color : "",
     ...(s.background_mode === "pill" && s.background && s.background_opacity < 1
@@ -65,7 +74,8 @@ export function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec[
     ...obj, shadows, strokes: animatedStroke ? [{ color: "currentColor", width: 0, opacity: 1 }] : strokes,
   }, "type" + nextTextId++);
   // One traversal assigns ranges, run boundaries and stagger indices to every paint pass.
-  const spans: { nodes: Inline[]; id: string; word: number; line: number }[] = [];
+  const spans: { nodes: Inline[]; id: string; word: number; line: number; hasExplicitColor: boolean }[] = [];
+  const lineExplicitColor = new Set<number>();
   let index = 0, word = 0, line = 0;
   const runs = obj.spans ?? [{ text: obj.text }];
   const leaves: { nodes: Inline[]; size: number; unit: number }[] = [];
@@ -90,6 +100,7 @@ export function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec[
       }
       while (start >= runEnd) runEnd += Array.from(runs[++runIndex].text).length;
       const run = runs[runIndex], until = Math.min(end, runEnd);
+      if (lineNo > 0 && run.color?.trim()) lineExplicitColor.add(lineNo);
       const value = chars.slice(start, until).join("");
       const lineSize = s.font_size * (lineNo > 0 ? s.secondary_line_scale : 1);
       const size = Math.max(1, Math.round(run.font_size ?? (lineSize * (run.font_size_scale ?? 1))));
@@ -121,11 +132,14 @@ export function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec[
         const span = document.createElement("span");
         span.dataset.partId = p.part_id;
         Object.assign(span.style, { position: "relative", display: "inline-block" });
-        if (lineIndex > 0) span.style.fontSize = px(Math.round(s.font_size * s.secondary_line_scale));
+        if (lineIndex > 0) {
+          span.style.fontSize = px(Math.round(s.font_size * s.secondary_line_scale));
+          span.style.marginTop = px(Math.max(4, Math.round(s.font_size * 0.14)));
+        }
         parent.append(span);
         return span;
       });
-      spans.push({ nodes, id: p.part_id, word: p.kind === "word" ? word++ : -1, line: lineIndex });
+      spans.push({ nodes, id: p.part_id, word: p.kind === "word" ? word++ : -1, line: lineIndex, hasExplicitColor: false });
       const children = clipRise && p.kind === motionKind ? nodes.map(span => {
         if (!(span instanceof HTMLSpanElement)) return span;
         Object.assign(span.style, {
@@ -149,6 +163,9 @@ export function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec[
   }
 
   populate(paint.layers, 0, chars.length);
+  for (const span of spans) {
+    if (span.line > 0) span.hasExplicitColor = lineExplicitColor.has(span.line);
+  }
 
   function animateText(nodes: Inline[], local: number, id: string | null) {
     for (const [p, css, suffix] of [
@@ -199,7 +216,8 @@ export function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec[
         const ry = numberValue(prop(clip, "transform.rotate_y", local, part.id), 0);
         const transform = (rx || ry ? `perspective(${obj.transform.perspective ?? 1200}px) rotateX(${rx}deg) rotateY(${ry}deg) ` : "") +
           (scale !== 1 ? "scale(" + scale + ")" : "") + (angle ? " rotate(" + angle + "deg)" : "");
-        const opacity = String(numberValue(prop(clip, "opacity", local, part.id), 1) * (part.line > 0 ? s.secondary_line_opacity : 1));
+        const lineDim = part.line > 0 && !part.hasExplicitColor ? s.secondary_line_opacity : 1;
+        const opacity = String(numberValue(prop(clip, "opacity", local, part.id), 1) * lineDim);
         const blur = numberValue(prop(clip, "filter.blur", local, part.id), 0);
         const w = wordAnchors[part.word];
         let clipPath = "";

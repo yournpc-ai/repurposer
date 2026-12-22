@@ -4,6 +4,7 @@ import {
   buildCheckoutReturnPath,
   estimateTopupVideos,
   formatAmountInput,
+  formatCurrencySymbol,
   formatMoneyCompact,
   parseAmountMinor,
   pickInitialTopup,
@@ -50,6 +51,8 @@ describe("top-up amount parsing", () => {
   it("formats compact money without .00 on whole units and estimates video count", () => {
     expect(formatMoneyCompact(1000, "usd", "en-US")).toBe("$10")
     expect(formatMoneyCompact(1250, "usd", "en-US")).toBe("$12.50")
+    expect(formatMoneyCompact(1000, "usd", "zh-CN")).toBe("$10")
+    expect(formatCurrencySymbol("usd", "zh-CN")).toBe("$")
     expect(estimateTopupVideos(1000)).toEqual({ min: 3, max: 8 })
     expect(estimateTopupVideos(500)).toEqual({ min: 1, max: 4 })
   })

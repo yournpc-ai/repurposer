@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
 from app.agents.tool_progress import current_call_id, current_group_id
+from app.platform.billing import CreditsInsufficientError
 from app.editing.canvas import CanvasBoxArg, CornerPinArg, resolve_canvas_box, resolve_corner_pin
 from app.editing.revisions import music_clips_for_window
 from app.editing.sources import snapshot_accessible_in_project, video_has_audio_stream
@@ -38,6 +39,7 @@ from app.editing.schemas import (
     ProgramObject,
     ProgramVideoSlot,
     TextObject,
+    TextSpan,
     TextTreatment,
     EditTarget,
     SpeechObject,
@@ -142,6 +144,8 @@ class OnsetWindow(OnsetAnchor):
 
     @model_validator(mode="after")
     def validate_window(self):
+        if getattr(self, "lines", None) is not None and not getattr(self, "from_audio_clip_id", None):
+            raise ValueError("lines requires from_audio_clip_id.")
         if getattr(self, "from_audio_clip_id", None):
             if self.audio_clip_id:
                 raise ValueError("Derived captions use their recording's word times.")
@@ -1616,6 +1620,34 @@ class _EditorTextTreatment(TextTreatment):
         return value
 
 
+class AlignedCaptionLineArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(
+        min_length=1,
+        max_length=600,
+        description="Caption text for one cue. Use actual line breaks for bilingual subtitles (line 1 = spoken language matching audio, line 2 = translation), never literal backslash-n.",
+    )
+    spans: list[TextSpan] | None = Field(
+        default=None,
+        max_length=32,
+        description="Optional inline spans for highlighting keywords (e.g. yellow emphasis on key terms) within this cue.",
+    )
+
+    @field_validator("spans", mode="before")
+    @classmethod
+    def _plain_spans(cls, value):
+        if isinstance(value, list):
+            return [{"text": span} if isinstance(span, str) else span for span in value]
+        return value
+
+    @model_validator(mode="after")
+    def _validate_spans(self):
+        if self.spans:
+            self.spans = _repair_text_spans(self.text, self.spans)
+        return self
+
+
 class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
@@ -1643,6 +1675,10 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
     from_audio_clip_id: str | None = Field(
         default=None, min_length=1, max_length=64,
         description="Narration-aligned caption mode: existing audio/speech/video clip_id with READY/ALIGNED narration alignment or ASR words to generate a full derived caption track. Mutually exclusive with text.",
+    )
+    lines: list[AlignedCaptionLineArgs] | None = Field(
+        default=None, min_length=1, max_length=120,
+        description="Optional director-segmented or bilingual caption lines aligned monotonically against from_audio_clip_id's measured word axis. Shares one unified base font_size/preset/box across the film while preserving per-line keyword spans.",
     )
     role: Literal["title", "caption"] = Field(
         default="title",
@@ -1695,6 +1731,8 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
             self.text = "".join(span.text for span in self.spans)
         has_text = self.text is not None
         has_audio = self.from_audio_clip_id is not None
+        if self.lines is not None and not has_audio:
+            raise ValueError("lines requires from_audio_clip_id.")
         if self.spans:
             if not has_text:
                 raise ValueError("Spans require direct text.")
@@ -2438,10 +2476,20 @@ async def _clip_word_ruler(db, project, content, clip):
     return project_word_timings(clip, sentences, timebase=content.settings.timebase), row
 
 
-async def _resolve_aligned_caption_cues(db, project, content, audio_clip) -> list[dict[str, Any]]:
-    from app.editing.narration_audio import aligned_caption_cues
+async def _resolve_aligned_caption_cues(
+    db, project, content, audio_clip, *, lines: list[AlignedCaptionLineArgs] | None = None,
+) -> list[dict[str, Any]]:
+    from app.editing.narration_audio import align_custom_caption_lines, aligned_caption_cues
 
     ruler, row = await _clip_word_ruler(db, project, content, audio_clip)
+    if lines is not None:
+        return align_custom_caption_lines(
+            audio_clip,
+            ruler,
+            lines,
+            timebase=content.settings.timebase,
+            alignment=row,
+        )
     return aligned_caption_cues(
         audio_clip,
         ruler,
@@ -3017,7 +3065,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             audio_target = clips.get(args.from_audio_clip_id)
             if audio_target is None:
                 raise ValueError(f"Audio clip {args.from_audio_clip_id!r} does not exist in this version.")
-            cues = await _resolve_aligned_caption_cues(db, project, content, audio_target)
+            cues = await _resolve_aligned_caption_cues(db, project, content, audio_target, lines=args.lines)
             ops, summary = insert_aligned_captions_ops(
                 content,
                 audio_clip=audio_target,
@@ -5365,6 +5413,8 @@ async def execute_editor(turn, name, args, *, statements=()):
 
         try:
             return await generate_media(turn, name, args, None, None, statements=statements)
+        except CreditsInsufficientError:
+            raise
         except (ValueError, PermissionError) as exc:
             return ToolObservation(str(exc), ok=False)
     if turn.project is None:
@@ -5846,6 +5896,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                 ok=False,
                 user_error="Another edit changed the saved work. This change was not applied.",
             )
+        except CreditsInsufficientError:
+            raise
         except ValueError as exc:
             if isinstance(args, TrackEdit):
                 return ToolObservation(str(exc), ok=False, user_error=f"Timeline edit failed ({str(exc)[:220]}). No items were applied.")
