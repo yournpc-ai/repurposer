@@ -23,9 +23,25 @@ export interface AgyPermissionContext {
 }
 
 const DEFAULT_MCP_SCHEMA_ROOT = resolve(join(homedir(), ".gemini", "antigravity-cli", "mcp", "rookie"))
+const DEFAULT_MCP_PARENT_ROOT = resolve(join(homedir(), ".gemini", "antigravity-cli", "mcp"))
 const DEFAULT_AGY_BRAIN_ROOT = resolve(join(homedir(), ".gemini", "antigravity", "brain"))
+const DEFAULT_AGY_CLI_BRAIN_ROOT = resolve(join(homedir(), ".gemini", "antigravity-cli", "brain"))
+const ROOKIE_MCP_SERVER_RE = /^rookie(?:_[a-f0-9]{6,16})?$/i
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const PROBE_TIMEOUT_MS = 8_000
+
+function isRookieMcpServerName(value: unknown): boolean {
+  return typeof value === "string" && ROOKIE_MCP_SERVER_RE.test(value.trim())
+}
+
+function isInsideRookieMcpSchemaDir(targetPath: string, mcpParentRoot: string): boolean {
+  const normTarget = resolve(targetPath)
+  const normParent = resolve(mcpParentRoot)
+  if (!normTarget.startsWith(normParent + sep)) return false
+  const relative = normTarget.slice(normParent.length + 1)
+  const firstSegment = relative.split(sep)[0] ?? ""
+  return ROOKIE_MCP_SERVER_RE.test(firstSegment)
+}
 
 const AGY_ALLOWED_NATIVE_TOOLS = new Set([
   "search_web",
@@ -85,15 +101,17 @@ export function evaluateAgyToolPermission(
         ? (toolCall.args as Record<string, unknown>)
         : {}
 
-  // Rookie MCP server (which also hosts desktop_* local tools)
+  // Rookie MCP server (which also hosts desktop_* local tools).
+  // `agy acp` disambiguates repeated "rookie" registrations across sessions in one shared
+  // process by appending an 8-hex suffix (e.g. "rookie_53d86d8b").
   if (name === "call_mcp_tool") {
-    return String(args.ServerName || "").toLowerCase() === "rookie"
+    return isRookieMcpServerName(args.ServerName)
   }
   if (name.startsWith("rookie_") || name.startsWith("desktop_")) {
     return true
   }
-  const serverName = String(toolCall.serverName ?? toolCall.mcpServer ?? "").toLowerCase()
-  if (serverName === "rookie" || ctx.allowedMcpTools?.has(name)) {
+  const serverName = String(toolCall.serverName ?? toolCall.mcpServer ?? "").trim()
+  if (isRookieMcpServerName(serverName) || ctx.allowedMcpTools?.has(name)) {
     return true
   }
 
@@ -116,8 +134,10 @@ export function evaluateAgyToolPermission(
     const mcpRoot = ctx.mcpSchemaRoot ?? DEFAULT_MCP_SCHEMA_ROOT
     const brainRoot = ctx.antigravityBrainRoot ?? DEFAULT_AGY_BRAIN_ROOT
     if (isInsideRoot(rawPath, mcpRoot)) return true
+    if (!ctx.mcpSchemaRoot && isInsideRookieMcpSchemaDir(rawPath, DEFAULT_MCP_PARENT_ROOT)) return true
     if (isInsideRoot(rawPath, ctx.sessionDir)) return true
     if (isInsideRoot(rawPath, brainRoot)) return true
+    if (!ctx.antigravityBrainRoot && isInsideRoot(rawPath, DEFAULT_AGY_CLI_BRAIN_ROOT)) return true
     if (ctx.authorizedFolders.some((folder) => isInsideRoot(rawPath, folder))) return true
     return false
   }

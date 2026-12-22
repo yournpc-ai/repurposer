@@ -213,11 +213,19 @@ test("Single-Owner ACP permission broker enforces rookie_capture_web vs browser_
   assert.equal(evaluateAgyToolPermission({ name: "call_mcp_tool", rawInput: { ServerName: "other" } }, ctx), false)
   assert.equal(evaluateAgyToolPermission({ name: "view_file", rawInput: { AbsolutePath: "/etc/passwd" } }, ctx), false)
 
-  // Bare MCP tool names allowed via allowedMcpTools or serverName === "rookie"
+  // Bare MCP tool names allowed via allowedMcpTools or serverName === "rookie" (or disambiguated "rookie_<hex>")
   const ctxWithBare = { ...ctx, allowedMcpTools: new Set(["insert_program", "preview"]) }
   assert.equal(evaluateAgyToolPermission({ name: "insert_program" }, ctxWithBare), true)
   assert.equal(evaluateAgyToolPermission({ name: "configure_timeline", serverName: "rookie" }, ctx), true)
-  assert.equal(evaluateAgyToolPermission({ name: "configure_timeline", mcpServer: "rookie" }, ctx), true)
+  assert.equal(evaluateAgyToolPermission({ name: "configure_timeline", mcpServer: "rookie_53d86d8b" }, ctx), true)
+  assert.equal(
+    evaluateAgyToolPermission({ name: "call_mcp_tool", rawInput: { ServerName: "rookie_53d86d8b", ToolName: "update_focus" } }, ctx),
+    true,
+  )
+  assert.equal(
+    evaluateAgyToolPermission({ name: "call_mcp_tool", rawInput: { ServerName: "other_53d86d8b", ToolName: "update_focus" } }, ctx),
+    false,
+  )
   assert.equal(evaluateAgyToolPermission({ name: "unknown_tool" }, ctxWithBare), false)
   assert.equal(evaluateAgyToolPermission({ name: "run_command", serverName: "rookie" }, ctxWithBare), false)
 })
