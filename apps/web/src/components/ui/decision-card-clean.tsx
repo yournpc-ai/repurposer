@@ -14,12 +14,10 @@ import {
 import {
   ArrowLeft,
   ArrowRight,
-  AudioLines,
   Check,
   ChevronDown,
   CircleHelp,
   Loader2,
-  Music2,
   Pause,
   Play,
   X,
@@ -35,7 +33,7 @@ import {
  *   · keyboard: 1–5 selects, ↑/↓ moves across rows and into the custom field, Esc folds to one line
  */
 
-export type DecisionKind = "decision" | "pick" | "approval" | "upload";
+export type DecisionKind = "decision" | "pick" | "approval" | "upload" | "music" | "voice";
 
 export type DecisionBlock = {
   x: number;
@@ -50,7 +48,10 @@ export type DecisionAudio = {
   kind: "music" | "voice";
   id: string;
   url: string;
+  title?: string | null;
   duration_seconds?: number | null;
+  start_seconds?: number | null;
+  peaks?: number[] | null;
 };
 
 export type DecisionOption = {
@@ -186,6 +187,88 @@ const HelpBadgeIcon = () => (
     <span className="ui-dcc__qdot" />
   </span>
 );
+
+const WAVE_BAR_COUNT = 48;
+
+function deterministicWaveform(seed: string, count = WAVE_BAR_COUNT): number[] {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const bars: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    hash ^= hash << 13;
+    hash ^= hash >>> 17;
+    hash ^= hash << 5;
+    const rand = ((hash >>> 0) % 1000) / 1000;
+    const t = i / Math.max(1, count - 1);
+    const envelope = 0.55 + 0.45 * Math.sin(t * Math.PI);
+    const phrase = 0.72 + 0.28 * Math.sin(t * Math.PI * 5 + rand * 1.4);
+    const raw = (0.3 + 0.7 * rand) * envelope * phrase;
+    bars.push(Math.max(0.16, Math.min(1, raw)));
+  }
+  return bars;
+}
+
+function buildWaveformBars(peaks: number[] | null | undefined, seed: string, count = WAVE_BAR_COUNT): number[] {
+  if (!peaks || peaks.length === 0) {
+    return deterministicWaveform(seed, count);
+  }
+  const cleaned = peaks.map((v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.abs(n) : 0;
+  });
+  let maxPeak = 0;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    if (cleaned[i] > maxPeak) maxPeak = cleaned[i];
+  }
+  if (maxPeak <= 0) {
+    return deterministicWaveform(seed, count);
+  }
+  const out: number[] = [];
+  if (cleaned.length >= count) {
+    const step = cleaned.length / count;
+    for (let i = 0; i < count; i += 1) {
+      const start = Math.floor(i * step);
+      const end = Math.min(cleaned.length, Math.max(start + 1, Math.floor((i + 1) * step)));
+      let peak = 0;
+      for (let j = start; j < end; j += 1) {
+        if (cleaned[j] > peak) peak = cleaned[j];
+      }
+      const norm = peak / maxPeak;
+      out.push(0.16 + 0.84 * Math.max(0, Math.min(1, norm)));
+    }
+  } else {
+    for (let i = 0; i < count; i += 1) {
+      const pos = (i / Math.max(1, count - 1)) * (cleaned.length - 1);
+      const lo = Math.floor(pos);
+      const hi = Math.min(cleaned.length - 1, lo + 1);
+      const mix = pos - lo;
+      const val = cleaned[lo] * (1 - mix) + cleaned[hi] * mix;
+      const norm = val / maxPeak;
+      out.push(0.16 + 0.84 * Math.max(0, Math.min(1, norm)));
+    }
+  }
+  return out;
+}
+
+function formatAudioTime(seconds?: number | null): string | null {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return null;
+  }
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+type AudioPlaybackState = {
+  id: string;
+  status: "loading" | "playing" | "error";
+  currentTime: number;
+  duration: number;
+};
 
 type Row = {
   id: string;
@@ -504,48 +587,199 @@ function DecisionBody({
   const box = useRef<HTMLDivElement>(null);
   const own = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [audioState, setAudioState] = useState<{ id: string; status: "loading" | "playing" } | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const audioSessionRef = useRef(0);
+  const activeRowIdRef = useRef<string | null>(null);
+  const [audioState, setAudioState] = useState<AudioPlaybackState | null>(null);
+
+  const stopRaf = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  };
+
+  const stopAudio = () => {
+    audioSessionRef.current += 1;
+    stopRaf();
+    activeRowIdRef.current = null;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = "";
+      audioRef.current = null;
+    }
+  };
 
   useEffect(() => {
     return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current.src = "";
-        audioRef.current = null;
-      }
+      stopAudio();
       setAudioState(null);
     };
   }, [d.id]);
 
-  const toggleAudio = (rowId: string, url: string) => {
-    if (audioState?.id === rowId && audioRef.current) {
-      audioRef.current.pause();
+  const startRaf = (sessionId: number, rowId: string, el: HTMLAudioElement) => {
+    stopRaf();
+    const tick = () => {
+      if (sessionId !== audioSessionRef.current || el.paused || el.ended) {
+        rafRef.current = null;
+        return;
+      }
+      const nextTime = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+      const nextDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+      setAudioState((cur) => {
+        if (!cur || cur.id !== rowId || cur.status === "error") return cur;
+        return {
+          ...cur,
+          currentTime: nextTime,
+          duration: nextDur > 0 ? nextDur : cur.duration,
+        };
+      });
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  };
+
+  const toggleAudio = (rowId: string, audio: DecisionAudio, seekFraction?: number) => {
+    const clampedSeek =
+      seekFraction !== undefined && Number.isFinite(seekFraction)
+        ? Math.max(0, Math.min(1, seekFraction))
+        : undefined;
+    const isSameRow = activeRowIdRef.current === rowId && audioRef.current !== null;
+
+    if (isSameRow && clampedSeek === undefined && audioState?.status !== "error") {
+      stopAudio();
       setAudioState(null);
       return;
     }
-    if (audioRef.current) {
-      audioRef.current.pause();
+
+    if (isSameRow && clampedSeek !== undefined && audioRef.current && audioState?.status !== "error") {
+      const el = audioRef.current;
+      const fallbackDur =
+        audio.duration_seconds && Number.isFinite(audio.duration_seconds) && audio.duration_seconds > 0
+          ? audio.duration_seconds
+          : 0;
+      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : (audioState?.duration || fallbackDur);
+      if (dur > 0) {
+        el.currentTime = clampedSeek * dur;
+      }
+      const nextTime = dur > 0 ? clampedSeek * dur : el.currentTime || 0;
+      const sessionId = audioSessionRef.current;
+      setAudioState((cur) =>
+        cur?.id === rowId
+          ? { ...cur, currentTime: nextTime, duration: dur > 0 ? dur : cur.duration }
+          : { id: rowId, status: "loading", currentTime: nextTime, duration: dur },
+      );
+      if (el.paused) {
+        void el.play().catch(() => {
+          if (sessionId !== audioSessionRef.current) return;
+          stopRaf();
+          setAudioState((cur) => (cur?.id === rowId ? { ...cur, status: "error" } : cur));
+        });
+      }
+      return;
     }
-    const el = new Audio(url);
+
+    stopAudio();
+    const sessionId = audioSessionRef.current;
+    const el = new Audio(audio.url);
     el.preload = "auto";
     audioRef.current = el;
-    setAudioState({ id: rowId, status: "loading" });
-    el.addEventListener("playing", () =>
-      setAudioState((cur) => (cur?.id === rowId ? { id: rowId, status: "playing" } : cur)),
-    );
-    el.addEventListener("waiting", () =>
-      setAudioState((cur) => (cur?.id === rowId ? { id: rowId, status: "loading" } : cur)),
-    );
-    el.addEventListener("ended", () => setAudioState((cur) => (cur?.id === rowId ? null : cur)));
-    el.addEventListener("error", () => setAudioState((cur) => (cur?.id === rowId ? null : cur)));
-    void el.play().catch(() => setAudioState((cur) => (cur?.id === rowId ? null : cur)));
-  };
+    activeRowIdRef.current = rowId;
 
-  const formatAudioDuration = (seconds?: number | null) => {
-    if (!seconds || seconds <= 0) return null;
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, "0")}`;
+    const fallbackDuration =
+      audio.duration_seconds && Number.isFinite(audio.duration_seconds) && audio.duration_seconds > 0
+        ? audio.duration_seconds
+        : 0;
+    const hookStart =
+      audio.start_seconds && Number.isFinite(audio.start_seconds) && audio.start_seconds > 0
+        ? audio.start_seconds
+        : 0;
+    const optimisticTime =
+      clampedSeek !== undefined && fallbackDuration > 0
+        ? clampedSeek * fallbackDuration
+        : hookStart > 0 && (fallbackDuration === 0 || hookStart < fallbackDuration - 1)
+          ? hookStart
+          : 0;
+
+    setAudioState({
+      id: rowId,
+      status: "loading",
+      currentTime: optimisticTime,
+      duration: fallbackDuration,
+    });
+
+    let initialSeekDone = false;
+    const syncMetadataAndSeek = () => {
+      if (sessionId !== audioSessionRef.current) return;
+      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : fallbackDuration;
+      if (!initialSeekDone && dur > 0) {
+        if (clampedSeek !== undefined) {
+          el.currentTime = clampedSeek * dur;
+          initialSeekDone = true;
+        } else if (hookStart > 0 && hookStart < dur - 1) {
+          el.currentTime = hookStart;
+          initialSeekDone = true;
+        } else {
+          initialSeekDone = true;
+        }
+      }
+      setAudioState((cur) => {
+        if (!cur || cur.id !== rowId || cur.status === "error") return cur;
+        return {
+          ...cur,
+          duration: dur > 0 ? dur : cur.duration,
+          currentTime: Number.isFinite(el.currentTime) && el.currentTime >= 0 ? el.currentTime : cur.currentTime,
+        };
+      });
+    };
+
+    el.addEventListener("loadedmetadata", syncMetadataAndSeek);
+    el.addEventListener("canplay", syncMetadataAndSeek);
+    el.addEventListener("playing", () => {
+      if (sessionId !== audioSessionRef.current) return;
+      syncMetadataAndSeek();
+      setAudioState((cur) => {
+        if (!cur || cur.id !== rowId) return cur;
+        const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : cur.duration;
+        const time = Number.isFinite(el.currentTime) && el.currentTime >= 0 ? el.currentTime : cur.currentTime;
+        return { id: rowId, status: "playing", currentTime: time, duration: dur };
+      });
+      startRaf(sessionId, rowId, el);
+    });
+    el.addEventListener("waiting", () => {
+      if (sessionId !== audioSessionRef.current) return;
+      stopRaf();
+      setAudioState((cur) => (cur?.id === rowId && cur.status !== "error" ? { ...cur, status: "loading" } : cur));
+    });
+    el.addEventListener("pause", () => {
+      if (sessionId !== audioSessionRef.current) return;
+      stopRaf();
+    });
+    el.addEventListener("timeupdate", () => {
+      if (sessionId !== audioSessionRef.current) return;
+      const time = Number.isFinite(el.currentTime) && el.currentTime >= 0 ? el.currentTime : 0;
+      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+      setAudioState((cur) => {
+        if (!cur || cur.id !== rowId || cur.status === "error") return cur;
+        return { ...cur, currentTime: time, duration: dur > 0 ? dur : cur.duration };
+      });
+    });
+    el.addEventListener("ended", () => {
+      if (sessionId !== audioSessionRef.current) return;
+      stopRaf();
+      activeRowIdRef.current = null;
+      setAudioState((cur) => (cur?.id === rowId ? null : cur));
+    });
+    el.addEventListener("error", () => {
+      if (sessionId !== audioSessionRef.current) return;
+      stopRaf();
+      setAudioState((cur) => (cur?.id === rowId ? { ...cur, status: "error" } : cur));
+    });
+    void el.play().catch(() => {
+      if (sessionId !== audioSessionRef.current) return;
+      stopRaf();
+      setAudioState((cur) => (cur?.id === rowId ? { ...cur, status: "error" } : cur));
+    });
   };
 
   const focusRow = (i: number) => {
@@ -705,9 +939,166 @@ function DecisionBody({
           >
             {rows.map((r, i) => {
               const isPicked = isBatch ? selectedOptionId === r.id : submitting && pickedRowId === r.id;
+              const isAudioKind = d.kind === "music" || d.kind === "voice";
+              const audio = isAudioKind && !tiles ? r.audio : undefined;
+
+              if (audio) {
+                const thisAudio = audioState?.id === r.id ? audioState : null;
+                const isLoading = thisAudio?.status === "loading";
+                const isPlaying = thisAudio?.status === "playing";
+                const isError = thisAudio?.status === "error";
+                const fallbackDur =
+                  audio.duration_seconds && Number.isFinite(audio.duration_seconds) && audio.duration_seconds > 0
+                    ? audio.duration_seconds
+                    : 0;
+                const activeDur = thisAudio && thisAudio.duration > 0 ? thisAudio.duration : fallbackDur;
+                const progress =
+                  thisAudio && activeDur > 0
+                    ? Math.max(0, Math.min(1, thisAudio.currentTime / activeDur))
+                    : 0;
+                const activeTimeLabel = formatAudioTime(thisAudio?.currentTime ?? 0);
+                const totalTimeLabel = activeDur > 0 ? formatAudioTime(activeDur) : null;
+                const timeReadout =
+                  thisAudio && (isPlaying || isLoading) && activeTimeLabel
+                    ? totalTimeLabel
+                      ? `${activeTimeLabel} / ${totalTimeLabel}`
+                      : activeTimeLabel
+                    : totalTimeLabel;
+                const bars = buildWaveformBars(audio.peaks, audio.id);
+                const playLabel = isLoading
+                  ? "Loading audio preview"
+                  : isPlaying
+                    ? "Pause preview"
+                    : isError
+                      ? "Retry audio preview"
+                      : audio.kind === "voice"
+                        ? "Play voice preview"
+                        : "Play music preview";
+
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    role="option"
+                    disabled={submitting}
+                    className="ui-dcc__opt ui-dcc__opt--audio"
+                    data-row={i}
+                    data-selected={isPicked ? "" : undefined}
+                    data-audio-status={thisAudio?.status}
+                    aria-selected={isPicked || i === at}
+                    aria-pressed={isBatch ? isPicked : undefined}
+                    aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
+                    tabIndex={i === at ? 0 : -1}
+                    onFocus={() => setAt(i)}
+                    onClick={() => onAnswer(r.answer, r.id)}
+                  >
+                    <span className="ui-dcc__row ui-dcc__row--audio">
+                      <span className="ui-dcc__key ui-dcc__num" aria-hidden="true">
+                        {i + 1}
+                      </span>
+                      <span className="ui-dcc__audio-main">
+                        <span className="ui-dcc__audio-head">
+                          <span className="ui-dcc__title" dir="auto">
+                            {r.title}
+                          </span>
+                          {r.recommended && <span className="ui-dcc__tag ui-dcc__tag--row">{L.recommended}</span>}
+                          {isError && (
+                            <span className="ui-dcc__audio-err" role="alert">
+                              Audio unavailable
+                            </span>
+                          )}
+                          {timeReadout ? (
+                            <span className="ui-dcc__audio-time ui-dcc__num">{timeReadout}</span>
+                          ) : null}
+                        </span>
+                        <div
+                          role="slider"
+                          tabIndex={0}
+                          aria-label={`${r.title} waveform`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.round(progress * 100)}
+                          className="ui-dcc__wave"
+                          data-playing={isPlaying ? "" : undefined}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const frac =
+                              rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
+                            toggleAudio(r.id, audio, frac);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              const step = e.key === "ArrowRight" ? 0.08 : -0.08;
+                              toggleAudio(r.id, audio, Math.max(0, Math.min(1, progress + step)));
+                            } else if (e.key === "Enter" || e.key === " ") {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              toggleAudio(r.id, audio);
+                            }
+                          }}
+                        >
+                          {bars.map((amp, barIdx) => (
+                            <span
+                              key={barIdx}
+                              className="ui-dcc__wave-bar"
+                              data-played={thisAudio && progress > 0 && barIdx / bars.length <= progress ? "" : undefined}
+                              style={{ "--p": amp } as CSSProperties}
+                              aria-hidden="true"
+                            />
+                          ))}
+                        </div>
+                        {r.summary ? (
+                          <span className="ui-dcc__summary" dir="auto">
+                            {r.summary}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="ui-dcc__audio-side">
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          aria-label={playLabel}
+                          title={playLabel}
+                          data-status={thisAudio?.status ?? "idle"}
+                          className="ui-dcc__audio-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            toggleAudio(r.id, audio);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              toggleAudio(r.id, audio);
+                            }
+                          }}
+                        >
+                          {isLoading ? (
+                            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                          ) : isPlaying ? (
+                            <Pause className="size-3.5" aria-hidden="true" />
+                          ) : (
+                            <Play className="size-3.5 translate-x-[0.5px]" aria-hidden="true" />
+                          )}
+                        </span>
+                        {submitting && !isBatch && pickedRowId === r.id ? (
+                          <Loader2 className="ui-dcc__check size-3.5 animate-spin" aria-hidden="true" />
+                        ) : isBatch && isPicked ? (
+                          <Check className="ui-dcc__check size-3.5" aria-hidden="true" />
+                        ) : null}
+                      </span>
+                    </span>
+                  </button>
+                );
+              }
+
               const hasRowMeta = Boolean(
-                r.audio ||
-                  r.recommended ||
+                r.recommended ||
                   (submitting && !isBatch && pickedRowId === r.id) ||
                   (isBatch && isPicked),
               );
@@ -749,63 +1140,6 @@ function DecisionBody({
                     </span>
                     {hasRowMeta ? (
                       <span className="ui-dcc__meta">
-                        {r.audio ? (
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            aria-label={
-                              audioState?.id === r.id
-                                ? audioState.status === "loading"
-                                  ? "Loading audio preview"
-                                  : "Pause preview"
-                                : r.audio.kind === "voice"
-                                  ? "Play voice preview"
-                                  : "Play music preview"
-                            }
-                            title={
-                              audioState?.id === r.id
-                                ? audioState.status === "loading"
-                                  ? "Loading…"
-                                  : "Pause"
-                                : r.audio.kind === "voice"
-                                  ? "Voice preview"
-                                  : "Music preview"
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              toggleAudio(r.id, r.audio!.url);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.stopPropagation();
-                                e.preventDefault();
-                                toggleAudio(r.id, r.audio!.url);
-                              }
-                            }}
-                            className="inline-flex shrink-0 self-center items-center justify-center gap-1 rounded-full border border-[var(--border-subtle,rgba(128,128,128,0.28))] bg-[var(--surface-raised,rgba(128,128,128,0.1))] px-2 py-0.5 text-[11px] font-medium text-current transition-colors hover:bg-[var(--surface-hover,rgba(128,128,128,0.2))]"
-                          >
-                            {audioState?.id === r.id ? (
-                              audioState.status === "loading" ? (
-                                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                              ) : (
-                                <Pause className="size-3" aria-hidden="true" />
-                              )
-                            ) : (
-                              <>
-                                {r.audio.kind === "voice" ? (
-                                  <AudioLines className="size-3 opacity-70" aria-hidden="true" />
-                                ) : (
-                                  <Music2 className="size-3 opacity-70" aria-hidden="true" />
-                                )}
-                                <Play className="size-3" aria-hidden="true" />
-                              </>
-                            )}
-                            {formatAudioDuration(r.audio.duration_seconds) ? (
-                              <span className="tabular-nums">{formatAudioDuration(r.audio.duration_seconds)}</span>
-                            ) : null}
-                          </span>
-                        ) : null}
                         {r.recommended && <span className="ui-dcc__tag ui-dcc__tag--row">{L.recommended}</span>}
                         {submitting && !isBatch && pickedRowId === r.id ? (
                           <Loader2 className="ui-dcc__check size-3.5 animate-spin" aria-hidden="true" />
@@ -1125,6 +1459,78 @@ const css = /* css */ `
 }
 .ui-dcc__opt[data-selected] .ui-dcc__key { color: var(--ui-dcc-ink); }
 
+/* ----- music / voice: dedicated waveform audition rows ----- */
+.ui-dcc__opt--audio { padding: 9px 10px; }
+.ui-dcc__row--audio { align-items: center; gap: 12px; }
+.ui-dcc__row--audio .ui-dcc__key { margin-top: 0; }
+.ui-dcc__audio-main { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 0; }
+.ui-dcc__audio-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ui-dcc__audio-head .ui-dcc__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-dcc__audio-time { flex: none; margin-left: auto; font-size: 11px; line-height: 16px; color: var(--ui-dcc-muted); white-space: nowrap; }
+.ui-dcc__audio-err {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--aui-radius-sm, 5px);
+  background: rgba(220, 38, 38, 0.1);
+  color: #dc2626;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.ui-dcc__wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  height: 26px;
+  min-width: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: none;
+}
+.ui-dcc__wave:focus-visible { outline: 2px solid var(--ui-dcc-focus); outline-offset: 2px; }
+.ui-dcc__wave-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  height: calc(max(18%, var(--p) * 100%));
+  border-radius: 999px;
+  background: var(--ui-dcc-wire-mid);
+  transition: background-color 100ms ease;
+}
+.ui-dcc__wave:hover .ui-dcc__wave-bar:not([data-played]) {
+  background: color-mix(in srgb, var(--ui-dcc-ink) 32%, transparent);
+}
+.ui-dcc__wave-bar[data-played] { background: var(--ui-dcc-ink); }
+.ui-dcc__audio-side { display: inline-flex; flex: none; align-items: center; align-self: center; gap: 8px; }
+.ui-dcc__audio-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--ui-dcc-line);
+  border-radius: 999px;
+  background: var(--ui-dcc-card);
+  color: var(--ui-dcc-ink);
+  box-shadow: var(--ui-dcc-shadow);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.ui-dcc__audio-btn:hover,
+.ui-dcc__audio-btn[data-status="playing"],
+.ui-dcc__audio-btn[data-status="loading"] {
+  border-color: var(--ui-dcc-solid);
+  background: var(--ui-dcc-solid);
+  color: var(--ui-dcc-on-solid);
+}
+.ui-dcc__audio-btn[data-status="error"] {
+  border-color: rgba(220, 38, 38, 0.45);
+  color: #dc2626;
+}
+.ui-dcc__audio-btn:active { transform: scale(0.94); }
+.ui-dcc__audio-btn:focus-visible { outline: 2px solid var(--ui-dcc-focus); outline-offset: 2px; }
+
 /* ----- pick: preview tiles ----- */
 .ui-dcc__tiles { display: grid; grid-template-columns: repeat(var(--ui-dcc-cols, 3), minmax(0, 1fr)); gap: 4px; }
 .ui-dcc__tile { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 4px; border-radius: var(--aui-radius-lg, 10px); color: var(--ui-dcc-ink); transition: background-color 120ms ease; }
@@ -1230,36 +1636,36 @@ const css = /* css */ `
 }
 
 @media (max-width: 639px) {
-  .ui-dcc__opt .ui-dcc__row {
+  .ui-dcc__opt:not(.ui-dcc__opt--audio) .ui-dcc__row {
     display: grid;
     grid-template-columns: 22px minmax(0, 1fr);
     column-gap: 8px;
     row-gap: 4px;
     align-items: start;
   }
-  .ui-dcc__opt .ui-dcc__row[data-has-meta] {
+  .ui-dcc__opt:not(.ui-dcc__opt--audio) .ui-dcc__row[data-has-meta] {
     grid-template-columns: 22px minmax(0, 1fr) auto;
   }
-  .ui-dcc__opt .ui-dcc__key {
+  .ui-dcc__opt:not(.ui-dcc__opt--audio) .ui-dcc__key {
     grid-column: 1;
     grid-row: 1;
   }
-  .ui-dcc__opt .ui-dcc__text {
+  .ui-dcc__opt:not(.ui-dcc__opt--audio) .ui-dcc__text {
     display: contents;
   }
-  .ui-dcc__opt .ui-dcc__title {
+  .ui-dcc__opt:not(.ui-dcc__opt--audio) .ui-dcc__title {
     grid-column: 2;
     grid-row: 1;
     min-width: 0;
   }
-  .ui-dcc__opt .ui-dcc__meta {
+  .ui-dcc__opt:not(.ui-dcc__opt--audio) .ui-dcc__meta {
     grid-column: 3;
     grid-row: 1;
     align-self: start;
     justify-self: end;
     gap: 6px;
   }
-  .ui-dcc__opt .ui-dcc__summary {
+  .ui-dcc__opt:not(.ui-dcc__opt--audio) .ui-dcc__summary {
     grid-column: 2 / -1;
     grid-row: 2;
     margin-top: 0;
@@ -1302,5 +1708,13 @@ const css = /* css */ `
   --ui-dcc-placeholder: var(--aui-placeholder, rgba(255, 255, 255, 0.32));
   --ui-dcc-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-dcc-float: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 12px 28px -10px rgba(0, 0, 0, 0.6);
+}
+:where(.dark, [data-theme="dark"]) .ui-dcc .ui-dcc__audio-err {
+  background: rgba(248, 113, 113, 0.16);
+  color: #f87171;
+}
+:where(.dark, [data-theme="dark"]) .ui-dcc .ui-dcc__audio-btn[data-status="error"] {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #f87171;
 }
 `;

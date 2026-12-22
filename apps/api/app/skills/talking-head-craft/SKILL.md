@@ -5,7 +5,7 @@ license: Proprietary
 metadata:
   version: "1.0.0"
   visibility: internal
-  capabilities: [timed_captions, extract_subject, mixed_real_video, insert_shape]
+  capabilities: [timed_captions, extract_subject, mixed_real_video]
 ---
 
 # 真人口播精剪工艺（横竖屏通用，零固定公式）

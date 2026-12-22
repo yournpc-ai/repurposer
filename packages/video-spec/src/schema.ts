@@ -41,6 +41,7 @@ const transformSchema = z
   .object({
     x: z.number().finite(),
     y: z.number().finite(),
+    z: z.number().finite().min(-10000).max(10000).optional(),
     scale: z.number().finite().positive(),
     rotation: z.number().finite(),
     rotate_x: tilt.optional(),
@@ -251,6 +252,7 @@ const visualCommonExtras = {
 
 const bypassableVisualExtras = {
   ...visualCommonExtras,
+  blur_px: z.number().finite().min(0).max(60).optional(),
   post_process_bypass: z.boolean().optional(),
 };
 
@@ -302,13 +304,11 @@ const textShadowSchema = z
   })
   .strict();
 
-export const textBackgroundModes = ["box", "pill", "line", "tape", "slant", "brush"] as const;
+export const textBackgroundModes = ["box", "pill"] as const;
 export const textTransforms = ["none", "uppercase"] as const;
-const textFinishSchema = z.enum(["chrome", "outline", "gradient_pill", "split_ink", "neon"]);
 
 const textStyleSchema = z
   .object({
-    finish: textFinishSchema.optional(),
     font_size: z.number().int().positive().max(400),
     color: hexColor,
     background: hexColor.nullable(),
@@ -359,38 +359,6 @@ const textPartSchema = z
   })
   .strict();
 
-// Validate argument groups without flattening curves or instantiating a renderer.
-function validPathData(path: string): boolean {
-  if (!/^[Mm]/.test(path) || path.length > 4096) return false;
-  const groups = path.split(/([MmLlHhVvCcSsQqTtAaZz])/);
-  const signatures: Record<string, string> = {m: "nn", l: "nn", h: "n", v: "n", c: "nnnnnn", s: "nnnn", q: "nnnn", t: "nn", a: "rrnffnn"};
-  const number = /[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
-  const flag = /[01]/y, separator = /[ \t\r\n]*,?[ \t\r\n]*/y;
-  for (let i = 1; i < groups.length; i += 2) {
-    const op = groups[i].toLowerCase(), body = groups[i+1].trim();
-    if (op === "z") {
-      if (body) return false;
-      continue;
-    }
-    let pos = 0;
-    do {
-      for (const type of signatures[op]) {
-        if (pos) {
-          separator.lastIndex = pos;
-          separator.exec(body);
-          pos = separator.lastIndex;
-        }
-        const token = type === "f" ? flag : number;
-        token.lastIndex = pos;
-        const match = token.exec(body);
-        if (!match || !Number.isFinite(+match[0]) || (type === "r" && +match[0] < 0)) return false;
-        pos = token.lastIndex;
-      }
-    } while (pos < body.length);
-  }
-  return true;
-}
-
 const textObjectSchema = z
   .object({
     kind: z.literal("text"),
@@ -414,7 +382,6 @@ const textObjectSchema = z
     }).strict().optional(),
     strokes: z.array(textStrokeSchema).max(8).nullish().transform(layers => layers?.length ? layers : undefined),
     shadows: z.array(textShadowSchema).max(8).nullish().transform(layers => layers?.length ? layers : undefined),
-    text_path: z.string().max(4096).refine(validPathData, "Invalid SVG text path").optional(),
     motion: z.object({
       unit: z.enum(["line", "word", "character"]), effect: z.enum(["spring", "scale", "clip_rise"]),
       duration_frames: z.number().int().min(1).max(3600), stagger_frames: z.number().int().min(0).max(3600),
@@ -448,36 +415,6 @@ const videoObjectSchema = z
     audio_lead_seconds: z.number().finite().min(0).max(10).optional(),
     audio_trail_seconds: z.number().finite().min(0).max(10).optional(),
     ...mediaVisualExtras,
-  })
-  .strict();
-
-const shapeObjectSchema = z
-  .object({
-    kind: z.literal("shape"),
-    object_id: z.string().min(1),
-    shape: z.enum(["rect", "ellipse", "path", "svg_icon"]),
-    rough: z.object({
-      seed: z.number().int().positive().max(2147483647),
-      stroke_sketch: z.boolean().optional(),
-      roughness: z.number().min(0).max(10), bowing: z.number().min(0).max(10),
-    }).strict().optional(),
-    svg_icon: z.object({
-      collection: z.literal("lucide"),
-      name: z.enum(["arrow-left", "arrow-right", "bookmark", "check", "heart", "sparkles", "star", "zap"]),
-    }).strict().optional(),
-    layout: layoutBoxSchema,
-    fill: hexColor.nullable(),
-    stroke: hexColor.nullable(),
-    stroke_width: z.number().finite().min(0).max(200),
-    fill_opacity: z.number().finite().min(0).max(1).optional(),
-    stroke_opacity: z.number().finite().min(0).max(1).optional(),
-    shadow: z.enum(["none", "soft", "elevated"]).optional(),
-    backdrop_blur: z.number().finite().min(0).max(40).optional(),
-    corner_radius: z.number().finite().min(0).max(1000),
-    path: z.string().min(1).max(4096).nullable(),
-    transform: transformSchema,
-    opacity: z.number().min(0).max(1),
-    ...bypassableVisualExtras,
   })
   .strict();
 
@@ -531,7 +468,6 @@ const programObjectSchema = z
   .object({
     kind: z.literal("program"),
     object_id: z.string().min(1),
-    program_kind: z.enum(["html", "svg", "canvas2d", "webgl"]),
     scrub: z.object({
       offset: z.number().int().nonnegative(), duration: z.number().int().positive(),
       start: z.number().int().nonnegative(), end: z.number().int().positive(),
@@ -549,11 +485,21 @@ const programObjectSchema = z
   })
   .strict();
 
+export const audioToneSchema = z.enum(["none", "muffled", "telephone", "warm", "crisp"]);
+export const audioDuckModeSchema = z.enum(["auto", "none"]);
+export const audioEnergySchema = z.enum(["subtle", "medium", "high", "explosive"]);
+
 const audioObjectSchema = z
   .object({
     kind: z.literal("audio"),
     object_id: z.string().min(1),
     gain_db: z.number().finite().min(-60).max(12),
+    muted: z.boolean().optional(),
+    loop: z.boolean().optional(),
+    pan: z.number().finite().min(-1).max(1).optional(),
+    pitch_semitones: z.number().finite().min(-12).max(12).optional(),
+    tone: audioToneSchema.optional(),
+    duck_mode: audioDuckModeSchema.optional(),
   })
   .strict();
 
@@ -561,7 +507,6 @@ const objectSchema = z.discriminatedUnion("kind", [
   textObjectSchema,
   imageObjectSchema,
   videoObjectSchema,
-  shapeObjectSchema,
   adjustmentObjectSchema,
   programObjectSchema,
   audioObjectSchema,
@@ -646,12 +591,14 @@ const animationSchema = z
     property: z.enum([
       "opacity",
       "transform.position",
+      "transform.z",
       "transform.scale",
       "transform.rotation",
       "transform.rotate_x",
       "transform.rotate_y",
       "camera.zoom",
       "camera.pan",
+      "camera.z",
       "camera.rotation",
       "camera.rotate_x",
       "camera.rotate_y",
@@ -680,8 +627,8 @@ const animationSchema = z
       "text.stroke_color",
       "text.weight",
       "text.stroke_width",
-      "path.reveal",
       "audio.gain",
+      "audio.pan",
     ]),
     keyframes: z.array(keyframeSchema).min(1),
     wiggle: wiggleParamsSchema.optional(),
@@ -706,6 +653,9 @@ const animationSchema = z
         ctx.addIssue({ code: "custom", path: ["keyframes", index], message: "camera.zoom must be positive" });
       if (/(rotate_x|rotate_y)$/.test(animation.property) && typeof keyframe.value === "number" && Math.abs(keyframe.value) > 180)
         ctx.addIssue({ code: "custom", path: ["keyframes", index], message: "Tilt must stay in [-180, 180]" });
+      if ((animation.property === "transform.z" || animation.property === "camera.z") &&
+          typeof keyframe.value === "number" && Math.abs(keyframe.value) > 10000)
+        ctx.addIssue({ code: "custom", path: ["keyframes", index, "value"], message: `${animation.property} must stay in [-10000, 10000]` });
       const validShape = expectsString
         ? typeof keyframe.value === "string"
         : expectsVec2
@@ -791,11 +741,11 @@ const animationSchema = z
           (!Array.isArray(keyframe.value) || keyframe.value[0] < 0 || keyframe.value[0] > 2 || keyframe.value[1] < 0 || keyframe.value[1] > 2)) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "mask.size must stay in [0, 2]", path: ["keyframes", index, "value"] });
       }
-      if (animation.property === "path.reveal" &&
-          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 1)) {
+      if (animation.property === "audio.pan" &&
+          (typeof keyframe.value !== "number" || keyframe.value < -1 || keyframe.value > 1)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "path.reveal must stay in [0, 1]",
+          message: "audio.pan must stay in [-1, 1]",
           path: ["keyframes", index, "value"],
         });
       }
@@ -825,12 +775,22 @@ const animationSchema = z
     });
   });
 
+export const clipSourceAcousticsSchema = z
+  .object({
+    lufs: z.number().finite().optional(),
+    active_db_35ms: z.number().finite().optional(),
+    peak_offset_ms: z.number().finite().nonnegative().optional(),
+    energy: audioEnergySchema.optional(),
+  })
+  .strict();
+
 const clipSourceSchema = z
   .object({
     url: z.string().min(1),
     digest: z.string().length(64),
     start_frame: z.number().int().nonnegative().optional(),
     end_frame: z.number().int().positive().optional(),
+    acoustics: clipSourceAcousticsSchema.optional(),
   })
   .strict();
 
@@ -930,15 +890,6 @@ const clipSchema = z
   })
   .strict()
   .superRefine((clip, ctx) => {
-    if (clip.object.kind === "shape" && (clip.object.shape === "svg_icon") !== !!clip.object.svg_icon)
-      ctx.addIssue({ code: "custom", path: ["object", "svg_icon"], message: "svg_icon shapes require an icon reference" });
-    if (clip.object.kind === "shape") {
-      const {shape, path, corner_radius} = clip.object;
-      if (shape === "path" ? !path || !validPathData(path) || !/^[Mm][MmLlHhVvCcQqZz0-9eE+.,\s-]+$/.test(path) : path !== null)
-        ctx.addIssue({code: "custom", path: ["object", "path"], message: "Expected numeric shape path geometry only on path shapes"});
-      if (corner_radius && shape !== "rect")
-        ctx.addIssue({code: "custom", path: ["object", "corner_radius"], message: "corner_radius belongs to rect shapes"});
-    }
     if (clip.object.kind === "text" && clip.object.spans &&
         clip.object.spans.map(span => span.text).join("") !== clip.object.text)
       ctx.addIssue({ code: "custom", path: ["object", "spans"], message: "spans must reproduce the complete text" });
@@ -959,7 +910,8 @@ const clipSchema = z
       const { typography, particles, mirror_tile, motion_blur } = clip.primitives;
       const kind = clip.object.kind;
       if (kind === "audio" ||
-          typography && kind !== "text" || particles && kind !== "shape" ||
+          typography && kind !== "text" ||
+          particles && !["program", "adjustment"].includes(kind) ||
           (mirror_tile || motion_blur) && !["image", "video"].includes(kind))
         ctx.addIssue({ code: "custom", path: ["primitives"], message: "Visual primitives must match the target object kind" });
     }
@@ -981,7 +933,7 @@ const clipSchema = z
     if (clip.object.kind === "image" && hasWindow) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "static sources carry no source window" });
     }
-    if (["text", "shape"].includes(clip.object.kind) && clip.source) {
+    if (clip.object.kind === "text" && clip.source) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "native objects take no media source" });
     }
     if (clip.object.kind === "audio" && (clip.parent_clip_id || clip.velocity_blur))
@@ -989,21 +941,6 @@ const clipSchema = z
     clip.animations.forEach((animation, index) => {
       if (animation.property.startsWith("camera."))
         ctx.addIssue({ code: "custom", path: ["animations", index], message: "Camera animations belong on camera" });
-      if (animation.property !== "path.reveal") return;
-      if (clip.object.kind !== "shape" || clip.object.shape !== "path" || !clip.object.path) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "path.reveal requires a path shape with non-empty path data",
-          path: ["animations", index, "property"],
-        });
-      }
-      if (animation.target_text_part_id !== null) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "path.reveal does not accept TextPart targets",
-          path: ["animations", index, "target_text_part_id"],
-        });
-      }
     });
   });
 
@@ -1011,15 +948,15 @@ const trackSchema = z
   .object({
     track_id: z.string().min(1),
     kind: z.enum(["visual", "audio"]),
-    role: z.enum(["main", "overlay", "title", "caption", "dialogue", "music", "effect", "voice", "sfx", "foley"]),
+    role: z.enum(["main", "overlay", "title", "caption", "dialogue", "music", "effect", "voice", "sfx", "foley", "ambience"]),
     order: z.number().int().nonnegative(),
     clips: z.array(clipSchema),
   })
   .strict();
 
 export type AudioBus = "voice" | "music" | "sfx" | "foley";
-export function resolveAudioBus(role: AudioBus | "dialogue" | "effect"): AudioBus {
-  return role === "dialogue" ? "voice" : role === "effect" ? "sfx" : role;
+export function resolveAudioBus(role: AudioBus | "dialogue" | "effect" | "ambience"): AudioBus {
+  return role === "dialogue" ? "voice" : role === "effect" ? "sfx" : role === "ambience" ? "foley" : role;
 }
 
 export const transitionKinds = [
@@ -1187,6 +1124,10 @@ export const videoSpecSchema = z
   });
 
 export type VideoStyle = z.infer<typeof videoStyleSchema>;
+export type AudioTone = z.infer<typeof audioToneSchema>;
+export type AudioDuckMode = z.infer<typeof audioDuckModeSchema>;
+export type AudioEnergy = z.infer<typeof audioEnergySchema>;
+export type ClipSourceAcoustics = z.infer<typeof clipSourceAcousticsSchema>;
 export type VideoColorGrade = z.infer<typeof colorGradeSchema>;
 export type VideoPostProcess = z.infer<typeof postProcessSchema>;
 export type VideoVisualMask = z.infer<typeof visualMaskSchema>;

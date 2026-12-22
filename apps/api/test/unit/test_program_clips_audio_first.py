@@ -8,9 +8,9 @@ from app.editing.scenes import derive_scenes
 from app.editing.schemas import (
     AudioObject,
     Clip,
+    AdjustmentObject,
     CompositionContent,
     LayoutBox,
-    ShapeObject,
     TimeRange,
     Timeline,
     Track,
@@ -58,10 +58,9 @@ def _add_overlay_shape(content: CompositionContent, start_sec: float, end_sec: f
                 Clip(
                     clip_id=f"clp_shape_{uuid4().hex[:6]}",
                     range=TimeRange(start=round(start_sec * rate), end=round(end_sec * rate)),
-                    object=ShapeObject(
-                        kind="shape",
-                        shape="rect",
-                        object_id=f"obj_shape_{uuid4().hex[:6]}",
+                    object=AdjustmentObject(
+                        kind="adjustment",
+                        object_id=f"obj_adj_{uuid4().hex[:6]}",
                         layout=LayoutBox(x=100, y=100, width=200, height=12),
                     ),
                 )
@@ -76,7 +75,7 @@ def fake_audit(monkeypatch):
     async def audit(args):
         return {
             "scene_id": args.scene_id,
-            "module": f"authored-{args.kind}",
+            "module": "authored-html",
             "params": {"source": args.source},
             "sha256": hashlib.sha256(args.source.encode()).hexdigest(),
         }
@@ -90,7 +89,6 @@ async def test_audio_first_program_survives_later_overlay_shapes(fake_audit, pas
     content = _audio_first_content(27.6)
     args = ProgramArgs(
         scene_id=None if pass_window else content.scenes[0].scene_id,
-        kind="canvas2d",
         source=_SOURCE,
         start_seconds=0.0 if pass_window else None,
         end_seconds=27.6 if pass_window else None,
@@ -116,7 +114,7 @@ async def test_audio_first_multi_program_batch_pins_all_windows(fake_audit):
     ids = [uuid4(), uuid4()]
     summaries = []
     for (start_s, end_s), ident in zip(windows, ids, strict=True):
-        args = ProgramArgs(kind="canvas2d", source=_SOURCE, start_seconds=start_s, end_seconds=end_s)
+        args = ProgramArgs(source=_SOURCE, start_seconds=start_s, end_seconds=end_s)
         summaries.append(
             await _stage_program(
                 content, args, ident, replay=False

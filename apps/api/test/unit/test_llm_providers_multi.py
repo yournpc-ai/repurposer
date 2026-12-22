@@ -432,7 +432,7 @@ def test_editor_mcp_bridge_exposes_all_zero_credit_tools_without_duplicates_or_p
     expected_bridged = {
         f"rookie_{t.name}" for t in EDITOR_TOOLS if t.name not in editor_mcp_bridge.EXCLUDED_EDITOR_TOOLS
     }
-    assert len(expected_bridged) == 31
+    assert len(expected_bridged) == 30  # 39 EDITOR_TOOLS - 9 excluded
     assert expected_bridged.issubset(restricted_set)
 
     # Deterministic material & export-quote tools are bridged

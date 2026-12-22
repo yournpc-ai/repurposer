@@ -66,11 +66,20 @@ function formatStepSummary(value: unknown, zh: boolean): string {
   return parts.join(" · ")
 }
 
-function RunRow({ run, allowLive = true, paused }: { run: ActionRun; allowLive?: boolean; paused?: boolean }) {
+function RunRow({ run, allowLive = true, paused, liveLabel }: {
+  run: ActionRun
+  allowLive?: boolean
+  paused?: boolean
+  liveLabel?: string | null
+}) {
   const { t, i18n } = useTranslation()
   const zh = (i18n?.language || "").toLowerCase().startsWith("zh")
   const live = allowLive && (run.status === "running" || run.status === "thinking")
-  const label = live && run.status === "thinking" ? t("chat.thinking") : live ? run.active_label || run.summary : run.summary
+  const label = live && run.status === "thinking"
+    ? liveLabel || t("chat.thinking")
+    : live
+      ? run.active_label || liveLabel || run.summary
+      : run.summary
   return (
     <div data-slot="action-run" data-status={run.status}>
       <ThinkingState
@@ -206,7 +215,7 @@ export function WorkFold({
         live={live}
         headerLabel={
           live
-            ? t("chat.thinking")
+            ? work.live_label || t("chat.thinking")
             : t("chat.activityFold.worked", { elapsed: formatElapsed(work.elapsed_ms) })
         }
         steps={[]}
@@ -229,9 +238,9 @@ export function WorkFold({
         {ask ? (
           <AskRow key={ask.id} item={ask} active={status === "awaiting_user_reply" ? "waiting" : "thinking"} />
         ) : active ? (
-          <RunRow run={active} paused={paused} allowLive={status === "working"} />
+          <RunRow run={active} paused={paused} allowLive={status === "working"} liveLabel={work.live_label} />
         ) : !work.collapsed && status === "working" ? (
-          <ThinkingState live headerLabel={t("chat.thinking")} steps={[]} />
+          <ThinkingState live headerLabel={work.live_label || t("chat.thinking")} steps={[]} />
         ) : null}
       </div>
     </ToolCallGroup>

@@ -1,19 +1,70 @@
 """Analyze and ingest a licensed WAV or MP3 recording into permanent object storage."""
 
 import hashlib
-import io
-from fractions import Fraction
+import json
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-import av
-import numpy as np
+import structlog
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import Energy
+from app.tools.music.loudness import measure_audio_acoustics
 
-RATE = 48000
+logger = structlog.get_logger()
+
+_SOUND_EFFECT_ACOUSTIC_COLUMNS = (
+    "waveform_peaks",
+    "duration_ms",
+    "peak_offset_ms",
+    "lufs",
+    "content_sha256",
+)
+
+_FOLEY_MATERIAL_BY_SLUG: dict[str, str] = {
+    # paper_ink (5)
+    "foley_page_turn": "paper_ink",
+    "foley_sketch_leaf": "paper_ink",
+    "foley_paper_crumple": "paper_ink",
+    "foley_pencil_mark": "paper_ink",
+    "foley_sheet_pull": "paper_ink",
+    # mechanical (14)
+    "foley_switch": "mechanical",
+    "foley_mouse_down": "mechanical",
+    "foley_cherry_key": "mechanical",
+    "foley_url_typing": "mechanical",
+    "foley_typing_roll": "mechanical",
+    "foley_switch_confirm": "mechanical",
+    "foley_unplug": "mechanical",
+    "foley_olympus_shutter": "mechanical",
+    "foley_latch_seat": "mechanical",
+    "foley_key_unlock": "mechanical",
+    "foley_spring_return": "mechanical",
+    "foley_rail_scrape": "mechanical",
+    "foley_zip_pull": "mechanical",
+    "foley_phone_buzz": "mechanical",
+    # acoustic_object (14)
+    "foley_metal": "acoustic_object",
+    "foley_steel": "acoustic_object",
+    "foley_box_open": "acoustic_object",
+    "foley_surface_tap": "acoustic_object",
+    "foley_finger_snap": "acoustic_object",
+    "foley_djembe_hit": "acoustic_object",
+    "foley_gong_ring": "acoustic_object",
+    "foley_glass_tick": "acoustic_object",
+    "foley_small_bell": "acoustic_object",
+    "foley_slam_stop": "acoustic_object",
+    "foley_door_close": "acoustic_object",
+    "foley_pot_knock": "acoustic_object",
+    "foley_bottle_rattle": "acoustic_object",
+    "foley_wood_knock": "acoustic_object",
+    # room_ambience (3)
+    "foley_clock_room": "room_ambience",
+    "foley_machine_cycle": "room_ambience",
+    "foley_turntable_bed": "room_ambience",
+}
 
 
 class Recording(BaseModel):
@@ -40,87 +91,26 @@ class Recording(BaseModel):
     attribution: str | None = None
 
 
-def _integrated_loudness(pcm, layout):
-    # BS.1770 K-weighting coefficients at 48 kHz, then absolute and relative gating.
-    frame = av.AudioFrame.from_ndarray(pcm, format="fltp", layout=layout)
-    frame.sample_rate, frame.time_base, frame.pts = RATE, Fraction(1, RATE), 0
-    graph = av.filter.Graph()
-    source = graph.add_abuffer(
-        sample_rate=RATE, format="fltp", layout=layout, time_base=frame.time_base
-    )
-    shelf = graph.add(
-        "biquad",
-        "b0=1.53512485958697:b1=-2.69169618940638:b2=1.19839281085285:a0=1:a1=-1.69065929318241:a2=.73248077421585",
-    )
-    highpass = graph.add("biquad", "b0=1:b1=-2:b2=1:a0=1:a1=-1.99004745483398:a2=.99007225036621")
-    sink = graph.add("abuffersink")
-    source.link_to(shelf)
-    shelf.link_to(highpass)
-    highpass.link_to(sink)
-    graph.configure()
-    source.push(frame)
-    source.push(None)
-    filtered = []
-    while True:
-        try:
-            filtered.append(sink.pull().to_ndarray())
-        except av.error.EOFError:
-            break
-    channels = av.AudioLayout(layout).channels
-    weights = {"LFE": 0.0, "LFE2": 0.0, "BL": 1.41, "BR": 1.41, "SL": 1.41, "SR": 1.41}
-    power = np.array([weights.get(ch.name, 1.0) for ch in channels]) @ np.square(
-        np.concatenate(filtered, axis=1), dtype=np.float64
-    )
-    # A sub-400 ms effect occupies a single zero-padded loudness block.
-    block = RATE * 4 // 10
-    power = np.pad(power, (0, max(0, block - len(power))))
-    sums = np.concatenate(([0.0], np.cumsum(power)))
-    starts = np.arange(0, len(power) - block + 1, RATE // 10)
-    energies = (sums[starts + block] - sums[starts]) / block
-    gated = energies[energies > 10 ** ((-70 + 0.691) / 10)]
-    if not len(gated):
-        return None
-    return float(-0.691 + 10 * np.log10(gated[gated >= gated.mean() / 10].mean()))
+def foley_material(entry: Recording) -> str:
+    """Classify a Foley recording into its physical material family."""
+    if entry.slug in _FOLEY_MATERIAL_BY_SLUG:
+        return _FOLEY_MATERIAL_BY_SLUG[entry.slug]
+    if entry.category == "ambience":
+        return "room_ambience"
+    if entry.category in {"type", "toggle", "tap", "select", "drag"}:
+        return "mechanical"
+    return "acoustic_object"
 
 
-def analyze_audio(data: bytes):
-    with av.open(io.BytesIO(data)) as container:
-        if not container.streams.audio:
-            raise ValueError("Recording has no audio stream")
-        stream = container.streams.audio[0]
-        source_layout = stream.codec_context.layout
-        layout = {1: "mono", 2: "stereo"}.get(len(source_layout.channels), source_layout.name)
-        resampler = av.AudioResampler(format="fltp", layout=layout, rate=RATE)
-        chunks = [
-            out.to_ndarray()
-            for frame in container.decode(audio=0)
-            for out in resampler.resample(frame)
-        ]
-        chunks.extend(out.to_ndarray() for out in resampler.resample(None))
-    if not chunks:
-        raise ValueError("Recording contains no decoded samples")
-    pcm = np.concatenate(chunks, axis=1)
-    if not np.isfinite(pcm).all():
-        raise ValueError("Recording contains invalid PCM values")
-    power = np.square(pcm, dtype=np.float64).sum(axis=0)
-    window = min(len(power), RATE // 100)
-    cumulative = np.concatenate(([0.0], np.cumsum(power)))
-    peak = int(np.argmax(cumulative[window:] - cumulative[:-window])) + window // 2
-    amplitude = np.abs(pcm).max(axis=0)
-    max_abs = float(amplitude.max())
-    waveform_peaks: list[float] = []
-    for bar in range(32):
-        start = bar * len(amplitude) // 32
-        end = max(start + 1, (bar + 1) * len(amplitude) // 32)
-        normalized = float(amplitude[start:end].max()) / max_abs if max_abs > 1e-6 else 0.0
-        waveform_peaks.append(int(normalized * 1000 + 0.5) / 1000)
-    return dict(
-        waveform_peaks=waveform_peaks,
-        duration_ms=max(1, round(len(power) * 1000 / RATE)),
-        peak_offset_ms=round(peak * 1000 / RATE),
-        lufs=_integrated_loudness(pcm, layout),
-        content_sha256=hashlib.sha256(data).hexdigest(),
-    )
+def _enrich_foley_entry(entry: Recording) -> Recording:
+    material = foley_material(entry)
+    tags = list(dict.fromkeys([*entry.tags, "foley", material]))
+    return entry.model_copy(update={"tags": tags})
+
+
+def analyze_audio(data: bytes) -> dict[str, Any]:
+    """Measure BS.1770-4 loudness and short-transient acoustics via the shared module."""
+    return measure_audio_acoustics(data)
 
 
 def read_recording(entry: Recording, directory: Path) -> tuple[str, bytes]:
@@ -156,9 +146,10 @@ async def ingest_recording(db, entry: Recording, directory: Path, *, owner_id=No
             raise ValueError("Stored bytes do not match this immutable slug")
     else:
         await storage.save(key, data, "audio/wav" if ext == "wav" else "audio/mpeg")
+    column_facts = {k: facts[k] for k in _SOUND_EFFECT_ACOUSTIC_COLUMNS}
     fields = {
         **entry.model_dump(exclude={"file"}),
-        **facts,
+        **column_facts,
         "storage_key": key,
         "ext": ext,
         "size_bytes": len(data),
@@ -178,3 +169,70 @@ async def ingest_recording(db, entry: Recording, directory: Path, *, owner_id=No
             setattr(row, k, v)
     await db.flush()
     return row
+
+
+async def sync_curated_foley(
+    db: AsyncSession, manifest_path: Path | None = None
+) -> int:
+    """Idempotently sync local CC0 Foley WAV recordings into object storage and DB."""
+    from app.catalog.sync import search_document
+    from app.models.tables import SoundEffect
+    from app.providers import storage
+
+    path = manifest_path or (Path(__file__).resolve().parents[2] / "assets/sfx/manifest.json")
+    if not path.is_file():
+        logger.warning("curated_foley_manifest_missing", path=str(path))
+        return 0
+    try:
+        raw_entries = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("curated_foley_manifest_invalid", path=str(path), error=str(exc))
+        return 0
+    if not isinstance(raw_entries, list):
+        logger.warning("curated_foley_manifest_not_list", path=str(path))
+        return 0
+
+    directory = path.parent
+    ingested = 0
+    for raw in raw_entries:
+        try:
+            entry = _enrich_foley_entry(Recording.model_validate(raw))
+            local_file = (directory / entry.file).resolve()
+            local_file.relative_to(directory.resolve())
+            if not local_file.is_file():
+                logger.warning("curated_foley_file_missing", slug=entry.slug, file=entry.file)
+                continue
+            local_sha256 = hashlib.sha256(local_file.read_bytes()).hexdigest()
+            row = await db.scalar(select(SoundEffect).where(SoundEffect.slug == entry.slug))
+            if (
+                row is not None
+                and row.engine_kind == "sample"
+                and row.content_sha256 == local_sha256
+                and row.storage_key
+                and await storage.exists(row.storage_key)
+            ):
+                # Fast-path: bytes already verified and stored; only refresh discovery fields.
+                discovery = entry.model_dump(exclude={"file"})
+                discovery["search_text"] = search_document(
+                    {
+                        **discovery,
+                        "duration_ms": row.duration_ms,
+                        "peak_offset_ms": row.peak_offset_ms,
+                    }
+                )
+                changed = False
+                for k, v in discovery.items():
+                    if getattr(row, k) != v:
+                        setattr(row, k, v)
+                        changed = True
+                if changed:
+                    await db.flush()
+                continue
+            await ingest_recording(db, entry, directory)
+            ingested += 1
+        except Exception as exc:  # noqa: BLE001
+            slug = raw.get("slug") if isinstance(raw, dict) else None
+            logger.warning("curated_foley_entry_failed", slug=slug, error=str(exc))
+    if ingested:
+        logger.info("curated_foley_synced", ingested=ingested, total=len(raw_entries))
+    return ingested

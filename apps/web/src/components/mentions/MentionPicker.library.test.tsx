@@ -108,7 +108,7 @@ it("mounts a cross-project video in ThreadComposer and sends only its new Asset 
   const send = vi.fn(async () => true)
   render(<ThreadComposer projectId="current" editorRef={createRef<MentionEditorHandle>()} conversationId={null}
     chatBusy={false} canStop={false} empty={false} handleStop={vi.fn()} chatOutputs={[]} send={send}
-    selection={{ catalog: null, model: null, selectModel: vi.fn() }} reasoningEffort="high" setReasoningEffort={vi.fn()} />)
+    selection={{ catalog: null, model: null, selectModel: vi.fn(), mediaModels: null, selectMediaModel: vi.fn() }} reasoningEffort="high" setReasoningEffort={vi.fn()} />)
   const editor = screen.getByRole("textbox")
   editor.focus()
   editor.textContent = "Use @"

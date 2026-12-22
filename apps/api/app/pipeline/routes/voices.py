@@ -9,6 +9,7 @@ Endpoints (prefix ``/api/v1/voices``):
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import RedirectResponse
 
 from app.dependencies import DBDep, get_current_user, get_current_user_required
 from app.models.schemas import VoiceDesignRequest, VoiceResponse
@@ -19,6 +20,13 @@ from app.providers import storage
 from app.providers.voice import VoiceError
 
 router = APIRouter()
+
+
+def _preview_url(voice: Voice) -> str | None:
+    key = voice.preview_audio_key or voice.reference_audio_key
+    if not key:
+        return None
+    return storage.public_url(key) or f"/api/v1/voices/{voice.id}/audio"
 
 
 def _to_response(voice: Voice) -> VoiceResponse:
@@ -38,11 +46,7 @@ def _to_response(voice: Voice) -> VoiceResponse:
         compatible_styles=list(voice.compatible_styles or []),
         provider=voice.provider,
         provider_voice_id=voice.provider_voice_id,
-        preview_url=(
-            f"/api/v1/voices/{voice.id}/audio"
-            if (voice.preview_audio_key or voice.reference_audio_key)
-            else None
-        ),
+        preview_url=_preview_url(voice),
         use_count=int(voice.use_count or 0),
         is_favorite=bool(voice.is_favorite),
         created_at=voice.created_at,
@@ -124,7 +128,11 @@ async def stream_voice_preview_audio(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice not found")
     key = row.preview_audio_key or row.reference_audio_key
-    if not key or not await storage.exists(key):
+    if not key:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice preview audio not found")
+    if not storage.is_local_storage() and (url := storage.public_url(key)):
+        return RedirectResponse(url=url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+    if not await storage.exists(key):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice preview audio not found")
     audio_bytes = await storage.read(key)
     return Response(content=audio_bytes, media_type="audio/mpeg")

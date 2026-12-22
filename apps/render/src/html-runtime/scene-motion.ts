@@ -51,11 +51,22 @@ function transformQuad(
   }) as [Vec2, Vec2, Vec2, Vec2];
 }
 
+export function has3DStage(spec: VideoSpec, clips: VideoClip[]): boolean {
+  if (spec.camera?.animations.some(a => a.property === "camera.z")) return true;
+  return clips.some(c => {
+    if (c.object.kind === "audio") return false;
+    if ((c.object.transform.z ?? 0) !== 0) return true;
+    return c.animations.some(a => a.property === "transform.z");
+  });
+}
+
 /** Resolve an entire parent chain in canvas coordinates, independent of paint order.
  * Only followers and velocity samples need numeric matrices. Ordinary layers keep CSS transforms. */
 export function sceneMotion(spec: VideoSpec, clips: VideoClip[], isHud: (clip: VideoClip) => boolean) {
   const byId = new Map(clips.map(c => [c.clip_id, c]));
   const prop = propertyReader(spec.fps);
+  const is3D = has3DStage(spec, clips);
+  const stagePerspective = spec.camera?.perspective ?? 1200;
 
   function localPlacement(clip: VideoClip, frame: number) {
     const obj = clip.object;
@@ -66,6 +77,7 @@ export function sceneMotion(spec: VideoSpec, clips: VideoClip[], isHud: (clip: V
     const tr = evaluateTransitions(spec, clip, frame);
     const left = obj.layout.x + tf.x + offset[0] + tr.dx;
     const top = obj.layout.y + tf.y + offset[1] + tr.dy;
+    const z = numberValue(prop(clip, "transform.z", local), tf.z ?? 0);
     const scale = numberValue(prop(clip, "transform.scale", local), tf.scale) * tr.scaleMul;
     const rot = numberValue(prop(clip, "transform.rotation", local), tf.rotation);
 
@@ -97,8 +109,12 @@ export function sceneMotion(spec: VideoSpec, clips: VideoClip[], isHud: (clip: V
     const ry = numberValue(prop(clip, "transform.rotate_y", local), tf.rotate_y ?? 0);
     const sx = scale * (tf.flip_x ? -1 : 1), sy = scale * (tf.flip_y ? -1 : 1);
     const center = tf.origin === "center";
-    const move = `translate3d(${left.toFixed(3)}px,${top.toFixed(3)}px,0)`;
-    const tilt = rx || ry ? `perspective(${tf.perspective ?? 1200}px) ${move} rotateX(${rx}deg) rotateY(${ry}deg)` : move;
+    const move = is3D
+      ? `translate3d(${left.toFixed(3)}px,${top.toFixed(3)}px,${z.toFixed(3)}px)`
+      : `translate3d(${left.toFixed(3)}px,${top.toFixed(3)}px,0)`;
+    const tilt = rx || ry
+      ? (is3D ? `${move} rotateX(${rx}deg) rotateY(${ry}deg)` : `perspective(${tf.perspective ?? 1200}px) ${move} rotateX(${rx}deg) rotateY(${ry}deg)`)
+      : move;
     const css = tilt + (sx !== 1 || sy !== 1 ? ` scale(${sx},${sy})` : "") + (rot ? ` rotate(${rot}deg)` : "");
     return {
       css,
@@ -125,8 +141,11 @@ export function sceneMotion(spec: VideoSpec, clips: VideoClip[], isHud: (clip: V
         }
       }
       const rx = numberValue(get("rotate_x"), 0), ry = numberValue(get("rotate_y"), 0), roll = numberValue(get("rotation"), 0);
-      cameraCss = (rx || ry ? `perspective(${camera.perspective}px) rotateX(${rx}deg) rotateY(${ry}deg) ` : "") +
-        `rotate(${roll}deg) translate3d(${x}px,${y}px,0) scale(${zoom})`;
+      const cz = numberValue(get("z"), 0);
+      cameraCss = is3D
+        ? `translate3d(${x.toFixed(3)}px,${y.toFixed(3)}px,${cz.toFixed(3)}px) rotate(${roll}deg) rotateX(${rx}deg) rotateY(${ry}deg) scale(${zoom})`
+        : (rx || ry ? `perspective(${camera.perspective}px) rotateX(${rx}deg) rotateY(${ry}deg) ` : "") +
+          `rotate(${roll}deg) translate3d(${x}px,${y}px,0) scale(${zoom})`;
     }
     const world = new Map<VideoClip, DOMMatrix>();
     const placements = new Map<VideoClip, ReturnType<typeof localPlacement>>();
@@ -153,6 +172,9 @@ export function sceneMotion(spec: VideoSpec, clips: VideoClip[], isHud: (clip: V
     function screen(clip: VideoClip) {
       const matrix = globalMatrix(clip);
       if (!cameraCss || isHud(clip)) return matrix;
+      if (is3D) {
+        return around(`perspective(${stagePerspective}px) ${cameraCss}`, spec.width / 2, spec.height / 2).multiply(matrix);
+      }
       // worldContent flattens its children before applying the camera projection.
       return around(cameraCss, spec.width / 2, spec.height / 2).multiply(projectedPlane(matrix));
     }

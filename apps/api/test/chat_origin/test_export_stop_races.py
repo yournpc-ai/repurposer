@@ -207,7 +207,7 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
         bare_reply("Delivered."),
     ])
     assert len(llm.calls) == 8
-    production_tools = [t for t in llm.calls[0]["tools"] if t["function"]["name"] != "render_style_frame"]
+    production_tools = [t for t in llm.calls[0]["tools"] if t["function"]["name"] != "render_style_frames"]
     assert len(production_tools) == len(llm.calls[0]["tools"]) - 1
     assert all(c["tools"] == production_tools for c in llm.calls[1:])
     assert {"insert_visual", "update_visual"} <= {t["function"]["name"] for t in llm.calls[0]["tools"]}

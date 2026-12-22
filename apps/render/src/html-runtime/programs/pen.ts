@@ -7,7 +7,7 @@ declare const ROOKIE_HEAVY: boolean;
 const d3 = require("./d3.js");
 const libs = { motion, rough, d3 };
 
-export type Surface = SVGSVGElement | HTMLCanvasElement | HTMLDivElement;
+export type Surface = HTMLDivElement;
 
 export type ProgramTheme = {
   background: string;
@@ -100,10 +100,8 @@ export type KeyframesOptions = {
 };
 
 export type ProgramContext = Timing & {
-  root: Surface | CanvasRenderingContext2D;
-  canvas?: HTMLCanvasElement;
-  ctx2d?: CanvasRenderingContext2D;
-  el: Surface;
+  root: HTMLDivElement;
+  el: HTMLDivElement;
   frame: number;
   progress: number;
   localFrame: number;
@@ -114,6 +112,8 @@ export type ProgramContext = Timing & {
   localDuration: number;
   state: Record<string, unknown>;
   onDispose(fn: () => void): void;
+  createStudioEnv?: (renderer: import("three").WebGLRenderer) => import("three").Texture;
+  getThreeRenderer?: (canvasOrOpts?: HTMLCanvasElement | Record<string, unknown>, opts?: Record<string, unknown>) => import("three").WebGLRenderer;
   theme: ProgramTheme;
   safeArea: SafeArea;
   audio: ProgramAudio;
@@ -125,7 +125,10 @@ export type ProgramContext = Timing & {
   keyframes(times: readonly number[], values: readonly number[], opts?: KeyframesOptions): number;
   rand(seed?: number): () => number;
   noise2D(x: number, y: number, seed?: number): number;
-  libs: typeof libs & { THREE?: typeof import("three") };
+  libs: typeof libs & {
+    THREE?: typeof import("three");
+    RoomEnvironment?: typeof import("three/examples/jsm/environments/RoomEnvironment.js").RoomEnvironment;
+  };
 };
 
 const _springCache = new Map<string, ReturnType<typeof motion.spring>>();
@@ -363,16 +366,20 @@ function buildLocalAudio(
 }
 
 export function authoredDraw(
-  surface: Surface,
-  kind: string,
+  surface: HTMLDivElement,
   timing: Timing,
   render: Paint,
   offline = false,
 ): AuthoredDrawHandle {
-  const canvas = surface instanceof HTMLCanvasElement ? surface : undefined;
-  const gpu = kind === "webgl" ? canvasOf(timing.width, timing.height) : undefined;
-  const context = canvas?.getContext("2d") ?? undefined;
-  const libraries = gpu && ROOKIE_HEAVY ? { ...libs, THREE: require("three") } : libs;
+  const heavyLibs = ROOKIE_HEAVY
+    ? {
+        THREE: require("three") as typeof import("three"),
+        RoomEnvironment: (
+          require("three/examples/jsm/environments/RoomEnvironment.js") as typeof import("three/examples/jsm/environments/RoomEnvironment.js")
+        ).RoomEnvironment,
+      }
+    : undefined;
+  const libraries = heavyLibs ? { ...libs, ...heavyLibs } : libs;
   const assetMeta: Record<string, AssetMetaEntry> = {};
   const decodeImage = async (url: string): Promise<HTMLImageElement> => {
     let lastError: unknown;
@@ -441,18 +448,71 @@ export function authoredDraw(
   const audio = buildLocalAudio(timing.rhythm, clipStartS, clipDurS, () => currentLocalTime);
   const defaultSeed = (sceneStart * 2654435761 + 0x9e3779b9) >>> 0;
 
+  const createStudioEnv = heavyLibs
+    ? (renderer: import("three").WebGLRenderer) => {
+        const pmrem = new heavyLibs.THREE.PMREMGenerator(renderer);
+        const room = new heavyLibs.RoomEnvironment();
+        const envTex = pmrem.fromScene(room, 0.04).texture;
+        room.dispose();
+        pmrem.dispose();
+        onDispose(() => envTex.dispose());
+        return envTex;
+      }
+    : undefined;
+  const getThreeRenderer = heavyLibs
+    ? (canvasOrOpts?: HTMLCanvasElement | Record<string, unknown>, maybeOpts?: Record<string, unknown>) => {
+        const key = "__rookie_three_renderer__";
+        const explicitCanvas = canvasOrOpts instanceof HTMLCanvasElement ? canvasOrOpts : undefined;
+        const opts: Record<string, unknown> | undefined = explicitCanvas
+          ? maybeOpts
+          : (canvasOrOpts && typeof canvasOrOpts === "object" ? (canvasOrOpts as Record<string, unknown>) : maybeOpts);
+        let entry = state[key] as { canvas: HTMLCanvasElement; renderer: import("three").WebGLRenderer } | undefined;
+        let targetCanvas = explicitCanvas ?? entry?.canvas;
+        if (!targetCanvas) {
+          targetCanvas = document.createElement("canvas");
+          targetCanvas.width = Math.max(1, Math.round(timing.width));
+          targetCanvas.height = Math.max(1, Math.round(timing.height));
+          targetCanvas.style.cssText = "display:block;width:100%;height:100%;";
+        }
+        if (!entry || entry.canvas !== targetCanvas) {
+          if (entry?.renderer) {
+            try { entry.renderer.dispose(); } catch { /* ignore */ }
+          }
+          const renderer = new heavyLibs.THREE.WebGLRenderer({
+            canvas: targetCanvas,
+            alpha: true,
+            antialias: true,
+            preserveDrawingBuffer: true,
+            ...(opts && typeof opts === "object" ? opts : {}),
+          });
+          renderer.toneMapping = heavyLibs.THREE.ACESFilmicToneMapping;
+          renderer.toneMappingExposure =
+            typeof opts?.toneMappingExposure === "number" ? opts.toneMappingExposure : 1.0;
+          renderer.shadowMap.enabled = true;
+          renderer.shadowMap.type = heavyLibs.THREE.PCFSoftShadowMap;
+          entry = { canvas: targetCanvas, renderer };
+          state[key] = entry;
+          onDispose(() => {
+            if ((state[key] as typeof entry)?.renderer === renderer) delete state[key];
+            renderer.dispose();
+          });
+        }
+        const w = Math.max(1, targetCanvas.width || timing.width);
+        const h = Math.max(1, targetCanvas.height || timing.height);
+        entry.renderer.setPixelRatio(1);
+        entry.renderer.setSize(w, h, false);
+        return entry.renderer;
+      }
+    : undefined;
+
   const draw = (async (frame: number, slotOverrides?: Record<string, string>) => {
     await images;
-    context?.reset();
     // Use a fresh DOM root so frame-specific attributes, styles and children cannot leak.
-    const root = gpu ?? context ?? surface.cloneNode(false) as Surface;
-    if (!canvas) {
-      const child = root as SVGSVGElement | HTMLDivElement;
-      child.removeAttribute("data-object-id");
-      child.removeAttribute("data-clip-id");
-      child.style.zIndex = "";
-      surface.replaceChildren(child);
-    }
+    const root = surface.cloneNode(false) as HTMLDivElement;
+    root.removeAttribute("data-object-id");
+    root.removeAttribute("data-clip-id");
+    root.style.zIndex = "";
+    surface.replaceChildren(root);
     const localFrame = Math.max(0, frame - sceneStart);
     const localProgress = Math.max(0, Math.min(1, localFrame / Math.max(1, sceneDur - 1)));
     const time = frame / timing.fps;
@@ -521,9 +581,7 @@ export function authoredDraw(
     const out = await render({
       ...timing,
       root,
-      canvas: gpu ?? canvas,
-      ctx2d: context,
-      el: gpu ?? surface,
+      el: root,
       frame,
       progress: Math.min(1, frame / Math.max(1, timing.durationFrames - 1)),
       localFrame,
@@ -534,6 +592,8 @@ export function authoredDraw(
       localDuration: clipDurS,
       state,
       onDispose,
+      ...(createStudioEnv ? { createStudioEnv } : {}),
+      ...(getThreeRenderer ? { getThreeRenderer } : {}),
       theme,
       safeArea,
       audio,
@@ -548,17 +608,10 @@ export function authoredDraw(
       noise2D: (x: number, y: number, seed?: number) => deterministicNoise2D(x, y, seed ?? defaultSeed),
       libs: libraries,
     });
-    if (typeof out === "string" && !canvas && out.trim()) {
-      const child = root as SVGSVGElement | HTMLDivElement;
-      const trimmed = out.trim();
-      if (child instanceof SVGSVGElement) {
-        const match = trimmed.match(/^<svg\b[^>]*>([\s\S]*)<\/svg>$/i);
-        child.innerHTML = match ? match[1] : trimmed;
-      } else {
-        child.innerHTML = trimmed;
-      }
+    if (typeof out === "string" && out.trim()) {
+      root.innerHTML = out.trim();
     }
-    if (kind === "html" && slots.length > 0) {
+    if (slots.length > 0) {
       const mountTargets = Array.from(surface.querySelectorAll<HTMLElement>("[data-video-slot]"));
       for (const host of mountTargets) {
         const slotName = host.dataset.videoSlot;
@@ -585,7 +638,6 @@ export function authoredDraw(
       animation.pause();
       animation.currentTime = localFrame * 1000 / timing.fps;
     }
-    if (gpu) context!.drawImage(gpu, 0, 0);
     const imgElements = Array.from(surface.querySelectorAll("img")).filter(
       image => (image.getAttribute("src") ?? "").trim().length > 0,
     );
@@ -601,7 +653,7 @@ export function authoredDraw(
     }));
     // Pre-decode any CSS background-image URLs mounted by HTML programs so large
     // sprite sheets (e.g. 4x web screenshots) never paint blank on cold frames.
-    if (kind === "html") {
+    {
       const bgUrls = new Set<string>();
       for (const el of surface.querySelectorAll<HTMLElement>("[style*='url(']")) {
         const bg = el.style.backgroundImage;

@@ -32,7 +32,6 @@ from app.editing.schemas import (
     CompositionContent,
     ImageObject,
     ProgramObject,
-    ShapeObject,
     TextObject,
     VersionSettings,
     VideoObject,
@@ -621,7 +620,7 @@ def audit_template(spec, slots, files, facts):
     clip_fields = {"clip_id", "scene_id", "start_frame", "end_frame", "source", "object", "animations", "primitives",
                    "playback_rate", "preserve_pitch", "source_time_curve", "audio_override"}
     native = {k: model for k, model in (("text", TextObject), ("video", VideoObject), ("image", ImageObject),
-                                        ("shape", ShapeObject), ("audio", AudioObject),
+                                        ("audio", AudioObject),
                                         ("adjustment", AdjustmentObject), ("program", ProgramObject))}
     by_media = {(f["storage_key"], f["digest"]): f for f in facts.values()}
     slot_by_clip = {}

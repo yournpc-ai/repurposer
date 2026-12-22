@@ -2,26 +2,29 @@
 "use client";
 
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Layers } from "@/components/ui/icons";
+import { createPortal } from "react-dom";
 import {
   memo,
   useCallback,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
 
-/* affectUI Model Picker (Clean), with Rookie's depth levels and media-model disclosure. */
+/* affectUI Model Picker (Clean), with Rookie's depth levels, type tabs, and scroll-spy sections. */
 
 export type PickerModel = {
   id: string;
   name: string;
   /** One short line under the name, e.g. "Hardest problems" */
   description?: string;
+  /** Custom footer caption shown in the bottom Swap bar instead of rolling token pricing */
+  caption?: string;
   /** Glyph in front of the name – any node, sized to 18px. Defaults to the first letter on a soft tile */
   icon?: ReactNode;
   /** Strengths from 1 to 5. Cost 5 is the most expensive. Leave all three out for a router like "Auto" */
@@ -38,12 +41,35 @@ export type PickerModel = {
   badge?: string;
   /** Optional explicit caption override in the footer bar */
   captionText?: string;
+  /** Optional trailing accessory rendered in place of the Speed/Quality/Cost bars (e.g. CLI quota ring) */
+  rightAccessory?: ReactNode;
+};
+
+export type PickerGroup = {
+  id: string;
+  /** Optional sub-heading inside a section (e.g. "音乐" / "旁白" inside "音频") */
+  label?: string;
+  selectedId?: string;
+  onSelect: (id: string) => void;
+  /** Defaults to true (chat picks close the menu); false for media so user can configure multiple modalities in one open */
+  closeOnPick?: boolean;
+  models: PickerModel[];
+};
+
+export type PickerSection = {
+  id: string;
+  label: string;
+  /** Optional subtle count badge shown next to the tab label */
+  count?: number;
+  groups: PickerGroup[];
 };
 
 export type ModelEffort = "medium" | "high" | "xhigh" | "max";
 
 export type ModelPickerProps = {
   models: PickerModel[];
+  /** Optional sectioned list with sliding-thumb type tab bar and scroll-spy anchors */
+  sections?: PickerSection[];
   /** Id of the chosen model (controlled) */
   value?: string;
   defaultValue?: string;
@@ -52,7 +78,8 @@ export type ModelPickerProps = {
   thinking?: boolean;
   defaultThinking?: boolean;
   onThinkingChange?: (on: boolean) => void;
-  mediaDetails: ReactNode;
+  /** @deprecated Replaced by `sections`; kept optional for backwards compatibility */
+  mediaDetails?: ReactNode;
   disabled?: boolean;
   "data-tour"?: string;
   /** How hard the model thinks – only shown while extended thinking is on */
@@ -67,14 +94,15 @@ export type ModelPickerProps = {
   align?: "start" | "end";
   /** Whether the menu opens below or above the trigger – above suits a composer at the bottom of the screen */
   side?: "bottom" | "top";
-  /** Optional quick action row shown at the bottom of settings (e.g. configure local models in Desktop) */
+  /** Optional quick action row shown above the footer bar (e.g. configure local models in Desktop) */
   footerAction?: { label: string; onClick: () => void };
+  /** Optional floating detail card rendered beside the popover when hovering a model row */
+  renderHoverCard?: (model: PickerModel, controls: { closeMenu: () => void }) => ReactNode;
   className?: string;
 };
 
 /* ---------- Helpers ---------- */
 
-const EFFORTS: ModelEffort[] = ["medium", "high", "xhigh", "max"];
 const STRENGTHS = [
   { key: "speed", label: "Speed" },
   { key: "quality", label: "Quality" },
@@ -179,11 +207,6 @@ const CheckIcon = () => (
     <path d="m3.4 7.3 2.4 2.4 4.8-5.2" {...line} strokeWidth={1.3} />
   </svg>
 );
-const ThinkIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-    <path d="M5.3 10.6h3.4M5.8 12.3h2.4M7 1.7a3.9 3.9 0 0 0-2.3 7c.4.3.6.7.6 1.1v.1h3.4v-.1c0-.4.2-.8.6-1.1A3.9 3.9 0 0 0 7 1.7Z" {...line} />
-  </svg>
-);
 function Glyph({ model }: { model: PickerModel }) {
   return (
     <span className="ui-mdpc__glyph" aria-hidden="true">
@@ -237,7 +260,9 @@ const Option = memo(function Option({ model: m, index: i, optionId, selected, ac
           </span>
         )}
       </span>
-      {rated ? (
+      {m.rightAccessory !== undefined && m.rightAccessory !== null ? (
+        <span className="ui-mdpc__accessory">{m.rightAccessory}</span>
+      ) : rated ? (
         <span className="ui-mdpc__bars" aria-hidden="true">
           {STRENGTHS.map((s, c) => {
             const level = clamp(m[s.key] ?? 0);
@@ -269,26 +294,36 @@ const Option = memo(function Option({ model: m, index: i, optionId, selected, ac
   );
 });
 
+type FlatRow = {
+  key: string;
+  sectionId: string;
+  groupId: string;
+  model: PickerModel;
+  selected: boolean;
+  closeOnPick: boolean;
+  onSelect: (id: string) => void;
+  index: number;
+};
+
 export function ModelPicker({
   models,
+  sections,
   value,
   defaultValue,
   onChange,
   thinking,
   defaultThinking = false,
-  onThinkingChange,
-  mediaDetails,
   disabled,
   "data-tour": tour,
   effort,
   defaultEffort = "medium",
-  onEffortChange,
   open,
   defaultOpen = false,
   onOpenChange,
   align = "start",
   side = "bottom",
   footerAction,
+  renderHoverCard,
   className,
 }: ModelPickerProps) {
   const { t, i18n } = useTranslation();
@@ -296,34 +331,123 @@ export function ModelPicker({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
+  const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const scrollLockUntilRef = useRef(0);
+  const hoverCloseTimerRef = useRef<number | null>(null);
 
   // Every value works on its own; pass the value and its callback to keep the truth outside
   const [innerValue, setInnerValue] = useState(defaultValue ?? models[0]?.id);
-  const [innerThinking, setInnerThinking] = useState(defaultThinking);
-  const [mediaOpen, setMediaOpen] = useState(false);
-  const [innerEffort, setInnerEffort] = useState<ModelEffort>(defaultEffort);
   const [innerOpen, setInnerOpen] = useState(defaultOpen);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [flyoutPos, setFlyoutPos] = useState<{ top: number; left: number; side: "right" | "left" } | null>(null);
   const chosenId = value ?? innerValue;
-  const isThinking = thinking ?? innerThinking;
-  const effortNow = effort ?? innerEffort;
+  const isThinking = thinking ?? defaultThinking;
+  const effortNow = effort ?? defaultEffort;
   const isOpen = !disabled && (open ?? innerOpen);
   useEffect(() => { if (disabled) setInnerOpen(false); }, [disabled]);
+
+  const clearHoverTimer = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleCloseHover = useCallback(() => {
+    clearHoverTimer();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setHoveredKey(null);
+    }, 160);
+  }, [clearHoverTimer]);
+
+  useEffect(() => () => clearHoverTimer(), [clearHoverTimer]);
 
   const chosenIndex = Math.max(0, models.findIndex((m) => m.id === chosenId));
   const chosen = models[chosenIndex];
 
+  const effectiveSections = useMemo<PickerSection[]>(() => {
+    if (sections && sections.length > 0) return sections;
+    return [
+      {
+        id: "chat",
+        label: t("composer.modelPicker.model"),
+        groups: [
+          {
+            id: "chat",
+            selectedId: chosenId,
+            onSelect: (id) => {
+              if (id !== chosenId) onChange?.(id);
+            },
+            closeOnPick: true,
+            models,
+          },
+        ],
+      },
+    ];
+  }, [sections, models, chosenId, onChange, t]);
+
+  const hasTabs = Boolean(sections && sections.length > 1);
+
+  const flatRows = useMemo<FlatRow[]>(() => {
+    const rows: FlatRow[] = [];
+    for (const section of effectiveSections) {
+      for (const group of section.groups) {
+        for (const model of group.models) {
+          rows.push({
+            key: `${section.id}:${group.id}:${model.id}`,
+            sectionId: section.id,
+            groupId: group.id,
+            model,
+            selected: model.id === group.selectedId,
+            closeOnPick: group.closeOnPick !== false,
+            onSelect: group.onSelect,
+            index: rows.length,
+          });
+        }
+      }
+    }
+    return rows;
+  }, [effectiveSections]);
+
+  const chosenRowIndex = useMemo(() => {
+    const primary = flatRows.findIndex((r) => r.closeOnPick && r.selected);
+    if (primary >= 0) return primary;
+    const byId = flatRows.findIndex((r) => r.model.id === chosenId);
+    return Math.max(0, byId);
+  }, [flatRows, chosenId]);
+
+  const [activeSectionId, setActiveSectionId] = useState<string>(effectiveSections[0]?.id ?? "");
+  const currentSectionId = effectiveSections.some((s) => s.id === activeSectionId)
+    ? activeSectionId
+    : (effectiveSections[0]?.id ?? "");
+
   /** The row the arrows (or the pointer) are on, and whether someone is actually pointing at a row */
-  const [active, setActive] = useState(chosenIndex);
+  const [active, setActive] = useState(chosenRowIndex);
   const [pointing, setPointing] = useState(false);
-  const lit = models[pointing ? active : chosenIndex] ?? chosen;
+  const safeActive = flatRows[active] ? active : chosenRowIndex;
+  const litRow = flatRows[pointing ? safeActive : chosenRowIndex] ?? flatRows[0];
+  const lit = litRow?.model;
 
   /* ---------- Opening and closing ---------- */
 
+  const resetOpenState = () => {
+    clearHoverTimer();
+    setHoveredKey(null);
+    setFlyoutPos(null);
+    setActive(chosenRowIndex);
+    setPointing(false);
+    setActiveSectionId(flatRows[chosenRowIndex]?.sectionId ?? effectiveSections[0]?.id ?? "");
+  };
+
   const setOpen = (next: boolean, focus?: "list" | "trigger") => {
     if (next !== isOpen) {
-      if (next) {
-        setActive(chosenIndex);
-        setPointing(false);
+      if (next) resetOpenState();
+      else {
+        clearHoverTimer();
+        setHoveredKey(null);
+        setFlyoutPos(null);
       }
       setInnerOpen(next);
       onOpenChange?.(next);
@@ -335,12 +459,9 @@ export function ModelPicker({
   // The parent may open the menu itself – start on the chosen row
   const wasOpen = useRef(isOpen);
   useEffect(() => {
-    if (isOpen && !wasOpen.current) {
-      setActive(chosenIndex);
-      setPointing(false);
-    }
+    if (isOpen && !wasOpen.current) resetOpenState();
     wasOpen.current = isOpen;
-  }, [isOpen, chosenIndex]);
+  }, [isOpen, chosenRowIndex]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Near the edge of the screen the menu slides in just enough to stay whole
   const popRef = useRef<HTMLDivElement>(null);
@@ -371,30 +492,32 @@ export function ModelPicker({
   useEffect(() => {
     if (!isOpen) return;
     const down = (e: globalThis.PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || flyoutRef.current?.contains(target)) return;
+      setOpen(false);
     };
     document.addEventListener("pointerdown", down);
     return () => document.removeEventListener("pointerdown", down);
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const focusInside = () => rootRef.current?.contains(document.activeElement) ?? false;
+  const focusInside = () =>
+    Boolean(
+      rootRef.current?.contains(document.activeElement) ||
+        flyoutRef.current?.contains(document.activeElement),
+    );
+
+  const closeMenu = () => setOpen(false, focusInside() ? "trigger" : undefined);
 
   /* ---------- Changing things ---------- */
 
   const pick = (index: number) => {
-    const m = models[index];
-    if (!m) return;
-    setInnerValue(m.id);
-    if (m.id !== chosenId) onChange?.(m.id);
-    setOpen(false, focusInside() ? "trigger" : undefined);
-  };
-  const toggleThinking = () => {
-    setInnerThinking(!isThinking);
-    onThinkingChange?.(!isThinking);
-  };
-  const chooseEffort = (next: ModelEffort) => {
-    setInnerEffort(next);
-    if (next !== effortNow) onEffortChange?.(next);
+    const row = flatRows[index];
+    if (!row) return;
+    row.onSelect(row.model.id);
+    if (row.closeOnPick) {
+      setInnerValue(row.model.id);
+      setOpen(false, focusInside() ? "trigger" : undefined);
+    }
   };
 
   // The rows get stable handlers, so pointing at one row re-renders only the rows that change
@@ -402,20 +525,107 @@ export function ModelPicker({
   latest.current.point = (i: number) => {
     setActive(i);
     setPointing(true);
+    clearHoverTimer();
+    const row = flatRows[i];
+    setHoveredKey(row ? row.key : null);
   };
   latest.current.pick = (i: number) => pick(i);
   const onPoint = useCallback((i: number) => latest.current.point(i), []);
   const onPick = useCallback((i: number) => latest.current.pick(i), []);
 
-  // A long list scrolls – the row the arrows are on stays in view
-  useEffect(() => {
-    const list = listRef.current;
-    const row = list?.querySelector<HTMLElement>(`[data-option-index="${active}"]`);
-    if (!isOpen || !list || !row) return;
-    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
-    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)
-      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
-  }, [active, isOpen]);
+  const hoveredRow = hoveredKey ? flatRows.find((r) => r.key === hoveredKey) : undefined;
+  const hoverCardContent =
+    isOpen && hoveredRow && renderHoverCard
+      ? renderHoverCard(hoveredRow.model, { closeMenu })
+      : null;
+  const showFlyout = Boolean(hoverCardContent);
+
+  // Position the hover flyout card beside the popover, flipping left if clipped on the right edge
+  useLayoutEffect(() => {
+    if (!showFlyout || !popRef.current) return;
+    const update = () => {
+      if (!popRef.current) return;
+      const pr = popRef.current.getBoundingClientRect();
+      const fr = flyoutRef.current?.getBoundingClientRect();
+      const fw = fr && fr.width > 0 ? fr.width : 276;
+      const fh = fr && fr.height > 0 ? fr.height : 220;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const margin = 12;
+
+      const spaceRight = vw - pr.right - margin;
+      const spaceLeft = pr.left - margin;
+      const nextSide: "right" | "left" = spaceRight >= fw + 8 || spaceRight >= spaceLeft ? "right" : "left";
+      const left = nextSide === "right" ? pr.right : pr.left - fw;
+      const top = Math.max(margin, Math.min(vh - fh - margin, pr.top));
+      setFlyoutPos({ top, left, side: nextSide });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [showFlyout, hoveredRow?.key, shift, side, align]);
+
+  /* ---------- Type Tabs & Scroll-Spy ---------- */
+
+  const jumpToSection = (sectionId: string) => {
+    setActiveSectionId(sectionId);
+    scrollLockUntilRef.current = Date.now() + 360;
+    const listEl = listRef.current;
+    const sectionEl = sectionRefs.current[sectionId];
+    if (!listEl || !sectionEl) return;
+    const top = Math.max(0, sectionEl.offsetTop - 4);
+    if (typeof listEl.scrollTo === "function") {
+      listEl.scrollTo({ top, behavior: reduced() ? "auto" : "smooth" });
+    } else {
+      listEl.scrollTop = top;
+    }
+  };
+
+  const onListScroll = () => {
+    if (!hasTabs) return;
+    if (Date.now() < scrollLockUntilRef.current) return;
+    const listEl = listRef.current;
+    if (!listEl) return;
+    if (listEl.scrollHeight > listEl.clientHeight && listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 8) {
+      const last = effectiveSections[effectiveSections.length - 1];
+      if (last) setActiveSectionId(last.id);
+      return;
+    }
+    let nextId = effectiveSections[0]?.id ?? "";
+    for (const section of effectiveSections) {
+      const el = sectionRefs.current[section.id];
+      if (el && el.offsetTop <= listEl.scrollTop + 20) {
+        nextId = section.id;
+      }
+    }
+    if (nextId) setActiveSectionId(nextId);
+  };
+
+  const [tabThumb, setTabThumb] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!isOpen || !hasTabs) return;
+    const btn = tabsRef.current?.querySelector<HTMLElement>(`[data-section-tab="${currentSectionId}"]`);
+    if (btn) setTabThumb({ x: btn.offsetLeft, w: btn.offsetWidth });
+  }, [currentSectionId, isOpen, hasTabs, effectiveSections]);
+
+  const onTabKey = (e: KeyboardEvent) => {
+    const idx = effectiveSections.findIndex((s) => s.id === currentSectionId);
+    if (idx < 0) return;
+    let nextIdx = idx;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % effectiveSections.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + effectiveSections.length) % effectiveSections.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = effectiveSections.length - 1;
+    else return;
+    e.preventDefault();
+    const next = effectiveSections[nextIdx];
+    jumpToSection(next.id);
+    tabsRef.current?.querySelector<HTMLElement>(`[data-section-tab="${next.id}"]`)?.focus();
+  };
 
   /* ---------- Keyboard ---------- */
 
@@ -426,37 +636,31 @@ export function ModelPicker({
     }
   };
   const onListKey = (e: KeyboardEvent) => {
-    const n = models.length;
+    const n = flatRows.length;
     if (!n) return;
     const move = (to: number) => {
       e.preventDefault();
-      setActive(((to % n) + n) % n);
+      const next = ((to % n) + n) % n;
+      setActive(next);
       setPointing(true);
+      const nextRow = flatRows[next];
+      if (nextRow) {
+        const rowEl = listRef.current?.querySelector<HTMLElement>(`[id="${uid}-opt-${next}"]`);
+        rowEl?.scrollIntoView?.({ block: "nearest" });
+        if (hasTabs) {
+          scrollLockUntilRef.current = Date.now() + 260;
+          setActiveSectionId(nextRow.sectionId);
+        }
+      }
     };
-    if (e.key === "ArrowDown") move(active + 1);
-    else if (e.key === "ArrowUp") move(active - 1);
+    if (e.key === "ArrowDown") move(safeActive + 1);
+    else if (e.key === "ArrowUp") move(safeActive - 1);
     else if (e.key === "Home") move(0);
     else if (e.key === "End") move(n - 1);
     else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      pick(active);
+      pick(safeActive);
     }
-  };
-  // The fill sits under the chosen level – the levels are as wide as their words, so it is measured
-  const segRef = useRef<HTMLDivElement>(null);
-  const [thumb, setThumb] = useState<{ x: number; w: number } | null>(null);
-  useLayoutEffect(() => {
-    const btn = segRef.current?.querySelector<HTMLElement>(`[data-effort="${effortNow}"]`);
-    if (btn) setThumb({ x: btn.offsetLeft, w: btn.offsetWidth });
-  }, [effortNow, isOpen, isThinking]);
-  const onEffortKey = (e: KeyboardEvent) => {
-    const i = EFFORTS.indexOf(effortNow);
-    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const next = EFFORTS[(i + step + EFFORTS.length) % EFFORTS.length];
-    chooseEffort(next);
-    rootRef.current?.querySelector<HTMLElement>(`[data-effort="${next}"]`)?.focus();
   };
   const onRootKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || !isOpen) return;
@@ -466,19 +670,20 @@ export function ModelPicker({
 
   /* ---------- What the last row says ---------- */
 
-  const credits = finite(lit?.creditsPerM);
-  const price = finite(lit?.pricePerM);
+  const customCaption = lit?.captionText ?? lit?.caption;
+  const credits = customCaption === undefined ? finite(lit?.creditsPerM) : undefined;
+  const price = customCaption === undefined ? finite(lit?.pricePerM) : undefined;
   const rolled = useRolling({ credits: credits ?? 0, price: price ?? 0 }, 560);
   const fmtCredits = (value: number) => new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language).format(Math.round(value));
-  const caption = lit?.captionText
-    ? lit.captionText
+  const caption = customCaption !== undefined
+    ? customCaption
     : credits !== undefined
       ? t("composer.modelPicker.creditRate", { credits: fmtCredits(rolled.credits ?? credits) })
       : price === undefined
         ? lit?.description
         : t("composer.modelPicker.rate", { price: dollars(rolled.price ?? price, price) });
-  const spoken = lit?.captionText
-    ? lit.captionText
+  const spoken = customCaption !== undefined
+    ? customCaption
     : credits !== undefined
       ? t("composer.modelPicker.creditRate", { credits: fmtCredits(credits) })
       : price === undefined
@@ -486,7 +691,9 @@ export function ModelPicker({
         : t("composer.modelPicker.rate", { price: dollars(price, price) });
 
   // Ids by position – a model id may hold spaces or slashes, which an element id can't
-  const activeId = models[active] ? `${uid}-opt-${active}` : undefined;
+  const activeId = flatRows[safeActive] ? `${uid}-opt-${safeActive}` : undefined;
+
+  let rowCursor = 0;
 
   return (
     <div
@@ -498,7 +705,15 @@ export function ModelPicker({
       data-side={side}
       onKeyDown={onRootKey}
       onBlur={(e) => {
-        if (isOpen && e.relatedTarget && !rootRef.current?.contains(e.relatedTarget as Node)) setOpen(false);
+        const next = e.relatedTarget as Node | null;
+        if (
+          isOpen &&
+          next &&
+          !rootRef.current?.contains(next) &&
+          !flyoutRef.current?.contains(next)
+        ) {
+          setOpen(false);
+        }
       }}
     >
       <style href="ui-model-picker-clean" precedence="default">
@@ -537,8 +752,47 @@ export function ModelPicker({
         role="dialog"
         aria-label={t("composer.modelPicker.title")}
         inert={!isOpen}
+        onPointerEnter={clearHoverTimer}
+        onPointerLeave={() => {
+          setPointing(false);
+          scheduleCloseHover();
+        }}
       >
         <div className="ui-mdpc__card">
+          {hasTabs && (
+            <div
+              ref={tabsRef}
+              className="ui-mdpc__tabs"
+              role="tablist"
+              aria-label={t("composer.modelPicker.title")}
+              style={tabThumb ? { ["--tx" as string]: `${tabThumb.x}px`, ["--tw" as string]: `${tabThumb.w}px` } : undefined}
+              onKeyDown={onTabKey}
+              onPointerEnter={scheduleCloseHover}
+            >
+              <span className="ui-mdpc__tab-thumb" aria-hidden="true" />
+              {effectiveSections.map((section) => {
+                const isSelected = currentSectionId === section.id;
+                return (
+                  <button
+                    key={section.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    tabIndex={isSelected ? 0 : -1}
+                    data-section-tab={section.id}
+                    className="ui-mdpc__tab"
+                    onClick={() => jumpToSection(section.id)}
+                  >
+                    <span className="ui-mdpc__tab-label">{section.label}</span>
+                    {section.count !== undefined && (
+                      <span className="ui-mdpc__tab-count">{section.count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="ui-mdpc__head" aria-hidden="true">
             <span>{t("composer.modelPicker.model")}</span>
             <span className="ui-mdpc__cols" title={t("composer.modelPicker.relative")}>
@@ -548,7 +802,7 @@ export function ModelPicker({
             </span>
           </div>
 
-          {models.length === 0 && <div className="ui-mdpc__empty">{t("composer.modelPicker.empty")}</div>}
+          {flatRows.length === 0 && <div className="ui-mdpc__empty">{t("composer.modelPicker.empty")}</div>}
           <div
             ref={listRef}
             className="ui-mdpc__list"
@@ -558,95 +812,70 @@ export function ModelPicker({
             aria-activedescendant={isOpen ? activeId : undefined}
             data-pointing={pointing ? "" : undefined}
             onKeyDown={onListKey}
-            onPointerLeave={() => setPointing(false)}
+            onScroll={onListScroll}
+            onPointerLeave={() => {
+              setPointing(false);
+              scheduleCloseHover();
+            }}
           >
-            {models.map((m, i) => {
-              const showGroup = Boolean(m.group) && (i === 0 || models[i - 1]?.group !== m.group);
-              return (
-                <div key={m.id} data-option-index={i}>
-                  {showGroup ? (
-                    <div className="ui-mdpc__group" aria-hidden="true">
-                      {m.group}
+            {hasTabs
+              ? effectiveSections.map((section) => (
+                  <div
+                    key={section.id}
+                    className="ui-mdpc__section"
+                    data-section-id={section.id}
+                    ref={(el) => {
+                      sectionRefs.current[section.id] = el;
+                    }}
+                  >
+                    <div className="ui-mdpc__sec-head" aria-hidden="true">
+                      {section.label}
                     </div>
-                  ) : null}
+                    {section.groups.map((group) => (
+                      <div key={group.id} className="ui-mdpc__group-wrap" data-group-id={group.id}>
+                        {group.label && (
+                          <div className="ui-mdpc__sub-head" aria-hidden="true">
+                            {group.label}
+                          </div>
+                        )}
+                        {group.models.map((m) => {
+                          const row = flatRows[rowCursor++];
+                          if (!row) return null;
+                          return (
+                            <Option
+                              key={row.key}
+                              model={m}
+                              index={row.index}
+                              optionId={`${uid}-opt-${row.index}`}
+                              selected={row.selected}
+                              active={row.index === safeActive}
+                              lit={row.index === litRow?.index}
+                              onPoint={onPoint}
+                              onPick={onPick}
+                            />
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                ))
+              : flatRows.map((row) => (
                   <Option
-                    model={m}
-                    index={i}
-                    optionId={`${uid}-opt-${i}`}
-                    selected={i === chosenIndex}
-                    active={i === active}
-                    lit={m.id === lit?.id}
+                    key={row.key}
+                    model={row.model}
+                    index={row.index}
+                    optionId={`${uid}-opt-${row.index}`}
+                    selected={row.selected}
+                    active={row.index === safeActive}
+                    lit={row.index === litRow?.index}
                     onPoint={onPoint}
                     onPick={onPick}
                   />
-                </div>
-              );
-            })}
+                ))}
           </div>
 
-          <div className="ui-mdpc__settings">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isThinking}
-              className="ui-mdpc__toggle"
-              onClick={toggleThinking}
-            >
-              <span className="ui-mdpc__toggle-icon">
-                <ThinkIcon />
-              </span>
-              <span className="ui-mdpc__toggle-label">{t("composer.modelPicker.extended")}</span>
-              <span className="ui-mdpc__switch" aria-hidden="true" />
-            </button>
-
-            {/* Effort unfolds under thinking, in place */}
-            <div className="ui-mdpc__fold" data-open={isThinking ? "" : undefined} inert={!isThinking}>
-              <div className="ui-mdpc__clip">
-                <div className="ui-mdpc__effort">
-                  <span className="ui-mdpc__effort-label" id={`${uid}-effort`}>
-                    {t("composer.reasoningEffort.title")}
-                  </span>
-                  <div
-                    ref={segRef}
-                    className="ui-mdpc__segmented"
-                    role="radiogroup"
-                    aria-labelledby={`${uid}-effort`}
-                    style={thumb ? { ["--x" as string]: `${thumb.x}px`, ["--w" as string]: `${thumb.w}px` } : undefined}
-                    onKeyDown={onEffortKey}
-                  >
-                    <span className="ui-mdpc__thumb" aria-hidden="true" />
-                    {EFFORTS.map((x) => (
-                      <button
-                        key={x}
-                        type="button"
-                        role="radio"
-                        aria-checked={x === effortNow}
-                        tabIndex={x === effortNow ? 0 : -1}
-                        data-effort={x}
-                        className="ui-mdpc__seg-btn"
-                        onClick={() => chooseEffort(x)}
-                      >
-                        {t(`composer.reasoningEffort.options.${x}.label`)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <button type="button" className="ui-mdpc__toggle" aria-expanded={mediaOpen}
-              aria-controls={uid + "-media"} onClick={() => setMediaOpen(!mediaOpen)}>
-              <span className="ui-mdpc__toggle-icon"><Layers size={16} /></span>
-              <span className="ui-mdpc__toggle-label">{t("composer.modelPicker.media")}</span>
-              <span className="ui-mdpc__disclosure" data-open={mediaOpen ? "" : undefined} aria-hidden="true">
-                <ChevronDown className="size-3.5" />
-              </span>
-            </button>
-            <div id={uid + "-media"} className="ui-mdpc__fold" data-open={mediaOpen ? "" : undefined} inert={!mediaOpen}>
-              <div className="ui-mdpc__clip">{mediaDetails}</div>
-            </div>
-
-            {footerAction ? (
+          {footerAction ? (
+            <div className="ui-mdpc__action-wrap" onPointerEnter={scheduleCloseHover}>
               <button
                 type="button"
                 className="ui-mdpc__action"
@@ -657,14 +886,14 @@ export function ModelPicker({
               >
                 <span>{footerAction.label}</span>
               </button>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </div>
 
         {/* The last row: what the model you point at costs you */}
-        <div className="ui-mdpc__foot">
+        <div className="ui-mdpc__foot" onPointerEnter={scheduleCloseHover}>
           <span className="ui-mdpc__caption" aria-hidden="true">
-            <Swap id={lit?.id ?? "rate"}>{caption}</Swap>
+            <Swap id={litRow?.key ?? "rate"}>{caption}</Swap>
           </span>
           <span className="ui-mdpc__keys" aria-hidden="true">
             <kbd>↑↓</kbd>
@@ -675,6 +904,38 @@ export function ModelPicker({
           </span>
         </div>
       </div>
+
+      {showFlyout && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={flyoutRef}
+              data-ui-mdpc-flyout=""
+              onPointerEnter={clearHoverTimer}
+              onPointerLeave={scheduleCloseHover}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setOpen(false, "trigger");
+                }
+              }}
+              style={
+                flyoutPos
+                  ? {
+                      position: "fixed",
+                      top: flyoutPos.top,
+                      left: flyoutPos.left,
+                      zIndex: 80,
+                      paddingLeft: flyoutPos.side === "right" ? 8 : 0,
+                      paddingRight: flyoutPos.side === "left" ? 8 : 0,
+                    }
+                  : { position: "fixed", top: -9999, left: -9999, zIndex: 80 }
+              }
+            >
+              {hoverCardContent}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
@@ -760,12 +1021,24 @@ const css = /* css */ `
 .ui-mdpc[data-open] .ui-mdpc__pop { opacity: 1; visibility: visible; transform: none; transition: opacity 200ms ease, transform 320ms var(--ui-mdpc-ease), visibility 0s; }
 
 .ui-mdpc__card { padding: 4px; }
-.ui-mdpc__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 28px; padding: 4px 8px 0; font-size: 10px; font-weight: 500; line-height: 16px; letter-spacing: 0.5px; text-transform: uppercase; color: var(--ui-mdpc-muted); }
+/* ----- Top type tabs: sliding thumb mirroring the effort segmented control ----- */
+.ui-mdpc__tabs { position: relative; display: flex; align-items: center; gap: 2px; padding: 2px; margin: 2px 2px 4px; border-radius: calc(var(--aui-radius, 7px) - 1px); background: var(--ui-mdpc-wash); box-shadow: inset 0 0 0 0.5px var(--ui-mdpc-line); }
+.ui-mdpc__tab-thumb { position: absolute; top: 2px; bottom: 2px; left: 0; width: var(--tw, 0); border-radius: calc(var(--aui-radius-sm, 5px) - 0.5px); background: var(--ui-mdpc-tab-thumb, var(--ui-mdpc-card)); box-shadow: 0 0 0 0.5px var(--ui-mdpc-line-strong), 0 1px 2px rgba(0, 0, 0, 0.06); transform: translateX(var(--tx, 0)); transition: transform 240ms var(--ui-mdpc-ease), width 240ms var(--ui-mdpc-ease); pointer-events: none; }
+.ui-mdpc__tab { position: relative; flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; padding: 0 6px; border-radius: calc(var(--aui-radius-sm, 5px) - 0.5px); font-size: 12px; font-weight: 500; line-height: 16px; color: var(--ui-mdpc-muted); white-space: nowrap; text-align: center !important; transition: color 160ms ease; }
+.ui-mdpc__tab[aria-selected="true"] { color: var(--ui-mdpc-strong); }
+.ui-mdpc__tab[aria-selected="false"]:hover { color: var(--ui-mdpc-ink); }
+.ui-mdpc__tab-count { font-size: 10px; font-weight: 500; line-height: 12px; color: var(--ui-mdpc-faint); font-variant-numeric: tabular-nums; }
+.ui-mdpc__tab[aria-selected="true"] .ui-mdpc__tab-count { color: var(--ui-mdpc-muted); }
+
+.ui-mdpc__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 26px; padding: 2px 8px 0; font-size: 10px; font-weight: 500; line-height: 16px; letter-spacing: 0.5px; text-transform: uppercase; color: var(--ui-mdpc-muted); }
 .ui-mdpc__cols { display: grid; grid-template-columns: repeat(3, 40px); gap: 8px; }
 .ui-mdpc__cols > span { display: flex; justify-content: center; white-space: nowrap; }
 
 /* ----- Rows ----- */
-.ui-mdpc__list { display: grid; gap: 0; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); outline: none; position: relative; max-height: min(360px, 50vh); overflow-y: auto; overscroll-behavior: contain; }
+.ui-mdpc__list { display: grid; gap: 0; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); outline: none; position: relative; max-height: min(320px, 46vh); overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; }
+.ui-mdpc__section + .ui-mdpc__section { margin-top: 4px; padding-top: 4px; border-top: 0.5px solid var(--ui-mdpc-line); }
+.ui-mdpc__sec-head { padding: 4px 8px 2px; font-size: 10px; font-weight: 500; line-height: 14px; letter-spacing: 0.4px; text-transform: uppercase; color: var(--ui-mdpc-muted); }
+.ui-mdpc__sub-head { padding: 4px 8px 1px; font-size: 10px; font-weight: 500; line-height: 14px; color: var(--ui-mdpc-faint); }
 /* No models: one quiet line instead of an empty menu */
 .ui-mdpc__empty { padding: 14px 8px; font-size: 12px; line-height: 16px; color: var(--ui-mdpc-muted); text-align: center; }
 .ui-mdpc__option { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 8px; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); cursor: pointer; transition: background-color 90ms ease-out, opacity 200ms ease; }
@@ -780,8 +1053,11 @@ const css = /* css */ `
 .ui-mdpc__badge { flex: none; padding: 1px 5px; border-radius: 4px; background: var(--ui-mdpc-fill); font-size: 10px; line-height: 14px; font-weight: 500; color: var(--ui-mdpc-text); }
 .ui-mdpc__group { padding: 8px 8px 4px; font-size: 10px; line-height: 14px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ui-mdpc-muted); }
 .ui-mdpc__list > :first-child .ui-mdpc__group { padding-top: 2px; }
+.ui-mdpc__group-wrap + .ui-mdpc__group-wrap { margin-top: 4px; padding-top: 4px; border-top: 0.5px solid var(--ui-mdpc-line); }
+.ui-mdpc__action-wrap { margin: 4px -4px 0; padding: 4px 4px 0; border-top: 0.5px solid var(--ui-mdpc-line); }
 .ui-mdpc__action { display: flex; align-items: center; width: 100%; height: 30px; padding: 0 8px; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); font-size: 12px; color: var(--ui-mdpc-text); transition: background-color 90ms ease-out, color 120ms ease; }
 .ui-mdpc__action:hover { background: var(--ui-mdpc-fill); color: var(--ui-mdpc-ink); }
+.ui-mdpc__accessory { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; min-width: 72px; }
 .ui-mdpc__check { color: var(--ui-mdpc-accent); animation: ui-mdpc-pop 320ms var(--ui-mdpc-ease) both; }
 .ui-mdpc__desc { overflow: hidden; font-size: 11px; line-height: 15px; color: var(--ui-mdpc-text); white-space: nowrap; text-overflow: ellipsis; }
 
@@ -850,6 +1126,7 @@ const css = /* css */ `
 
 @media (pointer: coarse) {
   .ui-mdpc__trigger { height: 34px; }
+  .ui-mdpc__tab { height: 30px; }
   .ui-mdpc__option { min-height: 52px; }
   .ui-mdpc__toggle { height: 40px; }
   .ui-mdpc__seg-btn { height: 30px; padding: 0 10px; }
@@ -863,6 +1140,7 @@ const css = /* css */ `
 /* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
 :where(.dark, [data-theme="dark"]) .ui-mdpc {
   --ui-mdpc-card: #1c1c1e;
+  --ui-mdpc-tab-thumb: rgba(255, 255, 255, 0.12);
   --ui-mdpc-strong: var(--aui-ink, #ffffff);
   --ui-mdpc-ink: var(--aui-ink, rgba(255, 255, 255, 0.9));
   --ui-mdpc-text: var(--aui-muted, rgba(255, 255, 255, 0.62));

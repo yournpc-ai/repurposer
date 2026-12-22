@@ -27,7 +27,7 @@ from app.editing.schemas import (
     CompositionContent,
     ImageObject,
     LayoutBox,
-    ShapeObject,
+    ProgramObject,
     SourceBinding,
     TextObject,
     TextStyle,
@@ -108,14 +108,17 @@ def _two_clip_content(kind: TransitionKind = "crossfade", clip_seconds: float = 
 
 @pytest.mark.parametrize("kind", get_args(TransitionKind))
 def test_adjacent_solid_backdrops_compile_without_source_handles(kind):
+    import hashlib
     from app.editing.video_spec import compile_video_spec
 
     content = _two_clip_content(kind)
     content.sources = []
     for clip, color in zip(content.timeline.tracks[0].clips, ("#331900", "#FFFAEF"), strict=True):
         clip.source = None
-        clip.object = ShapeObject(
-            kind="shape", shape="rect", fill=color, object_id=clip.object.object_id, layout=clip.object.layout,
+        src = f'export function render(){{return "<div style=\\"width:100%;height:100%;background:{color}\\"></div>"}}'
+        clip.object = ProgramObject(
+            kind="program", source=src, sha256=hashlib.sha256(src.encode()).hexdigest(),
+            object_id=clip.object.object_id, layout=clip.object.layout,
         )
     validate_content(content, {})
     expected = [{

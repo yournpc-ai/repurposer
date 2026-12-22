@@ -127,7 +127,7 @@ def test_cross_track_visual_transition_validates_and_compiles():
     import hashlib
     from uuid import uuid4
 
-    from app.editing.schemas import ProgramObject, ShapeObject
+    from app.editing.schemas import ProgramObject
     from app.editing.validators import validate_content
     from app.editing.video_spec import compile_video_spec
 
@@ -146,11 +146,11 @@ def test_cross_track_visual_transition_validates_and_compiles():
                         Clip(
                             clip_id="clp_act1",
                             range=TimeRange(start=0, end=90),
-                            object=ShapeObject(
-                                kind="shape",
+                            object=ProgramObject(
+                                kind="program",
                                 object_id="obj_act1",
-                                shape="rect",
-                                fill="#111111",
+                                source=src,
+                                sha256=hashlib.sha256(src.encode()).hexdigest(),
                                 layout=LayoutBox(x=0, y=0, width=1920, height=1080),
                             ),
                         )
@@ -168,7 +168,6 @@ def test_cross_track_visual_transition_validates_and_compiles():
                             object=ProgramObject(
                                 kind="program",
                                 object_id="obj_act2",
-                                program_kind="html",
                                 source=src,
                                 sha256=hashlib.sha256(src.encode()).hexdigest(),
                                 layout=LayoutBox(x=0, y=0, width=1920, height=1080),

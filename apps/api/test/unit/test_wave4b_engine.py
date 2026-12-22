@@ -75,7 +75,6 @@ def _program_clip(video_slots: list[ProgramVideoSlot]) -> Clip:
         object=ProgramObject(
             kind="program",
             object_id="obj_prog",
-            program_kind="html",
             source=(
                 'export function render() { return "<div data-video-slot=\\"screen\\"></div>"; }'
             ),
@@ -142,7 +141,6 @@ def test_program_video_slot_schema_validates_bounds_and_name():
     prog_empty = ProgramObject(
         kind="program",
         object_id="obj_empty",
-        program_kind="html",
         source="export function render() {}",
         sha256=PROG_SHA,
         layout=LayoutBox(x=0, y=0, width=100, height=100),
@@ -154,7 +152,6 @@ def test_program_video_slot_schema_validates_bounds_and_name():
         ProgramObject(
             kind="program",
             object_id="obj_too_many",
-            program_kind="html",
             source="export function render() {}",
             sha256=PROG_SHA,
             video_slots=[
@@ -167,7 +164,6 @@ def test_program_video_slot_schema_validates_bounds_and_name():
     args = ProgramArgs(
         start_seconds=0.0,
         end_seconds=2.0,
-        kind="html",
         video_slots=[
             ProgramVideoSlotArg(
                 name="demo",

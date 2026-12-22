@@ -5,7 +5,7 @@ license: Proprietary
 metadata:
   version: "1.0.0"
   visibility: internal
-  capabilities: [native_motion_graphics, mixed_real_video, set_mask, extract_subject, insert_shape]
+  capabilities: [native_motion_graphics, mixed_real_video, set_mask, extract_subject]
 ---
 
 # 叙事与证据舞台通用剪辑文法（跨题材 · 100% 画风中立）

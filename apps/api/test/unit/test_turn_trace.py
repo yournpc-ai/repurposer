@@ -263,14 +263,12 @@ def test_tool_span_debug_covers_batched_ctx_v2_preview_and_post_process():
     batch_prog = TrackEdit[ProgramArgs].model_validate({
         "items": [
             {
-                "kind": "svg",
                 "start_seconds": 0.0,
                 "end_seconds": 3.0,
                 "post_process_bypass": True,
                 "source": "export function render(ctx){ const w = ctx.measureText('A'); const progress = ctx.libs.motion.easeOut(ctx.localProgress); const b = ctx.audio.beats; const r = ctx.rand(1); return d3.select(ctx.root) && ctx.localTime; }",
             },
             {
-                "kind": "html",
                 "start_seconds": 3.0,
                 "end_seconds": 6.0,
                 "source": "export function render(ctx){ ctx.state.x = ctx.safeArea.left; /* @keyframes bad */ return ''; }",
@@ -279,7 +277,6 @@ def test_tool_span_debug_covers_batched_ctx_v2_preview_and_post_process():
     })
     prog_dbg = _tool_span_debug("insert_program", batch_prog, {})
     assert prog_dbg["item_count"] == 2
-    assert prog_dbg["kinds"] == ["html", "svg"]
     assert prog_dbg["post_process_bypass_count"] == 1
     assert {"localTime", "measureText", "audio", "rand", "d3", "state", "safeArea", "motion"}.issubset(set(prog_dbg["ctx_v2_features"]))
     assert prog_dbg["legacy_patterns"] == ["css_keyframes"]

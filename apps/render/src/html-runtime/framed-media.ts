@@ -1,7 +1,23 @@
 import type { VideoClip } from "@rookie/video-spec";
 import type { createMedia } from "./media";
-import { boxShadows, dropShadows, glowDrops } from "./shapes";
 import { px } from "./scene-motion";
+
+const boxShadows = {
+  none: "none",
+  soft: "0 10px 28px rgba(15, 23, 42, 0.08), 0 2px 8px rgba(15, 23, 42, 0.04)",
+  elevated: "0 24px 56px rgba(15, 23, 42, 0.15), 0 8px 20px rgba(15, 23, 42, 0.07)",
+};
+
+const dropShadows = {
+  none: "",
+  soft: "drop-shadow(0 10px 14px rgba(15, 23, 42, 0.08)) drop-shadow(0 2px 4px rgba(15, 23, 42, 0.04))",
+  elevated: "drop-shadow(0 24px 28px rgba(15, 23, 42, 0.15)) drop-shadow(0 8px 10px rgba(15, 23, 42, 0.07))",
+};
+
+function glowDrops(color: string, radiusPx: number): string {
+  const inner = Math.max(1, Math.round(radiusPx * 0.25));
+  return `drop-shadow(0 0 ${inner}px ${color}) drop-shadow(0 0 ${radiusPx}px ${color})`;
+}
 
 export type MediaFrame = NonNullable<Extract<VideoClip["object"], { kind: "image" }>["frame"]>;
 

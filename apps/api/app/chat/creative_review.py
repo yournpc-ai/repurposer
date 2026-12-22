@@ -205,7 +205,14 @@ def decide(review, decision, opening, *, version=None):
     if quote != decision.quote:
         decision = decision.model_copy(update={"quote": quote})
     ref = review.pending
-    if decision.document_id and (not ref or ref.document_id != decision.document_id):
+    already_approved = (
+        review.status == "approved"
+        and not ref
+        and decision.kind == "approve"
+        and review.basis.approved is not None
+        and (not decision.document_id or decision.document_id == review.basis.approved.document_id)
+    )
+    if decision.document_id and not already_approved and (not ref or ref.document_id != decision.document_id):
         raise ValueError("This is not the current proposal.")
     basis = review.basis
     if decision.kind in {"partial", "revise", "clarify"}:
@@ -225,17 +232,23 @@ def decide(review, decision, opening, *, version=None):
         ):
             raise ValueError("Resolve outstanding questions or present a current draft first.")
         if decision.kind == "approve":
-            if not ref or (ref.base_version_id != review.version_id and not _initial_base(review, version)):
-                raise ValueError("Approval requires the exact current invitation and version.")
-            if not decision.document_id:
-                decision = decision.model_copy(update={"document_id": ref.document_id})
-            if ref.scope == "style":
-                basis.style, basis.style_by = ref, opening.id
-                review.status = "style"
+            if already_approved:
+                if not decision.document_id:
+                    decision = decision.model_copy(
+                        update={"document_id": review.basis.approved.document_id}
+                    )
             else:
-                basis.approved, basis.approved_by = ref, opening.id
-                review.status = "approved"
-            review.pending = None
+                if not ref or (ref.base_version_id != review.version_id and not _initial_base(review, version)):
+                    raise ValueError("Approval requires the exact current invitation and version.")
+                if not decision.document_id:
+                    decision = decision.model_copy(update={"document_id": ref.document_id})
+                if ref.scope == "style":
+                    basis.style, basis.style_by = ref, opening.id
+                    review.status = "style"
+                else:
+                    basis.approved, basis.approved_by = ref, opening.id
+                    review.status = "approved"
+                review.pending = None
         elif decision.kind == "operation":
             if not decision.operation:
                 raise ValueError("Name the single user-requested operation.")
@@ -367,7 +380,12 @@ async def _apply_pending_proposal(
 
 async def begin_review(db, project, opening, history, hint, *, question=False):
     """Bind before dispatch. Historical links, compacted prose and billing never select a draft."""
-    from app.chat.video_turn_seats import approves_review, asks_for_new_video, is_continuation_utterance
+    from app.chat.video_turn_seats import (
+        approves_review,
+        asks_for_new_video,
+        is_continuation_utterance,
+        stops_production_request,
+    )
 
     words = opening.content or ""
     history = [
@@ -396,6 +414,7 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
         review.pending, review.unresolved = previous.pending, previous.unresolved
         review.goal, review.revision_source = previous.goal, previous.revision_source
     has_clips = bool(version and any(t.get("clips") for t in version.timeline.get("tracks", [])))
+    interrupted = bool(prior and prior.turn_state in {"failed", "cancelled"})
     if withdrawn and has_clips and review.pending and review.pending.base_version_id != version.id:
         # Chat-only rewind. The earlier invitation is readable, but cannot
         # authorize the different cut that the user chose to keep.
@@ -410,7 +429,17 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
         or previous.status not in {"stale", "style"} and not (previous.decision and previous.decision.kind == "revise")
     ):
         review.status = "edit"
-    elif previous and previous.status in {"direct", "approved"} and is_continuation_utterance(words):
+    elif previous and previous.status in {"direct", "approved"} and (
+        is_continuation_utterance(words)
+        or (
+            (basis.approved or basis.exception)
+            and not review.unresolved
+            and not asks_for_new_video(words)
+            and basis.limit != "script"
+            and not stops_production_request(words)
+            and (interrupted or not has_clips)
+        )
+    ):
         review.status = previous.status
     elif previous and previous.status == "style":
         review.status = "style"
@@ -418,6 +447,7 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
         not review.decision and last and last.basis.work_id == key and last.decision
         and prior.content == words and not review.pending and not opening.mentions
         and last.decision.kind in {"approve", "skip_review", "final_script"}
+        and not interrupted
     ):
         review.status = "duplicate"
     if review.status == "edit" and not hint:
@@ -700,7 +730,14 @@ async def record_decision(turn, decision):
                 "This invitation still has blocking questions. Ask for the missing decision or, "
                 "if resolved by this reply, present the updated proposal before seeking approval."
             )
-        if approves_review(opening.content or ""):
+        already_approved = (
+            review.status == "approved"
+            and not review.pending
+            and decision.kind == "approve"
+            and review.basis.approved is not None
+            and (not decision.document_id or decision.document_id == review.basis.approved.document_id)
+        )
+        if not already_approved and approves_review(opening.content or ""):
             raise ValueError(
                 "A short acknowledgement requires an immediately preceding invitation."
             )

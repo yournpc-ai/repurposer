@@ -437,7 +437,7 @@ async def write(db, owner, project, args, request_id):
                 if not set(obj.asset_ids).issubset({str(b.snapshot_id) for b in after.sources}):
                     raise PermissionDenied("Unbound program asset")
                 audit = await programs.audited_program(
-                    programs.ProgramArgs(kind=obj.program_kind, source=obj.source)
+                    programs.ProgramArgs(source=obj.source)
                 )
                 if audit["sha256"] != obj.sha256:
                     raise EditingError("Invalid program digest")

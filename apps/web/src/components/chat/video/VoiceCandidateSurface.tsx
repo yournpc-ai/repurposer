@@ -6,6 +6,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { Check, ChevronDown, Loader2, Pause, Play } from "@/components/ui/icons"
 
 import { VoiceOrb, type VoiceOrbState } from "@/components/ui/voice-orb"
+import { API_URL } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type {
   CandidateMemberPayload,
@@ -214,11 +215,12 @@ export function VoiceCandidateSurface({
     async (index: number) => {
       const member = surface.members[index]
       if (!member) return
-      const previewUrl = (member.preview_url ?? "").trim()
-      if (!previewUrl) {
+      const rawPreviewUrl = (member.preview_url ?? "").trim()
+      if (!rawPreviewUrl) {
         setFailedIndex(index)
         return
       }
+      const previewUrl = rawPreviewUrl.startsWith("/") ? `${API_URL}${rawPreviewUrl}` : rawPreviewUrl
 
       const audio = ensureAudioElement()
       const isSameVoice = activeIndexRef.current === index

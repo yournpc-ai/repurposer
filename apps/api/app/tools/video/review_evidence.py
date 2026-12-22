@@ -262,8 +262,8 @@ def changes_since(previous, current, issues):
     }
 
 
-def focus_times(spec, execution, dossier, previous=()):
-    """One bounded group of actual frames. Prioritize a known defect and its new placement."""
+def focus_times(spec, execution, dossier, previous=(), telemetry=None):
+    """One bounded group of actual frames. Prioritize a known defect, telemetry cue, and its new placement."""
     fps = spec["fps"]["num"] / spec["fps"]["den"]
     last = spec["duration_frames"] - 1
     chosen = {}
@@ -291,6 +291,27 @@ def focus_times(spec, execution, dossier, previous=()):
         if row["outside_recheck"] and not row["audio_edit_changed"]:
             add(sum(row["after_s"] or row["before_s"]) / 2)
             break
+    if isinstance(telemetry, dict):
+        motion = telemetry.get("motion_telemetry") or {}
+        if isinstance(motion, dict):
+            for ts in motion.get("near_blank_timestamps") or []:
+                val = ts.get("seconds") if isinstance(ts, dict) else ts
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    add(float(val))
+            for hold in motion.get("static_hold_windows") or []:
+                if isinstance(hold, dict):
+                    s, e = hold.get("start_seconds"), hold.get("end_seconds")
+                    if isinstance(s, (int, float)) and isinstance(e, (int, float)):
+                        add((float(s) + float(e)) / 2.0)
+        dom_entries = telemetry.get("dom_telemetry") or []
+        if isinstance(dom_entries, list):
+            for entry in dom_entries:
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("tiny_text_nodes") or entry.get("clipped_text_nodes") or entry.get("text_overlap_pairs"):
+                    sec = entry.get("seconds")
+                    if isinstance(sec, (int, float)) and not isinstance(sec, bool):
+                        add(float(sec))
     for moment in style_times(dossier, execution, spec):
         add(moment)
     commitments = dossier.get("commitments") or {}

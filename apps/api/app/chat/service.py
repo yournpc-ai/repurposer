@@ -1237,6 +1237,7 @@ async def _continue_chat_answer(
     on_delta=None,
     on_phase=None,
     on_tool_call=None,
+    on_tool_stream=None,
     on_tool_ready=None,
     on_interim_prose=None,
     on_loop_event=None,
@@ -1283,7 +1284,7 @@ async def _continue_chat_answer(
             ChatRequest(project_id=project.id, message=reply, mentions=mentions,
                         attachments=attachments),
             creative_choice_submitted=data.kind != "bail", resumed_from_ask_user=True, recent=recent, turn_id=turn_id, run_id=run_id,
-            on_delta=on_delta, on_phase=on_phase, on_tool_call=on_tool_call,
+            on_delta=on_delta, on_phase=on_phase, on_tool_call=on_tool_call, on_tool_stream=on_tool_stream,
             on_tool_ready=on_tool_ready, on_interim_prose=on_interim_prose,
             on_loop_event=on_loop_event, on_activity=on_activity,
             on_candidates=on_candidates, on_row_append=on_row_append,
@@ -1448,6 +1449,7 @@ async def answer_question(
     on_delta=None,
     on_phase=None,
     on_tool_call=None,
+    on_tool_stream=None,
     on_tool_ready=None,
     on_interim_prose=None,
     on_loop_event=None,
@@ -1521,7 +1523,7 @@ async def answer_question(
                 if media_permission or (message.intent or {}).get("inline"):
                     opening.attachments = merged_attachments or opening.attachments
                     opening.intent = {**(opening.intent or {}), **data.model_dump(
-                        include={"chat_model", "reasoning_effort"}, exclude_none=True,
+                        include={"chat_model", "reasoning_effort", "media_models"}, exclude_none=True,
                     )}
                     if not media_permission:
                         from app.chat.creative_review import from_message
@@ -1538,7 +1540,7 @@ async def answer_question(
                                 **({"answered_upload_asset_ids": [str(a.id) for a in uploaded_assets]} if uploaded_assets else {}),
                                 # Keep pins for recovery, distinguish them from this answer's uploads.
                                 "inherited_attachment_ids": [a["id"] for a in opening.attachments or []],
-                                "qa": question_pairs(message.question, message.answer), "reasoning_effort": data.reasoning_effort, "chat_model": data.chat_model, "answered_question_id": str(message.id), "run_id": run_id})
+                                "qa": question_pairs(message.question, message.answer), "reasoning_effort": data.reasoning_effort, "chat_model": data.chat_model, "media_models": data.media_models, "answered_question_id": str(message.id), "run_id": run_id})
                     from app.chat.creative_review import begin_review, from_message
                     origin = from_message(opening)
                     target = {"composition_id": str(origin.composition_id)} if origin and origin.composition_id else None
@@ -1602,12 +1604,12 @@ async def answer_question(
             if owns_continuation:
                 follow_up = await continue_media_turn(
                     db, project, execution, on_delta=on_delta, on_phase=on_phase,
-                    on_tool_call=on_tool_call, on_tool_ready=on_tool_ready, on_interim_prose=on_interim_prose,
+                    on_tool_call=on_tool_call, on_tool_stream=on_tool_stream, on_tool_ready=on_tool_ready, on_interim_prose=on_interim_prose,
                     on_loop_event=on_loop_event, on_activity=on_activity, on_candidates=on_candidates,
                     on_row_append=on_row_append,
                 )
     elif question.kind == "question":
-        from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
+        from app.providers.llm.base import bind_chat_model, bind_media_models, bind_reasoning_effort
 
         activity_run_id = (source.intent or {}).get("run_id") if (source.intent or {}).get("inline") else None
         run_id = (activity_run_id if isinstance(activity_run_id, str) and activity_run_id else None) or run_id or str(turn_id)
@@ -1618,6 +1620,7 @@ async def answer_question(
             ) as _usage_bind,
             bind_reasoning_effort(data.reasoning_effort),
             bind_chat_model(data.chat_model, user_id=user_id),
+            bind_media_models(data.media_models),
         ):
             follow_up = (
                 await _continue_chat_answer(
@@ -1631,6 +1634,7 @@ async def answer_question(
                     on_delta=on_delta,
                     on_phase=on_phase,
                     on_tool_call=on_tool_call,
+                    on_tool_stream=on_tool_stream,
                     on_tool_ready=on_tool_ready,
                     on_interim_prose=on_interim_prose,
                     on_loop_event=on_loop_event,
@@ -1694,6 +1698,7 @@ async def _plan_turn(
     on_reasoning=None,
     on_phase=None,
     on_tool_call=None,
+    on_tool_stream=None,
     on_tool_ready=None,
     on_interim_prose=None,
     on_loop_event=None,
@@ -1735,6 +1740,7 @@ async def _plan_turn(
         on_reasoning=on_reasoning,
         on_phase=on_phase,
         on_tool_call=on_tool_call,
+        on_tool_stream=on_tool_stream,
         on_tool_ready=on_tool_ready,
         on_interim_prose=on_interim_prose,
         on_loop_event=on_loop_event,
@@ -1853,7 +1859,7 @@ async def prepare_chat_turn(
         ) from None
 
     from app.ui_locale import current_ui_language
-    intent = {"language": current_ui_language() or project.language or "en", "reasoning_effort": request.reasoning_effort, "chat_model": request.chat_model}
+    intent = {"language": current_ui_language() or project.language or "en", "reasoning_effort": request.reasoning_effort, "chat_model": request.chat_model, "media_models": request.media_models}
     if request.client_request_id:
         request_id = str(request.client_request_id)
         duplicate = await db.scalar(select(Message.id).where(
@@ -2366,6 +2372,7 @@ async def execute_chat_turn(
     on_reasoning=None,
     on_phase=None,
     on_tool_call=None,
+    on_tool_stream=None,
     on_tool_ready=None,
     on_interim_prose=None,
     on_loop_event=None,
@@ -2375,7 +2382,7 @@ async def execute_chat_turn(
     run_id: str | None = None,
 ) -> Message:
     """chat() phase 2: run the agent turn, commit once, assemble the response."""
-    from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
+    from app.providers.llm.base import bind_chat_model, bind_media_models, bind_reasoning_effort
 
     with (
         bind_conversation_turn(
@@ -2384,6 +2391,7 @@ async def execute_chat_turn(
         ) as usage,
         bind_reasoning_effort(request.reasoning_effort),
         bind_chat_model(request.chat_model, user_id=prepared.user_id),
+        bind_media_models(request.media_models),
     ):
         assistant_message, answered = await _plan_turn(
             db, prepared.user_id, prepared.conversation, prepared.project, request,

@@ -22,10 +22,10 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.editing.schemas import (
+    AdjustmentObject,
     CaptionDerivation,
     Clip,
     CompositionContent,
-    ShapeObject,
     SpeechObject,
     TextObject,
     TimeRange,
@@ -229,8 +229,8 @@ def project_video_scrub(
                 curves.append(curve)
         anchor = Clip(
             clip_id=parent_id, parent_clip_id=parent.parent_clip_id, range=TimeRange(start=0, end=window.duration),
-            object=ShapeObject(kind="shape", object_id=obj.object_id, shape="rect", layout=obj.layout,
-                               transform=obj.transform, fill="#000000", opacity=0),
+            object=AdjustmentObject(kind="adjustment", object_id=obj.object_id, layout=obj.layout,
+                                    transform=obj.transform, opacity=0),
             animations=curves,
         )
         order += 1
@@ -633,6 +633,176 @@ def preview_sample_frames(intervals):
     return sorted(samples)
 
 
+def summarize_dom_telemetry(entries: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Keep only compact, non-empty read-only DOM geometry findings for diagnostics."""
+    if not entries:
+        return []
+    compact: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        tiny = entry.get("tiny_text_nodes") or []
+        clipped = entry.get("clipped_text_nodes") or []
+        overlaps = entry.get("text_overlap_pairs") or []
+        cov = entry.get("foreground_coverage_ratio")
+        low_cov = isinstance(cov, (int, float)) and not isinstance(cov, bool) and cov < 0.02
+        if not (tiny or clipped or overlaps or low_cov):
+            continue
+        row: dict[str, Any] = {}
+        if entry.get("frame") is not None:
+            row["frame"] = entry["frame"]
+        if entry.get("seconds") is not None:
+            row["seconds"] = entry["seconds"]
+        if tiny:
+            row["tiny_text_nodes"] = tiny[:6]
+        if clipped:
+            row["clipped_text_nodes"] = clipped[:6]
+        if overlaps:
+            row["text_overlap_pairs"] = overlaps[:6]
+        if low_cov:
+            row["foreground_coverage_ratio"] = round(float(cov), 4)
+        compact.append(row)
+    return compact[:8]
+
+
+def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[str, Any]:
+    """Fast pure-Python PyAV motion/energy diagnostic sensor (~30ms on preview MP4s).
+
+    Read-only cues: never blocks edits or exports.
+    """
+    import statistics
+
+    import numpy as np
+    from PIL import Image
+
+    if not video_bytes:
+        return {}
+    fps_spec = spec.get("fps") or {}
+    fps_num = int(fps_spec.get("num") or 30)
+    fps_den = int(fps_spec.get("den") or 1)
+    fps = fps_num / max(1, fps_den)
+    spec_duration = float(spec.get("duration_frames") or 0) / max(1e-6, fps)
+
+    samples: list[tuple[float, Any]] = []
+    stds: list[float] = []
+    total_duration = spec_duration
+    try:
+        with av.open(io.BytesIO(video_bytes)) as container:
+            if not container.streams.video:
+                return {}
+            stream = container.streams.video[0]
+            if stream.duration and stream.time_base:
+                container_dur = float(stream.duration * stream.time_base)
+                if container_dur > 0:
+                    total_duration = container_dur if total_duration <= 0 else max(total_duration, container_dur)
+            elif container.duration:
+                container_dur = float(container.duration) / av.time_base
+                if container_dur > 0:
+                    total_duration = container_dur if total_duration <= 0 else max(total_duration, container_dur)
+            if total_duration <= 0:
+                total_duration = 10.0
+
+            # ~1-2fps, capped at 60 samples (slightly denser on short clips so flash cuts < 0.35s register).
+            max_samples = 60
+            step = max(0.2, total_duration / max(1, max_samples - 1)) if total_duration <= 15.0 else max(0.5, total_duration / max(1, max_samples - 1))
+            if total_duration / step > max_samples - 1:
+                step = total_duration / max(1, max_samples - 1)
+
+            stream_fps = float(stream.average_rate or fps or 30.0)
+            next_t = 0.0
+            for idx, frame in enumerate(container.decode(stream)):
+                t = float(frame.time) if frame.time is not None else (idx / max(1e-6, stream_fps))
+                if samples and t + 1e-4 < next_t:
+                    continue
+                img = frame.to_image().convert("RGB")
+                w, h = img.size
+                long_edge = max(w, h)
+                if long_edge > 192:
+                    scale = 192.0 / long_edge
+                    img = img.resize((max(2, round(w * scale)), max(2, round(h * scale))), Image.Resampling.BILINEAR)
+                arr = np.asarray(img, dtype=np.uint8)
+                samples.append((t, arr))
+                # Max per-channel std-dev catches solid frames and faint dot grids on flat backgrounds.
+                max_ch_std = float(np.max(np.std(arr.astype(np.float32), axis=(0, 1))))
+                stds.append(max_ch_std)
+                next_t = t + step
+                if len(samples) >= max_samples:
+                    break
+            if samples and samples[-1][0] > total_duration:
+                total_duration = samples[-1][0]
+    except (av.FFmpegError, OSError, ValueError):
+        return {}
+
+    if not samples:
+        return {}
+
+    near_blank_timestamps: list[float] = [
+        round(t, 3) for (t, _), s in zip(samples, stds) if s < 4.0
+    ]
+
+    body_end = max(0.0, total_duration - 1.5)
+    body_ratios: list[float] = []
+    core_ratios: list[float] = []
+    high_change_ts: list[float] = []
+    static_hold_windows: list[dict[str, float]] = []
+    static_start: float | None = None
+    last_static_end: float | None = None
+
+    def _flush_static() -> None:
+        nonlocal static_start, last_static_end
+        if static_start is not None and last_static_end is not None:
+            dur = last_static_end - static_start
+            if dur >= 3.5:
+                static_hold_windows.append({
+                    "start_seconds": round(static_start, 3),
+                    "end_seconds": round(last_static_end, 3),
+                    "duration_seconds": round(dur, 3),
+                })
+        static_start = None
+        last_static_end = None
+
+    for (t_prev, prev), (t_curr, curr) in zip(samples, samples[1:]):
+        if prev.shape != curr.shape:
+            continue
+        diff = np.max(np.abs(curr.astype(np.int16) - prev.astype(np.int16)), axis=2)
+        changed = float(np.mean(diff > 16))
+        h, w = diff.shape
+        y0, y1 = h // 4, max(h // 4 + 1, h - h // 4)
+        x0, x1 = w // 4, max(w // 4 + 1, w - w // 4)
+        core_changed = float(np.mean(diff[y0:y1, x0:x1] > 16))
+        if t_curr <= body_end + 1e-3:
+            body_ratios.append(changed)
+            core_ratios.append(core_changed)
+        if changed >= 0.35:
+            high_change_ts.append(t_curr)
+        # Track contiguous static spans inside the body (excluding final 1.5s outro hold).
+        span_end = min(t_curr, body_end)
+        if t_prev < body_end and changed < 0.015:
+            if static_start is None:
+                static_start = t_prev
+            last_static_end = max(static_start, span_end)
+        else:
+            _flush_static()
+    _flush_static()
+
+    flash_cuts: list[float] = []
+    for prev_t, curr_t in zip(high_change_ts, high_change_ts[1:]):
+        if (curr_t - prev_t) < 0.35:
+            flash_cuts.append(round(curr_t, 3))
+
+    median_ratio = float(statistics.median(body_ratios)) if body_ratios else 0.0
+    median_core = float(statistics.median(core_ratios)) if core_ratios else 0.0
+    return {
+        "sample_count": len(samples),
+        "median_motion_ratio": round(median_ratio, 4),
+        "median_core_motion_ratio": round(median_core, 4),
+        "min_foreground_std": round(min(stds), 2),
+        "static_hold_windows": static_hold_windows[:8],
+        "near_blank_timestamps": near_blank_timestamps[:8],
+        "flash_cuts": flash_cuts[:8],
+    }
+
+
 def _decode_mp4_sample_frames(
     video_bytes: bytes,
     indices: list[int],
@@ -933,6 +1103,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
                     pass
                 decoded_samples = _decode_mp4_sample_frames(raw_video_bytes, indices, fps, float(bounds["start"]))
                 pixel_checks = pixel_readchecks(decoded_samples, spec, window_start_seconds=float(bounds["start"]))
+                motion_telemetry = await asyncio.to_thread(motion_energy_telemetry, raw_video_bytes, spec)
                 video_sha = hashlib.sha256(video_bytes).hexdigest()
                 video_media = MediaInput(
                     type=MediaInputType.VIDEO,
@@ -949,6 +1120,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
                     "window_count": 1,
                     "sample_seconds": sampled_seconds,
                     "pixel_checks": pixel_checks,
+                    **({"motion_telemetry": motion_telemetry} if motion_telemetry else {}),
                     "video_has_audio_stream": has_audio,
                     "audio_available_to_model": has_audio and bool(getattr(caps, "understands_video_audio", False)),
                     "sheet_sha256": video_sha,
@@ -956,7 +1128,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
                 }
                 return (video_media,), evidence
 
-    frames, windows, pixel_checks = [], [], []
+    frames, windows, pixel_checks, dom_telemetry = [], [], [], []
     for i, preview in enumerate(previews):
         spec = preview["video_spec"]
         bounds = preview["scope"]["source_range_seconds"]
@@ -973,6 +1145,8 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
             frames.append((png_bytes, seconds))
             window_frames.append((png_bytes, seconds, int(row["frame"])))
             sampled_seconds.append(seconds)
+            if isinstance(row.get("dom_telemetry"), dict):
+                dom_telemetry.append({"frame": int(row["frame"]), "seconds": seconds, **row["dom_telemetry"]})
         pixel_checks.extend(pixel_readchecks(window_frames, spec, window_start_seconds=float(bounds["start"])))
         windows.append({"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": result["audio"]})
 
@@ -983,6 +1157,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
         "sample_seconds": [s for _, s in frames],
         "sample_frames": sampled_frame_facts(frames, background=previews[-1]["video_spec"]["background"]),
         "pixel_checks": pixel_checks,
+        **({"dom_telemetry": dom_telemetry} if dom_telemetry else {}),
         "audio_available_to_model": False,
     }
 
@@ -1030,6 +1205,7 @@ async def inspect_preview_frames(
     timestamps: list[float],
     *,
     max_dimension: int = 1280,
+    picture_only: bool = False,
 ) -> tuple[tuple[MediaInput, ...], dict[str, Any]]:
     """Capture 1–4 crisp high-resolution frames at exact timeline seconds without encoding a full MP4."""
     from app.providers.llm import get_llm_client
@@ -1045,11 +1221,15 @@ async def inspect_preview_frames(
         max(0, min(max_frame, round((ts - float(bounds["start"])) * float(fps))))
         for ts in timestamps[:4]
     })
-    result = (await _preview_request("preview-frames", spec, frames=indices, max_dimension=max_dimension)).json()
+    request_kwargs = {"frames": indices, "max_dimension": max_dimension}
+    if picture_only:
+        request_kwargs["picture_only"] = True
+    result = (await _preview_request("preview-frames", spec, **request_kwargs)).json()
     if [row["frame"] for row in result["frames"]] != indices:
         raise ScrubTargetError("Renderer returned different microscope frames than requested.")
     raw_frames: list[tuple[bytes, float]] = []
     indexed_frames: list[tuple[bytes, float, int]] = []
+    dom_telemetry: list[dict[str, Any]] = []
     media_items: list[MediaInput] = []
     hasher = hashlib.sha256()
     for row in result["frames"]:
@@ -1057,6 +1237,8 @@ async def inspect_preview_frames(
         sec = round(float(bounds["start"]) + float(row["frame"] / fps), 4)
         raw_frames.append((png, sec))
         indexed_frames.append((png, sec, int(row["frame"])))
+        if isinstance(row.get("dom_telemetry"), dict):
+            dom_telemetry.append({"frame": int(row["frame"]), "seconds": sec, **row["dom_telemetry"]})
         hasher.update(png)
         media_items.append(MediaInput(
             type=MediaInputType.IMAGE,
@@ -1072,6 +1254,7 @@ async def inspect_preview_frames(
         "sample_seconds": sampled_seconds,
         "sample_frames": sampled_frame_facts(raw_frames, background=spec["background"]),
         "pixel_checks": pixel_readchecks(indexed_frames, spec, window_start_seconds=float(bounds["start"])),
+        **({"dom_telemetry": dom_telemetry} if dom_telemetry else {}),
         "audio_available_to_model": False,
         "sheet_sha256": hasher.hexdigest(),
         "visual_evidence_mode": "microscope_frames",
@@ -1079,8 +1262,33 @@ async def inspect_preview_frames(
     return tuple(media_items), evidence
 
 
-def _av_sync_deltas(spec: dict[str, Any]) -> list[dict[str, Any]]:
-    """Measure millisecond alignment between visual cut points and nearest music beat / SFX onset."""
+def _clip_peak_offset_ms(
+    clip: dict[str, Any],
+    source_metas: dict[str, dict[str, Any]] | None = None,
+) -> float:
+    """Return a clip's measured peak_offset_ms from compiled spec or source snapshot metadata."""
+    src = clip.get("source") if isinstance(clip.get("source"), dict) else {}
+    acoustics = src.get("acoustics") if isinstance(src.get("acoustics"), dict) else {}
+    val = acoustics.get("peak_offset_ms")
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val >= 0:
+        return float(val)
+    sid = src.get("snapshot_id")
+    if sid and source_metas:
+        meta = source_metas.get(str(sid)) or {}
+        origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
+        for candidate in (meta.get("acoustics"), origin.get("acoustics")):
+            if isinstance(candidate, dict):
+                mv = candidate.get("peak_offset_ms")
+                if isinstance(mv, (int, float)) and not isinstance(mv, bool) and math.isfinite(mv) and mv >= 0:
+                    return float(mv)
+    return 0.0
+
+
+def _av_sync_deltas(
+    spec: dict[str, Any],
+    source_metas: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Measure millisecond alignment between visual cut points and nearest music beat / SFX peak."""
     fps_spec = spec.get("fps") or {}
     fps = float(fps_spec.get("num") or 30) / float(fps_spec.get("den") or 1)
     rhythm = spec.get("rhythm") or {}
@@ -1088,9 +1296,11 @@ def _av_sync_deltas(spec: dict[str, Any]) -> list[dict[str, Any]]:
     sfx_times: list[float] = []
     visual_cuts: set[float] = set()
     for track in spec.get("tracks") or []:
-        if track.get("kind") == "audio" and track.get("role") == "effect":
+        if track.get("kind") == "audio" and track.get("role") in {"effect", "sfx", "foley"}:
             for clip in track.get("clips") or []:
-                sfx_times.append(round(float(clip["start_frame"]) / fps, 4))
+                peak_offset_ms = _clip_peak_offset_ms(clip, source_metas=source_metas)
+                sfx_peak_s = round(float(clip["start_frame"]) / fps + peak_offset_ms / 1000.0, 4)
+                sfx_times.append(sfx_peak_s)
         elif track.get("kind") == "visual" and track.get("role") in {"main", "title", "overlay"}:
             for clip in track.get("clips") or []:
                 sf = int(clip.get("start_frame", 0))
@@ -1243,7 +1453,7 @@ def _macro_craft_diagnostics(
                     kind_label = pv.get("kind") if isinstance(pv, dict) and pv.get("kind") else pk
                     advanced_primitives.add(f"{pk}:{kind_label}")
         if obj.get("kind") == "program":
-            advanced_primitives.add(f"program:{obj.get('program_kind', 'custom')}")
+            advanced_primitives.add("program:html")
 
     # 4. Opening music energy & portrait-in-landscape cover crop facts (when source metadata is supplied)
     opening_music_energy: dict[str, Any] | None = None
@@ -1308,6 +1518,218 @@ def _macro_craft_diagnostics(
     return out
 
 
+_HIGH_FREQ_UI_CATEGORIES = frozenset({"select", "notify", "pop", "callout"})
+_AMBIENCE_CATEGORIES = frozenset({"ambience", "atmosphere", "room_tone"})
+
+
+def _audio_health_diagnostics(
+    content: CompositionContent,
+    spec: dict[str, Any],
+    source_metas: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Deterministic Track A audio palette, density, brightness, clustering, and peak-sync health."""
+    from app.editing.catalog import SOUND_RECIPE_CATALOG
+
+    fps_spec = spec.get("fps") or {}
+    fps = float(fps_spec.get("num") or 30) / float(fps_spec.get("den") or 1)
+    dur_frames = int(spec.get("duration_frames") or 0)
+    dur_s = dur_frames / fps if fps > 0 else 0.0
+
+    # Gather visual cuts from spec for peak-alignment checks.
+    visual_cuts: list[float] = []
+    for track in spec.get("tracks") or []:
+        if track.get("kind") == "visual" and track.get("role") in {"main", "title", "overlay"}:
+            for clip in track.get("clips") or []:
+                sf = int(clip.get("start_frame", 0))
+                if sf > 0 and fps > 0:
+                    visual_cuts.append(round(sf / fps, 4))
+    visual_cuts = sorted(set(visual_cuts))
+
+    # Build quick lookup from spec clips for start_frame/acoustics consistency.
+    spec_audio_clips: dict[str, dict[str, Any]] = {}
+    for track in spec.get("tracks") or []:
+        if track.get("kind") == "audio":
+            for sc in track.get("clips") or []:
+                cid = sc.get("clip_id")
+                if cid:
+                    spec_audio_clips[str(cid)] = sc
+
+    dialogue_count = 0
+    music_count = 0
+    ambience_count = 0
+    foley_count = 0
+    sfx_count = 0
+    sfx_events: list[dict[str, Any]] = []
+    rate = float(content.settings.timebase or 90000)
+
+    for track in content.timeline.tracks:
+        if track.kind != "audio":
+            continue
+        role = str(track.role or "").lower()
+        for clip in track.clips:
+            if role in {"dialogue", "speech", "voice"}:
+                dialogue_count += 1
+                continue
+            if role == "music":
+                music_count += 1
+                continue
+
+            cid = str(clip.clip_id)
+            sc = spec_audio_clips.get(cid) or {}
+            sid = str(clip.source.snapshot_id) if clip.source else ""
+            meta = (source_metas or {}).get(sid) or {}
+            origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
+            sound_recipe = meta.get("sound_recipe") if isinstance(meta.get("sound_recipe"), dict) else {}
+            spec_src = sc.get("source") if isinstance(sc.get("source"), dict) else {}
+            acoustics: dict[str, Any] = {}
+            for cand in (origin.get("acoustics"), meta.get("acoustics"), spec_src.get("acoustics")):
+                if isinstance(cand, dict):
+                    acoustics.update(cand)
+
+            recipe_id = str(
+                origin.get("recipe_id")
+                or sound_recipe.get("recipe_id")
+                or spec_src.get("recipe_id")
+                or ""
+            ).removeprefix("dsp_")
+            recipe_meta = SOUND_RECIPE_CATALOG.get(recipe_id) or {}
+            recipe_category = str(
+                origin.get("category")
+                or meta.get("category")
+                or recipe_meta.get("category")
+                or ""
+            ).lower()
+            origin_kind = str(origin.get("kind") or "").lower()
+            slug = str(origin.get("slug") or "").lower()
+
+            if role == "ambience" or recipe_category in _AMBIENCE_CATEGORIES or origin_kind == "ambience":
+                ambience_count += 1
+                continue
+
+            is_foley = (
+                role == "foley"
+                or origin_kind == "library_sfx"
+                or str(meta.get("engine_kind") or "").lower() == "sample"
+                or slug.startswith("foley_")
+            )
+            if is_foley:
+                foley_count += 1
+            else:
+                sfx_count += 1
+
+            start_s = (
+                round(float(sc["start_frame"]) / fps, 4)
+                if "start_frame" in sc and fps > 0
+                else round(float(clip.range.start) / rate, 4)
+            )
+            raw_peak_ms = acoustics.get("peak_offset_ms")
+            peak_offset_ms = (
+                float(raw_peak_ms)
+                if isinstance(raw_peak_ms, (int, float)) and not isinstance(raw_peak_ms, bool) and math.isfinite(raw_peak_ms) and raw_peak_ms >= 0
+                else 0.0
+            )
+            peak_s = round(start_s + peak_offset_ms / 1000.0, 4)
+            raw_bright = acoustics.get("bright_ratio")
+            bright_ratio = (
+                float(raw_bright)
+                if isinstance(raw_bright, (int, float)) and not isinstance(raw_bright, bool) and math.isfinite(raw_bright)
+                else None
+            )
+            sync_cue = str(acoustics.get("sync_cue") or recipe_meta.get("sync_cue") or "").lower()
+            is_high_freq_ui = bool(
+                (bright_ratio is not None and bright_ratio >= 0.45)
+                or recipe_category in _HIGH_FREQ_UI_CATEGORIES
+            )
+            ident_blob = f"{recipe_id} {slug} {recipe_category}".lower()
+            is_typing = any(tok in ident_blob for tok in ("typing", "keystroke", "typewriter", "keyboard"))
+            sfx_events.append({
+                "clip_id": cid,
+                "start_s": start_s,
+                "peak_offset_ms": peak_offset_ms,
+                "peak_s": peak_s,
+                "sync_cue": sync_cue,
+                "is_high_freq_ui": is_high_freq_ui,
+                "is_typing": is_typing,
+            })
+
+    total_sfx = sfx_count + foley_count
+    sfx_per_10s = round(total_sfx / (dur_s / 10.0), 2) if dur_s > 0 else 0.0
+    sfx_oversaturated = bool(dialogue_count > 0 and dur_s >= 10.0 and sfx_per_10s > 2.5)
+
+    sfx_events.sort(key=lambda e: (e["peak_s"], e["start_s"], e["clip_id"]))
+    high_freq_ui_count = sum(1 for e in sfx_events if e["is_high_freq_ui"])
+    high_freq_ui_ratio = round(high_freq_ui_count / total_sfx, 3) if total_sfx > 0 else 0.0
+    max_consecutive_high_freq_ui = 0
+    cur_run = 0
+    for e in sfx_events:
+        if e["is_high_freq_ui"]:
+            cur_run += 1
+            if cur_run > max_consecutive_high_freq_ui:
+                max_consecutive_high_freq_ui = cur_run
+        else:
+            cur_run = 0
+    high_freq_ui_overload = bool(
+        total_sfx >= 4 and (high_freq_ui_ratio > 0.35 or max_consecutive_high_freq_ui >= 3)
+    )
+
+    synthetic_ratio = round(sfx_count / max(1, total_sfx), 3)
+    all_synthetic_palette = bool(sfx_count >= 8 and foley_count == 0)
+
+    non_typing_peaks = [e["peak_s"] for e in sfx_events if not e["is_typing"]]
+    sfx_cluster_collisions = sum(
+        1 for i in range(1, len(non_typing_peaks)) if (non_typing_peaks[i] - non_typing_peaks[i - 1]) < 0.30
+    )
+
+    sfx_peak_misaligned: list[dict[str, Any]] = []
+    if visual_cuts:
+        for e in sfx_events:
+            if e["peak_offset_ms"] < 200.0:
+                continue
+            if e["sync_cue"] not in {"", "energy_peak", "end_peak"}:
+                continue
+            nearest_cut = min(visual_cuts, key=lambda c: abs(e["start_s"] - c))
+            if abs(e["start_s"] - nearest_cut) <= 0.10:
+                peak_after_cut_ms = round((e["peak_s"] - nearest_cut) * 1000.0, 1)
+                if peak_after_cut_ms >= 200.0:
+                    sfx_peak_misaligned.append({
+                        "clip_id": e["clip_id"],
+                        "start_s": round(e["start_s"], 3),
+                        "peak_s": round(e["peak_s"], 3),
+                        "nearest_cut_s": round(nearest_cut, 3),
+                        "peak_after_cut_ms": peak_after_cut_ms,
+                    })
+
+    warnings: list[str] = []
+    if sfx_oversaturated:
+        warnings.append("sfx_oversaturated")
+    if high_freq_ui_overload:
+        warnings.append("high_freq_ui_overload")
+    if all_synthetic_palette:
+        warnings.append("all_synthetic_palette")
+    if sfx_peak_misaligned:
+        warnings.append("sfx_peak_misaligned")
+    if sfx_cluster_collisions > 0:
+        warnings.append("sfx_cluster_collisions")
+
+    return {
+        "dialogue_count": dialogue_count,
+        "music_count": music_count,
+        "ambience_count": ambience_count,
+        "foley_count": foley_count,
+        "sfx_count": sfx_count,
+        "sfx_per_10s": sfx_per_10s,
+        "sfx_oversaturated": sfx_oversaturated,
+        "high_freq_ui_ratio": high_freq_ui_ratio,
+        "max_consecutive_high_freq_ui": max_consecutive_high_freq_ui,
+        "high_freq_ui_overload": high_freq_ui_overload,
+        "synthetic_ratio": synthetic_ratio,
+        "all_synthetic_palette": all_synthetic_palette,
+        "sfx_cluster_collisions": sfx_cluster_collisions,
+        "sfx_peak_misaligned": sfx_peak_misaligned,
+        "warnings": warnings,
+    }
+
+
 def composition_diagnostics(
     content: CompositionContent,
     spec: dict[str, Any],
@@ -1354,7 +1776,8 @@ def composition_diagnostics(
                     if mask is not None and getattr(mask, "shape", None) == "matte":
                         track_matte_count += 1
 
-    av_sync = _av_sync_deltas(spec)
+    av_sync = _av_sync_deltas(spec, source_metas=source_metas)
+    audio_health = _audio_health_diagnostics(content, spec, source_metas=source_metas)
     rhythm = spec.get("rhythm") or {}
     rhythm_summary = {
         "has_rhythm": bool(rhythm),
@@ -1370,6 +1793,7 @@ def composition_diagnostics(
         "layout_checks": layout_checks,
         **({"pixel_checks": list(pixel_checks)} if pixel_checks is not None else {}),
         "rhythm_summary": rhythm_summary,
+        "audio_health": audio_health,
         **({"av_sync_deltas": av_sync} if av_sync else {}),
         **({"track_anchor_drift": anchor_drifts} if anchor_drifts else {}),
         **({"partial_occlusion": occlusions} if occlusions else {}),

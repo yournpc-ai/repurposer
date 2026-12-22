@@ -87,7 +87,6 @@ def _make_version_and_spec(*, include_program_asset: bool = True):
                             "object": {
                                 "kind": "program",
                                 "object_id": "obj_snow_fx",
-                                "program_kind": "html",
                                 "source": program_source,
                                 "sha256": program_sha,
                                 "asset_ids": [str(snap_id)] if include_program_asset else [],

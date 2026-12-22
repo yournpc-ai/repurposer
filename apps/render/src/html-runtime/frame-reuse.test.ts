@@ -17,7 +17,11 @@ const hash = "0".repeat(64);
 const frames = (length: number) => Array.from({length}, (_, i) => i);
 const visual = {layout: {x: 0, y: 0, width: 128, height: 64}, opacity: 1,
   transform: {x: 0, y: 0, origin: "center", scale: 1, rotation: 0}};
-const rect = {...visual, kind: "shape", shape: "rect", corner_radius: 0, fill: "#f15b28", stroke_width: 0, stroke: null, path: null};
+const rectSource = 'export function render(){return "<div style=\\"width:100%;height:100%;background:#f15b28\\"></div>"}';
+const rectAssetPath = "assets/programs/" + sha256(rectSource) + ".mjs";
+const rect = {...visual, kind: "program", source: rectSource, sha256: sha256(rectSource), asset_path: rectAssetPath};
+const staticPaths = new Set([rectAssetPath]);
+const adj = {...visual, kind: "adjustment"};
 function clip(id: string, start_frame: number, end_frame: number, object: object, extra = {}) {
   return {clip_id: id, scene_id: "s", start_frame, end_frame, source: null, animations: [], object: {...object, object_id: id}, ...extra};
 }
@@ -84,9 +88,12 @@ test("lossless export matches every real screenshot through matte holds, cuts, t
   const digest = sha256(await readFile(font));
   const parts = deriveTextParts("One Two", "word");
   const key = (at: number, value: unknown, kind = "linear") => ({at, value, easing: {kind}});
+  const matteText = {...visual, kind: "text", text: "M", parts: [], segmentation_version: "scalar-grapheme-v1",
+    layout_version: "explicit-line-inline-v1", style: {font_size: 48, weight: 700, color: "#ffffff", align: "left",
+      line_height: 1, background: null, font: {font_id: "inter", digest}}};
   const spec = film(30, [
     clip("fill", 0, 8, {...rect, mask: {shape: "matte", matte_clip_id: "mask", center: [.5, .5], size: [1, 1]}}),
-    clip("mask", 0, 8, rect, {parent_clip_id: "matte_parent"}),
+    clip("mask", 0, 8, matteText, {parent_clip_id: "matte_parent"}),
     clip("matte_parent", 0, 8, {...rect, opacity: 0}, {animations: [{animation_id: "slide", target_object_id: "matte_parent",
       target_text_part_id: null, property: "transform.position", keyframes: [
         key(0, [0, 0]), key(2, [20, 0], "hold"), key(5, [40, 0]), key(7, [40, 0])]}]}),
@@ -95,7 +102,7 @@ test("lossless export matches every real screenshot through matte holds, cuts, t
       style: {font_size: 22, weight: 700, color: "#ffffff", align: "left", line_height: 1, background: null,
         font: {font_id: "inter", digest}}}, {animations: [{animation_id: "hide", target_object_id: "title",
       target_text_part_id: parts[1].part_id, property: "opacity", keyframes: [key(0, 1, "hold"), key(7, 0)]}]}),
-    programClip("draw", "canvas2d", "export function render({root,frame}){root.fillRect(frame,0,10,10)}", 16, 19, 128, 64),
+    programClip("draw", "export function render({root,frame}){const c=document.createElement('canvas');c.width=128;c.height=64;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(frame,0,10,10);root.append(c);}", 16, 19, 128, 64),
     clip("camera", 19, 27, {...visual, kind: "video", fit: "cover", muted: true, gain_db: 0},
       {source: {url: movie, digest: sha256(await readFile(movie)), start_frame: 0, end_frame: 8}}),
   ], {fonts: [{font_id: "inter", family: "Inter", format: "truetype", weight: 700, url: font, digest, font_set_digest: digest}],
@@ -116,7 +123,7 @@ test("lossless export matches every real screenshot through matte holds, cuts, t
 test("particle scenes keep 120-frame windows and never reuse active WebGL frames", async t => {
   const particles = {kind: "particle_transition", from_path: "M1 1L40 1L40 40Z", to_path: "M5 5L15 5L15 30Z",
     count: 48, seed: 71, turns: 2, spread: 10, depth: 20, radius: 2, focus_z: 1, aperture: .1};
-  const {renderer, pages} = await setup(t, film(122, [clip("cloud", 117, 122, rect, {primitives: {particles}})]));
+  const {renderer, pages} = await setup(t, film(122, [clip("cloud", 117, 122, adj, {primitives: {particles}})]));
   await renderer.capture(frames(122), () => {});
   assert.deepEqual(pages.map(p => [p.totalFrames, p.capturedFrames, p.webglContexts, p.contextLosses]),
     [[120, 4, 1, 0], [2, 2, 1, 0]]);
@@ -152,7 +159,7 @@ test("a verified still reuses frames under 48 kHz audio, PNG and JPEG exports ha
 });
 
 test("transitions include their exit frame, elapsed masks and time-varying post effects force captures", () => {
-  const reuse = (spec: VideoSpec) => frames(spec.duration_frames).filter(frameReuse(spec, scenes(spec), {}, new Set()));
+  const reuse = (spec: VideoSpec) => frames(spec.duration_frames).filter(frameReuse(spec, scenes(spec), {}, new Set(), staticPaths));
   const base = clip("a", 0, 8, rect);
   assert.deepEqual(reuse(film(8, [base, clip("b", 0, 8, rect)], {transitions: [{transition_id: "t", kind: "crossfade",
     from_clip_id: "a", to_clip_id: "b", start_frame: 2, cut_frame: 3, end_frame: 5}]})), [1, 6, 7]);
@@ -161,7 +168,8 @@ test("transitions include their exit frame, elapsed masks and time-varying post 
   assert.deepEqual(reuse(film(8, [clip("a", 0, 8, rect, {primitives: {mask: {kind: "iris_circle", center: [.5, .5]}}})])), []);
   const text = {...visual, kind: "text", text: "Hi", parts: [], segmentation_version: "scalar-grapheme-v1",
     layout_version: "explicit-line-inline-v1", style: {font_size: 22, weight: 700, color: "#ffffff", align: "left",
-      line_height: 1, background: null, finish: "neon", font: {font_id: "inter", digest: hash}}};
+      line_height: 1, background: null, font: {font_id: "inter", digest: hash}},
+    motion: {unit: "word", effect: "clip_rise", duration_frames: 10, stagger_frames: 0}};
   assert.deepEqual(reuse(film(8, [clip("title", 0, 8, text)])), []);
 });
 
@@ -187,7 +195,7 @@ test("the page budget respects configuration, preview reservations and heavy-fil
 });
 
 test("camera, spring, wiggle, ancestors and the last shutter trail guard adjacent frame reuse", async t => {
-  const reuse = (spec: VideoSpec) => frames(spec.duration_frames).filter(frameReuse(spec, scenes(spec), {}, new Set()));
+  const reuse = (spec: VideoSpec) => frames(spec.duration_frames).filter(frameReuse(spec, scenes(spec), {}, new Set(), staticPaths));
   const key = (at: number, value: unknown) => ({at, value, easing: {kind: "linear"}});
   const slide = {animation_id: "slide", target_object_id: "parent", target_text_part_id: null, property: "transform.position",
     keyframes: [{...key(0, [-42, 0]), easing: {kind: "spring", spring: {stiffness: 260, damping: 14}}}, key(6, [0, 0])]};
@@ -214,17 +222,15 @@ test("camera, spring, wiggle, ancestors and the last shutter trail guard adjacen
   assert.deepEqual(reuse(film(10, [{...child, parent_clip_id: "middle"}, middle, inactive])), []);
 });
 
-test("isStaticProgramSource classifies pure HTML/SVG backdrops vs dynamic or non-DOM programs", () => {
+test("isStaticProgramSource classifies pure HTML/SVG backdrops vs dynamic or heavy-3D programs", () => {
   const staticHtml = `export function render({ root }) {
     root.innerHTML = '<div style="width:100%;height:100%;background:#FBF8F5;background-image:radial-gradient(circle at 30% 20%, rgba(241,91,40,0.12), transparent 60%)"></div>';
   }`;
   const staticSvg = `export function render({ root, width, height }) {
-    root.innerHTML = '<rect width="' + width + '" height="' + height + '" fill="#FBF8F5"/>';
+    root.innerHTML = '<svg><rect width="' + width + '" height="' + height + '" fill="#FBF8F5"/></svg>';
   }`;
-  assert.equal(isStaticProgramSource(staticHtml, "html"), true);
-  assert.equal(isStaticProgramSource(staticSvg, "svg"), true);
-  assert.equal(isStaticProgramSource(staticHtml, "canvas2d"), false);
-  assert.equal(isStaticProgramSource(staticHtml, "webgl"), false);
+  assert.equal(isStaticProgramSource(staticHtml), true);
+  assert.equal(isStaticProgramSource(staticSvg), true);
 
   for (const dynamicSource of [
     "export function render(ctx){ ctx.root.innerHTML = '<div>' + ctx.localTime + '</div>'; }",
@@ -243,6 +249,7 @@ test("isStaticProgramSource classifies pure HTML/SVG backdrops vs dynamic or non
     "import { easeOut } from 'motion'; export function render({root}){ root.innerHTML = '<div>' + easeOut(0.5) + '</div>'; }",
     "export function render(ctx){ void ctx.libs.motion; ctx.root.innerHTML = '<div/>'; }",
     "export function render({root}){ void THREE; root.innerHTML = '<div/>'; }",
+    "export function render({root}){ root.innerHTML = '<canvas></canvas>'; }",
     "import * as d3 from 'd3'; export function render({root}){ void d3; root.innerHTML = '<div/>'; }",
     "export function render({root}){ root.innerHTML = '<style>@keyframes pulse{from{opacity:0}to{opacity:1}}</style><div style=\"animation:pulse 1s\"></div>'; }",
     "export function render({root}){ root.innerHTML = '<div style=\"transition:opacity 0.3s\"></div>'; }",
@@ -251,7 +258,7 @@ test("isStaticProgramSource classifies pure HTML/SVG backdrops vs dynamic or non
     "export function render({root}){ root.innerHTML = '<video></video>'; }",
     "export function render(ctx){ ctx.root.innerHTML = '<div>' + ctx.audio.rms() + '</div>'; }",
   ]) {
-    assert.equal(isStaticProgramSource(dynamicSource, "html"), false, "expected dynamic: " + dynamicSource);
+    assert.equal(isStaticProgramSource(dynamicSource), false, "expected dynamic: " + dynamicSource);
   }
 });
 
@@ -265,7 +272,7 @@ test("static HTML ProgramObject reuses stationary frames, dynamic programs never
   }`;
   const key = (at: number, value: number) => ({ at, value, easing: { kind: "linear" } });
   const fadingStatic = {
-    ...programClip("fade", "html", staticBackdrop, 20, 30, 128, 64),
+    ...programClip("fade", staticBackdrop, 20, 30, 128, 64),
     animations: [{
       animation_id: "fade-in",
       target_object_id: "drawing-fade",
@@ -275,8 +282,8 @@ test("static HTML ProgramObject reuses stationary frames, dynamic programs never
     }],
   };
   const spec = film(30, [
-    programClip("still", "html", staticBackdrop, 0, 10, 128, 64),
-    programClip("moving", "html", dynamicHtml, 10, 20, 128, 64),
+    programClip("still", staticBackdrop, 0, 10, 128, 64),
+    programClip("moving", dynamicHtml, 10, 20, 128, 64),
     fadingStatic,
   ]);
   const { renderer, output, pages, file } = await setup(t, spec);

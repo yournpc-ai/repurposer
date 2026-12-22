@@ -290,7 +290,7 @@ app.post("/audit-program", async (req, res) => {
     const program = auditProgram(req.body);
     compileProgram(program);
     await smokeTestProgram(program);
-    res.json({sha256: program.sha256});
+    res.json({ sha256: program.sha256, heavy3d: program.heavy3d });
   } catch (error) {
     const msg = error && typeof error === "object" && "message" in error
       ? String((error as { message: unknown }).message)

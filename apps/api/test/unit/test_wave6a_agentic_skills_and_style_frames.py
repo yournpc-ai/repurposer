@@ -142,7 +142,6 @@ async def test_style_frame_receipts_block_layout_copying_and_raise_asset_limit()
         height=720,
         at_seconds=2.0,
         intent="00:02 · Opening proof",
-        kind="html",
         source=source,
         asset_ids=sid_list,
     )
@@ -159,7 +158,6 @@ async def test_style_frame_receipts_block_layout_copying_and_raise_asset_limit()
         height=720,
         at_seconds=3.0,
         intent="00:03 · Hero metric",
-        kind="html",
         source="export function render(ctx){ return '<div class=\"secret-layout-shell\">x</div>'; }",
         asset_ids=[],
     )
@@ -368,7 +366,6 @@ async def test_style_frame_passes_optional_theme_style_into_video_spec():
         height=720,
         at_seconds=2.0,
         intent="00:02 · Warm paper diagram",
-        kind="html",
         source="export function render(ctx){ return `<div class='w-full h-full bg-bg text-ink'>ok</div>`; }",
         style=CompositionStyle(theme="light", canvas_bg="#F7F1E3", accent_color="#C84B31"),
     )
@@ -431,7 +428,6 @@ async def test_export_video_cover_frame_contract_and_custom_poster_preservation(
     sid = uuid4()
     valid = ExportVideoArgs(
         cover_frame=ExportCoverFrameArg(
-            kind="html",
             source=f"export function render(ctx){{ ctx.root.innerHTML = `<img src='${{ctx.assets['{sid}']}}' class='w-full h-full object-cover'/>`; }}",
             asset_ids=[sid],
         )
@@ -440,13 +436,12 @@ async def test_export_video_cover_frame_contract_and_custom_poster_preservation(
 
     with pytest.raises(ValidationError):
         ExportVideoArgs(
-            cover_frame=ExportCoverFrameArg(kind="html", source="export function render(ctx){}"),
+            cover_frame=ExportCoverFrameArg(source="export function render(ctx){}"),
             cover_snapshot_id=sid,
         )
 
     with pytest.raises(ValidationError):
         ExportCoverFrameArg(
-            kind="html",
             source="export function render(ctx){}",
             asset_ids=[sid],  # not referenced verbatim in source
         )

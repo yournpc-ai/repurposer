@@ -6,9 +6,10 @@ import { z } from "zod";
 import * as motion from "./motion";
 import { openPooledPage } from "../chrome-pool";
 import { compileTailwindForPrograms } from "../tailwind";
+import { detectHeavy3D, programUsesHeavy3D } from "./heavy3d";
+export { programUsesHeavy3D };
 
 export const programSubmission = z.object({
-  kind: z.enum(["html", "svg", "canvas2d", "webgl"]),
   source: z.string().min(1).max(524288),
 }).strict();
 
@@ -26,7 +27,7 @@ const external = /(?:https?:\/\/|wss?:\/\/|(?:^|[\s"'`(])\/\/[a-z0-9][a-z0-9.-]*
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function auditProgram(input: unknown) {
-  const {kind, source} = programSubmission.parse(input);
+  const { source } = programSubmission.parse(input);
   const ast = parse(source, { ecmaVersion: "latest", sourceType: "module" });
   const hasExportedRender = ast.body.some(s => s.type === "ExportNamedDeclaration" && s.declaration?.type === "FunctionDeclaration"
     && s.declaration.id?.name === "render" && !s.declaration.generator);
@@ -53,7 +54,7 @@ export function auditProgram(input: unknown) {
                 ") or ctx.libs.motion. Sample at ctx.localTime instead of running a live animation.");
           }
         }
-        if (!imports.has(String(node.source.value)) || node.source.value === "three" && kind !== "webgl")
+        if (!imports.has(String(node.source.value)))
           throw new Error("Unavailable program import: " + node.source.value);
         break;
       case "ExportNamedDeclaration":
@@ -86,7 +87,7 @@ export function auditProgram(input: unknown) {
     }
   }
   visit(ast);
-  return {kind, source, sha256:hash(source), needsExportShim: hasTopLevelRender};
+  return { source, sha256: hash(source), needsExportShim: hasTopLevelRender, heavy3d: detectHeavy3D(ast) };
 }
 
 // Scene descriptors and mount validation may resolve the same module many times.
@@ -107,20 +108,31 @@ export function compileProgram(program: ReturnType<typeof auditProgram>) {
   return result;
 }
 
-let auditLibsBundle: string | undefined;
-function getAuditLibsBundle(): string {
-  if (!auditLibsBundle) {
+const auditLibsBundles = new Map<boolean, string>();
+function getAuditLibsBundle(heavy3d: boolean): string {
+  let cached = auditLibsBundles.get(heavy3d);
+  if (!cached) {
     const resolveDir = fileURLToPath(new URL(".", import.meta.url));
-    auditLibsBundle = buildSync({
-      stdin: {
-        contents: `
+    const contents = heavy3d
+      ? `
+          import * as motion from "./motion";
+          import rough from "roughjs";
+          import * as d3 from "./d3.js";
+          import * as THREE from "three";
+          import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+          window.__ROOKIE_AUDIT_LIBS__ = { motion, rough, d3, THREE, RoomEnvironment };
+        `
+      : `
           import * as motion from "./motion";
           import rough from "roughjs";
           import * as d3 from "./d3.js";
           window.__ROOKIE_AUDIT_LIBS__ = { motion, rough, d3 };
-        `,
+        `;
+    cached = buildSync({
+      stdin: {
+        contents,
         resolveDir,
-        sourcefile: "audit-libs.mjs",
+        sourcefile: heavy3d ? "audit-libs-heavy.mjs" : "audit-libs-base.mjs",
       },
       write: false,
       platform: "browser",
@@ -130,8 +142,9 @@ function getAuditLibsBundle(): string {
       minify: true,
       logLevel: "silent",
     }).outputFiles[0].text;
+    auditLibsBundles.set(heavy3d, cached);
   }
-  return auditLibsBundle;
+  return cached;
 }
 
 const AUDIT_PLACEHOLDER_PNG =
@@ -153,8 +166,8 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
     globalName: "__ROOKIE_AUDIT_MOD__",
     minify: false,
   }).code;
-  const libsScript = getAuditLibsBundle();
-  const twCss = program.kind === "html" ? await compileTailwindForPrograms([program.source]) : "";
+  const libsScript = getAuditLibsBundle(program.heavy3d);
+  const twCss = await compileTailwindForPrograms([program.source]);
   const blankHtml = twCss
     ? "data:text/html;charset=utf-8," +
       encodeURIComponent(
@@ -210,7 +223,58 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
         return { width: Math.max(0, s.length * size * 0.58), height: size, ascent: size * 0.78, descent: size * 0.22 };
       };
 
-      const kind = ${JSON.stringify(program.kind)};
+      const heavy3d = ${JSON.stringify(program.heavy3d)};
+      const onDispose = (fn) => { if (typeof fn === "function" && !disposers.includes(fn)) disposers.push(fn); };
+      const createStudioEnv = heavy3d ? (renderer) => {
+        const libs = window.__ROOKIE_AUDIT_LIBS__;
+        const pmrem = new libs.THREE.PMREMGenerator(renderer);
+        const room = new libs.RoomEnvironment();
+        const envTex = pmrem.fromScene(room, 0.04).texture;
+        if (typeof room.dispose === "function") room.dispose();
+        pmrem.dispose();
+        onDispose(() => envTex.dispose());
+        return envTex;
+      } : undefined;
+      const getThreeRenderer = heavy3d ? (canvasOrOpts, maybeOpts) => {
+        const libs = window.__ROOKIE_AUDIT_LIBS__;
+        const key = "__rookie_three_renderer__";
+        const explicitCanvas = canvasOrOpts instanceof HTMLCanvasElement ? canvasOrOpts : undefined;
+        const opts = explicitCanvas ? maybeOpts : (canvasOrOpts && typeof canvasOrOpts === "object" ? canvasOrOpts : maybeOpts);
+        let entry = smokeState[key];
+        let targetCanvas = explicitCanvas || (entry && entry.canvas);
+        if (!targetCanvas) {
+          targetCanvas = document.createElement("canvas");
+          targetCanvas.width = 1920;
+          targetCanvas.height = 1080;
+          targetCanvas.style.cssText = "display:block;width:100%;height:100%;";
+        }
+        if (!entry || entry.canvas !== targetCanvas) {
+          if (entry && entry.renderer) { try { entry.renderer.dispose(); } catch {} }
+          const renderer = new libs.THREE.WebGLRenderer({
+            canvas: targetCanvas,
+            alpha: true,
+            antialias: true,
+            preserveDrawingBuffer: true,
+            ...(opts && typeof opts === "object" ? opts : {}),
+          });
+          renderer.toneMapping = libs.THREE.ACESFilmicToneMapping;
+          renderer.toneMappingExposure = (opts && typeof opts.toneMappingExposure === "number") ? opts.toneMappingExposure : 1.0;
+          renderer.shadowMap.enabled = true;
+          renderer.shadowMap.type = libs.THREE.PCFSoftShadowMap;
+          entry = { canvas: targetCanvas, renderer };
+          smokeState[key] = entry;
+          onDispose(() => {
+            if (smokeState[key] && smokeState[key].renderer === renderer) delete smokeState[key];
+            renderer.dispose();
+          });
+        }
+        const w = Math.max(1, targetCanvas.width || 1920);
+        const h = Math.max(1, targetCanvas.height || 1080);
+        entry.renderer.setPixelRatio(1);
+        entry.renderer.setSize(w, h, false);
+        return entry.renderer;
+      } : undefined;
+
       const host = document.createElement("div");
       host.style.cssText = "position:fixed;left:0;top:0;width:1920px;height:1080px;overflow:hidden;";
       document.body.appendChild(host);
@@ -223,24 +287,11 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
         get: () => ({ url: placeholderUrl, width: 1280, height: 720, source: placeholderImg, currentTime: 0 }),
       });
 
-      const frames = kind === "webgl" ? [0, 45] : [0, 45, 89];
+      const frames = heavy3d ? [0, 45] : [0, 45, 89];
       for (const frame of frames) {
-        let el;
-        if (kind === "canvas2d" || kind === "webgl") {
-          el = document.createElement("canvas");
-          el.width = 1920;
-          el.height = 1080;
-        } else if (kind === "svg") {
-          el = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-          el.setAttribute("viewBox", "0 0 1920 1080");
-          el.setAttribute("width", "1920");
-          el.setAttribute("height", "1080");
-        } else {
-          el = document.createElement("div");
-          el.style.cssText = "position:relative;width:1920px;height:1080px;overflow:hidden;";
-        }
+        const el = document.createElement("div");
+        el.style.cssText = "position:relative;width:1920px;height:1080px;overflow:hidden;";
         host.replaceChildren(el);
-        const ctx2d = kind === "canvas2d" ? el.getContext("2d") : undefined;
         const localTime = frame / 30;
         const ctx = {
           width: 1920, height: 1080, fps: 30, durationFrames: 90,
@@ -249,7 +300,9 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
           localFrame: frame, localDurationFrames: 90, localProgress: frame / 89,
           time: localTime, localTime, localDuration: 3,
           state: smokeState,
-          onDispose(fn) { if (typeof fn === "function") disposers.push(fn); },
+          onDispose,
+          ...(createStudioEnv ? { createStudioEnv } : {}),
+          ...(getThreeRenderer ? { getThreeRenderer } : {}),
           theme: {
             background: "#0B0B0D", accent: "#FF3B30", surface: "#16161A",
             text: "#F5F5F7", muted: "#9A9AA4", primaryFont: "Inter", aspect: "16:9",
@@ -283,9 +336,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
           },
           rand: (seed) => smokeRng(seed ?? 1337),
           noise2D: (x, y) => Math.sin(x * 1.7 + y * 2.3) * 0.5,
-          root: ctx2d ?? el,
-          canvas: kind === "canvas2d" || kind === "webgl" ? el : undefined,
-          ctx2d,
+          root: el,
           el,
           assets: assetsProxy,
           assetMeta: assetMetaProxy,
@@ -297,19 +348,50 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
             Promise.resolve(render(ctx)),
             new Promise((_, reject) => setTimeout(() => reject(new Error("Program smoke test timed out (>1500ms)")), 1500)),
           ]);
-          if (typeof out === "string" && (kind === "html" || kind === "svg") && out.trim()) {
+          if (typeof out === "string" && out.trim()) {
             el.innerHTML = out.trim();
           }
           if (
             frame === 45 &&
-            (kind === "svg" || kind === "html") &&
             el.children.length === 0 &&
             !String(el.innerHTML || "").trim() &&
             !String(el.textContent || "").trim()
           ) {
             throw new Error(
-              "Rendered empty " + kind + " output at midpoint: ctx.root is a fresh empty element on every frame — build DOM/HTML unconditionally on each render(ctx) call (do not guard DOM creation behind ctx.state).",
+              "Rendered empty output at midpoint: ctx.root is a fresh empty <div> on every frame — build DOM/HTML unconditionally on each render(ctx) call (do not guard DOM creation behind ctx.state).",
             );
+          }
+          if (frame === 45 && !String(el.textContent || "").trim()) {
+            const canvases = Array.from(el.querySelectorAll("canvas"));
+            if (canvases.length > 0) {
+              const probe = document.createElement("canvas");
+              probe.width = 32;
+              probe.height = 18;
+              const pCtx = probe.getContext("2d");
+              let hasVisibleCanvas = false;
+              for (const c of canvases) {
+                if (c.width <= 0 || c.height <= 0) continue;
+                if (!pCtx) {
+                  hasVisibleCanvas = true;
+                  break;
+                }
+                pCtx.clearRect(0, 0, 32, 18);
+                pCtx.drawImage(c, 0, 0, 32, 18);
+                const data = pCtx.getImageData(0, 0, 32, 18).data;
+                for (let i = 0; i < data.length; i += 4) {
+                  if (data[i + 3] > 0 && (data[i] > 0 || data[i + 1] > 0 || data[i + 2] > 0)) {
+                    hasVisibleCanvas = true;
+                    break;
+                  }
+                }
+                if (hasVisibleCanvas) break;
+              }
+              if (!hasVisibleCanvas) {
+                throw new Error(
+                  "Rendered blank or pitch-black <canvas> output at midpoint: ensure your Canvas2D/WebGL program draws visible non-black pixels (for Three.js, use ctx.getThreeRenderer(canvas) and ctx.createStudioEnv(renderer) or lights).",
+                );
+              }
+            }
           }
         } catch (err) {
           const msg = err && err.message ? String(err.message) : String(err);

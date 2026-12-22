@@ -1,15 +1,21 @@
-import { useRef } from "react"
+import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
-import { DesktopModelPicker, type DesktopPickerModel } from "@/components/composer/DesktopModelPicker"
+import { QuotaDonutRing, QuotaWindowRow } from "@/components/composer/DesktopModelPicker"
 import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
-import { ModelPicker, type ModelEffort, type PickerModel } from "@/components/ui/model-picker-clean"
-import type { useComposerModels } from "@/lib/composerModels"
-import { useDesktopShell } from "@/lib/desktop"
+import { RefreshCw } from "@/components/ui/icons"
+import {
+  ModelPicker,
+  type ModelEffort,
+  type PickerGroup,
+  type PickerModel,
+  type PickerSection,
+} from "@/components/ui/model-picker-clean"
+import type { MediaModality, MediaModelOption, useComposerModels } from "@/lib/composerModels"
+import { useDesktopShell, type DesktopCliQuotaBucket } from "@/lib/desktop"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
+import { cn } from "@/lib/utils"
 import { ReasoningEffortPill } from "./ReasoningEffortPill"
-
-const modalities = ["music", "video", "voice", "image"] as const
 
 const MODEL_PROFILES: Record<
   string,
@@ -36,6 +42,205 @@ const MODEL_PROFILES: Record<
     speed: 5,
     quality: 2,
   },
+  "deepseek-v4.1-flash": {
+    name: "DeepSeek V4.1 Flash",
+    icon: "D",
+    descKey: "composer.modelPicker.deepseekV41Flash",
+    speed: 5,
+    quality: 4,
+  },
+  "claude-sonnet-5.5": {
+    name: "Claude Sonnet 5.5",
+    icon: "C",
+    descKey: "composer.modelPicker.claudeSonnet55",
+    speed: 4,
+    quality: 4.5,
+  },
+  "claude-opus-5.5": {
+    name: "Claude Opus 5.5",
+    icon: "C",
+    descKey: "composer.modelPicker.claudeOpus55",
+    speed: 3,
+    quality: 5,
+  },
+  "gpt-5.2": {
+    name: "GPT-5.2",
+    icon: "G",
+    descKey: "composer.modelPicker.gpt52",
+    speed: 3.5,
+    quality: 5,
+  },
+  "gemini-4-neon": {
+    name: "Gemini 4 Neon",
+    icon: "G",
+    descKey: "composer.modelPicker.gemini4Neon",
+    speed: 4,
+    quality: 4.5,
+  },
+}
+
+type MediaProfile = {
+  icon: string
+  descKey: string
+  captionKey: string
+  speed: number
+  quality: number
+  cost: number
+}
+
+const MEDIA_MODEL_PROFILES: Record<string, MediaProfile> = {
+  "MiniMax-H3": {
+    icon: "V",
+    descKey: "composer.modelPicker.mediaModels.minimaxH3.desc",
+    captionKey: "composer.modelPicker.mediaModels.minimaxH3.caption",
+    speed: 3.5,
+    quality: 4.5,
+    cost: 3,
+  },
+  "H3-Highspeed": {
+    icon: "V",
+    descKey: "composer.modelPicker.mediaModels.minimaxH3.desc",
+    captionKey: "composer.modelPicker.mediaModels.minimaxH3.caption",
+    speed: 4.5,
+    quality: 4,
+    cost: 2.5,
+  },
+  "H3-Lite": {
+    icon: "V",
+    descKey: "composer.modelPicker.mediaModels.minimaxH3.desc",
+    captionKey: "composer.modelPicker.mediaModels.minimaxH3.caption",
+    speed: 5,
+    quality: 3.5,
+    cost: 1.5,
+  },
+  "seedance-2.0-mini": {
+    icon: "S",
+    descKey: "composer.modelPicker.mediaModels.seedance20Mini.desc",
+    captionKey: "composer.modelPicker.mediaModels.seedance20Mini.caption",
+    speed: 4,
+    quality: 4.5,
+    cost: 3.5,
+  },
+  "image-01": {
+    icon: "I",
+    descKey: "composer.modelPicker.mediaModels.image01.desc",
+    captionKey: "composer.modelPicker.mediaModels.image01.caption",
+    speed: 4.5,
+    quality: 3.5,
+    cost: 1,
+  },
+  "gpt-image-2": {
+    icon: "G",
+    descKey: "composer.modelPicker.mediaModels.gptImage2.desc",
+    captionKey: "composer.modelPicker.mediaModels.gptImage2.caption",
+    speed: 3,
+    quality: 5,
+    cost: 4,
+  },
+  "minimal-underscore-v3": {
+    icon: "M",
+    descKey: "composer.modelPicker.mediaModels.minimalUnderscoreV3.desc",
+    captionKey: "composer.modelPicker.mediaModels.minimalUnderscoreV3.caption",
+    speed: 5,
+    quality: 2.5,
+    cost: 0,
+  },
+  "music-3.0": {
+    icon: "M",
+    descKey: "composer.modelPicker.mediaModels.music30.desc",
+    captionKey: "composer.modelPicker.mediaModels.music30.caption",
+    speed: 3.5,
+    quality: 4.5,
+    cost: 2.5,
+  },
+  "speech-2.8-turbo": {
+    icon: "N",
+    descKey: "composer.modelPicker.mediaModels.speech28Turbo.desc",
+    captionKey: "composer.modelPicker.mediaModels.speech28Turbo.caption",
+    speed: 5,
+    quality: 4,
+    cost: 1.5,
+  },
+  "speech-2.8-hd": {
+    icon: "N",
+    descKey: "composer.modelPicker.mediaModels.speech28Hd.desc",
+    captionKey: "composer.modelPicker.mediaModels.speech28Hd.caption",
+    speed: 3.5,
+    quality: 5,
+    cost: 3,
+  },
+  "speech-2.6-hd": {
+    icon: "N",
+    descKey: "composer.modelPicker.mediaModels.speech28Hd.desc",
+    captionKey: "composer.modelPicker.mediaModels.speech28Hd.caption",
+    speed: 4,
+    quality: 4,
+    cost: 2,
+  },
+}
+
+const EFFORT_ORDER: readonly ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"]
+const ALL_CLOUD_EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"]
+
+function clampEffortToAllowed(
+  effort: ReasoningEffort,
+  allowed: readonly ReasoningEffort[],
+): ReasoningEffort {
+  if (allowed.includes(effort)) return effort
+  const targetIdx = EFFORT_ORDER.indexOf(effort)
+  let best = allowed[0]!
+  let bestDist = Infinity
+  for (const candidate of allowed) {
+    const dist = Math.abs(EFFORT_ORDER.indexOf(candidate) - targetIdx)
+    if (dist < bestDist) {
+      best = candidate
+      bestDist = dist
+    }
+  }
+  return best
+}
+
+function contextLabelFor(id: string): string {
+  const lower = id.toLowerCase()
+  if (/claude|opus|sonnet|haiku/.test(lower)) return "200K"
+  if (/gpt-5/.test(lower)) return "400K"
+  if (/deepseek|gpt-4o|o3|o4/.test(lower)) return "128K"
+  return "1M"
+}
+
+function effortsForApiModel(provider: string, modelId: string): ReasoningEffort[] | undefined {
+  const lower = modelId.toLowerCase()
+  if (provider === "anthropic") {
+    if (/claude-(?:opus-4|sonnet-4|haiku-4-5|3-7-sonnet|5)/.test(lower)) {
+      return ["low", "medium", "high", "xhigh", "max"]
+    }
+    return undefined
+  }
+  if (provider === "gemini") return ["low", "medium", "high"]
+  if (provider === "openai") {
+    if (/^(?:gpt-5|o1|o3|o4)/.test(lower)) return ["low", "medium", "high"]
+    return undefined
+  }
+  if (provider === "minimax") return ["low", "medium", "high", "xhigh", "max"]
+  return undefined
+}
+
+function cleanLocalDesc(desc: string): string {
+  return desc.replace(/^(?:Antigravity|Claude Code)\s+subscription\s*·\s*/i, "").trim() || desc
+}
+
+const initialGlyph = (label: string) => (label.match(/[\p{L}\p{N}]/u)?.[0] ?? "").toUpperCase()
+
+interface HoverCardMeta {
+  id: string
+  name: string
+  providerId?: string
+  sourceLabel: string
+  description?: string
+  contextLabel?: string
+  costLabel?: string
+  efforts?: ReasoningEffort[]
+  quota?: DesktopCliQuotaBucket
 }
 
 export function ComposerModelPicker({
@@ -53,10 +258,23 @@ export function ComposerModelPicker({
   side: "top" | "bottom"
   "data-tour"?: string
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { isDesktop } = useDesktopShell()
   const lastExtended = useRef<ModelEffort>("xhigh")
-  const { model, catalog, localModels = [], refreshLocalModels, selectModel } = selection
+  const [refreshing, setRefreshing] = useState(false)
+
+  if (effort !== "low") lastExtended.current = effort
+
+  const {
+    model,
+    catalog,
+    localModels = [],
+    refreshLocalModels,
+    selectModel,
+    mediaModels,
+    selectMediaModel,
+  } = selection
+
   if (!model || !catalog?.models.length) {
     return (
       <ReasoningEffortPill
@@ -69,189 +287,491 @@ export function ComposerModelPicker({
     )
   }
 
-  const mediaDetailsNode = (
-    <dl className="grid gap-1.5 py-1.5 pr-2 pl-5">
-      {modalities.map((kind) => (
-        <div key={kind} className="grid grid-cols-[64px_1fr] items-baseline gap-2 text-xs">
-          <dt className="text-muted-foreground">{t(`composer.modelPicker.${kind}`)}</dt>
-          <dd className="m-0 text-right font-medium text-foreground">{catalog.media[kind]}</dd>
-        </div>
-      ))}
-    </dl>
+  const fmtCredits = (value: number) =>
+    new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language).format(Math.round(value))
+
+  const rates = Object.values(catalog.output_usd_per_million).filter(
+    (value) => Number.isFinite(value) && value > 0,
   )
+  const maxRate = rates.length ? Math.max(...rates) : 0
 
-  if (isDesktop) {
-    const contextLabelFor = (id: string) => {
-      const lower = id.toLowerCase()
-      if (/claude|opus|sonnet|haiku/.test(lower)) return "200K"
-      if (/gpt-5/.test(lower)) return "400K"
-      if (/deepseek|gpt-4o|o3|o4/.test(lower)) return "128K"
-      return "1M"
-    }
-    const effortsForApiModel = (provider: string, modelId: string): ReasoningEffort[] | undefined => {
-      const lower = modelId.toLowerCase()
-      if (provider === "anthropic") {
-        if (/claude-(?:opus-4|sonnet-4|haiku-4-5|3-7-sonnet|5)/.test(lower)) {
-          return ["low", "medium", "high", "xhigh", "max"]
-        }
-        return undefined
-      }
-      if (provider === "gemini") {
-        return ["low", "medium", "high"]
-      }
-      if (provider === "openai") {
-        if (/^(?:gpt-5|o1|o3|o4)/.test(lower)) return ["low", "medium", "high"]
-        return undefined
-      }
-      if (provider === "minimax") {
-        return ["low", "medium", "high", "xhigh", "max"]
-      }
-      return undefined
-    }
-    const cleanLocalDesc = (desc: string) =>
-      desc.replace(/^(?:Antigravity|Claude Code)\s+subscription\s*·\s*/i, "").trim() || desc
+  const hoverMetaById = new Map<string, HoverCardMeta>()
 
-    const localGroupLabel = t("composer.modelPicker.localBadge")
-    const desktopCliItems: DesktopPickerModel[] = localModels
-      .filter((item) => item.kind === "cli" || item.id.startsWith("cli:"))
-      .map((item) => ({
-        id: item.id,
-        name: item.name,
-        providerId: item.provider,
-        description: cleanLocalDesc(item.description),
-        group: localGroupLabel,
-        sourceLabel: item.providerName,
-        costLabel: t("composer.modelPicker.freeChatCredits"),
-        contextLabel: contextLabelFor(item.model),
-        efforts: item.efforts,
-        quota: item.quota,
-        isLocalCli: true,
-      }))
-    const desktopApiItems: DesktopPickerModel[] = localModels
-      .filter((item) => item.kind !== "cli" && !item.id.startsWith("cli:"))
-      .map((item) => ({
-        id: item.id,
-        name: item.name,
-        providerId: item.provider,
-        description: item.description,
-        group: localGroupLabel,
-        sourceLabel: item.providerName,
-        costLabel: t("composer.modelPicker.freeChatCredits"),
-        contextLabel: contextLabelFor(item.model),
-        efforts: effortsForApiModel(item.provider, item.model),
-        isLocalCli: false,
-      }))
-    const cloudMaxRate = Math.max(1, ...Object.values(catalog.output_usd_per_million))
-    const desktopCloudItems: DesktopPickerModel[] = catalog.models.map((id) => {
-      const profile = MODEL_PROFILES[id]
-      const creditsRate = catalog.output_credits_per_million?.[id]
-      const usdRate = catalog.output_usd_per_million[id]
-      const costLabel =
-        creditsRate !== undefined
-          ? t("composer.modelPicker.creditRate", { credits: creditsRate })
-          : usdRate !== undefined
-            ? t("composer.modelPicker.rate", { price: `$${usdRate}` })
-            : t("composer.modelPicker.cloudCreditsMeta")
-      return {
-        id,
-        name: profile?.name ?? id,
-        description: profile ? t(profile.descKey) : undefined,
-        group: t("composer.modelPicker.cloudGroup"),
-        sourceLabel: t("composer.modelPicker.cloudGroup"),
-        costLabel,
-        contextLabel: contextLabelFor(id),
-        speed: profile?.speed,
-        quality: profile?.quality,
-        cost: usdRate !== undefined ? Math.max(1, Math.round((5 * usdRate) / cloudMaxRate)) : undefined,
-        efforts: ["low", "medium", "high", "xhigh", "max"],
-        isLocalCli: false,
-      }
-    })
-
-    return (
-      <DesktopModelPicker
-        models={[...desktopCliItems, ...desktopApiItems, ...desktopCloudItems]}
-        value={model}
-        onChange={selectModel}
-        onRefresh={refreshLocalModels ? () => refreshLocalModels(true) : undefined}
-        effort={effort}
-        onEffortChange={onEffortChange}
-        mediaDetails={mediaDetailsNode}
-        onManage={() =>
-          window.dispatchEvent(new CustomEvent("repurposer:open-settings", { detail: { section: "localModels" } }))
-        }
-        disabled={disabled}
-        side={side}
-        data-tour={tour}
-      />
-    )
-  }
-
-  const showGroups = isDesktop && localModels.length > 0
-  const maxRate = Math.max(...Object.values(catalog.output_usd_per_million))
-  const cloudItems: PickerModel[] = catalog.models.map((id) => {
+  const cloudModels: PickerModel[] = catalog.models.map((id) => {
     const profile = MODEL_PROFILES[id] ?? {
       name: id,
-      icon: id.slice(0, 1).toUpperCase(),
+      icon: initialGlyph(id),
       descKey: "composer.modelPicker.flash",
       speed: 3,
       quality: 3,
     }
     const rate = catalog.output_usd_per_million[id]
     const creditsRate = catalog.output_credits_per_million?.[id]
+    const description = t(profile.descKey)
+    const costLabel =
+      creditsRate !== undefined
+        ? t("composer.modelPicker.creditRate", { credits: fmtCredits(creditsRate) })
+        : rate !== undefined
+          ? t("composer.modelPicker.rate", { price: `$${rate}` })
+          : t("composer.modelPicker.cloudCreditsMeta")
+
+    hoverMetaById.set(id, {
+      id,
+      name: profile.name,
+      sourceLabel: t("composer.modelPicker.cloudGroup"),
+      description,
+      contextLabel: contextLabelFor(id),
+      costLabel,
+      efforts: ALL_CLOUD_EFFORTS,
+    })
+
     return {
       id,
       name: profile.name,
       icon: <ModelBrandIcon model={profile.name || id} className="size-3.5" />,
-      description: t(profile.descKey),
+      description,
       speed: profile.speed,
       quality: profile.quality,
-      cost: Math.max(1, Math.round((5 * rate) / maxRate)),
+      cost: maxRate > 0 && Number.isFinite(rate) ? Math.max(1, Math.round((5 * rate) / maxRate)) : 1,
       pricePerM: rate,
       creditsPerM: creditsRate,
-      group: showGroups ? t("composer.modelPicker.cloudGroup") : undefined,
     }
   })
 
-  const cliItems: PickerModel[] = isDesktop
+  const cliModels: PickerModel[] = isDesktop
     ? localModels
         .filter((item) => item.kind === "cli" || item.id.startsWith("cli:"))
-        .map((item) => ({
-          id: item.id,
-          name: item.name,
-          icon: <ModelBrandIcon model={item.name || item.model} provider={item.provider} className="size-3.5" />,
-          description: item.description,
-          speed: item.speed,
-          quality: item.quality,
-          cost: 0,
-          group: t("composer.modelPicker.cliGroup"),
-          badge: t("composer.modelPicker.cliBadge"),
-          captionText: t("composer.modelPicker.cliRate"),
-        }))
+        .map((item) => {
+          const description = cleanLocalDesc(item.description)
+          const windows = item.quota?.windows ?? []
+          const primaryWin = windows[0]
+          const weeklyWin = windows[1]
+          const captionText =
+            primaryWin && weeklyWin
+              ? t("composer.modelPicker.cliQuotaRate", {
+                  fiveHour: primaryWin.remainingPct,
+                  weekly: weeklyWin.remainingPct,
+                })
+              : t("composer.modelPicker.cliRate")
+
+          hoverMetaById.set(item.id, {
+            id: item.id,
+            name: item.name,
+            providerId: item.provider,
+            sourceLabel: item.providerName,
+            description,
+            contextLabel: contextLabelFor(item.model),
+            costLabel: t("composer.modelPicker.freeChatCredits"),
+            efforts: item.efforts,
+            quota: item.quota,
+          })
+
+          return {
+            id: item.id,
+            name: item.name,
+            icon: (
+              <ModelBrandIcon
+                model={item.name || item.model}
+                provider={item.provider}
+                className="size-3.5"
+              />
+            ),
+            description,
+            captionText,
+            rightAccessory: primaryWin ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                <span>{primaryWin.remainingPct}%</span>
+                <QuotaDonutRing pct={primaryWin.remainingPct} size={15} />
+              </span>
+            ) : (
+              <span className="text-[11px] text-muted-foreground">
+                {t("composer.modelPicker.localFreeMeta")}
+              </span>
+            ),
+          }
+        })
     : []
 
-  const apiKeyItems: PickerModel[] = isDesktop
+  const byokModels: PickerModel[] = isDesktop
     ? localModels
         .filter((item) => item.kind !== "cli" && !item.id.startsWith("cli:"))
-        .map((item) => ({
-          id: item.id,
-          name: item.name,
-          icon: <ModelBrandIcon model={item.name || item.model} provider={item.provider} className="size-3.5" />,
-          description: item.description,
-          speed: item.speed,
-          quality: item.quality,
-          cost: 0,
-          group: t("composer.modelPicker.localGroup"),
-          badge: t("composer.modelPicker.localBadge"),
-          captionText: t("composer.modelPicker.localKeyRate"),
-        }))
+        .map((item) => {
+          hoverMetaById.set(item.id, {
+            id: item.id,
+            name: item.name,
+            providerId: item.provider,
+            sourceLabel: item.providerName,
+            description: item.description,
+            contextLabel: contextLabelFor(item.model),
+            costLabel: t("composer.modelPicker.freeChatCredits"),
+            efforts: effortsForApiModel(item.provider, item.model),
+          })
+
+          return {
+            id: item.id,
+            name: item.name,
+            icon: (
+              <ModelBrandIcon
+                model={item.name || item.model}
+                provider={item.provider}
+                className="size-3.5"
+              />
+            ),
+            description: item.description,
+            speed: item.speed,
+            quality: item.quality,
+            cost: 0,
+            captionText: t("composer.modelPicker.localKeyRate"),
+          }
+        })
     : []
 
-  const models = [...cloudItems, ...cliItems, ...apiKeyItems]
+  const allChatModels = [...cloudModels, ...cliModels, ...byokModels]
+  const hasLocalModels = cliModels.length > 0 || byokModels.length > 0
+
+  const chatGroups: PickerGroup[] = hasLocalModels
+    ? [
+        {
+          id: "cloud",
+          label: t("composer.modelPicker.cloudGroup"),
+          selectedId: model,
+          onSelect: selectModel,
+          closeOnPick: true,
+          models: cloudModels,
+        },
+        ...(cliModels.length > 0
+          ? [
+              {
+                id: "cli",
+                label: t("composer.modelPicker.cliGroup"),
+                selectedId: model,
+                onSelect: selectModel,
+                closeOnPick: true,
+                models: cliModels,
+              },
+            ]
+          : []),
+        ...(byokModels.length > 0
+          ? [
+              {
+                id: "byok",
+                label: t("composer.modelPicker.localGroup"),
+                selectedId: model,
+                onSelect: selectModel,
+                closeOnPick: true,
+                models: byokModels,
+              },
+            ]
+          : []),
+      ]
+    : [
+        {
+          id: "chat",
+          selectedId: model,
+          onSelect: selectModel,
+          closeOnPick: true,
+          models: cloudModels,
+        },
+      ]
+
+  const resolveMediaOptions = (kind: MediaModality): MediaModelOption[] => {
+    const options = catalog.media_options?.[kind]
+    if (options && options.length > 0) return options
+    const fallbackId = mediaModels?.[kind] ?? catalog.media[kind]
+    return fallbackId ? [{ id: fallbackId, label: fallbackId, provider: "" }] : []
+  }
+
+  const toMediaPickerModel = (option: MediaModelOption): PickerModel => {
+    const profile = MEDIA_MODEL_PROFILES[option.id]
+    if (profile) {
+      return {
+        id: option.id,
+        name: option.label,
+        icon: profile.icon,
+        description: t(profile.descKey),
+        caption: t(profile.captionKey),
+        speed: profile.speed,
+        quality: profile.quality,
+        cost: profile.cost,
+      }
+    }
+    const fallback = option.provider || undefined
+    return {
+      id: option.id,
+      name: option.label,
+      icon: initialGlyph(option.label),
+      description: fallback,
+      caption: fallback,
+    }
+  }
+
+  const activeVideo = mediaModels?.video ?? catalog.media.video
+  const activeImage = mediaModels?.image ?? catalog.media.image
+  const activeMusic = mediaModels?.music ?? catalog.media.music
+  const activeVoice = mediaModels?.voice ?? catalog.media.voice
+
+  const videoModels = resolveMediaOptions("video").map(toMediaPickerModel)
+  const imageModels = resolveMediaOptions("image").map(toMediaPickerModel)
+  const musicModels = resolveMediaOptions("music").map(toMediaPickerModel)
+  const voiceModels = resolveMediaOptions("voice").map(toMediaPickerModel)
+
+  const sections: PickerSection[] = [
+    {
+      id: "chat",
+      label: t("composer.modelPicker.tabs.chat"),
+      groups: chatGroups,
+    },
+  ]
+
+  if (videoModels.length > 0) {
+    sections.push({
+      id: "video",
+      label: t("composer.modelPicker.tabs.video"),
+      count: videoModels.length,
+      groups: [
+        {
+          id: "video",
+          selectedId: activeVideo,
+          onSelect: (id) => selectMediaModel("video", id),
+          closeOnPick: false,
+          models: videoModels,
+        },
+      ],
+    })
+  }
+
+  if (imageModels.length > 0) {
+    sections.push({
+      id: "image",
+      label: t("composer.modelPicker.tabs.image"),
+      count: imageModels.length,
+      groups: [
+        {
+          id: "image",
+          selectedId: activeImage,
+          onSelect: (id) => selectMediaModel("image", id),
+          closeOnPick: false,
+          models: imageModels,
+        },
+      ],
+    })
+  }
+
+  const audioGroups = [
+    musicModels.length > 0
+      ? {
+          id: "music",
+          label: t("composer.modelPicker.music"),
+          selectedId: activeMusic,
+          onSelect: (id: string) => selectMediaModel("music", id),
+          closeOnPick: false,
+          models: musicModels,
+        }
+      : null,
+    voiceModels.length > 0
+      ? {
+          id: "voice",
+          label: t("composer.modelPicker.voice"),
+          selectedId: activeVoice,
+          onSelect: (id: string) => selectMediaModel("voice", id),
+          closeOnPick: false,
+          models: voiceModels,
+        }
+      : null,
+  ].filter((group): group is NonNullable<typeof group> => group !== null)
+
+  if (audioGroups.length > 0) {
+    sections.push({
+      id: "audio",
+      label: t("composer.modelPicker.tabs.audio"),
+      count: musicModels.length + voiceModels.length,
+      groups: audioGroups,
+    })
+  }
+
+  const handleRefresh = async () => {
+    if (!refreshLocalModels || refreshing) return
+    setRefreshing(true)
+    try {
+      await refreshLocalModels(true)
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const renderHoverCard = (hovered: PickerModel) => {
+    const meta = hoverMetaById.get(hovered.id)
+    if (!meta) return null
+
+    const allowed = meta.efforts
+    const hasEfforts = Boolean(allowed && allowed.length > 0)
+    const effective = hasEfforts ? clampEffortToAllowed(effort, allowed!) : effort
+    const nonLowEfforts = allowed ? allowed.filter((lvl) => lvl !== "low") : []
+    const canToggleThinking = nonLowEfforts.length > 0 && Boolean(allowed?.includes("low"))
+    const isThinkingOn = effective !== "low"
+
+    const applyEffort = (lvl: ReasoningEffort) => {
+      if (lvl !== "low") lastExtended.current = lvl
+      if (meta.id !== model) selectModel(meta.id)
+      onEffortChange(lvl)
+    }
+
+    return (
+      <div
+        role="region"
+        aria-label={meta.name}
+        className="w-[268px] select-none rounded-2xl border border-subtle bg-popover p-3.5 text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]"
+      >
+        <div className="space-y-2.5">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <ModelBrandIcon
+                  model={meta.name || meta.id}
+                  provider={meta.providerId}
+                  className="size-3.5"
+                />
+                <span className="truncate text-xs font-semibold text-foreground">
+                  {meta.name}
+                </span>
+              </span>
+              <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {meta.sourceLabel}
+              </span>
+            </div>
+            {meta.description ? (
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {meta.description}
+              </p>
+            ) : null}
+          </div>
+
+          <dl className="m-0 space-y-1.5 border-t border-subtle pt-2 text-[11px]">
+            {meta.contextLabel ? (
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted-foreground">{t("composer.modelPicker.contextWindow")}</dt>
+                <dd className="m-0 font-medium tabular-nums text-foreground">
+                  {meta.contextLabel}
+                </dd>
+              </div>
+            ) : null}
+            {meta.costLabel ? (
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted-foreground">{t("composer.modelPicker.chatCost")}</dt>
+                <dd className="m-0 truncate font-medium tabular-nums text-foreground">
+                  {meta.costLabel}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+
+          {hasEfforts && allowed ? (
+            <div className="space-y-2 border-t border-subtle pt-2">
+              {canToggleThinking ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isThinkingOn}
+                  onClick={() => {
+                    if (isThinkingOn) {
+                      applyEffort("low")
+                    } else {
+                      applyEffort(clampEffortToAllowed(lastExtended.current, nonLowEfforts))
+                    }
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-1 py-0.5 text-[11px] text-foreground outline-none transition-colors hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-foreground/40"
+                >
+                  <span className="font-medium text-foreground/90">
+                    {t("composer.modelPicker.extended")}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "relative inline-flex h-4 w-[26px] shrink-0 rounded-[5px] transition-colors",
+                      isThinkingOn ? "bg-foreground" : "bg-foreground/15",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "absolute top-[2px] left-[2px] size-3 rounded-[3.5px] bg-background shadow-sm transition-transform",
+                        isThinkingOn && "translate-x-[10px]",
+                      )}
+                    />
+                  </span>
+                </button>
+              ) : null}
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                  <span className="text-muted-foreground">
+                    {t("composer.reasoningEffort.title")}
+                  </span>
+                  <span className="font-medium text-foreground">
+                    {t(`composer.reasoningEffort.options.${effective}.label`)}
+                  </span>
+                </div>
+                <div
+                  className="grid gap-0.5 rounded-lg bg-foreground/[0.05] p-0.5"
+                  style={{ gridTemplateColumns: `repeat(${allowed.length}, minmax(0, 1fr))` }}
+                >
+                  {allowed.map((lvl) => {
+                    const active = effective === lvl
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => applyEffort(lvl)}
+                        className={cn(
+                          "rounded-md py-1 text-center text-[10.5px] font-medium outline-none transition-colors focus:outline-none",
+                          active
+                            ? "bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.14)]"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {t(`composer.reasoningEffort.options.${lvl}.label`)}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {meta.quota && meta.quota.windows.length > 0 ? (
+            <div className="border-t border-subtle pt-2">
+              <div className="mb-0.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  {meta.quota.group}
+                </span>
+                {refreshLocalModels ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleRefresh()}
+                    disabled={refreshing}
+                    title={t("localModels.rescan")}
+                    aria-label={t("localModels.rescan")}
+                    className="grid size-5 place-items-center rounded text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50"
+                  >
+                    <RefreshCw className={cn("size-3", refreshing && "animate-spin")} />
+                  </button>
+                ) : null}
+              </div>
+              <div className="divide-y divide-border/40">
+                {meta.quota.windows.map((win) => (
+                  <QuotaWindowRow key={`${meta.id}:${win.label}`} win={win} />
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <ModelPicker
-      models={models}
+      models={allChatModels}
+      sections={sections}
       value={model}
       onChange={selectModel}
       thinking={effort !== "low"}
@@ -261,23 +781,16 @@ export function ComposerModelPicker({
         onEffortChange(enabled ? lastExtended.current : "low")
       }}
       onEffortChange={onEffortChange}
-      mediaDetails={
-        <dl className="grid gap-1.5 py-2 pr-3 pl-9">
-          {modalities.map((kind) => (
-            <div key={kind} className="flex items-center justify-between gap-2 text-xs">
-              <dt>{t(`composer.modelPicker.${kind}`)}</dt>
-              <dd className="text-muted-foreground">{catalog.media[kind]}</dd>
-            </div>
-          ))}
-        </dl>
-      }
+      renderHoverCard={renderHoverCard}
       footerAction={
         isDesktop
           ? {
               label: t("composer.modelPicker.manageLocal"),
               onClick: () =>
                 window.dispatchEvent(
-                  new CustomEvent("repurposer:open-settings", { detail: { section: "localModels" } }),
+                  new CustomEvent("repurposer:open-settings", {
+                    detail: { section: "localModels" },
+                  }),
                 ),
             }
           : undefined

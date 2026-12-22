@@ -9,7 +9,7 @@ import {
   runtimeManifestSchema, type AudioBusGroup, type RuntimeManifest, type RuntimeMode, type SceneDigestInput,
 } from "@rookie/html-runtime-contract";
 import { SOURCE_TICKS_PER_SECOND, videoSpecSchema, type VideoSpec } from "@rookie/video-spec";
-import { auditProgram, compileProgram } from "./programs/audit";
+import { auditProgram, compileProgram, programUsesHeavy3D } from "./programs/audit";
 import { compileTailwindForPrograms } from "./tailwind";
 import { busFilters } from "../four-bus";
 import { prepareSourceFrames } from "./source-frames";
@@ -45,7 +45,7 @@ export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"
     const end_frame = ordered[i + 1]?.[1] ?? spec.duration_frames;
     if (end_frame <= start_frame) throw new Error("Ambiguous main-track scene cut");
     const heavy_3d = spec.tracks.some(t => t.clips.some(c =>
-      ((c.primitives?.particles || (c.object.kind === "program" && c.object.program_kind === "webgl")) && c.start_frame < end_frame && start_frame < c.end_frame)));
+      ((c.primitives?.particles || (c.object.kind === "program" && programUsesHeavy3D(c.object.source))) && c.start_frame < end_frame && start_frame < c.end_frame)));
     return { scene_id, start_frame, end_frame, heavy_3d, seed: 0 };
   });
 }
@@ -149,9 +149,9 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   for (const track of spec.tracks) {
     for (const clip of track.clips) {
       if (clip.object.kind !== "program") continue;
-      const audited = auditProgram({ kind: clip.object.program_kind, source: clip.object.source });
+      const audited = auditProgram({ source: clip.object.source });
       if (audited.sha256 !== clip.object.sha256) throw new Error("Program clip sha256 mismatch: " + clip.clip_id);
-      if (clip.object.program_kind === "html") htmlProgramSources.push(clip.object.source);
+      htmlProgramSources.push(clip.object.source);
       const compiled = compileProgram(audited);
       clip.object.asset_path = compiled.asset_path;
       if (assets.has(compiled.asset_path)) continue;

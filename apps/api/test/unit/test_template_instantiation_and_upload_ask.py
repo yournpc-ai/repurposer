@@ -199,7 +199,6 @@ async def test_template_retains_public_stickers_links_source_groups_and_rewrites
                             "object": {
                                 "kind": "program",
                                 "object_id": "obj_prog",
-                                "program_kind": "html",
                                 "source": program_source,
                                 "sha256": program_sha,
                                 "asset_ids": [str(photo_sid)],

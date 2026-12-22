@@ -34,17 +34,21 @@ const echo = (delayMs: number, mix: number) => ({ delayMs, mix, feedback: 0.32, 
 const glitch = (sampleHoldSteps: number, bitDepth: number, mix: number) => ({ sampleHoldSteps, bitDepth, mix });
 
 function patch(domain: SoundDomain, category: SoundCategory, id: string, zh: string,
-  use: string, mood: string, durationMs: number, layers: Layer[], bus: Bus = {}, cue: SyncCue = "onset"): InternalSoundRecipe {
-  const name = id.split("_").map(word => word[0].toUpperCase() + word.slice(1)).join(" ");
-  const energy = ["urgent", "heavy", "punchy", "abrasive"].includes(mood) ? "high"
-    : domain === "interface" ? "subtle" : "medium";
+  use: string, mood: string, durationMs: number, layers: Layer[], bus: Bus = {}, cue: SyncCue = "onset",
+  displayName?: string): InternalSoundRecipe {
+  const name = displayName ?? id.split("_").map(word => word[0].toUpperCase() + word.slice(1)).join(" ");
+  const energy = ["urgent", "heavy", "punchy", "abrasive", "cinematic"].includes(mood) ? "high"
+    : domain === "interface" || bus.loopable ? "subtle" : "medium";
   return {
     catalog: {
       id, domain, category, version: 1, name, name_zh: zh, moods: [mood], energy,
       desc: use, use_for: [use], avoid: [domain === "interface" ? "continuous cursor movement" : "unaccented dialogue"],
       suggested_duration_ms: [Math.round(durationMs * 0.65), Math.round(durationMs * 1.5)],
-      sync_cue: cue, mix_hint: cue === "onset" ? "Seat the attack on contact, around −14 dB under speech."
-        : "Align the measured peak with the picture cut and leave room for the tail.",
+      sync_cue: cue, mix_hint: bus.loopable
+        ? "Loop seamlessly as a subtle bed at −24 to −18 dB under narration."
+        : cue === "onset" ? "Seat the attack on contact, around −14 dB under speech."
+          : "Align the measured peak with the picture cut and leave room for the tail.",
+      ...(bus.loopable ? { loopable: true } : {}),
       params: {},
     },
     buildGraph: () => ({ durationMs, layers, lowpass: 10500, tailFadeMs: Math.min(32, durationMs / 6), ...bus }),
@@ -117,4 +121,33 @@ export const additionalRecipes = [
     [swell(ring(590, 2.03, 0.45, 250), 0.9), swell(brush(380, 960, 200), -0.4)], { echo: echo(184, 0.24) }, "energy_peak"),
   film("tension", "tension_clock", "秒表滴答", "Count down to a decision", "tense", 1120, [wood(1250, 0.86, 20, 0.27, 25), ring(960, 1.414, 1.8, 28, 0.65, 505), brush(3450, 1400, 9, 0.16, 1005)], {}, "energy_peak"),
   film("tension", "tension_heartbeat", "双搏心跳", "Build suspense with a double heartbeat", "tense", 825, [glide(105, 54, 70), glide(88, 48, 51, 0.45, 146), brush(240, 100, 45, 0.18)], { drive: 0.8 }),
+  // Long-form loopable ambience beds & cinematic swell (clean-room original DSP)
+  film("ambience", "ambience_airflow", "气流风洞底噪", "Hold a subtle filtered airflow wind bed under science, physics, or aviation visuals", "calm", 6000, [
+    { kind: "noise", color: "pink", gain: 0.24, pan: { start: -0.45 }, filter: { kind: "bandpass", freqStart: 520, q: 0.9 }, envelope: { attackMs: 180, sustain: 1, releaseMs: 180 } },
+    { kind: "noise", color: "brown", gain: 0.22, pan: { start: 0.35 }, filter: { kind: "lowpass", freqStart: 360, q: 0.72 }, envelope: { attackMs: 180, sustain: 1, releaseMs: 180 } },
+    { kind: "noise", color: "pink", gain: 0.08, pan: { start: 0.6 }, filter: { kind: "bandpass", freqStart: 1280, q: 1.4 }, envelope: { attackMs: 220, sustain: 1, releaseMs: 220 } },
+  ], { loopable: true, lowpass: 3400, highpass: 65, width: 1.15, reverb: { predelayMs: 12, decaySec: 0.65, dampHz: 2200, mix: 0.18 } }, "energy_peak", "Airflow Wind Bed"),
+  film("ambience", "ambience_dark_drone", "深邃低频氛围底", "Anchor institutional, tech, or data visuals with a warm seamless sub harmonic drone", "dark", 8000, [
+    { kind: "oscillator", waveform: "sine", freqStart: 55, gain: 0.36, envelope: { attackMs: 220, sustain: 1, releaseMs: 220 } },
+    { kind: "oscillator", waveform: "triangle", freqStart: 82.5, voices: 2, detune: 6, gain: 0.11, filter: { kind: "lowpass", freqStart: 240, q: 0.75 }, envelope: { attackMs: 240, sustain: 1, releaseMs: 240 } },
+    { kind: "noise", color: "brown", gain: 0.12, pan: { start: -0.35 }, filter: { kind: "lowpass", freqStart: 180, q: 0.7 }, envelope: { attackMs: 220, sustain: 1, releaseMs: 220 } },
+  ], { loopable: true, lowpass: 420, highpass: 28, drive: 0.18, width: 0.9, reverb: { predelayMs: 18, decaySec: 0.9, dampHz: 1100, mix: 0.2 } }, "energy_peak", "Dark Sub Drone"),
+  film("ambience", "ambience_minimal_pulse", "极简低频脉动", "Understated 7.2s 100 BPM clean sub pulse (12 beats) with open midrange for zero-copyright underscore", "technical", 7200, [
+    ...Array.from({ length: 12 }, (_, i): Layer => ({
+      kind: "oscillator", waveform: "sine", freqStart: 86, freqEnd: 52, pitchDecayRate: 26,
+      gain: i % 4 === 0 ? 0.34 : 0.26, startMs: i * 600 + 300, durationMs: 360,
+      envelope: { attackMs: 8, decayMs: 115, sustain: 0, releaseMs: 40 },
+    })),
+    { kind: "noise", color: "brown", gain: 0.045, filter: { kind: "lowpass", freqStart: 220, q: 0.7 }, envelope: { attackMs: 180, sustain: 1, releaseMs: 180 } },
+  ], { loopable: true, lowpass: 480, highpass: 30, reverb: { predelayMs: 14, decaySec: 0.45, dampHz: 900, mix: 0.12 } }, "energy_peak", "Minimal Sub Pulse"),
+  film("ambience", "ambience_paper_room", "静谧纸面房间底纹", "Ultra-subtle airy studio room tone to keep clean editorial pauses alive", "calm", 6000, [
+    { kind: "noise", color: "pink", gain: 0.14, pan: { start: -0.65 }, filter: { kind: "bandpass", freqStart: 1350, q: 0.75 }, envelope: { attackMs: 160, sustain: 1, releaseMs: 160 } },
+    { kind: "noise", color: "pink", gain: 0.14, pan: { start: 0.65 }, filter: { kind: "bandpass", freqStart: 1520, q: 0.75 }, envelope: { attackMs: 160, sustain: 1, releaseMs: 160 } },
+    { kind: "noise", color: "brown", gain: 0.09, filter: { kind: "lowpass", freqStart: 280, q: 0.7 }, envelope: { attackMs: 160, sustain: 1, releaseMs: 160 } },
+  ], { loopable: true, lowpass: 4600, highpass: 90, width: 1.1 }, "energy_peak", "Quiet Studio Room"),
+  film("risers", "riser_long_swell", "长程蓄力爬坡", "Smooth 3.5s cinematic swell building cleanly into a major reveal cut", "cinematic", 3500, [
+    { kind: "noise", color: "pink", gain: 0.28, filter: { kind: "bandpass", freqStart: 260, freqEnd: 5600, q: 1.6, curve: 1.25 }, pan: { start: -0.4, end: 0.4 }, envelope: { attackMs: 40, risePower: 2.1, releaseMs: 28 } },
+    { kind: "oscillator", waveform: "sine", freqStart: 95, freqEnd: 190, gain: 0.22, envelope: { attackMs: 40, risePower: 1.65, releaseMs: 32 } },
+    { kind: "oscillator", waveform: "triangle", freqStart: 190, freqEnd: 380, voices: 3, detune: 6, gain: 0.14, filter: { kind: "lowpass", freqStart: 420, freqEnd: 2600, q: 0.85 }, pan: { start: 0.25, end: -0.25 }, envelope: { attackMs: 45, risePower: 2.0, releaseMs: 28 } },
+  ], { lowpass: 8500, reverb: { predelayMs: 16, decaySec: 0.85, dampHz: 3400, mix: 0.24 } }, "end_peak", "Long Tension Swell"),
 ];

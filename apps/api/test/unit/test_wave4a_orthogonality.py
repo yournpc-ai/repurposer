@@ -11,10 +11,8 @@ from pydantic import ValidationError
 
 from app.chat.editor import (
     CameraShot,
-    EditShapeArgs,
     EditTextArgs,
     InsertProgramArgs,
-    InsertShapeArgs,
     InsertTextArgs,
     InsertVisualArgs,
     SetCameraArgs,
@@ -142,112 +140,13 @@ def test_corner_pin_accepts_percent_px_and_normalized_floats():
 
 
 @pytest.mark.asyncio
-async def test_insert_and_edit_shape_and_program_support_3d_transform(monkeypatch):
+async def test_insert_and_edit_program_support_3d_transform(monkeypatch):
     async def fake_audit(item):
         return {"sha256": sha256(item.source.encode()).hexdigest()}
 
     monkeypatch.setattr("app.chat.editor.audited_program", fake_audit)
-
-    # 1. insert_shape with rotate_x/rotate_y/perspective, then edit_shape switching to corner_pin
-    content = await _stage_track_items(
-        None,
-        None,
-        valid_content(),
-        [
-            InsertShapeArgs(
-                geometry={"shape": "rect", "fill": "#FF6B2B"},
-                layout={"x": 100, "y": 100, "width": 320, "height": 180},
-                start_seconds=0.0,
-                end_seconds=2.0,
-                rotate_x=15.0,
-                rotate_y=-10.0,
-                perspective=900.0,
-            ),
-            InsertShapeArgs(
-                geometry={"shape": "ellipse", "fill": "#38BDF8"},
-                layout={"x": 200, "y": 120, "width": 200, "height": 200},
-                start_seconds=0.0,
-                end_seconds=2.0,
-                corner_pin=(("10%", "10%"), ("40%", "15%"), ("38%", "50%"), ("12%", "48%")),
-            ),
-        ],
-        uuid4(),
-    )
-    shapes = [c for t in content.timeline.tracks for c in t.clips if c.object.kind == "shape"]
-    assert len(shapes) == 2
-    rect_clip = next(c for c in shapes if c.object.shape == "rect")
-    ellipse_clip = next(c for c in shapes if c.object.shape == "ellipse")
-    assert rect_clip.object.transform.rotate_x == 15.0
-    assert rect_clip.object.transform.rotate_y == -10.0
-    assert rect_clip.object.transform.perspective == 900.0
-    _assert_pin_close(
-        ellipse_clip.object.transform.corner_pin,
-        ((0.10, 0.10), (0.40, 0.15), (0.38, 0.50), (0.12, 0.48)),
-    )
-
-    # Edit shape: cannot add corner_pin while existing rotate_x/rotate_y are non-zero
-    with pytest.raises(ValueError, match="corner_pin defines an explicit 3D perspective quad"):
-        await _stage_track_items(
-            None,
-            None,
-            content,
-            [EditShapeArgs(clip_id=rect_clip.clip_id, corner_pin=PIN_NORM)],
-            uuid4(),
-        )
-    # Zeroing tilts and setting corner_pin succeeds
-    px_quad = (("192px", "108px"), ("960px", "162px"), ("900px", "756px"), ("240px", "702px"))
-    content = await _stage_track_items(
-        None,
-        None,
-        content,
-        [
-            EditShapeArgs(
-                clip_id=rect_clip.clip_id,
-                rotate_x=0.0,
-                rotate_y=0.0,
-                corner_pin=px_quad,
-            )
-        ],
-        uuid4(),
-    )
-    rect_after = next(
-        c for t in content.timeline.tracks for c in t.clips if c.clip_id == rect_clip.clip_id
-    )
-    _assert_pin_close(
-        rect_after.object.transform.corner_pin,
-        (
-            (192 / 1920, 108 / 1080),
-            (960 / 1920, 162 / 1080),
-            (900 / 1920, 756 / 1080),
-            (240 / 1920, 702 / 1080),
-        ),
-    )
-
-    # Clear corner_pin via edit_shape and apply tilt
-    content = await _stage_track_items(
-        None,
-        None,
-        content,
-        [
-            EditShapeArgs(
-                clip_id=rect_clip.clip_id,
-                clear_corner_pin=True,
-                rotate_y=22.0,
-                perspective=800.0,
-            )
-        ],
-        uuid4(),
-    )
-    rect_tilted = next(
-        c for t in content.timeline.tracks for c in t.clips if c.clip_id == rect_clip.clip_id
-    )
-    assert rect_tilted.object.transform.corner_pin is None
-    assert rect_tilted.object.transform.rotate_y == 22.0
-    assert rect_tilted.object.transform.perspective == 800.0
-
-    # 2. insert_program with rotate_x/rotate_y/perspective and update with corner_pin
+    content = valid_content()
     prog_args = InsertProgramArgs(
-        kind="html",
         source="export function render(){}",
         start_seconds=0.0,
         end_seconds=2.0,
@@ -282,7 +181,7 @@ async def test_insert_and_edit_shape_and_program_support_3d_transform(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_update_visual_works_on_text_shape_and_program_clips(monkeypatch):
+async def test_update_visual_works_on_text_and_program_clips(monkeypatch):
     async def fake_audit(item):
         return {"sha256": sha256(item.source.encode()).hexdigest()}
 
@@ -292,12 +191,6 @@ async def test_update_visual_works_on_text_shape_and_program_clips(monkeypatch):
         None,
         valid_content(),
         [
-            InsertShapeArgs(
-                geometry={"shape": "rect", "fill": "#FFFFFF"},
-                layout={"x": 100, "y": 100, "width": 200, "height": 120},
-                start_seconds=0.0,
-                end_seconds=2.0,
-            ),
             InsertTextArgs(
                 text="Tilted Title",
                 box={"x": 200, "y": 200, "width": 500, "height": 120},
@@ -311,8 +204,7 @@ async def test_update_visual_works_on_text_shape_and_program_clips(monkeypatch):
     prog_info = await _stage_program(
         content,
         InsertProgramArgs(
-            kind="svg",
-            source='export function render(){return "<circle r=4/>"}',
+            source='export function render(){return "<svg><circle r=4/></svg>"}',
             start_seconds=0.0,
             end_seconds=2.0,
             layer="below_captions",
@@ -322,7 +214,6 @@ async def test_update_visual_works_on_text_shape_and_program_clips(monkeypatch):
         replay=False,
     )
     clips = {c.clip_id: c for t in content.timeline.tracks for c in t.clips}
-    shape_clip = next(c for c in clips.values() if c.object.kind == "shape")
     text_clip = next(
         c for c in clips.values() if c.object.kind == "text" and c.object.text == "Tilted Title"
     )
@@ -332,7 +223,7 @@ async def test_update_visual_works_on_text_shape_and_program_clips(monkeypatch):
         ((0.10, 0.20), (0.60, 0.18), (0.58, 0.40), (0.12, 0.42)),
     )
 
-    # Update shared visual fields across TextObject, ShapeObject, and ProgramObject
+    # Update shared visual fields across TextObject and ProgramObject
     prog_px_pin = (("480px", "216px"), ("1440px", "270px"), ("1400px", "810px"), ("500px", "756px"))
     updated = await _stage_track_items(
         None,
@@ -351,17 +242,6 @@ async def test_update_visual_works_on_text_shape_and_program_clips(monkeypatch):
                 velocity_blur=0.45,
             ),
             UpdateVisualArgs(
-                clip_id=shape_clip.clip_id,
-                x=40.0,
-                y=-20.0,
-                scale=1.3,
-                rotation=12.0,
-                flip_x=True,
-                opacity=0.7,
-                parent_clip_id="clp_bg",
-                velocity_blur=0.35,
-            ),
-            UpdateVisualArgs(
                 clip_id=prog_clip.clip_id,
                 corner_pin=prog_px_pin,
                 scale=1.1,
@@ -378,10 +258,6 @@ async def test_update_visual_works_on_text_shape_and_program_clips(monkeypatch):
     assert uclips[text_clip.clip_id].object.opacity == 0.85
     assert uclips[text_clip.clip_id].parent_clip_id == "clp_bg"
     assert uclips[text_clip.clip_id].velocity_blur == 0.45
-
-    assert uclips[shape_clip.clip_id].object.transform.scale == 1.3
-    assert uclips[shape_clip.clip_id].object.transform.flip_x is True
-    assert uclips[shape_clip.clip_id].parent_clip_id == "clp_bg"
 
     _assert_pin_close(
         uclips[prog_clip.clip_id].object.transform.corner_pin,
@@ -503,10 +379,10 @@ def test_camera_focus_clip_id_computes_exact_pan_and_validates_errors():
         scene_id=None,
         source=None,
         object={
-            "kind": "shape",
+            "kind": "program",
             "object_id": "obj_focus_card",
-            "shape": "rect",
-            "fill": "#FF6B2B",
+            "source": 'export function render(){return "<div style=\\"width:100%;height:100%;background:#FF6B2B\\"></div>"}',
+            "sha256": "a" * 64,
             "layout": LayoutBox(x=1200, y=180, width=400, height=200),
             "transform": Transform(x=40.0, y=-20.0),
         },

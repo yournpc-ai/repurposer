@@ -85,7 +85,13 @@ PRICING = {
         "prompt_per_mtoken": 0.30,
         "completion_per_mtoken": 1.20,
     },
-    # speech-2.6-hd (providers/voice._TTS_MODEL): $100 per 1M characters.
+    # MiniMax T2A speech models: turbo ($60/1M chars, ~40% cheaper) & hd ($100/1M chars).
+    "speech-2.8-turbo": {
+        "tts_per_mchar": 60.0,
+    },
+    "speech-2.8-hd": {
+        "tts_per_mchar": 100.0,
+    },
     "speech-2.6-hd": {
         "tts_per_mchar": 100.0,
     },
@@ -120,7 +126,9 @@ def price_units(units: dict[str, float]) -> float:
     from app.platform.configs import peek_config  # deferred: provider layer stays a leaf
 
     return (
-        units.get("tts_chars", 0.0) / 1_000_000 * PRICING["speech-2.6-hd"]["tts_per_mchar"]
+        units.get("tts_chars_turbo", 0.0) / 1_000_000 * PRICING["speech-2.8-turbo"]["tts_per_mchar"]
+        + units.get("tts_chars_hd", 0.0) / 1_000_000 * PRICING["speech-2.8-hd"]["tts_per_mchar"]
+        + units.get("tts_chars", 0.0) / 1_000_000 * PRICING["speech-2.6-hd"]["tts_per_mchar"]
         + units.get("voice_clones", 0.0) * PRICING["voice-clone"]["voice_clone_per_use"]
         + units.get("images", 0.0) * PRICING["image-01"]["image_per_piece"]
         + units.get("music_pieces", 0.0) * PRICING["music-3.0"]["music_per_piece"]
@@ -139,7 +147,7 @@ def price_tokens(
     one (provider+model 分家). An unknown model is a deployment-config error
     — it raises, never silently prices at zero (fabricated pricing is worse
     than a loud failure)."""
-    key = model or minimax_client.model
+    key = model or (minimax_client.model if minimax_client.model in PRICING else settings.minimax_model)
     line = PRICING.get(key)
     if line is None:
         raise ValueError(f"no PRICING line for chat model {key!r}")

@@ -33,6 +33,14 @@ export type SoundCategory =
 
 export type SyncCue = "onset" | "energy_peak" | "end_peak";
 
+export type SoundMaterial =
+  | "sub_cinematic"
+  | "air_transition"
+  | "harmonic_ui"
+  | "digital_ui"
+  | "organic_percussion"
+  | "ambience_bed";
+
 export interface CatalogMetadataHeader<TDomain extends string, TCategory extends string> {
   id: string;
   version: number;
@@ -60,6 +68,8 @@ export interface SoundRecipeCatalogEntry extends CatalogMetadataHeader<SoundDoma
   suggested_duration_ms: readonly [number, number];
   sync_cue: SyncCue;
   mix_hint: string;
+  material?: SoundMaterial;
+  loopable?: boolean;
   params: Readonly<Record<string, SoundParamSpec>>;
 }
 
@@ -89,6 +99,8 @@ export interface EnvelopeConfig {
   bellPower?: number;
   /** Optional exponential crescendo power (e.g. riser) */
   risePower?: number;
+  /** Optional normalized peak ratio (0.08..0.92) applied by SoundTune.peak_ratio */
+  peakRatio?: number;
 }
 
 export interface PanConfig {
@@ -177,6 +189,7 @@ export interface SoundTune {
   punch_pct?: number;
   variation_pct?: number;
   volume_db?: number;
+  peak_ratio?: number;
 }
 
 export interface ReflectionTap {
@@ -204,6 +217,8 @@ export interface SoundGraph {
   highpass?: number; // Hz, defaults to 24
   lowpass?: number; // Hz
   tailFadeMs?: number;
+  /** Seamless equal-power overlap-add wrap for long ambience/texture beds. */
+  loopable?: boolean;
 }
 
 /**
@@ -233,6 +248,9 @@ export interface AcousticMetrics {
   peak_dbfs: number;
   rms_dbfs: number;
   lufs: number;
+  active_db_35ms: number;
+  tail_ms: number;
+  bright_ratio: number;
   spectral_centroid_hz: number;
   waveform_peaks: number[];
 }

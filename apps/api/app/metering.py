@@ -385,3 +385,19 @@ async def record_media_usage(units: dict[str, float]) -> None:
     merged = accrued["units"]
     for key, value in units.items():
         merged[key] = round(float(merged.get(key) or 0.0) + float(value), 4)
+
+
+async def record_media_cost_usd(
+    usd: float, *, units: dict[str, float] | None = None
+) -> None:
+    """Record exact actual USD for token-billed media models (e.g. gpt-image-2,
+    seedance-2.0-mini) into ``fixed_cost`` without double-counting units."""
+    accrued = _current_cost_ledger.get()
+    if accrued is None:
+        return
+    amount = max(0.0, float(usd))
+    accrued["fixed_cost"] = round(float(accrued.get("fixed_cost") or 0.0) + amount, 6)
+    if units:
+        merged = accrued["units"]
+        for key, value in units.items():
+            merged[key] = round(float(merged.get(key) or 0.0) + float(value), 4)

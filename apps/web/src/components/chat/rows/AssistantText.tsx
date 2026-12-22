@@ -204,7 +204,7 @@ export interface InlineWorkbenchMedia {
 
 type TextSegment =
   | { kind: "markdown"; text: string }
-  | { kind: "frame"; id: string; alt: string }
+  | { kind: "frames"; items: { id: string; alt: string }[] }
   | { kind: "output"; id: string; alt: string }
 
 const WORKBENCH_EMBED_RE = /!\[([^\]\n]*)\]\(#workbench:(frame|output)\/([^/?#\s)]+)\)/gi
@@ -216,11 +216,19 @@ function splitWorkbenchEmbeds(text: string): TextSegment[] {
     const start = match.index ?? 0
     const before = text.slice(cursor, start).trim()
     if (before) segments.push({ kind: "markdown", text: before })
-    segments.push({
-      kind: match[2].toLowerCase() as "frame" | "output",
-      id: decodeURIComponent(match[3]),
-      alt: (match[1] ?? "").trim(),
-    })
+    const embedKind = match[2].toLowerCase() as "frame" | "output"
+    const id = decodeURIComponent(match[3])
+    const alt = (match[1] ?? "").trim()
+    if (embedKind === "frame") {
+      const prev = segments[segments.length - 1]
+      if (!before && prev?.kind === "frames") {
+        prev.items.push({ id, alt })
+      } else {
+        segments.push({ kind: "frames", items: [{ id, alt }] })
+      }
+    } else {
+      segments.push({ kind: "output", id, alt })
+    }
     cursor = start + match[0].length
   }
   const tail = text.slice(cursor).trim()
@@ -350,13 +358,21 @@ export function AssistantText({
   return (
     <div className="ui-th-message" data-stage-note={stageNote ? "true" : undefined}>
       {segments.map((seg, idx) => {
-        if (seg.kind === "frame") {
-          const frame = framesById.get(seg.id)
-          if (!frame) return null
+        if (seg.kind === "frames") {
+          const seen = new Set<string>()
+          const resolved: ProposalFrame[] = []
+          for (const item of seg.items) {
+            if (seen.has(item.id)) continue
+            const frame = framesById.get(item.id)
+            if (!frame) continue
+            seen.add(item.id)
+            resolved.push(item.alt ? { ...frame, intent: item.alt } : frame)
+          }
+          if (!resolved.length) return null
           return (
             <StyleFrames
-              key={`frame-${seg.id}-${idx}`}
-              frames={[seg.alt ? { ...frame, intent: seg.alt } : frame]}
+              key={`frames-${resolved[0].snapshot_id}-${idx}`}
+              frames={resolved}
               surface="chat"
             />
           )

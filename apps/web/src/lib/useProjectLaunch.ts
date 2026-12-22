@@ -1,5 +1,6 @@
 "use client"
 
+import type { MediaModality } from "@/lib/composerModels"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { useCallback, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
@@ -22,6 +23,7 @@ export interface LaunchInput {
   mentions: ChatMention[]
   skill?: SkillReference
   chatModel?: string
+  mediaModels?: Record<MediaModality, string>
   reasoningEffort?: ReasoningEffort
   referenceDemoSlug?: string
   templateId?: string
@@ -201,6 +203,7 @@ export function useProjectLaunch() {
               firstMessage: {
                 text,
                 chatModel: input.chatModel,
+                mediaModels: input.mediaModels,
                 reasoningEffort: input.reasoningEffort,
                 mentions,
                 skill: input.skill,

@@ -212,7 +212,7 @@ async def test_selective_music_import_reconciles_searchable_recording(database, 
     async with database() as db:
         created = await seed_default_music(db)
         assert [row.mood for row in created] == ["vlog-nagoya-citypop"]
-        track, = await search_music_library(db, genre="city pop", bpm=116, queries=["Sojourn", "ambient"],
+        track, = await search_music_library(db, genre="city pop", queries=["Sojourn", "ambient"],
                                             categories=["vlog", "cinema"], ids=[str(created[0].id)])
         assert track.id == created[0].id
         assert (tmp_path / "storage" / track.file_path).read_bytes() == sample_bytes
@@ -220,7 +220,10 @@ async def test_selective_music_import_reconciles_searchable_recording(database, 
         assert track.meta["format_kind"] == "arc_90s"
         assert len(track.meta["sections"]) == 4
         assert len(track.meta["waveform_peaks"]) == 72
-        assert track.meta["origin"] == "estimated" and track.meta["beats"]
+        assert track.meta["beat_grid"]["origin"] == "curated_guided"
+        assert track.meta["beat_grid"]["analyzer_version"] == 2
+        assert track.meta["beat_grid"]["beats"]
+        assert "beats" not in track.meta and "bpm" not in track.meta
 
         owner = await _user(database)
         project = await _project(database, owner)
@@ -271,7 +274,7 @@ async def test_music_clips_for_window_source_start_offset_and_wrap():
     assert clips[0].source.source_range.start == 30 * SOURCE_TIMEBASE
     assert clips[0].source.source_range.end == 75 * SOURCE_TIMEBASE
 
-    # 120s source, start at 100s for a 45s video -> [100s, 120s] then wraps to [0s, 25s]
+    # 120s source, start at 100s for a 45s video -> single looping clip [100s, 120s]
     wrapped = music_clips_for_window(
         settings=settings_obj,
         start=0,
@@ -285,8 +288,9 @@ async def test_music_clips_for_window_source_start_offset_and_wrap():
         fade_out_seconds=1.0,
         source_start_ticks=100 * SOURCE_TIMEBASE,
     )
-    assert len(wrapped) == 2
+    assert len(wrapped) == 1
+    assert wrapped[0].object.loop is True
+    assert wrapped[0].range.start == 0
+    assert wrapped[0].range.end == 45 * 3000
     assert wrapped[0].source.source_range.start == 100 * SOURCE_TIMEBASE
     assert wrapped[0].source.source_range.end == 120 * SOURCE_TIMEBASE
-    assert wrapped[1].source.source_range.start == 0
-    assert wrapped[1].source.source_range.end == 25 * SOURCE_TIMEBASE

@@ -5,7 +5,7 @@ license: Proprietary
 metadata:
   version: "1.0.0"
   visibility: internal
-  capabilities: [native_motion_graphics, extract_subject, insert_shape, mixed_real_video]
+  capabilities: [native_motion_graphics, extract_subject, mixed_real_video]
 ---
 
 # 跨源美术与编辑部证据包装工艺（100% 画风中立）

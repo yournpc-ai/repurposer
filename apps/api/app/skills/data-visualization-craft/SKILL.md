@@ -7,7 +7,6 @@ metadata:
   visibility: internal
   capabilities:
     - native_motion_graphics
-    - insert_shape
 ---
 
 # 数据可视化与信息图工艺参考（颜色随项目走，画风自由适配）

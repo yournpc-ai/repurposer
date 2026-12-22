@@ -7,11 +7,18 @@ type RecordValue = Record<string, unknown>
 type Effect = { type: string; enabled?: boolean; params?: Record<string, number> }
 type BusGroup = { bus: Bus; fx_chain: { version: 1; nodes: Effect[] } }
 type GainKey = { sample: number; gain: number; easing: VideoKeyframe["easing"] }
+type PanKey = { sample: number; pan: number; easing: VideoKeyframe["easing"] }
+const tones = ["none", "muffled", "telephone", "warm", "crisp"] as const
+type AudioTone = (typeof tones)[number]
+const energies = ["subtle", "medium", "high", "explosive"] as const
+type AudioEnergy = (typeof energies)[number]
 type AudioEvent = {
   bus: Bus; source_sha256: string; start_sample: number; duration_samples: number
   source_in_sample: number; source_out_sample: number; gain_db: number
   fade_in_samples: number; fade_out_samples: number; ducking: boolean
-  playback_rate?: number; preserve_pitch?: boolean; gain_automation?: GainKey[]
+  playback_rate?: number; preserve_pitch?: boolean; gain_automation?: GainKey[]; pan_automation?: PanKey[]
+  loop?: boolean; pan?: number; pitch_semitones?: number; tone?: AudioTone
+  source_lufs?: number; source_active_db?: number; source_energy?: AudioEnergy; is_ambience?: boolean
 }
 type LoadSource = (digest: string, signal: AbortSignal) => Promise<ArrayBuffer>
 export type FourBusLevelSample = {
@@ -99,11 +106,20 @@ function validGainKey(key: unknown): key is GainKey {
   return kind === "cubic_bezier" && Array.isArray(params) && params.length === 4 && params.every(finite) &&
     params[0] >= 0 && params[0] <= 1 && params[2] >= 0 && params[2] <= 1
 }
+function validPanKey(key: unknown): key is PanKey {
+  if (!fields(key, ["sample", "pan", "easing"]) || !sample(key.sample) ||
+      !finite(key.pan) || key.pan < -1 || key.pan > 1 || !fields(key.easing, ["kind", "params"])) return false
+  const { kind, params } = key.easing
+  if (kind === "hold" || kind === "linear") return params === undefined
+  return kind === "cubic_bezier" && Array.isArray(params) && params.length === 4 && params.every(finite) &&
+    params[0] >= 0 && params[0] <= 1 && params[2] >= 0 && params[2] <= 1
+}
 export function validateAudioEvents(input: unknown): asserts input is AudioEvent[] {
   check(Array.isArray(input), "Invalid audio events")
   for (const event of input) {
     check(fields(event, ["bus", "source_sha256", "start_sample", "duration_samples", "source_in_sample", "source_out_sample",
-      "gain_db", "fade_in_samples", "fade_out_samples", "ducking", "playback_rate", "preserve_pitch", "gain_automation", "source_time_curve"]) &&
+      "gain_db", "fade_in_samples", "fade_out_samples", "ducking", "playback_rate", "preserve_pitch", "gain_automation", "pan_automation", "source_time_curve",
+      "loop", "pan", "pitch_semitones", "tone", "source_lufs", "source_active_db", "source_energy", "is_ambience"]) &&
       busName(event.bus) && digest(event.source_sha256) && sample(event.start_sample) &&
       sample(event.duration_samples) && event.duration_samples > 0 && sample(event.start_sample + event.duration_samples) &&
       sample(event.source_in_sample) && sample(event.source_out_sample) && event.source_out_sample > event.source_in_sample &&
@@ -113,15 +129,26 @@ export function validateAudioEvents(input: unknown): asserts input is AudioEvent
       typeof event.ducking === "boolean", "Invalid audio event")
     check(event.preserve_pitch === undefined || typeof event.preserve_pitch === "boolean", "Invalid pitch setting")
     check(event.playback_rate === undefined || finite(event.playback_rate) && event.playback_rate > 0, "Invalid playback rate")
+    check(event.loop === undefined || typeof event.loop === "boolean", "Invalid loop setting")
+    check(event.pan === undefined || finite(event.pan) && event.pan >= -1 && event.pan <= 1, "Invalid pan setting")
+    check(event.pitch_semitones === undefined || finite(event.pitch_semitones) && event.pitch_semitones >= -12 && event.pitch_semitones <= 12, "Invalid pitch semitones")
+    check(event.tone === undefined || typeof event.tone === "string" && tones.includes(event.tone as AudioTone), "Invalid tone setting")
+    check(event.source_lufs === undefined || finite(event.source_lufs), "Invalid source_lufs")
+    check(event.source_active_db === undefined || finite(event.source_active_db), "Invalid source_active_db")
+    check(event.source_energy === undefined || typeof event.source_energy === "string" && energies.includes(event.source_energy as AudioEnergy), "Invalid source_energy")
+    check(event.is_ambience === undefined || typeof event.is_ambience === "boolean", "Invalid is_ambience setting")
     // A buffer source changes pitch with rate. Time-stretched sources must arrive as baked audio.
     check(event.source_time_curve === undefined && ((event.playback_rate ?? 1) === 1 || event.preserve_pitch === false),
       "Time-stretched audio requires a prepared preview source")
     const keys = event.gain_automation
     check(keys === undefined || Array.isArray(keys) && keys.length > 0 &&
       keys.every((key, i) => validGainKey(key) && (!i || key.sample > keys[i - 1].sample)), "Invalid gain automation")
+    const panKeys = event.pan_automation
+    check(panKeys === undefined || Array.isArray(panKeys) && panKeys.length > 0 &&
+      panKeys.every((key, i) => validPanKey(key) && (!i || key.sample > panKeys[i - 1].sample)), "Invalid pan automation")
   }
   const voice = input.some(e => e.bus === "voice")
-  check(!voice || !input.some(e => e.bus === "music" && e.ducking), "Sidechain ducking requires a prepared preview source")
+  check(!voice || !input.some(e => (e.bus === "music" || e.bus === "foley") && e.ducking), "Sidechain ducking requires a prepared preview source")
 }
 
 // entryUrl has already passed the host's controlled-entry check. Asset paths are
@@ -214,6 +241,30 @@ function applyAutomation(param: AudioParam, keys: GainKey[], at: number, end: nu
   }
 }
 
+function createToneNodes(ctx: AudioContext, tone: AudioTone | undefined): AudioNode[] {
+  if (!tone || tone === "none") return []
+  const biquad = (type: BiquadFilterType, frequency: number, Q: number, gain = 0) => {
+    const f = ctx.createBiquadFilter()
+    f.type = type
+    f.frequency.value = frequency
+    f.Q.value = Q
+    f.gain.value = gain
+    return f
+  }
+  if (tone === "muffled") return [biquad("lowpass", 850, 20 * Math.log10(Math.SQRT1_2))]
+  if (tone === "telephone") {
+    const comp = ctx.createDynamicsCompressor()
+    comp.threshold.value = -20
+    comp.ratio.value = 4
+    comp.attack.value = 0.01
+    comp.release.value = 0.12
+    comp.knee.value = 6
+    return [biquad("highpass", 350, 20 * Math.log10(Math.SQRT1_2)), biquad("lowpass", 3200, 20 * Math.log10(Math.SQRT1_2)), comp]
+  }
+  if (tone === "warm") return [biquad("peaking", 220, 1.2, 2.5), biquad("peaking", 6000, 2, -2.5)]
+  return [biquad("highpass", 120, 20 * Math.log10(Math.SQRT1_2)), biquad("peaking", 5000, 1.6, 2.5)]
+}
+
 /** Create on the initiating playback gesture; prepare() unlocks the context before decoding. */
 export function createFourBusWebAudio(audioBuses: unknown, events: unknown, loadSource: LoadSource, fps?: number): FourBusWebAudio {
   validateAudioBuses(audioBuses)
@@ -226,7 +277,7 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
   let masterAnalyser: { node: AnalyserNode; time: Uint8Array<ArrayBuffer>; freq: Uint8Array<ArrayBuffer>; prevRms: number } | null = null
   const separated = timeline.some(e => e.bus === "voice" || e.bus === "music")
   const buffers = new Map<string, AudioBuffer>()
-  const active = new Map<AudioBufferSourceNode, GainNode[]>()
+  const active = new Map<AudioBufferSourceNode, AudioNode[]>()
   let limiter: WaveShaperNode
   let preparing: Promise<void> | undefined, closing: Promise<void> | undefined
   let playing = false, ready = false
@@ -388,15 +439,25 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
         const rate = e.playback_rate ?? 1, at = Math.max(0, position - e.start_sample)
         const buffer = buffers.get(e.source_sha256)!
         const sourceEnd = Math.min(e.source_out_sample, Math.round(buffer.duration * SAMPLE_RATE))
-        const end = Math.min(e.duration_samples, (sourceEnd - e.source_in_sample) / rate)
+        const segLen = sourceEnd - e.source_in_sample
+        const isLoop = e.loop === true && segLen > 0
+        const end = isLoop ? e.duration_samples : Math.min(e.duration_samples, segLen / rate)
         if (at >= end) continue
         const when = now + Math.max(0, e.start_sample - position) / SAMPLE_RATE
         const length = (end - at) / SAMPLE_RATE
         const source = ctx.createBufferSource()
         source.buffer = buffer
         source.playbackRate.value = rate
+        if (e.pitch_semitones !== undefined && Math.abs(e.pitch_semitones) >= 0.05 && source.detune) {
+          source.detune.value = e.pitch_semitones * 100
+        }
+        if (isLoop) {
+          source.loop = true
+          source.loopStart = e.source_in_sample / SAMPLE_RATE
+          source.loopEnd = sourceEnd / SAMPLE_RATE
+        }
         const trim = ctx.createGain(), fadeIn = ctx.createGain(), fadeOut = ctx.createGain()
-        const gains = [trim, fadeIn, fadeOut]
+        const nodes: AudioNode[] = [...createToneNodes(ctx, e.tone), trim, fadeIn, fadeOut]
         trim.gain.value = dbGain(e.gain_db)
         fadeIn.gain.setValueAtTime(e.fade_in_samples ? Math.min(1, at / e.fade_in_samples) : 1, when)
         if (at < e.fade_in_samples) fadeIn.gain.linearRampToValueAtTime(1, when + (e.fade_in_samples - at) / SAMPLE_RATE)
@@ -408,18 +469,30 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
         if (e.gain_automation) {
           const automation = ctx.createGain()
           applyAutomation(automation.gain, e.gain_automation, at, end, when)
-          gains.push(automation)
+          nodes.push(automation)
+        }
+        if (e.pan_automation && typeof ctx.createStereoPanner === "function") {
+          const panner = ctx.createStereoPanner()
+          applyAutomation(panner.pan, e.pan_automation.map(k => ({ sample: k.sample, gain: k.pan, easing: k.easing })), at, end, when)
+          nodes.push(panner)
+        } else if (e.pan !== undefined && Math.abs(e.pan) >= 0.01 && typeof ctx.createStereoPanner === "function") {
+          const panner = ctx.createStereoPanner()
+          panner.pan.value = Math.max(-1, Math.min(1, e.pan))
+          nodes.push(panner)
         }
         let tail: AudioNode = source
-        for (const gain of gains) tail = tail.connect(gain)
+        for (const node of nodes) tail = tail.connect(node)
         tail.connect(inputs.get(e.bus)!)
         source.onended = () => {
           source.disconnect()
-          gains.forEach(gain => gain.disconnect())
+          nodes.forEach(node => node.disconnect())
           active.delete(source)
         }
-        source.start(when, (e.source_in_sample + at * rate) / SAMPLE_RATE)
-        active.set(source, gains)
+        const startOffset = isLoop
+          ? (e.source_in_sample + ((at * rate) % segLen)) / SAMPLE_RATE
+          : (e.source_in_sample + at * rate) / SAMPLE_RATE
+        source.start(when, startOffset)
+        active.set(source, nodes)
         source.stop(when + length)
       }
     } catch (error) {

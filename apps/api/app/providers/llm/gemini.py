@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import AsyncIterator
 from typing import Any, TypeVar
 
 import httpx
@@ -31,7 +32,6 @@ from app.providers.llm.base import (
 )
 from app.providers.llm.openai_chat import (
     _ToolCallAccumulator,
-    _iter_sse_json,
     _pooled_client,
     _raise_for_status,
     _retryable_provider_error,
@@ -127,6 +127,25 @@ def _map_gemini_reasoning_effort(effort: str | None) -> str | None:
     if effort in {"xhigh", "max"}:
         return "high"
     return None
+
+
+async def _iter_sse_json(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
+    """Yield decoded JSON objects from an OpenAI-compatible SSE response stream."""
+    async for raw_line in response.aiter_lines():
+        line = raw_line.strip()
+        if not line or line.startswith(":") or not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if not payload:
+            continue
+        if payload == "[DONE]":
+            break
+        try:
+            event = json.loads(payload)
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"Malformed Gemini SSE JSON chunk: {exc}") from exc
+        if isinstance(event, dict):
+            yield event
 
 
 def _project_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -431,7 +450,7 @@ class GeminiClient:
             tools=tools,
             tool_choice=tool_choice,
         )
-        call_id = trace_start(payload, "generate_with_tools", provider="gemini", model=self.model)
+        call_id = trace_start(payload, "generate_with_tools", provider=self.provider, model=self.model)
         t0 = time.monotonic()
         try:
             async with _pooled_client() as client:
@@ -443,10 +462,10 @@ class GeminiClient:
                 )
                 _raise_for_status(response, provider="Gemini")
                 data = response.json()
-        except Exception as exc:
-            trace_finish(call_id, provider="gemini", model=self.model, error=exc)
+        except BaseException as exc:
+            trace_finish(call_id, provider=self.provider, model=self.model, error=exc)
             raise
-        trace_finish(call_id, provider="gemini", model=self.model, response=data)
+        trace_finish(call_id, provider=self.provider, model=self.model, response=data)
         await _record_usage(data.get("usage"), model=self.model)
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}

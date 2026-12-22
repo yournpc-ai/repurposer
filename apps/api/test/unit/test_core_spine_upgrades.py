@@ -72,8 +72,8 @@ def test_custom_sound_graph_normalization_and_batch_args():
 
     batch = TrackEdit[GenerateSfxArgs](
         items=[
-            GenerateSfxArgs(graph=raw_graph, label="Metal Crash", align_peak_at_seconds=3.45, gain_db=-10.0),
-            GenerateSfxArgs(sfx_id="dsp_select_tick", place_at_seconds=4.10, gain_db=-14.0),
+            GenerateSfxArgs(graph=raw_graph, label="Metal Crash", at_seconds=3.45, anchor="peak", gain_db=-10.0),
+            GenerateSfxArgs(sfx_id="dsp_select_tick", at_seconds=4.10, anchor="onset", gain_db=-14.0),
         ]
     )
     assert len(batch.items) == 2
@@ -250,7 +250,6 @@ def test_tool_schemas_and_trace_debug_telemetry():
 
     # 2. Verify structured trace debug extraction for preview, insert_program, insert_sfx
     prog_params = ProgramArgs(
-        kind="html",
         start_seconds=0,
         end_seconds=3,
         source=(
@@ -267,9 +266,10 @@ def test_tool_schemas_and_trace_debug_telemetry():
         items=[
             GenerateSfxArgs(
                 graph={"durationMs": 300, "layers": [{"kind": "modal", "freqStart": 500, "ratios": [1, 2.76], "gain": 0.8, "envelope": {"attackMs": 1, "decayMs": 120}}]},
-                align_peak_at_seconds=1.5,
+                at_seconds=1.5,
+                anchor="peak",
             ),
-            GenerateSfxArgs(sfx_id="dsp_select_tick", place_at_seconds=2.0),
+            GenerateSfxArgs(sfx_id="dsp_select_tick", at_seconds=2.0, anchor="onset"),
         ]
     )
     sfx_dbg = _tool_span_debug("insert_sfx", sfx_batch, {})

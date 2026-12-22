@@ -329,18 +329,17 @@ def test_alpha_bbox_and_tight_crop_and_hud_stage_note():
 
     content, _ = _sample_video_composition()
     # Add a second track with post_process_bypass=True and move the first clip above it
-    from app.editing.schemas import ShapeObject, Track
+    from app.editing.schemas import ProgramObject, Track
+    hud_src = 'export function render(){return "<div style=\\"width:100%;height:100%;border:8px solid #FF0000\\"></div>"}'
     bypass_clip = Clip(
         clip_id="hud_border",
         range=TimeRange(start=0, end=3000),
-        object=ShapeObject(
-            kind="shape",
+        object=ProgramObject(
+            kind="program",
             object_id="obj_hud",
-            shape="rect",
+            source=hud_src,
+            sha256="a" * 64,
             layout=LayoutBox(x=0, y=0, width=1920, height=1080),
-            fill=None,
-            stroke="#FF0000",
-            stroke_width=8,
             post_process_bypass=True,
         ),
     )

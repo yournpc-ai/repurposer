@@ -68,7 +68,7 @@ c.font = '600 ' + fitted + 'px Inter'
 
 ## 四、原生 `TextObject` vs `ProgramObject` 分工与避坑底线
 
-- **能留原生 `TextObject` 就留原生**（品牌落版、单句主标、镂空遮罩源 `matte`、曲线路径字 `text_path`），方便用户直接改字；
+- **能留原生 `TextObject` 就留原生**（品牌落版、单句主标、镂空遮罩源 `matte`），方便用户直接改字；曲线路径字、霓虹/铬金等花字艺术排印统一交由 `insert_program`（HTML/CSS/SVG）；
 - **强动力学文字编排**（高频词际撞击、逐字可变字重波浪、老虎机滚轮、穿字母中空放大、90° 追字大画布、多行交错描边文字墙、3D 文字雕塑）用全屏一等 `ProgramObject(html / svg / canvas2d / webgl)` 精细逐帧渲染；
 - **工程提示**：
   1. 原生 `TextObject` 多行等大堆叠巨字（如 `MAKE\nTHINGS\nMOVE.`）**必须显式传 `secondary_line_scale: 1.0`**，否则预设默认 `0.72` 会把第 2/3 行缩成小副标题；

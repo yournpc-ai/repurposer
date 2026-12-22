@@ -1,6 +1,7 @@
 """Native project editor turn, grounded context assembly and tool execution."""
 
 import json
+import math
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -119,7 +120,7 @@ _APPROVAL_INVITE_RE = re.compile(
     re.IGNORECASE,
 )
 _PRE_APPROVAL_PRODUCTION_TOOLS = frozenset(
-    {"insert_visual", "insert_program", "insert_text", "insert_shape", "export_video"}
+    {"insert_visual", "insert_program", "insert_text", "export_video"}
 )
 
 
@@ -767,7 +768,7 @@ class PlanTurn:
             return ToolObservation("Report the confirmation status directly in the reply, without calling another tool.", ok=False)
         if getattr(self, "creative_review", None):
             from app.chat.creative_review import production_error, record_decision
-            if name in {"render_style_frame", "read_style_frame"}:
+            if name in {"render_style_frames", "read_style_frame"}:
                 from app.chat.style_frames import execute_style_frame
                 return await execute_style_frame(self, params)
             if name == "record_creative_decision":
@@ -1111,9 +1112,30 @@ class PlanTurn:
             await db.commit()
 
 
-    async def _hydrate_option_audio(self, options: list) -> tuple[list, str | None]:
-        """Validate ownership/visibility of audio_ref on ask_user options and attach playable URLs."""
+    async def _hydrate_option_audio(
+        self, options: list, *, input_kind: str = "choice"
+    ) -> tuple[list, str | None]:
+        """Enforce audio_ref isolation by input_kind and hydrate TOS preview metadata."""
         refs = [opt.audio_ref for opt in options if getattr(opt, "audio_ref", None) is not None]
+        if refs and input_kind not in {"music", "voice"}:
+            return (
+                [],
+                "Do not mix audio_ref into a normal 'choice' or 'upload' question. "
+                "Keep visual/narrative direction separate, and put music or voice audition "
+                "in its own dedicated item with input_kind='music' (or input_kind='voice').",
+            )
+        if input_kind == "music" and any(ref.kind != "music" for ref in refs):
+            return (
+                [],
+                "input_kind='music' only accepts audio_ref with kind='music' "
+                "(plus optional non-audio choices such as custom score or no music).",
+            )
+        if input_kind == "voice" and any(ref.kind != "voice" for ref in refs):
+            return (
+                [],
+                "input_kind='voice' only accepts audio_ref with kind='voice' "
+                "(plus optional non-audio choices such as designing a new voice).",
+            )
         if not refs:
             return options, None
         from app.models.schemas import OptionAudioPreview
@@ -1163,21 +1185,65 @@ class PlanTurn:
                 url = storage.public_url(track.file_path)
                 if not url:
                     return [], f"audio_ref music {ref.id} has no playable preview URL."
+                meta = track.meta if isinstance(track.meta, dict) else {}
+                start_seconds = 0.0
+                raw_sections = meta.get("sections")
+                if isinstance(raw_sections, list):
+                    for section in raw_sections:
+                        if not isinstance(section, dict) or section.get("recommended") is not True:
+                            continue
+                        raw_start = section.get("start_seconds")
+                        if (
+                            isinstance(raw_start, (int, float))
+                            and not isinstance(raw_start, bool)
+                            and math.isfinite(float(raw_start))
+                            and float(raw_start) >= 0.0
+                        ):
+                            start_seconds = float(raw_start)
+                            break
+                raw_peaks = meta.get("waveform_peaks")
+                peaks = (
+                    [
+                        round(max(0.0, min(1.0, float(v))), 4)
+                        for v in raw_peaks
+                        if isinstance(v, (int, float))
+                        and not isinstance(v, bool)
+                        and math.isfinite(float(v))
+                    ][:72]
+                    if isinstance(raw_peaks, list)
+                    else []
+                )
+                title_zh = meta.get("title_zh")
+                title = (
+                    title_zh
+                    if isinstance(title_zh, str) and title_zh.strip()
+                    else None
+                ) or track.title
                 preview = OptionAudioPreview(
                     kind="music",
                     id=str(track.id),
                     url=url,
+                    title=title,
                     duration_seconds=track.duration_seconds if isinstance(track.duration_seconds, int) else None,
+                    start_seconds=start_seconds,
+                    peaks=peaks or None,
                 )
                 hydrated.append(opt.model_copy(update={"audio": preview}))
             else:
                 voice = voice_by_id.get(ref.id)
                 if voice is None:
                     return [], f"audio_ref voice {ref.id} is not accessible; call search_voices first and pass a valid voice_id."
+                key = voice.preview_audio_key or voice.reference_audio_key
+                url = storage.public_url(key) if key else None
+                if not url:
+                    return [], f"audio_ref voice {ref.id} has no playable TOS preview URL."
                 preview = OptionAudioPreview(
                     kind="voice",
                     id=str(voice.id),
-                    url=f"/api/v1/voices/{voice.id}/audio",
+                    url=url,
+                    title=voice.name,
+                    start_seconds=0.0,
+                    peaks=None,
                 )
                 hydrated.append(opt.model_copy(update={"audio": preview}))
         return hydrated, None
@@ -1204,7 +1270,9 @@ class PlanTurn:
             params.brief, params.material_text, getattr(params, "material_urls", None),
         )
         if params.options:
-            hydrated_opts, audio_err = await self._hydrate_option_audio(params.options)
+            hydrated_opts, audio_err = await self._hydrate_option_audio(
+                params.options, input_kind=params.input_kind
+            )
             if audio_err:
                 return audio_err
             params = params.model_copy(update={"options": hydrated_opts})
@@ -1228,7 +1296,9 @@ class PlanTurn:
             hydrated_group = []
             for item in group_items:
                 if item.options:
-                    h_opts, audio_err = await self._hydrate_option_audio(item.options)
+                    h_opts, audio_err = await self._hydrate_option_audio(
+                        item.options, input_kind=item.input_kind
+                    )
                     if audio_err:
                         return audio_err
                     item = item.model_copy(update={"options": h_opts})
@@ -1470,12 +1540,15 @@ class PlanTurn:
                     review.composition_id = review.basis.composition_id = UUID(base["composition_id"])
                     review.version_id = UUID(base["composition_version_id"])
                 await ensure_current_opening(self.db, await self.db.get(Message, self.turn_id))
+                unpublished = getattr(self, "unpublished_frames", None) or (
+                    [self.unpublished_frame] if getattr(self, "unpublished_frame", None) else []
+                )
                 if (
-                    getattr(self, "unpublished_frame", None)
+                    unpublished
                     and not params.frame_ids
                     and not getattr(self, "frame_failed", False)
                 ):
-                    params = params.model_copy(update={"frame_ids": [self.unpublished_frame]})
+                    params = params.model_copy(update={"frame_ids": list(unpublished)})
                 material = await proposal_material(self.db, self.project, self.turn_id, review, params)
             if error := self._document_error_for_proposal(params):
                 raise ValueError(error)
@@ -1501,6 +1574,7 @@ class PlanTurn:
             "block": block, "params": params, "material": material,
         }
         self.unpublished_frame = None
+        self.unpublished_frames = []
         self._missing_document = False
         receipt = {
             "ok": True, "document_id": doc_id, "document_link": link,
@@ -1915,6 +1989,7 @@ async def run_plan_turn(
     on_reasoning=None,
     on_phase=None,
     on_tool_call=None,
+    on_tool_stream=None,
     on_tool_ready=None,
     on_interim_prose=None,
     on_loop_event=None,
@@ -2238,8 +2313,8 @@ async def run_plan_turn(
         if turn.pending_q is None:
             hidden_tools.add("resolve_pending_question")
         if (turn._timeline_has_clips or (turn.creative_review and turn.creative_review.can_make)
-                or len(getattr(turn, "frame_candidates", ())) >= 3):
-            hidden_tools.add("render_style_frame")
+                or len(getattr(turn, "frame_candidates", ())) >= 6):
+            hidden_tools.add("render_style_frames")
         if turn.creative_review and turn.creative_review.status == "edit" and not turn.creative_review.pending:
             hidden_tools.add("record_creative_decision")
         if hidden_tools:
@@ -2286,6 +2361,7 @@ async def run_plan_turn(
         on_delta=on_delta,
         on_reasoning=on_reasoning,
         on_tool_call=on_tool_call,
+        on_tool_stream=on_tool_stream,
         on_tool_ready=on_tool_ready,
         on_interim_prose=interim_prose_hook,
         on_loop_event=on_loop_event,

@@ -71,7 +71,7 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
         PerceptionTool(
             name="search_music",
             description=(
-                "按风格、情绪、标签或关键词复用优先检索永久 Music 曲库（含平台与用户自有曲目），支持 queries、categories、ids 批量过滤。返回可复用的 music_id（非 Asset ID），可直接传给 insert_audio 的 music_id 或在 ask_user 选项中通过 audio_ref={kind:'music', id:music_id} 让用户内联试听选择。"
+                "按风格、情绪、标签、texture_family、voice_friendly 或关键词复用优先检索永久 Music 曲库（含平台与用户自有曲目），自动降权近期其他工程用过的曲目以提升多样性。返回可复用的 music_id（非 Asset ID）、texture_family、voice_friendly 和 sections，可直接传给 insert_audio 的 music_id + start_section/align_section_at，或在 ask_user 的独立 input_kind='music'（slot='music'）问题项中附 audio_ref={kind:'music', id:music_id} 供专属波形试听（严禁混入普通 choice 题）。客观批判审视默认曲库：若曲目贴合度不足，主动向用户说明差距并在同一 music 题内把「定制原创配乐（推荐）」设为 recommended_id（开工后调 generate_music 创作原创纯器乐，自动入库跨片复用）。"
             ),
             params_model=SearchMusicParams,
             execute=executes.search_music,
@@ -80,7 +80,7 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
         PerceptionTool(
             name="search_voices",
             description=(
-                "按语言、风格预设、音色气质或关键词复用优先检索永久音色库（voices 表与已验证系统音色）。配音或设计新音色前先调用，优先复用已有 voice_id；需要用户试听比较时在 ask_user 选项中附带 audio_ref={kind:'voice', id:voice_id}；没有合适音色可先提音色方向，获准制作或明确单项委托后才可设计音色。"
+                "按语言、风格预设、音色气质或关键词复用优先检索永久音色库（voices 表与已验证系统音色）。配音或设计新音色前先调用，优先复用已有 voice_id；需要用户试听比较时放在 ask_user 的独立 input_kind='voice'（slot='voice_requirements'）问题项中附 audio_ref={kind:'voice', id:voice_id}（严禁混入普通 choice 题），可并列「设计新音色」等非音频动作选项；没有合适音色可先提音色方向，获准制作或明确单项委托后才可设计音色。"
             ),
             params_model=SearchVoicesParams,
             execute=executes.search_voices,

@@ -1,3 +1,4 @@
+import type { MediaModality } from "@/lib/composerModels"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import type { ChatMention } from "@/lib/mentions"
 import type { ChatAttachment } from "@/lib/types"
@@ -12,6 +13,7 @@ export interface FirstMessageHandoff {
   skillOption?: SkillOption
   personaId?: string
   chatModel?: string
+  mediaModels?: Record<MediaModality, string>
   reasoningEffort?: ReasoningEffort
   templateId?: string
   templateVersionId?: string

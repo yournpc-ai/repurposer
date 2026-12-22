@@ -22,17 +22,15 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 | `apps/render/src/server.ts` / `video/` | `/render`、`/prepare-export`、`/preview`、`/preview-frames`、`/runtime-bundle`、`/audit-program`（AST 静态审计 + 常驻真 Chrome 3 帧冒烟）与 `/upload`、场景分片缓存、四总线音频混音与无损 MP4 `attached_pic` 封面写入 |
 | `apps/api/app/pipeline/rendering.py` / `render_probe.py` / `export_jobs.py` | 编排、探测、围栏、缓存重传与结果落库 |
 
-### 确定性代码动效（`ProgramObject`）
+### 确定性代码动效（单一全能 HTML `ProgramObject` 舞台）
 
-代码动画优先用 Motion。用 `ctx.libs.motion` 或从 `motion` 具名导入[可采样函数](../apps/render/src/html-runtime/programs/motion.ts)，将计算结果交给 HTML、SVG、Canvas、D3 或 Three.js。宿主控制播放与跳帧，沙箱不开放自走的 `animate()` 和帧调度器。
+代码动画统一运行于单一全能 HTML `<div>` 舞台（已移除 `program_kind` 四分与 `ShapeObject`），以纯函数 `export function render(ctx)`（兼容顶层 `function render(ctx)`）按片段局部时钟 `ctx.localTime` 采样绘制。`ctx` 暴露轻量封装 `ctx.spring(delaySec?, opts?)`、`ctx.mixColor(from, to, p)`、`ctx.keyframes(times, values, opts?)`、影棚级 Three.js 封装 `ctx.getThreeRenderer(canvasOrOpts?, opts?)` + `ctx.createStudioEnv(renderer)`，以及完整 `ctx.libs.motion` / `ctx.libs.d3` / `ctx.libs.rough`（60fps 需固定整数 `seed`）/ `ctx.libs.THREE` / `ctx.libs.RoomEnvironment`；[完整 Motion 导出列表](../apps/render/src/html-runtime/programs/motion.ts)。编译器经 `heavy3d.ts` AST 自动识别 WebGL/Three.js 场景并切换 `heavy_3d` 资源策略。宿主控制播放与跳帧，沙箱不开放自走的 `animate()` 和帧调度器。
 
 ```js
-import { transform, easeOut, spring } from "motion"
-const slide = transform([0, 0.5], [40, 0], { ease: easeOut })
-const settle = spring({ keyframes: [0.96, 1], stiffness: 160, damping: 20 })
-export function render({ localTime, root }) {
-  const scale = settle.next(localTime * 1000).value
-  root.innerHTML = `<div style="transform:translateY(${slide(localTime)}px) scale(${scale})">Luma</div>`
+export function render(ctx) {
+  const s = ctx.spring(0.05, { stiffness: 180, damping: 20 })
+  const bg = ctx.mixColor("#F1EDE2", "#FF4B2B", ctx.keyframes([0, 0.5], [0, 1]))
+  ctx.root.innerHTML = `<div style="background:${bg};transform:scale(${0.92 + 0.08 * s})">Luma</div>`
 }
 ```
 
@@ -40,21 +38,21 @@ export function render({ localTime, root }) {
 
 `insert_program` 在视觉轨道创建代码动效片段，`layer` 控制叠放位置。原位修改传真实 `clip_id`。片段支持与实拍/图片相同的 `set_mask`、`set_transition`、`set_color_grade`、`animate_object` 与 `set_layer_order`。
 
-- **编辑态毫秒级静态 + 常驻真 Chrome 3 帧冒烟审计**：写入版本前调用 `POST /audit-program` 先做 AST 静态安全检查（禁止 `Math.random`/`Date`/`performance`/`fetch` 等非确定性源），再在常驻热 Chromium 池（`chrome-pool.ts` 随服务启动预热，按请求隔离 `BrowserContext` 并行执行）中真实编译离线 Tailwind CSS v4 与 `@theme` token 并渲染 `localFrame = 0 / mid / end` 3 帧，完整支持真实 DOM（`querySelector`/`SVG`/`Canvas2D`/`WebGL`）并校验中点非空输出；通过即签发 SHA-256 并保存不可变版本。
+- **编辑态毫秒级静态 + 常驻真 Chrome 3 帧冒烟与 `<canvas>` 探针审计**：写入版本前调用 `POST /audit-program` 先做 AST 静态安全检查（禁止 `Math.random`/`Date`/`performance`/`fetch` 等非确定性源），再在常驻热 Chromium 池（`chrome-pool.ts` 随服务启动预热，按请求隔离 `BrowserContext` 并行执行）中按需编译离线 Tailwind CSS v4（无 `class=`/`className=` 时快速跳过）与 `@theme` token 并渲染 `localFrame = 0 / mid / end` 3 帧，完整支持真实 DOM/SVG/Canvas2D/WebGL，校验中点非空并在存在 `<canvas>` 时采样 32×18 像素确认非全黑/非空白；通过即签发 SHA-256 并保存不可变版本。
 - **预览/导出态统一 HTML 运行时与离线 Tailwind v4**：`ProgramObject` 与离线编译的按需 Tailwind CSS v4 工具类及项目 `@theme` token（`bg-bg`、`bg-surface`、`text-ink`、`text-muted`、`text-accent`、`text-accent-secondary`、`border-line`、`font-display`、`font-sans`）一并内联进 `runtime-bundle` 沙箱，入口提供片段局部时钟（`localTime`、`localFrame`、`localDurationFrames`、`localProgress`、`ctx2d`、`el`）与全局绝对帧时钟，预览与 CDP 导出像素级一致。
 
 ## 3. video-spec 字段契约
 
 字段与类型由 `packages/video-spec/src/schema.ts` 和 API 编译器定义。时间、画幅、动画、图像、纯色彩调色（`color_grade`：`s_curve`/`shadows_tint`/`highlights_tint` 等）、独立正交后处理光学与物理介质栈（`post_process`：`bloom`/`bloom_threshold`/`anamorphic_streak`/`anamorphic_tint`/`halation`/`chromatic_aberration`/`grain`/`vignette`/`surface_texture`/`surface_opacity`/`caption_scope` 与单层 `post_process_bypass`）、调整层（`adjustment`）、跨层轨道遮罩（`mask.shape="matte"`）、声画交错（`audio_lead_seconds`/`audio_trail_seconds`）、一等代码动效（`program`）与音轨均由该合同定义；预览按确切版本切片。spec 只含最终合成需要的固定数据与媒体引用，不含业务数据库引用、生成请求或预签名上传控制字段。
 
-**网页证据与独立封面制品**：网页采集直接提取页面原生 `<video>`、保留 Alpha 的 `<img>`/`<picture>`、高倍栅格化官方 `<svg>` 与状态截屏，全部冻结为普通 `ImageObject` / `VideoObject`（视觉轨道收敛为 6 个正交对象，`video-spec` 不含特殊网页对象）。导出支持随 `export_video(cover_frame | cover_snapshot_id)` 附带独立封面 PNG：API 通过 `/preview-frames`（`picture_only=true`）按成片画幅与项目 `@theme` 渲染封面 PNG 并保存至 `Output.files.poster` 与 `Output.publishing.cover_image_url`，Renderer 在最终 MP4 混流后以 `-c:v:0 copy -c:a copy -disposition:v:1 attached_pic` 无损写入文件头封面轨（不重编码、不影响 `0:00` 正常开播）。
+**视觉对象收敛、真 3D 时间线舞台与独立封面制品**：视觉轨道收敛为 **5 个正交对象**（`video`、`image`、`text`、`program`、`adjustment`；彻底退役 `ShapeObject` 与 `WebObject`），统一支持通用 `blur_px`（`filter.blur` 动画）与 `transform.z`/`camera.z` 真 3D 空间穿镜。网页采集直接提取页面原生 `<video>`、保留 Alpha 的 `<img>`/`<picture>`、高倍栅格化官方 `<svg>` 与状态截屏，全部冻结为普通 `ImageObject` / `VideoObject`。导出支持随 `export_video(cover_frame | cover_snapshot_id)` 附带独立封面 PNG：API 通过 `/preview-frames`（`picture_only=true`）按成片画幅与项目 `@theme` 渲染封面 PNG 并保存至 `Output.files.poster` 与 `Output.publishing.cover_image_url`，Renderer 在最终 MP4 混流后以 `-c:v:0 copy -c:a copy -disposition:v:1 attached_pic` 无损写入文件头封面轨（不重编码、不影响 `0:00` 正常开播）。
 
 
 ## 4. 预览
 
 **网页像素读取**　Live 入口保持不透明来源和 `sandbox="allow-scripts"`。使用已获授权的包内图片与视频，先设置匿名跨域模式再赋予资源地址。图片解码后用独立画布试读，避免画到主画布后才发现无法取像素，致使作者程序走备用绘制。点击取样失败时不扩大权限。复验同时看实际网页截图、原尺寸画布和同一工程帧号的服务端结果。动作需覆盖起、中、止。
 
-提案静帧沿用 `/preview-frames`。仅[风格帧调用方](../apps/api/app/tools/video/style_frames.py)传 `picture_only=true`、第 0 帧和最长边 1920，跳过音频总线。按拟用画幅在本地时刻零摆好姿态，影片预计时点另存。沿用程序审计和资源打包，解码校验 PNG 尺寸并拒绝空白或原字节复制。无须创建时间线、缓存一次完整预览或启动导出。普通预览与审片保持原有视听路径。
+提案静帧沿用 `/preview-frames`（由 `render_style_frames(width, height, style?, frames=[1..6])` 在单次调用内并发执行），传 `picture_only=true`、第 0 帧和最长边 1920，跳过音频总线，并支持显式透传 `style`（`theme`/`canvas_bg`/`accent_color`/`backdrop_style`）以正确渲染浅色/暖纸 `@theme` 风格帧；独立审片的疑点补帧同样传 `picture_only=true` 并附带每帧只读 `dom_telemetry`（小字/裁切/文字重叠/前景占比）。按拟用画幅在本地时刻零摆好姿态，影片预计时点另存。沿用程序审计和资源打包，解码校验 PNG 尺寸并拒绝空白或原字节复制。无须创建时间线、缓存一次完整预览或启动导出。普通预览与审片保持原有视听路径。
 
 `POST /runtime-bundle` 接受含不可变版本身份的 `{spec, audio_buses?}`，成功返回 201，以及 `entry_url`、`manifest_url`、`composition_id`、`version_id`、`content_digest`、`runtime_digest`。相对 URL 以渲染服务为基址。Web 宿主以 HTTPS 和 `<iframe sandbox="allow-scripts">` 加载入口，等待 `rookie-runtime-v1` 的 `ready` 后发送带版本、摘要与请求 ID 的消息。包按清单提供资源，24 小时后失效。用 `ROOKIE_PREVIEW_PARENT_ORIGIN` 固定父页来源，用 `ROOKIE_PREVIEW_MEDIA_ORIGINS` 指定允许暂存的 HTTPS 媒体来源（逗号分隔）。本机 `pnpm dev` 优先采用进程或根目录 `.env` 中显式配置的来源列表，显式空值仍禁止远程来源。未设置时只取 `S3_PUBLIC_URL` 的源。工作台从清单的 `output.fps` 读取版本帧率，实际播放流畅度还取决于浏览器和设备。
 

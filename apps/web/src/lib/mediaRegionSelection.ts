@@ -23,8 +23,15 @@ export interface MediaRegionSelection {
   viewportRect: PixelRect
 }
 
+export const REGION_DRAG_THRESHOLD_PX = 6
+
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value))
+
+export function formatRegionPixelTag(region: MediaRegionSelection): string {
+  const { x, y, width, height } = region.sourceRect
+  return `${Math.round(width)}×${Math.round(height)} (${Math.round(x)},${Math.round(y)})`
+}
 
 /** The actual object-contain content box inside a media element. */
 export function videoContentRect(container: PixelSize, source: PixelSize): PixelRect {
@@ -90,6 +97,32 @@ export function makeMediaRegionSelection({
     normalizedRect,
     viewportRect: boundedViewport,
   }
+}
+
+/** Convert one clicked point into a compact source-pixel focal box centered on the point. */
+export function makeMediaPointSelection({
+  point,
+  viewportSize,
+  sourceSize,
+  mediaTimeSeconds,
+}: {
+  point: { x: number; y: number }
+  viewportSize: PixelSize
+  sourceSize: PixelSize
+  mediaTimeSeconds: number
+}): MediaRegionSelection {
+  const boxSize = Math.max(4, Math.min(viewportSize.width, viewportSize.height) * 0.02)
+  const half = boxSize / 2
+  const width = Math.min(boxSize, viewportSize.width)
+  const height = Math.min(boxSize, viewportSize.height)
+  const x = clamp(point.x - half, 0, Math.max(0, viewportSize.width - width))
+  const y = clamp(point.y - half, 0, Math.max(0, viewportSize.height - height))
+  return makeMediaRegionSelection({
+    viewportRect: { x, y, width, height },
+    viewportSize,
+    sourceSize,
+    mediaTimeSeconds,
+  })
 }
 
 export function formatMediaTimeMs(value: number): string {

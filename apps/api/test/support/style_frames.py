@@ -11,24 +11,30 @@ from test.support.chat_http import tool
 def drawing(portrait=False, color="#275e68", asset=None, intent="00:01 · Last light"):
     w, h = (540, 960) if portrait else (960, 540)
     source = """
-export function render({ctx2d: c, width: w, height: h, assetMeta}) {
+export function render({root, width: w, height: h, assetMeta}) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const c = cv.getContext('2d');
   c.fillStyle = 'COLOR'; c.fillRect(0, 0, w, h);
   c.fillStyle = '#efca82'; c.beginPath(); c.arc(w*.65,h*.43,w*.16,0,Math.PI*2); c.fill();
   c.strokeStyle = '#fff'; c.lineWidth = 3; c.strokeRect(12,12,w-24,h-24);
   IMAGE
+  root.append(cv);
 }""".replace("COLOR", color).replace(
         "IMAGE", f"c.drawImage(assetMeta['{asset}'].image, 30, 30, 120, 80);" if asset else ""
     )
     return tool(
-        "render_style_frame",
+        "render_style_frames",
         {
             "width": w,
             "height": h,
-            "at_seconds": 1.5,
-            "intent": intent,
-            "kind": "canvas2d",
-            "asset_ids": [str(asset)] if asset else [],
-            "source": source,
+            "frames": [
+                {
+                    "at_seconds": 1.5,
+                    "intent": intent,
+                    "asset_ids": [str(asset)] if asset else [],
+                    "source": source,
+                }
+            ],
         },
     )
 

@@ -6,6 +6,7 @@ import type {
   OscillatorLayer,
   ReflectionTap,
   SoundGraph,
+  SoundMaterial,
   SoundParamSpec,
   SoundRecipeCatalogEntry,
 } from "./types.js";
@@ -668,12 +669,77 @@ const instruments = [
     ]),
 ];
 
-export const INTERNAL_SOUND_RECIPES: Readonly<Record<string, InternalSoundRecipe>> = {
-  whoosh: WHOOSH_RECIPE,
-  impact: IMPACT_RECIPE,
-  click: CLICK_RECIPE,
-  riser: RISER_RECIPE,
-  stinger: STINGER_RECIPE,
-  swoosh_cut: SWOOSH_CUT_RECIPE,
-  ...Object.fromEntries([...instruments, ...additionalRecipes].map(recipe => [recipe.catalog.id, recipe])),
+const MATERIAL_BY_ID: Readonly<Record<string, SoundMaterial>> = {
+  pulse_bed: "ambience_bed",
+  drop_vacuum: "air_transition",
+  title_shimmer: "air_transition",
+  motion_drawer_open: "air_transition",
+  motion_drawer_close: "air_transition",
+  nav_forward: "air_transition",
+  nav_back: "air_transition",
+  title_slam: "sub_cinematic",
+  tension_heartbeat: "sub_cinematic",
+  tension_radar: "digital_ui",
+  tension_clock: "organic_percussion",
+  trans_shutter: "organic_percussion",
+  page_turn: "organic_percussion",
+  stinger_marimba: "organic_percussion",
+  tap_wood: "organic_percussion",
+  tap_soft: "organic_percussion",
+  type_mech_thock: "organic_percussion",
+  type_soft_key: "organic_percussion",
+  type_enter: "organic_percussion",
+  type_backspace: "organic_percussion",
+  drag_drop: "organic_percussion",
+  click: "digital_ui",
+  toggle_on: "digital_ui",
+  toggle_off: "digital_ui",
+  toggle_magnetic: "digital_ui",
+  select_tick: "digital_ui",
+  select_lock: "digital_ui",
+  nav_tab: "digital_ui",
+  drag_snap: "digital_ui",
+  pop_crisp: "organic_percussion",
+  pop_droplet: "organic_percussion",
 };
+
+function resolveMaterial(catalog: SoundRecipeCatalogEntry): SoundMaterial {
+  const explicit = MATERIAL_BY_ID[catalog.id];
+  if (explicit) return explicit;
+  switch (catalog.category) {
+    case "ambience": return "ambience_bed";
+    case "whooshes":
+    case "risers":
+    case "transitions": return "air_transition";
+    case "impacts":
+    case "drops": return "sub_cinematic";
+    case "glitches":
+    case "system":
+    case "progress": return "digital_ui";
+    case "type": return "organic_percussion";
+    default: return "harmonic_ui";
+  }
+}
+
+function withMaterial(recipe: InternalSoundRecipe): InternalSoundRecipe {
+  return {
+    catalog: {
+      ...recipe.catalog,
+      material: recipe.catalog.material ?? resolveMaterial(recipe.catalog),
+    },
+    buildGraph: recipe.buildGraph,
+  };
+}
+
+export const INTERNAL_SOUND_RECIPES: Readonly<Record<string, InternalSoundRecipe>> = Object.fromEntries(
+  [
+    WHOOSH_RECIPE,
+    IMPACT_RECIPE,
+    CLICK_RECIPE,
+    RISER_RECIPE,
+    STINGER_RECIPE,
+    SWOOSH_CUT_RECIPE,
+    ...instruments,
+    ...additionalRecipes,
+  ].map((recipe) => [recipe.catalog.id, withMaterial(recipe)]),
+);

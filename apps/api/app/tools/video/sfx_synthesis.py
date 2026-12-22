@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from app.providers import storage
 from app.config import settings
-from app.editing.catalog import build_custom_sound_spec, build_sound_spec, sound_spec_digest
+from app.editing.catalog import SOUND_RECIPE_CATALOG, build_custom_sound_spec, build_sound_spec, sound_spec_digest
 from app.editing.sources import register_snapshot
 from app.editing.timing import SOURCE_TIMEBASE, quantize_ticks
 from app.models.database import AsyncSessionLocal
@@ -69,7 +69,7 @@ async def _find_cached_sfx(
     analysis_ref = meta.get("analysis_ref")
     if not isinstance(analysis_ref, dict) or not analysis_ref:
         return None
-    acoustics = origin.get("acoustics") or {}
+    acoustics = meta.get("acoustics") or origin.get("acoustics") or {}
     return {
         "snapshot": {"snapshot_id": str(snap.id), "digest": snap.digest},
         "audio_snapshot_id": str(snap.id),
@@ -154,7 +154,42 @@ async def _synthesize_and_persist(
         )
         * SOURCE_TIMEBASE
     )
-    acoustics = rendered["acoustics"]
+    from app.tools.music.loudness import measure_audio_acoustics
+
+    raw_acoustics = dict(rendered["acoustics"] or {})
+    recipe_meta = SOUND_RECIPE_CATALOG.get(spec["recipe_id"]) or {}
+    measured = await asyncio.to_thread(measure_audio_acoustics, wav_bytes)
+    acoustics = {
+        **raw_acoustics,
+        "lufs": raw_acoustics.get("lufs") if raw_acoustics.get("lufs") is not None else measured.get("lufs"),
+        "peak_offset_ms": (
+            raw_acoustics.get("peak_offset_ms")
+            if raw_acoustics.get("peak_offset_ms") is not None
+            else measured.get("peak_offset_ms", 0)
+        ),
+        "active_db_35ms": (
+            raw_acoustics.get("active_db_35ms")
+            if raw_acoustics.get("active_db_35ms") is not None
+            else measured.get("active_db_35ms")
+        ),
+        "tail_ms": (
+            raw_acoustics.get("tail_ms")
+            if raw_acoustics.get("tail_ms") is not None
+            else measured.get("tail_ms")
+        ),
+        "bright_ratio": (
+            raw_acoustics.get("bright_ratio")
+            if raw_acoustics.get("bright_ratio") is not None
+            else measured.get("bright_ratio")
+        ),
+        "sync_cue": raw_acoustics.get("sync_cue") or recipe_meta.get("sync_cue") or "energy_peak",
+        "energy": raw_acoustics.get("energy") or recipe_meta.get("energy") or "medium",
+        "duration_ms": (
+            raw_acoustics.get("duration_ms")
+            if raw_acoustics.get("duration_ms") is not None
+            else round(report.media_facts["decode"]["duration_seconds"] * 1000)
+        ),
+    }
     origin = {
         "schema_version": 1,
         "kind": "sound_recipe",
@@ -172,6 +207,7 @@ async def _synthesize_and_persist(
     }
     meta = {
         "audio_profile": await asyncio.to_thread(analyze_audio_profile, wav_bytes),
+        "acoustics": acoustics,
         "origin": origin,
         "analysis_ref": analysis_ref,
         "media": {

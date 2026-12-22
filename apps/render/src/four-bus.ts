@@ -33,12 +33,66 @@ export function busFilters({ fx_chain }: AudioBusGroup): string[] {
   });
 }
 
-function gainFilter(event: AudioEvent) {
-  const keys = event.gain_automation;
-  if (!keys) return `volume=${event.gain_db}dB`;
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+export function calibrationDb(event: AudioEvent, hasVoice: boolean): number {
+  const lufs = event.source_lufs;
+  const activeDb = event.source_active_db;
+  const hasLufs = typeof lufs === "number" && Number.isFinite(lufs);
+  const hasActive = typeof activeDb === "number" && Number.isFinite(activeDb);
+  if (!hasLufs && !hasActive) return 0;
+  if (event.bus === "voice") {
+    return hasLufs ? clamp(-16.0 - lufs, -9, 9) : 0;
+  }
+  if (event.bus === "music") {
+    if (!hasLufs) return 0;
+    const target = hasVoice ? -34.0 : -16.0;
+    return clamp(target - lufs, -24, 12);
+  }
+  const eff = Math.max(hasLufs ? lufs : -Infinity, hasActive ? activeDb - 3.0 : -Infinity);
+  if (!Number.isFinite(eff)) return 0;
+  let target: number;
+  if (event.is_ambience) {
+    target = hasVoice ? -34.0 : -22.0;
+  } else if (event.bus === "foley") {
+    target = hasVoice ? -32.0 : -22.0;
+  } else if (event.source_energy === "subtle") {
+    target = hasVoice ? -34.0 : -24.0;
+  } else if (event.source_energy === "high" || event.source_energy === "explosive") {
+    target = hasVoice ? -27.0 : -19.0;
+  } else {
+    target = hasVoice ? -30.0 : -21.0;
+  }
+  return clamp(target - eff, -24, 12);
+}
+
+function toneFilters(tone: AudioEvent["tone"]): string[] {
+  switch (tone) {
+    case "muffled":
+      return ["lowpass=f=850:p=2"];
+    case "telephone":
+      return ["highpass=f=350", "lowpass=f=3200", "acompressor=threshold=0.1:ratio=4:attack=10:release=120"];
+    case "warm":
+      return ["equalizer=f=220:t=h:w=180:g=2.5", "equalizer=f=6000:t=h:w=3000:g=-2.5"];
+    case "crisp":
+      return ["highpass=f=120", "equalizer=f=5000:t=h:w=3000:g=2.5"];
+    default:
+      return [];
+  }
+}
+
+type AutomationKey = {
+  sample: number;
+  value: number;
+  easing: NonNullable<AudioEvent["gain_automation"]>[number]["easing"];
+};
+
+function automationExpr(keys: AutomationKey[]): string {
   const segments = keys.map((from, i) => {
     const to = keys[i + 1];
-    if (!to || from.easing.kind === "hold") return String(from.gain);
+    if (!to || from.easing.kind === "hold") return String(from.value);
     let p = `(n-${from.sample})/${to.sample - from.sample}`;
     if (from.easing.kind === "cubic_bezier") {
       const [x1, y1, x2, y2] = from.easing.params;
@@ -46,7 +100,7 @@ function gainFilter(event: AudioEvent) {
         `((${1 - 3 * b + 3 * a}*${t}+${3 * b - 6 * a})*${t}+${3 * a})*${t}`;
       p = `(st(1,root(${bezier(x1, x2, "ld(0)")}-${p},1));${bezier(y1, y2, "ld(1)")})`;
     }
-    return `(${from.gain}+(${to.gain - from.gain})*(${p}))`;
+    return `(${from.value}+(${to.value - from.value})*(${p}))`;
   });
   // A long chain of nested ifs exceeds libavutil's expression parser depth.
   const selectSegment = (first: number, last: number): string => {
@@ -56,7 +110,31 @@ function gainFilter(event: AudioEvent) {
   };
   const expr = selectSegment(0, keys.length - 1);
   // As in video-spec, a keyframe owns the outgoing segment, with constant extrapolation.
-  return `aeval=exprs='val(ch)*${10 ** (event.gain_db / 20)}*if(lt(n,${keys[0].sample}),${keys[0].gain},${expr})':c=stereo,${stereoFormat}`;
+  return `if(lt(n,${keys[0].sample}),${keys[0].value},${expr})`;
+}
+
+function gainFilter(event: AudioEvent, hasVoice: boolean) {
+  const totalDb = event.gain_db + calibrationDb(event, hasVoice);
+  const keys = event.gain_automation;
+  if (!keys) return `volume=${totalDb}dB`;
+  const expr = automationExpr(keys.map(k => ({ sample: k.sample, value: k.gain, easing: k.easing })));
+  return `aeval=exprs='val(ch)*${10 ** (totalDb / 20)}*${expr}':c=stereo,${stereoFormat}`;
+}
+
+function panFilter(event: AudioEvent): string | null {
+  const keys = event.pan_automation;
+  if (keys && keys.length > 0) {
+    const panExpr = automationExpr(keys.map(k => ({ sample: k.sample, value: clamp(k.pan, -1, 1), easing: k.easing })));
+    return `aeval=exprs='val(ch)*min(1,sqrt(max(0,1+if(eq(ch,0),-1,1)*(${panExpr}))))':c=stereo,${stereoFormat}`;
+  }
+  const pan = event.pan;
+  if (typeof pan === "number" && Number.isFinite(pan) && Math.abs(pan) >= 0.01) {
+    const clamped = clamp(pan, -1, 1);
+    const left = Math.min(1, Math.sqrt(1 - clamped));
+    const right = Math.min(1, Math.sqrt(1 + clamped));
+    return `pan=stereo|c0=${left.toFixed(6)}*c0|c1=${right.toFixed(6)}*c1`;
+  }
+  return null;
 }
 
 type MixInput = { path: string; offset: number; end: number };
@@ -81,19 +159,70 @@ async function eventInput(event: AudioEvent, source: string, index: number, work
 function mixGraph(input: AudioDigestInput, streams: MixInput[], meterBuses = false) {
   const graph: string[] = [];
   const expected = input.duration_samples;
-  const channels = { voice: [] as string[], music: [] as string[], dryMusic: [] as string[], sfx: [] as string[], foley: [] as string[] };
+  const hasVoice = input.events.some(e => e.bus === "voice");
+  const channels = {
+    voice: [] as string[],
+    music: [] as string[],
+    dryMusic: [] as string[],
+    sfx: [] as string[],
+    foley: [] as string[],
+    dryFoley: [] as string[],
+  };
   input.events.forEach((event, i) => {
     const { offset, end } = streams[i];
-    const filters = ["aresample=48000", stereoFormat,
-      `atrim=start_sample=${offset}:end_sample=${end}`, "asetpts=N/SR/TB", `atrim=end_sample=${event.duration_samples}`,
-      gainFilter(event)];
-    if (event.fade_in_samples) filters.push(`afade=t=in:ss=0:ns=${event.fade_in_samples}`);
-    if (event.fade_out_samples) filters.push(`afade=t=out:ss=${event.duration_samples-event.fade_out_samples}:ns=${event.fade_out_samples}`);
-    filters.push(`adelay=${event.start_sample}S:all=1`);
+    const segLen = end - offset;
+    const needsLoop = event.loop === true && event.duration_samples > segLen && segLen > 0;
+    const postFilters: string[] = [];
+    const st = event.pitch_semitones;
+    if (typeof st === "number" && Number.isFinite(st) && Math.abs(st) >= 0.05) {
+      const factor = 2 ** (st / 12);
+      postFilters.push(`asetrate=${Math.round(48000 * factor)}`, "aresample=48000");
+      let remaining = 1 / factor;
+      while (remaining < 0.5) { postFilters.push("atempo=0.5"); remaining /= 0.5; }
+      while (remaining > 2.0) { postFilters.push("atempo=2.0"); remaining /= 2.0; }
+      postFilters.push(`atempo=${remaining.toFixed(6)}`);
+      postFilters.push(`apad=whole_len=${event.duration_samples}`, `atrim=end_sample=${event.duration_samples}`, "asetpts=N/SR/TB");
+    }
+    postFilters.push(...toneFilters(event.tone));
+    postFilters.push(gainFilter(event, hasVoice));
+    if (event.fade_in_samples) postFilters.push(`afade=t=in:ss=0:ns=${event.fade_in_samples}`);
+    if (event.fade_out_samples) postFilters.push(`afade=t=out:ss=${event.duration_samples - event.fade_out_samples}:ns=${event.fade_out_samples}`);
+    const pan = panFilter(event);
+    if (pan) postFilters.push(pan);
+    postFilters.push(`adelay=${event.start_sample}S:all=1`);
     // Pull from local sources in the graph. Independent CLI demux queues can stall
     // at EOF when the voice split feeds both sidechaincompress and the final amix.
-    graph.push(`amovie=source-${i}:streams=a\\\\:0:dec_threads=1,${filters.join(",")}[e${i}]`);
-    channels[event.bus === "music" && !event.ducking ? "dryMusic" : event.bus].push(`e${i}`);
+    if (needsLoop && segLen >= 24000) {
+      const xfade = 7200;
+      const tileLen = segLen - xfade;
+      graph.push(
+        `amovie=source-${i}:streams=a\\\\:0:dec_threads=1,aresample=48000,${stereoFormat},` +
+        `atrim=start_sample=${offset}:end_sample=${end},asetpts=N/SR/TB,asplit=3[lb${i}][lh${i}][lt${i}];` +
+        `[lb${i}]atrim=start_sample=${xfade}:end_sample=${segLen - xfade},asetpts=N/SR/TB[lbm${i}];` +
+        `[lh${i}]atrim=start_sample=0:end_sample=${xfade},asetpts=N/SR/TB,afade=t=in:ss=0:ns=${xfade}:curve=tri[lhm${i}];` +
+        `[lt${i}]atrim=start_sample=${segLen - xfade}:end_sample=${segLen},asetpts=N/SR/TB,afade=t=out:ss=0:ns=${xfade}:curve=tri[ltm${i}];` +
+        `[ltm${i}][lhm${i}]amix=inputs=2:normalize=0:duration=first[ls${i}];` +
+        `[lbm${i}][ls${i}]concat=n=2:v=0:a=1,aloop=loop=-1:size=${tileLen}:start=0,atrim=end_sample=${event.duration_samples},asetpts=N/SR/TB,${postFilters.join(",")}[e${i}]`,
+      );
+    } else {
+      const preFilters = [
+        "aresample=48000",
+        stereoFormat,
+        `atrim=start_sample=${offset}:end_sample=${end}`,
+        "asetpts=N/SR/TB",
+        ...(needsLoop ? [`aloop=loop=-1:size=${segLen}:start=0`] : []),
+        `atrim=end_sample=${event.duration_samples}`,
+        ...(needsLoop ? ["asetpts=N/SR/TB"] : []),
+      ];
+      graph.push(`amovie=source-${i}:streams=a\\\\:0:dec_threads=1,${preFilters.concat(postFilters).join(",")}[e${i}]`);
+    }
+    if (event.bus === "music") {
+      channels[event.ducking ? "music" : "dryMusic"].push(`e${i}`);
+    } else if (event.bus === "foley") {
+      channels[event.ducking ? "foley" : "dryFoley"].push(`e${i}`);
+    } else {
+      channels[event.bus].push(`e${i}`);
+    }
   });
   function combine(labels: string[], filters: string[], out: string) {
     if (!labels.length) return;
@@ -102,26 +231,54 @@ function mixGraph(input: AudioDigestInput, streams: MixInput[], meterBuses = fal
   }
 
   const fx = Object.fromEntries(input.audio_buses.map(bus => [bus.bus, busFilters(bus)]));
-  const duck = channels.voice.length > 0 && channels.music.length > 0;
+  const duckMusic = channels.voice.length > 0 && channels.music.length > 0;
+  const duckFoley = channels.voice.length > 0 && channels.foley.length > 0;
+  const anyDuck = duckMusic || duckFoley;
   combine(channels.voice, ["highpass=f=80", "acompressor=threshold=0.125:ratio=3:attack=10:release=120", ...fx.voice], "voice");
-  if (duck) {
-    graph.push(`[voice]asplit[vout][key];[key]apad=whole_len=${expected}[keypad]`);
-    combine(channels.music, ["equalizer=f=1160:t=h:w=580:g=-2.5"], "carved");
-    // The 48% wet mix bounds sustained attenuation to 5.7 dB.
-    graph.push("[carved][keypad]sidechaincompress=threshold=0.001:ratio=20:attack=10:release=180:mix=0.48[ducked]");
+  if (anyDuck) {
+    const splitCount = 1 + (duckMusic ? 1 : 0) + (duckFoley ? 1 : 0);
+    const splitLabels = ["vout", ...(duckMusic ? ["keym"] : []), ...(duckFoley ? ["keyf"] : [])];
+    graph.push(`[voice]asplit=${splitCount}${splitLabels.map(l => `[${l}]`).join("")}`);
+    if (duckMusic) {
+      graph.push(`[keym]apad=whole_len=${expected},asplit=2[key_mid][key_broad]`);
+      combine(channels.music, [], "music_in");
+      // True dynamic vocal-pocket multiband carving (Linkwitz-Riley 2nd order):
+      // opens 350 Hz - 3.2 kHz cleanly during voice while returning to 0 dB un-carved richness on pauses.
+      graph.push(
+        "[music_in]acrossover=split=350 3200:order=2nd[mlo][mmid][mhi];" +
+        "[mmid][key_mid]sidechaincompress=threshold=0.015:ratio=5:attack=12:release=260:mix=0.62[mmid_duck];" +
+        "[mlo][mmid_duck][mhi]amix=inputs=3:normalize=0[mrejoined];" +
+        "[mrejoined][key_broad]sidechaincompress=threshold=0.015:ratio=3:attack=15:release=320:mix=0.35[duckedm]",
+      );
+    }
+    if (duckFoley) {
+      graph.push(`[keyf]apad=whole_len=${expected}[keypadf]`);
+      combine(channels.foley, ["equalizer=f=1200:t=h:w=1800:g=-3.0"], "carvedf");
+      graph.push("[carvedf][keypadf]sidechaincompress=threshold=0.015:ratio=4:attack=15:release=300:mix=0.55[duckedf]");
+    }
   }
-  const music = [...channels.dryMusic, ...(duck ? ["ducked"] : channels.music)];
+  const music = [...channels.dryMusic, ...(duckMusic ? ["duckedm"] : channels.music)];
+  const foley = [...channels.dryFoley, ...(duckFoley ? ["duckedf"] : channels.foley)];
   combine(music, fx.music, "music");
   combine(channels.sfx, fx.sfx, "sfx");
-  combine(channels.foley, fx.foley, "foley");
+  combine(foley, ["highpass=f=80", ...fx.foley], "foley");
   const buses = [
-    ...(channels.voice.length ? [duck ? "vout" : "voice"] : []), ...(music.length ? ["music"] : []),
-    ...(channels.sfx.length ? ["sfx"] : []), ...(channels.foley.length ? ["foley"] : []),
+    ...(channels.voice.length ? [anyDuck ? "vout" : "voice"] : []), ...(music.length ? ["music"] : []),
+    ...(channels.sfx.length ? ["sfx"] : []), ...(foley.length ? ["foley"] : []),
   ];
+  const hasVoiceAndMusic = channels.voice.length > 0 && music.length > 0;
   if (meterBuses) {
     for (const [i, label] of buses.entries()) {
       const bus = label === "vout" ? "voice" : label;
-      graph.push(`[${label}]apad=pad_len=4800,ebur128=metadata=1:peak=sample,ametadata=print:file=${bus}.meter[m${i}]`);
+      if (hasVoiceAndMusic && (bus === "voice" || bus === "music")) {
+        graph.push(
+          `[${label}]asplit=2[${bus}_main][${bus}_tap];` +
+          `[${bus}_main]apad=pad_len=4800,ebur128=metadata=1:peak=sample,ametadata=print:file=${bus}.meter[m${i}];` +
+          `[${bus}_tap]bandpass=f=1400:t=h:w=2400,apad=pad_len=4800,ebur128=metadata=1,ametadata=print:file=${bus}_mid.meter,anullsink`,
+        );
+      } else {
+        graph.push(`[${label}]apad=pad_len=4800,ebur128=metadata=1:peak=sample,ametadata=print:file=${bus}.meter[m${i}]`);
+      }
       buses[i] = "m" + i;
     }
   }
@@ -129,7 +286,13 @@ function mixGraph(input: AudioDigestInput, streams: MixInput[], meterBuses = fal
     graph.push("anullsrc=r=48000:cl=stereo[zero]");
     buses.push("zero");
   }
-  combine(buses, [`apad=whole_len=${expected}`, `atrim=end_sample=${expected}`, "asetpts=N/SR/TB", stereoFormat], "mix");
+  if (meterBuses) {
+    combine(buses, [`apad=whole_len=${expected}`, `atrim=end_sample=${expected}`, "asetpts=N/SR/TB", stereoFormat], "mixraw");
+    const padMaster = expected < 4800 ? "apad=pad_len=4800," : "";
+    graph.push(`[mixraw]${padMaster}ebur128=metadata=1,ametadata=print:file=master.meter[mix]`);
+  } else {
+    combine(buses, [`apad=whole_len=${expected}`, `atrim=end_sample=${expected}`, "asetpts=N/SR/TB", stereoFormat], "mix");
+  }
   return graph.join(";");
 }
 
@@ -163,6 +326,39 @@ async function stageMixInputs(spec: AudioDigestInput, sources: Files, work: stri
   return streams;
 }
 
+function parseR128Meter(content: string) {
+  const values = (field: string) => [...content.matchAll(new RegExp("^lavfi\\.r128\\." + field + "=([^\n]+)", "gm"))]
+    .map(match => Number(match[1]));
+  return {
+    momentary: values("M"),
+    loudness: values("I"),
+    peaks: values("sample_peak"),
+  };
+}
+
+function percentile(sorted: number[], q: number): number | null {
+  if (!sorted.length) return null;
+  return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * q))];
+}
+
+export type MaskingDiagnostic = {
+  bus: string;
+  severity: "error" | "warning" | "info";
+  code: "severe_voice_masking" | "music_competing_with_voice" | "music_inaudible" | "sfx_masking_voice";
+  window_end_seconds: number;
+  relative_to_voice_lu: number;
+  p50_lu?: number;
+  p90_lu?: number;
+};
+
+export type AudioHealthDiagnostics = {
+  bus_snr: Record<string, number | null>;
+  midband_clash_lu: number | null;
+  loudness_arc_10: number[];
+  max_silence_gap_s: number;
+  abrupt_ending: boolean;
+};
+
 export async function measureFourBuses(input: AudioDigestInput, sources: Files, work: string) {
   const streams = await stageMixInputs(input, sources, work);
   const graph = mixGraph(input, streams, true);
@@ -176,9 +372,7 @@ export async function measureFourBuses(input: AudioDigestInput, sources: Files, 
     let integrated: number | null = null, peak: number | null = null;
     if (input.events.some(event => event.bus === bus)) {
       const meter = await fs.readFile(path.join(work, bus + ".meter"), "utf8");
-      const values = (field: string) => [...meter.matchAll(new RegExp("^lavfi\\.r128\\." + field + "=([^\n]+)", "gm"))]
-        .map(match => Number(match[1]));
-      const momentary = values("M"), loudness = values("I"), peaks = values("sample_peak");
+      const { momentary, loudness, peaks } = parseR128Meter(meter);
       // EBU R128 emits metadata every 100ms. Pad short events so the partial final block is metered.
       if (!momentary.length || !peaks.length || !loudness.length) throw new Error("Missing audio bus measurements");
       levels.set(bus, momentary);
@@ -188,20 +382,137 @@ export async function measureFourBuses(input: AudioDigestInput, sources: Files, 
     }
     buses[bus] = {integrated_lufs: integrated, peak_dbfs: peak};
   }
-  const masking = [];
+  const masking: MaskingDiagnostic[] = [];
   const voice = levels.get("voice") ?? [];
   for (const [bus, moments] of levels) {
     if (bus === "voice") continue;
-    let worst = -Infinity, index = -1;
-    for (let i = 0; i < Math.min(voice.length, moments.length); i++) {
-      const margin = moments[i] - voice[i];
-      if (voice[i] > -55 && moments[i] > -55 && margin > -6 && margin > worst) {
-        worst = margin; index = i;
+    const n = Math.min(voice.length, moments.length);
+    if (bus === "music") {
+      const margins: number[] = [];
+      let worst = -Infinity, worstIdx = -1;
+      let run = 0, sustainedSevere = false;
+      for (let i = 0; i < n; i++) {
+        if (!(voice[i] > -42)) { run = 0; continue; }
+        const margin = moments[i] - voice[i];
+        margins.push(margin);
+        if (margin > worst) { worst = margin; worstIdx = i; }
+        if (margin > -6) {
+          run++;
+          if (run >= 3) sustainedSevere = true;
+        } else {
+          run = 0;
+        }
+      }
+      if (margins.length) {
+        const sorted = [...margins].sort((a, b) => a - b);
+        const p50 = percentile(sorted, 0.5)!;
+        const p90 = percentile(sorted, 0.9)!;
+        const base = {
+          bus,
+          window_end_seconds: (worstIdx + 1) / 10,
+          relative_to_voice_lu: Number(worst.toFixed(2)),
+          p50_lu: Number(p50.toFixed(2)),
+          p90_lu: Number(p90.toFixed(2)),
+        };
+        if (p90 > -10 || p50 > -12 || sustainedSevere) {
+          masking.push({ ...base, severity: "error", code: "severe_voice_masking" });
+        } else if (p90 > -14) {
+          masking.push({ ...base, severity: "warning", code: "music_competing_with_voice" });
+        } else if (p50 < -32) {
+          masking.push({ ...base, severity: "info", code: "music_inaudible" });
+        }
+      }
+    } else {
+      let run = 0, worstRun = -Infinity, worstIdx = -1, hit = false;
+      for (let i = 0; i < n; i++) {
+        if (!(voice[i] > -42)) { run = 0; continue; }
+        const margin = moments[i] - voice[i];
+        if (margin > -8) {
+          run++;
+          if (run >= 3) {
+            hit = true;
+            if (margin > worstRun) { worstRun = margin; worstIdx = i; }
+          }
+        } else {
+          run = 0;
+        }
+      }
+      if (hit && worstIdx >= 0) {
+        masking.push({
+          bus,
+          severity: "warning",
+          code: "sfx_masking_voice",
+          window_end_seconds: (worstIdx + 1) / 10,
+          relative_to_voice_lu: Number(worstRun.toFixed(2)),
+        });
       }
     }
-    if (index >= 0) masking.push({bus, window_end_seconds: (index + 1) / 10, relative_to_voice_lu: worst});
   }
-  return {buses, masking};
+
+  const voiceLufs = buses.voice?.integrated_lufs ?? null;
+  const bus_snr: Record<string, number | null> = {};
+  for (const bus of ["music", "sfx", "foley"] as const) {
+    const busLufs = buses[bus]?.integrated_lufs ?? null;
+    bus_snr[bus] = voiceLufs !== null && busLufs !== null && Number.isFinite(voiceLufs) && Number.isFinite(busLufs)
+      ? Number((voiceLufs - busLufs).toFixed(2))
+      : null;
+  }
+
+  let midband_clash_lu: number | null = null;
+  if (levels.has("voice") && levels.has("music")) {
+    const [voiceMidText, musicMidText] = await Promise.all([
+      fs.readFile(path.join(work, "voice_mid.meter"), "utf8"),
+      fs.readFile(path.join(work, "music_mid.meter"), "utf8"),
+    ]);
+    const voiceMid = parseR128Meter(voiceMidText).momentary;
+    const musicMid = parseR128Meter(musicMidText).momentary;
+    const clashMargins: number[] = [];
+    for (let i = 0; i < Math.min(voiceMid.length, musicMid.length); i++) {
+      if (voiceMid[i] > -42 && Number.isFinite(musicMid[i])) {
+        clashMargins.push(musicMid[i] - voiceMid[i]);
+      }
+    }
+    if (clashMargins.length) {
+      clashMargins.sort((a, b) => a - b);
+      midband_clash_lu = Number(percentile(clashMargins, 0.9)!.toFixed(2));
+    }
+  }
+
+  const masterMeter = parseR128Meter(await fs.readFile(path.join(work, "master.meter"), "utf8"));
+  const masterM = masterMeter.momentary;
+  const masterI = masterMeter.loudness.at(-1) ?? -70;
+  const arcBase = Number.isFinite(masterI) && masterI > -70 ? masterI : 0;
+  const loudness_arc_10 = Array.from({ length: 10 }, (_, seg) => {
+    if (!masterM.length) return -70;
+    const start = Math.floor((seg * masterM.length) / 10);
+    const end = Math.max(start + 1, Math.floor(((seg + 1) * masterM.length) / 10));
+    const slice = masterM.slice(start, Math.min(end, masterM.length)).filter(v => Number.isFinite(v) && v > -70);
+    const mean = slice.length ? slice.reduce((a, b) => a + b, 0) / slice.length : -70;
+    return Number((mean - arcBase).toFixed(2));
+  });
+
+  let maxSilentRun = 0, silentRun = 0;
+  const gapStart = 5;
+  const gapEnd = masterM.length - 5;
+  for (let i = gapStart; i < gapEnd; i++) {
+    if (masterM[i] < -55) {
+      silentRun++;
+      if (silentRun > maxSilentRun) maxSilentRun = silentRun;
+    } else {
+      silentRun = 0;
+    }
+  }
+  const max_silence_gap_s = Number((maxSilentRun * 0.1).toFixed(1));
+  const abrupt_ending = masterM.length > 0 && Number.isFinite(masterI) && masterI > -40 && masterM.at(-1)! > -24;
+
+  const health: AudioHealthDiagnostics = {
+    bus_snr,
+    midband_clash_lu,
+    loudness_arc_10,
+    max_silence_gap_s,
+    abrupt_ending,
+  };
+  return { buses, masking, health };
 }
 
 export async function mixFourBusAudio(input: AudioDigestInput, sources: Files, outputPath: string) {

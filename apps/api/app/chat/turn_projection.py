@@ -41,8 +41,28 @@ _KEY_LABELS = {
     "chat.activity.prepareWebMaterials": ("截取官网画面", "Capture website visuals"),
     "chat.activity.prepareWebMaterialsDone": ("截取官网画面", "Capture website visuals"),
     "chat.activity.importMusic": ("导入配乐", "Import music"),
+    "chat.activity.submitProposal": ("整理编导方案", "Draft director script"),
+    "chat.activity.submitProposalDone": ("整理编导方案", "Draft director script"),
     "chat.activity.repair": ("调整方式", "Changing approach"),
     "chat.activity.repairDone": ("换了个方式", "Changed approach"),
+}
+
+
+_ACTIVE_LABELS = {
+    "render_style_frames": ("正在绘制风格帧…", "Composing style frame…"),
+    "render_style_frame": ("正在绘制风格帧…", "Composing style frame…"),
+    "read_style_frame": ("正在回看风格帧…", "Revisiting style frame…"),
+    "submit_proposal": ("正在整理编导方案…", "Drafting director script…"),
+    "insert_program": ("正在编写动效舞台…", "Building motion scene…"),
+    "generate_voice": ("正在录制旁白…", "Recording voiceover…"),
+    "generate_image": ("正在生成画面…", "Generating imagery…"),
+    "generate_video": ("正在生成视频镜头…", "Generating video shot…"),
+    "generate_music": ("正在创作配乐…", "Composing music…"),
+    "preview": ("正在渲染预览…", "Rendering preview…"),
+    "review_video": ("正在独立审片…", "Reviewing the cut…"),
+    "export_video": ("正在导出成片…", "Exporting final video…"),
+    "configure_timeline": ("正在设置时间线…", "Configuring timeline…"),
+    "prepare_video_materials": ("正在整理素材…", "Preparing materials…"),
 }
 
 
@@ -54,8 +74,9 @@ _VERBS = (
     (("get_web_page",), "读取网页文案", "Read page copy"),
     (("capture_web",), "定点采集网页", "Capture webpage state"),
     (("analyze_brand",), "分析品牌", "Analyze the brand"),
-    (("render_style_frame",), "绘制风格帧", "Compose a style frame"),
+    (("render_style_frames", "render_style_frame"), "绘制风格帧", "Compose a style frame"),
     (("read_style_frame",), "回看风格帧", "Revisit a style frame"),
+    (("submit_proposal",), "整理编导方案", "Draft director script"),
     (("record_creative_decision",), "核对创作要求", "Check creative instructions"),
     (("freeze_director_ledger",), "确定导演方案", "Save the directing plan"),
     (("instantiate_template",), "载入模板", "Apply template"),
@@ -92,6 +113,14 @@ def action_label(tool, zh, key=None):
         if any(word in tool for word in words):
             return chinese if zh else english
     return "编辑作品" if zh else "Edit the project"
+
+
+def active_action_label(tool, zh):
+    if tool in _ACTIVE_LABELS:
+        chinese, english = _ACTIVE_LABELS[tool]
+        return chinese if zh else english
+    base = action_label(tool, zh)
+    return f"正在{base}…" if zh else f"{base}…"
 
 
 def append_call(items, row_id, frame, start, zh, *, run_id=None):
@@ -138,7 +167,11 @@ def append_call(items, row_id, frame, start, zh, *, run_id=None):
     run["calls"].append(call)
     active = next((c for c in reversed(run["calls"]) if c["status"] == "active"), None)
     run["status"] = "running" if active else "thinking"
-    run["active_label"] = active["label"] if active else ""
+    run["active_label"] = (
+        active_action_label(active.get("tool_name") or "", zh)
+        if active and active.get("tool_name")
+        else (active["label"] if active else "")
+    )
     run["summary"] = ("、" if zh else ", ").join(dict.fromkeys(c["label"] for c in run["calls"]))
     end = (
         milliseconds(frame["settled_at"])
@@ -690,6 +723,8 @@ def turn_changes(previous, current):
     current_ids = [item["id"] for item in current_items]
     removed = bool(set(old_items) - set(current_ids))
     timing = {k: work[k] for k in ("collapsed", "elapsed_ms", "started_at_ms") if k in work}
+    if "live_label" in work or "live_label" in old_work:
+        timing["live_label"] = work.get("live_label")
     prune = {"work_item_ids": current_ids} if removed else {}
     state = {"status": current["status"]}
     changed = False

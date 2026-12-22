@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+import difflib
 import json
 from typing import Any
 from uuid import UUID, uuid5
@@ -214,12 +215,23 @@ async def _visual_requests(db, project, opening, name, shots):
     from app.config import settings
     from app.editing.sources import snapshot_accessible_in_project
     from app.models.tables import Asset, SourceSnapshot
+    from app.providers.bai import is_bai_image_model, is_bai_video_model
+    from app.providers.llm.base import current_media_models
     from app.tools.video.preparation import frozen_source_lines
     from app.tools.video.visual_assets import (
         SceneAssetSpec,
         output_constraints_for_ratio,
         preflight_scene_svgs,
     )
+
+    selected_media = current_media_models() or (opening.intent or {}).get("media_models") or {}
+    selected_video_model = str(selected_media.get("video") or settings.minimax_video_model)
+    if is_bai_video_model(selected_video_model) and not settings.bai_api_key:
+        selected_video_model = settings.minimax_video_model
+    selected_image_model = str(selected_media.get("image") or "image-01")
+    if is_bai_image_model(selected_image_model) and not settings.bai_api_key:
+        selected_image_model = "image-01"
+    selected_image_provider = "bai" if is_bai_image_model(selected_image_model) else "minimax"
 
     requests = []
     for shot in shots:
@@ -239,7 +251,7 @@ async def _visual_requests(db, project, opening, name, shots):
                                    "asset_id": str(asset.id) if asset else None,
                                    "title": sanitize_focus_text(title, max_len=100) or "Image"})
             requests.append({"prompt": prompt, "direction": direction, "references": references,
-                             "model": settings.minimax_video_model, "duration": shot.duration,
+                             "model": selected_video_model, "duration": shot.duration,
                              "generate_audio": shot.generate_audio, "ratio": shot.ratio})
             continue
         image_refs = []
@@ -247,9 +259,12 @@ async def _visual_requests(db, project, opening, name, shots):
             source = {"kind": "controlled_svg", "program": shot.svg}
         else:
             source = {"kind": "minimax_image", "prompt": prompt}
+            if selected_image_provider == "bai":
+                source["provider"] = "bai"
+                source["model"] = selected_image_model
             if shot.ratio != "16:9":
                 source["aspect_ratio"] = shot.ratio
-            if shot.subject_reference_id is not None:
+            if selected_image_provider == "minimax" and shot.subject_reference_id is not None:
                 ref_frame = await db.get(SourceSnapshot, shot.subject_reference_id)
                 if not snapshot_accessible_in_project(
                     ref_frame, owner_id=project.user_id, project_id=project.id, kind="image"
@@ -309,9 +324,17 @@ def _visual_question(params, estimate, zh):
             if zh else ref["role"].replace("_", " ") + " " + ref["title"]
             for ref in shot.get("references", [])
         )
-        model = shot.get("model") or ("SVG" if shot["scene"]["source"]["kind"] == "controlled_svg" else "image-01")
+        model = (
+            shot.get("model")
+            or (
+                "SVG"
+                if shot["scene"]["source"]["kind"] == "controlled_svg"
+                else shot["scene"]["source"].get("model", "image-01")
+            )
+        )
+        res_label = "720P" if model == "seedance-2.0-mini" else "768P"
         spec = (
-            f"{model} · {shot['duration']}s · {shot['ratio']} · 768P"
+            f"{model} · {shot['duration']}s · {shot['ratio']} · {res_label}"
             if "duration" in shot
             else (f"{model} · {shot['ratio']}" if shot.get("ratio") else model)
         )
@@ -553,6 +576,13 @@ async def _prepare_media_submission(
         if args.items is None:
             return _PreparedMediaSubmission(params=prepared_items[0])
         return _PreparedMediaSubmission(params={"items": prepared_items})
+    if name == "generate_voice":
+        from app.providers.llm.base import current_media_models
+        from app.providers.voice import tts_model
+
+        selected_media = current_media_models() or (opening.intent or {}).get("media_models") or {}
+        chosen_voice_model = tts_model(selected_media.get("voice"))
+        return _PreparedMediaSubmission(params={**raw_params, "tts_model": chosen_voice_model})
     return _PreparedMediaSubmission(params=raw_params)
 
 
@@ -842,38 +872,147 @@ async def _sfx_spec(args, version):
     return build_sound_spec(recipe_id, params=merged_params, seed=seed, tune=tune)
 
 
+def _sfx_anchor_request(item):
+    """Return the normalized (at_seconds, anchor) placement request."""
+    return item.at_seconds, item.anchor
+
+
+_MICRO_VARIATION_PITCHES = (0.0, 0.8, -0.7, 1.2, -1.1)
+
+
+async def _resolve_sample_slugs(owner_id, slugs: list[str]) -> dict[str, Any]:
+    """Look up visible SoundEffect sample rows for candidate slugs."""
+    if not slugs:
+        return {}
+    from app.catalog.search import visible
+    from app.models.tables import SoundEffect
+
+    async with AsyncSessionLocal() as db:
+        rows = list(
+            await db.scalars(
+                select(SoundEffect).where(
+                    visible(SoundEffect, owner_id),
+                    SoundEffect.engine_kind == "sample",
+                    SoundEffect.slug.in_(slugs),
+                )
+            )
+        )
+    return {row.slug: row for row in rows}
+
+
+async def _unknown_sfx_error(owner_id, raw_id: str) -> str:
+    from app.catalog.search import visible
+    from app.editing.catalog import SOUND_RECIPE_CATALOG
+    from app.models.tables import SoundEffect
+
+    candidates = set(SOUND_RECIPE_CATALOG)
+    candidates.update(f"dsp_{rid}" for rid in SOUND_RECIPE_CATALOG)
+    try:
+        async with AsyncSessionLocal() as db:
+            db_slugs = list(
+                await db.scalars(
+                    select(SoundEffect.slug).where(
+                        visible(SoundEffect, owner_id),
+                        SoundEffect.engine_kind == "sample",
+                    )
+                )
+            )
+            candidates.update(db_slugs)
+    except Exception:  # noqa: BLE001 — suggestion lookup must never hide original error
+        pass
+    close = difflib.get_close_matches(raw_id, sorted(candidates), n=3, cutoff=0.45)
+    hint = f" Did you mean: {', '.join(close)}?" if close else ""
+    return f"Unknown sfx_id '{raw_id}'.{hint} Call search_sfx_library first."
+
+
+async def _existing_timeline_sfx_events(version) -> list[tuple[str, float]]:
+    """Return [(sound_key, start_seconds)] for existing audio clips on the timeline."""
+    if version is None:
+        return []
+    from app.editing.store import content_of
+    from app.models.tables import SourceSnapshot
+
+    draft = content_of(version)
+    rate = draft.settings.timebase
+    audio_clips = [
+        clip
+        for track in draft.timeline.tracks
+        if track.kind == "audio"
+        for clip in track.clips
+        if clip.source is not None and clip.object.kind == "audio"
+    ]
+    if not audio_clips:
+        return []
+    snap_ids = list({clip.source.snapshot_id for clip in audio_clips})
+    async with AsyncSessionLocal() as db:
+        snaps = list(await db.scalars(select(SourceSnapshot).where(SourceSnapshot.id.in_(snap_ids))))
+    by_id = {snap.id: snap for snap in snaps}
+    events: list[tuple[str, float]] = []
+    for clip in audio_clips:
+        snap = by_id.get(clip.source.snapshot_id)
+        origin = ((snap.meta or {}).get("origin") or {}) if snap else {}
+        key = None
+        if origin.get("kind") == "sound_recipe" and origin.get("recipe_id"):
+            key = f"dsp:{origin['recipe_id']}"
+        elif origin.get("kind") == "library_sfx" and origin.get("slug"):
+            key = f"sample:{origin['slug']}"
+        if key:
+            events.append((key, clip.range.start / rate))
+    return events
+
+
+def _resolve_anchor_start_seconds(
+    at_seconds: float,
+    anchor: str,
+    *,
+    sync_cue: str,
+    peak_offset_ms: float,
+    duration_seconds: float,
+) -> float:
+    effective = anchor
+    if effective == "auto":
+        effective = "peak" if sync_cue in {"energy_peak", "end_peak"} else "onset"
+    if effective == "peak":
+        return max(0.0, at_seconds - float(peak_offset_ms or 0.0) / 1000.0)
+    if effective == "end":
+        return max(0.0, at_seconds - max(0.0, float(duration_seconds or 0.0)))
+    return max(0.0, at_seconds)
+
+
 def _check_sfx_placements(items, version):
     from app.editing.store import content_of
     from app.editing.temporal import timeline_duration
     from app.editing.timing import seconds_to_ticks
 
-    if not any(i.place_at_seconds is not None or i.align_peak_at_seconds is not None for i in items):
+    anchors = [_sfx_anchor_request(i) for i in items]
+    if not any(at is not None for at, _ in anchors):
         return
     draft = content_of(version)
     end = timeline_duration(draft)
     if end <= 0:
         raise ValueError("The timeline is empty. Place the picture or master audio first, then sync SFX to its cues.")
-    for item in items:
-        # Peak offsets are measured after synthesis. Only absolute starts are known now.
-        if item.place_at_seconds is not None and seconds_to_ticks(item.place_at_seconds, draft.settings.timebase) >= end:
-            raise ValueError("place_at_seconds must fall before the composition end.")
+    for at, anchor in anchors:
+        # Peak/end offsets are measured after synthesis. Only absolute onset starts are known now.
+        if at is not None and anchor == "onset" and seconds_to_ticks(at, draft.settings.timebase) >= end:
+            raise ValueError("at_seconds must fall before the composition end.")
 
 
 async def _prepare_sfx_batch(owner_id, project_id, items, specs):
-    """Resolve each distinct waveform once, preserving the order of clip placements."""
+    """Resolve each distinct DSP waveform once, preserving the order of clip placements."""
     from app.editing.catalog import sound_spec_digest
     from app.tools.video.sfx_synthesis import synthesize_project_sfx
 
-    keys = [sound_spec_digest(spec) for spec in specs]
+    dsp_entries = [(i, item, spec) for i, (item, spec) in enumerate(zip(items, specs, strict=True)) if spec is not None]
+    keys = [sound_spec_digest(spec) for _, _, spec in dsp_entries]
     unique = {}
-    for key, item, spec in zip(keys, items, specs, strict=True):
+    for key, (_, item, spec) in zip(keys, dsp_entries, strict=True):
         unique.setdefault(key, (item, spec))
 
     async def prepare(item, spec):
         return await synthesize_project_sfx(
             owner_id=owner_id, project_id=project_id, recipe_id=spec["recipe_id"],
             params=spec["params"], graph=spec.get("graph"), seed=spec["seed"],
-            **({"tune": spec["tune"]} if item.tune or item.base_clip_id or item.target_duration_ms else {}),
+            **({"tune": spec["tune"]} if item.tune or item.base_clip_id or item.target_duration_ms or spec["seed"] is not None else {}),
         )
 
     # Keep storage and analysis fanout bounded. Settle started work before propagating a failure.
@@ -886,7 +1025,10 @@ async def _prepare_sfx_batch(owner_id, project_id, items, specs):
             if isinstance(value, BaseException):
                 raise value
             resolved[key] = value
-    return [resolved[key] for key in keys]
+    outputs: list[dict[str, Any] | None] = [None] * len(items)
+    for key, (idx, _, _) in zip(keys, dsp_entries, strict=True):
+        outputs[idx] = resolved[key]
+    return outputs
 
 
 async def execute_generate_sfx(turn, args, composition, version):
@@ -894,12 +1036,13 @@ async def execute_generate_sfx(turn, args, composition, version):
     from app.chat.editor_recovery import editor_lock_key
     from app.chat.service import TurnStopped
     from app.chat.creative_review import ensure_current_opening
-    from app.editing.catalog import SOUND_RECIPE_CATALOG, sound_spec_digest
+    from app.editing.catalog import DEFAULT_SOUND_SEED, SOUND_RECIPE_CATALOG, sound_spec_digest
     from app.editing.edits import apply_op_in_place
     from app.editing.store import apply_composition_edits, content_of
     from app.editing.temporal import timeline_duration
     from app.editing.timing import seconds_to_ticks, source_ticks_to_output_ticks
     from app.models.tables import SourceSnapshot
+    from app.tools.video.library_sfx import freeze_library_sfx
     from app.tools.video.sfx_synthesis import SfxSynthesisError
 
     call_id = current_call_id()
@@ -907,22 +1050,104 @@ async def execute_generate_sfx(turn, args, composition, version):
         raise ValueError("A durable message, project, and native call identity are required.")
     batch = isinstance(args, TrackEdit)
     items = args.items if batch else [args]
-    if version is None and any(i.place_at_seconds is not None or i.align_peak_at_seconds is not None for i in items):
+    anchors = [_sfx_anchor_request(i) for i in items]
+    if version is None and any(at is not None for at, _ in anchors):
         raise ValueError("Select a saved composition before placing effects.")
     identity = uuid5(turn.turn_id, call_id)
-    specs = []
+
+    # Identify candidate sample/foley slugs (sfx_id without recipe_id or graph).
+    candidate_slugs = [
+        item.sfx_id
+        for item in items
+        if item.sfx_id is not None and item.recipe_id is None and item.graph is None
+    ]
+    sample_rows = await _resolve_sample_slugs(turn.user_id, list(dict.fromkeys(candidate_slugs)))
+    existing_events = await _existing_timeline_sfx_events(version)
+
+    specs: list[dict[str, Any] | None] = []
+    sample_targets: list[Any | None] = []
+    effective_pitches: list[float] = []
+    seen_occurrences: dict[str, int] = {}
+
     for index, item in enumerate(items):
+        is_sample = item.sfx_id is not None and item.recipe_id is None and item.graph is None
+        at_val, _ = anchors[index]
+        if is_sample:
+            row = sample_rows.get(item.sfx_id)
+            if row is None:
+                msg = await _unknown_sfx_error(turn.user_id, item.sfx_id)
+                path = f"items[{index}]." if batch else ""
+                raise ValueError(f"{path}{msg}")
+            sound_key = f"sample:{row.slug}"
+            batch_occ = seen_occurrences.get(sound_key, 0)
+            seen_occurrences[sound_key] = batch_occ + 1
+            nearby_occ = (
+                sum(1 for k, t in existing_events if k == sound_key and abs(t - at_val) <= 3.0)
+                if at_val is not None
+                else 0
+            )
+            occ = batch_occ + nearby_occ
+            if item.pitch_semitones is not None:
+                pitch = float(item.pitch_semitones)
+            elif occ > 0:
+                pitch = _MICRO_VARIATION_PITCHES[occ % len(_MICRO_VARIATION_PITCHES)]
+            else:
+                pitch = 0.0
+            specs.append(None)
+            sample_targets.append(row)
+            effective_pitches.append(pitch)
+            continue
+
+        # DSP recipe or freeform SoundGraph
+        sample_targets.append(None)
+        effective_pitches.append(float(item.pitch_semitones or 0.0))
+        effective_item = item
+        if item.recipe_id is not None and item.seed is None and item.base_clip_id is None:
+            sound_key = f"dsp:{item.recipe_id}"
+            batch_occ = seen_occurrences.get(sound_key, 0)
+            seen_occurrences[sound_key] = batch_occ + 1
+            nearby_occ = (
+                sum(1 for k, t in existing_events if k == sound_key and abs(t - at_val) <= 3.0)
+                if at_val is not None
+                else 0
+            )
+            occ = batch_occ + nearby_occ
+            if occ > 0:
+                effective_item = item.model_copy(update={"seed": DEFAULT_SOUND_SEED + occ * 137})
         try:
-            specs.append(await _sfx_spec(item, version))
+            specs.append(await _sfx_spec(effective_item, version))
         except ValueError as exc:
             path = f"items[{index}]." if batch else ""
             field = "graph." if item.graph is not None else ""
             raise ValueError(f"{path}{field}{exc}") from exc
-    placements = [
-        {"spec_sha256": sound_spec_digest(spec), "place_at_seconds": item.place_at_seconds,
-         "align_peak_at_seconds": item.align_peak_at_seconds, "gain_db": item.gain_db}
-        for item, spec in zip(items, specs, strict=True)
-    ]
+
+    placements = []
+    for index, (item, spec, sample_row) in enumerate(zip(items, specs, sample_targets, strict=True)):
+        at_val, anchor_val = anchors[index]
+        if sample_row is not None:
+            placements.append({
+                "sfx_slug": sample_row.slug,
+                "at_seconds": at_val,
+                "anchor": anchor_val,
+                "gain_db": item.gain_db,
+                "pitch_semitones": effective_pitches[index],
+                "pan": item.pan,
+                "tone": item.tone,
+                "loop": item.loop,
+                "role": item.role,
+            })
+        else:
+            placements.append({
+                "spec_sha256": sound_spec_digest(spec),
+                "at_seconds": at_val,
+                "anchor": anchor_val,
+                "gain_db": item.gain_db,
+                "pitch_semitones": effective_pitches[index],
+                "pan": item.pan,
+                "tone": item.tone,
+                "loop": item.loop,
+                "role": item.role,
+            })
     request = {"items": placements} if batch else placements[0]
     fingerprint = canonical_json_hash({"tool": "insert_sfx", **request})
 
@@ -992,11 +1217,87 @@ async def execute_generate_sfx(turn, args, composition, version):
             candidate = content_of(version) if version else None
             sources, results, placed, playback = {}, [], [], []
             verified = {}
-            for index, (item, spec, output) in enumerate(zip(items, specs, outputs, strict=True)):
+            frozen_samples: dict[str, SourceSnapshot] = {}
+            for index, (item, spec, sample_row, output) in enumerate(zip(items, specs, sample_targets, outputs, strict=True)):
+                at_val, anchor_val = anchors[index]
+                pitch_val = effective_pitches[index]
+                if sample_row is not None:
+                    title = item.label or sample_row.name
+                    sync_cue = sample_row.sync_cue or "onset"
+                    mix_hint = sample_row.mix_hint or "Permanent CC0 Foley recording; calibrated automatically by four-bus-v2."
+                    category = (sample_row.category or "").lower()
+                    role = item.role or ("ambience" if (category == "ambience" or item.loop is True) else "foley")
+                    loop_flag = item.loop if item.loop is not None else (role == "ambience")
+                    if sample_row.slug not in frozen_samples:
+                        frozen_samples[sample_row.slug] = await freeze_library_sfx(db, project, sample_row.slug)
+                    snap = frozen_samples[sample_row.slug]
+                    snap_acoustics = (snap.meta or {}).get("acoustics") or {}
+                    peak_ms = float(snap_acoustics.get("peak_offset_ms") or sample_row.peak_offset_ms or 0.0)
+                    dur_s = float(snap.duration_ticks or 0) / 90000.0
+                    row = {
+                        "status": "available",
+                        "project_id": str(project.id),
+                        "role": role,
+                        "snapshot_id": str(snap.id),
+                        "digest": snap.digest,
+                        "sfx_id": sample_row.slug,
+                        "engine_kind": "sample",
+                        "duration_seconds": dur_s,
+                        "acoustics": snap_acoustics,
+                        "sync_cue": sync_cue,
+                        "mix_hint": mix_hint,
+                        "cache_hit": sample_row.slug in verified,
+                        "added_to_composition": False,
+                    }
+                    verified[sample_row.slug] = True
+                    results.append(row)
+                    if at_val is None:
+                        row.update(placed=False, next_step="Call insert_audio with this snapshot_id for placement.")
+                        continue
+                    at = _resolve_anchor_start_seconds(
+                        at_val, anchor_val, sync_cue=sync_cue, peak_offset_ms=peak_ms, duration_seconds=dur_s
+                    )
+                    rate = candidate.settings.timebase
+                    start = seconds_to_ticks(at, rate)
+                    remaining = timeline_duration(candidate) - start
+                    if remaining <= 0:
+                        raise ValueError("at_seconds must fall before the composition end.")
+                    length = source_ticks_to_output_ticks(snap.duration_ticks, rate)
+                    gain = float(item.gain_db) if item.gain_db is not None else 0.0
+                    insert = InsertAudioArgs(
+                        source_id=snap.id,
+                        role=role,
+                        start_seconds=at,
+                        gain_db=gain,
+                        loop=loop_flag,
+                        pan=item.pan,
+                        pitch_semitones=pitch_val,
+                        tone=item.tone,
+                        duration_seconds=(remaining / rate) if (loop_flag or remaining < length) else None,
+                    )
+                    ops, _, _ = await _track_item_ops(
+                        db, project, candidate, insert,
+                        uuid5(identity, str(index)) if batch else identity, sources,
+                    )
+                    for op in ops:
+                        apply_op_in_place(candidate, op, {snap.id: snap.digest})
+                    clip = ops[-1].clip
+                    row.update(
+                        placed=True, added_to_composition=True, clip_id=clip.clip_id,
+                        track_id=ops[-1].track_id, start_seconds=clip.range.start / rate,
+                        end_seconds=clip.range.end / rate, gain_db=gain,
+                        pitch_semitones=pitch_val,
+                    )
+                    placed.append({**row, "object_id": clip.object.object_id})
+                    continue
+
                 recipe = SOUND_RECIPE_CATALOG.get(spec["recipe_id"])
                 title = (item.label or "Custom SoundGraph SFX") if recipe is None else recipe["name"]
                 sync_cue = "energy_peak" if recipe is None else recipe["sync_cue"]
-                mix_hint = "Custom SoundGraph DSP synthesis; adjust gain_db relative to dialogue/music." if recipe is None else recipe["mix_hint"]
+                mix_hint = "Custom SoundGraph DSP synthesis; calibrated automatically by four-bus-v2." if recipe is None else recipe["mix_hint"]
+                category = str((recipe or {}).get("category") or "").lower()
+                role = item.role or ("ambience" if (category == "ambience" or item.loop is True) else "sfx")
+                loop_flag = item.loop if item.loop is not None else (role == "ambience")
                 # Each repeated cue uses the same verified source, but owns its clip and gain.
                 key = placements[index]["spec_sha256"]
                 repeated = key in verified
@@ -1005,29 +1306,40 @@ async def execute_generate_sfx(turn, args, composition, version):
                                         {"recipe_id": spec["recipe_id"], "title": title})
                     verified[key] = (receipt.intent["media_result"], receipt.blocks[0]["items"][0])
                 facts_for_source, playable = verified[key]
-                row = dict(facts_for_source, sync_cue=sync_cue, mix_hint=mix_hint)
+                row = dict(facts_for_source, sync_cue=sync_cue, mix_hint=mix_hint, role=role)
                 if repeated:
                     row["cache_hit"] = True
                 results.append(row)
-                at = item.place_at_seconds
-                if item.align_peak_at_seconds is not None:
-                    at = max(0, item.align_peak_at_seconds - output["acoustics"]["peak_offset_ms"] / 1000)
-                if at is None:
+                if at_val is None:
                     playback.append({**playable, "title": title})
                     row.update(placed=False, next_step="Call insert_audio with this snapshot_id for placement.")
                     continue
+                peak_ms = float((output.get("acoustics") or {}).get("peak_offset_ms") or 0.0)
+                dur_s = float(output.get("duration_seconds") or 0.0)
+                at = _resolve_anchor_start_seconds(
+                    at_val, anchor_val, sync_cue=sync_cue, peak_offset_ms=peak_ms, duration_seconds=dur_s
+                )
                 rate = candidate.settings.timebase
                 start = seconds_to_ticks(at, rate)
                 remaining = timeline_duration(candidate) - start
                 if remaining <= 0:
-                    raise ValueError("place_at_seconds must fall before the composition end.")
+                    raise ValueError("at_seconds must fall before the composition end.")
                 snap = await db.get(SourceSnapshot, UUID(row["snapshot_id"]))
                 if snap is None or not snap.duration_ticks:
                     raise ValueError("Synthesized audio is unavailable.")
                 length = source_ticks_to_output_ticks(snap.duration_ticks, rate)
-                gain = item.gain_db if item.gain_db is not None else -14.5
-                insert = InsertAudioArgs(source_id=snap.id, start_seconds=at, gain_db=gain,
-                                         duration_seconds=remaining / rate if remaining < length else None)
+                gain = float(item.gain_db) if item.gain_db is not None else 0.0
+                insert = InsertAudioArgs(
+                    source_id=snap.id,
+                    role=role,
+                    start_seconds=at,
+                    gain_db=gain,
+                    loop=loop_flag,
+                    pan=item.pan,
+                    pitch_semitones=pitch_val,
+                    tone=item.tone,
+                    duration_seconds=(remaining / rate) if (loop_flag or remaining < length) else None,
+                )
                 ops, _, _ = await _track_item_ops(db, project, candidate, insert,
                                                 uuid5(identity, str(index)) if batch else identity, sources)
                 for op in ops:
@@ -1035,9 +1347,11 @@ async def execute_generate_sfx(turn, args, composition, version):
                 clip = ops[-1].clip
                 row.update(placed=True, added_to_composition=True, clip_id=clip.clip_id,
                            track_id=ops[-1].track_id, start_seconds=clip.range.start / rate,
-                           end_seconds=clip.range.end / rate, gain_db=gain)
+                           end_seconds=clip.range.end / rate, gain_db=gain,
+                           pitch_semitones=pitch_val)
                 placed.append({**row, "object_id": clip.object.object_id})
-            facts = {"items": results, "status": "available", "role": "effect", "placed": bool(placed)} if batch else results[0]
+            batch_role = results[0]["role"] if len(results) == 1 else "sfx"
+            facts = {"items": results, "status": "available", "role": batch_role, "placed": bool(placed)} if batch else results[0]
             if placed:
                 from app.chat.editor import timeline_write_context
                 from app.models.schemas import CreativeState
@@ -1327,7 +1641,7 @@ async def continue_media_turn(db, project, receipt, **hooks):
     from app.chat.service import _plan_turn, _prefers_zh, list_conversation_messages
     from app.metering import bind_conversation_turn, fold_conversation_usage
     from app.models.schemas import ChatRequest
-    from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
+    from app.providers.llm.base import bind_chat_model, bind_media_models, bind_reasoning_effort
 
     turn_id = receipt.turn_id
     if not await db.scalar(select(func.pg_try_advisory_xact_lock(editor_lock_key(turn_id)))):
@@ -1416,6 +1730,7 @@ async def continue_media_turn(db, project, receipt, **hooks):
     with (
         bind_conversation_turn(conversation_id=conversation.id, turn_id=turn_id, project_id=project.id) as usage,
         bind_chat_model(intent.get("chat_model"), user_id=project.user_id),
+        bind_media_models(intent.get("media_models")),
         bind_reasoning_effort(intent.get("reasoning_effort")),
     ):
         follow_up, _ = await _plan_turn(

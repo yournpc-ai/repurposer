@@ -46,7 +46,6 @@ def test_visual_acting_craft_skill_auto_discovered_as_internal():
     assert option.capabilities == [
         "native_motion_graphics",
         "extract_subject",
-        "insert_shape",
         "mixed_real_video",
     ]
 

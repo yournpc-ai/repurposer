@@ -107,8 +107,8 @@ class MiniMaxImageSource(BaseModel):
 
     kind: Literal["minimax_image"] = "minimax_image"
     prompt: str = Field(min_length=1, max_length=2000)
-    provider: Literal["minimax"] = "minimax"
-    model: Literal["image-01"] = "image-01"
+    provider: Literal["minimax", "bai"] = "minimax"
+    model: Literal["image-01", "gpt-image-2"] = "image-01"
     aspect_ratio: Literal["16:9", "9:16", "1:1", "3:4", "4:3"] = Field(
         default="16:9", exclude_if=lambda value: value == "16:9"
     )
@@ -632,6 +632,8 @@ async def has_fixed_visual_source(
             scope=(owner_id, project_id),
             aspect_ratio=spec.source.aspect_ratio,
             subject_reference_digest=spec.source.subject_reference_digest,
+            provider=spec.source.provider,
+            model=spec.source.model,
         )
         is not None
     )
@@ -647,6 +649,8 @@ async def _recover_submitted_image(spec: SceneAssetSpec, scope: tuple[UUID, UUID
                 scope=scope,
                 aspect_ratio=spec.source.aspect_ratio,
                 subject_reference_digest=spec.source.subject_reference_digest,
+                provider=spec.source.provider,
+                model=spec.source.model,
             )
         except GeneratedImageError as exc:
             raise VisualAssetOutcomeUnknownError(
@@ -662,7 +666,7 @@ async def _recover_submitted_image(spec: SceneAssetSpec, scope: tuple[UUID, UUID
 async def _minimax_image(
     spec: SceneAssetSpec, *, scope: tuple[UUID, UUID], execution_id: str, fixed: dict[str, Any] | None = None,
 ) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
-    from app.metering import record_media_usage
+    from app.metering import record_media_cost_usd, record_media_usage
     from app.tools.video.generated_images import ensure_generated_image
 
     reused = fixed is not None
@@ -682,27 +686,35 @@ async def _minimax_image(
             aspect_ratio=spec.source.aspect_ratio,
             subject_reference_key=spec.source.subject_reference_key,
             subject_reference_digest=spec.source.subject_reference_digest,
+            provider=spec.source.provider,
+            model=spec.source.model,
         )
     except MediaGenerationRejected:
         raise
     except Exception as exc:
         raise VisualAssetOutcomeUnknownError(
-            "MiniMax did not return a verified fixed result; no automatic resubmission."
+            f"{spec.source.provider} did not return a verified fixed result; no automatic resubmission."
         ) from exc
     usage = (generated.get("usage") or {}) if generated.get("execution_id") == execution_id else {}
     if reused and usage:
-        await record_media_usage(usage)
+        if "cost_usd" in usage:
+            await record_media_cost_usd(
+                float(usage["cost_usd"]),
+                units={spec.source.model: 1.0},
+            )
+        else:
+            await record_media_usage(usage)
     source = generated["media"]
     original = await storage.read(source["storage_key"])
     if hashlib.sha256(original).hexdigest() != source["digest"]:
-        raise VisualAssetError("MiniMax fixed media differs from its execution manifest")
+        raise VisualAssetError(f"{spec.source.provider} fixed media differs from its execution manifest")
     png, width, height, source_digest = _fixed_png(original)
     return (
         png,
         {
             "kind": "minimax_image",
-            "provider": "minimax",
-            "model": "image-01",
+            "provider": spec.source.provider,
+            "model": spec.source.model,
             "request_digest": generated["request_digest"],
             "request": generated["request"],
             "provider_request": generated["provider_request"],
@@ -733,9 +745,15 @@ async def prepare_visual_asset(
         if (cached.get("execution") or {}).get("media_job_id") == execution_id:
             usage = cached.get("usage") or {}
             if usage:
-                from app.metering import record_media_usage
+                from app.metering import record_media_cost_usd, record_media_usage
 
-                await record_media_usage(usage)
+                if "cost_usd" in usage:
+                    await record_media_cost_usd(
+                        float(usage["cost_usd"]),
+                        units={spec.source.model: 1.0} if hasattr(spec.source, "model") else None,
+                    )
+                else:
+                    await record_media_usage(usage)
             return {**cached, "cache_hit": False}
         return cached
     key = request_key(owner_id, project_id, spec.request_digest())

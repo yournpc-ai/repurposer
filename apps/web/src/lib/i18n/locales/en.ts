@@ -487,6 +487,11 @@ const en = {
       cost: "Cost",
       flash: "Lightweight quick tweaks",
       deepseekFlash: "Fast & sharp all-rounder",
+      deepseekV41Flash: "Ultra-fast value workhorse",
+      claudeSonnet55: "Balanced craft & storytelling",
+      claudeOpus55: "Flagship depth & nuance",
+      gpt52: "Frontier reasoning all-rounder",
+      gemini4Neon: "Sharp multimodal direction",
       m4: "Complex creative work",
       extended: "Extended thinking",
       relative: "Relative model tiers",
@@ -523,6 +528,46 @@ const en = {
       localBadge: "Local",
       localKeyRate: "0 chat credits · Your API key",
       manageLocal: "Local models & subscriptions…",
+      tabs: {
+        chat: "Chat",
+        video: "Video",
+        image: "Image",
+        audio: "Audio",
+      },
+      mediaModels: {
+        minimaxH3: {
+          desc: "Cinematic motion & steady framing",
+          caption: "768P · 5–6s · Steady video clips",
+        },
+        seedance20Mini: {
+          desc: "Native audio-synced video",
+          caption: "720P · 4–8s · Native audio track",
+        },
+        image01: {
+          desc: "Fast stills & subject reference",
+          caption: "Fast generation · Subject reference",
+        },
+        gptImage2: {
+          desc: "Crisp detail & accurate text",
+          caption: "High detail · Strong typography",
+        },
+        minimalUnderscoreV3: {
+          desc: "Programmatic ambient underscore",
+          caption: "0 credits · Code synthesis",
+        },
+        music30: {
+          desc: "Full arrangement & mood scoring",
+          caption: "Rich scoring · Beat-aligned cues",
+        },
+        speech28Turbo: {
+          desc: "Fast bilingual VO · ~40% lower cost",
+          caption: "Default value · Crisp fast narration",
+        },
+        speech28Hd: {
+          desc: "Studio cadence & fine vocal nuance",
+          caption: "HD voice · Best for flagship VO",
+        },
+      },
     },
     reasoningEffort: {
       title: "Effort",
@@ -1730,6 +1775,8 @@ const en = {
       renderStyleFrameDone: "Style frame ready",
       readStyleFrame: "Revisiting style frame…",
       readStyleFrameDone: "Style frame reviewed",
+      submitProposal: "Drafting director script…",
+      submitProposalDone: "Director script ready",
       videoReviseDone: "Adjusted the video storyboard",
       checkReview: "Checking the review request…",
       videoReview: "Director reviewing the cut…",
@@ -2269,6 +2316,7 @@ const en = {
       referenceAsset: "Reference this asset",
       regionHint: "Drag to select a region of this frame",
       pointHint: "Click any point on this frame to cite",
+      annotateHint: "Click to pin or drag to select a region",
       regionLoading: "Reading frame dimensions…",
       regionSummary: "{{time}} · source {{sourceWidth}}×{{sourceHeight}} · x{{x}} y{{y}} · {{width}}×{{height}}px",
       reselectRegion: "Reselect",
@@ -2968,6 +3016,7 @@ const en = {
         play: "Play draft",
         pause: "Pause draft",
         seek: "Draft frame",
+        annotate: "Annotate frame",
         point: "Select an object",
         box: "Select a region",
         region: "{{time}}s · Selected region",

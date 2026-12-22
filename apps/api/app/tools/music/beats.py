@@ -12,8 +12,12 @@ logger = structlog.get_logger()
 
 _RATE = 22050  # decode rate — plenty for beat work, 4x cheaper than 44.1k
 _HOP = 512
+_N_FFT = 1024
 _BPM_RANGE = (60.0, 180.0)
+_REF_BPM_BOUNDS = (40.0, 220.0)
+_REF_TOLERANCE = 0.08  # search ±8% around reference_bpm
 _MIN_TRACK_S = 8.0  # shorter than this, a grid is meaningless for film cuts
+BEAT_GRID_ANALYZER_VERSION = 2
 
 
 def _decode_mono_pcm(data: bytes) -> np.ndarray:
@@ -34,11 +38,52 @@ def _decode_mono_pcm(data: bytes) -> np.ndarray:
     return np.concatenate(chunks)
 
 
-def analyze_beat_grid(data: bytes) -> dict[str, Any] | None:
-    """Audio bytes → estimated {"bpm", "beats": [seconds…], "origin"} or None.
+def _spectral_flux_envelope(pcm: np.ndarray) -> np.ndarray:
+    """Positive half-wave rectified STFT magnitude diff (spectral flux)."""
+    if len(pcm) < _N_FFT + _HOP:
+        return np.zeros(0, dtype=np.float32)
+    window = np.hanning(_N_FFT).astype(np.float32)
+    frames = np.lib.stride_tricks.sliding_window_view(pcm, _N_FFT)[::_HOP]
+    # Process in bounded chunks to keep peak FFT memory small on long tracks.
+    chunk_size = 4096
+    flux_parts: list[np.ndarray] = []
+    prev_mag: np.ndarray | None = None
+    for start in range(0, len(frames), chunk_size):
+        mag = np.abs(np.fft.rfft(frames[start : start + chunk_size] * window, axis=1))
+        if prev_mag is None:
+            diff = np.diff(mag, axis=0)
+        else:
+            diff = np.diff(mag, axis=0, prepend=prev_mag)
+        np.maximum(diff, 0.0, out=diff)
+        flux_parts.append(diff.mean(axis=1))
+        prev_mag = mag[-1:]
+    return np.concatenate(flux_parts).astype(np.float64, copy=False)
 
-    Only programmatic ScoreSpec grids are authored; this analyzer never supplies
-    that provenance. Too-short or non-periodic audio honestly has no grid.
+
+def _parabolic_peak(corr: np.ndarray, lag: int) -> float:
+    """Sub-frame peak lag via parabolic interpolation around integer ``lag``."""
+    if lag <= 0 or lag + 1 >= len(corr):
+        return float(lag)
+    c = corr[lag]
+    denom = corr[lag - 1] - 2.0 * c + corr[lag + 1]
+    if abs(denom) <= 1e-12:
+        return float(lag)
+    frac = 0.5 * (corr[lag - 1] - corr[lag + 1]) / denom
+    return lag + float(np.clip(frac, -0.5, 0.5))
+
+
+def analyze_beat_grid(
+    data: bytes,
+    *,
+    reference_bpm: float | None = None,
+) -> dict[str, Any] | None:
+    """Audio bytes → canonical beat grid or None.
+
+    Uses positive half-wave rectified STFT spectral flux and unbiased FFT
+    autocorrelation. When ``reference_bpm`` is provided in ``[40, 220]``,
+    searches within ``±8%`` of ``reference_bpm`` (also considering ``0.5x`` and
+    ``2x`` only inside ``[60, 180]`` with a strong prior favoring
+    ``reference_bpm`` when its periodicity peak is clear).
     """
     pcm = _decode_mono_pcm(data)
     duration_s = len(pcm) / _RATE
@@ -46,43 +91,106 @@ def analyze_beat_grid(data: bytes) -> dict[str, Any] | None:
         logger.info("beat_grid_skipped", reason="too_short", seconds=round(duration_s, 1))
         return None
 
-    # Onset envelope: per-frame RMS energy, positive first difference.
     n_frames = len(pcm) // _HOP
     if n_frames < 32:
         return None
-    framed = pcm[: n_frames * _HOP].reshape(n_frames, _HOP)
-    energy = np.sqrt(np.mean(framed**2, axis=1))
-    onset = np.maximum(0.0, np.diff(energy))
-    if float(onset.std()) < 1e-6:
+    flux = _spectral_flux_envelope(pcm)
+    if len(flux) < 32 or float(flux.std()) < 1e-6:
         logger.info("beat_grid_skipped", reason="flat")
         return None
-    onset = onset - onset.mean()
+    onset = flux - flux.mean()
 
-    # Tempo: autocorrelation peak in the BPM window.
-    fps = _RATE / _HOP  # envelope frames per second
-    lo = int(fps * 60.0 / _BPM_RANGE[1])  # lag of the fastest tempo
-    hi = int(fps * 60.0 / _BPM_RANGE[0])  # lag of the slowest
-    corr = np.correlate(onset, onset, mode="full")[len(onset) - 1 :]
-    if hi >= len(corr):
-        logger.info("beat_grid_skipped", reason="window_wider_than_track")
-        return None
-    window = corr[lo:hi]
-    if float(window.max()) <= 0:
+    # FFT autocorrelation normalized to zero-lag and unbiased for lag overlap.
+    n = len(onset)
+    fft_len = 1 << (2 * n - 1).bit_length()
+    spec_o = np.fft.rfft(onset, n=fft_len)
+    raw_corr = np.fft.irfft(spec_o * np.conj(spec_o), n=fft_len)[:n]
+    zero_lag = float(raw_corr[0])
+    if zero_lag <= 1e-12:
         logger.info("beat_grid_skipped", reason="no_periodicity")
         return None
-    lag = lo + int(np.argmax(window))
-    # Sub-frame tempo: parabolic interpolation around the autocorrelation
-    # peak — integer envelope-frame lags quantize the period (43 fps → 22
-    # frames ≈ 117.5 BPM for a true 120), and the quantization DRIFTS the
-    # grid off the audible beats over a minute-long bed.
-    c = corr[lag]
-    denom = corr[lag - 1] - 2 * c + corr[lag + 1]
-    frac = 0.5 * (corr[lag - 1] - corr[lag + 1]) / denom if abs(denom) > 1e-12 else 0.0
-    period = lag + float(frac)  # envelope frames per beat (fractional)
+    overlap = np.maximum(1.0, n - np.arange(n, dtype=np.float64))
+    corr = (raw_corr / zero_lag) * (n / overlap)
+
+    fps = _RATE / _HOP  # envelope frames per second
+    valid_ref = (
+        reference_bpm is not None
+        and _REF_BPM_BOUNDS[0] <= float(reference_bpm) <= _REF_BPM_BOUNDS[1]
+    )
+
+    def _window_peak(target_lo_bpm: float, target_hi_bpm: float) -> tuple[int, float] | None:
+        lo = max(2, int(np.ceil(fps * 60.0 / target_hi_bpm)))
+        hi = min(len(corr) - 2, int(np.floor(fps * 60.0 / target_lo_bpm)))
+        if hi < lo:
+            mid = int(round(fps * 60.0 / (0.5 * (target_lo_bpm + target_hi_bpm))))
+            if not (2 <= mid <= len(corr) - 2):
+                return None
+            return mid, float(corr[mid])
+        seg = corr[lo : hi + 1]
+        best_idx = int(np.argmax(seg))
+        best_lag = lo + best_idx
+        return best_lag, float(seg[best_idx])
+
+    if valid_ref:
+        ref_val = float(reference_bpm)
+        primary = _window_peak(ref_val * (1.0 - _REF_TOLERANCE), ref_val * (1.0 + _REF_TOLERANCE))
+        if primary is None:
+            logger.info("beat_grid_skipped", reason="window_wider_than_track")
+            return None
+        lag, peak_norm = primary
+        if peak_norm <= 0:
+            # Fallback to checking full standard BPM window if reference lag is negative.
+            full = _window_peak(_BPM_RANGE[0], _BPM_RANGE[1])
+            if full is None or full[1] <= 0:
+                logger.info("beat_grid_skipped", reason="no_periodicity")
+                return None
+            lag, peak_norm = full
+        else:
+            # Only consider 0.5x / 2x when within [60, 180] and decisively stronger
+            # than the reference periodicity peak (strong prior favoring reference_bpm).
+            ref_lag = fps * 60.0 / ref_val
+            best_score = peak_norm
+            best_lag = lag
+            for mult in (0.5, 2.0):
+                alt_bpm = ref_val * mult
+                if not (_BPM_RANGE[0] <= alt_bpm <= _BPM_RANGE[1]):
+                    continue
+                alt = _window_peak(
+                    max(_BPM_RANGE[0], alt_bpm * (1.0 - _REF_TOLERANCE)),
+                    min(_BPM_RANGE[1], alt_bpm * (1.0 + _REF_TOLERANCE)),
+                )
+                if alt is None:
+                    continue
+                alt_lag, alt_peak = alt
+                # Require alt harmonic to beat reference by a wide margin to prevent octave flips.
+                if alt_peak > max(0.0, best_score) * 1.45 and alt_peak > 0.20:
+                    # Extra guard when reference itself already has a clear peak.
+                    if peak_norm < 0.25 or alt_peak > peak_norm * 1.6:
+                        best_lag, best_score = alt_lag, alt_peak
+            lag, peak_norm = best_lag, best_score
+            # Gentle pull toward reference lag only if the chosen peak is flat/ambiguous.
+            if peak_norm < 0.05 and 2 <= round(ref_lag) < len(corr) - 2:
+                lag = round(ref_lag)
+                peak_norm = float(corr[lag])
+    else:
+        full = _window_peak(_BPM_RANGE[0], _BPM_RANGE[1])
+        if full is None or full[1] <= 0:
+            logger.info("beat_grid_skipped", reason="no_periodicity")
+            return None
+        lag, peak_norm = full
+
+    period = _parabolic_peak(corr, lag)  # envelope frames per beat (fractional)
     bpm = 60.0 * fps / period
 
-    # Phase: comb-filter the onsets at half-frame offset resolution, keeping
-    # the offset whose grid carries the most onset energy.
+    # Confidence: normalized periodicity strength combined with peak prominence
+    # above the median autocorrelation inside [60, 180] BPM.
+    lo_std = max(2, int(np.floor(fps * 60.0 / _BPM_RANGE[1])))
+    hi_std = min(len(corr) - 2, int(np.ceil(fps * 60.0 / _BPM_RANGE[0])))
+    baseline = float(np.median(corr[lo_std : hi_std + 1])) if hi_std > lo_std else 0.0
+    prominence = max(0.0, peak_norm - baseline)
+    confidence = float(np.clip(0.5 * peak_norm + 0.8 * prominence, 0.0, 1.0))
+
+    # Phase: comb-filter the onset flux at half-frame offset resolution.
     best_offset, best_energy = 0.0, -np.inf
     for off in np.arange(0.0, period, 0.5):
         idx = np.round(off + np.arange(len(onset)) * period).astype(int)
@@ -91,13 +199,28 @@ def analyze_beat_grid(data: bytes) -> dict[str, Any] | None:
         if e > best_energy:
             best_energy, best_offset = e, float(off)
 
-    beat_frames = best_offset + np.arange(n_frames) * period
-    beat_frames = beat_frames[beat_frames < n_frames]
-    beats = [round(float(f) * _HOP / _RATE, 3) for f in beat_frames]
-    grid = {"bpm": round(bpm, 1), "beats": beats, "origin": "estimated"}
+    # Align beat frames back to the STFT frame center (~N_FFT/2 samples offset).
+    frame_center_offset_s = (_N_FFT // 2) / _RATE
+    beat_frames = best_offset + np.arange(len(flux)) * period
+    beats = [
+        round(float(f) * _HOP / _RATE + frame_center_offset_s, 3)
+        for f in beat_frames
+        if float(f) * _HOP / _RATE + frame_center_offset_s < duration_s
+    ]
+    grid: dict[str, Any] = {
+        "bpm": round(bpm, 1),
+        "reference_bpm": reference_bpm if valid_ref else None,
+        "beats": beats,
+        "confidence": round(confidence, 3),
+        "origin": "curated_guided" if valid_ref else "estimated",
+        "analyzer_version": BEAT_GRID_ANALYZER_VERSION,
+    }
     logger.info(
         "beat_grid_analyzed",
         bpm=grid["bpm"],
+        reference_bpm=grid["reference_bpm"],
+        confidence=grid["confidence"],
+        origin=grid["origin"],
         beats=len(beats),
         seconds=round(duration_s, 1),
     )

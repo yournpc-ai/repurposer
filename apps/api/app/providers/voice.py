@@ -22,7 +22,9 @@ from app.config import settings
 
 logger = structlog.get_logger()
 
-_TTS_MODEL = "speech-2.8-hd"
+DEFAULT_TTS_MODEL = "speech-2.8-turbo"
+SUPPORTED_TTS_MODELS: tuple[str, ...] = ("speech-2.8-turbo", "speech-2.8-hd")
+_TTS_MODEL = DEFAULT_TTS_MODEL
 VOICE_EMOTIONS = frozenset({
     "happy",
     "sad",
@@ -35,11 +37,21 @@ VOICE_EMOTIONS = frozenset({
 })
 
 
-def tts_model() -> str:
-    """The synthesis model fact (the narration store's config-hash input —
-    a model move is a config change: old originals stop matching, never
-    silently reused under a new voice engine)."""
-    return _TTS_MODEL
+def tts_model(model: str | None = None) -> str:
+    """Resolve the active MiniMax T2A model (context-bound or default turbo).
+
+    Feeds the narration store's config-hash input so switching between
+    ``speech-2.8-turbo`` and ``speech-2.8-hd`` never silently reuses a cached
+    recording from a different model.
+    """
+    if model in SUPPORTED_TTS_MODELS:
+        return model
+    from app.providers.llm.base import current_media_models
+
+    selected = (current_media_models() or {}).get("voice")
+    if selected in SUPPORTED_TTS_MODELS:
+        return selected
+    return DEFAULT_TTS_MODEL
 
 
 class VoiceError(Exception):
@@ -296,7 +308,7 @@ def _synthesize_t2a(
             raise VoiceError(f"T2A emotion {emotion!r} is not supported", user_key="voice_input")
         voice_setting["emotion"] = norm_emotion
     payload = {
-        "model": _TTS_MODEL,
+        "model": tts_model(),
         "text": text,
         "stream": False,
         "language_boost": _LANG_BOOST.get(language, "auto"),

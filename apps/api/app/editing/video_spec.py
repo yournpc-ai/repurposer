@@ -28,7 +28,6 @@ from app.editing.schemas import (
     Easing,
     ImageObject,
     ProgramObject,
-    ShapeObject,
     SpeechObject,
     TextObject,
     TextSpan,
@@ -154,6 +153,9 @@ def _visual_extras(obj: Any) -> dict[str, Any]:
         dumped_fx = obj.visual_fx.model_dump(mode="json")
         if dumped_fx:
             extras["visual_fx"] = dumped_fx
+    blur_px = getattr(obj, "blur_px", None)
+    if blur_px is not None and blur_px > 0:
+        extras["blur_px"] = blur_px
     if getattr(obj, "blend_mode", "normal") != "normal":
         extras["blend_mode"] = obj.blend_mode
     if getattr(obj, "post_process_bypass", False):
@@ -206,6 +208,52 @@ def _compile_program_video_slots(
     return compiled
 
 
+_VALID_AUDIO_ENERGIES = frozenset({"subtle", "medium", "high", "explosive"})
+
+
+def _compile_audio_object(obj: AudioObject) -> dict[str, Any]:
+    out: dict[str, Any] = {"kind": "audio", "object_id": obj.object_id, "gain_db": obj.gain_db}
+    if obj.muted:
+        out["muted"] = True
+    if obj.loop:
+        out["loop"] = True
+    if obj.pan != 0.0:
+        out["pan"] = obj.pan
+    if obj.pitch_semitones != 0.0:
+        out["pitch_semitones"] = obj.pitch_semitones
+    if obj.tone != "none":
+        out["tone"] = obj.tone
+    if obj.duck_mode is not None:
+        out["duck_mode"] = obj.duck_mode
+    return out
+
+
+def _compile_source_acoustics(facts: dict[str, Any]) -> dict[str, Any] | None:
+    meta = facts.get("meta") if isinstance(facts.get("meta"), dict) else {}
+    origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
+    raw = (
+        meta.get("acoustics")
+        or origin.get("acoustics")
+        or meta.get("sfx")
+        or meta.get("music")
+        or {}
+    )
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key in ("lufs", "active_db_35ms"):
+        val = raw.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+            out[key] = float(val)
+    peak = raw.get("peak_offset_ms")
+    if isinstance(peak, (int, float)) and not isinstance(peak, bool) and math.isfinite(peak) and peak >= 0:
+        out["peak_offset_ms"] = float(peak)
+    energy = raw.get("energy")
+    if isinstance(energy, str) and energy in _VALID_AUDIO_ENERGIES:
+        out["energy"] = energy
+    return out or None
+
+
 def _compile_object(
     clip: Clip,
     content: CompositionContent | None = None,
@@ -228,24 +276,6 @@ def _compile_object(
             "parts": [
                 part.model_dump(mode="json") for part in derive_text_part_families(obj.text, kinds)
             ],
-            **_visual_extras(obj),
-        }
-    if isinstance(obj, ShapeObject):
-        return {
-            "kind": "shape",
-            "object_id": obj.object_id,
-            "shape": obj.shape,
-            **obj.model_dump(mode="json", exclude_none=True, include={
-                "rough", "svg_icon", "fill_opacity", "stroke_opacity", "shadow", "backdrop_blur",
-            }),
-            "layout": obj.layout.model_dump(mode="json"),
-            "fill": obj.fill,
-            "stroke": obj.stroke,
-            "stroke_width": obj.stroke_width,
-            "corner_radius": obj.corner_radius,
-            "path": obj.path,
-            "transform": obj.transform.model_dump(mode="json"),
-            "opacity": obj.opacity,
             **_visual_extras(obj),
         }
     if isinstance(obj, ImageObject):
@@ -278,7 +308,6 @@ def _compile_object(
         return {
             "kind": "program",
             "object_id": obj.object_id,
-            "program_kind": obj.program_kind,
             "source": obj.source,
             "sha256": obj.sha256,
             **({"asset_ids": list(obj.asset_ids)} if obj.asset_ids else {}),
@@ -303,7 +332,7 @@ def _compile_object(
             **_visual_extras(obj),
         }
     if isinstance(obj, AudioObject):
-        return {"kind": "audio", "object_id": obj.object_id, "gain_db": obj.gain_db}
+        return _compile_audio_object(obj)
     raise CompileError(f"unsupported object kind {obj.kind!r}")
 
 
@@ -613,7 +642,15 @@ def _compile_clip(
             )
             source["start_frame"] = source_start
             if isinstance(clip.object, (VideoObject, AudioObject)) and clip.source_time_curve is None:
-                if clip.playback_rate == 1.0:
+                if isinstance(clip.object, AudioObject) and clip.object.loop:
+                    source_end = ticks_to_frames(
+                        clip.source.source_range.end,
+                        SOURCE_TIMEBASE,
+                        settings.fps.num,
+                        settings.fps.den,
+                    )
+                    source["end_frame"] = max(source_start + 1, source_end)
+                elif clip.playback_rate == 1.0:
                     # Quantize once, then preserve the exact 1× output duration.
                     # Independently rounding source start/end can otherwise add or
                     # drop a frame and desynchronize the coupled original audio.
@@ -633,6 +670,10 @@ def _compile_clip(
                     settings.fps.num,
                     settings.fps.den,
                 )
+        if isinstance(clip.object, (AudioObject, VideoObject, SpeechObject)):
+            acoustics = _compile_source_acoustics(facts)
+            if acoustics is not None:
+                source["acoustics"] = acoustics
         out["source"] = source
     return out
 

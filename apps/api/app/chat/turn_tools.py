@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.tool_loop import ChatTool, NATIVE_PRESENTATION, ToolPresentation, ToolPresentationVariant, ToolRejected
 from app.catalog.search import TOOLS as CATALOG_TOOLS
-from app.tools.video.style_frames import ReadStyleFrameArgs, StyleFrameArgs
+from app.tools.video.style_frames import ReadStyleFrameArgs, RenderStyleFramesArgs
 from app.chat.editor import EDITOR_TOOLS
 from app.chat.perception import perception_chat_tools
 from app.models.schemas import (
@@ -33,7 +33,7 @@ _READ_OBSERVATION_TOTAL_STOP = 6      # stop on 6th unresolved rejection
 _SCHEMA_TRUNCATION_STOP = 3           # stop on 3rd truncated-JSON rejection for the same tool
 _CORE_EDIT_TOOLS = frozenset({
     "instantiate_template",
-    "insert_text", "edit_text", "insert_visual", "update_visual", "insert_shape", "edit_shape",
+    "insert_text", "edit_text", "insert_visual", "update_visual",
     "insert_audio", "edit_audio_clip", "insert_sfx", "insert_program", "insert_adjustment",
     "animate_object", "set_camera", "set_mask", "set_transition", "set_color_grade", "set_post_process", "set_clip_speed",
     "set_layer_order", "trim_clip", "split_clip", "move_clip", "remove_clip",
@@ -74,6 +74,7 @@ _REVIEW_VIDEO_DESCRIPTION = (
 _REVIEW_VIDEO_TOOL = ChatTool(
     name="review_video",
     terminal=False,
+    batchable=True,
     description=_REVIEW_VIDEO_DESCRIPTION,
     params_model=ReviewVideoArgs,
     presentation=ToolPresentation(
@@ -252,7 +253,7 @@ _CATALOG_TOOL_KEYS: dict[str, tuple[str, str]] = {
 
 _CATALOG_TOOL_DESCRIPTIONS: dict[str, str] = {
     "search_sfx_library": (
-        "Search the permanent SFX catalog by keywords, categories, domain or sync_cue and pass returned recipe/slug IDs to insert_sfx."
+        "Search the permanent SFX & CC0 Foley catalog by keywords, categories, domain or sync_cue. Pass ANY returned dsp_* recipe OR foley_*/sample slug directly to insert_sfx."
     ),
 }
 
@@ -271,11 +272,13 @@ def _video_project_tools() -> list[ChatTool]:
                    ) if name in _CATALOG_TOOL_KEYS else NATIVE_PRESENTATION)
           for name,(kind,model) in CATALOG_TOOLS.items()),
         ChatTool(
-            name="render_style_frame", terminal=False, params_model=StyleFrameArgs,
+            name="render_style_frames", terminal=False, batchable=True, snapshot_read=True, params_model=RenderStyleFramesArgs,
             description=(
-                "Render and inspect one representative style frame intended for the user. "
-                "Never build a material contact sheet here. Use prepare_video_materials to inspect multiple assets. "
-                "Code must export function render(ctx). Attach its frame_id with submit_proposal(document, frame_ids, review_scope). "
+                "Compose and render 1 to 6 representative style frames (PNG) in one single parallel call before editing. "
+                "Pass shared width, height, optional style, and a chronological frames array (typically 5 key moments across the film: "
+                "opening hook, setup, core mechanism, climax contrast, finale; or 1–2 for targeted redraws). "
+                "Never split 5 frames across 5 separate turns. Never build a material contact sheet here. "
+                "Each frame's source must export function render(ctx). Attach the returned chronological frame_ids with submit_proposal(document, frame_ids, review_scope). "
                 "No timeline, audio or paid generation."
             ),
             presentation=ToolPresentation(
@@ -320,7 +323,8 @@ PLAN_TOOLS = [
         presentation=NATIVE_PRESENTATION,
         description=(
             "读完真实素材后、落风格帧和写整稿前，只要用户尚未选定情绪基调、叙事切口、品牌立场或听觉氛围——即使素材齐全或已给画幅、语种、时长等规格——也主动用 2–3 个具体有画面感的方案请用户定调（标 recommended_id 与跳过时的 default_path，完整交还决定用默认 inline=false 收尾）。"
-            "仅当用户已要求配乐/配音，或本问题本身在挑选 BGM / 旁白音色时，才先调 search_music / search_voices 查库并在对应选项附 audio_ref: {kind: \"music\"|\"voice\", id} 供就地试听；纯视觉或剪辑方向不要擅自塞入配乐。"
+            "视觉/叙事方向放在普通 input_kind='choice' 题中，严禁混塞 audio_ref；仅当用户已要求配乐/配音、本问题本身在挑选 BGM / 旁白音色，或听觉氛围需要试听决策时，另开独立问题项 input_kind='music'（slot='music'）或 input_kind='voice'（slot='voice_requirements'），先调 search_music / search_voices 查库再附 audio_ref: {kind: \"music\"|\"voice\", id} 供专属波形试听。"
+            "调 search_music 后客观批判地审视默认曲库：若现成曲目未能贴合本片题材与情绪张力，说明差距并在 input_kind='music' 题中将「定制原创配乐（推荐）」（写清 generate_music 方向）设为 recommended_id，可并列 1–2 首最接近现成曲或「无配乐」选项；即使有合适现成曲也建议附「定制原创配乐」或「无配乐」选项（音色题可附「设计新音色」）。"
             "也用于核实关键事实、补料与澄清冲突；仅中途确认、答完继续原轮时传 inline=true。"
             "仅在用户已明说情绪与叙事方向、托付导演全权定调或要求跳过确认时直接呈稿。画幅、镜头拍法与字幕样式用可见可改的默认推荐，不拿参数问卷阻塞用户。"
         ),
@@ -330,7 +334,11 @@ PLAN_TOOLS = [
         name="submit_proposal",
         terminal=False,
         batchable=False,
-        presentation=NATIVE_PRESENTATION,
+        presentation=ToolPresentation(
+            kind="read",
+            active_key="chat.activity.submitProposal",
+            done_key="chat.activity.submitProposalDone",
+        ),
         description=(
             "向右侧工作台提交或更新导演提案、编导分镜稿及风格帧回执，返回真实 document_id 和 [稿名](#workbench:document/doc-...) 链接。"
             "提交不结束本轮，成功后直接用简短自然的对话正文收尾，带入返回的链接，不复贴长稿。"

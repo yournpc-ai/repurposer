@@ -4,9 +4,7 @@ from uuid import uuid4
 import pytest
 
 from app.chat.editor import (
-    EditShapeArgs,
     EditTextArgs,
-    InsertShapeArgs,
     InsertTextArgs,
     UpdateVisualArgs,
     _stage_program,
@@ -72,23 +70,21 @@ async def test_edit_visual_keeps_crop_in_source_units():
 
 
 @pytest.mark.asyncio
-async def test_text_and_shape_boxes_share_units_on_creation_and_edit():
+async def test_text_boxes_share_units_on_creation_and_edit():
     content = await _stage_track_items(None, None, valid_content(), [
-        InsertShapeArgs(geometry={"shape": "rect"}, layout=MIXED, start_seconds=0, end_seconds=1),
         InsertTextArgs(text="Card", box=MIXED, start_seconds=0, end_seconds=1),
     ], uuid4())
-    shape, title = [next(c for t in content.timeline.tracks for c in t.clips
-                          if c.object.kind == kind and c.range.start == 0) for kind in ("shape", "text")]
-    assert shape.object.layout == title.object.layout == LayoutBox(x=-240, y=120, width=960, height=7.25)
+    title = next(c for t in content.timeline.tracks for c in t.clips
+                 if c.object.kind == "text" and c.range.start == 0)
+    assert title.object.layout == LayoutBox(x=-240, y=120, width=960, height=7.25)
     updated = await _stage_track_items(None, None, content, [
-        EditShapeArgs(clip_id=shape.clip_id, layout=CARD),
         EditTextArgs(scope="clip", clip_id=title.clip_id, box=CARD),
     ], uuid4())
     clips = {c.clip_id: c for t in updated.timeline.tracks for c in t.clips}
-    assert clips[shape.clip_id].object.layout == clips[title.clip_id].object.layout == LayoutBox(**CARD)
+    assert clips[title.clip_id].object.layout == LayoutBox(**CARD)
     with pytest.raises(ValueError, match="never bare"):
         await _stage_track_items(None, None, content, [
-            EditShapeArgs(clip_id=shape.clip_id, layout=FRACTIONS),
+            EditTextArgs(scope="clip", clip_id=title.clip_id, box=FRACTIONS),
         ], uuid4())
 
 
@@ -104,7 +100,7 @@ async def test_program_box_and_parent_survive_updates_and_validate_as_visual_cli
         args = ProgramArgs(source="export function render(){}", **patch)
         return await _stage_program(content, args, uuid4(), replay=False)
 
-    timing = dict(kind="html", start_seconds=0, end_seconds=1, layer="top")
+    timing = dict(start_seconds=0, end_seconds=1, layer="top")
     result = await stage(**timing)
     clip_id = result["clip_id"]
     clip = next(c for t in content.timeline.tracks for c in t.clips if c.clip_id == clip_id)

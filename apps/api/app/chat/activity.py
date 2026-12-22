@@ -114,7 +114,7 @@ _FILE_PATH_RE = re.compile(r"(?:(?:/[\w.-]+){2,}|(?:apps|packages|src)/[\w./-]+)
 _SNAKE_TOOL_RE = re.compile(
     r"\b(?:update_focus|update_steps|set_step_status|configure_timeline|"
     r"insert_program|"
-    r"insert_shape|edit_shape|insert_visual|update_visual|set_layer_order|animate_object|set_camera|"
+    r"insert_visual|update_visual|set_layer_order|animate_object|set_camera|"
     r"set_mask|set_clip_speed|set_color_grade|set_post_process|insert_adjustment|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
     r"search_transitions|search_motion_presets|search_sfx_library|"
     r"insert_text|edit_text|generate_image|generate_video|insert_sfx|edit_audio_clip|set_transition|"
@@ -336,12 +336,6 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
             return {"kind": "layer_order", "position": pos}
         return None
 
-    if tool_name == "insert_shape":
-        geometry = params.geometry
-        role = "sticker" if geometry.svg_icon else "sketch" if geometry.rough else "shape"
-        return {"kind": "shape_insert", "role": role,
-                "window": _format_window(params.start_seconds, params.end_seconds)}
-
     if tool_name == "update_visual":
         return {"kind": "visual_update"}
 
@@ -398,7 +392,7 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
         if snippet:
             detail["snippet"] = snippet
         aspects: list[str] = []
-        style_changes = {"spans", "strokes", "shadows", "fill_gradient", "text_path", "motion",
+        style_changes = {"spans", "strokes", "shadows", "fill_gradient", "motion",
                          "background_mode", "color", "highlight_color", "background"}
         if style_changes.intersection(getattr(params, "model_fields_set", ())) or getattr(params, "clear_background", False):
             aspects.append("style")

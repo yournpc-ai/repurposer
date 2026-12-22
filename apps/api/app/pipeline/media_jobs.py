@@ -43,8 +43,12 @@ def _uses_minimax_music(params: dict) -> bool:
     if provider == "programmatic":
         return False
     if provider == "minimax":
-        return True
-    return bool(params.get("prompt") and settings.minimax_generation_api_key)
+        return bool(settings.minimax_generation_api_key)
+    return bool(
+        settings.music_generation_provider == "minimax"
+        and params.get("prompt")
+        and settings.minimax_generation_api_key
+    )
 
 
 class VoiceEstimate(PlanEstimate):
@@ -69,11 +73,15 @@ async def media_quote(db, kind, params, *, project):
     units = {}
     if kind == "generate_voice":
         from app.pipeline.voices import resolve_voice_id
+        from app.providers.llm.base import bind_media_models
+        from app.providers.voice import tts_model
         from app.tools.video.narration import (
             narration_original_request_key,
             narration_original_quote_characters,
         )
 
+        chosen_tts = tts_model(params.get("tts_model"))
+        unit_key = "tts_chars_turbo" if chosen_tts == "speech-2.8-turbo" else "tts_chars_hd"
         resolved_voice, _ = await resolve_voice_id(
             db,
             voice_ref=str(params.get("voice_id") or "presenter_male"),
@@ -84,27 +92,30 @@ async def media_quote(db, kind, params, *, project):
             "text": params["text"], "language": params["language"], "voice_id": resolved_voice,
             "speed": params.get("speed", 1.0), "emotion": params.get("emotion"),
         }
-        aligning = await db.scalar(
-            select(VideoNarration.id).where(
-                VideoNarration.user_id == project.user_id,
-                VideoNarration.content_hash == narration_original_request_key(**voice_params),
-                VideoNarration.status == "aligning",
-                VideoNarration.audio_digest.is_not(None),
-                VideoNarration.storage_key.is_not(None),
+        with bind_media_models({"voice": chosen_tts}):
+            aligning = await db.scalar(
+                select(VideoNarration.id).where(
+                    VideoNarration.user_id == project.user_id,
+                    VideoNarration.content_hash == narration_original_request_key(**voice_params),
+                    VideoNarration.status == "aligning",
+                    VideoNarration.audio_digest.is_not(None),
+                    VideoNarration.storage_key.is_not(None),
+                )
             )
-        )
-        if aligning is None:
-            units["tts_chars"] = await narration_original_quote_characters(
-                user_id=project.user_id, **voice_params
-            )
+            if aligning is None:
+                units[unit_key] = await narration_original_quote_characters(
+                    user_id=project.user_id, **voice_params
+                )
     elif kind == "generate_video":
-        from app.providers.llm.minimax import PRICING
+        from app.providers.media_registry import video_quote_usd_range
 
-        model = params["model"]
-        if "video_768p_second" not in PRICING.get(model, {}) or params["duration"] not in (5, 6):
-            raise ValueError("No bounded price for the selected video model and duration.")
-        units = {model: params["duration"]}
+        low_usd, high_usd = video_quote_usd_range(params["model"], int(params["duration"]))
+        low_c = await credits_for_cost(db, low_usd)
+        high_c = await credits_for_cost(db, high_usd)
+        return PlanEstimate(total=[low_c, high_c], per_task=[[low_c, high_c]])
     elif kind == "generate_image":
+        from app.providers.bai import is_bai_image_model
+        from app.providers.media_registry import image_quote_usd_range
         from app.tools.video.visual_assets import cached_visual_asset
 
         spec = _image_spec(params, project)
@@ -112,6 +123,18 @@ async def media_quote(db, kind, params, *, project):
             owner_id=project.user_id, project_id=project.id, spec=spec
         )
         if cached is None:
+            if spec.source.kind == "minimax_image" and (
+                spec.source.provider == "bai" or is_bai_image_model(spec.source.model)
+            ):
+                low_usd, high_usd = image_quote_usd_range(spec.source.model)
+                review_low, review_high = estimate_usd_range(
+                    {"prompt_tokens": [0, 8192], "completion_tokens": [0, 2048], "units": {}}
+                )
+                prices = [
+                    await credits_for_cost(db, low_usd + review_low),
+                    await credits_for_cost(db, high_usd + review_high),
+                ]
+                return PlanEstimate(total=prices, per_task=[prices])
             units = {"images": 1} if spec.source.kind == "minimax_image" else {}
             bounds = estimate_usd_range(
                 {"prompt_tokens": [0, 8192], "completion_tokens": [0, 2048], "units": units}
@@ -125,8 +148,14 @@ async def media_quote(db, kind, params, *, project):
         raise ValueError("Unsupported media request")
     credits = await _unit_credits(db, units)
     if kind == "generate_voice":
+        quoted_chars = int(
+            units.get("tts_chars_turbo")
+            or units.get("tts_chars_hd")
+            or units.get("tts_chars")
+            or 0
+        )
         return VoiceEstimate(total=[credits, credits], per_task=[[credits, credits]],
-                             tts_characters=units.get("tts_chars", 0))
+                             tts_characters=quoted_chars)
     return PlanEstimate(total=[credits, credits], per_task=[[credits, credits]])
 
 
@@ -412,10 +441,12 @@ async def _image(job, project, token):
 async def _video(job, project, token):
     from app.editing.sources import snapshot_accessible_in_project
     from app.models.tables import SourceSnapshot
-    from app.providers import storage
+    from app.providers import bai, storage
+    from app.providers.llm.base import LLMError
     from app.providers.llm.minimax import MediaGenerationRejected, minimax_client
 
     shot = job.request
+    use_bai = bai.is_bai_video_model(shot.get("model"))
     async with AsyncSessionLocal() as db:
         receipt = await db.get(Message, job.receipt_id)
         task_id = receipt.intent.get("provider_task_id")
@@ -429,7 +460,10 @@ async def _video(job, project, token):
                 url = await storage.presign_download(frame.storage_key, ttl=3600)
                 frames.append({"type": "image_url", "role": ref["role"], "image_url": {"url": url}})
             await _start_provider(job.id, token)
-            task_id = await minimax_client.submit_video(shot, frames)
+            if use_bai:
+                task_id = await bai.submit_video(shot, frames)
+            else:
+                task_id = await minimax_client.submit_video(shot, frames)
             owner = await db.scalar(select(MediaJob).where(*_authority(job.id, token)).with_for_update())
             if owner is None:
                 raise ValueError("The media request has stopped.")
@@ -442,6 +476,46 @@ async def _video(job, project, token):
         async with AsyncSessionLocal() as db:
             if not await db.scalar(select(MediaJob.id).where(*_authority(job.id, token))):
                 raise ValueError("The video request has stopped.")
+        if use_bai:
+            try:
+                task = await bai.query_video(
+                    task_id,
+                    duration=int(shot["duration"]),
+                    model=shot["model"],
+                )
+            except LLMError as exc:
+                raise MediaGenerationRejected(f"b.ai could not generate this shot: {exc}") from exc
+            status = task["status"]
+            if status in {"queued", "in_progress"} and status != previous_status:
+                async with AsyncSessionLocal() as db:
+                    owner = await db.scalar(select(MediaJob).where(*_authority(job.id, token)).with_for_update())
+                    if owner is None:
+                        raise ValueError("The video request has stopped.")
+                    receipt = await db.get(Message, job.receipt_id, with_for_update=True)
+                    receipt.intent = {
+                        **receipt.intent,
+                        "media_status": "running" if status == "in_progress" else status,
+                    }
+                    await db.commit()
+                previous_status = status
+            if status == "completed" and task.get("ready"):
+                async with AsyncSessionLocal() as db:
+                    owner = await db.scalar(select(MediaJob).where(*_authority(job.id, token)).with_for_update())
+                    if owner is None:
+                        raise ValueError("The video request has stopped.")
+                    receipt = await db.get(Message, job.receipt_id, with_for_update=True)
+                    receipt.intent = {
+                        **receipt.intent,
+                        "provider_completed": True,
+                        "provider_cost_usd": float(task["cost_usd"]),
+                        "provider_usage": task.get("usage") or {},
+                    }
+                    await db.commit()
+                return await bai.download_video(task_id)
+            if status not in {"queued", "in_progress", "completed"}:
+                raise ValueError(f"Unknown b.ai video task state: {status!r}.")
+            await asyncio.sleep(3)
+            continue
         task = await minimax_client.query_video(task_id)
         status = task["status"]
         if status in {"queued", "running"} and status != previous_status:
@@ -476,15 +550,16 @@ async def _record_video(db, job, project, receipt, data):
     from app.editing.timing import SOURCE_TIMEBASE
     from app.models.schemas import AssetStatus, AssetType
     from app.models.tables import Asset
-    from app.providers import storage
+    from app.providers import bai, storage
     from app.tools.video.preparation import snapshot_video_asset
     from app.tools.video.stock_media import _media_format
-    from app.metering import collect_execution_cost, record_media_usage
+    from app.metering import collect_execution_cost, record_media_cost_usd, record_media_usage
 
     shot = job.request
+    use_bai = bai.is_bai_video_model(shot.get("model"))
     suffix, mime = await asyncio.to_thread(_media_format, data, "video")
     if suffix != ".mp4":
-        raise ValueError("MiniMax returned a different video format.")
+        raise ValueError("Provider returned a different video format.")
     digest = hashlib.sha256(data).hexdigest()
     asset_id = uuid5(job.id, "video")
     key = f"{storage.library_dir(project.user_id, asset_id)}/{digest}{suffix}"
@@ -493,7 +568,8 @@ async def _record_video(db, job, project, receipt, data):
                   file_url=key, title=shot["direction"]["subject"][:255], processing_status=AssetStatus.COMPLETED,
                   meta={**shot, "reference_asset_ids": [ref["asset_id"] for ref in shot["references"] if ref["asset_id"]],
                         "camera": shot["direction"]["camera"], "content_type": mime, "content_sha256": digest,
-                        "size_bytes": len(data), "origin": {"kind": "minimax_video", "model": shot["model"]}})
+                        "size_bytes": len(data),
+                        "origin": {"kind": "bai_video" if use_bai else "minimax_video", "model": shot["model"]}})
     db.add(asset)
     await db.flush()
     snapshot = await snapshot_video_asset(db, asset, owner_id=project.user_id)
@@ -506,7 +582,19 @@ async def _record_video(db, job, project, receipt, data):
         raise ValueError("The stored clip is missing the requested audio track.")
     asset.duration_seconds = round(duration)
     with collect_execution_cost() as usage:
-        await record_media_usage({shot["model"]: shot["duration"]})
+        if use_bai:
+            actual_usd = float(
+                (receipt.intent or {}).get("provider_cost_usd")
+                if (receipt.intent or {}).get("provider_cost_usd") is not None
+                else bai.price_video_response(
+                    {"usage": (receipt.intent or {}).get("provider_usage") or {}},
+                    duration=int(shot["duration"]),
+                    model=shot["model"],
+                )
+            )
+            await record_media_cost_usd(actual_usd, units={shot["model"]: float(shot["duration"])})
+        else:
+            await record_media_usage({shot["model"]: shot["duration"]})
     facts = {"status": "available", "role": "video", "metered_cost": usage.accrued, "asset_id": str(asset.id), "snapshot_id": str(snapshot.id),
              "digest": digest, "duration_seconds": duration, "title": asset.title, "added_to_composition": False}
     if receipt.intent.get("silent_chat_receipt"):
@@ -523,10 +611,14 @@ async def _record_video(db, job, project, receipt, data):
 
 async def _voice(job, project, token):
     from app.pipeline.voices import resolve_voice_id
+    from app.providers.llm.base import bind_media_models
+    from app.providers.voice import tts_model
     from app.tools.video.alignment_store import request_alignment
     from app.tools.video.preparation import snapshot_narration_original
 
     req = dict(job.request)
+    chosen_tts = tts_model(req.get("tts_model"))
+    unit_key = "tts_chars_turbo" if chosen_tts == "speech-2.8-turbo" else "tts_chars_hd"
     async with AsyncSessionLocal() as voice_db:
         receipt = await voice_db.get(Message, job.receipt_id)
         authorized = (receipt.intent or {}).get("tts_characters")
@@ -546,13 +638,14 @@ async def _voice(job, project, token):
     # Old zero-credit jobs have no evidence of fresh synthesis permission.
     if authorized is None:
         authorized = limit if job.authorized_credits else 0
-    original, _ = await prepare_original_narration(
-        speech,
-        user_id=project.user_id,
-        execution_id=str(job.id),
-        policy=narration_original_policy(min(limit, authorized)),
-        before_submit=lambda: _start_provider(job.id, token),
-    )
+    with bind_media_models({"voice": chosen_tts}):
+        original, _ = await prepare_original_narration(
+            speech,
+            user_id=project.user_id,
+            execution_id=str(job.id),
+            policy=narration_original_policy(min(limit, authorized)),
+            before_submit=lambda: _start_provider(job.id, token),
+        )
     async with AsyncSessionLocal() as db:
         _, snapshot = await snapshot_narration_original(
             db, project, text=speech.text, original=original
@@ -569,7 +662,7 @@ async def _voice(job, project, token):
         "audio_digest": snapshot.digest,
         "alignment_id": alignment["alignment_id"],
         "cache_hit": not generated,
-    }, {"tts_chars": original["usage_characters"] if generated else 0}
+    }, {unit_key: original["usage_characters"] if generated else 0}
 
 
 async def execute_media(job_id, token):
@@ -628,7 +721,14 @@ async def execute_media(job_id, token):
                             charged = 0
                         elif job.kind == "generate_video":
                             await _record_video(db, job, project, receipt, result)
-                            charged = job.authorized_credits
+                            from app.providers.bai import is_bai_video_model
+
+                            if is_bai_video_model(job.request.get("model")):
+                                metered = ((receipt.intent.get("media_result") or {}).get("metered_cost") or {})
+                                actual_usd = float(metered.get("fixed_cost") or 0.0)
+                                charged = min(job.authorized_credits, await credits_for_cost(db, actual_usd))
+                            else:
+                                charged = job.authorized_credits
                         elif job.kind == "generate_image":
                             await _record_image(db, project, receipt, result)
                             charged = min(job.authorized_credits, image_credits)

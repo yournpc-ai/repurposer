@@ -66,9 +66,16 @@ async def lifespan(app: FastAPI):
     llm = get_llm_client()
     request_logger.info("llm_provider_ready", provider=llm.provider, model=llm.model)
     async with AsyncSessionLocal() as db:
+        from app.catalog.sfx_ingest import sync_curated_foley
         from app.catalog.sync import sync_builtin_catalog
         await sync_builtin_catalog(db)
         await db.commit()
+        try:
+            await sync_curated_foley(db)
+            await db.commit()
+        except Exception as exc:  # noqa: BLE001 — degrade gracefully when storage is offline
+            await db.rollback()
+            logger.error("curated_foley_sync_failed: %s", exc)
         await seed_default_music(db)
         await reconcile_configs(db)
     # Prefix-cache warmup (批3): fire-and-forget — seeds one backend pod per

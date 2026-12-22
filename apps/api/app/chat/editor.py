@@ -1,5 +1,6 @@
 """Direct operations on the saved work selected in this Chat round."""
 
+import difflib
 import json
 import re
 from fractions import Fraction
@@ -15,7 +16,7 @@ from app.agents.tool_progress import current_call_id, current_group_id
 from app.editing.canvas import CanvasBoxArg, CornerPinArg, resolve_canvas_box, resolve_corner_pin
 from app.editing.revisions import music_clips_for_window
 from app.editing.sources import snapshot_accessible_in_project, video_has_audio_stream
-from app.editing.catalog import SoundRecipeId, SoundTuneArgs
+from app.editing.catalog import SoundTuneArgs
 from app.editing.color_grades import ColorGradePresetId
 from app.editing.post_process import PostProcessCaptionScope, PostProcessPresetId, SurfaceTextureKind
 from app.editing.edits import apply_op_in_place, AddClip, AddTrack, BindSource, SetCamera, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
@@ -24,6 +25,8 @@ from app.editing.schemas import (
     AdjustmentObject,
     Animation,
     AnimatableProperty,
+    AudioDuckMode,
+    AudioTone,
     SpringParams,
     WiggleParams,
     AudioObject,
@@ -34,9 +37,6 @@ from app.editing.schemas import (
     MatteMode,
     ProgramObject,
     ProgramVideoSlot,
-    ShapeGeometry,
-    ShapePatch,
-    ShapeObject,
     TextObject,
     TextTreatment,
     EditTarget,
@@ -64,6 +64,7 @@ from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, seconds_to_tick
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import CreativeState, PreviewWindow, VideoRangeScrubTarget, canonical_json_hash
 from app.pipeline.media_jobs import MAX_SHOTS_PER_BATCH
+from app.tools.music.score import GenerateMusicArgs
 from app.tools.video.programs import ProgramArgs, audited_program
 from app.models.tables import CompositionVersion, Message
 
@@ -71,15 +72,11 @@ from app.models.tables import CompositionVersion, Message
 class ExportCoverFrameArg(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["html", "svg", "canvas2d", "webgl"] = Field(
-        default="html",
-        description="Renderer kind for the bespoke cover PNG. Prefer 'html' with Tailwind CSS v4 utilities and global @theme tokens.",
-    )
     source: str = Field(
         min_length=1,
         max_length=32768,
         description=(
-            "Self-contained export function render(ctx) posed at t=0 for the standalone editorial cover PNG "
+            "Self-contained unified HTML stage export function render(ctx) posed at t=0 for the standalone editorial cover PNG "
             "(Instagram/YouTube/Douyin poster quality: crisp subject/product visual + bold hook headline + optional key badge, "
             "zero messy dialogue captions). Inherits the composition's exact width, height, fonts, and @theme tokens "
             "(bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line, font-display, font-sans)."
@@ -162,12 +159,29 @@ class OnsetWindow(OnsetAnchor):
         return self
 
 
+class AlignSectionAtArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    section: str = Field(
+        min_length=1,
+        max_length=64,
+        description="Named section from search_music (e.g. 'groove', 'highlight', 'peak', 'drop', 'intro').",
+    )
+    timeline_seconds: float = Field(
+        ge=0,
+        allow_inf_nan=False,
+        description="Composition timeline second where that music section should land (source_start_seconds is back-calculated and beat-snapped within 0.35s).",
+    )
+
+
 class InsertAudioArgs(OnsetWindow):
     model_config = ConfigDict(extra="forbid")
     source_id: UUID | None = Field(default=None, validation_alias=AliasChoices("source_id", "snapshot_id"), description="Accessible audio snapshot or video snapshot with a measured audio stream.")
     music_id: UUID | None = Field(default=None, exclude_if=lambda v: v is None)
-    role: Literal["music", "dialogue"] | None = Field(default=None, exclude_if=lambda value: value is None,
-        description="Use an uploaded audio snapshot as a music bed with looping, fades and dialogue ducking.")
+    role: Literal["music", "dialogue", "ambience", "foley", "sfx"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Audio bus role ('music', 'dialogue', 'ambience', 'foley', or 'sfx'). 'music' and 'ambience' default to seamless looping and automatic ducking.",
+    )
     sfx_slug: str | None = Field(default=None, min_length=1, max_length=120, description="Permanent sample slug from search_sfx_library.")
 
     narration_alignment_id: UUID | None = Field(default=None, validation_alias=AliasChoices("narration_alignment_id", "alignment_id"), exclude_if=lambda value: value is None,
@@ -182,10 +196,15 @@ class InsertAudioArgs(OnsetWindow):
             raise ValueError("Specify exactly one source_id (or narration_alignment_id), music_id or sfx_slug")
         if self.role == "dialogue" and not has_recording:
             raise ValueError("Dialogue requires a recording source_id or narration_alignment_id")
-        if self.role == "music" and (self.sfx_slug or self.narration_alignment_id):
-            raise ValueError("A music bed requires an audio source without narration alignment.")
+        if self.role in {"music", "ambience"} and self.narration_alignment_id:
+            raise ValueError(f"An {self.role} bed requires an audio source without narration alignment.")
+        if self.role == "music" and self.sfx_slug:
+            raise ValueError("A music bed requires a music_id or audio source_id, not sfx_slug.")
         if self.captions and not self.narration_alignment_id:
             raise ValueError("captions requires narration_alignment_id")
+        has_explicit_src_start = self.source_start_seconds != 0.0
+        if sum(bool(v) for v in (self.start_section is not None, self.align_section_at is not None, has_explicit_src_start)) > 1:
+            raise ValueError("Specify at most one of source_start_seconds (non-zero), start_section, or align_section_at.")
         return self
 
     start_seconds: float | None = Field(None, ge=0, allow_inf_nan=False, description="Start on the composition timeline.")
@@ -195,9 +214,65 @@ class InsertAudioArgs(OnsetWindow):
         allow_inf_nan=False,
         description="Offset inside the audio recording (seconds) to start playback from (e.g. jump directly to a BGM track's recommended groove/highlight section).",
     )
+    start_section: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description="Jump directly to this named section from Music.meta['sections'] (returned by search_music).",
+    )
+    align_section_at: AlignSectionAtArgs | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Align a named BGM section onto a specific composition timeline second (server back-calculates source_start_seconds and snaps to nearest beat within 0.35s).",
+    )
     duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False,
-                                           description="With role=music the default covers the rest of the composition, looping as needed. Other roles default to the remaining recording.")
-    gain_db: float = Field(default=0, ge=-60, le=12, description="Clip gain in decibels.")
+                                           description="With role='music' or 'ambience' the default covers the rest of the composition, looping seamlessly as a single clip. Other roles default to the remaining recording.")
+    gain_db: float = Field(
+        default=0.0,
+        ge=-60,
+        le=12,
+        description="Relative creative trim in dB around the auto-calibrated bus baseline (default 0.0 dB is already balanced for voice/music/ambience/sfx; use ±3..6 dB only for intentional emphasis).",
+    )
+    loop: bool | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Seamless single-clip looping (defaults to true for music and ambience, false otherwise).",
+    )
+    pan: float = Field(
+        default=0.0,
+        ge=-1.0,
+        le=1.0,
+        allow_inf_nan=False,
+        description="Stereo pan in [-1.0 (left), 1.0 (right)], default 0.0 (center).",
+    )
+    pitch_semitones: float = Field(
+        default=0.0,
+        ge=-12.0,
+        le=12.0,
+        allow_inf_nan=False,
+        description="Pitch shift in semitones [-12, 12], default 0.0.",
+    )
+    tone: AudioTone = Field(
+        default="none",
+        description="One-knob tonal filter preset ('none', 'muffled', 'telephone', 'warm', 'crisp').",
+    )
+    duck_mode: AudioDuckMode | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Auto-ducking mode ('auto' or 'none'); defaults to automatic for music/ambience via four-bus-v2.",
+    )
+    playback_rate: float = Field(
+        default=1.0,
+        ge=0.25,
+        le=4.0,
+        allow_inf_nan=False,
+        description="Playback rate multiplier [0.25, 4.0], default 1.0.",
+    )
+    preserve_pitch: bool = Field(
+        default=True,
+        description="Preserve original pitch when playback_rate != 1.0 (default true).",
+    )
     fade_in_seconds: float | None = Field(default=None, ge=0, le=10, description="Audio fade-in duration in seconds, including aligned dialogue.")
     fade_out_seconds: float | None = Field(default=None, ge=0, le=10, description="Audio fade-out duration in seconds, including aligned dialogue.")
 
@@ -232,6 +307,7 @@ class _ParentLayer(BaseModel):
 
 
 class _SpatialLayer(_ParentLayer):
+    z: float = Field(default=0.0, ge=-10000.0, le=10000.0, allow_inf_nan=False, description="Optional 3D stage depth offset in px (+ closer to camera, - further back in 3D space; enables true preserve-3d parallax).")
     rotate_x: float = Field(default=0, ge=-180, le=180, description="Pitch in degrees. Use with rotate_y for a tilted card. Mutually exclusive with corner_pin.")
     rotate_y: float = Field(default=0, ge=-180, le=180, description="Yaw in degrees. Mutually exclusive with corner_pin.")
     perspective: float = Field(default=1200, ge=200, le=5000, description="Perspective distance in px. Smaller exaggerates depth.")
@@ -255,6 +331,8 @@ _BlurAmount = Annotated[float, Field(ge=0, le=1, description="Velocity blur duri
 
 
 class InsertProgramArgs(ProgramArgs):
+    z: float | None = Field(default=None, ge=-10000.0, le=10000.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional 3D stage depth offset in px (+ closer to camera, - further back; enables true preserve-3d parallax).")
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
     rotate_x: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Pitch in degrees. Mutually exclusive with corner_pin.")
     rotate_y: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Yaw in degrees. Mutually exclusive with corner_pin.")
     perspective: float | None = Field(default=None, ge=200, le=5000, exclude_if=lambda v: v is None, description="Perspective distance in px.")
@@ -274,48 +352,6 @@ class InsertProgramArgs(ProgramArgs):
                 "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y"
             )
         return self
-
-
-class InsertShapeArgs(OnsetWindow, _SpatialLayer):
-    model_config = ConfigDict(extra="forbid")
-    geometry: ShapeGeometry
-    layout: CanvasBoxArg
-    start_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
-    end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    layer_order: int | None = Field(default=None, ge=0, description="Visual stack position, zero for a background plate.")
-    layer: Literal["above_main", "below_captions", "top"] = "below_captions"
-
-
-class EditShapeArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    clip_id: str = Field(min_length=1, max_length=64)
-    geometry: ShapePatch | None = Field(default=None, description="Supply changed geometry or paint fields. Pass null for rough or svg_icon to remove it.")
-    layout: CanvasBoxArg | None = None
-    rotate_x: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Pitch in degrees. Mutually exclusive with corner_pin.")
-    rotate_y: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Yaw in degrees. Mutually exclusive with corner_pin.")
-    perspective: float | None = Field(default=None, ge=200, le=5000, exclude_if=lambda v: v is None, description="Perspective distance in px.")
-    corner_pin: CornerPinArg | None = Field(
-        default=None,
-        exclude_if=lambda v: v is None,
-        description="Set 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized [-1, 2], '25%', or '320px'. Mutually exclusive with non-zero rotate_x/rotate_y.",
-    )
-    clear_corner_pin: bool = Field(default=False, exclude_if=lambda v: not v)
-
-    @model_validator(mode="after")
-    def _check_shape_3d(self):
-        if self.clear_corner_pin and self.corner_pin is not None:
-            raise ValueError("Provide either corner_pin or clear_corner_pin=True, not both.")
-        if self.corner_pin is not None and ((self.rotate_x or 0) != 0 or (self.rotate_y or 0) != 0):
-            raise ValueError(
-                "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y"
-            )
-        return self
-
-    def geometry_patch(self) -> dict[str, Any]:
-        # Explicit resets (including null) must survive serialization exclusions.
-        if self.geometry is None:
-            return {}
-        return to_jsonable_python({key: getattr(self.geometry, key) for key in self.geometry.model_fields_set})
 
 
 class InlineMaskArg(BaseModel):
@@ -400,6 +436,7 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     flip_x: bool = False
     flip_y: bool = False
     rotation: float = Field(default=0.0, ge=-360.0, le=360.0, allow_inf_nan=False, description="Static transform rotation in degrees.")
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
     opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
     layer: Literal["above_main", "below_captions", "top"] = "below_captions"
     source_start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Video source in-point in seconds. Defaults to zero with end_onset_index.")
@@ -456,6 +493,8 @@ class UpdateVisualArgs(BaseModel):
     blend_mode: BlendMode | None = None
     x: float | None = Field(default=None, allow_inf_nan=False, description="Static transform X offset in canvas px.")
     y: float | None = Field(default=None, allow_inf_nan=False, description="Static transform Y offset in canvas px.")
+    z: float | None = Field(default=None, ge=-10000.0, le=10000.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Static transform Z depth offset in px (+ closer, - further back in 3D space).")
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
     scale: float | None = Field(default=None, gt=0.0, le=20.0, allow_inf_nan=False, description="Static transform scale multiplier (1.0 = original).")
     rotation: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False, description="Static transform rotation in degrees.")
     flip_x: bool | None = None
@@ -532,14 +571,29 @@ class CameraShot(_EasedPoint):
         exclude_if=lambda v: v is None,
         description="Optional visual clip_id whose canvas center becomes the focal point. Mutually exclusive with focus_xy.",
     )
+    pan_px: tuple[float, float] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional unclamped 3D camera truck [dx, dy] in world pixels. Mutually exclusive with focus_xy and focus_clip_id.",
+    )
+    z: float | None = Field(
+        default=None,
+        ge=-10000.0,
+        le=10000.0,
+        allow_inf_nan=False,
+        exclude_if=lambda v: v is None,
+        description="Camera dolly depth in px (+ pushes forward into 3D space, - pulls back to reveal wider 3D gallery).",
+    )
     rotation: float | None = Field(default=None, description="Roll in degrees.")
     rotate_x: float | None = Field(default=None, ge=-180, le=180)
     rotate_y: float | None = Field(default=None, ge=-180, le=180)
 
     @model_validator(mode="after")
     def _one_focus(self):
-        if self.focus_xy is not None and self.focus_clip_id is not None:
+        if self.focus_xy is not None and self.focus_clip_id is not None and self.pan_px is None:
             raise ValueError("Provide either focus_xy or focus_clip_id, not both.")
+        if sum(x is not None for x in (self.focus_xy, self.focus_clip_id, self.pan_px)) > 1:
+            raise ValueError("Provide at most one of focus_xy, focus_clip_id, or pan_px.")
         return self
 
 
@@ -583,7 +637,7 @@ class AnimateObjectArgs(BaseModel):
         default=None,
         description=(
             "Use the full property name for custom keyframes, e.g. transform.position, transform.scale, "
-            "transform.rotation, transform.rotate_x, transform.rotate_y, opacity or audio.gain. "
+            "transform.rotation, transform.rotate_x, transform.rotate_y, transform.z, filter.blur, opacity or audio.gain. "
             "audio.gain takes a linear amplitude multiplier in [0, 4], NOT dB."
         ),
     )
@@ -1036,7 +1090,7 @@ class ImageShot(VisualShot):
 
 
 class VideoShot(VisualShot):
-    duration: Literal[5, 6] = 5
+    duration: Literal[4, 5, 6, 8] = 5
     first_frame_id: UUID | None = Field(default=None, description="Owned first-frame image snapshot.")
     last_frame_id: UUID | None = Field(default=None, description="Owned last-frame image snapshot.")
     generate_audio: bool = False
@@ -1250,33 +1304,71 @@ class DesignVoiceArgs(BaseModel):
 
 class GenerateSfxArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    recipe_id: SoundRecipeId | None = Field(
+    sfx_id: str | None = Field(
         default=None,
-        description="Preset recipe ID from search_sfx_library. Omit when synthesizing freely with `graph` or inheriting from `base_clip_id`.",
+        max_length=120,
+        description="Permanent dsp_* recipe OR foley_*/sample slug from search_sfx_library (omit when using freeform `graph`).",
+    )
+    recipe_id: str | None = Field(
+        default=None,
+        max_length=84,
+        description="Optional DSP recipe ID from search_sfx_library (alias for sfx_id without 'dsp_' prefix).",
+    )
+    at_seconds: float | None = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        description="Timeline target timestamp in seconds. By default (anchor='auto'), onset sounds start here while risers/whooshes/swells automatically align their energy peak here.",
+    )
+    anchor: Literal["auto", "onset", "peak", "end"] = Field(
+        default="auto",
+        description="Placement anchor for at_seconds: 'auto' (default, follows catalog sync_cue), 'onset', 'peak', or 'end'.",
+    )
+    role: Literal["sfx", "foley", "ambience"] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional bus override ('sfx', 'foley', or 'ambience'). Auto-routes samples to 'foley' and ambience/looped sounds to 'ambience'.",
+    )
+    loop: bool | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Seamless loop (auto-routes to ambience bus).",
+    )
+    pan: float = Field(
+        default=0.0,
+        ge=-1.0,
+        le=1.0,
+        allow_inf_nan=False,
+        description="Stereo pan in [-1.0, 1.0], default 0.0.",
+    )
+    pitch_semitones: float | None = Field(
+        default=None,
+        ge=-12.0,
+        le=12.0,
+        allow_inf_nan=False,
+        description="Optional pitch shift in semitones [-12, 12]. Leave unset for automatic micro-variation on repeated cues.",
+    )
+    tone: AudioTone = Field(
+        default="none",
+        description="One-knob tonal filter preset ('none', 'muffled', 'telephone', 'warm', 'crisp').",
     )
     params: dict[str, float | int] | None = Field(
         default=None,
-        description="Preset overrides declared by search_sfx_library (used with recipe_id/sfx_id, not custom graph).",
+        description="Preset overrides declared by search_sfx_library (used with DSP recipe_id/sfx_id, not custom graph).",
     )
     base_clip_id: str | None = Field(
         default=None, min_length=1, max_length=64,
         description="Existing SFX clip_id whose recipe, params, and seed to inherit before applying params overrides.",
     )
     seed: int | None = Field(default=None, ge=0, le=0xFFFFFFFF)
-    place_at_seconds: float | None = Field(
-        default=None, ge=0, allow_inf_nan=False,
-        description="Optional timeline start in seconds to place this synthesized SFX immediately onto the effect audio track when a composition exists.",
-    )
     gain_db: float | None = Field(
-        default=None, ge=-48.0, le=6.0, allow_inf_nan=False,
-        description="Optional clip gain in dB when placing the SFX onto the timeline (defaults to -14.5 dB; prefer -17 to -13 dB under narration).",
+        default=None, ge=-48.0, le=12.0, allow_inf_nan=False,
+        description="Relative creative trim in dB around the auto-calibrated bus baseline (default 0.0 dB; do not subtract -14.5 dB manually).",
     )
-
-    sfx_id: str | None = Field(default=None, max_length=84, description="Permanent dsp_ preset ID from search_sfx_library (omit when using freeform `graph`).")
     graph: dict[str, Any] | None = Field(
         default=None,
         description=(
-            "Freeform declarative SoundGraph DSP synthesis: {durationMs (25..8000), layers (1..8 items of "
+            "Freeform declarative SoundGraph DSP synthesis: {durationMs (25..60000), loopable?: boolean, layers (1..8 items of "
             "kind='oscillator'|'noise'|'fm'|'pluck'|'modal' with gain, envelope:{attackMs,decayMs,...}, optional filter/pan/startMs/durationMs; "
             "modal takes freqStart, ratios:[1,2.76,5.4], amps?, decaysMs?, strike?), optional drive, reverb, echo, reflections, glitch, width, highpass, lowpass}. "
             "Oscillator requires waveform (sine/triangle/sawtooth/square) and freqStart in Hz. "
@@ -1287,42 +1379,45 @@ class GenerateSfxArgs(BaseModel):
     )
     label: str | None = Field(default=None, max_length=64, description="Optional short human label for custom graph SFX.")
     tune: SoundTuneArgs | None = None
-    target_duration_ms: int | None = Field(default=None, ge=40, le=12000,
+    target_duration_ms: int | None = Field(default=None, ge=40, le=60000,
         description="Target duration in milliseconds. Explicit tune.length_scale takes precedence.")
-    align_peak_at_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False,
-        description="Place the measured energy peak on this timeline time in seconds.")
 
     @model_validator(mode="after")
     def check_sound_selection(self):
-        if self.sfx_id is not None:
-            from app.editing.catalog import SOUND_RECIPE_CATALOG
+        from app.editing.catalog import SOUND_RECIPE_CATALOG
 
-            recipe = self.sfx_id.removeprefix("dsp_")
-            if not self.sfx_id.startswith("dsp_") or recipe not in SOUND_RECIPE_CATALOG:
-                raise ValueError("Select a DSP recipe from search_sfx_library, or synthesize freely with graph. Place recordings with insert_audio.")
-            if self.recipe_id and self.recipe_id != recipe:
-                raise ValueError("sfx_id and recipe_id must select the same recipe.")
-            self.recipe_id = recipe
+        if self.recipe_id is not None:
+            raw_recipe = self.recipe_id.removeprefix("dsp_")
+            if raw_recipe not in SOUND_RECIPE_CATALOG:
+                close = difflib.get_close_matches(raw_recipe, sorted(SOUND_RECIPE_CATALOG), n=3, cutoff=0.45)
+                hint = f" Did you mean: {', '.join(close)}?" if close else ""
+                raise ValueError(
+                    f"Unknown sfx_id '{self.recipe_id}'.{hint} Call search_sfx_library first."
+                )
+            self.recipe_id = raw_recipe
+        if self.sfx_id is not None:
+            if self.sfx_id.startswith("dsp_"):
+                recipe = self.sfx_id.removeprefix("dsp_")
+                if recipe not in SOUND_RECIPE_CATALOG:
+                    close = difflib.get_close_matches(recipe, sorted(SOUND_RECIPE_CATALOG), n=3, cutoff=0.45)
+                    hint = f" Did you mean: {', '.join(close)}?" if close else ""
+                    raise ValueError(
+                        f"Unknown sfx_id '{self.sfx_id}'.{hint} Call search_sfx_library first."
+                    )
+                if self.recipe_id and self.recipe_id != recipe:
+                    raise ValueError("sfx_id and recipe_id must select the same recipe.")
+                self.recipe_id = recipe
+            elif self.sfx_id in SOUND_RECIPE_CATALOG:
+                # Allow bare DSP recipe name in sfx_id seamlessly.
+                if self.recipe_id and self.recipe_id != self.sfx_id:
+                    raise ValueError("sfx_id and recipe_id must select the same recipe.")
+                self.recipe_id = self.sfx_id
+            elif self.recipe_id is not None:
+                raise ValueError("sfx_id and recipe_id must select the same sound.")
         if self.graph is not None and (self.recipe_id is not None or self.sfx_id is not None):
             raise ValueError("Choose either a preset (recipe_id/sfx_id) or a freeform SoundGraph (graph), not both.")
-        if self.recipe_id is None and self.graph is None and self.base_clip_id is None:
-            raise ValueError("Specify a sound recipe_id, sfx_id, freeform graph, or base_clip_id to revise.")
-        if self.align_peak_at_seconds is not None and self.place_at_seconds is not None:
-            raise ValueError("Choose one placement anchor.")
-        return self
-
-
-class AudioDuckWindowArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    start_seconds: float = Field(ge=0, allow_inf_nan=False, description="Duck start in composition timeline seconds.")
-    end_seconds: float = Field(gt=0, allow_inf_nan=False, description="Duck end in composition timeline seconds.")
-    duck_db: float = Field(default=-6.0, ge=-24.0, le=0.0, allow_inf_nan=False, description="Relative attenuation in dB during this window.")
-    ramp_seconds: float = Field(default=0.25, ge=0.05, le=1.5, allow_inf_nan=False, description="Smooth ramp-in/out duration.")
-
-    @model_validator(mode="after")
-    def check_window(self):
-        if self.end_seconds <= self.start_seconds:
-            raise ValueError("duck window end_seconds must exceed start_seconds.")
+        if self.recipe_id is None and self.sfx_id is None and self.graph is None and self.base_clip_id is None:
+            raise ValueError("Specify a sound sfx_id, recipe_id, freeform graph, or base_clip_id to revise.")
         return self
 
 
@@ -1331,12 +1426,18 @@ class EditAudioClipArgs(BaseModel):
     clip_id: str = Field(min_length=1, max_length=64)
     gain_db: float | None = Field(
         default=None, ge=-60, le=12, allow_inf_nan=False,
-        description="Updated base clip gain in decibels for this single clip.",
+        description="Relative creative trim in dB around the auto-calibrated bus baseline (default 0.0 dB).",
     )
     source_id: UUID | None = Field(
         default=None,
         description="Replacement fixed audio snapshot ID for this clip only; preserves object_id and other instances.",
     )
+    muted: bool | None = Field(default=None, description="Mute or unmute this audio clip.")
+    loop: bool | None = Field(default=None, description="Enable or disable seamless single-clip looping.")
+    pan: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False, description="Stereo pan in [-1.0, 1.0].")
+    pitch_semitones: float | None = Field(default=None, ge=-12.0, le=12.0, allow_inf_nan=False, description="Pitch shift in semitones [-12, 12].")
+    tone: AudioTone | None = Field(default=None, description="One-knob tonal filter preset ('none', 'muffled', 'telephone', 'warm', 'crisp').")
+    duck_mode: AudioDuckMode | None = Field(default=None, description="Auto-ducking override ('auto' or 'none').")
     fade_in_seconds: float | None = Field(
         default=None, ge=0.0, le=10.0, allow_inf_nan=False,
         description="Smooth audio fade-in duration from clip start (0 removes fade-in).",
@@ -1345,21 +1446,25 @@ class EditAudioClipArgs(BaseModel):
         default=None, ge=0.0, le=10.0, allow_inf_nan=False,
         description="Smooth audio fade-out duration into clip end (0 removes fade-out).",
     )
-    duck_windows: list[AudioDuckWindowArgs] | None = Field(
-        default=None, max_length=16,
-        description="Optional timeline-second attenuation windows (e.g. duck BGM cleanly under voice segments).",
-    )
 
     @model_validator(mode="after")
     def check_change(self):
-        if (
-            self.gain_db is None
-            and self.source_id is None
-            and self.fade_in_seconds is None
-            and self.fade_out_seconds is None
-            and self.duck_windows is None
+        if all(
+            v is None
+            for v in (
+                self.gain_db,
+                self.source_id,
+                self.muted,
+                self.loop,
+                self.pan,
+                self.pitch_semitones,
+                self.tone,
+                self.duck_mode,
+                self.fade_in_seconds,
+                self.fade_out_seconds,
+            )
         ):
-            raise ValueError("Provide gain_db, source_id, fade_in_seconds, fade_out_seconds, or duck_windows.")
+            raise ValueError("Provide at least one audio property or fade to edit.")
         return self
 
 
@@ -1569,7 +1674,7 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
     text_transform: Literal["none", "uppercase"] | None = None
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional text fill hex color override.")
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional pill/chip background hex color.")
-    background_mode: TextBackgroundMode | None = Field(default=None, description="Backplate shape: box, pill, line, tape, slant or brush.")
+    background_mode: TextBackgroundMode | None = Field(default=None, description="Backplate shape: box or pill.")
     background_opacity: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional background opacity in [0, 1].")
     background_radius: float | None = Field(default=None, ge=0.0, le=999.0, allow_inf_nan=False, description="Optional background corner radius in px.")
     background_padding: tuple[float, float] | None = Field(default=None, description="Optional [px_x, px_y] background padding.")
@@ -1582,6 +1687,7 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
         default=False,
         description="Set true ONLY for topmost text overlays on the HUD stage above all world-stage clips (immune to global post-processing; captions are already exempt by default).",
     )
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
 
     @model_validator(mode="after")
     def _validate_mode(self):
@@ -1670,7 +1776,7 @@ class EditTextArgs(_EditorTextTreatment):
     )
     background_mode: TextBackgroundMode | None = Field(
         default=None,
-        description="Backplate shape: box, pill, line, tape, slant or brush.",
+        description="Backplate shape: box or pill.",
     )
     background_opacity: float | None = Field(
         default=None, ge=0.0, le=1.0,
@@ -1704,6 +1810,8 @@ class EditTextArgs(_EditorTextTreatment):
     rotate_x: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Pitch in degrees. Mutually exclusive with corner_pin.")
     rotate_y: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Yaw in degrees. Mutually exclusive with corner_pin.")
     perspective: float | None = Field(default=None, ge=200, le=5000, exclude_if=lambda v: v is None, description="Perspective distance in px.")
+    z: float | None = Field(default=None, ge=-10000.0, le=10000.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Static transform Z depth offset in px (+ closer, - further back in 3D space).")
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
     corner_pin: CornerPinArg | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
@@ -1863,7 +1971,7 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
         args,
         terminal=False,
         batchable=name != "export_video",
-        independent_media=name in {"extract_subject", "generate_voice", "generate_video", "generate_image"},
+        independent_media=name in {"extract_subject", "generate_voice", "generate_music", "generate_video", "generate_image"},
         snapshot_read=name in {"inspect_timeline", "inspect_clip"},
         presentation=ToolPresentation(
             kind="read",
@@ -1935,13 +2043,9 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_program",
-        "Create or replace audited motion graphics (html/svg/canvas2d/webgl) in place — either a full-canvas scene stage (omit layout) or a clickable local component (layout in canvas px or '%', optional parent_clip_id) — using ctx (localTime/localDuration/localFrame/localProgress, spring/mixColor/keyframes, state/onDispose, theme, safeArea, audio, measureText, assets/assetMeta via asset_ids, frame-synced videos via video_slots / <div data-video-slot>, libs {d3, rough, motion, THREE}, rand/noise2D). HTML uses offline Tailwind CSS v4 utilities + global @theme tokens for styling (reserve inline style for per-frame animated values). Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update in place.",
+        "Create or replace a unified HTML stage clip (DOM/CSS/CSS 3D/Tailwind v4 @theme/inline <svg>/d3/rough/<canvas> 2D/WebGL Three.js with ctx.libs.THREE, ctx.libs.RoomEnvironment, ctx.getThreeRenderer, ctx.createStudioEnv) in place — either a full-canvas scene stage (omit layout) or a clickable local component (layout in canvas px or '%', optional parent_clip_id). Supports asset_ids and frame-synced video_slots / <div data-video-slot>. Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update in place.",
         TrackEdit[InsertProgramArgs], "insertProgram",
     ),
-    _editor_tool("insert_shape", "Place a vector annotation, geometric graphic, or Lucide UI icon in a canvas box (px or explicit '%' strings). Set rough for seeded hand drawing. Path coordinates are local pixels.",
-                 TrackEdit[InsertShapeArgs], "insertShape"),
-    _editor_tool("edit_shape", "Patch a vector shape or UI icon in place. Omitted geometry, paint and layout are preserved.",
-                 TrackEdit[EditShapeArgs], "editShape"),
     _editor_tool(
         "insert_visual",
         "Place a fixed project image OR video snapshot for a timeline window (PiP/split/fullscreen/custom box, crop, rounded corners/border/shadow/device_frame/glow_color+glow_px, blend_mode, flip, 3D rotate_x/rotate_y or corner_pin, playback_rate, post_process_bypass, plus optional inline mask, motion_preset, color_grade).",
@@ -1969,7 +2073,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_camera",
-        "Pan, zoom, roll or tilt the world around normalized focus_xy points or a target visual clip (focus_clip_id). Captions and HUD stay fixed. Use shots in timeline seconds, optional handheld wiggle, or clear.",
+        "Pan, zoom, dolly (z), roll or tilt the world around normalized focus_xy points, focus_clip_id, or unclamped 3D pan_px. Captions and HUD stay fixed. Use shots in timeline seconds, optional handheld wiggle, or clear.",
         SetCameraArgs, "setCamera",
     ),
     _editor_tool(
@@ -2008,17 +2112,18 @@ EDITOR_TOOLS = (
         InspectSourceFramesArgs, "inspectSourceFrames", receipt_kind="source_frames",
     ),
     _editor_tool(
-        "insert_audio", "Place audio from a fixed audio/video snapshot, library music_id, or sfx_slug. role='music' defaults start_seconds to 0 and loops to composition end. Use narration_alignment_id for cross-scene dialogue with optional synced captions.",
+        "insert_audio",
+        "Place audio from a fixed audio/video snapshot, library music_id, or sfx_slug. role='music' and role='ambience' default to seamless single-clip looping with automatic ducking. Supports declarative start_section / align_section_at for BGM choreography, plus pan, pitch_semitones, tone, duck_mode, playback_rate, and preserve_pitch.",
         TrackEdit[InsertAudioArgs], "insertAudio",
     ),
     _editor_tool(
         "edit_audio_clip",
-        "Update absolute gain_db, replace source_id, and/or set fade_in_seconds, fade_out_seconds, or duck_windows on existing audio clips.",
+        "Update gain_db, muted, loop, pan, pitch_semitones, tone, duck_mode, replace source_id, and/or set fade_in_seconds / fade_out_seconds on existing audio clips (routine speech ducking is automatic via four-bus-v2).",
         TrackEdit[EditAudioClipArgs], "editAudioClip",
     ),
     _editor_tool(
         "insert_sfx",
-        "For a film, wait for timed action cues and a nonempty timeline before placing SFX with place_at_seconds or align_peak_at_seconds. Omit both for standalone audio. Batch via items. Prefer default library presets: recipe_id + placement only. Repeat the same preset with different placement or gain_db to reuse one sound. Omit seed, tune, params and target_duration_ms unless a specific sound change is needed. Use graph for bespoke sounds.",
+        "Place ANY permanent SFX or CC0 Foley sound by sfx_id (dsp_* recipe OR foley_*/sample slug) or custom SoundGraph `graph`. Use at_seconds + anchor='auto' (default) to onset-align taps or peak-align swells/whooshes automatically; batch via items. Default gain_db=0.0 dB is auto-calibrated by four-bus-v2, and repeated identical cues get automatic micro-variation unless seed/pitch_semitones is set.",
         TrackEdit[GenerateSfxArgs], "insertSfx",
     ),
     _editor_tool(
@@ -2081,6 +2186,12 @@ EDITOR_TOOLS = (
         "Record one narration clip with word-level alignment using a permanent library voice_id (from search_voices/design_voice). Prefer ONE continuous take with '<#0.35#>' pause tags for a single-voice short film instead of splitting sentence-by-sentence. Place with insert_audio(role='dialogue').",
         GenerateVoiceArgs,
         "recordVoice",
+    ),
+    _editor_tool(
+        "generate_music",
+        "Reuse search_music first. When the permanent music library lacks the exact mood, genre, or instrumentation needed, generate a bespoke instrumental BGM track (via MiniMax or programmatic synth) and save it into the permanent music library for reuse across projects.",
+        GenerateMusicArgs,
+        "generateMusic",
     ),
     _editor_tool(
         "design_voice",
@@ -2248,7 +2359,7 @@ async def _inspect_clip_audio(db, project, content, clip, args):
     if snap is None or snap.owner_id != project.user_id or snap.digest != binding.snapshot_digest:
         raise ValueError("The bound recording is unavailable.")
     meta = snap.meta or {}
-    if "audio_profile" not in meta:
+    if not meta.get("audio_profile"):
         if (meta.get("media") or {}).get("has_audio") is False:
             return {"status": "no_audio_stream"}
         return {"status": "unavailable"}
@@ -2451,6 +2562,7 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         **({"mask": obj.mask.model_dump(mode="json")} if getattr(obj, "mask", None) is not None else {}),
         **({"color_grade": obj.color_grade.model_dump(mode="json")} if getattr(obj, "color_grade", None) is not None else {}),
         **({"post_process_bypass": True} if getattr(obj, "post_process_bypass", False) else {}),
+        **({"blur_px": obj.blur_px} if not isinstance(obj, AdjustmentObject) and getattr(obj, "blur_px", None) else {}),
         **({"blend_mode": obj.blend_mode} if getattr(obj, "blend_mode", "normal") != "normal" else {}),
         **({"audio_lead_seconds": obj.audio_lead_seconds} if isinstance(obj, VideoObject) and obj.audio_lead_seconds else {}),
         **({"audio_trail_seconds": obj.audio_trail_seconds} if isinstance(obj, VideoObject) and obj.audio_trail_seconds else {}),
@@ -2463,7 +2575,7 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
             if isinstance(obj, AdjustmentObject)
             else {}
         ),
-        **({"program_kind": obj.program_kind, "asset_ids": obj.asset_ids, "sha256": obj.sha256,
+        **({"asset_ids": obj.asset_ids, "sha256": obj.sha256,
             **({"video_slots": [s.model_dump(mode="json") for s in obj.video_slots]} if obj.video_slots else {})}
            if isinstance(obj, ProgramObject) else {}),
         "animated_properties": sorted({a.property for a in clip.animations if a.text_part is None}),
@@ -2477,7 +2589,6 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         ),
         **({"sound_recipe": sound_recipe} if sound_recipe else {}),
         **text_fields,
-        **({"geometry": obj.model_dump(mode="json", include=set(ShapeGeometry.model_fields))} if isinstance(obj, ShapeObject) else {}),
         **({"text": obj.text, "language": obj.language, "voice_id": obj.voice_id,
             "alignment_id": str(obj.alignment.alignment_id) if obj.alignment else None}
            if obj.kind == "speech" else {}),
@@ -2551,6 +2662,53 @@ async def _track_insert_source(db, project, args, sources):
     return source
 
 
+def _resolve_music_section_start(
+    meta: dict[str, Any],
+    *,
+    start_section: str | None,
+    align_section_at: AlignSectionAtArgs | None,
+    clip_start_seconds: float,
+    duration_seconds: float,
+) -> float:
+    """Resolve declarative BGM section selection into source_start_seconds."""
+    music_meta = meta.get("music") if isinstance(meta.get("music"), dict) else {}
+    sections = music_meta.get("sections") or meta.get("sections") or []
+    sections = [s for s in sections if isinstance(s, dict) and s.get("start_seconds") is not None]
+    target_name = (start_section if start_section is not None else align_section_at.section).strip().lower()
+    matched = next(
+        (
+            s for s in sections
+            if str(s.get("name") or "").strip().lower() == target_name
+            or str(s.get("label") or "").strip().lower() == target_name
+        ),
+        None,
+    )
+    if matched is None:
+        available = [str(s.get("name") or s.get("label")) for s in sections if s.get("name") or s.get("label")]
+        raise ValueError(
+            f"Unknown music section '{target_name}'. Available sections: {', '.join(available) or 'none'}."
+        )
+    section_start = float(matched["start_seconds"])
+    if start_section is not None:
+        src_start = max(0.0, section_start)
+    else:
+        assert align_section_at is not None
+        raw_offset = section_start - (float(align_section_at.timeline_seconds) - float(clip_start_seconds))
+        src_start = max(0.0, raw_offset)
+        beat_grid = meta.get("beat_grid") if isinstance(meta.get("beat_grid"), dict) else {}
+        beats_raw = beat_grid.get("beats") or []
+        tb = beat_grid.get("source_timebase")
+        beats: list[float] = []
+        for b in beats_raw:
+            if isinstance(b, (int, float)) and not isinstance(b, bool):
+                beats.append(float(b) / float(SOURCE_TIMEBASE) if tb == SOURCE_TIMEBASE else float(b))
+        if beats:
+            nearest = min(beats, key=lambda bt: abs(bt - src_start))
+            if abs(nearest - src_start) <= 0.35:
+                src_start = max(0.0, nearest)
+    return min(src_start, max(0.0, duration_seconds - 0.1))
+
+
 async def _track_item_ops(db, project, content, args, identity, sources, *, historical_split=False):
     rate = content.settings.timebase
     entries = [(track, clip) for track in content.timeline.tracks for clip in track.clips]
@@ -2580,8 +2738,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             args.flip_x,
             args.flip_y,
             args.corner_pin is not None,
-            args.rotation, args.rotate_x, args.rotate_y, args.perspective != 1200,
-            args.parent_clip_id, args.velocity_blur, args.post_process_bypass,
+            args.rotation, args.z, args.rotate_x, args.rotate_y, args.perspective != 1200,
+            args.parent_clip_id, args.velocity_blur, args.blur_px is not None, args.post_process_bypass,
             args.opacity != 1.0,
             args.layer != "below_captions",
             args.source_start_seconds is not None,
@@ -2639,8 +2797,9 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 flip_x=args.flip_x,
                 flip_y=args.flip_y,
                 corner_pin=args.corner_pin,
-                rotation=args.rotation, rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+                rotation=args.rotation, z=args.z, rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
                 parent_clip_id=args.parent_clip_id, velocity_blur=args.velocity_blur or 0.0,
+                blur_px=args.blur_px,
                 opacity=args.opacity,
                 layer=args.layer,
                 source_start_seconds=source_in,
@@ -2721,54 +2880,83 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         from app.editing.timing import output_ticks_to_source_ticks, source_ticks_to_output_ticks
 
         snapshot = await _track_insert_source(db, project, args, sources)
+        meta = snapshot.meta or {}
+        origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
         start = _ticks(args.start_seconds, rate)
-        source_start = (seconds_to_ticks(args.source_start_seconds) if args.narration_alignment_id
-                        else output_ticks_to_source_ticks(_ticks(args.source_start_seconds, rate), rate))
+        effective_source_start_s = args.source_start_seconds
+        if args.start_section is not None or args.align_section_at is not None:
+            effective_source_start_s = _resolve_music_section_start(
+                meta,
+                start_section=args.start_section,
+                align_section_at=args.align_section_at,
+                clip_start_seconds=args.start_seconds,
+                duration_seconds=snapshot.duration_ticks / SOURCE_TIMEBASE,
+            )
+        source_start = (seconds_to_ticks(effective_source_start_s) if args.narration_alignment_id
+                        else output_ticks_to_source_ticks(_ticks(effective_source_start_s, rate), rate))
         if source_start >= snapshot.duration_ticks:
             raise ValueError("source_start_seconds must be within the audio recording duration.")
         remaining_source_ticks = snapshot.duration_ticks - source_start
-        requested_source_ticks = (
-            remaining_source_ticks
-            if args.duration_seconds is None
-            else output_ticks_to_source_ticks(_ticks(args.duration_seconds, rate), rate)
-        )
+        if args.duration_seconds is None:
+            requested_source_ticks = remaining_source_ticks
+            requested_out_ticks = source_ticks_to_output_ticks(
+                round(remaining_source_ticks / args.playback_rate) if args.playback_rate != 1.0 else remaining_source_ticks,
+                rate,
+            )
+        else:
+            requested_out_ticks = _ticks(args.duration_seconds, rate)
+            requested_source_ticks = (
+                output_ticks_to_source_ticks(round(requested_out_ticks * args.playback_rate), rate)
+                if args.playback_rate != 1.0
+                else output_ticks_to_source_ticks(requested_out_ticks, rate)
+            )
         source_end = source_start + requested_source_ticks
-        end = start + source_ticks_to_output_ticks(requested_source_ticks, rate)
+        end = start + requested_out_ticks
         limit = max([c.range.end for _, c in entries] + [scene.range.end for scene in content.scenes] + [0])
-        if (args.role == "music" or args.music_id) and args.duration_seconds is None and limit > start:
-            end = limit
-        if end <= start:
-            raise ValueError("The audio must span a positive duration.")
-        meta = snapshot.meta or {}
-        origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
         is_music = (
             origin.get("kind") in {"programmatic_score", "library_music"}
             or bool(meta.get("music")) or args.role == "music"
         )
-        role = "music" if is_music else (
-            "dialogue" if origin.get("video_narration_hash") else "effect"
-        )
-        if args.narration_alignment_id or args.role == "dialogue":
+        if args.role is not None:
+            role = args.role
+        elif args.narration_alignment_id:
             role = "dialogue"
-        if role != "music" and source_end > snapshot.duration_ticks:
-            raise ValueError("Only music can loop beyond its recording duration.")
-        if role == "effect":
+        elif is_music:
+            role = "music"
+        elif origin.get("video_narration_hash"):
+            role = "dialogue"
+        elif args.loop is True:
+            role = "ambience"
+        elif args.sfx_slug:
+            role = "foley"
+        else:
+            role = "effect"
+        effective_loop = args.loop if args.loop is not None else (role in {"music", "ambience"})
+        if (role in {"music", "ambience"} or args.music_id) and args.duration_seconds is None and limit > start:
+            end = limit
+        if end <= start:
+            raise ValueError("The audio must span a positive duration.")
+        if not effective_loop and source_end > snapshot.duration_ticks:
+            raise ValueError("Only looping audio (music/ambience or loop=true) can extend beyond its recording duration.")
+        track = None
+        if role in {"effect", "sfx", "foley", "ambience"}:
             def _overlaps(t):
                 return any(c.range.start < end and start < c.range.end for c in t.clips)
 
-            existing_effects = sorted(
-                (t for t in content.timeline.tracks if t.kind == "audio" and t.role == "effect"),
+            existing_role_tracks = sorted(
+                (t for t in content.timeline.tracks if t.kind == "audio" and t.role == role),
                 key=lambda t: t.order,
             )
-            free_track = next((t for t in existing_effects if not _overlaps(t)), None)
+            free_track = next((t for t in existing_role_tracks if not _overlaps(t)), None)
             if free_track is not None:
                 track_id = free_track.track_id
+                track = free_track
             else:
                 used_ids = {t.track_id for t in content.timeline.tracks}
-                track_id = "trk_editor_effect"
+                track_id = f"trk_editor_{role}"
                 idx = 2
                 while track_id in used_ids:
-                    track_id = f"trk_editor_effect_{idx}"
+                    track_id = f"trk_editor_{role}_{idx}"
                     idx += 1
         elif not args.narration_alignment_id:
             track_id = f"trk_editor_{role}"
@@ -2786,13 +2974,20 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 gain_db=args.gain_db, captions=args.captions,
                 fade_in_seconds=args.fade_in_seconds, fade_out_seconds=args.fade_out_seconds,
             )
-        elif role == "music":
-            music = music_clips_for_window(
+        elif role in {"music", "ambience"} and effective_loop:
+            default_fade_in = 0.8 if role == "music" else 0.4
+            default_fade_out = 1.5 if role == "music" else 0.6
+            bed_clips = music_clips_for_window(
                 settings=content.settings, start=start, end=end, source_id=snapshot.id, digest=snapshot.digest,
                 source_ticks=snapshot.duration_ticks, id_stem=identity.hex, gain_db=args.gain_db,
-                fade_in_seconds=0.8 if args.fade_in_seconds is None else args.fade_in_seconds,
-                fade_out_seconds=1.5 if args.fade_out_seconds is None else args.fade_out_seconds,
+                fade_in_seconds=default_fade_in if args.fade_in_seconds is None else args.fade_in_seconds,
+                fade_out_seconds=default_fade_out if args.fade_out_seconds is None else args.fade_out_seconds,
                 source_start_ticks=source_start,
+                loop=True,
+                pan=args.pan,
+                pitch_semitones=args.pitch_semitones,
+                tone=args.tone,
+                duck_mode=args.duck_mode,
             )
             if snapshot.id not in {source.snapshot_id for source in content.sources}:
                 ops.append(BindSource(op="bind_source", snapshot_id=snapshot.id))
@@ -2801,13 +2996,19 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 ops.append(AddTrack(op="add_track", track={
                     "track_id": track_id, "kind": "audio", "role": role, "order": order, "clips": [],
                 }))
-            ops.extend(AddClip(op="add_clip", track_id=track_id, clip=clip) for clip in music)
+            ops.extend(AddClip(op="add_clip", track_id=track_id, clip=clip) for clip in bed_clips)
         else:
-            ops = fixed_audio_ops(content, source_id=snapshot.id, source_digest=snapshot.digest,
-                                  track_id=track_id, role=role, clip_id=f"clp_{identity.hex}",
-                                  object_id=f"obj_{identity.hex}", scene_id=None, start=start, end=end,
-                                  source_start=source_start, source_end=source_end, gain_db=args.gain_db,
-                                  fade_in_seconds=args.fade_in_seconds, fade_out_seconds=args.fade_out_seconds)
+            ops = fixed_audio_ops(
+                content, source_id=snapshot.id, source_digest=snapshot.digest,
+                track_id=track_id, role=role, clip_id=f"clp_{identity.hex}",
+                object_id=f"obj_{identity.hex}", scene_id=None, start=start, end=end,
+                source_start=source_start, source_end=min(snapshot.duration_ticks, source_end),
+                gain_db=args.gain_db,
+                fade_in_seconds=args.fade_in_seconds, fade_out_seconds=args.fade_out_seconds,
+                loop=effective_loop, pan=args.pan, pitch_semitones=args.pitch_semitones,
+                tone=args.tone, duck_mode=args.duck_mode,
+                playback_rate=args.playback_rate, preserve_pitch=args.preserve_pitch,
+            )
     elif isinstance(args, InsertTextArgs):
         from app.editing.revisions import insert_aligned_captions_ops, insert_text_ops
 
@@ -2826,7 +3027,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 position=args.position,
                 box=layout,
                 rotation=args.rotation,
-                rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+                z=args.z, rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+                blur_px=args.blur_px,
                 parent_clip_id=args.parent_clip_id,
                 preset_id=args.preset_id,
                 font_id=args.font_id,
@@ -2867,7 +3069,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 position=args.position,
                 box=layout,
                 rotation=args.rotation,
-                rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+                z=args.z, rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+                blur_px=args.blur_px,
                 parent_clip_id=args.parent_clip_id,
                 preset_id=args.preset_id,
                 font_id=args.font_id,
@@ -2994,32 +3197,6 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             clear_motion_blur=args.clear_motion_blur,
         )
         extra.update(fx_extra)
-    elif isinstance(args, InsertShapeArgs):
-        from app.editing.advanced_ops import choose_visual_track_and_order
-
-        start, end = _ticks(args.start_seconds, rate), _ticks(args.end_seconds, rate)
-        if end <= start:
-            raise ValueError("The shape window must end after it starts.")
-        scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
-        track_id, ops = choose_visual_track_and_order(content, start=start, end=end, layer=args.layer, identity=identity.hex, layer_order=args.layer_order)
-        layout = resolve_canvas_box(args.layout, content.settings.width, content.settings.height)
-        pin_tuple = (
-            resolve_corner_pin(args.corner_pin, content.settings.width, content.settings.height)
-            if args.corner_pin is not None
-            else None
-        )
-        transform = Transform(
-            rotate_x=args.rotate_x,
-            rotate_y=args.rotate_y,
-            perspective=args.perspective,
-            corner_pin=pin_tuple,
-        )
-        obj = ShapeObject(kind="shape", object_id=f"obj_shape_{identity.hex[:12]}", layout=layout,
-                          transform=transform, **args.geometry.model_dump())
-        ops.append(AddClip(op="add_clip", track_id=track_id, clip=Clip(
-            clip_id=f"clp_shape_{identity.hex[:12]}", range=TimeRange(start=start, end=end),
-            parent_clip_id=args.parent_clip_id,
-            scene_id=scene.scene_id if scene else None, object=obj)))
     elif isinstance(args, UpdateVisualArgs):
         from app.editing.advanced_ops import build_update_visual_ops
 
@@ -3045,6 +3222,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             blend_mode=args.blend_mode,
             x=args.x,
             y=args.y,
+            z=args.z,
             scale=args.scale,
             rotation=args.rotation,
             flip_x=args.flip_x,
@@ -3053,6 +3231,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             clear_corner_pin=args.clear_corner_pin,
             rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
             parent_clip_id=args.parent_clip_id, velocity_blur=args.velocity_blur,
+            blur_px=args.blur_px,
             opacity=args.opacity,
             muted=args.muted,
             gain_db=args.gain_db,
@@ -3061,33 +3240,6 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             post_process_bypass=args.post_process_bypass,
         )
         extra.update(extra_patch)
-    elif isinstance(args, EditShapeArgs):
-        target = clips.get(args.clip_id)
-        if target is None or not isinstance(target.object, ShapeObject):
-            raise ValueError("Select an existing native shape or sticker.")
-        patch = args.geometry_patch()
-        if args.layout is not None:
-            patch["layout"] = resolve_canvas_box(args.layout, content.settings.width, content.settings.height)
-        tf_updates: dict[str, Any] = {
-            k: v
-            for k, v in (
-                ("rotate_x", args.rotate_x),
-                ("rotate_y", args.rotate_y),
-                ("perspective", args.perspective),
-            )
-            if v is not None
-        }
-        if args.clear_corner_pin:
-            tf_updates["corner_pin"] = None
-        elif args.corner_pin is not None:
-            tf_updates["corner_pin"] = resolve_corner_pin(
-                args.corner_pin, content.settings.width, content.settings.height
-            )
-        if tf_updates:
-            patch["transform"] = Transform.model_validate({**target.object.transform.model_dump(), **tf_updates})
-        updated = ShapeObject.model_validate({**target.object.model_dump(), **patch})
-        if updated != target.object:
-            ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
     elif isinstance(args, SetClipSpeedArgs):
         target = clips.get(args.clip_id)
         if target is None:
@@ -3239,15 +3391,16 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         target = clips.get(args.clip_id)
         if target is None or target.object.kind != "audio":
             raise ValueError("Select an existing audio clip to edit.")
-        updated_obj = (
-            target.object.model_copy(update={"gain_db": args.gain_db})
-            if args.gain_db is not None
-            else target.object
-        )
+        obj_patch: dict[str, Any] = {}
+        for field_name in ("gain_db", "muted", "loop", "pan", "pitch_semitones", "tone", "duck_mode"):
+            val = getattr(args, field_name)
+            if val is not None:
+                obj_patch[field_name] = val
+        updated_obj = target.object.model_copy(update=obj_patch) if obj_patch else target.object
         old_source_id = str(target.source.snapshot_id) if target.source else None
         new_source_id = str(args.source_id) if args.source_id is not None else old_source_id
         update_fields: dict[str, Any] = {}
-        if args.gain_db is not None and updated_obj.gain_db != target.object.gain_db:
+        if updated_obj != target.object:
             update_fields["object"] = updated_obj
         effective_range = target.range
         if args.source_id is not None and new_source_id != old_source_id:
@@ -3276,7 +3429,6 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         envelope_requested = (
             args.fade_in_seconds is not None
             or args.fade_out_seconds is not None
-            or args.duck_windows is not None
         )
         if envelope_requested:
             gain_anim_dict = build_audio_gain_animation(
@@ -3288,7 +3440,6 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 fps_den=content.settings.fps.den,
                 fade_in_seconds=args.fade_in_seconds,
                 fade_out_seconds=args.fade_out_seconds,
-                duck_windows=[w.model_dump() for w in args.duck_windows] if args.duck_windows else None,
             )
             kept = [a for a in target.animations if a.property != "audio.gain"]
             new_animations = [*kept, Animation.model_validate(gain_anim_dict)] if gain_anim_dict else kept
@@ -3335,7 +3486,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 effective_text = joined_spans
                 treatment["spans"] = args.spans
         has_3d_patch = any(
-            v is not None for v in (args.rotate_x, args.rotate_y, args.perspective, args.corner_pin)
+            v is not None for v in (args.z, args.rotate_x, args.rotate_y, args.perspective, args.corner_pin)
         ) or args.clear_corner_pin
         has_core_text_patch = (
             effective_text is not None
@@ -3348,7 +3499,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                     "letter_spacing", "line_height", "text_transform", "background",
                     "background_mode", "background_opacity", "background_radius",
                     "background_padding", "align", "secondary_line_scale",
-                    "position", "box", "rotation", "parent_clip_id", "post_process_bypass",
+                    "position", "box", "rotation", "parent_clip_id", "post_process_bypass", "blur_px",
                 )
             )
         )
@@ -3371,6 +3522,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 )
             )
             and not args.clear_background
+            and args.blur_px is None
         ):
             hint = (
                 " Note: JSON tool calls strip leading zeros from bare numbers (e.g. '000' becomes 0 -> '0'); "
@@ -3382,6 +3534,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         tf_3d_updates: dict[str, Any] = {
             k: v
             for k, v in (
+                ("z", args.z),
                 ("rotate_x", args.rotate_x),
                 ("rotate_y", args.rotate_y),
                 ("perspective", args.perspective),
@@ -3430,6 +3583,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 rotation=args.rotation,
                 parent_clip_id=args.parent_clip_id,
                 post_process_bypass=args.post_process_bypass,
+                blur_px=args.blur_px,
             )
             if tf_3d_updates:
                 ops = [
@@ -3667,6 +3821,13 @@ async def _stage_track_items(db, project, content, items, identity):
         # Every offset addresses the original clip. Cutting the tail
         # first leaves the original handle on the uncut prefix.
         indexed_items.sort(key=lambda pair: pair[1].time, reverse=True)
+    elif isinstance(items[0], InsertAudioArgs):
+        # Stage dialogue/SFX before open-ended music beds so music resolves its
+        # default end to the batch's actual duration even on an empty timeline.
+        indexed_items.sort(
+            key=lambda pair: (pair[1].role == "music" or pair[1].music_id is not None)
+            and pair[1].duration_seconds is None
+        )
     for index, item in indexed_items:
         try:
             item_ops, _, _ = await _track_item_ops(
@@ -3781,16 +3942,11 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
         if len(same_layer_matches) == 1:
             existing_clip = same_layer_matches[0]
 
-    resolved_kind = item.kind or (existing_clip.object.program_kind if existing_clip is not None else None)
-    if resolved_kind is None:
-        raise ValueError("kind is required when creating a new program clip.")
-
     if existing_clip is not None:
         clip_id = existing_clip.clip_id
         object_id = existing_clip.object.object_id
         if not replay:
-            program = await audited_program(item.model_copy(update={"kind": resolved_kind}))
-            existing_clip.object.program_kind = resolved_kind
+            program = await audited_program(item)
             if layout is not None:
                 existing_clip.object.layout = layout
             if item.parent_clip_id is not None:
@@ -3816,9 +3972,12 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
                 existing_clip.object.blend_mode = item.blend_mode
             if item.post_process_bypass is not None:
                 existing_clip.object.post_process_bypass = item.post_process_bypass
+            if getattr(item, "blur_px", None) is not None:
+                existing_clip.object.blur_px = item.blur_px if item.blur_px > 0 else None
             tf_updates: dict[str, Any] = {
                 k: v
                 for k, v in (
+                    ("z", getattr(item, "z", None)),
                     ("rotate_x", getattr(item, "rotate_x", None)),
                     ("rotate_y", getattr(item, "rotate_y", None)),
                     ("perspective", getattr(item, "perspective", None)),
@@ -3843,7 +4002,6 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             "clip_id": clip_id,
             "object_id": object_id,
             "kind": "program",
-            "program_kind": resolved_kind,
             "updated_in_place": True,
             "window_seconds": [existing_clip.range.start / rate, existing_clip.range.end / rate],
         }
@@ -3851,7 +4009,7 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
     clip_id = f"prog_{identity.hex[:12]}"
     object_id = f"obj_prog_{identity.hex[:12]}"
     if not replay:
-        program = await audited_program(item.model_copy(update={"kind": resolved_kind}))
+        program = await audited_program(item)
         if resolved_layer == "main":
             for m_track in (t for t in content.timeline.tracks if t.kind == "visual" and t.role == "main"):
                 for neighbor in m_track.clips:
@@ -3871,6 +4029,7 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             else None
         )
         prog_transform = Transform(
+            z=getattr(item, "z", None) or 0.0,
             rotate_x=getattr(item, "rotate_x", None) or 0.0,
             rotate_y=getattr(item, "rotate_y", None) or 0.0,
             perspective=getattr(item, "perspective", None) if getattr(item, "perspective", None) is not None else 1200.0,
@@ -3886,7 +4045,6 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
         obj = ProgramObject(
             kind="program",
             object_id=object_id,
-            program_kind=resolved_kind,
             label=item.label,
             source=item.source,
             sha256=program["sha256"],
@@ -3895,6 +4053,7 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             layout=layout or LayoutBox(x=0, y=0, width=settings.width, height=settings.height),
             transform=prog_transform,
             opacity=item.opacity if item.opacity is not None else 1.0,
+            blur_px=item.blur_px if getattr(item, "blur_px", None) else None,
             blend_mode=item.blend_mode or "normal",
             post_process_bypass=bool(item.post_process_bypass),
         )
@@ -3918,7 +4077,6 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
         "clip_id": clip_id,
         "object_id": object_id,
         "kind": "program",
-        "program_kind": resolved_kind,
         "window_seconds": [start / rate, end / rate],
     }
 
@@ -3983,14 +4141,10 @@ async def edit_clip(
     commits = (opening.intent or {}).get("editor_commits", []) if opening is not None else []
     prior = next((c for c in commits if c["request"] == str(identity)), None)
     wire_args = args.model_dump(mode="json")
-    if isinstance(args, EditShapeArgs) and args.geometry is not None:
-        wire_args["geometry"] = args.geometry_patch()
     if isinstance(args, EditTextArgs):
         wire_args.update({key: None for key, value in args.treatment_patch().items() if value is None})
     if isinstance(args, TrackEditItems):
         for item, wire in zip(args.items, wire_args["items"], strict=True):
-            if isinstance(item, EditShapeArgs) and item.geometry is not None:
-                wire["geometry"] = item.geometry_patch()
             if isinstance(item, EditTextArgs):
                 wire.update({key: None for key, value in item.treatment_patch().items() if value is None})
     if isinstance(args, InsertAudioArgs):
@@ -4390,10 +4544,10 @@ async def edit_clip(
     else:
         raise ValueError(f"Unsupported editor operation {name!r}.")
     attribute_edit = isinstance(args, (
-        EditShapeArgs, EditTextArgs, EditAudioClipArgs, ConfigureTimelineArgs, SetCameraArgs, SetColorGradeArgs, SetPostProcessArgs, SetVisualFxArgs,
+        EditTextArgs, EditAudioClipArgs, ConfigureTimelineArgs, SetCameraArgs, SetColorGradeArgs, SetPostProcessArgs, SetVisualFxArgs,
     ))
     unchanged_batch = isinstance(args, TrackEdit) and name in {
-        "edit_text", "edit_shape", "edit_audio_clip", "set_color_grade", "set_visual_fx",
+        "edit_text", "edit_audio_clip", "set_color_grade", "set_visual_fx",
     } and candidate == content
     if previous:
         provenance, creative_state = previous.skill_provenance, previous.creative_state
@@ -4471,7 +4625,7 @@ async def edit_clip(
         skill_provenance=provenance,
         creative_state=CreativeState.model_validate(creative_state) if creative_state and creative_state != version.creative_state else None,
         content=candidate,
-        ops=None if candidate is not None else (ops if attribute_edit else ops or [op]),
+        ops=None if candidate is not None else ops,
     )
     saved_content = content_of(saved)
     if name in {"remove_clip", "trim_clip"}:
@@ -4643,6 +4797,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                 from app.pipeline.errors import user_error_line
                 detail = user_error_line(exc, turn.project.language)
                 return ToolObservation(detail, ok=False, user_error=detail)
+        from app.providers import storage
+        voice_key = voice_row.preview_audio_key or voice_row.reference_audio_key
+        voice_preview_url = (storage.public_url(voice_key) if voice_key else None) or f"/api/v1/voices/{voice_row.id}/audio"
         return ToolObservation(
             json.dumps(
                 {
@@ -4654,7 +4811,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     "compatible_styles": list(voice_row.compatible_styles or []),
                     "scope": voice_row.scope,
                     "status": voice_row.status,
-                    "preview_url": f"/api/v1/voices/{voice_row.id}/audio",
+                    "preview_url": voice_preview_url,
                     "saved_to_library": True,
                 }
             )
@@ -5203,7 +5360,7 @@ async def execute_editor(turn, name, args, *, statements=()):
             return await execute_generate_sfx(turn, args, None, None)
         except (ValueError, PermissionError) as exc:
             return ToolObservation(str(exc), ok=False, user_error=str(exc))
-    if not base and turn.project is not None and name in {"extract_subject", "generate_voice", "generate_video", "generate_image"}:
+    if not base and turn.project is not None and name in {"extract_subject", "generate_voice", "generate_music", "generate_video", "generate_image"}:
         from app.chat.editor_media import generate_media
 
         try:
@@ -5409,6 +5566,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     "extract_subject",
                     "export_video",
                     "generate_voice",
+                    "generate_music",
                     "generate_video",
                     "generate_image",
                 }
@@ -5528,7 +5686,7 @@ async def execute_editor(turn, name, args, *, statements=()):
 
                 await db.close()
                 return await execute_generate_sfx(turn, args, composition, version)
-            if name in {"extract_subject", "export_video", "generate_voice", "generate_video", "generate_image"}:
+            if name in {"extract_subject", "export_video", "generate_voice", "generate_music", "generate_video", "generate_image"}:
                 from app.chat.editor_media import generate_media
 
                 # Submission rechecks ownership and head in its own transaction.

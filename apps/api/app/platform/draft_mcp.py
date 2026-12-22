@@ -167,7 +167,7 @@ def _canvas(content):
         c.clip_id: c
         for t in content.timeline.tracks
         for c in t.clips
-        if isinstance(c.object, ProgramObject) and c.object.program_kind == "canvas2d"
+        if isinstance(c.object, ProgramObject)
     }
 
 
@@ -259,7 +259,7 @@ async def read(db, owner, project, args):
 
 
 async def _audit(source, ids):
-    program = programs.ProgramArgs(kind="canvas2d", source=source, asset_ids=ids)
+    program = programs.ProgramArgs(source=source, asset_ids=ids)
     try:
         return await programs.audited_program(program)
     except ValueError as exc:
@@ -288,7 +288,6 @@ async def _create_content(db, owner, project, args):
                     object=dict(
                         kind="program",
                         object_id="drawing",
-                        program_kind="canvas2d",
                         source=args.source,
                         asset_ids=[str(i) for i in args.image_ids],
                         **audit,

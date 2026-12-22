@@ -632,6 +632,7 @@ export function ThreadScreen({
       persona_id: draft.personaId,
       reasoning_effort: draft.reasoningEffort ?? reasoningEffort,
       chat_model: targetModel,
+      media_models: draft.mediaModels ?? selection.mediaModels ?? undefined,
     })
   }
   useEffect(() => {
@@ -682,7 +683,7 @@ export function ThreadScreen({
     }
   }
   const answer = (body: object) =>
-    dock && execute(`/api/v1/chat/messages/${dock.id}/answer`, { ...body, reasoning_effort: reasoningEffort, chat_model: selection.model ?? undefined })
+    dock && execute(`/api/v1/chat/messages/${dock.id}/answer`, { ...body, reasoning_effort: reasoningEffort, chat_model: selection.model ?? undefined, media_models: selection.mediaModels ?? undefined })
   const open = (id: string) =>
     workbench ? workbench.openWorkbench({ tab: "player", outputId: id }) : setViewing(id)
   const sendTextRef = useRef((text: string) => void send({ text }))

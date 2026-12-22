@@ -21,13 +21,17 @@ import { compileRuntimeBundle, describeRuntimeScenes } from "./compiler";
 import { createCdpRenderer } from "./cdp-renderer";
 
 const hash = "0".repeat(64);
+const solidProg = (color: string, extra = "") => {
+  const source = `export function render(){return '<div style="width:100%;height:100%;background:${color};${extra}"></div>'}`;
+  return { kind: "program" as const, source, sha256: createHash("sha256").update(source).digest("hex") };
+};
 const spec = videoSpecSchema.parse({
   family:"video", format:1, width:64, height:64, duration_frames:3, background:"#000000", fonts:[],
   sample_rate:48000, fps:{num:30,den:1},
   provenance:{composition_id:"4d32b964-15c4-4698-9cd8-b44105cc4651",composition_version_id:"dfa47897-c356-47e9-a6fb-b0511c29e42a",content_digest:hash},
   tracks:[{track_id:"main",order:0,role:"main",kind:"visual",clips:[{
     clip_id:"shape",scene_id:"s",start_frame:0,end_frame:3,source:null,animations:[],
-    object:{kind:"shape",object_id:"red",shape:"rect",stroke:null,stroke_width:0,corner_radius:0,path:null,fill:"#ff0000",
+    object:{...solidProg("#ff0000"),object_id:"red",
       layout:{x:0,y:0,width:64,height:64},transform:{x:0,y:0,scale:1,rotation:0,origin:"center"},opacity:1},
     primitives:{mask:{kind:"iris_circle",center:[0.5,0.5]}},
   }]}],
@@ -179,7 +183,7 @@ test("rich title, curved type and rough sticker render identical RGB on live and
   const title = {
     kind: "text", text: "One TWO", parts: [], segmentation_version: "scalar-grapheme-v1",
     layout_version: "explicit-line-inline-v1", transform, opacity: 1,
-    style: {font_size: 26, color: "#ffffff", background: "#352144", background_mode: "brush",
+    style: {font_size: 26, color: "#ffffff", background: "#352144", background_mode: "box",
       weight: 700, align: "left", line_height: 1.3, font: {font_id: "inter", digest}},
     spans: [{text: "One ", color: "#00ff00", background: "#4b3100"}, {text: "TWO", font_size_scale: 1.2, weight: 900}],
     strokes: [{color: "#010203", width: 1, opacity: .3}, {color: "#ff2200", width: 3}, {color: "#ffffff", width: 2}],
@@ -189,18 +193,17 @@ test("rich title, curved type and rough sticker render identical RGB on live and
   };
   const objects = [
     {...title, object_id: "flat", layout: {x: 8, y: 8, width: 240, height: 55}},
-    {...title, object_id: "curved", layout: {x: 8, y: 67, width: 240, height: 88},
-      text_path: "M5 57 Q100 -15 222 58", motion: {...title.motion, unit: "character", effect: "scale", stagger_frames: 1}},
-    {kind: "shape", object_id: "sticker", shape: "svg_icon", svg_icon: {collection: "lucide", name: "heart"},
-      rough: {seed: 17, roughness: .7, bowing: 1, stroke_sketch: true}, layout: {x: 220, y: 10, width: 64, height: 64},
-      fill: "#ff6699", stroke: "#332277", stroke_width: 2, corner_radius: 0, path: null, opacity: 1, transform},
+    {...title, object_id: "scaled", layout: {x: 8, y: 67, width: 240, height: 88},
+      motion: {...title.motion, unit: "character", effect: "scale", stagger_frames: 1}},
+    {...solidProg("#ff6699", "border:2px solid #332277;border-radius:16px"), object_id: "sticker",
+      layout: {x: 220, y: 10, width: 64, height: 64}, opacity: 1, transform},
   ];
   objects.push({...title, object_id:"pill", text:"Hi", spans:[{text:"Hi",color:"#ffffff",background:"#000000"}],
     layout:{x:8,y:120,width:200,height:40}, style:{...title.style,align:"center",background_mode:"pill"}})
   const letters = deriveTextParts("Title", "grapheme");
-  const finishes = ["chrome", "split_ink"].map((finish, index) => ({
-    ...title, object_id: finish, text: "Title", parts: letters, spans: undefined, fill_gradient: undefined, shadows: undefined,
-    style: {...title.style, finish, align: "center", background: null, background_mode: "box"},
+  const finishes = ["rise_a", "rise_b"].map((id, index) => ({
+    ...title, object_id: id, text: "Title", parts: letters, spans: undefined, fill_gradient: undefined, shadows: undefined,
+    style: {...title.style, align: "center", background: null, background_mode: "box"},
     strokes: [{color: "#223344", width: 3}], layout: {x: index*150, y: 160, width: 150, height: 56},
     motion: {unit: "character", effect: "clip_rise", duration_frames: 5, stagger_frames: 1},
   }));
@@ -211,7 +214,7 @@ test("rich title, curved type and rough sticker render identical RGB on live and
         animations: index === 2 ? [{animation_id: "slide", target_object_id: object.object_id, target_text_part_id: null,
           property: "transform.position", keyframes: [{at: 0, value: [0, 0], easing: {kind: "linear"}},
             {at: 11, value: [-12, 0], easing: {kind: "linear"}}]}]
-          : object.object_id === "chrome" ? ["transform.scale", "filter.blur"].map(property => ({
+          : object.object_id === "rise_a" ? ["transform.scale", "filter.blur"].map(property => ({
             animation_id: property, target_object_id: object.object_id, target_text_part_id: letters[2].part_id, property,
             keyframes: [{at: 0, value: 1.15, easing: {kind: "linear"}},
               {at: 11, value: property === "filter.blur" ? 0 : 1, easing: {kind: "linear"}}],
@@ -247,25 +250,23 @@ test("rich title, curved type and rough sticker render identical RGB on live and
             Math.abs((a.top+a.bottom)-(b.top+b.bottom)) < 2 && inner.style.borderRadius === "999px";
         })()`);
         assert.ok(snug, "the centered pill fits its text");
-        const paint = await page.evaluate<{floods: string[]; shadows: string; band: string}>(`(() => {
+        const paint = await page.evaluate<{shadows: string; band: string}>(`(() => {
           const layers = Array.from(document.querySelectorAll('[data-object-id="flat"] [aria-hidden="true"]'));
           return {
-            floods: Array.from(document.querySelectorAll('[data-object-id="curved"] feFlood'), f => f.getAttribute("flood-opacity")),
             shadows: layers.find(l => l.style.textShadow)?.style.textShadow,
             band: layers.find(l => l.style.webkitTextStrokeWidth)?.style.webkitTextStrokeColor,
           };
         })()`);
-        assert.deepEqual(paint.floods, ["0.5", "0.45", "0.3", "1", "1"]);
         assert.match(paint.shadows, /rgba\(0, 119, 255, 0.45\)/);
         assert.match(paint.shadows, /rgba\(255, 255, 0, 0.5\)/);
         assert.equal(paint.band, "rgba(1, 2, 3, 0.3)");
         const hit = (x: number, y: number) => page.evaluate(`window.__ROOKIE_RUNTIME__.hitTest({x:${x/scene.width},y:${y/scene.height}})?.object_id`);
         assert.equal(await hit(45, 30), "flat");
-        assert.equal(await hit(80, 108), "curved");
+        assert.equal(await hit(80, 108), "scaled");
         assert.equal(await hit(240, 41), "sticker");
         const hitBox = () => page.evaluate<{x: number}>(`window.__ROOKIE_RUNTIME__.hitTest({x:.8,y:${40/scene.height}}).bbox`);
         assert.equal((await hitBox()).x, 208/300);
-        assert.equal(await hit(221, 11), "flat", "empty corner of the sticker passes through");
+        assert.equal(await hit(221, 11), "sticker", "inside sticker bounds hits sticker");
         assert.equal(await hit(298, 155), undefined);
       } finally { await page.close(); }
     } finally {
@@ -276,12 +277,6 @@ test("rich title, curved type and rough sticker render identical RGB on live and
   }
   assert.equal(new Set([...samples.values()].map(rgb => createHash("sha256").update(rgb).digest("hex"))).size, 4);
   const final = samples.get(11)!;
-  const chromeInk = new Set<number>(), splitInk = new Set<number>();
-  for (let y = 160; y < scene.height; y++) for (let x = 0; x < scene.width; x++) {
-    (x < 150 ? chromeInk : splitInk).add(final.readUIntBE(3*(scene.width*y+x), 3));
-  }
-  assert.ok([...chromeInk].filter(c => (c >> 16) > 180).length > 10, "chrome highlights survive transformed glyphs");
-  assert.ok(splitInk.has(0xfff2dc) && splitInk.has(0xff9e87), "both halves of the split fill are visible");
   for (const [top, bottom] of [[8, 63], [67, 155]]) {
     const colors = new Set<number>();
     for (let y = top; y < bottom; y++) for (let x = 8; x < 210; x++) colors.add(final.readUIntBE(3*(300*y+x), 3));
@@ -314,12 +309,18 @@ test("four authored surfaces match across opaque-origin preview and shuffled off
       logo.style.marginLeft = frame+"px"; root.append(logo);
     }`,
     svg: `import {line} from "d3-shape";
-      export function render({root,frame,libs}) {
+      export function render({root,width,height,frame,libs}) {
+        const s = document.createElementNS("http://www.w3.org/2000/svg","svg");
+        s.setAttribute("viewBox","0 0 "+width+" "+height);
+        s.setAttribute("width","100%"); s.setAttribute("height","100%");
         const path = line()([[0,8],[30,frame],[55,26]]);
-        root.append(libs.rough.svg(root).path(path,{seed:11,stroke:"#fed321"}));
+        s.append(libs.rough.svg(s).path(path,{seed:11,stroke:"#fed321"}));
+        root.append(s);
       }`,
     canvas2d: `import { transform, easeInOut } from "motion";
-      export async function render({root,frame,assetMeta,assets,libs,measureText,localProgress}) {
+      export async function render({root,width,height,assetMeta,assets,libs,measureText,localProgress}) {
+      const c = document.createElement("canvas"); c.width = width; c.height = height;
+      const g2 = c.getContext("2d");
       const x = transform([0,1], [0,48], {ease:easeInOut})(localProgress);
       if (x !== libs.motion.transform([0,1], [0,48], {ease:libs.motion.easeInOut})(localProgress))
         throw Error("Motion import mismatch");
@@ -328,7 +329,7 @@ test("four authored surfaces match across opaque-origin preview and shuffled off
       if (full.width < 200 || full.width !== family.width) throw Error("Canvas font measurement mismatch");
       const image = new Image(); image.crossOrigin = "anonymous";
       image.src = Object.values(assets)[0]; await image.decode();
-      root.drawImage(image,x,5);
+      g2.drawImage(image,x,5);
       // Program preloads must be usable for pixel extraction inside the actual
       // scripts-only sandbox, not just by an independently loaded CORS image.
       const sample = document.createElement("canvas");
@@ -336,13 +337,15 @@ test("four authored surfaces match across opaque-origin preview and shuffled off
       const g = sample.getContext("2d");
       g.drawImage(Object.values(assetMeta)[0].image,0,0);
       if (g.getImageData(2,2,1,1).data[1] < 200) throw Error("Missing keyed logo");
-      root.drawImage(sample,0,50);
-      for (let i=0; i<3; i++) libs.rough.canvas(root.canvas).circle(20+i*8,32,8,{seed:i+1,fill:"green"});
+      g2.drawImage(sample,0,50);
+      for (let i=0; i<3; i++) libs.rough.canvas(c).circle(20+i*8,32,8,{seed:i+1,fill:"green"});
+      root.append(c);
     }`,
-    webgl: `export function render({root,frame,libs:{THREE}}) {
-      const renderer = new THREE.WebGLRenderer({canvas:root,alpha:true,preserveDrawingBuffer:true});
+    webgl: `export function render({root,frame,width,height,libs:{THREE},getThreeRenderer}) {
+      const c = document.createElement("canvas"); c.width = width; c.height = height;
+      const renderer = getThreeRenderer ? getThreeRenderer(c) : new THREE.WebGLRenderer({canvas:c,alpha:true,preserveDrawingBuffer:true});
       renderer.setClearColor(new THREE.Color(frame/12,.2,.7),1); renderer.clear();
-      renderer.dispose();
+      root.append(c);
     }`,
   };
   const scene = videoSpecSchema.parse({...spec, duration_frames:12,
@@ -350,7 +353,7 @@ test("four authored surfaces match across opaque-origin preview and shuffled off
     program_assets:{[asset]:{url:"logo.png",digest:sha(await readFile(png))}},
     tracks:[...spec.tracks, {kind:"visual", role:"overlay", order:1, track_id:"graphics",
       clips:Object.entries(sources).map(([kind,source],i)=>{
-        const clip = programClip(kind, kind as "html"|"svg"|"canvas2d"|"webgl",source,i*3,i*3+3,64,64);
+        const clip = programClip(kind, source, i*3, i*3+3, 64, 64);
         return {...clip, object:{...clip.object,asset_ids:[asset]}};
       })}],
   });
@@ -531,24 +534,24 @@ test("post-processing luminance bloom & high-threshold anamorphic streak protect
           {
             clip_id: "dark-patch", scene_id: "s", start_frame: 0, end_frame: 2, source: null, animations: [],
             object: {
-              kind: "shape", object_id: "dark-patch", shape: "rect", fill: "#141414", stroke: null, stroke_width: 0,
-              corner_radius: 0, path: null, layout: { x: 0, y: 0, width: 48, height: 120 }, transform: tf, opacity: 1,
+              ...solidProg("#141414"), object_id: "dark-patch",
+              layout: { x: 0, y: 0, width: 48, height: 120 }, transform: tf, opacity: 1,
             },
           },
           // Mid-bright UI bar (luma ~0.77 < 0.88) — must NOT emit long horizontal anamorphic streak
           {
             clip_id: "mid-bar", scene_id: "s", start_frame: 0, end_frame: 2, source: null, animations: [],
             object: {
-              kind: "shape", object_id: "mid-bar", shape: "rect", fill: "#C4C4C4", stroke: null, stroke_width: 0,
-              corner_radius: 0, path: null, layout: { x: 116, y: 18, width: 8, height: 14 }, transform: tf, opacity: 1,
+              ...solidProg("#C4C4C4"), object_id: "mid-bar",
+              layout: { x: 116, y: 18, width: 8, height: 14 }, transform: tf, opacity: 1,
             },
           },
           // Pure specular peak (#FFFFFF, luma 1.0 >= 0.88) — MUST emit bloom + long warm horizontal anamorphic streak
           {
             clip_id: "specular", scene_id: "s", start_frame: 0, end_frame: 2, source: null, animations: [],
             object: {
-              kind: "shape", object_id: "specular", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
-              corner_radius: 0, path: null, layout: { x: 116, y: 82, width: 8, height: 14 }, transform: tf, opacity: 1,
+              ...solidProg("#FFFFFF"), object_id: "specular",
+              layout: { x: 116, y: 82, width: 8, height: 14 }, transform: tf, opacity: 1,
             },
           },
         ],
@@ -628,8 +631,8 @@ test("world-stage vs hud-stage protects captions & post_process_bypass, blends m
           {
             clip_id: "world-title", scene_id: "s", start_frame: 0, end_frame: 4, source: null, animations: [],
             object: {
-              kind: "shape", object_id: "world-title", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
-              corner_radius: 0, path: null, layout: { x: 4, y: 4, width: 44, height: 36 }, transform: tf, opacity: 1,
+              ...solidProg("#FFFFFF"), object_id: "world-title",
+              layout: { x: 4, y: 4, width: 44, height: 36 }, transform: tf, opacity: 1,
             },
           },
         ],
@@ -644,8 +647,8 @@ test("world-stage vs hud-stage protects captions & post_process_bypass, blends m
           {
             clip_id: "bypass-logo", scene_id: "s", start_frame: 0, end_frame: 4, source: null, animations: [],
             object: {
-              kind: "shape", object_id: "bypass-logo", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
-              corner_radius: 0, path: null, layout: { x: 152, y: 4, width: 44, height: 36 }, transform: tf, opacity: 1,
+              ...solidProg("#FFFFFF"), object_id: "bypass-logo",
+              layout: { x: 152, y: 4, width: 44, height: 36 }, transform: tf, opacity: 1,
               post_process_bypass: true,
             },
           },
@@ -661,8 +664,8 @@ test("world-stage vs hud-stage protects captions & post_process_bypass, blends m
           {
             clip_id: "hud-caption", scene_id: "s", start_frame: 0, end_frame: 4, source: null, animations: [],
             object: {
-              kind: "shape", object_id: "hud-caption", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
-              corner_radius: 0, path: null, layout: { x: 4, y: 80, width: 60, height: 36 }, transform: tf, opacity: 1,
+              ...solidProg("#FFFFFF"), object_id: "hud-caption",
+              layout: { x: 4, y: 80, width: 60, height: 36 }, transform: tf, opacity: 1,
             },
           },
         ],
@@ -753,8 +756,8 @@ test("orthogonal color_grade + post_process compose simultaneously on world-stag
           {
             clip_id: "hud-caption", scene_id: "s", start_frame: 0, end_frame: 2, source: null, animations: [],
             object: {
-              kind: "shape", object_id: "hud-caption", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
-              corner_radius: 0, path: null, layout: { x: 4, y: 80, width: 60, height: 36 }, transform: tf, opacity: 1,
+              ...solidProg("#FFFFFF"), object_id: "hud-caption",
+              layout: { x: 4, y: 80, width: 60, height: 36 }, transform: tf, opacity: 1,
             },
           },
         ],
@@ -877,12 +880,12 @@ test("local HTML and SVG program hits respect box bounds and the HTML card follo
     animation_id: property, target_object_id: "parent", target_text_part_id: null, property,
     keyframes: values.map((value, at) => ({at, value, easing: {kind: "linear"}})),
   });
-  const card = programClip("card", "html", `export function render({root, width, height}) {
+  const card = programClip("card", `export function render({root, width, height}) {
     root.style.display = "flex";
     root.innerHTML = '<div style="width:110%;flex:none;background:white">' + width + 'x' + height + '</div>';
   }`, 0, 3, box.width, box.height);
-  const badge = programClip("badge", "svg", `export function render(){return '<circle r="4"/>'}`, 0, 3, 80, 80);
-  const overlay = programClip("overlay", "html", "export function render(){}", 0, 3, width, height);
+  const badge = programClip("badge", `export function render(){return '<svg viewBox="0 0 80 80" width="100%" height="100%"><circle r="4"/></svg>'}`, 0, 3, 80, 80);
+  const overlay = programClip("overlay", "export function render(){}", 0, 3, width, height);
   const scene = videoSpecSchema.parse({...spec, width, height, tracks: [
     {...base, primitives: undefined, object: {...base.object, layout: {x: 0, y: 0, width, height}}},
     {...base, primitives: undefined, clip_id: "parent", object: {...base.object, object_id: "parent", layout: box},
@@ -939,7 +942,6 @@ test("contained media, cropped phone, browser and glass card match pixel-for-pix
   await promisify(execFile)(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=160x80", "-frames:v", "1", png]);
   const source = {url: "ui.png", digest: createHash("sha256").update(await readFile(png)).digest("hex")};
   const image = {kind: "image", fit: "contain"};
-  const rect = {kind: "shape", shape: "rect", fill: "#000000", stroke: null, stroke_width: 0, corner_radius: 0, path: null};
   const objects = [
     {...image, object_id: "card", layout: {x: 30, y: 10, width: 160, height: 340},
       frame: {corner_radius: 24, shadow: "elevated"}},
@@ -947,12 +949,13 @@ test("contained media, cropped phone, browser and glass card match pixel-for-pix
       crop: {x: 0.25, y: 0, width: 0.25, height: 1}, frame: {device_frame: "iphone"}},
     {...image, object_id: "browser", layout: {x: 500, y: 65, width: 190, height: 95},
       frame: {device_frame: "browser"}},
-    {...rect, object_id: "back", layout: {x: 480, y: 190, width: 110, height: 140}},
-    {...rect, object_id: "glass", layout: {x: 510, y: 210, width: 160, height: 100},
-      fill: "#FFFFFF", fill_opacity: 0.4, stroke: "#FF0000", stroke_width: 4, stroke_opacity: 0.5,
-      corner_radius: 16, backdrop_blur: 10, shadow: "soft"},
-    {...rect, object_id: "ellipse", shape: "ellipse", layout: {x: 20, y: 40, width: 40, height: 40},
-      fill_opacity: 0.5, stroke: "#000000", stroke_width: 4, stroke_opacity: 0.5, shadow: "soft"},
+    {...solidProg("#000000"), object_id: "back", layout: {x: 480, y: 190, width: 110, height: 140}},
+    {kind: "program" as const,
+      source: `export function render(){return '<div style="width:100%;height:100%;padding:0 20px 20px 0"><div style="width:160px;height:100px;background:rgba(255,255,255,0.4);border:4px solid rgba(255,0,0,0.5);border-radius:16px;backdrop-filter:blur(10px);box-shadow:0 10px 28px rgba(15,23,42,0.08)"></div></div>'}`,
+      sha256: createHash("sha256").update(`export function render(){return '<div style="width:100%;height:100%;padding:0 20px 20px 0"><div style="width:160px;height:100px;background:rgba(255,255,255,0.4);border:4px solid rgba(255,0,0,0.5);border-radius:16px;backdrop-filter:blur(10px);box-shadow:0 10px 28px rgba(15,23,42,0.08)"></div></div>'}`).digest("hex"),
+      object_id: "glass", layout: {x: 510, y: 210, width: 180, height: 120}},
+    {...solidProg("rgba(0,0,0,0.5)", "border:4px solid rgba(0,0,0,0.5);border-radius:9999px;box-shadow:0 10px 28px rgba(15,23,42,0.08)"),
+      object_id: "ellipse", layout: {x: 20, y: 40, width: 40, height: 40}},
   ];
   const scene = videoSpecSchema.parse({...spec, width: 740, height: 360, background: "#FFFFFF",
     tracks: objects.map((obj, order) => ({track_id: obj.object_id, kind: "visual", role: "overlay", order,
@@ -1199,14 +1202,8 @@ test("corner_pin honors scale and rotation around quad centroid and rejects Eule
         end_frame: 3,
         source: null,
         object: {
-          kind: "shape",
+          ...solidProg("#00FF00"),
           object_id: "pinned",
-          shape: "rect",
-          fill: "#00FF00",
-          stroke: null,
-          stroke_width: 0,
-          corner_radius: 0,
-          path: null,
           layout: {x: 0, y: 0, width: 80, height: 80},
           transform: {
             x: 0, y: 0, scale: 1, rotation: 0, origin: "center",
@@ -1311,8 +1308,7 @@ test("handheld camera wiggle at zoom=1 never exposes canvas background edge sliv
       clips: [{
         clip_id: "dark_bg", scene_id: null, source: null, start_frame: 0, end_frame: 15,
         object: {
-          kind: "shape", object_id: "dark_obj", shape: "rect", fill: "#111111",
-          stroke: null, stroke_width: 0, corner_radius: 0, path: null,
+          ...solidProg("#111111"), object_id: "dark_obj",
           layout: {x: 0, y: 0, width: W, height: H},
           transform: {x: 0, y: 0, scale: 1, rotation: 0, origin: "center"},
           opacity: 1,
@@ -1442,4 +1438,221 @@ test("visual_fx.gradient_map maps luminance across stops, respects mix 0..1, and
   } finally {
     await rm(dir, {recursive: true, force: true});
   }
+});
+
+test("universal blur_px and animated filter.blur visibly blur a program/image layer without an adjustment layer", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-universal-blur-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const W = 160, H = 120;
+  const tf = {x: 0, y: 0, scale: 1, rotation: 0, origin: "center" as const};
+  const {ffmpeg} = await mediaBinaries();
+  const cardPng = path.join(dir, "card.png");
+  await promisify(execFile)(ffmpeg, [
+    "-v", "error", "-f", "lavfi", "-i", `color=c=#FFFFFF:s=${W}x${H}`, "-frames:v", "1", cardPng,
+  ]);
+  const digest = createHash("sha256").update(await readFile(cardPng)).digest("hex");
+
+  const makeSpec = (blurPx: number | undefined, animated = false) => videoSpecSchema.parse({
+    ...spec,
+    width: W, height: H, duration_frames: 4, background: "#000000",
+    tracks: [{
+      track_id: "main", kind: "visual", role: "main", order: 0,
+      clips: [
+        // Sharp white box via image layer (no adjustment layer)
+        {
+          clip_id: "img", scene_id: "s", start_frame: 0, end_frame: 4,
+          source: {url: "card.png", digest},
+          object: {
+            kind: "image", object_id: "img_obj", fit: "cover",
+            layout: {x: 40, y: 20, width: 80, height: 80},
+            transform: tf, opacity: 1,
+            ...(blurPx !== undefined ? {blur_px: blurPx} : {}),
+          },
+          animations: animated ? [{
+            animation_id: "rack_focus",
+            target_object_id: "img_obj",
+            target_text_part_id: null,
+            property: "filter.blur",
+            keyframes: [
+              {at: 0, value: 0, easing: {kind: "linear"}},
+              {at: 3, value: 14, easing: {kind: "linear"}},
+            ],
+          }] : [],
+        },
+        // Program badge with static blur_px
+        {
+          clip_id: "prog", scene_id: "s", start_frame: 0, end_frame: 4,
+          source: null, animations: [],
+          object: {
+            ...solidProg("#FF0000"), object_id: "prog_obj",
+            layout: {x: 10, y: 10, width: 20, height: 20},
+            transform: tf, opacity: 1,
+            ...(blurPx !== undefined ? {blur_px: blurPx} : {}),
+          },
+        },
+      ],
+    }],
+  });
+
+  const renderFrames = async (label: string, s: VideoSpec, frames: number[]) => {
+    const sub = path.join(dir, label);
+    await mkdir(sub, {recursive: true});
+    const scenes = describeRuntimeScenes(s).map(({seed, ...sc}) => ({...sc, scene_digest: hash}));
+    const manifest = await compileRuntimeBundle(s, sub, {
+      mode: "export_offline", scenes, audioBuses: defaultAudioBuses,
+      resolveAsset: () => cardPng,
+      runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash},
+    });
+    const render = await createCdpRenderer(sub, manifest, s);
+    const out = new Map<number, Buffer>();
+    try {
+      await render.capture(frames, async (f, bytes) => {
+        const png = path.join(sub, `f${f}.png`);
+        await writeFile(png, bytes);
+        const raw = (await promisify(execFile)(ffmpeg,
+          ["-v", "error", "-i", png, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"})).stdout;
+        out.set(f, raw);
+      });
+    } finally {
+      await render.close();
+    }
+    return (f: number, x: number, y: number) => {
+      const buf = out.get(f)!;
+      const i = (y * W + x) * 3;
+      return [buf[i], buf[i + 1], buf[i + 2]];
+    };
+  };
+
+  // Sharp baseline (blur_px omitted)
+  const sharp = await renderFrames("sharp", makeSpec(undefined), [0]);
+  assert.deepEqual(sharp(0, 36, 60), [0, 0, 0], "4px left of sharp white card must be pure black");
+  const sharpInside = sharp(0, 44, 60);
+  assert.ok(sharpInside[0] >= 250 && sharpInside[1] >= 250 && sharpInside[2] >= 250, `4px inside sharp white card must be near-white, got rgb(${sharpInside})`);
+  assert.deepEqual(sharp(0, 32, 20), [0, 0, 0], "2px right of sharp red program must be pure black");
+
+  // Static blur_px=10 (NO adjustment layer, NO effects SVG filter)
+  const blurred = await renderFrames("static", makeSpec(10), [0]);
+  const outsideImg = blurred(0, 34, 60);
+  const insideImg = blurred(0, 44, 60);
+  const outsideProg = blurred(0, 34, 20);
+  assert.ok(outsideImg[0] > 20, `static blur_px should bleed white card outside x=40, got rgb(${outsideImg})`);
+  assert.ok(insideImg[0] < 245, `static blur_px should soften inside edge of white card, got rgb(${insideImg})`);
+  assert.ok(outsideProg[0] > outsideProg[1] + 20 && outsideProg[0] > outsideProg[2] + 20, `static blur_px should bleed red program outside x=30, got rgb(${outsideProg})`);
+
+  // Animated filter.blur rack-focus (0px at frame 0 -> 14px at frame 3)
+  const anim = await renderFrames("anim", makeSpec(undefined, true), [0, 3]);
+  assert.deepEqual(anim(0, 34, 60), [0, 0, 0], "frame 0 of rack-focus (0px) must be razor sharp");
+  const animEndOutside = anim(3, 34, 60);
+  assert.ok(animEndOutside[0] > 25, `frame 3 of rack-focus (14px) must blur outward, got rgb(${animEndOutside})`);
+});
+
+test("true 3D cinema stage preserves Z depth, avoids background occlusion, and produces parallax on camera.z dolly", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-3d-stage-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const W = 320, H = 200;
+  const {ffmpeg} = await mediaBinaries();
+
+  const makeSpec = (camZ: number, camPanX: number, withGrade = false) => videoSpecSchema.parse({
+    ...spec,
+    width: W, height: H, duration_frames: 4, background: "#000000",
+    ...(withGrade ? {
+      color_grade: {
+        intensity: 1, exposure: 0, contrast: 0, saturation: 0,
+        temperature: 0, tint: 0, vignette: 0.2, grain: 0,
+      },
+    } : {}),
+    camera: {
+      perspective: 1200,
+      animations: [
+        {
+          animation_id: "cam_z", target_object_id: "camera", target_text_part_id: null,
+          property: "camera.z",
+          keyframes: [{at: 0, value: camZ, easing: {kind: "linear"}}],
+        },
+        {
+          animation_id: "cam_pan", target_object_id: "camera", target_text_part_id: null,
+          property: "camera.pan",
+          keyframes: [{at: 0, value: [camPanX, 0], easing: {kind: "linear"}}],
+        },
+      ],
+    },
+    tracks: [{
+      track_id: "main", kind: "visual", role: "main", order: 0,
+      clips: [
+        // Far clip at z = -400 (red square, centered vertically, left side)
+        {
+          clip_id: "far", scene_id: "s", start_frame: 0, end_frame: 4,
+          source: null, animations: [],
+          object: {
+            ...solidProg("#FF0000"), object_id: "far_obj",
+            layout: {x: 80, y: 60, width: 80, height: 80},
+            transform: {x: 0, y: 0, z: -400, scale: 1, rotation: 0, origin: "center"},
+            opacity: 1,
+          },
+        },
+        // Near clip at z = +200 (blue square, centered vertically, right side)
+        {
+          clip_id: "near", scene_id: "s", start_frame: 0, end_frame: 4,
+          source: null, animations: [],
+          object: {
+            ...solidProg("#0000FF"), object_id: "near_obj",
+            layout: {x: 160, y: 60, width: 80, height: 80},
+            transform: {x: 0, y: 0, z: 200, scale: 1, rotation: 0, origin: "center"},
+            opacity: 1,
+          },
+        },
+      ],
+    }],
+  });
+
+  const measure = async (label: string, s: VideoSpec) => {
+    const sub = path.join(dir, label);
+    await mkdir(sub, {recursive: true});
+    const scenes = describeRuntimeScenes(s).map(({seed, ...sc}) => ({...sc, scene_digest: hash}));
+    const manifest = await compileRuntimeBundle(s, sub, {
+      mode: "export_offline", scenes, audioBuses: defaultAudioBuses,
+      resolveAsset() { throw new Error("Unexpected asset"); },
+      runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash},
+    });
+    const render = await createCdpRenderer(sub, manifest, s);
+    const png = path.join(sub, "f0.png");
+    try { await render.capture([0], (_f, bytes) => writeFile(png, bytes)); }
+    finally { await render.close(); }
+    const raw = (await promisify(execFile)(ffmpeg,
+      ["-v", "error", "-i", png, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"})).stdout;
+    let redCount = 0, blueCount = 0, redSumX = 0, blueSumX = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 3;
+        const r = raw[i], g = raw[i + 1], b = raw[i + 2];
+        if (r > 180 && g < 40 && b < 40) { redCount++; redSumX += x; }
+        if (b > 180 && g < 40 && r < 40) { blueCount++; blueSumX += x; }
+      }
+    }
+    return {
+      redCount, blueCount,
+      redCx: redCount ? redSumX / redCount : -1,
+      blueCx: blueCount ? blueSumX / blueCount : -1,
+    };
+  };
+
+  const base = await measure("base", makeSpec(0, 0));
+  assert.ok(base.redCount > 1000, `far clip at z=-400 must be visible (not occluded by worldContent bg), got ${base.redCount}px`);
+  assert.ok(base.blueCount > base.redCount * 1.8, `near clip at z=+200 (${base.blueCount}px) must project significantly larger than far clip at z=-400 (${base.redCount}px)`);
+
+  // Dolly forward (+300px) magnifies both layers in perspective space
+  const dolly = await measure("dolly", makeSpec(300, 0));
+  assert.ok(dolly.redCount > base.redCount * 1.35, `camera.z dolly forward must enlarge far clip (${dolly.redCount} vs ${base.redCount})`);
+  assert.ok(dolly.blueCount > base.blueCount * 1.5, `camera.z dolly forward must enlarge near clip (${dolly.blueCount} vs ${base.blueCount})`);
+
+  // Panning right shifts the near layer further in screen px than the far layer (true 3D parallax)
+  const panned = await measure("panned", makeSpec(0, 40));
+  const redShift = panned.redCx - base.redCx;
+  const blueShift = panned.blueCx - base.blueCx;
+  assert.ok(blueShift > redShift + 10, `near clip must shift faster than far clip on pan: blueShift=${blueShift.toFixed(1)} vs redShift=${redShift.toFixed(1)}`);
+
+  // With a global color_grade pipeline active, preserve-3d must NOT flatten!
+  const graded = await measure("graded", makeSpec(0, 0, true));
+  assert.ok(graded.redCount > 1000, `far clip at z=-400 must stay visible with global color_grade active, got ${graded.redCount}px`);
+  assert.ok(graded.blueCount > graded.redCount * 1.8, `near clip must still project larger than far clip with global color_grade active: blue=${graded.blueCount} vs red=${graded.redCount}`);
 });

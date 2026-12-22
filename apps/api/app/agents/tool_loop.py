@@ -302,7 +302,7 @@ class RoundSpeech:
     _list = re.compile(r"(?:^|\n)\s*(?:[-*+] |\d+\. )")
     _link_target = re.compile(r"\]\(#workbench:[^\s)]*$")
 
-    def __init__(self, *, working, project, emit, on_tool, note=None, tools=(), sensitive=(), guarded=False, project_final=None):
+    def __init__(self, *, working, project, emit, on_tool, on_tool_stream=None, note=None, tools=(), sensitive=(), guarded=False, project_final=None):
         self.working = working
         # Only an unguarded tool-free round is unambiguously final on its
         # first fragment. Documents, questions and working notes need a seat.
@@ -311,6 +311,7 @@ class RoundSpeech:
         self.project = project
         self.emit = emit
         self.on_tool = on_tool
+        self.on_tool_stream = on_tool_stream
         self.note = note
         self.status_tools = {
             t.name for t in tools
@@ -364,6 +365,7 @@ class RoundSpeech:
             self.seated = True
             await _emit(self.note, (self.project(self.text) if self.project else self.text).strip())
         await _emit(self.on_tool, name)
+        await _emit(self.on_tool_stream, name)
 
     async def finish(self, calls):
         if not calls or all(
@@ -897,6 +899,7 @@ class ToolLoopAgent:
         on_delta: _Hook | None = None,
         on_reasoning: _Hook | None = None,
         on_tool_call: _Hook | None = None,
+        on_tool_stream: _Hook | None = None,
         on_tool_ready: _Hook | None = None,
         on_repair: _Hook | None = None,
         on_interim_prose: _Hook | None = None,
@@ -1562,6 +1565,7 @@ class ToolLoopAgent:
                                     sensitive=assembled.sensitive_tokens,
                                     emit=on_delta,
                                     on_tool=None if self.service_per_call else on_tool_call,
+                                    on_tool_stream=on_tool_stream,
                                 )
                                 try:
                                     result = await self.client.generate_stream_with_tools(
@@ -1757,9 +1761,8 @@ class ToolLoopAgent:
                         args = _unwrap_item_dialect(call.arguments, parameter_schemas.get(call.name))
                         items = args.get("items", [args])
                         if isinstance(items, list) and any(
-                            isinstance(item, dict) and (
-                                item.get("place_at_seconds") is not None or item.get("align_peak_at_seconds") is not None
-                            ) for item in items
+                            isinstance(item, dict) and item.get("at_seconds") is not None
+                            for item in items
                         ):
                             defer_export = True
                             break
@@ -1934,21 +1937,27 @@ class ToolLoopAgent:
                 return member, observed, duration
 
             execution_order = list(enumerate(result.tool_calls))
-            if collaboration_batch:
-                execution_order.sort(key=lambda pair: pair[1].name in terminals)
-            elif status_paired_batch:
-                execution_order.sort(key=lambda pair: pair[1].name not in status_tools)
-            elif defer_export:
-                execution_order.sort(key=lambda pair: pair[1].name == "export_video")
-            if any(c.name == "record_creative_decision" for _, c in execution_order):
-                execution_order.sort(
-                    key=lambda pair: (
-                        0 if pair[1].name in status_tools else
-                        1 if pair[1].name == "record_creative_decision" else
-                        3 if pair[1].name in terminals or (defer_export and pair[1].name == "export_video") else
-                        2
-                    )
-                )
+
+            def _batch_priority(pair):
+                tool_name = pair[1].name
+                if tool_name in status_tools:
+                    return 0
+                if tool_name == "record_creative_decision":
+                    return 1
+                if tool_name in terminals or (defer_export and tool_name == "export_video"):
+                    return 5
+                if tool_name == "preview":
+                    return 3
+                if tool_name == "review_video":
+                    return 4
+                return 2
+
+            has_ordered_tool = any(
+                c.name in status_tools or c.name in {"record_creative_decision", "preview", "review_video"}
+                for _, c in execution_order
+            )
+            if collaboration_batch or status_paired_batch or defer_export or (batched and has_ordered_tool):
+                execution_order.sort(key=_batch_priority)
             batch_saved = False
             for position, (call_index, call) in enumerate(execution_order):
                 call_id = call.id or f"call_{iteration}_{call_index}"

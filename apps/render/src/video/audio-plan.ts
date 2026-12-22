@@ -17,6 +17,7 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioB
   for (const track of spec.tracks) for (const clip of track.clips) {
     const object = clip.object;
     if (object.kind !== "audio" && (object.kind !== "video" || object.muted)) continue;
+    if (object.kind === "audio" && object.muted === true) continue;
     const source = clip.audio_override ?? clip.source;
     if (!source) throw new Error(`Missing audio source for ${clip.clip_id}`);
     const file = stagedFile(source.url);
@@ -44,9 +45,12 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioB
       ...(p.easing !== undefined && { easing: p.easing }),
     }));
     const rate = clip.audio_override ? undefined : clip.playback_rate;
+    const isLoop = object.kind === "audio" && object.loop === true;
     const sourceIn = curve?.[0].source_sample ?? sample(source.start_frame ?? 0);
-    const sourceOut = curve?.at(-1)?.source_sample ?? (source.end_frame !== undefined
-      ? sample(source.end_frame) : sourceIn + Math.round(outputLength * (rate ?? 1)));
+    const sourceOut = isLoop && source.end_frame !== undefined
+      ? sample(source.end_frame)
+      : (curve?.at(-1)?.source_sample ?? (source.end_frame !== undefined
+        ? sample(source.end_frame) : sourceIn + Math.round(outputLength * (rate ?? 1))));
     const gain = clip.animations.find(a => a.property === "audio.gain" &&
       a.target_object_id === object.object_id && a.target_text_part_id === null);
     let automation: AudioEvent["gain_automation"];
@@ -60,6 +64,21 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioB
     } else if (gain) {
       automation = [...gain.keyframes].sort((a, b) => a.at - b.at).map(k => ({
         sample: localSample(k.at), gain: Number(k.value),
+        easing: k.easing.kind === "cubic_bezier" ? {kind: "cubic_bezier", params: k.easing.params!}
+          : {kind: k.easing.kind === "hold" ? "hold" : "linear"},
+      }));
+    }
+    const panAnim = clip.animations.find(a => a.property === "audio.pan" &&
+      a.target_object_id === object.object_id && a.target_text_part_id === null);
+    let panAutomation: AudioEvent["pan_automation"];
+    if (panAnim?.wiggle || panAnim?.keyframes.some(k => k.easing.kind === "spring")) {
+      panAutomation = Array.from({length: clip.end_frame - clip.start_frame + 1}, (_, frame) => ({
+        sample: localSample(frame), pan: Math.max(-1, Math.min(1, Number(evaluateAnimation(panAnim, frame, spec.fps)))),
+        easing: {kind: "linear"},
+      }));
+    } else if (panAnim) {
+      panAutomation = [...panAnim.keyframes].sort((a, b) => a.at - b.at).map(k => ({
+        sample: localSample(k.at), pan: Math.max(-1, Math.min(1, Number(k.value))),
         easing: k.easing.kind === "cubic_bezier" ? {kind: "cubic_bezier", params: k.easing.params!}
           : {kind: k.easing.kind === "hold" ? "hold" : "linear"},
       }));
@@ -83,20 +102,38 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioB
     const antiClick = object.kind === "video" ? Math.min(Math.floor(adjLength / 4), 1440) : 0;
     const fadeIn = incoming ? Math.min(adjLength, sample(incoming.end_frame) - sample(incoming.start_frame)) : antiClick;
     const fadeOut = outgoing ? Math.min(adjLength, sample(outgoing.end_frame) - sample(outgoing.start_frame)) : antiClick;
+    const ducking = object.kind === "audio" && object.duck_mode !== undefined
+      ? object.duck_mode === "auto"
+      : (role === "music" || role === "ambience");
+    const acoustics = clip.audio_override ? undefined : clip.source?.acoustics;
+    const pan = object.kind === "audio" && object.pan !== undefined && object.pan !== 0 ? object.pan : undefined;
+    const pitchSemitones = object.kind === "audio" && object.pitch_semitones !== undefined && object.pitch_semitones !== 0
+      ? object.pitch_semitones : undefined;
+    const tone = object.kind === "audio" && object.tone !== undefined && object.tone !== "none" ? object.tone : undefined;
     sources.set(sha, file);
     events.push({
       bus, source_sha256: sha, start_sample: adjStart, duration_samples: adjLength,
       source_in_sample: adjSourceIn, source_out_sample: adjSourceOut, gain_db: object.gain_db,
       fade_in_samples: fadeIn,
       fade_out_samples: fadeOut,
-      ducking: bus === "music",
-      ...(automation && { gain_automation: automation }), ...(curve && { source_time_curve: curve }),
+      ducking,
+      ...(isLoop && { loop: true }),
+      ...(pan !== undefined && { pan }),
+      ...(pitchSemitones !== undefined && { pitch_semitones: pitchSemitones }),
+      ...(tone !== undefined && { tone }),
+      ...(role === "ambience" && { is_ambience: true }),
+      ...(acoustics?.lufs !== undefined && { source_lufs: acoustics.lufs }),
+      ...(acoustics?.active_db_35ms !== undefined && { source_active_db: acoustics.active_db_35ms }),
+      ...(acoustics?.energy !== undefined && { source_energy: acoustics.energy }),
+      ...(automation && { gain_automation: automation }),
+      ...(panAutomation && { pan_automation: panAutomation }),
+      ...(curve && { source_time_curve: curve }),
       ...(rate !== undefined && { playback_rate: rate }),
       ...((curve || rate !== undefined) && { preserve_pitch: clip.preserve_pitch ?? true }),
     });
   }
   const input: AudioDigestInput = {
-    engine_version: "rookie-four-bus-v1", sample_rate: 48000, duration_samples: sample(spec.duration_frames),
+    engine_version: "rookie-four-bus-v2", sample_rate: 48000, duration_samples: sample(spec.duration_frames),
     audio_buses: audioBuses, events,
   };
   return { input, sources };

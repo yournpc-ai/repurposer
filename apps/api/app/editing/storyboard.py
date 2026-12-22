@@ -28,7 +28,6 @@ from app.editing.schemas import (
     CompositionContent,
     ImageObject,
     ProgramObject,
-    ShapeObject,
     SpeechObject,
     TextObject,
     VideoObject,
@@ -127,15 +126,6 @@ def _clip_summary(
         summary["layout"] = obj.layout.model_dump(mode="json")
         if obj.caption is not None:
             summary["caption"] = obj.caption.model_dump(mode="json")
-    elif isinstance(obj, ShapeObject):
-        summary["shape"] = obj.shape
-        summary["fill"] = obj.fill
-        summary["stroke"] = obj.stroke
-        summary["stroke_width"] = obj.stroke_width
-        summary["corner_radius"] = obj.corner_radius
-        summary["path"] = obj.path
-        summary["layout"] = obj.layout.model_dump(mode="json")
-        summary["opacity"] = obj.opacity
     elif isinstance(obj, ImageObject):
         summary["layout"] = obj.layout.model_dump(mode="json")
     elif isinstance(obj, VideoObject):
@@ -154,7 +144,6 @@ def _clip_summary(
         if obj.alignment is not None:
             summary["narration_alignment"] = obj.alignment.model_dump(mode="json")
     elif isinstance(obj, ProgramObject):
-        summary["program_kind"] = obj.program_kind
         summary["layout"] = obj.layout.model_dump(mode="json")
         if obj.label:
             summary["label"] = obj.label
@@ -209,8 +198,6 @@ def _scene_visual_highlights(
                 add("image_clip")
         elif isinstance(obj, VideoObject):
             add("video_clip")
-        elif isinstance(obj, ShapeObject):
-            add("graphic_overlay")
     return highlights[:4]
 
 

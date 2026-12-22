@@ -1,7 +1,6 @@
 import { maskAt, speedGraph, subpathMorph, type Vec2 } from "@rookie/motion-math";
 import type { VideoClip, VideoSpec } from "@rookie/video-spec";
 import { svg } from "./media";
-import { svgShapeLayer } from "./shapes";
 import { numberValue, projectedPlane, propertyReader, px, unit, type SceneMotion } from "./scene-motion";
 
 export interface LayerHandle {
@@ -51,18 +50,18 @@ export function maskLayer(
       const mode = mask.matte_mode ?? "alpha";
       const mObj = matteClip.object;
 
-      // Pure SVG mask for text and shape mattes: Chromium Blink skips <foreignObject> inside
-      // CSS mask-image: url(#mask), so native SVG <text>/<path> guarantees razor-sharp matte cutouts.
-      if (mObj.kind === "text" || mObj.kind === "shape") {
+      // Pure SVG mask for text mattes: Chromium Blink skips <foreignObject> inside
+      // CSS mask-image: url(#mask), so native SVG <text> guarantees razor-sharp matte cutouts.
+      if (mObj.kind === "text") {
         m.style.maskType = "luminance";
         const bgRect = svg("rect");
         bgRect.setAttribute("width", String(width));
         bgRect.setAttribute("height", String(height));
         bgRect.setAttribute("fill", mode === "alpha_inverted" ? "white" : "black");
         const g = svg("g");
-        const inkFill = mode === "alpha_inverted" ? "black" : mode === "luma" ? (mObj.kind === "text" ? mObj.style.color : (mObj.fill ?? "white")) : "white";
+        const inkFill = mode === "alpha_inverted" ? "black" : mode === "luma" ? mObj.style.color : "white";
         let textNodes: SVGTextElement[] = [];
-        if (mObj.kind === "text") {
+        {
           const s = mObj.style;
           const family = spec.fonts
             .filter(f => f.font_id === s.font.font_id && f.font_set_digest === s.font.digest)
@@ -89,16 +88,6 @@ export function maskLayer(
             g.append(t);
             return t;
           });
-        } else {
-          const shp = svgShapeLayer(mObj);
-          // A percentage size would inherit the zero-size defs host.
-          shp.element.setAttribute("width", String(mObj.layout.width));
-          shp.element.setAttribute("height", String(mObj.layout.height));
-          for (const p of shp.paths) {
-            if (mObj.fill) p.setAttribute("fill", inkFill);
-            if (mObj.stroke) p.setAttribute("stroke", inkFill);
-          }
-          g.append(shp.element);
         }
         m.append(bgRect, g);
         defs.append(m);

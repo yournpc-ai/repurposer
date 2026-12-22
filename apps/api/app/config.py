@@ -32,10 +32,17 @@ class Settings(BaseSettings):
     # Minimax
     minimax_api_key: str = Field(default="", repr=False)  # Chat, vision and structured reasoning.
     minimax_generation_api_key: str = Field(default="", repr=False)  # Pay-as-you-go media.
+    # Default music synthesis backend for generate_music(provider="auto"):
+    # "programmatic" uses zero-credit local Python synthesis until a dedicated
+    # external music API is configured.
+    music_generation_provider: Literal["programmatic", "minimax"] = "programmatic"
     minimax_video_model: Literal["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite"] = "MiniMax-H3"
     minimax_cny_per_usd: float = Field(default=7.2, gt=0)
     minimax_model: str = DEFAULT_CHAT_MODEL
     review_video_model: str = "MiniMax-M4"  # Empty uses the current chat model.
+    review_video_provider: str = ""  # Optional: "gemini" or "minimax"
+    review_audio_provider: str = ""  # Optional: "gemini" for lightweight parallel audio-only critic
+    review_audio_model: str = "gemini-2.5-flash"
     minimax_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "xhigh"
     minimax_base_url: str = "https://api.minimax.io/v1"
     minimax_base_gen_url: str = "https://api.minimax.chat/v1"
@@ -89,6 +96,20 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-sonnet-4-6"
     anthropic_base_url: str = "https://api.anthropic.com/v1"
     anthropic_max_output_tokens: int = Field(default=16384, ge=1, le=64000)
+
+    # Unified b.ai multi-model gateway (Chat + Image + Video).
+    # Empty key keeps b.ai models hidden and disables b.ai routing.
+    bai_api_key: str = Field(default="", repr=False)
+    bai_base_url: str = "https://api.b.ai/v1"
+    bai_image_model: str = "gpt-image-2"
+    bai_video_model: str = "seedance-2.0-mini"
+    bai_chat_models: tuple[str, ...] = (
+        "deepseek-v4.1-flash",
+        "claude-sonnet-5.5",
+        "claude-opus-5.5",
+        "gpt-5.2",
+        "gemini-4-neon",
+    )
     deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_reasoning_effort: Literal["low", "high", "max"] = "high"

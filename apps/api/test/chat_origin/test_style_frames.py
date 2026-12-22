@@ -300,7 +300,8 @@ async def test_stop_and_resume_during_render_fences_old_upload(database, monkeyp
             turn_id=tid,
             frame_resume_seq=None,
         )
-        args = StyleFrameArgs(**drawing().tool_calls[0].arguments)
+        from app.tools.video.style_frames import RenderStyleFramesArgs
+        args = RenderStyleFramesArgs(**drawing().tool_calls[0].arguments).to_single_args()[0]
         with pytest.raises(TurnStopped):
             await style_frames.execute_style_frame(turn, args)
         assert not await db.scalar(select(SourceSnapshot.id))
@@ -315,30 +316,33 @@ async def test_stop_and_resume_during_render_fences_old_upload(database, monkeyp
             await style_frames.presented_frame(db, turn.project, sid)
 
 
-async def test_stop_offering_redraw_after_three_candidates(database, monkeypatch, tmp_path):
+async def test_stop_offering_redraw_after_six_candidates(database, monkeypatch, tmp_path):
     owner = await _user(database)
     project = await _project(database, owner)
     rendered = fake_png(monkeypatch, tmp_path)
     llm = setup(
         database,
         monkeypatch,
-        drawing(),
+        drawing(color="#112233"),
         drawing(color="#224466"),
+        drawing(color="#335577"),
+        drawing(color="#446688"),
+        drawing(color="#557799"),
         drawing(color="#777777"),
         invite("style"),
         bare_reply("What do you think of the light?"),
     )
     async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
         events = await post_chat(client, project, "Try a shot.")
-        assert len(rendered) == 3
-        assert len(events[-1][1]["turn"]["delivery"]["blocks"][0]["block"]["frames"]) == 1
+        assert len(rendered) == 6
+        assert len(events[-1][1]["turn"]["delivery"]["blocks"][0]["block"]["frames"]) == 6
 
         def names(call):
             return {item["function"]["name"] for item in call["tools"]}
 
-        assert "render_style_frame" in names(llm.calls[2])
-        assert "render_style_frame" not in names(llm.calls[3])
-        assert "submit_proposal" in names(llm.calls[3])
+        assert "render_style_frames" in names(llm.calls[5])
+        assert "render_style_frames" not in names(llm.calls[6])
+        assert "submit_proposal" in names(llm.calls[6])
 
 
 @pytest.mark.parametrize("variant", ["joint", "blocker", "style"])

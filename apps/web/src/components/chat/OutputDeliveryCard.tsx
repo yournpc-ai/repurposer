@@ -89,7 +89,8 @@ export function OutputDeliveryCard({
       <div
         data-output-id={output.id}
         className={cn(
-          "group relative overflow-hidden rounded-xl border border-subtle bg-muted shadow-xs",
+          "group relative overflow-hidden rounded-lg bg-muted shadow-xs",
+          "after:pointer-events-none after:absolute after:inset-0 after:rounded-lg after:ring-1 after:ring-inset after:ring-black/8 dark:after:ring-white/10",
           portrait ? "h-80 max-w-full" : "w-full",
         )}
       >
@@ -101,7 +102,7 @@ export function OutputDeliveryCard({
               controls
               autoPlay
               playsInline
-              className="block h-full w-full bg-muted object-cover"
+              className="block h-full w-full rounded-lg bg-muted object-cover"
             />
           ) : (
             <button
@@ -109,9 +110,9 @@ export function OutputDeliveryCard({
               disabled={resolving}
               aria-label={t(rawVideoUrl ? "chat.anchorCards.play" : "chat.anchorCards.view", { name: label })}
               onClick={() => void handlePlay()}
-              className="relative block h-full w-full text-left focus-visible:outline-2 focus-visible:outline-ring/30"
+              className="relative block h-full w-full rounded-lg text-left focus-visible:outline-2 focus-visible:outline-ring/30"
             >
-              <OutputPosterImage output={output} className="object-cover" />
+              <OutputPosterImage output={output} className="rounded-lg object-cover" />
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent"
