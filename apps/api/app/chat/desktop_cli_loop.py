@@ -176,11 +176,39 @@ def _build_user_prompt(
     return "\n\n".join(part for part in sections if part)
 
 
+def _inline_json_schema_refs(schema: Any) -> Any:
+    """Resolve local ``#/$defs/...`` pointers inline so MCP CLI hosts see nested option fields directly."""
+    if not isinstance(schema, dict):
+        return schema
+    defs = schema.get("$defs")
+    if not isinstance(defs, dict) or not defs:
+        return schema
+
+    def _resolve(node: Any, seen: frozenset[str]) -> Any:
+        if isinstance(node, list):
+            return [_resolve(item, seen) for item in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            def_name = ref[len("#/$defs/"):]
+            if def_name in defs and def_name not in seen:
+                target = _resolve(defs[def_name], seen | {def_name})
+                extras = {k: _resolve(v, seen) for k, v in node.items() if k != "$ref"}
+                if isinstance(target, dict):
+                    return {**target, **extras}
+                return target
+        return {k: _resolve(v, seen) for k, v in node.items() if k != "$defs"}
+
+    resolved = _resolve(schema, frozenset())
+    return resolved
+
+
 def _mcp_tool_specs(tools: list[ChatTool]) -> list[dict[str, Any]]:
     specs: list[dict[str, Any]] = []
     for tool in tools:
         schema = (
-            compact_json_schema(tool.params_model.model_json_schema())
+            _inline_json_schema_refs(compact_json_schema(tool.params_model.model_json_schema()))
             if tool.params_model is not None
             else {"type": "object", "properties": {}}
         )
@@ -330,10 +358,16 @@ async def run_desktop_cli_loop(
             else:
                 buffered_events.append(queued)
 
-    def _schedule_cancel() -> None:
+    def _schedule_cancel(delay_s: float = 0.0) -> None:
         if request_id is None:
             return
-        task = asyncio.create_task(hub.cancel_cli_turn(local_binding.user_id, request_id))
+        async def _do_cancel() -> None:
+            if delay_s > 0:
+                await asyncio.sleep(delay_s)
+            if not finished:
+                await hub.cancel_cli_turn(local_binding.user_id, request_id)
+
+        task = asyncio.create_task(_do_cancel())
         cancel_tasks.add(task)
         task.add_done_callback(cancel_tasks.discard)
 
@@ -528,7 +562,7 @@ async def run_desktop_cli_loop(
                 terminal_tool = tool.name
                 terminal_params = validated
                 stop_requested = True
-                _schedule_cancel()
+                _schedule_cancel(delay_s=0.15)
                 return _jsonrpc_ok(
                     req_id,
                     {

@@ -1272,6 +1272,29 @@ class PlanTurn:
         merged_brief = await self._absorb(
             params.brief, params.material_text, getattr(params, "material_urls", None),
         )
+        # Guard against malformed choice/music/voice docks that omit `options` while
+        # claiming a recommendation or audition list (prevents empty "Something else..."-only cards).
+        targets = params.items if params.items else [params]
+        for idx, item in enumerate(targets, start=1):
+            if getattr(item, "slot", None) == "asset_role":
+                continue
+            item_options = getattr(item, "options", None) or []
+            item_kind = getattr(item, "input_kind", "choice")
+            item_rec = (getattr(item, "recommended_id", None) or "").strip()
+            item_label = getattr(item, "slot", None) or f"question_{idx}"
+            if item_kind in ("music", "voice") and not item_options:
+                return (
+                    f"Question '{item_label}' has input_kind='{item_kind}' but passed empty options=[]. "
+                    f"Provide 2–4 concrete option objects in `options` (each with id, label, value, description, "
+                    f"and audio_ref={{kind: '{item_kind}', id: '...'}} for library tracks, plus optional non-audio "
+                    f"actions like custom score / no music), then resubmit ask_user."
+                )
+            if item_rec and not item_options:
+                return (
+                    f"Question '{item_label}' set recommended_id='{item_rec}' but passed empty options=[]. "
+                    f"Provide 2–4 concrete option objects in `options` (each with id, label, value, description) "
+                    f"including id='{item_rec}', then resubmit ask_user."
+                )
         if params.options:
             hydrated_opts, audio_err = await self._hydrate_option_audio(
                 params.options, input_kind=params.input_kind

@@ -553,3 +553,69 @@ async def test_studio_mcp_orm_fixes():
         assert outputs["outputs"][0]["title"] == "Published Cut"
         assert outputs["outputs"][0]["render_status"] == RenderStatus.COMPLETED.value
         assert outputs["outputs"][0]["video_url"] == "https://cdn.example/exports/demo.mp4"
+
+
+def test_mcp_tool_specs_inlines_plan_ask_defs():
+    from app.chat.desktop_cli_loop import _mcp_tool_specs
+    from app.chat.turn_tools import PLAN_TOOLS
+
+    ask_tool = next(t for t in PLAN_TOOLS if t.name == "ask_user")
+    [spec] = _mcp_tool_specs([ask_tool])
+    schema = spec["inputSchema"]
+    assert "$defs" not in schema
+    item_props = schema["properties"]["items"]["items"]["properties"]
+    opt_props = item_props["options"]["items"]["properties"]
+    assert {"id", "label", "value", "description", "audio_ref"} <= set(opt_props)
+    assert {"kind", "id"} <= set(opt_props["audio_ref"]["properties"])
+
+
+@pytest.mark.asyncio
+async def test_ask_user_rejects_empty_options_when_recommended_or_music():
+    from app.chat.plan_turn import PlanTurn
+    from app.chat.turn_tools import PlanAskArgs
+    from app.models.schemas import Brief
+
+    turn = PlanTurn.__new__(PlanTurn)
+    turn.delegated = []
+    turn.pending_q = None
+    turn._current_pending = lambda: None
+    turn._absorb = AsyncMock(return_value=Brief())
+
+    # Choice question with recommended_id but empty options must be rejected for repair.
+    bad_choice = PlanAskArgs.model_validate(
+        {
+            "question": "先定视觉与声音方向",
+            "items": [
+                {
+                    "slot": "visual_direction",
+                    "question": "你更偏好哪一种视觉世界观？",
+                    "input_kind": "choice",
+                    "options": [],
+                    "recommended_id": "obsidian_cinema",
+                }
+            ],
+        }
+    )
+    feedback = await turn._ask_user(bad_choice, "先定方向")
+    assert isinstance(feedback, str)
+    assert "obsidian_cinema" in feedback
+    assert "options" in feedback
+
+    # Music audition question with empty options must also be rejected for repair.
+    bad_music = PlanAskArgs.model_validate(
+        {
+            "question": "选择配乐",
+            "items": [
+                {
+                    "slot": "music",
+                    "question": "声音氛围更倾向哪一种？",
+                    "input_kind": "music",
+                    "options": [],
+                }
+            ],
+        }
+    )
+    feedback_music = await turn._ask_user(bad_music, "先定声音")
+    assert isinstance(feedback_music, str)
+    assert "input_kind='music'" in feedback_music
+    assert "options" in feedback_music
