@@ -959,6 +959,9 @@ class PlanTurn:
         if name == "load_skill":
             from app.chat.video_turn_seats import load_skill_seat
             return await load_skill_seat(self.db, self.project, self, params)
+        if name == "load_audio_profiles":
+            from app.chat.video_turn_seats import load_audio_profiles_seat
+            return await load_audio_profiles_seat(self.db, self.project, params)
         if name in {"list_skill_shots", "read_skill_reference", "read_skill_demo", "get_skill_preview"}:
             from app.chat.video_turn_seats import skill_read_seat
             return await skill_read_seat(

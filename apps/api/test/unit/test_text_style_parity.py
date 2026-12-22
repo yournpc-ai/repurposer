@@ -332,7 +332,7 @@ def test_presets_preserve_independent_fonts_and_explicit_background_controls():
     assert st.background == "#FFFFFF"
     assert st.background_mode == "pill"
     assert st.background_opacity == 0.80
-    assert st.background_radius == 999
+    assert st.background_radius == 16
     assert st.border.color == "#D4D4D8"
     assert st.secondary_line_scale == 0.76
     assert st.font.font_id == "smiley-sans"

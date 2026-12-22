@@ -305,7 +305,11 @@ export function ThreadComposer({
       onFiles={pickFiles}
       settings={
         <>
-          <ContextRing conversationId={conversationId} newConversation={empty} />
+          <ContextRing
+            conversationId={conversationId}
+            newConversation={empty}
+            modelId={selection.model ?? selection.catalog?.default_model}
+          />
           <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort} disabled={chatBusy} side="top" />
         </>
       }

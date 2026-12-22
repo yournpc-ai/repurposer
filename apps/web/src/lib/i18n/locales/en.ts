@@ -1677,6 +1677,8 @@ const en = {
       videoDesignDone: "Designed the video storyboard",
       skillRead: "Reading the Skill method…",
       skillReadDone: "Read the Skill method",
+      audioProfileRead: "Loading audio profiles…",
+      audioProfileReadDone: "Loaded audio profiles",
       skillPreview: "Checking the Skill preview…",
       skillPreviewDone: "Checked the Skill preview",
       importMusic: "Importing music…",

@@ -1157,27 +1157,65 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
     )
 
 
+_PUBLISHED_FONT_KEYS: set[tuple[int, int, str]] = set()
+_INFLIGHT_FONT_PUBLISHES: dict[tuple[int, int, str], asyncio.Future[bool]] = {}
+
+
 async def ensure_font_resources(digests: set[str] | None = None) -> dict[str, int]:
     """Publish the repo-pinned font bytes for local/manual production drills.
 
     This is storage preparation, not a Composition write. Existing objects are
     left untouched; the renderer still re-hashes them at execution time.
+    Already-verified immutable keys are memoized per process (scoped to the
+    active storage callables so test monkeypatches stay isolated) and in-flight
+    checks for the same key are deduplicated across concurrent frame renders.
     """
     files = [item for item in (*FONT_FILES, *DISPLAY_FONTS.values())
              if digests is None or item["digest"] in digests]
     if digests is not None and digests != {item["digest"] for item in files}:
         raise ValueError("Preview references an unregistered font digest.")
 
+    storage_scope = (id(storage.exists), id(storage.save))
+
     async def publish(item):
-        data = (_FONT_ROOT / str(item["filename"])).read_bytes()
-        digest = hashlib.sha256(data).hexdigest()
-        if digest != item["digest"]:
-            raise ValueError(f"pinned font {item['filename']} has unexpected digest {digest}")
-        key = font_storage_key(str(item["filename"]), digest)
-        if await storage.exists(key):
+        key = font_storage_key(str(item["filename"]), str(item["digest"]))
+        cache_token = (*storage_scope, key)
+        if cache_token in _PUBLISHED_FONT_KEYS:
             return True
-        await storage.save(key, data, content_type="font/ttf" if item["format"] == "truetype" else "font/otf")
-        return False
+        pending = _INFLIGHT_FONT_PUBLISHES.get(cache_token)
+        if pending is not None:
+            return await pending
+
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[bool] = loop.create_future()
+        _INFLIGHT_FONT_PUBLISHES[cache_token] = future
+        try:
+            data = (_FONT_ROOT / str(item["filename"])).read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            if digest != item["digest"]:
+                raise ValueError(f"pinned font {item['filename']} has unexpected digest {digest}")
+            if await storage.exists(key):
+                reused = True
+            else:
+                await storage.save(
+                    key,
+                    data,
+                    content_type="font/ttf" if item["format"] == "truetype" else "font/otf",
+                )
+                reused = False
+            _PUBLISHED_FONT_KEYS.add(cache_token)
+            if not future.done():
+                future.set_result(reused)
+            return reused
+        except BaseException as exc:
+            if not future.done():
+                future.set_exception(exc)
+                # Retrieve once to suppress "Future exception was never retrieved" when unawaited.
+                future.exception()
+            raise
+        finally:
+            if _INFLIGHT_FONT_PUBLISHES.get(cache_token) is future:
+                _INFLIGHT_FONT_PUBLISHES.pop(cache_token, None)
 
     reused_count = 0
     for start in range(0, len(files), 4):

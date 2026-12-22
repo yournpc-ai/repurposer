@@ -1613,6 +1613,8 @@ const zh: Resources = {
       videoDesignDone: "已设计视频分镜",
       skillRead: "正在加载创作方案…",
       skillReadDone: "已加载创作方案",
+      audioProfileRead: "正在读取音频节拍与气口…",
+      audioProfileReadDone: "已读取音频节拍与气口",
       skillPreview: "正在查看模板预览…",
       skillPreviewDone: "已查看模板预览",
       importMusic: "正在导入音乐…",

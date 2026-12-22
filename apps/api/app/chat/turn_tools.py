@@ -18,6 +18,7 @@ from app.models.schemas import (
     ImportStockMediaArgs,
     ProbeReferenceVideoArgs,
     SearchStockMediaArgs,
+    LoadAudioProfilesArgs,
     LoadSkillArgs,
     ResolvePendingQuestionArgs,
     SubmitProposalArgs,
@@ -96,6 +97,24 @@ _LOAD_SKILL_TOOL = ChatTool(
     params_model=LoadSkillArgs, terminal=False, batchable=True,
     presentation=ToolPresentation(kind="read", active_key="chat.activity.skillRead",
                                   done_key="chat.activity.skillReadDone", receipt_kind="skill_read"),
+)
+
+
+_LOAD_AUDIO_PROFILES_TOOL = ChatTool(
+    name="load_audio_profiles",
+    description=(
+        "Batch-load measured audio_profile details (sections, onsets, valleys, silences, bpm, lufs) on demand "
+        "for up to 8 audio/video items via snapshot_ids=[...], asset_ids=[...], or music_ids=[...]. "
+        "Use when planning beat-locked edits, speech breathing cuts, or checking track structure before placing clips."
+    ),
+    params_model=LoadAudioProfilesArgs,
+    terminal=False,
+    batchable=True,
+    presentation=ToolPresentation(
+        kind="read",
+        active_key="chat.activity.audioProfileRead",
+        done_key="chat.activity.audioProfileReadDone",
+    ),
 )
 
 
@@ -302,6 +321,7 @@ def _video_project_tools() -> list[ChatTool]:
             presentation=NATIVE_PRESENTATION,
         ),
         _LOAD_SKILL_TOOL,
+        _LOAD_AUDIO_PROFILES_TOOL,
         *_skill_authoring_read_tools(),
         *_video_material_tools(),
         *EDITOR_TOOLS,

@@ -71,6 +71,7 @@ export function formatMoney(amountMinor: number, currency: string, lang: string)
   return new Intl.NumberFormat(lang, {
     style: "currency",
     currency: currency.toUpperCase(),
+    currencyDisplay: "narrowSymbol",
   }).format(amountMinor / 100)
 }
 
@@ -84,6 +85,7 @@ export function formatMoneyCompact(
   return new Intl.NumberFormat(lang, {
     style: "currency",
     currency: currency.toUpperCase(),
+    currencyDisplay: "narrowSymbol",
     minimumFractionDigits: whole ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(amountMinor / 100)
@@ -94,6 +96,7 @@ export function formatCurrencySymbol(currency: string, lang: string): string {
     new Intl.NumberFormat(lang, {
       style: "currency",
       currency: currency.toUpperCase(),
+      currencyDisplay: "narrowSymbol",
     })
       .formatToParts(0)
       .find((part) => part.type === "currency")?.value ?? currency.toUpperCase()

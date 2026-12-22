@@ -217,8 +217,10 @@ async def charge_chat_tokens(
     """Idempotently bill actual Chat LLM token cost * configurable multiplier as credits.
 
     Runs inside the caller's session/commit alongside ``ConversationUsage`` so the
-    wallet ledger and usage ledger stay atomically consistent. Floors balance at 0
-    on post-turn settlement so an already-completed turn never crashes at commit.
+    wallet ledger and usage ledger stay atomically consistent. Per BILLING.md §2/§5,
+    ``wallets.balance`` is allowed to go negative on post-turn settlement; subsequent
+    top-ups automatically offset the deficit while new holds/cloud turns are gated
+    until balance is positive again.
     """
     if cost_usd <= 0:
         return 0
@@ -237,42 +239,27 @@ async def charge_chat_tokens(
         return 0
 
     await get_or_create_wallet(db, user_id)
-    wallet = (
-        await db.execute(select(Wallet).where(Wallet.user_id == user_id).with_for_update())
-    ).scalar_one()
-    deducted = min(int(wallet.balance), credits) if int(wallet.balance) > 0 else 0
-    if deducted <= 0:
-        logger.warning(
-            "chat_token_charge_zero_balance",
-            user_id=str(user_id),
-            turn_id=str(turn_id),
-            owed_credits=credits,
-        )
-        return 0
-    wallet.balance = int(wallet.balance) - deducted
-    db.add(
-        CreditTransaction(
-            user_id=user_id,
-            kind="capture",
-            amount=-deducted,
-            balance_after=wallet.balance,
-            ref={
-                "turn_id": str(turn_id),
-                "phase": billing_phase,
-                **({"project_id": str(project_id)} if project_id is not None else {}),
-                **({"model": model} if model else {}),
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                **({"cached_tokens": cached_tokens} if cached_tokens is not None else {}),
-                "cost_usd": round(cost_usd, 6),
-                "multiplier": multiplier,
-                "credits_per_usd": CREDITS_PER_USD,
-            },
-            idempotency_key=idem_key,
-            note="AI chat tokens",
-        )
+    await _mutate(
+        db,
+        user_id=user_id,
+        kind="capture",
+        amount=-credits,
+        ref={
+            "turn_id": str(turn_id),
+            "phase": billing_phase,
+            **({"project_id": str(project_id)} if project_id is not None else {}),
+            **({"model": model} if model else {}),
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            **({"cached_tokens": cached_tokens} if cached_tokens is not None else {}),
+            "cost_usd": round(cost_usd, 6),
+            "multiplier": multiplier,
+            "credits_per_usd": CREDITS_PER_USD,
+        },
+        idem=idem_key,
+        note="AI chat tokens",
     )
-    return deducted
+    return credits
 
 
 async def _list_outgoing_events(

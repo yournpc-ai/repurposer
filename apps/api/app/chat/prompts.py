@@ -221,7 +221,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             continue
         item = {k: resource[k] for k in (
             "snapshot_id", "kind", "duration_ticks", "title", "view_id", "web_snapshot_id", "width",
-            "height", "alignment", "audio_profile", "asset_id", "reference_role", "word_count", "has_transcript",
+            "height", "alignment", "has_audio_profile", "audio_summary", "asset_id", "reference_role", "word_count", "has_transcript",
         ) if resource.get(k) is not None}
         if item.get("duration_ticks") is not None:
             item["duration_seconds"] = item["duration_ticks"] / SOURCE_TIMEBASE
