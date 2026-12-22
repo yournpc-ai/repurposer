@@ -48,9 +48,28 @@ const STREAM_BLUR_OPTIONS = {
 }
 
 const PACE_STEP_MS = 32
+const CONSECUTIVE_FRAME_BLOCK_RE = /!\[[^\]\n]*\]\(#workbench:frame\/[^/?#\s)]+\)(?:\s*!\[[^\]\n]*\]\(#workbench:frame\/[^/?#\s)]+\))*/gi
+
+function findFrameEmbedCharSpans(text: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  let utf16Cursor = 0
+  let charCursor = 0
+  for (const match of text.matchAll(CONSECUTIVE_FRAME_BLOCK_RE)) {
+    const startUtf16 = match.index ?? 0
+    const endUtf16 = startUtf16 + match[0].length
+    charCursor += Array.from(text.slice(utf16Cursor, startUtf16)).length
+    const startChar = charCursor
+    const lenChar = Array.from(match[0]).length
+    charCursor += lenChar
+    utf16Cursor = endUtf16
+    spans.push({ start: startChar, end: startChar + lenChar })
+  }
+  return spans
+}
 
 function useSmoothedStreamText(text: string, streaming: boolean, hydrated: boolean) {
   const chars = useMemo(() => Array.from(text), [text])
+  const frameSpans = useMemo(() => findFrameEmbedCharSpans(text), [text])
   const total = chars.length
   const paceEligible = !hydrated && !prefersReducedMotion()
   const everStreamedRef = useRef(streaming)
@@ -93,7 +112,17 @@ function useSmoothedStreamText(text: string, streaming: boolean, hydrated: boole
         if (backlog <= 0) return
         const rate = Math.max(baseRate, backlog * catchUpFactor)
         const step = Math.max(1, Math.min(backlog, Math.round(rate * dtSec)))
-        const next = Math.min(total, visibleRef.current + step)
+        let next = Math.min(total, visibleRef.current + step)
+        // Atomically advance past any complete consecutive `#workbench:frame/...` embed block
+        // so the full storyboard deck mounts ONCE in place instead of flickering 1→2→3→4→5.
+        for (const span of frameSpans) {
+          if (next > span.start && next < span.end) {
+            if (!streaming || span.end < total) {
+              next = span.end
+            }
+            break
+          }
+        }
         visibleRef.current = next
         setVisibleCount(next)
         if (next >= total) return
@@ -103,7 +132,7 @@ function useSmoothedStreamText(text: string, streaming: boolean, hydrated: boole
 
     rafId = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(rafId)
-  }, [total, streaming, paceEligible, text])
+  }, [total, streaming, paceEligible, text, frameSpans])
 
   const isPacing = paceEligible && everStreamedRef.current && effectiveCount < total
   const revealedText = useMemo(
@@ -369,12 +398,23 @@ export function AssistantText({
             resolved.push(item.alt ? { ...frame, intent: item.alt } : frame)
           }
           if (!resolved.length) return null
+          // If this frame block sits at the very tail of a still-streaming reply and more
+          // frames are expected, wait until the consecutive embed block completes to avoid 1→5 resize jumps.
+          const isTrailingStreamingDeck =
+            Boolean(streaming) &&
+            idx === segments.length - 1 &&
+            framesById.size > resolved.length
+          if (isTrailingStreamingDeck) return null
           return (
-            <StyleFrames
+            <div
               key={`frames-${resolved[0].snapshot_id}-${idx}`}
-              frames={resolved}
-              surface="chat"
-            />
+              className="motion-safe:animate-in motion-safe:fade-in-0 duration-300"
+            >
+              <StyleFrames
+                frames={resolved}
+                surface="chat"
+              />
+            </div>
           )
         }
         if (seg.kind === "output") {

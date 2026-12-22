@@ -279,9 +279,9 @@ export function TurnView({
           onFeedbackChange={onFeedbackChange}
         />
       )}
-      {directorScripts.map(({ message_id, block }, index) => (
+      {directorScripts.map(({ block }, index) => (
         <DirectorScriptCard
-          key={`${message_id}-script-${block.id}-${index}`}
+          key={`script-${block.id}-${index}`}
           block={block}
           hydrated={hydrated || !!playback}
           canApprove={isLatestTurn && turn.status === "completed"}

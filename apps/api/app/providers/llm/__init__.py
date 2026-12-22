@@ -87,7 +87,7 @@ def _default_llm_client() -> LLMClient:
 
 def _resolve_active_client() -> LLMClient:
     local = current_local_llm()
-    if local is not None:
+    if local is not None and local.kind == "api_key":
         return _local_llm_client(local)
     selected = current_chat_model()
     if selected and settings.bai_api_key:
@@ -197,7 +197,7 @@ _routing_llm_client = RoutingLLMClient()
 def get_llm_client() -> LLMClient:
     """Return the active turn's local BYOK client or dynamic cloud/b.ai router."""
     local = current_local_llm()
-    if local is not None:
+    if local is not None and local.kind == "api_key":
         return _local_llm_client(local)
     return _routing_llm_client
 

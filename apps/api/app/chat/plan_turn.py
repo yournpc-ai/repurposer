@@ -1272,6 +1272,29 @@ class PlanTurn:
         merged_brief = await self._absorb(
             params.brief, params.material_text, getattr(params, "material_urls", None),
         )
+        # Guard against malformed choice/music/voice docks that omit `options` while
+        # claiming a recommendation or audition list (prevents empty "Something else..."-only cards).
+        targets = params.items if params.items else [params]
+        for idx, item in enumerate(targets, start=1):
+            if getattr(item, "slot", None) == "asset_role":
+                continue
+            item_options = getattr(item, "options", None) or []
+            item_kind = getattr(item, "input_kind", "choice")
+            item_rec = (getattr(item, "recommended_id", None) or "").strip()
+            item_label = getattr(item, "slot", None) or f"question_{idx}"
+            if item_kind in ("music", "voice") and not item_options:
+                return (
+                    f"Question '{item_label}' has input_kind='{item_kind}' but passed empty options=[]. "
+                    f"Provide 2–4 concrete option objects in `options` (each with id, label, value, description, "
+                    f"and audio_ref={{kind: '{item_kind}', id: '...'}} for library tracks, plus optional non-audio "
+                    f"actions like custom score / no music), then resubmit ask_user."
+                )
+            if item_rec and not item_options:
+                return (
+                    f"Question '{item_label}' set recommended_id='{item_rec}' but passed empty options=[]. "
+                    f"Provide 2–4 concrete option objects in `options` (each with id, label, value, description) "
+                    f"including id='{item_rec}', then resubmit ask_user."
+                )
         if params.options:
             hydrated_opts, audio_err = await self._hydrate_option_audio(
                 params.options, input_kind=params.input_kind
@@ -1579,6 +1602,20 @@ class PlanTurn:
         self.unpublished_frame = None
         self.unpublished_frames = []
         self._missing_document = False
+        project = getattr(self, "project", None)
+        await self._persist_live_proposal(
+            {
+                "project_id": str(project.id) if project else None,
+                "work_id": str(review.basis.work_id) if review else None,
+                "base_version_id": str(review.version_id) if review and review.version_id else None,
+                "block": {
+                    **block,
+                    "review_scope": params.review_scope,
+                    **({"frames": material["frames"]} if material["frames"] else {}),
+                },
+                "frames": material["frames"],
+            }
+        )
         receipt = {
             "ok": True, "document_id": doc_id, "document_link": link,
             "awaiting_approval": params.awaiting_approval, "review_scope": params.review_scope,
@@ -1612,6 +1649,42 @@ class PlanTurn:
                     if _prefers_zh(self.text) else "The still could not be rendered. This draft is text only.")
             text = f"{text}\n\n{note}"
         return text
+
+    async def _persist_live_proposal(self, live_proposal: dict[str, Any]) -> None:
+        """Persist validated proposal metadata on the opening row right after submit_proposal
+        so SSE streams the director script and style frames BEFORE the closing reply starts
+        typewriting (eliminating mid-paragraph CoverFlow pop-in)."""
+        turn_id = getattr(self, "turn_id", None)
+        if turn_id is None:
+            return
+        try:
+            from app.models.database import AsyncSessionLocal
+
+            async with AsyncSessionLocal() as prop_db:
+                await prop_db.execute(text("SET LOCAL lock_timeout = '3s'"))
+                opening = (
+                    await prop_db.execute(
+                        select(Message)
+                        .where(Message.id == self.turn_id)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if (
+                    opening is None
+                    or opening.turn_state != "in_flight"
+                    or bool((opening.intent or {}).get("stop_requested_at"))
+                ):
+                    return
+                opening_intent = dict(opening.intent or {})
+                from app.chat.service import alloc_message_seq
+                opening_intent["revision_seq"] = await alloc_message_seq(opening.conversation_id, prop_db)
+                opening_intent["live_proposal"] = live_proposal
+                opening.intent = opening_intent
+                await prop_db.commit()
+            if self.on_row_append:
+                await self.on_row_append(opening)
+        except Exception:
+            logger.warning("plan_turn_persist_live_proposal_failed", turn_id=str(self.turn_id), exc_info=True)
 
     async def _persist_live_steps(self, steps: list[dict[str, str]]) -> None:
         """Persist mid-turn checklist updates on an independent short transaction so refreshes keep live progress."""
@@ -2238,6 +2311,10 @@ async def run_plan_turn(
     # unavailable, never an arbitrary ID absent from the project context.
     unavailable_pins = [str(uid) for uid in sorted(mentioned_ids) if str(uid) not in asset_mentions]
 
+    from app.providers.llm.base import current_local_llm, current_reasoning_effort
+
+    local_binding = current_local_llm()
+
     def assemble_round(**facts):
         import hashlib
         from app.chat.service import INTERACTION_POLICY_VERSION
@@ -2323,7 +2400,10 @@ async def run_plan_turn(
         if hidden_tools:
             assembly = replace(assembly, tools=[t for t in assembly.tools if t.name not in hidden_tools])
         try:
-            model_name = get_llm_client().model
+            if local_binding is not None and local_binding.kind == "cli":
+                model_name = local_binding.full_id
+            else:
+                model_name = get_llm_client().model
         except Exception:  # noqa: BLE001
             model_name = None
         turn._last_eval_meta = {
@@ -2354,27 +2434,50 @@ async def run_plan_turn(
         return opening_history
 
     available_tools = [*intent_router.tools, *context_tools]
+    selected_tools = tools_for_bound_skill(available_tools, turn.explicit_skill, has_template=bool(template_reference))
 
-    result = await intent_router.call_loop(
-        turn.execute,
-        dialogue=dialogue,
-        speech_language_hint=speech_language,
-        tools=tools_for_bound_skill(available_tools, turn.explicit_skill, has_template=bool(template_reference)),
-        round_assembler=assemble_round,
-        on_delta=on_delta,
-        on_reasoning=on_reasoning,
-        on_tool_call=on_tool_call,
-        on_tool_stream=on_tool_stream,
-        on_tool_ready=on_tool_ready,
-        on_interim_prose=interim_prose_hook,
-        on_loop_event=on_loop_event,
-        should_stop_rejection=video_rejection_stop,
-        reuse_observation=turn.observed_source,
-        refresh_context=context_reader,
-        restore_context=restore_opening_history if conversation_context else None,
-        on_context_event=conversation_context.record if conversation_context else None,
-        **turn.infer_kwargs,
-    )
+    if local_binding is not None and local_binding.kind == "cli":
+        from app.chat.desktop_cli_loop import run_desktop_cli_loop
+
+        result = await run_desktop_cli_loop(
+            turn.execute,
+            dialogue=dialogue,
+            tools=selected_tools,
+            round_assembler=assemble_round,
+            local_binding=local_binding,
+            reasoning_effort=current_reasoning_effort(),
+            conversation_id=turn.conversation_id,
+            project_id=project.id if project else None,
+            on_delta=on_delta,
+            on_reasoning=on_reasoning,
+            on_tool_call=on_tool_call,
+            on_tool_stream=on_tool_stream,
+            on_interim_prose=interim_prose_hook,
+            on_loop_event=on_loop_event,
+            refresh_context=context_reader,
+            on_context_event=conversation_context.record if conversation_context else None,
+        )
+    else:
+        result = await intent_router.call_loop(
+            turn.execute,
+            dialogue=dialogue,
+            speech_language_hint=speech_language,
+            tools=selected_tools,
+            round_assembler=assemble_round,
+            on_delta=on_delta,
+            on_reasoning=on_reasoning,
+            on_tool_call=on_tool_call,
+            on_tool_stream=on_tool_stream,
+            on_tool_ready=on_tool_ready,
+            on_interim_prose=interim_prose_hook,
+            on_loop_event=on_loop_event,
+            should_stop_rejection=video_rejection_stop,
+            reuse_observation=turn.observed_source,
+            refresh_context=context_reader,
+            restore_context=restore_opening_history if conversation_context else None,
+            on_context_event=conversation_context.record if conversation_context else None,
+            **turn.infer_kwargs,
+        )
     outcome = await turn.finish(result)
     if result.context_usage is not None and turn_id is not None:
         from app.chat.conversation_context import lock_context

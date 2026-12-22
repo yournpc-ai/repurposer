@@ -6,8 +6,6 @@ import { clearContextUsage, rememberContextUsage } from "@/lib/contextUsage"
 import {
   desktopBridge,
   isLocalSessionId,
-  parseCliModelId,
-  type DesktopLocalTurnImageInput,
 } from "@/lib/desktop"
 import type { FirstMessageHandoff } from "@/lib/chatAttachments"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
@@ -19,7 +17,7 @@ import { handoffConversationBusy, notifyConversationsChanged, setConversationBus
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { Button } from "@/components/ui/button-clean"
-import type { ChatAttachment, ChatOutputEntry } from "@/lib/types"
+import type { ChatOutputEntry } from "@/lib/types"
 import { ChatOutputViewer } from "./ChatOutputViewer"
 import { TurnMinimap } from "./TurnMinimap"
 import { TurnView } from "./TurnView"
@@ -40,39 +38,6 @@ import {
 } from "./MessageScroller"
 import { threadReducer, type Turn, type Frame } from "./store/threadReducer"
 import type { BriefAnswerItem } from "./domainTypes"
-
-async function extractLocalImages(attachments?: ChatAttachment[]): Promise<DesktopLocalTurnImageInput[]> {
-  if (!attachments?.length) return []
-  const images: DesktopLocalTurnImageInput[] = []
-  for (const att of attachments) {
-    if (att.type !== "image" || !att.url) continue
-    try {
-      let mimeType = "image/png"
-      let dataBase64 = ""
-      if (att.url.startsWith("data:") && att.url.includes(";base64,")) {
-        const [header, encoded] = att.url.split(",", 2)
-        mimeType = header.slice(5).split(";")[0] || "image/png"
-        dataBase64 = encoded || ""
-      } else {
-        const res = att.url.startsWith("/api/")
-          ? await apiFetch(att.url, { toast: false })
-          : await fetch(att.url)
-        if (!res.ok) continue
-        const blob = await res.blob()
-        mimeType = blob.type && blob.type.startsWith("image/") ? blob.type : "image/png"
-        const buf = new Uint8Array(await blob.arrayBuffer())
-        let binary = ""
-        for (let i = 0; i < buf.length; i++) binary += String.fromCharCode(buf[i]!)
-        dataBase64 = btoa(binary)
-      }
-      if (dataBase64) images.push({ name: att.name, mimeType, dataBase64 })
-    } catch {
-      // Skip unreadable image attachment without blocking the turn.
-    }
-    if (images.length >= 8) break
-  }
-  return images
-}
 
 function Journal({
   turns,
@@ -569,55 +534,10 @@ export function ThreadScreen({
     })
   }, [projectId, cid, receive])
 
-  async function sendLocalCliTurn(
-    draft: FirstMessageHandoff,
-    cli: { providerId: "agy" | "claude-code"; model: string },
-    objects: unknown[] | undefined,
-  ): Promise<boolean> {
-    const agents = desktopBridge()?.agents
-    if (!agents?.startTurn) return false
-    stopping.current = null
-    pendingStop.current = false
-    setStopRequested(false)
-    setBusy(true)
-    try {
-      const images = await extractLocalImages(draft.attachments)
-      const existingLocalId = isLocalSessionId(cid)
-        ? cid
-        : activeLocalSessionRef.current
-      const started = await agents.startTurn({
-        projectId,
-        sessionId: existingLocalId ?? undefined,
-        providerId: cli.providerId,
-        model: cli.model,
-        effort: draft.reasoningEffort ?? reasoningEffort,
-        prompt: draft.text,
-        images: images.length ? images : undefined,
-        userAssets: draft.attachments,
-        selectionContext: objects?.length ? { runtime_objects: objects } : undefined,
-      })
-      activeLocalSessionRef.current = started.sessionId
-      setCid(started.sessionId)
-      if (announcedCid.current !== started.sessionId) {
-        announcedCid.current = started.sessionId
-        notifyConversationsChanged(projectId)
-      }
-      return true
-    } catch (error) {
-      setBusy(false)
-      toast.error(error instanceof Error ? error.message : t("common.requestFailed"))
-      return false
-    }
-  }
-
   function send(draft: FirstMessageHandoff, opening = false) {
     const objects = draft.mentions?.flatMap(m =>
       m.type === "runtime_object" ? [m.target, ...(m.additionalTargets ?? [])] : [])
     const targetModel = draft.chatModel ?? selection.model ?? undefined
-    const cli = parseCliModelId(targetModel)
-    if (cli && desktopBridge()?.agents?.startTurn) {
-      return sendLocalCliTurn(draft, cli, objects)
-    }
     return execute("/api/v1/chat", {
       project_id: projectId,
       conversation_id: isLocalSessionId(cid) ? null : cid,

@@ -11,7 +11,7 @@ export interface ClaudeTurnCallbacks {
   onTextDelta: (delta: string) => void
   onToolStart: (toolCallId: string, name: string) => void
   onToolDone: (toolCallId: string, failed: boolean) => void
-  onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void
+  onUsage?: (usage: { inputTokens: number; outputTokens: number; cachedTokens?: number }) => void
 }
 
 export interface ClaudeTurnHandle {
@@ -184,7 +184,11 @@ export class ClaudeSessionRunner {
         const usage = (msg.usage && typeof msg.usage === "object" ? msg.usage : {}) as Record<string, unknown>
         const inputTokens = typeof usage.input_tokens === "number" ? usage.input_tokens : 0
         const outputTokens = typeof usage.output_tokens === "number" ? usage.output_tokens : 0
-        if (inputTokens || outputTokens) callbacks.onUsage?.({ inputTokens, outputTokens })
+        const cachedTokens =
+          typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined
+        if (inputTokens || outputTokens) {
+          callbacks.onUsage?.({ inputTokens, outputTokens, ...(cachedTokens !== undefined ? { cachedTokens } : {}) })
+        }
         if (msg.is_error === true || msg.subtype !== "success") {
           resultError = typeof msg.result === "string" && msg.result ? msg.result : String(msg.subtype || "Claude run failed")
         }

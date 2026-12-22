@@ -328,5 +328,5 @@ async def dispatch(db, key, name, arguments, web_origin, *, owner_id=None):
         return reply({"error": str(exc)[:1600]}, error=True)
     except Exception as exc:
         await db.rollback()
-        logger.warning("direct_mcp_failed", tool=name, error_type=type(exc).__name__)
+        logger.warning("direct_mcp_failed", tool=name, error_type=type(exc).__name__, error=str(exc)[:300])
         return reply({"error": "operation_failed"}, error=True)

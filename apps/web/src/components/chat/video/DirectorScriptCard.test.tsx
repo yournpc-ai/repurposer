@@ -52,20 +52,27 @@ describe("DirectorScriptCard & inline document links", () => {
     })
   })
 
-  it("renders no extra bottom card/buttons and auto-opens on desktop for live turns", () => {
+  it("renders no extra bottom card/buttons and does not auto-open on live turns, opening only on click", () => {
     const { container } = render(
       <I18nextProvider i18n={createI18n("zh")}>
         <WorkbenchProvider projectId="p-live" initialData={null}>
+          <AssistantText
+            text="编导脚本与分镜方案已写好，请直接点开审阅：[promo-film-script.md](#workbench:document/doc-abc1234567)"
+            hydrated={false}
+          />
           <DirectorScriptCard block={SAMPLE_BLOCK} hydrated={false} />
           <ActiveArtifactProbe />
         </WorkbenchProvider>
       </I18nextProvider>,
     )
 
+    expect(screen.getByTestId("probe").textContent).toBe("closed")
+
+    fireEvent.click(screen.getByRole("button", { name: "promo-film-script.md" }))
     expect(screen.getByTestId("probe").textContent).toBe(
       "doc-abc1234567|promo-film-script.md",
     )
-    expect(container.querySelectorAll("button")).toHaveLength(0)
+    expect(container.querySelectorAll("button")).toHaveLength(1)
   })
 
   it("stays closed on hydrated history reload and opens when inline #workbench:document link is clicked", () => {

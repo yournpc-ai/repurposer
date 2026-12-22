@@ -578,7 +578,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             and focus_fresh
             and items
             and items[-1]["kind"] == "action_run"
-            and items[-1]["status"] == "running"
+            and items[-1]["status"] in ("running", "thinking")
             and not any(
                 c["status"] == "active" and c.get("tool_name") in {"export_video", "review_video"}
                 for c in items[-1]["calls"]
@@ -595,6 +595,14 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         }
         if steps:
             turn["work"]["steps"] = steps
+    if (
+        status in ("working", "streaming_final")
+        and isinstance(meta.get("live_proposal"), dict)
+        and isinstance(meta["live_proposal"].get("block"), dict)
+        and not any(entry.get("block", {}).get("kind") == "director_script" for entry in blocks)
+    ):
+        reply_mid = (turn.get("final_reply") or {}).get("message_id") or str(opening.id)
+        blocks.append({"message_id": reply_mid, "block": meta["live_proposal"]["block"]})
     if blocks or cards or candidates:
         turn["delivery"] = {
             "blocks": blocks,

@@ -19,12 +19,29 @@ export interface AgyPermissionContext {
   authorizedFolders: string[]
   mcpSchemaRoot?: string
   antigravityBrainRoot?: string
+  allowedMcpTools?: ReadonlySet<string>
 }
 
 const DEFAULT_MCP_SCHEMA_ROOT = resolve(join(homedir(), ".gemini", "antigravity-cli", "mcp", "rookie"))
+const DEFAULT_MCP_PARENT_ROOT = resolve(join(homedir(), ".gemini", "antigravity-cli", "mcp"))
 const DEFAULT_AGY_BRAIN_ROOT = resolve(join(homedir(), ".gemini", "antigravity", "brain"))
+const DEFAULT_AGY_CLI_BRAIN_ROOT = resolve(join(homedir(), ".gemini", "antigravity-cli", "brain"))
+const ROOKIE_MCP_SERVER_RE = /^rookie(?:_[a-f0-9]{6,16})?$/i
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const PROBE_TIMEOUT_MS = 8_000
+
+function isRookieMcpServerName(value: unknown): boolean {
+  return typeof value === "string" && ROOKIE_MCP_SERVER_RE.test(value.trim())
+}
+
+function isInsideRookieMcpSchemaDir(targetPath: string, mcpParentRoot: string): boolean {
+  const normTarget = resolve(targetPath)
+  const normParent = resolve(mcpParentRoot)
+  if (!normTarget.startsWith(normParent + sep)) return false
+  const relative = normTarget.slice(normParent.length + 1)
+  const firstSegment = relative.split(sep)[0] ?? ""
+  return ROOKIE_MCP_SERVER_RE.test(firstSegment)
+}
 
 const AGY_ALLOWED_NATIVE_TOOLS = new Set([
   "search_web",
@@ -84,11 +101,17 @@ export function evaluateAgyToolPermission(
         ? (toolCall.args as Record<string, unknown>)
         : {}
 
-  // Rookie MCP server (which also hosts desktop_* local tools)
+  // Rookie MCP server (which also hosts desktop_* local tools).
+  // `agy acp` disambiguates repeated "rookie" registrations across sessions in one shared
+  // process by appending an 8-hex suffix (e.g. "rookie_53d86d8b").
   if (name === "call_mcp_tool") {
-    return String(args.ServerName || "").toLowerCase() === "rookie"
+    return isRookieMcpServerName(args.ServerName)
   }
   if (name.startsWith("rookie_") || name.startsWith("desktop_")) {
+    return true
+  }
+  const serverName = String(toolCall.serverName ?? toolCall.mcpServer ?? "").trim()
+  if (isRookieMcpServerName(serverName) || ctx.allowedMcpTools?.has(name)) {
     return true
   }
 
@@ -111,8 +134,10 @@ export function evaluateAgyToolPermission(
     const mcpRoot = ctx.mcpSchemaRoot ?? DEFAULT_MCP_SCHEMA_ROOT
     const brainRoot = ctx.antigravityBrainRoot ?? DEFAULT_AGY_BRAIN_ROOT
     if (isInsideRoot(rawPath, mcpRoot)) return true
+    if (!ctx.mcpSchemaRoot && isInsideRookieMcpSchemaDir(rawPath, DEFAULT_MCP_PARENT_ROOT)) return true
     if (isInsideRoot(rawPath, ctx.sessionDir)) return true
     if (isInsideRoot(rawPath, brainRoot)) return true
+    if (!ctx.antigravityBrainRoot && isInsideRoot(rawPath, DEFAULT_AGY_CLI_BRAIN_ROOT)) return true
     if (ctx.authorizedFolders.some((folder) => isInsideRoot(rawPath, folder))) return true
     return false
   }
@@ -125,6 +150,51 @@ export function buildClaudeToolPolicy(): { allowedTools: string[]; disallowedToo
     allowedTools: ["mcp__rookie__*", "Read", "WebSearch", "WebFetch"],
     disallowedTools: ["Bash", "Write", "Edit", "NotebookEdit", "CronCreate", "CronDelete", "CronList"],
   }
+}
+
+/**
+ * Concise Desktop-only addendum appended after Rookie API's canonical `video_editor.j2` prompt.
+ * Never duplicates director workflow rules; strictly describes the local MCP & CLI tool bridge.
+ */
+export function buildDesktopCliAddendum(options: {
+  provider: ProviderId
+  nativeTools: readonly string[]
+  authorizedFolders: readonly string[]
+}): string {
+  const nativeSet = new Set(options.nativeTools)
+  const hasAgyImageGen = options.provider === "agy" && (nativeSet.size === 0 || nativeSet.has("generate_image"))
+  const hasWebSearch =
+    options.provider === "agy"
+      ? nativeSet.size === 0 || nativeSet.has("search_web")
+      : nativeSet.size === 0 || nativeSet.has("WebSearch")
+
+  const lines: string[] = [
+    "## Rookie Desktop Connection",
+    'You are connected to Rookie Studio through the "rookie" MCP server.',
+    '- All Rookie Studio tools (`ask_user`, `render_style_frames`, `submit_proposal`, `update_focus`, `update_steps`, `load_skill`, `configure_timeline`, `insert_*`, `preview`, `review_video`, `export_video`, etc.) are connected directly on "rookie" by their exact names.',
+    '- Desktop local tools are also available on "rookie": `desktop_list_authorized_folders`, `desktop_scan_folder`, `desktop_probe_local_media`, `desktop_extract_local_frames`, `desktop_upload_local_file`, `desktop_list_leads`, and `desktop_notify`.',
+  ]
+
+  if (hasAgyImageGen) {
+    lines.push(
+      "- For custom still visuals, you may use native `generate_image` (Nano Banana, 0 Rookie credits) and ingest the generated file with `desktop_upload_local_file` before placing it on the timeline.",
+    )
+  }
+  if (hasWebSearch) {
+    lines.push(
+      options.provider === "agy"
+        ? "- Use native `search_web` / `read_url_content` for factual web research. NEVER use `browser_*` tools (use `capture_web` instead) or shell/file-write tools (`run_command`, `write_to_file`)."
+        : "- Use native `WebSearch` / `WebFetch` for factual web research. NEVER use shell/file-write tools (`Bash`, `Write`, `Edit`).",
+    )
+  } else if (options.provider === "agy") {
+    lines.push(
+      "- NEVER use `browser_*` tools (use `capture_web` instead) or shell/file-write tools (`run_command`, `write_to_file`).",
+    )
+  }
+  if (options.authorizedFolders.length > 0) {
+    lines.push(`- Authorized local media folders: ${options.authorizedFolders.join(", ")}.`)
+  }
+  return lines.join("\n")
 }
 
 export function buildDirectorSystemPrompt(options: {

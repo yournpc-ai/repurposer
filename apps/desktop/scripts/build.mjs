@@ -26,6 +26,8 @@ await Promise.all([
   build({ ...common, entryPoints: [join(root, "src/preload/index.ts")], outfile: join(out, "preload.cjs") }),
 ])
 await copyFile(join(root, "src/main/offline.html"), join(out, "offline.html"))
+await copyFile(join(root, "src/main/assets/trayTemplate.png"), join(out, "trayTemplate.png"))
+await copyFile(join(root, "src/main/assets/trayTemplate@2x.png"), join(out, "trayTemplate@2x.png"))
 await copyFile(join(root, "../web/public/icon-32.png"), join(out, "tray.png"))
 await copyFile(join(root, "../web/public/icon-512.png"), join(out, "icon.png"))
 

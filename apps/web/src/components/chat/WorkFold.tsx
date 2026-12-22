@@ -76,7 +76,7 @@ function RunRow({ run, allowLive = true, paused, liveLabel }: {
   const zh = (i18n?.language || "").toLowerCase().startsWith("zh")
   const live = allowLive && (run.status === "running" || run.status === "thinking")
   const label = live && run.status === "thinking"
-    ? liveLabel || t("chat.thinking")
+    ? liveLabel || run.active_label || t("chat.thinking")
     : live
       ? run.active_label || liveLabel || run.summary
       : run.summary

@@ -153,7 +153,7 @@ async def project_info(db, owner: UUID, project_id: UUID) -> dict[str, Any]:
         await db.scalars(
             select(Composition)
             .where(Composition.owner_id == owner, Composition.origin_project_id == project_id)
-            .order_by(Composition.updated_at.desc())
+            .order_by(Composition.created_at.desc())
             .limit(20)
         )
     ).all()
@@ -178,18 +178,26 @@ async def project_info(db, owner: UUID, project_id: UUID) -> dict[str, Any]:
             "id": str(project.id),
             "title": project.title,
             "language": project.language,
-            "status": project.status,
+            "status": project.status.value if hasattr(project.status, "value") else project.status,
             "persona": persona_data,
         },
         "assets": [
             {
                 "asset_id": str(a.id),
                 "title": a.title,
-                "asset_type": a.asset_type,
-                "status": a.status,
-                "duration_seconds": a.duration_seconds,
-                "width": a.width,
-                "height": a.height,
+                "asset_type": a.type.value if hasattr(a.type, "value") else a.type,
+                "status": (
+                    a.processing_status.value
+                    if hasattr(a.processing_status, "value")
+                    else a.processing_status
+                ),
+                "duration_seconds": (
+                    a.duration_seconds
+                    if a.duration_seconds is not None
+                    else (a.meta or {}).get("duration_seconds")
+                ),
+                "width": (a.meta or {}).get("width"),
+                "height": (a.meta or {}).get("height"),
             }
             for a in assets
         ],
@@ -241,7 +249,7 @@ async def search_music_catalog(db, owner: UUID, args: SearchMusicArgs) -> dict[s
     )
     items: list[dict[str, Any]] = []
     for track in tracks:
-        url = storage.presigned_url(track.s3_key, expires=3600) if getattr(track, "s3_key", None) else None
+        url = storage.public_url(track.file_path) if getattr(track, "file_path", None) else None
         items.append(
             {
                 "music_id": str(track.id),
@@ -300,25 +308,35 @@ async def search_stock_tool(args: SearchStockArgs) -> dict[str, Any]:
 
 
 async def list_outputs(db, owner: UUID, project_id: UUID, args: ListOutputsArgs) -> dict[str, Any]:
+    project = await db.get(Project, project_id)
+    if project is None or project.user_id != owner:
+        raise PermissionDenied("Project unavailable")
     rows = (
         await db.scalars(
             select(Output)
-            .where(Output.project_id == project_id, Output.user_id == owner)
+            .where(Output.project_id == project_id)
             .order_by(Output.created_at.desc())
             .limit(args.limit)
         )
     ).all()
     items: list[dict[str, Any]] = []
     for row in rows:
-        video_url = storage.presigned_url(row.s3_key, expires=3600) if row.s3_key else None
+        files = row.files if isinstance(row.files, dict) else {}
+        payload = row.payload if isinstance(row.payload, dict) else {}
+        publishing = row.publishing if isinstance(row.publishing, dict) else {}
+        video_key = files.get("video") or files.get("mp4") or files.get("video_url")
+        video_url = storage.public_url(video_key) if isinstance(video_key, str) and video_key else None
+        render_status = row.render_status.value if hasattr(row.render_status, "value") else row.render_status
         items.append(
             {
                 "output_id": str(row.id),
-                "title": row.title,
+                "type": row.type,
+                "title": publishing.get("title") or payload.get("title"),
                 "status": row.status,
-                "duration_seconds": row.duration_seconds,
-                "width": row.width,
-                "height": row.height,
+                "render_status": render_status,
+                "duration_seconds": payload.get("duration_seconds") or payload.get("duration"),
+                "width": payload.get("width"),
+                "height": payload.get("height"),
                 "video_url": video_url,
                 "created_at": row.created_at.isoformat() if row.created_at else None,
             }

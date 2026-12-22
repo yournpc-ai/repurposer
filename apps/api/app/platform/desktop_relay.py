@@ -11,15 +11,17 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import secrets
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
 import httpx
 import structlog
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from app.models.database import AsyncSessionLocal
@@ -38,10 +40,32 @@ _HEARTBEAT_SECONDS = 25.0
 _STRIP_HEADERS = {"authorization", "x-api-key", "host", "content-length", "connection", "transfer-encoding"}
 
 
+CliMcpHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]]
+_cli_mcp_handlers: dict[str, CliMcpHandler] = {}
+
+
+def register_cli_mcp(handler: CliMcpHandler) -> str:
+    """Register an ephemeral, turn-scoped MCP JSON-RPC handler and return its bearer token."""
+    token = secrets.token_hex(24)
+    _cli_mcp_handlers[token] = handler
+    return token
+
+
+def unregister_cli_mcp(token: str) -> None:
+    """Remove an ephemeral turn-scoped MCP handler."""
+    _cli_mcp_handlers.pop(token, None)
+
+
 @dataclass
 class _PendingCall:
     head_future: asyncio.Future[tuple[int, dict[str, str]]]
     chunks: asyncio.Queue[bytes | Exception | None] = field(default_factory=asyncio.Queue)
+    done: bool = False
+
+
+@dataclass
+class _PendingCliTurn:
+    events: asyncio.Queue[dict[str, Any] | Exception | None] = field(default_factory=asyncio.Queue)
     done: bool = False
 
 
@@ -51,6 +75,7 @@ class _DesktopConnection:
         self.connection_id = uuid.uuid4().hex
         self.websocket = websocket
         self.pending: dict[str, _PendingCall] = {}
+        self.cli_pending: dict[str, _PendingCliTurn] = {}
         self._send_lock = asyncio.Lock()
         self.closed = False
 
@@ -70,11 +95,26 @@ class _DesktopConnection:
                 call.done = True
                 call.chunks.put_nowait(err)
         self.pending.clear()
+        for cli_turn in list(self.cli_pending.values()):
+            if not cli_turn.done:
+                cli_turn.done = True
+                cli_turn.events.put_nowait(err)
+        self.cli_pending.clear()
 
     def handle_message(self, msg: dict[str, Any]) -> None:
         msg_type = msg.get("type")
         req_id = msg.get("requestId")
         if not isinstance(req_id, str):
+            return
+        if msg_type in {"cli_text_delta", "cli_tool_event", "cli_usage", "cli_turn_end"}:
+            cli_turn = self.cli_pending.get(req_id)
+            if cli_turn is None or cli_turn.done:
+                return
+            cli_turn.events.put_nowait(msg)
+            if msg_type == "cli_turn_end":
+                cli_turn.done = True
+                self.cli_pending.pop(req_id, None)
+                cli_turn.events.put_nowait(None)
             return
         call = self.pending.get(req_id)
         if call is None:
@@ -133,6 +173,42 @@ class DesktopRelayHub:
 
     def transport_for(self, user_id: UUID, provider: str) -> httpx.AsyncBaseTransport:
         return LocalDesktopTransport(self, user_id, provider)
+
+    async def start_cli_turn(self, user_id: UUID, payload: dict[str, Any]) -> tuple[str, _PendingCliTurn]:
+        conn = self.get(user_id)
+        if conn is None:
+            raise LLMError(
+                "Rookie Desktop local model tunnel is offline. Open Rookie Desktop and retry.",
+                user_key="provider_unavailable",
+            )
+        request_id = uuid.uuid4().hex
+        pending = _PendingCliTurn()
+        conn.cli_pending[request_id] = pending
+        try:
+            await conn.send_json({"type": "cli_turn_start", "requestId": request_id, **payload})
+        except Exception as exc:  # noqa: BLE001
+            conn.cli_pending.pop(request_id, None)
+            if isinstance(exc, LLMError):
+                raise
+            raise LLMError(
+                f"Failed to start local CLI turn: {exc}",
+                user_key="provider_unavailable",
+            ) from exc
+        return request_id, pending
+
+    async def cancel_cli_turn(self, user_id: UUID, request_id: str) -> None:
+        conn = self.get(user_id)
+        if conn is None:
+            return
+        pending = conn.cli_pending.pop(request_id, None)
+        if pending is not None and not pending.done:
+            pending.done = True
+            pending.events.put_nowait(None)
+        if not conn.closed:
+            try:
+                await conn.send_json({"type": "cli_turn_cancel", "requestId": request_id})
+            except Exception:  # noqa: BLE001
+                pass
 
 
 desktop_relay_hub = DesktopRelayHub()
@@ -248,6 +324,36 @@ async def _authenticate_ws_token(token: str) -> UUID | None:
     async with AsyncSessionLocal() as db:
         exists = await db.scalar(select(User.id).where(User.id == user_id))
         return user_id if exists is not None else None
+
+
+@desktop_relay_router.post("/desktop/cli-mcp/{turn_token}")
+async def desktop_cli_mcp(turn_token: str, request: Request) -> Response:
+    auth_header = request.headers.get("authorization") or ""
+    scheme, _, bearer = auth_header.partition(" ")
+    if scheme.lower() != "bearer" or not bearer or not secrets.compare_digest(bearer, turn_token):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    handler = _cli_mcp_handlers.get(turn_token)
+    if handler is None:
+        return JSONResponse({"error": "turn_not_found"}, status_code=404)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse(
+            {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+            status_code=400,
+        )
+    if not isinstance(body, dict):
+        return JSONResponse(
+            {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}},
+            status_code=400,
+        )
+    method = body.get("method")
+    if isinstance(method, str) and method.startswith("notifications/"):
+        return Response(status_code=202)
+    result = await handler(body)
+    if result is None:
+        return Response(status_code=202)
+    return JSONResponse(result)
 
 
 @desktop_relay_router.websocket("/desktop/llm-relay")

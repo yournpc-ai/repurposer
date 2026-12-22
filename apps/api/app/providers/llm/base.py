@@ -53,7 +53,9 @@ CLOUD_CHAT_MODELS = frozenset({
     "gemini-4-neon",
 })
 LOCAL_LLM_PROVIDERS = frozenset({"minimax", "deepseek", "gemini", "openai", "anthropic"})
+CLI_LLM_PROVIDERS = frozenset({"agy", "claude-code"})
 _LOCAL_MODEL_RE = re.compile(r"^local:(minimax|deepseek|gemini|openai|anthropic):([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})$")
+_CLI_MODEL_RE = re.compile(r"^cli:(agy|claude-code):([A-Za-z0-9._:@/-]{1,160})$")
 
 MediaModelSelection = dict[str, str]
 _media_models_var: contextvars.ContextVar[MediaModelSelection | None] = contextvars.ContextVar(
@@ -64,28 +66,36 @@ _media_models_var: contextvars.ContextVar[MediaModelSelection | None] = contextv
 @dataclass(frozen=True)
 class LocalLlmBinding:
     user_id: UUID
-    kind: Literal["api_key"]
-    provider: Literal["minimax", "deepseek", "gemini", "openai", "anthropic"]
+    kind: Literal["api_key", "cli"]
+    provider: Literal["minimax", "deepseek", "gemini", "openai", "anthropic", "agy", "claude-code"]
     model: str
 
     @property
     def full_id(self) -> str:
-        return f"local:{self.provider}:{self.model}"
+        prefix = "cli" if self.kind == "cli" else "local"
+        return f"{prefix}:{self.provider}:{self.model}"
 
 
 def parse_local_chat_model(
     model: str | None,
-) -> tuple[Literal["api_key"], Literal["minimax", "deepseek", "gemini", "openai", "anthropic"], str] | None:
+) -> tuple[
+    Literal["api_key", "cli"],
+    Literal["minimax", "deepseek", "gemini", "openai", "anthropic", "agy", "claude-code"],
+    str,
+] | None:
     if not isinstance(model, str):
         return None
     m = _LOCAL_MODEL_RE.match(model)
     if m:
         return "api_key", m.group(1), m.group(2)  # type: ignore[return-value]
+    c = _CLI_MODEL_RE.match(model)
+    if c:
+        return "cli", c.group(1), c.group(2)  # type: ignore[return-value]
     return None
 
 
 def validate_chat_model(value: str) -> str:
-    if value in CLOUD_CHAT_MODELS or _LOCAL_MODEL_RE.match(value):
+    if value in CLOUD_CHAT_MODELS or _LOCAL_MODEL_RE.match(value) or _CLI_MODEL_RE.match(value):
         return value
     raise ValueError(f"Unsupported chat_model: {value!r}")
 
