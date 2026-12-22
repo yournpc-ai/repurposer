@@ -79,6 +79,7 @@ _REFRESH_AFTER_TOOLS = frozenset(
         "import_stock_media",
         "capture_web",
         "resolve_pending_question",
+        "update_steps",
     }
 )
 
@@ -270,9 +271,19 @@ async def run_desktop_cli_loop(
         )
     )
 
-    offered_tools = list(assembly.tools)
+    # Expose the full superset of turn tools in MCP tools/list so persistent CLI sessions
+    # (which cache tools/list on session/new) never lose access to tools gated on Turn 1
+    # (e.g., resolve_pending_question, record_creative_decision) on subsequent turns;
+    # PlanTurn.execute() still enforces phase-level guardrails dynamically.
+    offered_tools: list[ChatTool] = []
+    seen_tool_names: set[str] = set()
+    for tool in (*assembly.tools, *tools):
+        if tool.name not in seen_tool_names:
+            offered_tools.append(tool)
+            seen_tool_names.add(tool.name)
     tools_by_name: dict[str, ChatTool] = {tool.name: tool for tool in offered_tools}
     mcp_tools = _mcp_tool_specs(offered_tools)
+    roadmap_established = isinstance(assembly.context, str) and '"current_roadmap"' in assembly.context
 
     media_items: list[Any] = []
     if snapshot is not None and assembly.include_project_context and snapshot.images:
@@ -341,7 +352,7 @@ async def run_desktop_cli_loop(
         return note_text
 
     async def _refresh_assembly(new_result_tool: str, new_result_ok: bool) -> None:
-        nonlocal snapshot, assembly
+        nonlocal snapshot, assembly, roadmap_established
         if refresh_context is not None:
             snapshot = await _maybe_await(refresh_context())
         assembly = await _maybe_await(
@@ -355,11 +366,14 @@ async def run_desktop_cli_loop(
                 version_saved=version_saved,
             )
         )
+        if isinstance(assembly.context, str) and '"current_roadmap"' in assembly.context:
+            roadmap_established = True
         for t in assembly.tools:
             tools_by_name.setdefault(t.name, t)
 
     async def _handle_mcp(body: dict[str, Any]) -> dict[str, Any] | None:
-        nonlocal iterations, version_saved, stop_requested
+        nonlocal iterations, version_saved, stop_requested, roadmap_established
+        nonlocal segment_prose, emitted_prose
         nonlocal terminal_tool, terminal_params, ended_by, refusal_facts
 
         req_id = body.get("id")
@@ -413,13 +427,18 @@ async def run_desktop_cli_loop(
 
             tool = tools_by_name.get(tool_name)
             _drain_pending_deltas()
-            if (
-                tool is not None
-                and not tool.terminal
-                and tool.name != "submit_proposal"
-                and segment_prose.strip()
-            ):
-                await _flush_interim_prose()
+            if tool is not None and segment_prose.strip():
+                should_emit_note = (
+                    tool.name == "update_steps"
+                    if roadmap_established
+                    else (not tool.terminal and tool.name != "submit_proposal")
+                )
+                if should_emit_note:
+                    await _flush_interim_prose()
+                elif not tool.terminal:
+                    # Intra-step prose suppressed while roadmap is active (mirrors RoundSpeech.tool).
+                    segment_prose = ""
+                    emitted_prose = ""
 
             if tool is None:
                 duration_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -552,6 +571,8 @@ async def run_desktop_cli_loop(
                     ),
                 )
                 observations.append((tool.name, raw_res.ok))
+                if tool.name == "update_steps" and raw_res.ok:
+                    roadmap_established = True
                 if raw_res.version_saved:
                     version_saved = True
                 if raw_res.version_saved or tool.name in _REFRESH_AFTER_TOOLS:
@@ -616,12 +637,17 @@ async def run_desktop_cli_loop(
                     if not fragment:
                         continue
                     segment_prose += fragment
-                    safe = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
-                    if assembly.project_final is not None:
-                        safe = assembly.project_final(safe, False)
-                    if safe.startswith(emitted_prose) and len(safe) > len(emitted_prose):
-                        await _invoke(on_delta, safe[len(emitted_prose):])
-                        emitted_prose = safe
+                    # Mirror RoundSpeech: only stream live via on_delta when the round is
+                    # unambiguously final (after submit_proposal sets project_final or when
+                    # no tools are offered). Pre-tool prose buffers until promoted to a note
+                    # or flushed on turn completion, avoiding stale partial rows.
+                    if assembly.project_final is not None or not offered_tools:
+                        safe = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
+                        if assembly.project_final is not None:
+                            safe = assembly.project_final(safe, False)
+                        if safe.startswith(emitted_prose) and len(safe) > len(emitted_prose):
+                            await _invoke(on_delta, safe[len(emitted_prose):])
+                            emitted_prose = safe
                 elif ev_type == "cli_usage":
                     raw_input = event.get("inputTokens")
                     if not isinstance(raw_input, (int, float)):
@@ -659,9 +685,9 @@ async def run_desktop_cli_loop(
         projected = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
         if assembly.project_final is not None:
             projected = assembly.project_final(projected, True)
-            if projected.startswith(emitted_prose) and len(projected) > len(emitted_prose):
-                await _invoke(on_delta, projected[len(emitted_prose):])
-                emitted_prose = projected
+        if projected.startswith(emitted_prose) and len(projected) > len(emitted_prose):
+            await _invoke(on_delta, projected[len(emitted_prose):])
+            emitted_prose = projected
         final_prose = projected.strip()
 
     return LoopResult(
