@@ -99,6 +99,8 @@ export function AnalyticsLoopSection({
         toast.error(t("ops.analytics.syncNeedsLogin", { platform: platformLabel }))
       } else if (res.error) {
         toast.error(res.error)
+      } else if (res.syncedCount === 0) {
+        toast.info(t("ops.analytics.syncEmpty", { platform: platformLabel }))
       } else {
         toast.success(
           t("ops.analytics.syncSucceeded", {

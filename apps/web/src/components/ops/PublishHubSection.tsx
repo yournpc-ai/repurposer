@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/empty-state-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import {
   CheckCircle2,
+  ChevronDown,
   ExternalLink,
   Film,
   FolderOpen,
@@ -25,6 +26,7 @@ import { Switch } from "@/components/ui/switch-clean"
 import { TextArea } from "@/components/ui/text-area-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
+import { apiFetch } from "@/lib/api"
 import {
   SOCIAL_PLATFORM_CATALOG,
   getSocialPlatformMeta,
@@ -88,6 +90,9 @@ export function PublishHubSection({
   const { t, i18n } = useTranslation()
 
   // Pack composer state
+  const [recentProjects, setRecentProjects] = useState<Array<{ id: string; title: string }>>([])
+  const [selectedProjectId, setSelectedProjectId] = useState<string>("")
+  const [showOptionalDetails, setShowOptionalDetails] = useState(false)
   const [sourceTitle, setSourceTitle] = useState("")
   const [sourceSummary, setSourceSummary] = useState("")
   const [baseTagsText, setBaseTagsText] = useState("")
@@ -102,6 +107,24 @@ export function PublishHubSection({
   const [savingBatch, setSavingBatch] = useState(false)
   const [savingPrefillPlatform, setSavingPrefillPlatform] =
     useState<SocialPlatformId | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void Promise.resolve(apiFetch("/api/v1/projects?limit=15", { toast: false }))
+      .then(async (res) => {
+        if (!res || !res.ok) return
+        const data = (await res.json()) as { items?: Array<{ id?: string; title?: string }> } | Array<{ id?: string; title?: string }>
+        const rows = Array.isArray(data) ? data : (data.items ?? [])
+        const cleaned = rows
+          .filter((r): r is { id: string; title: string } => Boolean(r && typeof r.id === "string" && typeof r.title === "string" && r.title.trim()))
+          .map((r) => ({ id: r.id, title: r.title.trim() }))
+        if (active) setRecentProjects(cleaned)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
 
   // Ledger filters & actions
   const [platformFilter, setPlatformFilter] = useState<string>("all")
@@ -129,15 +152,35 @@ export function PublishHubSection({
     try {
       const picked = await ops.pickMediaFile(kind)
       if (!picked) return
-      if (kind === "video") setLocalVideoPath(picked)
-      else setCoverPath(picked)
+      if (kind === "video") {
+        setLocalVideoPath(picked)
+        if (!sourceTitle.trim()) {
+          const inferredTitle = fileBasename(picked).replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim()
+          if (inferredTitle) setSourceTitle(inferredTitle)
+        }
+      } else {
+        setCoverPath(picked)
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
     }
   }
 
+  const handleSelectProject = (projectId: string) => {
+    setSelectedProjectId(projectId)
+    const found = recentProjects.find((p) => p.id === projectId)
+    if (found) {
+      setSourceTitle(found.title)
+    }
+  }
+
+  const resolvedTitle =
+    sourceTitle.trim() ||
+    (localVideoPath ? fileBasename(localVideoPath).replace(/\.[^.]+$/, "").trim() : "")
+  const canGenerate = Boolean(resolvedTitle) && selectedPlatforms.length > 0
+
   const handleGenerateCopies = async () => {
-    const cleanTitle = sourceTitle.trim()
+    const cleanTitle = resolvedTitle
     const cleanSummary = sourceSummary.trim() || cleanTitle
     if (!cleanTitle) {
       toast.error(t("ops.publish.titleAndSummaryRequired"))
@@ -204,6 +247,7 @@ export function PublishHubSection({
     try {
       const saved = await ops.createPublishBatch({
         profileId: activeProfileId,
+        projectId: selectedProjectId || null,
         localVideoPath,
         coverPath,
         copies: draftCopies.map((copy) => ({
@@ -254,6 +298,7 @@ export function PublishHubSection({
     try {
       const saved = await ops.createPublishBatch({
         profileId: activeProfileId,
+        projectId: selectedProjectId || null,
         localVideoPath,
         coverPath,
         copies: [
@@ -368,35 +413,21 @@ export function PublishHubSection({
         />
         <CardContent className="flex flex-col gap-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <TextField
-              label={t("ops.publish.sourceTitleLabel")}
-              placeholder={t("ops.publish.sourceTitlePlaceholder")}
-              value={sourceTitle}
-              onChange={(e) => setSourceTitle(e.target.value)}
-            />
-            <TextField
-              label={t("ops.publish.baseTagsLabel")}
-              placeholder={t("ops.publish.baseTagsPlaceholder")}
-              value={baseTagsText}
-              onChange={(e) => setBaseTagsText(e.target.value)}
-            />
-          </div>
+            {recentProjects.length > 0 ? (
+              <Select
+                label={t("ops.publish.importProjectLabel")}
+                placeholder={t("ops.publish.importProjectPlaceholder")}
+                value={selectedProjectId}
+                onChange={handleSelectProject}
+                options={recentProjects.map((p) => ({ value: p.id, label: p.title }))}
+              />
+            ) : null}
 
-          <TextArea
-            label={t("ops.publish.sourceSummaryLabel")}
-            placeholder={t("ops.publish.sourceSummaryPlaceholder")}
-            minRows={2}
-            maxRows={5}
-            value={sourceSummary}
-            onChange={(e) => setSourceSummary(e.target.value)}
-          />
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5 rounded-lg border border-subtle bg-muted/25 p-3">
+            <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-foreground">
                 {t("ops.publish.videoFileLabel")}
               </span>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex min-h-[36px] items-center justify-between gap-2 rounded-lg border border-subtle bg-muted/25 px-3 py-1.5">
                 <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
                   <Film className="size-3.5 shrink-0" />
                   <span className="truncate">
@@ -426,41 +457,89 @@ export function PublishHubSection({
                 </div>
               </div>
             </div>
+          </div>
 
-            <div className="flex flex-col gap-1.5 rounded-lg border border-subtle bg-muted/25 p-3">
-              <span className="text-xs font-medium text-foreground">
-                {t("ops.publish.coverFileLabel")}
-              </span>
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
-                  <Image className="size-3.5 shrink-0" />
-                  <span className="truncate">
-                    {coverPath
-                      ? fileBasename(coverPath)
-                      : t("ops.publish.noFileSelected")}
-                  </span>
-                </span>
-                <div className="flex shrink-0 items-center gap-1">
-                  {coverPath ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setCoverPath(null)}
-                    >
-                      {t("ops.publish.clearFile")}
-                    </Button>
-                  ) : null}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={<FolderOpen className="size-3.5" />}
-                    onClick={() => void handlePickMedia("image")}
-                  >
-                    {t("ops.publish.pickCover")}
-                  </Button>
+          <TextField
+            label={t("ops.publish.sourceTitleLabel")}
+            placeholder={t("ops.publish.sourceTitlePlaceholder")}
+            value={sourceTitle}
+            onChange={(e) => setSourceTitle(e.target.value)}
+          />
+
+          <div>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={
+                <ChevronDown
+                  className={
+                    showOptionalDetails
+                      ? "size-3.5 rotate-180 transition-transform"
+                      : "size-3.5 transition-transform"
+                  }
+                />
+              }
+              onClick={() => setShowOptionalDetails((prev) => !prev)}
+            >
+              {showOptionalDetails
+                ? t("ops.publish.toggleDetailsHide")
+                : t("ops.publish.toggleDetailsShow")}
+            </Button>
+
+            {showOptionalDetails ? (
+              <div className="mt-3 flex flex-col gap-3 rounded-lg border border-subtle bg-muted/15 p-3">
+                <TextArea
+                  label={t("ops.publish.sourceSummaryLabel")}
+                  placeholder={t("ops.publish.sourceSummaryPlaceholder")}
+                  minRows={2}
+                  maxRows={5}
+                  value={sourceSummary}
+                  onChange={(e) => setSourceSummary(e.target.value)}
+                />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <TextField
+                    label={t("ops.publish.baseTagsLabel")}
+                    placeholder={t("ops.publish.baseTagsPlaceholder")}
+                    value={baseTagsText}
+                    onChange={(e) => setBaseTagsText(e.target.value)}
+                  />
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-foreground">
+                      {t("ops.publish.coverFileLabel")}
+                    </span>
+                    <div className="flex min-h-[36px] items-center justify-between gap-2 rounded-lg border border-subtle bg-background px-3 py-1.5">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
+                        <Image className="size-3.5 shrink-0" />
+                        <span className="truncate">
+                          {coverPath
+                            ? fileBasename(coverPath)
+                            : t("ops.publish.noFileSelected")}
+                        </span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {coverPath ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setCoverPath(null)}
+                          >
+                            {t("ops.publish.clearFile")}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<FolderOpen className="size-3.5" />}
+                          onClick={() => void handlePickMedia("image")}
+                        >
+                          {t("ops.publish.pickCover")}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-2">
@@ -484,11 +563,14 @@ export function PublishHubSection({
 
         <CardFooter className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11.5px] text-muted-foreground">
-            {t("ops.publish.composerPrefillHint")}
+            {canGenerate
+              ? t("ops.publish.composerPrefillHint")
+              : t("ops.publish.readyHint")}
           </span>
           <Button
             variant="primary"
             size="sm"
+            disabled={!canGenerate}
             loading={generating}
             icon={<Sparkles className="size-3.5" />}
             onClick={() => void handleGenerateCopies()}

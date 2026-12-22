@@ -206,39 +206,76 @@ export const douyinDriver = {
     }
 
     // Read-only same-origin fetch inside the logged-in creator tab (cookies never leave Chrome).
-    try {
-      const apiRes = await fetch(
-        "/janus/douyin/creator/pc/work_list?status=0&count=15&max_cursor=0&scene=star_atlas&device_platform=android&aid=1128",
-        { method: "GET", credentials: "include" },
-      )
-      if (apiRes.ok) {
-        const data = await apiRes.json().catch(() => null)
-        if (data && (data.status_code === 8 || data.status_code === 2151)) {
-          return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
+    let apiDiag = ""
+    const mapDouyinItem = (item) => {
+      const st = item?.statistics || item?.metrics || item?.item_stats || {}
+      const id = item?.aweme_id || item?.item_id || item?.item_id_plain || ""
+      const url = id ? `https://www.douyin.com/video/${id}` : undefined
+      const title = String(item?.item_title || item?.title || item?.desc || "抖音作品")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 160)
+      const pickInt = (...vals) => {
+        for (const v of vals) {
+          if (typeof v === "number" && Number.isFinite(v)) return Math.round(v)
+          if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number(v.trim())
         }
-        const list = Array.isArray(data?.aweme_list) ? data.aweme_list : []
-        if (list.length > 0) {
-          const apiPosts = list.slice(0, 20).map((item) => {
-            const st = item?.statistics || {}
-            const id = item?.aweme_id || item?.item_id || ""
-            const url = id ? `https://www.douyin.com/video/${id}` : undefined
-            const title = String(item?.item_title || item?.desc || "抖音作品").replace(/\s+/g, " ").trim().slice(0, 160)
-            return {
-              title,
-              postUrl: url,
-              url,
-              views: typeof st.play_count === "number" ? st.play_count : 0,
-              likes: typeof st.digg_count === "number" ? st.digg_count : 0,
-              bookmarks: typeof st.collect_count === "number" ? st.collect_count : 0,
-              comments: typeof st.comment_count === "number" ? st.comment_count : 0,
-              shares: typeof st.share_count === "number" ? st.share_count : 0,
-            }
-          })
-          return { loginGate: false, captchaDetected: false, metrics: {}, posts: apiPosts }
-        }
+        return 0
       }
-    } catch {
-      // Fall through to DOM extraction below.
+      return {
+        title,
+        postUrl: url,
+        url,
+        views: pickInt(st.play_count, st.view_count, item?.play_count),
+        likes: pickInt(st.digg_count, st.like_count, item?.digg_count),
+        bookmarks: pickInt(st.collect_count, st.favorite_count, item?.collect_count),
+        comments: pickInt(st.comment_count, item?.comment_count),
+        shares: pickInt(st.share_count, item?.share_count),
+      }
+    }
+
+    const creatorEndpoints = [
+      "/janus/douyin/creator/pc/work_list?status=0&count=15&max_cursor=0&scene=star_atlas&device_platform=android&aid=1128",
+      "/aweme/v1/creator/item/list/?cursor=0&count=15&status=0",
+    ]
+    for (const endpoint of creatorEndpoints) {
+      try {
+        const apiRes = await fetch(endpoint, { method: "GET", credentials: "include" })
+        apiDiag += `${endpoint.split("?")[0]}:${apiRes.status}`
+        if (apiRes.status === 401 || apiRes.status === 403) {
+          return { loginGate: true, captchaDetected: false, metrics: {}, posts: [], diagnostic: apiDiag }
+        }
+        if (apiRes.ok) {
+          const data = await apiRes.json().catch(() => null)
+          if (data) {
+            const keys = Object.keys(data).slice(0, 8).join(",")
+            apiDiag += `(code=${data.status_code ?? data.code ?? "?"},keys=${keys}) `
+            if (data.status_code === 8 || data.status_code === 2151 || data.status_code === 2483) {
+              return { loginGate: true, captchaDetected: false, metrics: {}, posts: [], diagnostic: apiDiag }
+            }
+            const list = Array.isArray(data.aweme_list)
+              ? data.aweme_list
+              : Array.isArray(data.item_info_list)
+                ? data.item_info_list
+                : Array.isArray(data.data?.item_info_list)
+                  ? data.data.item_info_list
+                  : Array.isArray(data.data?.aweme_list)
+                    ? data.data.aweme_list
+                    : []
+            if (list.length > 0) {
+              return {
+                loginGate: false,
+                captchaDetected: false,
+                metrics: {},
+                posts: list.slice(0, 20).map(mapDouyinItem),
+                diagnostic: apiDiag,
+              }
+            }
+          }
+        }
+      } catch (e) {
+        apiDiag += `err:${String(e?.message || e).slice(0, 40)} `
+      }
     }
     const parseNum = (raw) => {
       if (typeof raw === "number" && Number.isFinite(raw)) return Math.round(raw)
@@ -425,6 +462,6 @@ export const douyinDriver = {
       }
     }
 
-    return { loginGate: false, captchaDetected: false, metrics, posts }
+    return { loginGate: false, captchaDetected: false, metrics, posts, diagnostic: apiDiag }
   },
 }

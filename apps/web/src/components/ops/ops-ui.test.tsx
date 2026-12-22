@@ -274,6 +274,7 @@ describe("PublishHubSection", () => {
       screen.getByPlaceholderText(en.ops.publish.sourceTitlePlaceholder),
       { target: { value: "60s launch cut" } },
     )
+    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.toggleDetailsShow }))
     fireEvent.change(
       screen.getByPlaceholderText(en.ops.publish.sourceSummaryPlaceholder),
       { target: { value: "Split contrast intro + real demo" } },
@@ -320,10 +321,6 @@ describe("PublishHubSection", () => {
     fireEvent.change(
       screen.getByPlaceholderText(en.ops.publish.sourceTitlePlaceholder),
       { target: { value: "Direct prefill test" } },
-    )
-    fireEvent.change(
-      screen.getByPlaceholderText(en.ops.publish.sourceSummaryPlaceholder),
-      { target: { value: "Instant launch flow" } },
     )
 
     fireEvent.click(screen.getByRole("button", { name: en.ops.publish.generateCopies }))

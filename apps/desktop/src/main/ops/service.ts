@@ -91,6 +91,7 @@ export interface OpsExtensionBridgeLike {
       comments?: number
       shares?: number
     }>
+    diagnostic?: string
   }>
 }
 
@@ -839,6 +840,11 @@ export class OpsService {
         needsLogin: Boolean(result.needsLogin),
         captchaDetected: Boolean(result.captchaDetected),
       }
+    }
+
+    if (result.items.length === 0 && result.diagnostic) {
+      // Log non-sensitive page/API diagnostic to desktop main stdout for live DOM tuning.
+      console.info(`[ops:syncCreatorMetrics:${platform}] 0 items (${result.diagnostic})`)
     }
 
     const pubs = this.store.listPublications({ platform, limit: 500 })

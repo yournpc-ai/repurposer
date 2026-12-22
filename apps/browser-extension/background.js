@@ -555,11 +555,17 @@ async function handleReadCreatorMetrics({ platform, analyticsUrl }) {
       }
       if (attempt < 3) await delay(1500)
     }
+    const finalTab = await chrome.tabs.get(tab.id).catch(() => tab)
     const rawPosts = Array.isArray(result?.posts) ? result.posts : []
     const normalizedPosts = rawPosts.map((p) => ({
       ...p,
       postUrl: p.postUrl || p.url || undefined,
     }))
+    const diagParts = [
+      finalTab?.url ? `url=${finalTab.url}` : "",
+      finalTab?.title ? `title=${finalTab.title}` : "",
+      result?.diagnostic ? `api=${result.diagnostic}` : "",
+    ].filter(Boolean)
     return {
       platform: driver.id,
       needsLogin: Boolean(result?.loginGate),
@@ -567,6 +573,7 @@ async function handleReadCreatorMetrics({ platform, analyticsUrl }) {
       metrics: result?.metrics && typeof result.metrics === "object" ? result.metrics : {},
       posts: normalizedPosts,
       items: normalizedPosts,
+      diagnostic: diagParts.join(" | ").slice(0, 400),
       extractedAt,
     }
   } finally {
