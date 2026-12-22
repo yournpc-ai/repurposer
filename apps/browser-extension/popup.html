@@ -1,17 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <title>Rookie Browser Companion</title>
   <style>
-    body{margin:0;width:270px;padding:14px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#fff;color:#111827;font-size:13px}
+    body{margin:0;width:300px;padding:14px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Roboto,sans-serif;background:#fff;color:#111827;font-size:12.5px}
     .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
     .title{font-weight:600;font-size:14px}
-    .badge{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:500}
+    .badge{font-size:10.5px;padding:2px 7px;border-radius:999px;font-weight:500;white-space:nowrap}
     .ok{background:#dcfce7;color:#166534}
-    .off{background:#f3f4f6;color:#4b5563}
-    .row{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border:1px solid #e5e7eb;border-radius:10px;margin-bottom:8px}
-    .note{font-size:11.5px;line-height:1.5;color:#6b7280;margin:8px 0 0}
+    .off{background:#f3f4f6;color:#6b7280}
+    .section{font-size:11px;font-weight:600;color:#6b7280;margin:8px 0 6px;letter-spacing:.02em}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+    .cell{display:flex;align-items:center;justify-content:space-between;padding:6px 8px;border:1px solid #e5e7eb;border-radius:8px;background:#fafafa}
+    .name{font-weight:500;font-size:12px;color:#1f2937}
+    .dot{width:8px;height:8px;border-radius:999px;flex-shrink:0}
+    .dot.ok{background:#16a34a}
+    .dot.off{background:#d1d5db}
+    .note{font-size:11px;line-height:1.5;color:#6b7280;margin:10px 0 0;padding-top:8px;border-top:1px solid #f3f4f6}
     button{width:100%;margin-top:8px;padding:7px 10px;border:1px solid #e5e7eb;border-radius:8px;background:#f9fafb;color:#111827;font-size:12px;font-weight:500;cursor:pointer}
     button:hover{background:#f3f4f6}
   </style>
@@ -19,18 +25,27 @@
 <body>
   <div class="head">
     <span class="title">Rookie Companion</span>
-    <span id="bridge" class="badge off">Checking...</span>
+    <span id="bridge" class="badge off">检测中...</span>
   </div>
-  <div class="row">
-    <span>YouTube</span>
-    <span id="yt" class="badge off">...</span>
+
+  <div class="section">海外平台</div>
+  <div class="grid">
+    <div class="cell" title="YouTube"><span class="name">YouTube</span><span id="dot-youtube" class="dot off"></span></div>
+    <div class="cell" title="X (Twitter)"><span class="name">X</span><span id="dot-x" class="dot off"></span></div>
+    <div class="cell" title="TikTok"><span class="name">TikTok</span><span id="dot-tiktok" class="dot off"></span></div>
+    <div class="cell" title="Instagram"><span class="name">Instagram</span><span id="dot-instagram" class="dot off"></span></div>
   </div>
-  <div class="row">
-    <span>X (Twitter)</span>
-    <span id="x" class="badge off">...</span>
+
+  <div class="section">国内平台</div>
+  <div class="grid">
+    <div class="cell" title="小红书"><span class="name">小红书</span><span id="dot-xiaohongshu" class="dot off"></span></div>
+    <div class="cell" title="抖音"><span class="name">抖音</span><span id="dot-douyin" class="dot off"></span></div>
+    <div class="cell" title="B站"><span class="name">B站</span><span id="dot-bilibili" class="dot off"></span></div>
+    <div class="cell" title="微信视频号"><span class="name">视频号</span><span id="dot-channels" class="dot off"></span></div>
   </div>
-  <p class="note">Cookies stay strictly inside Chrome. Rookie Desktop only reads search results and pre-fills reply boxes when you click.</p>
-  <button id="reconnect" type="button">Reconnect Rookie Desktop</button>
+
+  <p class="note">仅做只读巡检与预填，绝不自动点击发布/发送；Cookie 永不离开 Chrome。</p>
+  <button id="reconnect" type="button">重新连接 Rookie Desktop</button>
   <script src="popup.js"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
-import { Clock, Folder, Home, Library, Monitor, Search, Settings, SlidersHorizontal } from "@/components/ui/icons"
+import { Clock, Folder, Home, Layers, Library, Monitor, Search, Settings, SlidersHorizontal } from "@/components/ui/icons"
 
 import { Dialog } from "@/components/ui/dialog-clean"
 import { apiFetch } from "@/lib/api"
@@ -61,7 +61,7 @@ export function DesktopCommandSearch({
   }, [open])
 
   const items = useMemo<CommandItem[]>(() => {
-    const go = (to: "/home" | "/assets" | "/presets" | "/automations") => () => {
+    const go = (to: "/home" | "/assets" | "/presets" | "/automations" | "/ops") => () => {
       onOpenChange(false)
       void navigate({ to })
     }
@@ -70,6 +70,7 @@ export function DesktopCommandSearch({
       { id: "page-assets", group: "pages", label: t("nav.assets"), icon: <Library className="size-4" />, run: go("/assets") },
       { id: "page-presets", group: "pages", label: t("nav.presets"), icon: <SlidersHorizontal className="size-4" />, run: go("/presets") },
       { id: "page-automations", group: "pages", label: t("nav.automations"), icon: <Clock className="size-4" />, run: go("/automations") },
+      { id: "page-ops", group: "pages", label: t("nav.ops"), icon: <Layers className="size-4" />, run: go("/ops") },
       {
         id: "page-local-models",
         group: "pages",

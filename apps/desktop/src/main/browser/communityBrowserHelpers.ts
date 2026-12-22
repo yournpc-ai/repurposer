@@ -12,6 +12,7 @@ export interface CommunityBrowserStatus {
   extensionPath: string
   youtube: PlatformSessionStatus
   x: PlatformSessionStatus
+  platforms?: Record<string, PlatformSessionStatus>
 }
 
 export interface BrowserScoutItem {

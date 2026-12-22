@@ -1,5 +1,6 @@
 import { createContext, createElement, useContext, type ReactNode } from "react"
 import type { AuthUser } from "@/lib/auth"
+import type { DesktopOpsBridge } from "@/lib/opsTypes"
 
 /**
  * Rookie Desktop bridge, exposed by apps/desktop's preload as `window.rookieDesktop`.
@@ -11,6 +12,7 @@ export type DesktopOAuthProvider = "google" | "github"
 export type DesktopAppAction =
   | "new-project"
   | "open-automations"
+  | "open-ops"
   | "open-settings"
   | "open-search"
   | "toggle-sidebar"
@@ -130,6 +132,7 @@ export interface DesktopCommunityBrowserStatus {
   extensionPath: string
   youtube: DesktopPlatformSessionStatus
   x: DesktopPlatformSessionStatus
+  platforms?: Partial<Record<string, DesktopPlatformSessionStatus>>
 }
 
 export interface DesktopOpenReplyResult {
@@ -402,6 +405,7 @@ export interface RookieDesktopBridge {
     installExtension?(): Promise<DesktopExtensionInstallResult>
     onChanged(listener: (status: DesktopCommunityBrowserStatus) => void): () => void
   }
+  readonly ops?: DesktopOpsBridge
 }
 
 declare global {

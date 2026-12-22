@@ -35,6 +35,27 @@ export type {
   StartLocalTurnInput,
   WorkbenchVersionRef,
 } from "../main/sessions/types"
+export type {
+  OpsIpcBridge,
+  RendererCreatorProfile,
+  RendererCreatorProfileInput,
+  RendererGeneratedPlatformCopy,
+  RendererMetricSnapshot,
+  RendererMetricSnapshotInput,
+  RendererOpsOverview,
+  RendererPublicationPatch,
+  RendererPublicationRecord,
+  RendererPublishDeliveryMode,
+  RendererPublishPrefillResult,
+  RendererScanWatchlistResult,
+  RendererSyncMetricsResult,
+  RendererViralHookBreakdown,
+  RendererViralItem,
+  RendererViralItemStatus,
+  RendererWatchlistAccount,
+  RendererWatchlistAccountInput,
+} from "../main/ops/ipcAdapter"
+export type { SocialPlatformId } from "../main/ops/platforms"
 export type { AutomationRunEvent } from "../main/tasks/service"
 
 import type { ProviderId, ProviderStatus } from "../main/agents/types"
@@ -63,6 +84,25 @@ import type {
   LocalSessionSummary,
   StartLocalTurnInput,
 } from "../main/sessions/types"
+import type {
+  RendererCreatorProfile,
+  RendererCreatorProfileInput,
+  RendererGeneratedPlatformCopy,
+  RendererMetricSnapshot,
+  RendererMetricSnapshotInput,
+  RendererOpsOverview,
+  RendererPublicationPatch,
+  RendererPublicationRecord,
+  RendererPublishPrefillResult,
+  RendererScanWatchlistResult,
+  RendererSyncMetricsResult,
+  RendererViralItem,
+  RendererViralItemStatus,
+  RendererWatchlistAccount,
+  RendererWatchlistAccountInput,
+} from "../main/ops/ipcAdapter"
+import type { SocialPlatformId } from "../main/ops/platforms"
+import type { PublicationStatus } from "../main/ops/store"
 import type { AutomationRunEvent } from "../main/tasks/service"
 
 export const IPC = {
@@ -110,11 +150,33 @@ export const IPC = {
   browserOpenReply: "rookie:browser.openReply",
   browserInstallExtension: "rookie:browser.installExtension",
   browserChanged: "rookie:browser.changed",
+  opsGetOverview: "rookie:ops.getOverview",
+  opsListProfiles: "rookie:ops.listProfiles",
+  opsUpsertProfile: "rookie:ops.upsertProfile",
+  opsSetDefaultProfile: "rookie:ops.setDefaultProfile",
+  opsRemoveProfile: "rookie:ops.removeProfile",
+  opsListWatchlist: "rookie:ops.listWatchlist",
+  opsUpsertWatchlist: "rookie:ops.upsertWatchlist",
+  opsRemoveWatchlist: "rookie:ops.removeWatchlist",
+  opsScanWatchlistAccount: "rookie:ops.scanWatchlistAccount",
+  opsListViralItems: "rookie:ops.listViralItems",
+  opsUpdateViralItemStatus: "rookie:ops.updateViralItemStatus",
+  opsGeneratePlatformCopies: "rookie:ops.generatePlatformCopies",
+  opsListPublications: "rookie:ops.listPublications",
+  opsCreatePublishBatch: "rookie:ops.createPublishBatch",
+  opsUpdatePublication: "rookie:ops.updatePublication",
+  opsRemovePublication: "rookie:ops.removePublication",
+  opsLaunchPublishPrefill: "rookie:ops.launchPublishPrefill",
+  opsPickMediaFile: "rookie:ops.pickMediaFile",
+  opsListMetricSnapshots: "rookie:ops.listMetricSnapshots",
+  opsRecordMetricSnapshot: "rookie:ops.recordMetricSnapshot",
+  opsSyncCreatorMetrics: "rookie:ops.syncCreatorMetrics",
 } as const
 
 export type DesktopAppAction =
   | "new-project"
   | "open-automations"
+  | "open-ops"
   | "open-settings"
   | "open-search"
   | "toggle-sidebar"
@@ -193,5 +255,56 @@ export interface RookieDesktopBridge {
     openReply(input: OpenReplyInput): Promise<OpenReplyResult>
     installExtension(): Promise<ExtensionInstallResult>
     onChanged(listener: (status: CommunityBrowserStatus) => void): () => void
+  }
+  readonly ops: {
+    getOverview(): Promise<RendererOpsOverview>
+    listProfiles(): Promise<RendererCreatorProfile[]>
+    upsertProfile(input: RendererCreatorProfileInput): Promise<RendererCreatorProfile>
+    setDefaultProfile(id: string): Promise<RendererCreatorProfile | null>
+    removeProfile(id: string): Promise<void>
+    listWatchlist(profileId?: string): Promise<RendererWatchlistAccount[]>
+    upsertWatchlist(input: RendererWatchlistAccountInput): Promise<RendererWatchlistAccount>
+    removeWatchlist(id: string): Promise<void>
+    scanWatchlistAccount(id: string): Promise<RendererScanWatchlistResult>
+    listViralItems(opts?: {
+      platform?: SocialPlatformId
+      status?: RendererViralItemStatus
+      limit?: number
+    }): Promise<RendererViralItem[]>
+    updateViralItemStatus(id: string, status: RendererViralItemStatus): Promise<RendererViralItem | null>
+    generatePlatformCopies(input: {
+      sourceTitle: string
+      sourceSummary: string
+      platforms: SocialPlatformId[]
+      profileId?: string | null
+      baseTags?: string[]
+      language?: "zh" | "en"
+    }): Promise<RendererGeneratedPlatformCopy[]>
+    listPublications(opts?: {
+      platform?: SocialPlatformId
+      status?: PublicationStatus
+      limit?: number
+    }): Promise<RendererPublicationRecord[]>
+    createPublishBatch(input: {
+      profileId?: string | null
+      projectId?: string | null
+      outputId?: string | null
+      localVideoPath?: string | null
+      coverPath?: string | null
+      copies: Array<{
+        platform: SocialPlatformId
+        title: string
+        body: string
+        tags: string[]
+        aiLabeled?: boolean
+      }>
+    }): Promise<RendererPublicationRecord[]>
+    updatePublication(id: string, patch: RendererPublicationPatch): Promise<RendererPublicationRecord | null>
+    removePublication(id: string): Promise<void>
+    launchPublishPrefill(publicationId: string): Promise<RendererPublishPrefillResult>
+    pickMediaFile(kind: "video" | "image"): Promise<string | null>
+    listMetricSnapshots(publicationId?: string, limit?: number): Promise<RendererMetricSnapshot[]>
+    recordMetricSnapshot(input: RendererMetricSnapshotInput): Promise<RendererMetricSnapshot>
+    syncCreatorMetrics(platform: SocialPlatformId): Promise<RendererSyncMetricsResult>
   }
 }

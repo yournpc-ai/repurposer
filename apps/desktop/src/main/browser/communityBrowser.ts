@@ -14,6 +14,7 @@ import {
   type OpenReplyInput,
   type OpenReplyResult,
   type PlatformAccessMode,
+  type PlatformSessionStatus,
 } from "./communityBrowserHelpers"
 import type { ExtensionBridgeServer } from "./extensionBridge"
 
@@ -188,6 +189,7 @@ export class CommunityBrowserService {
       connected: false,
       youtubeSignedIn: false,
       xSignedIn: false,
+      platforms: {},
       lastSeenAt: null,
     }
     const now = new Date().toISOString()
@@ -205,25 +207,47 @@ export class CommunityBrowserService {
           ? "builtin"
           : "none"
 
+    const youtubeStatus: PlatformSessionStatus = {
+      signedIn: ytMode === "extension" || ytMode === "builtin",
+      mode: ytMode,
+      checkedAt: now,
+    }
+    const xStatus: PlatformSessionStatus = {
+      signedIn: xMode === "extension" || xMode === "builtin",
+      mode: xMode,
+      checkedAt: now,
+    }
+
+    const extraIds = ["tiktok", "instagram", "xiaohongshu", "douyin", "bilibili", "channels"] as const
+    const platforms: Record<string, PlatformSessionStatus> = {
+      youtube: youtubeStatus,
+      x: xStatus,
+    }
+    for (const id of extraIds) {
+      const signedIn = Boolean(ext.connected && ext.platforms?.[id])
+      platforms[id] = {
+        signedIn,
+        mode: signedIn ? "extension" : "none",
+        checkedAt: now,
+      }
+    }
+
     return {
       extensionConnected: ext.connected,
       extensionPath: this.extensionPath,
-      youtube: {
-        signedIn: ytMode === "extension" || ytMode === "builtin",
-        mode: ytMode,
-        checkedAt: now,
-      },
-      x: {
-        signedIn: xMode === "extension" || xMode === "builtin",
-        mode: xMode,
-        checkedAt: now,
-      },
+      youtube: youtubeStatus,
+      x: xStatus,
+      platforms,
     }
   }
 
   async emitStatus(): Promise<CommunityBrowserStatus> {
     const status = await this.getStatus()
-    const key = `${status.extensionConnected}|${status.youtube.mode}|${status.x.mode}`
+    const platKey = Object.entries(status.platforms ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}:${v.mode}`)
+      .join(",")
+    const key = `${status.extensionConnected}|${status.youtube.mode}|${status.x.mode}|${platKey}`
     if (key !== this.lastEmittedStatusKey) {
       this.lastEmittedStatusKey = key
       this.onChanged?.(status)

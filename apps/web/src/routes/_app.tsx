@@ -192,6 +192,7 @@ function AppLayout() {
       }
       if (action === "open-settings") openSettings("personal")
       else if (action === "open-automations") void navigate({ to: "/automations" })
+      else if (action === "open-ops") void navigate({ to: "/ops" })
       else if (action === "open-search") setSearchOpen(true)
       else if (action === "new-project") void navigate({ to: "/home" })
       else if (action === "toggle-sidebar") toggleDesktopSidebar()

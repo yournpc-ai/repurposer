@@ -8,6 +8,7 @@ import {
   Notification,
   Tray,
   app,
+  clipboard,
   dialog,
   ipcMain,
   nativeImage,
@@ -36,6 +37,9 @@ import { installAppMenu } from "./menu"
 import { LocalCliModelStore } from "./models/cliStore"
 import { LocalModelRelay } from "./models/relay"
 import { LocalProviderStore, type SecretCipher } from "./models/store"
+import { createOpsIpcAdapter, type OpsIpcBridge } from "./ops/ipcAdapter"
+import { OpsService } from "./ops/service"
+import { OpsStore } from "./ops/store"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
 import { AgyAcpClient } from "./sessions/acpClient"
 import { CliCapabilityRegistry } from "./sessions/capabilities"
@@ -75,6 +79,8 @@ let services: {
   extensionBridge: ExtensionBridgeServer
   browser: CommunityBrowserService
   sessions: LocalSessionService
+  ops: OpsService
+  opsIpc: OpsIpcBridge
 } | null = null
 const activeAutomationRuns = new Map<string, string>() // runId -> taskName
 let shutdown: "none" | "pending" | "done" = "none"
@@ -405,6 +411,41 @@ function registerIpc(): void {
   handle(IPC.browserLogout, (platform) => svc().browser.logout(v.communityPlatform(platform)))
   handle(IPC.browserOpenReply, (input) => svc().browser.openReplyInBrowser(v.openReplyInput(input)))
   handle(IPC.browserInstallExtension, () => svc().browser.openExtensionInstall())
+  handle(IPC.opsGetOverview, () => svc().opsIpc.getOverview())
+  handle(IPC.opsListProfiles, () => svc().opsIpc.listProfiles())
+  handle(IPC.opsUpsertProfile, (input) => svc().opsIpc.upsertProfile(input))
+  handle(IPC.opsSetDefaultProfile, (id) => svc().opsIpc.setDefaultProfile(id))
+  handle(IPC.opsRemoveProfile, (id) => svc().opsIpc.removeProfile(id))
+  handle(IPC.opsListWatchlist, (profileId) => svc().opsIpc.listWatchlist(profileId))
+  handle(IPC.opsUpsertWatchlist, (input) => svc().opsIpc.upsertWatchlist(input))
+  handle(IPC.opsRemoveWatchlist, (id) => svc().opsIpc.removeWatchlist(id))
+  handle(IPC.opsScanWatchlistAccount, (id) => svc().opsIpc.scanWatchlistAccount(id))
+  handle(IPC.opsListViralItems, (opts) => svc().opsIpc.listViralItems(opts))
+  handle(IPC.opsUpdateViralItemStatus, (id, status) => svc().opsIpc.updateViralItemStatus(id, status))
+  handle(IPC.opsGeneratePlatformCopies, (input) => svc().opsIpc.generatePlatformCopies(input))
+  handle(IPC.opsListPublications, (opts) => svc().opsIpc.listPublications(opts))
+  handle(IPC.opsCreatePublishBatch, (input) => svc().opsIpc.createPublishBatch(input))
+  handle(IPC.opsUpdatePublication, (id, patch) => svc().opsIpc.updatePublication(id, patch))
+  handle(IPC.opsRemovePublication, (id) => svc().opsIpc.removePublication(id))
+  handle(IPC.opsLaunchPublishPrefill, (id) => svc().opsIpc.launchPublishPrefill(id))
+  handle(IPC.opsPickMediaFile, async (kind) => {
+    const isImage = kind === "image"
+    const filters = isImage
+      ? [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }]
+      : [{ name: "Videos", extensions: ["mp4", "mov", "webm", "m4v", "mkv"] }]
+    const opts = {
+      properties: ["openFile" as const],
+      title: isImage ? "Select cover image" : "Select video file",
+      filters,
+    }
+    const res = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, opts)
+      : await dialog.showOpenDialog(opts)
+    return !res.canceled && res.filePaths[0] ? res.filePaths[0] : null
+  })
+  handle(IPC.opsListMetricSnapshots, (pubId, limit) => svc().opsIpc.listMetricSnapshots(pubId, limit))
+  handle(IPC.opsRecordMetricSnapshot, (input) => svc().opsIpc.recordMetricSnapshot(input))
+  handle(IPC.opsSyncCreatorMetrics, (platform) => svc().opsIpc.syncCreatorMetrics(platform))
 }
 
 /** Send to the main window only while it shows a trusted Rookie page. */
@@ -599,6 +640,16 @@ function startServices(): void {
     emit: emitAgentEvent,
     isExternalRunning: (sid) => tasks.isSessionRunning(sid),
   })
+  const opsStore = new OpsStore(ledger.getDatabase())
+  opsStore.seedDefaults()
+  const ops = new OpsService({
+    store: opsStore,
+    bridge: extensionBridge,
+    copyText: (text) => clipboard.writeText(text),
+    openExternal: (url) => openExternally(url),
+    revealInFinder: (filePath) => shell.showItemInFolder(filePath),
+  })
+  const opsIpc = createOpsIpcAdapter(ops)
   // Background best-effort CLI capability warm-up (never blocks startup).
   void Promise.allSettled([capabilities.discover("agy"), capabilities.discover("claude-code")])
   services = {
@@ -614,6 +665,8 @@ function startServices(): void {
     extensionBridge,
     browser,
     sessions,
+    ops,
+    opsIpc,
   }
   scheduler.start()
   powerMonitor.on("resume", () => {

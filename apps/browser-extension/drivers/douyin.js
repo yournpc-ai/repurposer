@@ -1,0 +1,237 @@
+export const douyinDriver = {
+  id: "douyin",
+  shortKey: "dy",
+  name: "抖音",
+  region: "cn",
+  cookieChecks: [
+    { url: "https://www.douyin.com/", domain: "douyin.com" },
+    { url: "https://creator.douyin.com/", domain: "douyin.com" },
+  ],
+  loginCookies: new Set(["sessionid", "sessionid_ss", "sid_tt", "uid_tt", "uid_tt_ss", "sid_guard"]),
+  uploadUrl: "https://creator.douyin.com/creator-micro/content/upload",
+  analyticsUrl: "https://creator.douyin.com/creator-micro/data/stats/overview",
+  supportsScout: true,
+  supportsReply: true,
+
+  buildSearchUrl(query) {
+    const q = (query || "").trim() || "AI视频剪辑"
+    return `https://www.douyin.com/search/${encodeURIComponent(q)}?type=video`
+  },
+
+  extractSearchItems(limit = 8) {
+    const bodyText = (document.body?.innerText || "").slice(0, 1800)
+    const captchaDetected = Boolean(
+      document.querySelector('#captcha_container, .secsdk-captcha-wrapper, .captcha_verify_container, iframe[src*="captcha"]') ||
+        /请完成安全验证|拖动滑块|滑动验证|验证中间/.test(bodyText),
+    )
+    if (captchaDetected) return { loginGate: false, captchaDetected: true, items: [] }
+
+    const out = []
+    const seen = new Set()
+    const cards = document.querySelectorAll('[data-e2e="scroll-list"] li, .search-result-card, [class*="search-result-card"]')
+    for (const card of cards) {
+      const link = card.querySelector('a[href*="/video/"]')
+      const href = link?.getAttribute("href") || ""
+      if (!href) continue
+      const fullUrl = href.startsWith("http") ? href.split("?")[0] : `https://www.douyin.com${href.split("?")[0]}`
+      if (seen.has(fullUrl)) continue
+      seen.add(fullUrl)
+      const title = (
+        card.querySelector('[class*="title"], [class*="desc"], p')?.textContent ||
+        link?.getAttribute("title") ||
+        ""
+      ).trim()
+      const author = (card.querySelector('[class*="author"], [data-e2e*="user"]')?.textContent || "").trim()
+      const likes = (card.querySelector('[class*="like"], [class*="count"]')?.textContent || "").trim()
+      if (title) {
+        out.push({
+          platform: "douyin",
+          title: title.slice(0, 200),
+          author: author.slice(0, 100),
+          url: fullUrl,
+          snippet: title.slice(0, 320),
+          metricsText: likes ? `${likes} 赞` : "",
+        })
+      }
+      if (out.length >= limit) break
+    }
+    const loginGate = out.length === 0 && Boolean(document.querySelector('#login-pannel, .login-guide, [class*="login-panel"]'))
+    return { loginGate, captchaDetected: false, items: out }
+  },
+
+  extractProfilePosts(limit = 12) {
+    const bodyText = (document.body?.innerText || "").slice(0, 1800)
+    if (
+      document.querySelector('#captcha_container, .secsdk-captcha-wrapper, .captcha_verify_container') ||
+      /请完成安全验证|拖动滑块/.test(bodyText)
+    ) {
+      return { loginGate: false, captchaDetected: true, items: [] }
+    }
+    const authorName = (document.querySelector('[data-e2e="user-info"] h1, h1')?.textContent || "").trim()
+    const out = []
+    const seen = new Set()
+    for (const item of document.querySelectorAll('[data-e2e="user-post-list"] li, [data-e2e="user-post-list"] a[href*="/video/"]')) {
+      const link = item.tagName === "A" ? item : item.querySelector('a[href*="/video/"]')
+      const href = link?.getAttribute("href") || ""
+      if (!href) continue
+      const fullUrl = href.startsWith("http") ? href.split("?")[0] : `https://www.douyin.com${href.split("?")[0]}`
+      if (seen.has(fullUrl)) continue
+      seen.add(fullUrl)
+      const title = (item.querySelector("p, img")?.textContent || item.querySelector("img")?.getAttribute("alt") || "").trim()
+      const likes = (item.querySelector('[class*="like"], [class*="count"]')?.textContent || "").trim()
+      out.push({
+        platform: "douyin",
+        title: (title || "抖音视频").slice(0, 200),
+        author: authorName.slice(0, 100),
+        url: fullUrl,
+        metricsText: likes ? `${likes} 赞` : "",
+      })
+      if (out.length >= limit) break
+    }
+    return { loginGate: false, captchaDetected: false, items: out }
+  },
+
+  prefillReply(text) {
+    const bodyText = (document.body?.innerText || "").slice(0, 1500)
+    if (
+      document.querySelector('#captcha_container, .secsdk-captcha-wrapper, .captcha_verify_container') ||
+      /请完成安全验证|拖动滑块/.test(bodyText)
+    ) {
+      return { filled: false, needsLogin: false, captchaDetected: true }
+    }
+    const box = document.querySelector(
+      '[data-e2e="comment-input"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"], div[contenteditable="true"][data-placeholder*="善语结善缘"]',
+    )
+    if (!box) return { filled: false, needsLogin: false, captchaDetected: false }
+    box.scrollIntoView({ behavior: "smooth", block: "center" })
+    box.click()
+    box.focus()
+    document.execCommand("insertText", false, text)
+    box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }))
+    return { filled: true, needsLogin: false, captchaDetected: false }
+  },
+
+  // L1 Prefill Handoff ONLY: NEVER click 发布 button!
+  prefillPublish(payload = {}) {
+    const bodyText = (document.body?.innerText || "").slice(0, 2000)
+    const captchaDetected = Boolean(
+      document.querySelector('#captcha_container, .secsdk-captcha-wrapper, .captcha_verify_container, iframe[src*="captcha"]') ||
+        /请完成安全验证|拖动滑块|滑动验证|安全验证/.test(bodyText),
+    )
+    if (captchaDetected) {
+      return { fieldsFilled: [], needsLogin: false, captchaDetected: true, fileInputFound: false }
+    }
+    const needsLogin = Boolean(
+      location.pathname.includes("/login") ||
+        document.querySelector('.semi-modal-body [class*="login"], [class*="login-panel"], .login-qrcode'),
+    )
+    if (needsLogin) {
+      return { fieldsFilled: [], needsLogin: true, captchaDetected: false, fileInputFound: false }
+    }
+
+    const setValue = (el, val) => {
+      if (!el || !val) return false
+      el.focus()
+      if (el.isContentEditable || el.getAttribute("contenteditable") === "true") {
+        const sel = window.getSelection()
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        sel?.removeAllRanges()
+        sel?.addRange(range)
+        const ok = document.execCommand("insertText", false, val)
+        if (!ok || !(el.textContent || "").includes(val.slice(0, 6))) {
+          el.textContent = val
+        }
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: val }))
+        el.dispatchEvent(new Event("change", { bubbles: true }))
+        return true
+      }
+      const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set
+      if (setter) setter.call(el, val)
+      else el.value = val
+      el.dispatchEvent(new Event("input", { bubbles: true }))
+      el.dispatchEvent(new Event("change", { bubbles: true }))
+      el.dispatchEvent(new Event("blur", { bubbles: true }))
+      return true
+    }
+
+    const fieldsFilled = []
+    const title = (payload.title || "").trim()
+    const body = (payload.body || "").trim()
+    const tags = Array.isArray(payload.tags) ? payload.tags.map((t) => String(t).replace(/^#/, "").trim()).filter(Boolean) : []
+
+    if (title) {
+      const titleInput = document.querySelector(
+        'input[placeholder*="填写作品标题"], input[placeholder*="作品标题"], input[placeholder*="标题"], input.semi-input[maxlength]',
+      )
+      if (titleInput && setValue(titleInput, title.slice(0, 30))) {
+        fieldsFilled.push("title")
+      }
+    }
+
+    const tagSuffix = tags.length > 0 && !tags.every((t) => body.includes(`#${t}`)) ? tags.map((t) => `#${t}`).join(" ") : ""
+    const fullBody = [body, tagSuffix].filter(Boolean).join(" ").trim()
+    if (fullBody) {
+      const editor = document.querySelector(
+        '.zone-container[contenteditable="true"], .DraftEditor-root [contenteditable="true"], [contenteditable="true"][data-placeholder*="作品简介"], [contenteditable="true"][data-placeholder*="描述"], [contenteditable="true"].editor-kit-container',
+      )
+      if (editor && setValue(editor, fullBody.slice(0, 1000))) {
+        fieldsFilled.push("body")
+      }
+    }
+
+    const fileInputFound = Boolean(
+      document.querySelector('input.semi-upload-hidden-input[type="file"], input[type="file"][accept*="video"], input[type="file"]'),
+    )
+    return { fieldsFilled, needsLogin: false, captchaDetected: false, fileInputFound }
+  },
+
+  extractCreatorMetrics() {
+    const bodyText = (document.body?.innerText || "").slice(0, 2000)
+    if (location.pathname.includes("/login") || document.querySelector('[class*="login-panel"]')) {
+      return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
+    }
+    if (
+      document.querySelector('#captcha_container, .secsdk-captcha-wrapper, .captcha_verify_container') ||
+      /请完成安全验证|拖动滑块/.test(bodyText)
+    ) {
+      return { loginGate: false, captchaDetected: true, metrics: {}, posts: [] }
+    }
+    const parseNum = (raw) => {
+      const s = (raw || "").replace(/,/g, "").trim()
+      const m = s.match(/([\d.]+)\s*(w|W|万|k|K|亿)?/)
+      if (!m) return null
+      let n = parseFloat(m[1])
+      const u = (m[2] || "").toLowerCase()
+      if (u === "k") n *= 1e3
+      else if (u === "w" || u === "万") n *= 1e4
+      else if (u === "亿") n *= 1e8
+      return Number.isFinite(n) ? Math.round(n) : null
+    }
+    const metrics = {}
+    for (const card of document.querySelectorAll('[class*="data-card"], [class*="metric"], [class*="overview-item"], [class*="stat-card"]')) {
+      const label = (card.querySelector('[class*="label"], [class*="title"], [class*="name"]')?.textContent || "").trim()
+      const val = (card.querySelector('[class*="value"], [class*="num"], [class*="count"]')?.textContent || "").trim()
+      if (label && val && label !== val && label.length < 30 && val.length < 30) {
+        const parsed = parseNum(val)
+        metrics[label] = parsed ?? val
+      }
+    }
+    const posts = []
+    for (const row of document.querySelectorAll("table tbody tr, [class*='video-card'], [class*='content-item']")) {
+      const title = (row.querySelector("[class*='title'], td:first-child")?.textContent || "").trim()
+      const cells = Array.from(row.querySelectorAll("td")).map((td) => (td.textContent || "").trim())
+      if (title && cells.length >= 2) {
+        posts.push({
+          title: title.slice(0, 160),
+          views: parseNum(cells[1]) ?? undefined,
+          likes: parseNum(cells[2]) ?? undefined,
+          comments: parseNum(cells[3]) ?? undefined,
+        })
+      }
+      if (posts.length >= 20) break
+    }
+    return { loginGate: false, captchaDetected: false, metrics, posts }
+  },
+}

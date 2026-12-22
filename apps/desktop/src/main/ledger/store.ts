@@ -224,6 +224,10 @@ export class Ledger {
     this.db.close()
   }
 
+  getDatabase(): DatabaseSync {
+    return this.db
+  }
+
   private stamp(): string {
     return this.now().toISOString()
   }

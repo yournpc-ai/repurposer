@@ -1,50 +1,64 @@
+import { DRIVERS, encodePlatformStatusParam, getDriver } from "./drivers/index.js"
+
 const BRIDGE_BASE = "http://127.0.0.1:47318"
 const ALARM_NAME = "rookie-bridge-keepalive"
+const MAX_INLINE_MEDIA_BYTES = 150 * 1024 * 1024 // 150 MB
+const MEDIA_CHUNK_BYTES = 2 * 1024 * 1024 // 2 MB raw per executeScript call
+
 const CLIENT_ID =
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `ext-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
-const YOUTUBE_LOGIN_COOKIES = new Set(["SID", "SAPISID", "__Secure-3PSID", "LOGIN_INFO"])
-const X_LOGIN_COOKIES = new Set(["auth_token", "twid"])
-
 let polling = false
 let lastConnected = false
-let lastStatus = { youtube: false, x: false }
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function checkPlatformStatus() {
-  const [ytByUrl, ytByDomain, xByUrl, xByDomain, twByUrl, twByDomain] = await Promise.all([
-    chrome.cookies.getAll({ url: "https://www.youtube.com/" }).catch(() => []),
-    chrome.cookies.getAll({ domain: "youtube.com" }).catch(() => []),
-    chrome.cookies.getAll({ url: "https://x.com/" }).catch(() => []),
-    chrome.cookies.getAll({ domain: "x.com" }).catch(() => []),
-    chrome.cookies.getAll({ url: "https://twitter.com/" }).catch(() => []),
-    chrome.cookies.getAll({ domain: "twitter.com" }).catch(() => []),
-  ])
-  const ytCookies = [...ytByUrl, ...ytByDomain]
-  const xCookies = [...xByUrl, ...xByDomain, ...twByUrl, ...twByDomain]
-  const youtube = ytCookies.some((c) => YOUTUBE_LOGIN_COOKIES.has(c.name) && c.value && c.value.length > 4)
-  const x = xCookies.some((c) => X_LOGIN_COOKIES.has(c.name) && c.value && c.value.length > 4)
-  lastStatus = { youtube, x }
-  return {
-    browserName: "Chrome",
-    youtube: { signedIn: youtube, checkedAt: new Date().toISOString() },
-    x: { signedIn: x, checkedAt: new Date().toISOString() },
+function uint8ToBase64(bytes) {
+  const step = 0x8000
+  let binary = ""
+  for (let i = 0; i < bytes.length; i += step) {
+    const slice = bytes.subarray(i, Math.min(i + step, bytes.length))
+    binary += String.fromCharCode.apply(null, slice)
   }
+  return btoa(binary)
 }
 
-function buildSearchUrl(platform, query) {
-  const q = (query || "").trim() || (platform === "youtube" ? "AI video editor workflow" : "AI video editor")
-  if (platform === "youtube") {
-    const p = new URLSearchParams({ search_query: q, sp: "CAI%3D" })
-    return `https://www.youtube.com/results?${p.toString()}`
+async function checkDriverLogin(driver) {
+  const queries = []
+  for (const check of driver.cookieChecks || []) {
+    if (check.url) {
+      queries.push(chrome.cookies.getAll({ url: check.url }).catch(() => []))
+    }
+    if (check.domain) {
+      queries.push(chrome.cookies.getAll({ domain: check.domain }).catch(() => []))
+    }
   }
-  const p = new URLSearchParams({ q, src: "typed_query", f: "live" })
-  return `https://x.com/search?${p.toString()}`
+  const batches = await Promise.all(queries)
+  const cookies = batches.flat()
+  return cookies.some(
+    (c) => driver.loginCookies.has(c.name) && typeof c.value === "string" && c.value.length > 4 && c.value !== "0",
+  )
+}
+
+async function checkPlatformStatus() {
+  const now = new Date().toISOString()
+  const entries = await Promise.all(
+    DRIVERS.map(async (driver) => [driver.id, await checkDriverLogin(driver)]),
+  )
+  const platforms = {}
+  const status = {
+    browserName: "Chrome",
+    platforms,
+  }
+  for (const [id, signedIn] of entries) {
+    platforms[id] = Boolean(signedIn)
+    status[id] = { signedIn: Boolean(signedIn), checkedAt: now }
+  }
+  return status
 }
 
 function waitForTabComplete(tabId, timeoutMs = 20000) {
@@ -68,18 +82,188 @@ function waitForTabComplete(tabId, timeoutMs = 20000) {
   })
 }
 
-async function handleScout({ platform, query, maxResults = 8 }) {
-  const st = await checkPlatformStatus()
-  if (platform === "x" && !st.x.signedIn) {
-    return { platform, query, needsLogin: true, items: [] }
+async function attachMediaToTab(tabId, { mediaUrl, filename, mimeType }) {
+  if (!mediaUrl) {
+    return { fileAttached: false, fileTooLargeForInline: false }
   }
 
-  const url = buildSearchUrl(platform, query)
-  // Open an inactive background tab so we never steal focus from the user.
+  let res
+  try {
+    res = await fetch(mediaUrl, {
+      method: "GET",
+      headers: { "X-Rookie-Extension": "1" },
+    })
+  } catch (err) {
+    return {
+      fileAttached: false,
+      fileTooLargeForInline: false,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+
+  if (!res.ok) {
+    return { fileAttached: false, fileTooLargeForInline: false, error: `Media fetch HTTP ${res.status}` }
+  }
+
+  const contentLengthHeader = res.headers.get("content-length")
+  const declaredSize = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : 0
+  if (Number.isFinite(declaredSize) && declaredSize > MAX_INLINE_MEDIA_BYTES) {
+    try {
+      await res.body?.cancel()
+    } catch {
+      // ignore
+    }
+    return { fileAttached: false, fileTooLargeForInline: true }
+  }
+
+  const buffer = await res.arrayBuffer()
+  if (buffer.byteLength > MAX_INLINE_MEDIA_BYTES) {
+    return { fileAttached: false, fileTooLargeForInline: true }
+  }
+
+  const resolvedMime = (mimeType || res.headers.get("content-type") || "video/mp4").split(";")[0].trim()
+  const resolvedName = filename || "rookie-video.mp4"
+
+  // Wait briefly for a file input (including shadow roots) to mount.
+  const [{ result: hasInput }] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: async (wantedMime) => {
+      const findBestInput = () => {
+        const inputs = []
+        const visit = (root) => {
+          if (!root || !root.querySelectorAll) return
+          for (const el of root.querySelectorAll('input[type="file"]')) inputs.push(el)
+          for (const n of root.querySelectorAll("*")) {
+            if (n.shadowRoot) visit(n.shadowRoot)
+          }
+        }
+        visit(document)
+        if (inputs.length === 0) return null
+        const kind = (wantedMime || "").split("/")[0]
+        if (kind) {
+          const matched = inputs.find((el) => (el.getAttribute("accept") || "").toLowerCase().includes(kind))
+          if (matched) return matched
+        }
+        return inputs[0]
+      }
+      for (let i = 0; i < 12; i++) {
+        if (findBestInput()) return true
+        await new Promise((r) => setTimeout(r, 500))
+      }
+      return false
+    },
+    args: [resolvedMime],
+  })
+
+  if (!hasInput) {
+    return { fileAttached: false, fileTooLargeForInline: false }
+  }
+
+  const bytes = new Uint8Array(buffer)
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        window.__rookiePendingMedia = []
+      },
+    })
+
+    for (let offset = 0; offset < bytes.length; offset += MEDIA_CHUNK_BYTES) {
+      const chunk = bytes.subarray(offset, Math.min(offset + MEDIA_CHUNK_BYTES, bytes.length))
+      const b64 = uint8ToBase64(chunk)
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        func: (part) => {
+          if (!Array.isArray(window.__rookiePendingMedia)) window.__rookiePendingMedia = []
+          window.__rookiePendingMedia.push(part)
+        },
+        args: [b64],
+      })
+    }
+
+    const [{ result: attached }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (name, type) => {
+        const findBestInput = () => {
+          const inputs = []
+          const visit = (root) => {
+            if (!root || !root.querySelectorAll) return
+            for (const el of root.querySelectorAll('input[type="file"]')) inputs.push(el)
+            for (const n of root.querySelectorAll("*")) {
+              if (n.shadowRoot) visit(n.shadowRoot)
+            }
+          }
+          visit(document)
+          if (inputs.length === 0) return null
+          const kind = (type || "").split("/")[0]
+          if (kind) {
+            const matched = inputs.find((el) => (el.getAttribute("accept") || "").toLowerCase().includes(kind))
+            if (matched) return matched
+          }
+          return inputs[0]
+        }
+
+        const chunks = Array.isArray(window.__rookiePendingMedia) ? window.__rookiePendingMedia : []
+        delete window.__rookiePendingMedia
+        if (chunks.length === 0) return false
+
+        const input = findBestInput()
+        if (!input) return false
+
+        const parts = chunks.map((b64) => {
+          const bin = atob(b64)
+          const arr = new Uint8Array(bin.length)
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
+          return arr
+        })
+
+        const file = new File(parts, name, { type })
+        const dt = new DataTransfer()
+        dt.items.add(file)
+        input.files = dt.files
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+        input.dispatchEvent(new Event("change", { bubbles: true }))
+        return true
+      },
+      args: [resolvedName, resolvedMime],
+    })
+
+    return { fileAttached: Boolean(attached), fileTooLargeForInline: false }
+  } catch (err) {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        delete window.__rookiePendingMedia
+      },
+    }).catch(() => undefined)
+    return {
+      fileAttached: false,
+      fileTooLargeForInline: false,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+async function handleScout({ platform, query, maxResults = 8 }) {
+  const driver = getDriver(platform)
+  if (!driver) {
+    return { platform, query, needsLogin: false, items: [], error: `Unsupported platform: ${platform}` }
+  }
+  if (!driver.supportsScout || !driver.buildSearchUrl || !driver.extractSearchItems) {
+    return { platform: driver.id, query, needsLogin: false, items: [], error: `${driver.name} does not support scouting` }
+  }
+
+  const st = await checkPlatformStatus()
+  if (driver.id === "x" && !st.x?.signedIn) {
+    return { platform: "x", query, needsLogin: true, items: [] }
+  }
+
+  const url = driver.buildSearchUrl(query)
+  // Inactive background tab so we never steal focus from the user.
   const tab = await chrome.tabs.create({ url, active: false })
   try {
     await waitForTabComplete(tab.id, 18000)
-    await delay(platform === "x" ? 3200 : 2500)
+    await delay(driver.id === "x" || driver.id === "xiaohongshu" || driver.id === "douyin" ? 3200 : 2500)
 
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
@@ -87,99 +271,77 @@ async function handleScout({ platform, query, maxResults = 8 }) {
     }).catch(() => undefined)
     await delay(1000)
 
-    if (platform === "youtube") {
-      const [{ result }] = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: (limit) => {
-          const out = []
-          const seen = new Set()
-          for (const el of document.querySelectorAll("ytd-video-renderer")) {
-            const link = el.querySelector("a#video-title")
-            if (!link) continue
-            const href = link.getAttribute("href") || ""
-            if (!href.startsWith("/watch")) continue
-            const fullUrl = "https://www.youtube.com" + href.split("&")[0]
-            if (seen.has(fullUrl)) continue
-            seen.add(fullUrl)
-            const title = (link.getAttribute("title") || link.textContent || "").trim()
-            const channel = (el.querySelector("ytd-channel-name a, #channel-name a")?.textContent || "").trim()
-            const metas = Array.from(el.querySelectorAll("#metadata-line span"))
-              .map((s) => (s.textContent || "").trim())
-              .filter(Boolean)
-            const snippet = (el.querySelector(".metadata-snippet-text, #description-text")?.textContent || "").trim()
-            if (title) {
-              out.push({
-                platform: "youtube",
-                title: title.slice(0, 200),
-                author: channel.slice(0, 100),
-                url: fullUrl,
-                snippet: snippet.slice(0, 320),
-                metricsText: metas[0] || "",
-                publishedText: metas[1] || "",
-              })
-            }
-            if (out.length >= limit) break
-          }
-          return out
-        },
-        args: [maxResults],
-      })
-      return {
-        platform: "youtube",
-        query,
-        needsLogin: false,
-        items: Array.isArray(result) ? result : [],
-      }
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: driver.extractSearchItems,
+      args: [maxResults],
+    })
+
+    if (result?.captchaDetected) {
+      return { platform: driver.id, query, needsLogin: false, captchaDetected: true, items: [] }
     }
+    if (result?.loginGate && (!result.items || result.items.length === 0)) {
+      return { platform: driver.id, query, needsLogin: true, items: [] }
+    }
+    return {
+      platform: driver.id,
+      query,
+      needsLogin: false,
+      captchaDetected: false,
+      items: Array.isArray(result?.items) ? result.items : [],
+    }
+  } finally {
+    if (tab?.id) {
+      await chrome.tabs.remove(tab.id).catch(() => undefined)
+    }
+  }
+}
+
+async function handleScoutProfile({ platform, profileUrl, handle, maxItems = 12 }) {
+  const driver = getDriver(platform)
+  if (!driver || !driver.extractProfilePosts) {
+    return {
+      platform: driver?.id || platform,
+      profileUrl,
+      needsLogin: false,
+      items: [],
+      error: `Profile scouting not supported for ${platform}`,
+    }
+  }
+
+  let targetUrl = (profileUrl || "").trim()
+  if (!targetUrl && handle) {
+    const clean = String(handle).trim().replace(/^@/, "")
+    if (driver.id === "youtube") targetUrl = `https://www.youtube.com/@${clean}/videos`
+    else if (driver.id === "x") targetUrl = `https://x.com/${clean}`
+    else if (driver.id === "xiaohongshu") targetUrl = `https://www.xiaohongshu.com/user/profile/${clean}`
+    else if (driver.id === "douyin") targetUrl = `https://www.douyin.com/user/${clean}`
+    else if (driver.id === "bilibili") targetUrl = `https://space.bilibili.com/${clean}/video`
+  }
+  if (!targetUrl) {
+    return { platform: driver.id, needsLogin: false, items: [], error: "Missing profileUrl or handle" }
+  }
+
+  const tab = await chrome.tabs.create({ url: targetUrl, active: false })
+  try {
+    await waitForTabComplete(tab.id, 18000)
+    await delay(2800)
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => window.scrollBy(0, 700),
+    }).catch(() => undefined)
+    await delay(900)
 
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: (limit) => {
-        const loginGate = Boolean(
-          location.pathname.startsWith("/i/flow/login") ||
-            location.pathname.startsWith("/login") ||
-            document.querySelector('[data-testid="loginButton"]'),
-        )
-        const out = []
-        const seen = new Set()
-        for (const art of document.querySelectorAll('article[data-testid="tweet"]')) {
-          const timeEl = art.querySelector("time")
-          const postLink = timeEl ? timeEl.closest("a") : art.querySelector('a[href*="/status/"]')
-          const href = postLink ? postLink.getAttribute("href") || "" : ""
-          if (!href.includes("/status/")) continue
-          const fullUrl = href.startsWith("http") ? href : "https://x.com" + href.split("?")[0]
-          if (seen.has(fullUrl)) continue
-          seen.add(fullUrl)
-          const text = (art.querySelector('[data-testid="tweetText"]')?.textContent || "").trim()
-          const userBlock = art.querySelector('[data-testid="User-Name"]')
-          const author = (userBlock?.textContent || "").replace(/\s+/g, " ").trim()
-          const publishedText = (timeEl?.getAttribute("datetime") || timeEl?.textContent || "").trim()
-          const replyLabel = art.querySelector('[data-testid="reply"]')?.getAttribute("aria-label") || ""
-          const likeLabel = art.querySelector('[data-testid="like"]')?.getAttribute("aria-label") || ""
-          if (text) {
-            out.push({
-              platform: "x",
-              title: text.slice(0, 120),
-              author: author.slice(0, 120),
-              url: fullUrl,
-              snippet: text.slice(0, 400),
-              publishedText,
-              metricsText: [replyLabel, likeLabel].filter(Boolean).join(" · ").slice(0, 120),
-            })
-          }
-          if (out.length >= limit) break
-        }
-        return { loginGate, items: out }
-      },
-      args: [maxResults],
+      func: driver.extractProfilePosts,
+      args: [maxItems],
     })
-    if (result?.loginGate && (!result.items || result.items.length === 0)) {
-      return { platform: "x", query, needsLogin: true, items: [] }
-    }
     return {
-      platform: "x",
-      query,
-      needsLogin: false,
+      platform: driver.id,
+      profileUrl: targetUrl,
+      needsLogin: Boolean(result?.loginGate && (!result.items || result.items.length === 0)),
+      captchaDetected: Boolean(result?.captchaDetected),
       items: Array.isArray(result?.items) ? result.items : [],
     }
   } finally {
@@ -190,6 +352,7 @@ async function handleScout({ platform, query, maxResults = 8 }) {
 }
 
 async function handleOpenReply({ platform, url, commentDraft }) {
+  const driver = getDriver(platform)
   const tab = await chrome.tabs.create({ url, active: true })
   if (tab.windowId) {
     await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined)
@@ -198,37 +361,135 @@ async function handleOpenReply({ platform, url, commentDraft }) {
   await delay(1800)
 
   const draft = (commentDraft || "").trim()
-  if (draft && tab.id) {
+  if (draft && tab.id && driver?.prefillReply) {
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: (plat, text) => {
-        if (plat === "youtube") {
-          const comments = document.querySelector("#comments")
-          if (comments) comments.scrollIntoView({ behavior: "smooth", block: "center" })
-          setTimeout(() => {
-            const placeholder = document.querySelector("#simplebox-placeholder")
-            if (placeholder) placeholder.click()
-            setTimeout(() => {
-              const box = document.querySelector('#contenteditable-root[contenteditable="true"]')
-              if (box) {
-                box.focus()
-                document.execCommand("insertText", false, text)
-              }
-            }, 600)
-          }, 800)
-        } else {
-          const box = document.querySelector('[data-testid="tweetTextarea_0"][contenteditable="true"]')
-          if (box) {
-            box.scrollIntoView({ behavior: "smooth", block: "center" })
-            box.focus()
-            document.execCommand("insertText", false, text)
-          }
-        }
-      },
-      args: [platform, draft],
+      func: driver.prefillReply,
+      args: [draft],
     }).catch(() => undefined)
   }
   return { opened: true, browser: "chrome" }
+}
+
+/**
+ * L1 Prefill Handoff ONLY:
+ * Opens platform upload/compose page in an active tab, optionally attaches local media via
+ * DataTransfer, fills title/body/tags, focuses the tab, and NEVER clicks Publish/Post/Send/Submit.
+ */
+async function handleOpenPublishPrefill(params = {}) {
+  const driver = getDriver(params.platform)
+  if (!driver) {
+    return {
+      opened: false,
+      platform: params.platform,
+      fileAttached: false,
+      fieldsFilled: [],
+      needsLogin: false,
+      captchaDetected: false,
+      error: `Unsupported platform: ${params.platform}`,
+    }
+  }
+
+  const tab = await chrome.tabs.create({ url: driver.uploadUrl, active: true })
+  if (tab.windowId) {
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined)
+  }
+  await waitForTabComplete(tab.id, 22000)
+  await delay(2200)
+
+  let fileAttached = false
+  let fileTooLargeForInline = false
+  if (params.mediaUrl) {
+    const attachRes = await attachMediaToTab(tab.id, {
+      mediaUrl: params.mediaUrl,
+      filename: params.filename,
+      mimeType: params.mimeType,
+    })
+    fileAttached = Boolean(attachRes.fileAttached)
+    fileTooLargeForInline = Boolean(attachRes.fileTooLargeForInline)
+    if (fileAttached) {
+      // Allow Studio/Creator upload pages to reveal title & description fields after file attach.
+      await delay(2500)
+    }
+  }
+
+  let prefillOut = { fieldsFilled: [], needsLogin: false, captchaDetected: false }
+  if (driver.prefillPublish) {
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: driver.prefillPublish,
+      args: [
+        {
+          title: params.title || "",
+          body: params.body || "",
+          tags: Array.isArray(params.tags) ? params.tags : [],
+          visibility: params.visibility || "",
+          extra: params.extra || {},
+        },
+      ],
+    }).catch(() => [{ result: prefillOut }])
+    if (result) prefillOut = result
+  }
+
+  return {
+    opened: true,
+    platform: driver.id,
+    fileAttached,
+    fileTooLargeForInline,
+    fieldsFilled: Array.isArray(prefillOut.fieldsFilled) ? prefillOut.fieldsFilled : [],
+    needsLogin: Boolean(prefillOut.needsLogin),
+    captchaDetected: Boolean(prefillOut.captchaDetected),
+    tabUrl: tab.url || driver.uploadUrl,
+  }
+}
+
+async function handleReadCreatorMetrics({ platform, analyticsUrl }) {
+  const driver = getDriver(platform)
+  const extractedAt = new Date().toISOString()
+  if (!driver || !driver.extractCreatorMetrics) {
+    return {
+      platform: driver?.id || platform,
+      needsLogin: false,
+      captchaDetected: false,
+      metrics: {},
+      posts: [],
+      extractedAt,
+      error: `Creator metrics not supported for ${platform}`,
+    }
+  }
+  const targetUrl = (analyticsUrl || driver.analyticsUrl || "").trim()
+  if (!targetUrl) {
+    return {
+      platform: driver.id,
+      needsLogin: false,
+      metrics: {},
+      posts: [],
+      extractedAt,
+      error: "Missing analyticsUrl",
+    }
+  }
+
+  const tab = await chrome.tabs.create({ url: targetUrl, active: false })
+  try {
+    await waitForTabComplete(tab.id, 20000)
+    await delay(3000)
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: driver.extractCreatorMetrics,
+    })
+    return {
+      platform: driver.id,
+      needsLogin: Boolean(result?.loginGate),
+      captchaDetected: Boolean(result?.captchaDetected),
+      metrics: result?.metrics && typeof result.metrics === "object" ? result.metrics : {},
+      posts: Array.isArray(result?.posts) ? result.posts : [],
+      extractedAt,
+    }
+  } finally {
+    if (tab?.id) {
+      await chrome.tabs.remove(tab.id).catch(() => undefined)
+    }
+  }
 }
 
 async function dispatchRpc(req) {
@@ -239,6 +500,12 @@ async function dispatchRpc(req) {
       return await handleScout(req.params || {})
     case "open_reply":
       return await handleOpenReply(req.params || {})
+    case "open_publish_prefill":
+      return await handleOpenPublishPrefill(req.params || {})
+    case "scout_profile":
+      return await handleScoutProfile(req.params || {})
+    case "read_creator_metrics":
+      return await handleReadCreatorMetrics(req.params || {})
     default:
       throw new Error(`Unknown RPC method: ${req.method}`)
   }
@@ -254,8 +521,9 @@ async function pollLoop() {
         const statusSnap = await checkPlatformStatus()
         const params = new URLSearchParams({
           cid: CLIENT_ID,
-          yt: statusSnap.youtube.signedIn ? "1" : "0",
-          x: statusSnap.x.signedIn ? "1" : "0",
+          yt: statusSnap.youtube?.signedIn ? "1" : "0",
+          x: statusSnap.x?.signedIn ? "1" : "0",
+          p: encodePlatformStatusParam(statusSnap.platforms),
         })
         const res = await fetch(`${BRIDGE_BASE}/poll?${params.toString()}`, {
           method: "GET",
@@ -277,7 +545,6 @@ async function pollLoop() {
         lastConnected = true
         const rpc = await res.json()
         if (rpc && rpc.id && rpc.method) {
-          // Execute asynchronously so we can reply cleanly
           try {
             const result = await dispatchRpc(rpc)
             await fetch(`${BRIDGE_BASE}/reply`, {
