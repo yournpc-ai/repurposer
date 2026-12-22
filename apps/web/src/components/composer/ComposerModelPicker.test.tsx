@@ -35,16 +35,16 @@ const ZH_LABELS: Record<string, string> = {
   "composer.modelPicker.mediaModels.music30.caption": "高质感编曲 · 适配镜头节奏",
   "composer.modelPicker.mediaModels.speech28Hd.desc": "自然韵律与多语旁白",
   "composer.modelPicker.mediaModels.speech28Hd.caption": "高清人声 · 支持声纹克隆",
-  "composer.modelPicker.cloudGroup": "Rookie 云端模型",
-  "composer.modelPicker.cliGroup": "本机订阅 · CLI（免 Key）",
-  "composer.modelPicker.localGroup": "本机 · 自有 API Key",
+  "composer.modelPicker.cloudGroup": "云端",
+  "composer.modelPicker.cliGroup": "本机订阅",
+  "composer.modelPicker.localGroup": "本机 Key",
   "composer.modelPicker.contextWindow": "上下文",
   "composer.modelPicker.chatCost": "对话消耗",
   "composer.modelPicker.extended": "增强思考",
-  "composer.modelPicker.freeChatCredits": "0 对话积分",
-  "composer.modelPicker.cliRate": "对话推理 0 积分 · 使用本机 CLI 订阅",
-  "composer.modelPicker.localKeyRate": "对话推理 0 积分 · 使用本机 Key",
-  "composer.modelPicker.manageLocal": "配置本机模型与订阅…",
+  "composer.modelPicker.freeChatCredits": "0 积分",
+  "composer.modelPicker.cliRate": "0 积分 · 本机订阅",
+  "composer.modelPicker.localKeyRate": "0 积分 · 本机 Key",
+  "composer.modelPicker.manageLocal": "管理本机模型…",
   "composer.reasoningEffort.title": "思考深度",
   "composer.reasoningEffort.options.low.label": "极速",
   "composer.reasoningEffort.options.medium.label": "均衡",
@@ -60,7 +60,7 @@ vi.mock("react-i18next", () => ({
     t: (key: string, opts?: Record<string, unknown>) => {
       if (key === "composer.modelPicker.rate") return `${opts?.price} / 1M`
       if (key === "composer.modelPicker.creditRate") return `${opts?.credits} 积分 / 百万输出 tokens`
-      if (key === "composer.modelPicker.cliQuotaRate") return `0 对话积分 · 5h 剩 ${opts?.fiveHour}% · 周剩 ${opts?.weekly}%`
+      if (key === "composer.modelPicker.cliQuotaRate") return `0 积分 · 5h 剩 ${opts?.fiveHour}% · 周剩 ${opts?.weekly}%`
       if (key === "composer.modelPicker.leftPct") return `剩余 ${opts?.pct}%`
       return ZH_LABELS[key] ?? key
     },
@@ -382,7 +382,7 @@ describe("ComposerModelPicker", () => {
     mouseEnter(screen.getByRole("option", { name: /GPT-5\.2/ }))
     const flyout = document.querySelector("[data-ui-mdpc-flyout]") as HTMLElement
     expect(flyout).toBeTruthy()
-    expect(flyout.textContent).toContain("Rookie 云端模型")
+    expect(flyout.textContent).toContain("云端")
     expect(flyout.textContent).toContain("400K")
     expect(flyout.textContent).toContain("$18 / 1M")
     expect(screen.getByRole("switch", { name: "增强思考" }).getAttribute("aria-checked")).toBe("true")
@@ -454,12 +454,16 @@ describe("ComposerModelPicker", () => {
     // Still renders all 4 unified tabs
     expect(screen.getAllByRole("tab")).toHaveLength(4)
 
-    // Local groups appear inside Chat tab
-    expect(screen.getByText("Rookie 云端模型")).toBeTruthy()
-    expect(screen.getByText("本机订阅 · CLI（免 Key）")).toBeTruthy()
-    expect(screen.getByText("本机 · 自有 API Key")).toBeTruthy()
+    // Local subscription appears first, followed by BYOK, then Cloud inside Chat tab
+    const chatGroups = Array.from(document.querySelectorAll('[data-section-id="chat"] [data-group-id]')).map(
+      (el) => el.getAttribute("data-group-id"),
+    )
+    expect(chatGroups).toEqual(["cli", "byok", "cloud"])
+    expect(screen.getByText("本机订阅")).toBeTruthy()
+    expect(screen.getByText("本机 Key")).toBeTruthy()
+    expect(screen.getByText("云端")).toBeTruthy()
     expect(screen.getByText("72%")).toBeTruthy()
-    expect(screen.getByRole("button", { name: "配置本机模型与订阅…" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "管理本机模型…" })).toBeTruthy()
 
     // Hovering CLI model shows live quota windows, refresh button, and only CLI-supported efforts
     mouseEnter(screen.getByRole("option", { name: /Claude Sonnet 4\.6/ }))
@@ -467,7 +471,7 @@ describe("ComposerModelPicker", () => {
     expect(flyout.textContent).toContain("Claude Code CLI")
     expect(flyout.textContent).toContain("Claude Code 额度")
     expect(flyout.textContent).toContain("剩余 72%")
-    expect(flyout.textContent).toContain("0 对话积分")
+    expect(flyout.textContent).toContain("0 积分")
     expect(screen.queryByRole("button", { name: "极限" })).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "重新扫描" }))
     expect(refreshLocalModels).toHaveBeenCalledWith(true)

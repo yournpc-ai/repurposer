@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next"
 
 import { LogoMark } from "@/components/LogoMark"
 import { IconButton } from "@/components/ui/icon-button-clean"
-import { ChevronRight, Clock, Folder, FolderOpen, Home, Layers, Library, PanelLeft, SlidersHorizontal } from "@/components/ui/icons"
+import { ChevronRight, Clock, Folder, FolderOpen, Home, Layers, Library, PanelLeft } from "@/components/ui/icons"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { cn } from "@/lib/utils"
 
@@ -76,7 +76,6 @@ export function StudioNavigation({
   const navItems = [
     { to: "/home" as const, label: t("nav.home"), Icon: Home },
     { to: "/assets" as const, label: t("nav.assets"), Icon: Library },
-    { to: "/presets" as const, label: t("nav.presets"), Icon: SlidersHorizontal },
     ...(desktopMode
       ? [
           { to: "/automations" as const, label: t("nav.automations"), Icon: Clock },

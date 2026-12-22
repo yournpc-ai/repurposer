@@ -819,46 +819,51 @@ export function ModelPicker({
             }}
           >
             {hasTabs
-              ? effectiveSections.map((section) => (
-                  <div
-                    key={section.id}
-                    className="ui-mdpc__section"
-                    data-section-id={section.id}
-                    ref={(el) => {
-                      sectionRefs.current[section.id] = el;
-                    }}
-                  >
-                    <div className="ui-mdpc__sec-head" aria-hidden="true">
-                      {section.label}
+              ? effectiveSections.map((section, sectionIndex) => {
+                  const hideFirstSecHead = sectionIndex === 0 && Boolean(section.groups[0]?.label);
+                  return (
+                    <div
+                      key={section.id}
+                      className="ui-mdpc__section"
+                      data-section-id={section.id}
+                      ref={(el) => {
+                        sectionRefs.current[section.id] = el;
+                      }}
+                    >
+                      {!hideFirstSecHead && (
+                        <div className="ui-mdpc__sec-head" aria-hidden="true">
+                          {section.label}
+                        </div>
+                      )}
+                      {section.groups.map((group) => (
+                        <div key={group.id} className="ui-mdpc__group-wrap" data-group-id={group.id}>
+                          {group.label && (
+                            <div className="ui-mdpc__sub-head" aria-hidden="true">
+                              {group.label}
+                            </div>
+                          )}
+                          {group.models.map((m) => {
+                            const row = flatRows[rowCursor++];
+                            if (!row) return null;
+                            return (
+                              <Option
+                                key={row.key}
+                                model={m}
+                                index={row.index}
+                                optionId={`${uid}-opt-${row.index}`}
+                                selected={row.selected}
+                                active={row.index === safeActive}
+                                lit={row.index === litRow?.index}
+                                onPoint={onPoint}
+                                onPick={onPick}
+                              />
+                            );
+                          })}
+                        </div>
+                      ))}
                     </div>
-                    {section.groups.map((group) => (
-                      <div key={group.id} className="ui-mdpc__group-wrap" data-group-id={group.id}>
-                        {group.label && (
-                          <div className="ui-mdpc__sub-head" aria-hidden="true">
-                            {group.label}
-                          </div>
-                        )}
-                        {group.models.map((m) => {
-                          const row = flatRows[rowCursor++];
-                          if (!row) return null;
-                          return (
-                            <Option
-                              key={row.key}
-                              model={m}
-                              index={row.index}
-                              optionId={`${uid}-opt-${row.index}`}
-                              selected={row.selected}
-                              active={row.index === safeActive}
-                              lit={row.index === litRow?.index}
-                              onPoint={onPoint}
-                              onPick={onPick}
-                            />
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                ))
+                  );
+                })
               : flatRows.map((row) => (
                   <Option
                     key={row.key}

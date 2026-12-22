@@ -2,8 +2,8 @@ import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { QuotaDonutRing, QuotaWindowRow } from "@/components/composer/DesktopModelPicker"
-import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
-import { RefreshCw } from "@/components/ui/icons"
+import { detectModelBrand, ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
+import { Film, Image, Mic, Music2, RefreshCw } from "@/components/ui/icons"
 import {
   ModelPicker,
   type ModelEffort,
@@ -426,19 +426,11 @@ export function ComposerModelPicker({
         })
     : []
 
-  const allChatModels = [...cloudModels, ...cliModels, ...byokModels]
+  const allChatModels = [...cliModels, ...byokModels, ...cloudModels]
   const hasLocalModels = cliModels.length > 0 || byokModels.length > 0
 
   const chatGroups: PickerGroup[] = hasLocalModels
     ? [
-        {
-          id: "cloud",
-          label: t("composer.modelPicker.cloudGroup"),
-          selectedId: model,
-          onSelect: selectModel,
-          closeOnPick: true,
-          models: cloudModels,
-        },
         ...(cliModels.length > 0
           ? [
               {
@@ -463,6 +455,14 @@ export function ComposerModelPicker({
               },
             ]
           : []),
+        {
+          id: "cloud",
+          label: t("composer.modelPicker.cloudGroup"),
+          selectedId: model,
+          onSelect: selectModel,
+          closeOnPick: true,
+          models: cloudModels,
+        },
       ]
     : [
         {
@@ -481,13 +481,36 @@ export function ComposerModelPicker({
     return fallbackId ? [{ id: fallbackId, label: fallbackId, provider: "" }] : []
   }
 
-  const toMediaPickerModel = (option: MediaModelOption): PickerModel => {
+  const renderMediaIcon = (option: MediaModelOption, kind: MediaModality) => {
+    const lower = option.id.toLowerCase()
+    const inferredProvider =
+      option.provider ||
+      (lower.includes("gpt") ? "openai" : "") ||
+      (lower.includes("minimax") ||
+      lower.startsWith("h3-") ||
+      lower === "image-01" ||
+      lower.startsWith("music-") ||
+      lower.startsWith("speech-")
+        ? "minimax"
+        : "")
+    const brand = detectModelBrand(option.id, inferredProvider)
+    if (brand !== "generic") {
+      return <ModelBrandIcon model={option.id} provider={inferredProvider} className="size-3.5" />
+    }
+    if (kind === "video") return <Film className="size-3.5 text-foreground/80" />
+    if (kind === "image") return <Image className="size-3.5 text-foreground/80" />
+    if (kind === "music") return <Music2 className="size-3.5 text-foreground/80" />
+    return <Mic className="size-3.5 text-foreground/80" />
+  }
+
+  const toMediaPickerModel = (option: MediaModelOption, kind: MediaModality): PickerModel => {
     const profile = MEDIA_MODEL_PROFILES[option.id]
+    const icon = renderMediaIcon(option, kind)
     if (profile) {
       return {
         id: option.id,
         name: option.label,
-        icon: profile.icon,
+        icon,
         description: t(profile.descKey),
         caption: t(profile.captionKey),
         speed: profile.speed,
@@ -499,7 +522,7 @@ export function ComposerModelPicker({
     return {
       id: option.id,
       name: option.label,
-      icon: initialGlyph(option.label),
+      icon,
       description: fallback,
       caption: fallback,
     }
@@ -510,10 +533,10 @@ export function ComposerModelPicker({
   const activeMusic = mediaModels?.music ?? catalog.media.music
   const activeVoice = mediaModels?.voice ?? catalog.media.voice
 
-  const videoModels = resolveMediaOptions("video").map(toMediaPickerModel)
-  const imageModels = resolveMediaOptions("image").map(toMediaPickerModel)
-  const musicModels = resolveMediaOptions("music").map(toMediaPickerModel)
-  const voiceModels = resolveMediaOptions("voice").map(toMediaPickerModel)
+  const videoModels = resolveMediaOptions("video").map((o) => toMediaPickerModel(o, "video"))
+  const imageModels = resolveMediaOptions("image").map((o) => toMediaPickerModel(o, "image"))
+  const musicModels = resolveMediaOptions("music").map((o) => toMediaPickerModel(o, "music"))
+  const voiceModels = resolveMediaOptions("voice").map((o) => toMediaPickerModel(o, "voice"))
 
   const sections: PickerSection[] = [
     {
