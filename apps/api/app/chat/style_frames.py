@@ -78,10 +78,21 @@ async def presented_frame(db, project, sid, *, conversation_id=None, lock=False)
     opening = await db.get(Message, opening_id, with_for_update=lock, populate_existing=lock)
     if (
         not opening
-        or opening.turn_state != "settled"
+        or opening.turn_state not in ("settled", "in_flight")
         or (conversation_id and opening.conversation_id != conversation_id)
     ):
         raise ValueError("Frame unavailable.")
+    if opening.turn_state == "in_flight":
+        live = (opening.intent or {}).get("live_proposal")
+        if (
+            isinstance(live, dict)
+            and live.get("project_id") == str(project.id)
+            and live.get("work_id") == meta["work_id"]
+            and live.get("base_version_id") == meta["base_version_id"]
+            and frame.model_dump(mode="json") in (live.get("frames") or [])
+        ):
+            return snap, opening, args
+        raise ValueError("This frame has not been presented.")
     proposals = await db.scalars(
         select(Message).where(
             Message.conversation_id == opening.conversation_id,

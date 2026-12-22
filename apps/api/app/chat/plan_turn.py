@@ -1602,6 +1602,20 @@ class PlanTurn:
         self.unpublished_frame = None
         self.unpublished_frames = []
         self._missing_document = False
+        project = getattr(self, "project", None)
+        await self._persist_live_proposal(
+            {
+                "project_id": str(project.id) if project else None,
+                "work_id": str(review.basis.work_id) if review else None,
+                "base_version_id": str(review.version_id) if review and review.version_id else None,
+                "block": {
+                    **block,
+                    "review_scope": params.review_scope,
+                    **({"frames": material["frames"]} if material["frames"] else {}),
+                },
+                "frames": material["frames"],
+            }
+        )
         receipt = {
             "ok": True, "document_id": doc_id, "document_link": link,
             "awaiting_approval": params.awaiting_approval, "review_scope": params.review_scope,
@@ -1635,6 +1649,42 @@ class PlanTurn:
                     if _prefers_zh(self.text) else "The still could not be rendered. This draft is text only.")
             text = f"{text}\n\n{note}"
         return text
+
+    async def _persist_live_proposal(self, live_proposal: dict[str, Any]) -> None:
+        """Persist validated proposal metadata on the opening row right after submit_proposal
+        so SSE streams the director script and style frames BEFORE the closing reply starts
+        typewriting (eliminating mid-paragraph CoverFlow pop-in)."""
+        turn_id = getattr(self, "turn_id", None)
+        if turn_id is None:
+            return
+        try:
+            from app.models.database import AsyncSessionLocal
+
+            async with AsyncSessionLocal() as prop_db:
+                await prop_db.execute(text("SET LOCAL lock_timeout = '3s'"))
+                opening = (
+                    await prop_db.execute(
+                        select(Message)
+                        .where(Message.id == self.turn_id)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if (
+                    opening is None
+                    or opening.turn_state != "in_flight"
+                    or bool((opening.intent or {}).get("stop_requested_at"))
+                ):
+                    return
+                opening_intent = dict(opening.intent or {})
+                from app.chat.service import alloc_message_seq
+                opening_intent["revision_seq"] = await alloc_message_seq(opening.conversation_id, prop_db)
+                opening_intent["live_proposal"] = live_proposal
+                opening.intent = opening_intent
+                await prop_db.commit()
+            if self.on_row_append:
+                await self.on_row_append(opening)
+        except Exception:
+            logger.warning("plan_turn_persist_live_proposal_failed", turn_id=str(self.turn_id), exc_info=True)
 
     async def _persist_live_steps(self, steps: list[dict[str, str]]) -> None:
         """Persist mid-turn checklist updates on an independent short transaction so refreshes keep live progress."""

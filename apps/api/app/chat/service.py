@@ -2124,7 +2124,9 @@ async def settle_streamed_prose(db, opening, reply):
     first_token = partials.scalars().first()
     if first_token is not None and reply is not None:
         reply.intent = {**(reply.intent or {}), "reply_started_at": first_token.isoformat()}
-    opening.intent = {**(opening.intent or {}), "revision_seq": await alloc_message_seq(opening.conversation_id, db)}
+    opening_intent = {**(opening.intent or {}), "revision_seq": await alloc_message_seq(opening.conversation_id, db)}
+    opening_intent.pop("live_proposal", None)
+    opening.intent = opening_intent
 
 
 async def persist_interim_prose(
