@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
@@ -98,6 +98,7 @@ export function PublishHubSection({
   )
   const [draftCopies, setDraftCopies] = useState<EditableDraftCopy[]>([])
   const [generating, setGenerating] = useState(false)
+  const draftsSectionRef = useRef<HTMLDivElement | null>(null)
   const [savingBatch, setSavingBatch] = useState(false)
   const [savingPrefillPlatform, setSavingPrefillPlatform] =
     useState<SocialPlatformId | null>(null)
@@ -136,7 +137,9 @@ export function PublishHubSection({
   }
 
   const handleGenerateCopies = async () => {
-    if (!sourceTitle.trim() || !sourceSummary.trim()) {
+    const cleanTitle = sourceTitle.trim()
+    const cleanSummary = sourceSummary.trim() || cleanTitle
+    if (!cleanTitle) {
       toast.error(t("ops.publish.titleAndSummaryRequired"))
       return
     }
@@ -145,16 +148,22 @@ export function PublishHubSection({
       return
     }
     setGenerating(true)
+    const startedAt = Date.now()
     try {
       const lang: "zh" | "en" = i18n.language.startsWith("zh") ? "zh" : "en"
       const generated: DesktopGeneratedPlatformCopy[] = await ops.generatePlatformCopies({
-        sourceTitle: sourceTitle.trim(),
-        sourceSummary: sourceSummary.trim(),
+        sourceTitle: cleanTitle,
+        sourceSummary: cleanSummary,
         platforms: selectedPlatforms,
         profileId: activeProfileId,
         baseTags: parseTagsInput(baseTagsText),
         language: lang,
       })
+      const minSpinMs = typeof window !== "undefined" && !import.meta.env.VITEST ? 320 : 0
+      const remaining = minSpinMs - (Date.now() - startedAt)
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining))
+      }
       setDraftCopies(
         generated.map((item) => ({
           platform: item.platform,
@@ -165,6 +174,11 @@ export function PublishHubSection({
         })),
       )
       toast.success(t("ops.publish.generatedSuccess", { count: generated.length }))
+      if (typeof window !== "undefined") {
+        requestAnimationFrame(() => {
+          draftsSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" })
+        })
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
     } finally {
@@ -488,7 +502,7 @@ export function PublishHubSection({
 
       {/* Editable Generated Copies */}
       {draftCopies.length > 0 ? (
-        <div className="flex flex-col gap-3">
+        <div ref={draftsSectionRef} className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-[14px] font-semibold text-foreground">

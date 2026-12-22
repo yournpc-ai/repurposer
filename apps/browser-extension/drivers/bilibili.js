@@ -165,12 +165,49 @@ export const bilibiliDriver = {
     return { fieldsFilled, needsLogin: false, captchaDetected: false, fileInputFound }
   },
 
-  extractCreatorMetrics() {
+  async extractCreatorMetrics() {
     if (location.hostname.includes("passport.bilibili.com")) {
       return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
     }
     if (document.querySelector('.geetest_panel, .geetest_widget')) {
       return { loginGate: false, captchaDetected: true, metrics: {}, posts: [] }
+    }
+
+    // Read-only same-origin fetch inside the logged-in creator tab (cookies never leave Chrome).
+    try {
+      const apiRes = await fetch("/x/web/archives?status=pubed&pn=1&ps=15", {
+        method: "GET",
+        credentials: "include",
+      })
+      if (apiRes.ok) {
+        const data = await apiRes.json().catch(() => null)
+        if (data && data.code === -101) {
+          return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
+        }
+        const arcs = Array.isArray(data?.data?.arc_audits) ? data.data.arc_audits : []
+        if (arcs.length > 0) {
+          const apiPosts = arcs.slice(0, 20).map((row) => {
+            const arc = row?.Archive || {}
+            const st = row?.stat || {}
+            const bvid = arc?.bvid || ""
+            const url = bvid ? `https://www.bilibili.com/video/${bvid}` : undefined
+            const title = String(arc?.title || "B站稿件").replace(/\s+/g, " ").trim().slice(0, 160)
+            return {
+              title,
+              postUrl: url,
+              url,
+              views: typeof st.view === "number" ? st.view : 0,
+              likes: typeof st.like === "number" ? st.like : 0,
+              bookmarks: typeof st.favorite === "number" ? st.favorite : 0,
+              comments: typeof st.reply === "number" ? st.reply : 0,
+              shares: typeof st.share === "number" ? st.share : 0,
+            }
+          })
+          return { loginGate: false, captchaDetected: false, metrics: {}, posts: apiPosts }
+        }
+      }
+    } catch {
+      // Fall through to DOM extraction below.
     }
     const parseNum = (raw) => {
       if (typeof raw === "number" && Number.isFinite(raw)) return Math.round(raw)

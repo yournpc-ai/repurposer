@@ -211,9 +211,12 @@ export const xiaohongshuDriver = {
     return { fieldsFilled, needsLogin: false, captchaDetected: false, fileInputFound }
   },
 
-  extractCreatorMetrics() {
+  async extractCreatorMetrics() {
     const bodyText = (document.body?.innerText || "").slice(0, 2000)
-    if (location.pathname.includes("/login") || document.querySelector(".login-box")) {
+    if (
+      location.pathname.includes("/login") ||
+      document.querySelector(".login-box, .login-container, .qrcode-wrapper")
+    ) {
       return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
     }
     if (
@@ -221,6 +224,44 @@ export const xiaohongshuDriver = {
       /请完成安全验证|拖动滑块/.test(bodyText)
     ) {
       return { loginGate: false, captchaDetected: true, metrics: {}, posts: [] }
+    }
+
+    // Read-only same-origin fetch inside the logged-in creator tab (cookies never leave Chrome).
+    try {
+      const apiRes = await fetch("/api/galaxy/creator/note/user/posted?tab=0&page=0", {
+        method: "GET",
+        credentials: "include",
+      })
+      if (apiRes.status === 401 || apiRes.status === 403) {
+        return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
+      }
+      if (apiRes.ok) {
+        const data = await apiRes.json().catch(() => null)
+        if (data && data.code === -100) {
+          return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
+        }
+        const notes = Array.isArray(data?.data?.notes) ? data.data.notes : []
+        if (notes.length > 0) {
+          const apiPosts = notes.slice(0, 20).map((note) => {
+            const id = note?.id || note?.note_id || ""
+            const url = id ? `https://www.xiaohongshu.com/explore/${id}` : undefined
+            const title = String(note?.display_title || note?.title || "小红书笔记").replace(/\s+/g, " ").trim().slice(0, 160)
+            return {
+              title,
+              postUrl: url,
+              url,
+              views: typeof note?.view_count === "number" ? note.view_count : 0,
+              likes: typeof note?.likes === "number" ? note.likes : 0,
+              bookmarks: typeof note?.collected_count === "number" ? note.collected_count : 0,
+              comments: typeof note?.comments_count === "number" ? note.comments_count : 0,
+              shares: typeof note?.shared_count === "number" ? note.shared_count : 0,
+            }
+          })
+          return { loginGate: false, captchaDetected: false, metrics: {}, posts: apiPosts }
+        }
+      }
+    } catch {
+      // Fall through to DOM extraction below.
     }
     const parseNum = (raw) => {
       if (typeof raw === "number" && Number.isFinite(raw)) return Math.round(raw)

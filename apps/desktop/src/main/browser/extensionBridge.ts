@@ -481,6 +481,12 @@ export class ExtensionBridgeServer {
 
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${this.actualPort}`)
 
+    if (req.method === "GET" && url.pathname === "/ping") {
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders })
+      res.end(JSON.stringify({ ok: true, connected: true }))
+      return
+    }
+
     if (req.method === "GET" && url.pathname.startsWith("/media/")) {
       const token = url.pathname.slice("/media/".length)
       if (!MEDIA_TOKEN_RE.test(token)) {

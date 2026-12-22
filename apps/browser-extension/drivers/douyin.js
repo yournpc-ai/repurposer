@@ -187,9 +187,15 @@ export const douyinDriver = {
     return { fieldsFilled, needsLogin: false, captchaDetected: false, fileInputFound }
   },
 
-  extractCreatorMetrics() {
+  async extractCreatorMetrics() {
     const bodyText = (document.body?.innerText || "").slice(0, 2000)
-    if (location.pathname.includes("/login") || document.querySelector('[class*="login-panel"]')) {
+    if (
+      location.pathname.includes("/login") ||
+      location.pathname === "/creator-micro/home" ||
+      location.hostname.includes("sso.douyin.com") ||
+      document.querySelector('[class*="login-panel"], .login-qrcode, [class*="qrcode-login"]') ||
+      (/扫码登录|手机登录|短信登录/.test(bodyText) && !/作品管理|视频管理|全部作品/.test(bodyText))
+    ) {
       return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
     }
     if (
@@ -197,6 +203,42 @@ export const douyinDriver = {
       /请完成安全验证|拖动滑块/.test(bodyText)
     ) {
       return { loginGate: false, captchaDetected: true, metrics: {}, posts: [] }
+    }
+
+    // Read-only same-origin fetch inside the logged-in creator tab (cookies never leave Chrome).
+    try {
+      const apiRes = await fetch(
+        "/janus/douyin/creator/pc/work_list?status=0&count=15&max_cursor=0&scene=star_atlas&device_platform=android&aid=1128",
+        { method: "GET", credentials: "include" },
+      )
+      if (apiRes.ok) {
+        const data = await apiRes.json().catch(() => null)
+        if (data && (data.status_code === 8 || data.status_code === 2151)) {
+          return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
+        }
+        const list = Array.isArray(data?.aweme_list) ? data.aweme_list : []
+        if (list.length > 0) {
+          const apiPosts = list.slice(0, 20).map((item) => {
+            const st = item?.statistics || {}
+            const id = item?.aweme_id || item?.item_id || ""
+            const url = id ? `https://www.douyin.com/video/${id}` : undefined
+            const title = String(item?.item_title || item?.desc || "抖音作品").replace(/\s+/g, " ").trim().slice(0, 160)
+            return {
+              title,
+              postUrl: url,
+              url,
+              views: typeof st.play_count === "number" ? st.play_count : 0,
+              likes: typeof st.digg_count === "number" ? st.digg_count : 0,
+              bookmarks: typeof st.collect_count === "number" ? st.collect_count : 0,
+              comments: typeof st.comment_count === "number" ? st.comment_count : 0,
+              shares: typeof st.share_count === "number" ? st.share_count : 0,
+            }
+          })
+          return { loginGate: false, captchaDetected: false, metrics: {}, posts: apiPosts }
+        }
+      }
+    } catch {
+      // Fall through to DOM extraction below.
     }
     const parseNum = (raw) => {
       if (typeof raw === "number" && Number.isFinite(raw)) return Math.round(raw)

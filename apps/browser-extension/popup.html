@@ -4,31 +4,223 @@
   <meta charset="utf-8" />
   <title>Rookie Browser Companion</title>
   <style>
-    *{box-sizing:border-box}
-    [hidden]{display:none !important}
-    body{margin:0;width:336px;padding:14px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Roboto,sans-serif;background:#fff;color:#111827;font-size:12.5px;overflow-x:hidden}
-    .head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
-    .title{font-weight:600;font-size:14px;min-width:0}
-    .badge{font-size:10.5px;padding:2px 8px;border-radius:999px;font-weight:500;white-space:nowrap;flex-shrink:0}
-    .ok{background:#dcfce7;color:#166534}
-    .off{background:#f3f4f6;color:#6b7280}
-    .section{font-size:11px;font-weight:600;color:#6b7280;margin:8px 0 6px;letter-spacing:.02em}
-    .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-    .cell{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;padding:6px 8px;border:1px solid #e5e7eb;border-radius:8px;background:#fafafa}
-    .name{font-weight:500;font-size:12px;color:#1f2937;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .dot{width:8px;height:8px;border-radius:999px;flex-shrink:0}
-    .dot.ok{background:#16a34a}
-    .dot.off{background:#d1d5db}
-    .note{font-size:11px;line-height:1.5;color:#6b7280;margin:10px 0 0;padding-top:8px;border-top:1px solid #f3f4f6;overflow-wrap:break-word;word-break:break-word}
-    .status-row{display:flex;align-items:center;gap:7px;width:100%;margin-top:8px;padding:7px 10px;border:1px solid #bbf7d0;border-radius:8px;background:#f0fdf4;color:#166534;font-size:11.5px;font-weight:500;line-height:1.4;overflow-wrap:break-word}
-    button{width:100%;margin-top:8px;padding:7px 10px;border:1px solid #e5e7eb;border-radius:8px;background:#f9fafb;color:#111827;font-size:12px;font-weight:500;cursor:pointer;line-height:1.4;white-space:normal}
-    button:hover{background:#f3f4f6}
+    :root {
+      --aui-bg: #ffffff;
+      --aui-surface: #f8f8f9;
+      --aui-surface-hover: #f2f2f4;
+      --aui-ink: #111113;
+      --aui-muted: #6e6e73;
+      --aui-border: rgba(17, 17, 19, 0.09);
+      --aui-border-strong: rgba(17, 17, 19, 0.18);
+      --aui-ring: rgba(17, 17, 19, 0.22);
+      --aui-radius-sm: 5px;
+      --aui-radius: 7px;
+      --aui-radius-lg: 10px;
+      --aui-ok-bg: rgba(22, 121, 77, 0.09);
+      --aui-ok-border: rgba(22, 121, 77, 0.22);
+      --aui-ok-fg: #146c43;
+      --aui-ok-dot: #16a34a;
+      --aui-off-dot: rgba(17, 17, 19, 0.18);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --aui-bg: #141416;
+        --aui-surface: #1c1c1f;
+        --aui-surface-hover: #252529;
+        --aui-ink: #f4f4f6;
+        --aui-muted: #9a9aa2;
+        --aui-border: rgba(255, 255, 255, 0.1);
+        --aui-border-strong: rgba(255, 255, 255, 0.2);
+        --aui-ring: rgba(255, 255, 255, 0.24);
+        --aui-ok-bg: rgba(74, 222, 128, 0.1);
+        --aui-ok-border: rgba(74, 222, 128, 0.22);
+        --aui-ok-fg: #86efac;
+        --aui-ok-dot: #4ade80;
+        --aui-off-dot: rgba(255, 255, 255, 0.2);
+      }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    body {
+      margin: 0;
+      width: 336px;
+      padding: 14px;
+      overflow-x: hidden;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--aui-bg);
+      color: var(--aui-ink);
+      font-size: 12.5px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      font-size: 13.5px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-mark {
+      width: 18px;
+      height: 18px;
+      border-radius: var(--aui-radius-sm);
+      background: var(--aui-ink);
+      color: var(--aui-bg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .section {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--aui-muted);
+      margin: 10px 0 6px;
+      letter-spacing: 0.01em;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .cell {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+      padding: 7px 10px;
+      border: 1px solid var(--aui-border);
+      border-radius: var(--aui-radius);
+      background: var(--aui-surface);
+    }
+
+    .name {
+      font-weight: 500;
+      font-size: 12px;
+      color: var(--aui-ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .dot.ok { background: var(--aui-ok-dot); }
+    .dot.off { background: var(--aui-off-dot); }
+
+    .note {
+      font-size: 11px;
+      line-height: 1.5;
+      color: var(--aui-muted);
+      margin: 12px 0 0;
+      padding-top: 10px;
+      border-top: 1px solid var(--aui-border);
+      overflow-wrap: break-word;
+      white-space: normal;
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      width: 100%;
+      margin-top: 10px;
+      padding: 8px 12px;
+      border: 1px solid var(--aui-ok-border);
+      border-radius: var(--aui-radius);
+      background: var(--aui-ok-bg);
+      color: var(--aui-ok-fg);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      width: 100%;
+      height: 34px;
+      margin-top: 10px;
+      padding: 0 12px;
+      border: 1px solid var(--aui-border-strong);
+      border-radius: var(--aui-radius);
+      background: var(--aui-surface);
+      color: var(--aui-ink);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--aui-surface-hover);
+      border-color: var(--aui-border-strong);
+    }
+
+    .btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--aui-ring);
+    }
+
+    .btn:disabled {
+      opacity: 0.65;
+      cursor: default;
+    }
+
+    .spinner {
+      width: 12px;
+      height: 12px;
+      border: 1.5px solid var(--aui-border-strong);
+      border-top-color: var(--aui-ink);
+      border-radius: 999px;
+      animation: spin 650ms linear infinite;
+      flex-shrink: 0;
+    }
+
+    .hint {
+      margin: 6px 0 0;
+      font-size: 11px;
+      color: var(--aui-muted);
+      text-align: center;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
   </style>
 </head>
 <body>
   <div class="head">
-    <span class="title">Rookie Companion</span>
-    <span id="bridge" class="badge off">检测中...</span>
+    <span class="brand">
+      <span class="brand-mark">R</span>
+      <span>Rookie Companion</span>
+    </span>
   </div>
 
   <div class="section">海外平台</div>
@@ -48,11 +240,19 @@
   </div>
 
   <p class="note">仅做只读巡检与预填，绝不自动点击发布/发送；Cookie 永不离开 Chrome。</p>
-  <div id="connected-status" class="status-row" hidden>
+
+  <div id="connected-status" class="status-bar" hidden>
     <span class="dot ok"></span>
     <span>已连接 Rookie Desktop · 实时协同中</span>
   </div>
-  <button id="reconnect" type="button">重新连接 Rookie Desktop</button>
+
+  <button id="reconnect" class="btn" type="button" hidden>
+    <span id="reconnect-spinner" class="spinner" hidden></span>
+    <span id="reconnect-label">重新连接 Rookie Desktop</span>
+  </button>
+
+  <p id="reconnect-hint" class="hint" hidden></p>
+
   <script src="popup.js"></script>
 </body>
 </html>

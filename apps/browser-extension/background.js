@@ -531,11 +531,30 @@ async function handleReadCreatorMetrics({ platform, analyticsUrl }) {
   const tab = await chrome.tabs.create({ url: targetUrl, active: false })
   try {
     await waitForTabComplete(tab.id, 20000)
-    await delay(3000)
-    const [{ result }] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: driver.extractCreatorMetrics,
-    })
+    await delay(2200)
+    let result = null
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt === 1) {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => window.scrollBy(0, 420),
+        }).catch(() => undefined)
+        await delay(800)
+      }
+      const injected = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: driver.extractCreatorMetrics,
+      }).catch(() => [{ result: null }])
+      result = injected?.[0]?.result ?? result
+      if (
+        result?.loginGate ||
+        result?.captchaDetected ||
+        (Array.isArray(result?.posts) && result.posts.length > 0)
+      ) {
+        break
+      }
+      if (attempt < 3) await delay(1500)
+    }
     const rawPosts = Array.isArray(result?.posts) ? result.posts : []
     const normalizedPosts = rawPosts.map((p) => ({
       ...p,
@@ -576,6 +595,27 @@ async function dispatchRpc(req) {
   }
 }
 
+let pollAbortController = null
+
+async function pingBridge(timeoutMs = 1500) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/ping`, {
+      method: "GET",
+      headers: { "X-Rookie-Extension": "1" },
+      signal: controller.signal,
+    })
+    lastConnected = res.ok
+    return lastConnected
+  } catch {
+    lastConnected = false
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function pollLoop() {
   if (polling) return
   polling = true
@@ -590,10 +630,13 @@ async function pollLoop() {
           x: statusSnap.x?.signedIn ? "1" : "0",
           p: encodePlatformStatusParam(statusSnap.platforms),
         })
+        pollAbortController = new AbortController()
         const res = await fetch(`${BRIDGE_BASE}/poll?${params.toString()}`, {
           method: "GET",
           headers: { "X-Rookie-Extension": "1" },
+          signal: pollAbortController.signal,
         })
+        pollAbortController = null
         if (res.status === 204) {
           lastConnected = true
           // Guard against tight spin loops if a server ever returns 204 immediately.
@@ -636,12 +679,17 @@ async function pollLoop() {
             }).catch(() => undefined)
           }
         }
-      } catch {
+      } catch (err) {
+        pollAbortController = null
+        if (err && err.name === "AbortError") {
+          continue
+        }
         lastConnected = false
         await delay(3000)
       }
     }
   } finally {
+    pollAbortController = null
     polling = false
   }
 }
@@ -652,25 +700,39 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 })
 
 chrome.runtime.onInstalled.addListener(() => {
-  void pollLoop()
+  void pingBridge().then(() => pollLoop())
 })
 chrome.runtime.onStartup.addListener(() => {
-  void pollLoop()
+  void pingBridge().then(() => pollLoop())
 })
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "popup_status") {
-    void checkPlatformStatus().then((status) => {
-      sendResponse({ connected: lastConnected, status })
+    void Promise.all([pingBridge(), checkPlatformStatus()]).then(([connected, status]) => {
+      if (connected && !polling) void pollLoop()
+      sendResponse({ connected, status })
     })
     return true
   }
   if (msg?.type === "reconnect") {
-    void pollLoop()
-    sendResponse({ ok: true })
-    return false
+    void (async () => {
+      const connected = await pingBridge(2000)
+      if (connected) {
+        if (pollAbortController) {
+          try {
+            pollAbortController.abort()
+          } catch {
+            // ignore
+          }
+        }
+        if (!polling) void pollLoop()
+      }
+      const status = await checkPlatformStatus()
+      sendResponse({ ok: true, connected, status })
+    })()
+    return true
   }
   return false
 })
 
-void pollLoop()
+void pingBridge().then(() => pollLoop())
