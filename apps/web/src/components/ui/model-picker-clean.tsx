@@ -49,6 +49,8 @@ export type PickerGroup = {
   id: string;
   /** Optional sub-heading inside a section (e.g. "音乐" / "旁白" inside "音频") */
   label?: string;
+  /** Render above the speed/quality/cost table header (for groups without bar ratings, e.g. local subscriptions) */
+  aboveTable?: boolean;
   selectedId?: string;
   onSelect: (id: string) => void;
   /** Defaults to true (chat picks close the menu); false for media so user can configure multiple modalities in one open */
@@ -390,9 +392,52 @@ export function ModelPicker({
 
   const hasTabs = Boolean(sections && sections.length > 1);
 
+  const { aboveTableGroups, tableSections } = useMemo(() => {
+    const first = effectiveSections[0];
+    if (!first) {
+      return { aboveTableGroups: [] as PickerGroup[], tableSections: effectiveSections };
+    }
+    const leading: PickerGroup[] = [];
+    const rest: PickerGroup[] = [];
+    let collectingLeading = true;
+    for (const group of first.groups) {
+      if (collectingLeading && group.aboveTable) {
+        leading.push(group);
+      } else {
+        collectingLeading = false;
+        rest.push(group);
+      }
+    }
+    if (leading.length === 0) {
+      return { aboveTableGroups: leading, tableSections: effectiveSections };
+    }
+    const nextSections: PickerSection[] = [
+      ...(rest.length > 0 ? [{ ...first, groups: rest }] : []),
+      ...effectiveSections.slice(1),
+    ];
+    return { aboveTableGroups: leading, tableSections: nextSections };
+  }, [effectiveSections]);
+
+  const hasAboveTable = aboveTableGroups.length > 0;
+  const firstSectionId = effectiveSections[0]?.id ?? "chat";
+
   const flatRows = useMemo<FlatRow[]>(() => {
     const rows: FlatRow[] = [];
-    for (const section of effectiveSections) {
+    for (const group of aboveTableGroups) {
+      for (const model of group.models) {
+        rows.push({
+          key: `${firstSectionId}:${group.id}:${model.id}`,
+          sectionId: firstSectionId,
+          groupId: group.id,
+          model,
+          selected: model.id === group.selectedId,
+          closeOnPick: group.closeOnPick !== false,
+          onSelect: group.onSelect,
+          index: rows.length,
+        });
+      }
+    }
+    for (const section of tableSections) {
       for (const group of section.groups) {
         for (const model of group.models) {
           rows.push({
@@ -409,7 +454,7 @@ export function ModelPicker({
       }
     }
     return rows;
-  }, [effectiveSections]);
+  }, [aboveTableGroups, tableSections, firstSectionId]);
 
   const chosenRowIndex = useMemo(() => {
     const primary = flatRows.findIndex((r) => r.closeOnPick && r.selected);
@@ -577,7 +622,8 @@ export function ModelPicker({
     const listEl = listRef.current;
     const sectionEl = sectionRefs.current[sectionId];
     if (!listEl || !sectionEl) return;
-    const top = Math.max(0, sectionEl.offsetTop - 4);
+    const stickyOffset = hasAboveTable && sectionId !== firstSectionId ? 30 : 4;
+    const top = Math.max(0, sectionEl.offsetTop - stickyOffset);
     if (typeof listEl.scrollTo === "function") {
       listEl.scrollTo({ top, behavior: reduced() ? "auto" : "smooth" });
     } else {
@@ -595,10 +641,11 @@ export function ModelPicker({
       if (last) setActiveSectionId(last.id);
       return;
     }
+    const threshold = listEl.scrollTop + (hasAboveTable ? 46 : 20);
     let nextId = effectiveSections[0]?.id ?? "";
     for (const section of effectiveSections) {
       const el = sectionRefs.current[section.id];
-      if (el && el.offsetTop <= listEl.scrollTop + 20) {
+      if (el && el.offsetTop <= threshold) {
         nextId = section.id;
       }
     }
@@ -793,14 +840,16 @@ export function ModelPicker({
             </div>
           )}
 
-          <div className="ui-mdpc__head" aria-hidden="true">
-            <span>{t("composer.modelPicker.model")}</span>
-            <span className="ui-mdpc__cols" title={t("composer.modelPicker.relative")}>
-              {STRENGTHS.map((s) => (
-                <span key={s.key}>{t(`composer.modelPicker.${s.key}`)}</span>
-              ))}
-            </span>
-          </div>
+          {!hasAboveTable && (
+            <div className="ui-mdpc__head" aria-hidden="true">
+              <span>{t("composer.modelPicker.model")}</span>
+              <span className="ui-mdpc__cols" title={t("composer.modelPicker.relative")}>
+                {STRENGTHS.map((s) => (
+                  <span key={s.key}>{t(`composer.modelPicker.${s.key}`)}</span>
+                ))}
+              </span>
+            </div>
+          )}
 
           {flatRows.length === 0 && <div className="ui-mdpc__empty">{t("composer.modelPicker.empty")}</div>}
           <div
@@ -818,19 +867,79 @@ export function ModelPicker({
               scheduleCloseHover();
             }}
           >
+            {hasAboveTable && (
+              <div
+                className="ui-mdpc__above-table"
+                data-section-id={hasTabs ? firstSectionId : undefined}
+                ref={
+                  hasTabs
+                    ? (el) => {
+                        sectionRefs.current[firstSectionId] = el;
+                      }
+                    : undefined
+                }
+              >
+                {aboveTableGroups.map((group) => (
+                  <div key={group.id} className="ui-mdpc__group-wrap" data-group-id={group.id}>
+                    {group.label && (
+                      <div className="ui-mdpc__above-head" aria-hidden="true">
+                        {group.label}
+                      </div>
+                    )}
+                    {group.models.map((m) => {
+                      const row = flatRows[rowCursor++];
+                      if (!row) return null;
+                      return (
+                        <Option
+                          key={row.key}
+                          model={m}
+                          index={row.index}
+                          optionId={`${uid}-opt-${row.index}`}
+                          selected={row.selected}
+                          active={row.index === safeActive}
+                          lit={row.index === litRow?.index}
+                          onPoint={onPoint}
+                          onPick={onPick}
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {hasAboveTable && tableSections.length > 0 && (
+              <div className="ui-mdpc__head ui-mdpc__head--sticky" aria-hidden="true">
+                <span>{t("composer.modelPicker.model")}</span>
+                <span className="ui-mdpc__cols" title={t("composer.modelPicker.relative")}>
+                  {STRENGTHS.map((s) => (
+                    <span key={s.key}>{t(`composer.modelPicker.${s.key}`)}</span>
+                  ))}
+                </span>
+              </div>
+            )}
+
             {hasTabs
-              ? effectiveSections.map((section, sectionIndex) => {
-                  const hideFirstSecHead = sectionIndex === 0 && Boolean(section.groups[0]?.label);
+              ? tableSections.map((section, sectionIndex) => {
+                  const isFirstTableSection = sectionIndex === 0;
+                  const isContinuationOfFirst = hasAboveTable && section.id === firstSectionId;
+                  const hideSecHead =
+                    isContinuationOfFirst || (isFirstTableSection && Boolean(section.groups[0]?.label));
                   return (
                     <div
                       key={section.id}
                       className="ui-mdpc__section"
-                      data-section-id={section.id}
-                      ref={(el) => {
-                        sectionRefs.current[section.id] = el;
-                      }}
+                      data-section-id={isContinuationOfFirst ? undefined : section.id}
+                      data-section-continuation={isContinuationOfFirst ? section.id : undefined}
+                      ref={
+                        isContinuationOfFirst
+                          ? undefined
+                          : (el) => {
+                              sectionRefs.current[section.id] = el;
+                            }
+                      }
                     >
-                      {!hideFirstSecHead && (
+                      {!hideSecHead && (
                         <div className="ui-mdpc__sec-head" aria-hidden="true">
                           {section.label}
                         </div>
@@ -864,7 +973,7 @@ export function ModelPicker({
                     </div>
                   );
                 })
-              : flatRows.map((row) => (
+              : flatRows.slice(rowCursor).map((row) => (
                   <Option
                     key={row.key}
                     model={row.model}
@@ -1036,11 +1145,14 @@ const css = /* css */ `
 .ui-mdpc__tab[aria-selected="true"] .ui-mdpc__tab-count { color: var(--ui-mdpc-muted); }
 
 .ui-mdpc__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 26px; padding: 2px 8px 0; font-size: 10px; font-weight: 500; line-height: 16px; letter-spacing: 0.5px; text-transform: uppercase; color: var(--ui-mdpc-muted); }
+.ui-mdpc__head--sticky { position: sticky; top: 0; z-index: 2; background: var(--aui-overlay, var(--ui-mdpc-card)); }
+.ui-mdpc__above-table { padding-bottom: 4px; margin-bottom: 2px; border-bottom: 0.5px solid var(--ui-mdpc-line); }
+.ui-mdpc__above-head { display: flex; align-items: center; height: 24px; padding: 2px 8px 0; font-size: 10px; font-weight: 500; line-height: 16px; letter-spacing: 0.5px; text-transform: uppercase; color: var(--ui-mdpc-muted); }
 .ui-mdpc__cols { display: grid; grid-template-columns: repeat(3, 40px); gap: 8px; }
 .ui-mdpc__cols > span { display: flex; justify-content: center; white-space: nowrap; }
 
 /* ----- Rows ----- */
-.ui-mdpc__list { display: grid; gap: 0; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); outline: none; position: relative; max-height: min(320px, 46vh); overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; }
+.ui-mdpc__list { display: grid; gap: 0; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); outline: none; position: relative; max-height: min(360px, 50vh); overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; }
 .ui-mdpc__section + .ui-mdpc__section { margin-top: 4px; padding-top: 4px; border-top: 0.5px solid var(--ui-mdpc-line); }
 .ui-mdpc__sec-head { padding: 4px 8px 2px; font-size: 10px; font-weight: 500; line-height: 14px; letter-spacing: 0.4px; text-transform: uppercase; color: var(--ui-mdpc-muted); }
 .ui-mdpc__sub-head { padding: 4px 8px 1px; font-size: 10px; font-weight: 500; line-height: 14px; color: var(--ui-mdpc-faint); }

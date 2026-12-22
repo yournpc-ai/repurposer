@@ -436,6 +436,7 @@ export function ComposerModelPicker({
               {
                 id: "cli",
                 label: t("composer.modelPicker.cliGroup"),
+                aboveTable: true,
                 selectedId: model,
                 onSelect: selectModel,
                 closeOnPick: true,

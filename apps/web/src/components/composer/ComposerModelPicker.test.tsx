@@ -454,11 +454,18 @@ describe("ComposerModelPicker", () => {
     // Still renders all 4 unified tabs
     expect(screen.getAllByRole("tab")).toHaveLength(4)
 
-    // Local subscription appears first, followed by BYOK, then Cloud inside Chat tab
-    const chatGroups = Array.from(document.querySelectorAll('[data-section-id="chat"] [data-group-id]')).map(
-      (el) => el.getAttribute("data-group-id"),
-    )
-    expect(chatGroups).toEqual(["cli", "byok", "cloud"])
+    // Local subscription renders ABOVE the speed/quality/cost table header, while BYOK and Cloud render BELOW it
+    const cliGroupEl = document.querySelector('[data-group-id="cli"]') as HTMLElement
+    const tableHeadEl = document.querySelector(".ui-mdpc__head") as HTMLElement
+    const byokGroupEl = document.querySelector('[data-group-id="byok"]') as HTMLElement
+    const cloudGroupEl = document.querySelector('[data-group-id="cloud"]') as HTMLElement
+    expect(cliGroupEl).toBeTruthy()
+    expect(tableHeadEl).toBeTruthy()
+    expect(byokGroupEl).toBeTruthy()
+    expect(cloudGroupEl).toBeTruthy()
+    expect(Boolean(cliGroupEl.compareDocumentPosition(tableHeadEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    expect(Boolean(tableHeadEl.compareDocumentPosition(byokGroupEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    expect(Boolean(byokGroupEl.compareDocumentPosition(cloudGroupEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
     expect(screen.getByText("本机订阅")).toBeTruthy()
     expect(screen.getByText("本机 Key")).toBeTruthy()
     expect(screen.getByText("云端")).toBeTruthy()
