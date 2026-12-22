@@ -204,3 +204,35 @@ async def test_presented_frame_allows_live_proposal_in_flight_and_blocks_unsubmi
 
         with pytest.raises(ValueError, match="not been presented"):
             await presented_frame(_FakeDb(), project, other_snap_id)
+
+
+def test_project_turn_keeps_focus_active_label_during_thinking_gaps():
+    opening = _msg(
+        role="user",
+        content="改一下第一帧景深",
+        seq=1,
+        turn_state="in_flight",
+        intent={"language": "zh", "focus": "重绘 5 张风格帧", "focus_seq": 2},
+    )
+    tool_done = _msg(
+        role="assistant",
+        content="",
+        seq=2,
+        turn_id=opening.id,
+        intent={
+            "type": "activity",
+            "frame": {
+                "tool_name": "extract_subject",
+                "call_id": "tc-1",
+                "call_state": "done",
+                "status": "completed",
+                "label": "已保存透明抠图",
+                "duration_ms": 5000,
+            },
+        },
+    )
+    projected = project_turn(opening, [tool_done], latest=True, outputs={}, jobs={}, feedback={})
+    items = projected["work"]["items"]
+    assert items[-1]["kind"] == "action_run"
+    assert items[-1]["status"] == "thinking"
+    assert items[-1]["active_label"] == "重绘 5 张风格帧"

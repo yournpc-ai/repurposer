@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { WorkFold } from "./WorkFold"
-import type { Turn } from "./store/threadReducer"
+import type { Turn, WorkItem } from "./store/threadReducer"
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -309,5 +309,44 @@ it("keeps Steps anchored above the trailing live action row alongside a StageNot
   expect(dom.container.textContent).toContain(noteText)
   expect(dom.getByTestId("steps-plan-card")).toBeTruthy()
   expect(dom.container.querySelector('[data-slot="action-run"]')).toBeTruthy()
+  expect(dom.getByText("Thinking")).toBeTruthy()
+})
+
+it("surfaces focus and latest completed milestone on the collapsed Thinking pill", () => {
+  const baseWork = (runOverrides: Partial<Extract<WorkItem, { kind: "action_run" }>>): NonNullable<Turn["work"]> => ({
+    started_at_ms: Date.now() - 5000,
+    elapsed_ms: 5000,
+    collapsed: false,
+    items: [
+      {
+        kind: "action_run",
+        id: "run-thinking",
+        status: "thinking",
+        summary: "Style frames",
+        calls: [],
+        started_at_ms: Date.now() - 5000,
+        elapsed_ms: 5000,
+        ...runOverrides,
+      },
+    ],
+  })
+
+  const dom = render(<WorkFold status="working" work={baseWork({ active_label: "Refining 5 style frames" })} />)
+  expect(dom.getByText("Refining 5 style frames")).toBeTruthy()
+
+  dom.rerender(
+    <WorkFold
+      status="working"
+      work={baseWork({
+        calls: [
+          { id: "c1", label: "Saved transparent cutout", status: "completed" },
+          { id: "c2", label: "Style frame ready", status: "completed" },
+        ],
+      })}
+    />,
+  )
+  expect(dom.getByText("Thinking · Style frame ready")).toBeTruthy()
+
+  dom.rerender(<WorkFold status="working" work={baseWork({ calls: [] })} />)
   expect(dom.getByText("Thinking")).toBeTruthy()
 })

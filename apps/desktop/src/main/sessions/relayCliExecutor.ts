@@ -208,7 +208,7 @@ export class RelayCliExecutor {
                   send({ type: "cli_text_delta", requestId: req.requestId, text: content.text })
                 }
               } else if (kind === "tool_call") {
-                const rawName = String(update.name || "")
+                const rawName = String(update.name || update.title || "")
                 const rawInput = (update.rawInput ?? update.args) as Record<string, unknown> | undefined
                 const toolName = normalizeStreamToolName(rawName, rawInput)
                 if (toolName) {

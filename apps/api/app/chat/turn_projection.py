@@ -564,7 +564,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             and focus_fresh
             and items
             and items[-1]["kind"] == "action_run"
-            and items[-1]["status"] == "running"
+            and items[-1]["status"] in ("running", "thinking")
             and not any(
                 c["status"] == "active" and c.get("tool_name") in {"export_video", "review_video"}
                 for c in items[-1]["calls"]
