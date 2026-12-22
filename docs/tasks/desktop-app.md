@@ -1,6 +1,6 @@
 # Open in Agent 与 Rookie Desktop——统一架构与迭代合同
 
-> Status: ACTIVE（更新于 2026-12-22 · 分支 `feat/desktop-shell`，最新包含 **Creator Ops 创作者运营工作台**、**8 平台 Chrome 伴侣扩展 v0.2.2**、**扁平去卡片化三栏 Studio 布局**）· 所有 **Open in Agent**、**Rookie Desktop** 与 **创作者自媒体运营（`/ops`）** 迭代的唯一权威架构与施工合同。早期 Codex 隔离验证与五秒换镜基线归档于 [Rookie for Agents](rookie-for-agents.md)；全局排期归 [PROGRESS §0](../PROGRESS.md#0-当前里程碑与施工序列)。
+> Status: ACTIVE（更新于 2026-12-22 · 分支 `feat/desktop-shell`，已合入 `main @ 49fb2905`，最新包含 **Creator Ops 创作者运营工作台**、**8 平台 Chrome 伴侣扩展 v0.2.2**、**扁平去卡片化三栏 Studio 布局**、**Web/Desktop 统一 4-Tab 模型选择器与 `b.ai`/MiniMax 双轨目录**）· 所有 **Open in Agent**、**Rookie Desktop** 与 **创作者自媒体运营（`/ops`）** 迭代的唯一权威架构与施工合同。早期 Codex 隔离验证与五秒换镜基线归档于 [Rookie for Agents](rookie-for-agents.md)；全局排期归 [PROGRESS §0](../PROGRESS.md#0-当前里程碑与施工序列)。
 
 ---
 
@@ -123,13 +123,28 @@ flowchart LR
 
 ### 3.5.3 扁平去卡片化三栏 Studio UI 规范（`/ops` 与 `/automations` 统一标准）
 - **统一单白底画布 + 1px 细线右面板**（[StudioSidePanelContext.tsx](../../apps/web/src/components/StudioSidePanelContext.tsx)、[_app.tsx](../../apps/web/src/routes/_app.tsx)）：
-  - 与「资产库 / 预设库」对齐为同一块完整圆角白底主画布（不留割裂灰缝）；中栏与右栏以 **1px 竖向细线（`border-l border-border`）** 隔开，左右顶栏严格齐平在 **48px（`h-12`）**，右上角配备 `PanelRight` 折叠/展开按钮，支持左边缘拖拽调宽与宽度持久化。
+  - 与「资产库」对齐为同一块完整圆角白底主画布（不留割裂灰缝；侧栏已与 `main` 对齐移除 `/presets` 预设库）；中栏与右栏以 **1px 竖向细线（`border-l border-border`）** 隔开，左右顶栏严格齐平在 **48px（`h-12`）**，右上角配备 `PanelRight` 折叠/展开按钮，支持左边缘拖拽调宽与宽度持久化。
 - **彻底去卡片化（`agent-guardrails` + `agent-skills` 视觉语言）**：
   - 全站 `/ops` 与 `/automations` **零 `<Card>` 框套框、零原生 `<button>/<input>/<select>/<textarea>`**（全部 affectUI Clean 组件 + Hugeicons）；
   - 纯靠**字重对比 + 留白 spacing + 顶部 6px 分段状态条 + 56px 扁平网格行 + 22×22 微阴影图标贴片 + 内缩 1px 细线（悬停/选中隐去并浮起 3% 浅灰底）**表达层级；
   - **拒绝 3 秒消失的敷衍 Toast**：预填遇到未登录 / 扫码 / 验证码 / 仅传了视频文案未命中时，在右栏顶部持久展示琥珀/红色「需要你介入」阻塞块 + 3 步执行轨迹 +「我已处理，立即重试」「复制完整文案」「标记已发布」动作；
   - **4 个运营任务域**（[_app.ops.tsx](../../apps/web/src/routes/_app.ops.tsx)）：① **分发看板**（[PublishHubSection.tsx](../../apps/web/src/components/ops/PublishHubSection.tsx)，看板 3 泳道 + 列表视图 + 右栏精修/介入/新建包）、② **爆款与线索**（[CommunityLeadsSection.tsx](../../apps/web/src/components/ops/CommunityLeadsSection.tsx) + [ViralRadarSection.tsx](../../apps/web/src/components/ops/ViralRadarSection.tsx)）、③ **数据复盘**（[AnalyticsLoopSection.tsx](../../apps/web/src/components/ops/AnalyticsLoopSection.tsx)，`StatCard` + `TrendChart` + `CompactBreakdown`）、④ **品牌规范**（[CreatorProfileSection.tsx](../../apps/web/src/components/ops/CreatorProfileSection.tsx)，`agent-guardrails` 规则开关含「人工发布硬锁」+ 实时文案护栏试测器）。
   - **同步升级的独立定时任务页**（[_app.automations.tsx](../../apps/web/src/routes/_app.automations.tsx)）：取消弹窗编辑，改为右栏实时配置 + 失败完整报错直显与一键重试。
+
+### 3.6 统一 4-Tab 模型选择器与 `b.ai` / MiniMax 双轨目录（已落码 · Web & Desktop 一套代码）
+- **Web 与 Desktop 100% 同源**：彻底统一至 [ComposerModelPicker.tsx](../../apps/web/src/components/composer/ComposerModelPicker.tsx) + [model-picker-clean.tsx](../../apps/web/src/components/ui/model-picker-clean.tsx)（旧 `DesktopModelPicker` 不再作为独立选择器，仅复用其 `QuotaDonutRing`/`QuotaWindowRow`）。
+  - 顶层 4-Tab 滑块（`对话 | 视频 | 图片 | 音频`）+ 双向 Scroll-Spy + 底部滚动积分/说明栏（`↑↓ ↵`）；
+  - **触发按钮**：直接展示当前图标 + 模型名 + 浅灰思考深度（如 `✦ Gemini Neon 深度 ⌄`）；彻底移除裸露 `<ReasoningEffortPill>` 回退态，加载中仅渲染同高骨架占位且 [composerModels.ts](../../apps/web/src/lib/composerModels.ts) 支持失败后 1.5s 静默重试；
+  - **桌面端排序与表格解耦**（`isDesktop` 门控）：**本机订阅**（带剩余额度圆环）以 `aboveTable: true` 置于最上方且完全脱离速度/质量/成本表格；`模型 | 速度 质量 成本` 表头置于其下并吸顶（`position: sticky; top: 0`），向下滚动到云端/视频/图片/音频时自动贴顶；
+  - **Hover 浮卡**：移除主面板底部常驻思考控件，收拢进侧边 Hover 浮卡（160ms 宽限防抖、自动左右翻边）；卡片内保留单开关 `增强思考`（关即极速并自动收起分段条，开则直接展示无重复的 `均衡 / 深度 / 极深 / 极限` 分段条），视觉对齐 affectUI Clean 几何规范；
+  - **品牌图标单一事实源**（[ModelBrandIcons.tsx](../../apps/web/src/components/composer/ModelBrandIcons.tsx)）：Rookie 内置引擎（`minimal-underscore-v3` 音乐、`faster-whisper` 字幕识别）直接引用 `<LogoMark />`（换 Logo 自动联动）；Seedance 视频模型使用 ByteDance 蓝青四柱 `SeedanceBrandMark`；OpenAI/Claude/Gemini/MiniMax/DeepSeek 全彩标覆盖。
+- **`b.ai` / MiniMax 双轨目录（严格按 `BAI_API_KEY` 门控）**（[config.py](../../apps/api/app/config.py)、[bai.py](../../apps/api/app/providers/bai.py)、[media_registry.py](../../apps/api/app/providers/media_registry.py)）：
+  - **配置了 `BAI_API_KEY`**：
+    - 对话：`MiniMax-M4`、`DeepSeek-Flash`、`gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`claude-opus-5.5`、`claude-sonnet-5.5`（不加载 `b.ai` DeepSeek）；
+    - 视频（3 档）：`seedance-2.6`（旗舰最好）、`seedance-2.0`（性价比默认）、`seedance-2.0-mini`（最经济）；
+    - 图像（2 款）：`minimax-h3-image`（默认）、`gpt-image-2`；
+    - 音频：`minimal-underscore-v3`（Rookie 内置）、`speech-2.8-turbo`（默认）/`speech-2.8-hd`、`faster-whisper-base`（Rookie 内置字幕识别）。
+  - **未配置 `BAI_API_KEY`（线上无该 env 时）**：自动干净回落为纯 MiniMax（`MiniMax-M4`、`DeepSeek-Flash`、`MiniMax-H3`、`image-01`、`speech-2.8-turbo`/`hd`）+ Rookie 内置引擎，绝不暴露或路由至 `b.ai`。
 
 ---
 
@@ -237,7 +252,7 @@ flowchart TD
 |---|---|---|---|---|
 | **M1 · 原生桌面壳与 CLI 底座** | Electron 原生壳（`hiddenInset`、顶栏、`⌘K`、托盘、OAuth PKCE、Onboarding）、登录 Shell PATH 解析、SQLite 台账、一键开拍 | **已落码并实机跑通壳体** | Desktop 67/67 单测、Web 74/74 文件（384/384 用例）全绿、API OAuth 16 单测；`smoke` / `smoke:auth` 实机通过 | 连接生产域名验证真实 Google/GitHub OAuth 回跳、Live 预览 iframe 桥隔离与框选回归 |
 | **M2 · 定时任务、Cron 与 3 档浏览器协同** | `/automations` 工作台、统一 3 额度任务引擎、本地 Cron + macOS 休眠唤醒补跑（最多 1 次）、自动建侧栏会话 + 右侧「社区线索」Tab + 未读蓝点、Chrome MV3 伴侣扩展 + 3 档协同 | **核心已落码，Chrome 扩展已实机连上 YouTube** | `scheduler.test.ts`、`service.test.ts`、`extensionBridge.test.ts`（含多 Profile 隔离防闪烁）、`communityBrowser.test.ts` 全通过 | ① 实机点一次 X / YouTube 完整巡检 → 侧栏会话 → 右侧线索预填评论 → 填入 Composer 开拍出片闭环；② 本人账号发布交接（§5.3）；③ Chrome 扩展打包上架 Web Store（可选） |
-| **M2.5 · Creator Ops 创作者运营中心 & 8 平台扩展 v0.2.2** | `/ops` 扁平去卡片化三栏工作台（分发看板 / 爆款与线索 / 数据复盘 / 品牌规范）、独立 `/automations` 同步三栏扁平化、5 张 Ops SQLite 表、8 平台 MV3 伴侣扩展（含一次性安全本地视频注入、X 原生 Intent、YouTube Shadow DOM、视频号 `wujie` 跨 frame、小红书 TipTap、抖音诊断） | **已落码，YouTube/X/TikTok/B站/小红书/视频号实机跑通视频自动注入** | Desktop 88/88 单测、`ops-ui.test.tsx` 9/9、`parity.test.ts` 4/4、`monochrome-studio.test.tsx` 10/10、扩展 11 个 JS `node --check` 全绿 | 刷新扩展至 `0.2.2` 复验小红书/视频号标题正文与抖音上传诊断；按实机日志持续打磨创作者后台数据同步字段 |
+| **M2.5 · Creator Ops 创作者运营中心、扩展 v0.2.2 与统一模型选择器** | `/ops` 与 `/automations` 扁平去卡片化三栏工作台、5 张 Ops SQLite 表、8 平台 MV3 伴侣扩展、合入 `main @ 49fb2905` 并统一 Web/Desktop 4-Tab 模型选择器（本机订阅置顶脱离速度表 + 触发器深度 + Hover 思考控制 + Rookie `<LogoMark>` / Seedance 图标 + `b.ai`/MiniMax 双轨目录） | **已落码，6+ 平台实机跑通，合流全绿** | Desktop 88/88 单测、API `test_bai_provider_and_billing` 21/21、Web `ComposerModelPicker` 7/7 + `composerModels` 4/4 + `ops-ui` 9/9 + `parity` 4/4 + `monochrome-studio` 10/10、扩展 11 个 JS `node --check` 全绿 | 刷新扩展至 `0.2.2` 复验小红书/视频号标题正文与抖音上传诊断；进入真实制片验证阶段（含 `minimax-h3-image` / `seedance-2.6/2.0/2.0-mini` 与本机 CLI 制片走查） |
 | **M3 · 方案 A：本机 API Key 多厂商中继** | Keychain 加密存 Key、白名单转发器、`/api/v1/desktop/llm-relay` WS 反向通道、原生 Anthropic/OpenAI/Gemini/MiniMax/DeepSeek Provider、0 积分计量、彩色品牌图标模型选择器 | **已落码（已定位审片回退待修点）** | `test_desktop_relay.py`、`test_llm_providers_multi.py`、Desktop `store.test.ts` 全通过 | ① 等主仓音频/主流程并行 Agent 收尾后，修复 `apps/api/app/tools/video/agents.py:51`（`video_reviewer` import 期硬绑定绕过 `current_local_llm()`）与 `preview.py:875` 纯文本模型审片回退；② 实机跑通 1 条 BYOK 成片回合 |
 | **M4 · 方案 B：本机 CLI 订阅持久做片** | `agy --acp` 持久会话、`ClaudeSessionRunner`、工程级 MCP Key 自动签发、53 云端 + 7 `desktop_*` MCP 代理、预览图落盘、Studio 热刷、Single-Owner 权限仲裁、能力探测 | **已落码** | `localMcpBridge.test.ts`、`projectKeys.test.ts`、`acpClient` 权限仲裁单测全通过 | 用真实 agy / Claude Code 订阅在桌面端完成 1 条 0 积分多轨成片 + Studio 手改后三向接力实机验收 |
 | **M5 · 剩余 Direct MCP + Web Open in Agent + 插件包** | 补齐模板/风格帧/抠像 MCP 工具、`OpenInAgentMenu.tsx` 聚焦 4 宿主（WorkBuddy / ChatGPT / Claude / Gemini）与 deeplink 兜底、标准插件公开包 | **待主仓主线稳定后开工** | 53 工具已就位且 `skill.md` 已更新 | 补齐剩余零积分工具（先对齐主线最新 `EDITOR_TOOLS` / 音频引擎）、改造 Web `OpenInAgentMenu`、产出标准插件清单 |
@@ -251,7 +266,9 @@ flowchart TD
   - ❌ **Gmail OAuth / Resend 邮件 / 日报系统（`daily_report`）/ 本地 Git 提交日报 / Webhook 投递**（偏离视频产品核心，用户已明确叫停撤回）；
   - ❌ **UI 中展示原始 Cron 字符串**（如 `0 9 * * *`）——一律用人类可读频率描述；
   - ❌ **SSE 或前端 UI 展示模型思考流（reasoning/thinking）**——架构红线，只传 tool 调用与正文回复；
-  - ❌ **为扩展安装新开多余的 `127.0.0.1` 引导网页标签页**——统一使用桌面端卡片内联展开组件。
+  - ❌ **为扩展安装新开多余的 `127.0.0.1` 引导网页标签页**——统一使用桌面端卡片内联展开组件；
+  - ❌ **模型选择器降级回退成裸露的独立 `深度 ⌄`（`ReasoningEffortPill`）形态**——加载态只显示安静骨架，绝不闪变；
+  - ❌ **侧栏 `/presets`（预设库）入口与 `b.ai` DeepSeek 默认项**——均已对齐产品决策移除。
 - **长期不可逾越红线**：
   - 不触碰成片主线导演提示词、渲染画质与主观审美；
   - 不做无人值守社媒自动发帖/评论/点赞，不绕过验证码，不托管多账号，不把 Chrome 原始 Cookie 传出浏览器；
