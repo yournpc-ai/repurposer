@@ -137,16 +137,30 @@ export const youtubeDriver = {
   prefillPublish(payload = {}) {
     const queryAllDeep = (selector) => {
       const results = []
+      const visited = new Set()
       const visit = (root) => {
-        if (!root || !root.querySelectorAll) return
+        if (!root || !root.querySelectorAll || visited.has(root)) return
+        visited.add(root)
         try {
           for (const el of root.querySelectorAll(selector)) results.push(el)
         } catch {
           // ignore
         }
-        const nodes = root.querySelectorAll("*")
+        let nodes = []
+        try {
+          nodes = root.querySelectorAll("*")
+        } catch {
+          nodes = []
+        }
         for (const n of nodes) {
           if (n.shadowRoot) visit(n.shadowRoot)
+          if (n.tagName === "IFRAME") {
+            try {
+              if (n.contentDocument) visit(n.contentDocument)
+            } catch {
+              // cross-origin iframe
+            }
+          }
         }
       }
       visit(document)
@@ -170,71 +184,167 @@ export const youtubeDriver = {
       return { fieldsFilled: [], needsLogin: true, captchaDetected: false, fileInputFound: false }
     }
 
+    const readText = (el) => {
+      if (!el) return ""
+      if (el.isContentEditable || el.getAttribute("contenteditable") === "true") {
+        return (el.textContent || "").trim()
+      }
+      return String(el.value || "").trim()
+    }
+
     const setInputValue = (el, val) => {
       if (!el || !val) return false
+      const doc = el.ownerDocument || document
+      const win = doc.defaultView || window
+      const probe = val.slice(0, Math.min(8, val.length))
+      el.click?.()
       el.focus()
       if (el.isContentEditable || el.getAttribute("contenteditable") === "true") {
-        const sel = window.getSelection()
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        sel?.removeAllRanges()
-        sel?.addRange(range)
-        const ok = document.execCommand("insertText", false, val)
-        if (!ok || !(el.textContent || "").includes(val.slice(0, 8))) {
+        try {
+          const sel = win.getSelection()
+          const range = doc.createRange()
+          range.selectNodeContents(el)
+          sel?.removeAllRanges()
+          sel?.addRange(range)
+        } catch {
+          // ignore selection errors
+        }
+        let ok = false
+        try {
+          ok = doc.execCommand("insertText", false, val)
+        } catch {
+          ok = false
+        }
+        if (!ok || !(el.textContent || "").includes(probe)) {
+          try {
+            const dt = new win.DataTransfer()
+            dt.setData("text/plain", val)
+            el.dispatchEvent(
+              new win.ClipboardEvent("paste", {
+                bubbles: true,
+                cancelable: true,
+                clipboardData: dt,
+              }),
+            )
+          } catch {
+            // ignore paste fallback errors
+          }
+        }
+        if (!(el.textContent || "").includes(probe)) {
           el.textContent = val
         }
-        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: val }))
-        el.dispatchEvent(new Event("change", { bubbles: true }))
-        return true
+        el.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: val }))
+        el.dispatchEvent(new win.Event("change", { bubbles: true }))
+        return (el.textContent || "").includes(probe)
       }
-      const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+      const proto = el.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set
       if (setter) setter.call(el, val)
       else el.value = val
-      el.dispatchEvent(new Event("input", { bubbles: true }))
-      el.dispatchEvent(new Event("change", { bubbles: true }))
-      el.dispatchEvent(new Event("blur", { bubbles: true }))
-      return true
+      el.dispatchEvent(new win.Event("input", { bubbles: true }))
+      el.dispatchEvent(new win.Event("change", { bubbles: true }))
+      el.dispatchEvent(new win.Event("blur", { bubbles: true }))
+      return String(el.value || "").includes(probe)
     }
 
-    const fieldsFilled = []
     const title = (payload.title || "").trim()
     const body = (payload.body || "").trim()
     const tags = Array.isArray(payload.tags) ? payload.tags.map((t) => String(t).replace(/^#/, "").trim()).filter(Boolean) : []
+    const tagSuffix =
+      tags.length > 0 && !tags.every((t) => body.toLowerCase().includes(`#${t.toLowerCase()}`))
+        ? tags.map((t) => `#${t}`).join(" ")
+        : ""
+    const fullBody = [body, tagSuffix].filter(Boolean).join("\n\n").trim()
 
-    if (title) {
-      const titleBox = queryAllDeep(
-        '#title-textarea #textbox[contenteditable="true"], ytcp-social-suggestions-textbox#title-textarea [contenteditable="true"], input[aria-label*="title" i]',
-      )[0]
-      if (titleBox && setInputValue(titleBox, title.slice(0, 100))) {
-        fieldsFilled.push("title")
+    const findBoxes = () => {
+      let boxes = queryAllDeep('#textbox[contenteditable="true"]')
+      if (boxes.length === 0) {
+        boxes = queryAllDeep('ytcp-social-suggestions-textbox [contenteditable="true"]')
       }
+      const getLabel = (el) => (el.getAttribute("aria-label") || "").trim()
+      const titleBox =
+        boxes.find((el) => /title|标题/i.test(getLabel(el))) ||
+        boxes[0] ||
+        queryAllDeep('input[aria-label*="title" i]')[0] ||
+        null
+      const descBox =
+        boxes.find((el) => el !== titleBox && /description|说明|介绍|tell viewers/i.test(getLabel(el))) ||
+        boxes.find((el) => el !== titleBox) ||
+        queryAllDeep('textarea[aria-label*="description" i]')[0] ||
+        null
+      return { titleBox, descBox }
     }
 
-    const fullBody = [
-      body,
-      tags.length > 0 && !tags.every((t) => body.includes(`#${t}`)) ? tags.map((t) => `#${t}`).join(" ") : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n")
-      .trim()
+    const tryFillFields = () => {
+      const filled = []
+      const { titleBox, descBox } = findBoxes()
 
-    if (fullBody) {
-      const descBox = queryAllDeep(
-        '#description-textarea #textbox[contenteditable="true"], ytcp-social-suggestions-textbox#description-textarea [contenteditable="true"], textarea[aria-label*="description" i]',
-      )[0]
-      if (descBox && setInputValue(descBox, fullBody.slice(0, 5000))) {
-        fieldsFilled.push("body")
+      if (title && titleBox) {
+        const targetTitle = title.slice(0, 100)
+        if (readText(titleBox) === targetTitle) {
+          filled.push("title")
+        } else if (setInputValue(titleBox, targetTitle)) {
+          filled.push("title")
+        }
       }
+
+      if (fullBody && descBox) {
+        const targetBody = fullBody.slice(0, 5000)
+        const existingBody = readText(descBox)
+        const probe = targetBody.slice(0, Math.min(20, targetBody.length))
+        if (existingBody && existingBody.includes(probe)) {
+          filled.push("body")
+        } else if (setInputValue(descBox, targetBody)) {
+          filled.push("body")
+        }
+      }
+
+      if (tags.length > 0) {
+        const tagInput = queryAllDeep(
+          '#tags-container input#text-input, ytcp-chip-bar input#text-input, input[aria-label*="tag" i]',
+        )[0]
+        if (tagInput && setInputValue(tagInput, tags.join(", "))) {
+          filled.push("tags")
+        }
+      }
+
+      return { filled, hasDescBox: Boolean(descBox), hasTitleBox: Boolean(titleBox) }
     }
 
-    if (tags.length > 0) {
-      const tagInput = queryAllDeep(
-        '#tags-container input#text-input, ytcp-chip-bar input#text-input, input[aria-label*="tag" i]',
-      )[0]
-      if (tagInput) {
-        setInputValue(tagInput, tags.join(", "))
-        fieldsFilled.push("tags")
+    const initial = tryFillFields()
+    const fieldsFilled = initial.filled
+
+    const wantTitle = Boolean(title)
+    const wantBody = Boolean(fullBody)
+    const missingField =
+      (wantTitle && !fieldsFilled.includes("title")) ||
+      (wantBody && (!initial.hasDescBox || !fieldsFilled.includes("body")))
+
+    if (missingField && (wantTitle || wantBody) && !window.__rookieYtPrefillObserver) {
+      let timer = null
+      const cleanup = (obs) => {
+        if (timer) clearTimeout(timer)
+        try {
+          obs.disconnect()
+        } catch {
+          // ignore
+        }
+        if (window.__rookieYtPrefillObserver === obs) {
+          window.__rookieYtPrefillObserver = null
+        }
+      }
+      const obs = new MutationObserver(() => {
+        const next = tryFillFields()
+        const doneTitle = !wantTitle || next.filled.includes("title")
+        const doneBody = !wantBody || next.filled.includes("body")
+        if (doneTitle && doneBody) {
+          cleanup(obs)
+        }
+      })
+      if (document.body) {
+        obs.observe(document.body, { childList: true, subtree: true })
+        window.__rookieYtPrefillObserver = obs
+        timer = setTimeout(() => cleanup(obs), 60_000)
       }
     }
 

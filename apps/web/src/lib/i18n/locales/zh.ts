@@ -3366,6 +3366,7 @@ const zh: Resources = {
       prefillHelper: "仅打开上传页并自动预填标题正文标签，最终发布按钮始终由人工点击。",
       prefillStarted: "已在 Chrome 打开 {{platform}} 上传页并预填文案，请核对后手动点击发布。",
       prefillStartedWithVideo: "已在 Chrome 打开 {{platform}} 上传页并预填文案与本地视频，请核对后手动点击发布。",
+      prefillVideoOnly: "已在 Chrome 为 {{platform}} 自动上传本地视频并复制文案 — 如标题或正文未自动填入，可直接 ⌘V 粘贴。",
       prefillAwaitVideo: "已在 Chrome 打开 {{platform}} 上传页并复制文案 — 拖入视频后将自动填入标题与正文（也可直接 ⌘V 粘贴）。",
       prefillClipboard: "已复制文案到剪贴板，请在上传页粘贴后继续。",
       prefillExternal: "已在默认浏览器打开 {{platform}} 上传页并复制文案。",

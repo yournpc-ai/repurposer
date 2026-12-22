@@ -429,8 +429,20 @@ export function adaptCopyForPlatform(input: AdaptCopyInput): AdaptedPlatformCopy
     }
 
     case "x": {
-      const compactTagLine = tags.slice(0, 2).map((t) => `#${t}`).join(" ")
-      const core = rawSummary ? `${rawTitle} — ${points[0] ?? rawSummary}` : rawTitle
+      const firstPoint = (points[0] ?? rawSummary).trim()
+      const duplicateSummary =
+        !firstPoint || firstPoint.toLowerCase() === rawTitle.toLowerCase()
+      const core = duplicateSummary ? rawTitle : `${rawTitle} — ${firstPoint}`
+      const coreLower = core.toLowerCase()
+      const ctaLower = cta.toLowerCase()
+      const compactTagLine = tags
+        .slice(0, 2)
+        .filter((t) => {
+          const hash = `#${t.toLowerCase()}`
+          return !coreLower.includes(hash) && !ctaLower.includes(hash)
+        })
+        .map((t) => `#${t}`)
+        .join(" ")
       const tailParts = [cta, compactTagLine].filter(Boolean)
       const tail = tailParts.length > 0 ? `\n\n${tailParts.join(" ")}` : ""
       if (core.length + tail.length <= spec.bodyMaxLen) {

@@ -3447,6 +3447,7 @@ const en = {
       prefillHelper: "Opens the creator upload page and fills metadata. You always review and click Publish.",
       prefillStarted: "Opened {{platform}} upload page and pre-filled metadata. Review and click Publish manually.",
       prefillStartedWithVideo: "Opened {{platform}} upload page in Chrome with metadata and video attached. Review and click Publish manually.",
+      prefillVideoOnly: "Uploaded video to {{platform}} in Chrome and copied copy — review or press ⌘V if title/caption did not auto-fill.",
       prefillAwaitVideo: "Opened {{platform}} upload page and copied copy — drop your video file to auto-fill title & caption (or press ⌘V).",
       prefillClipboard: "Copied copy to clipboard. Paste into the upload page to finish.",
       prefillExternal: "Opened {{platform}} upload page in your default browser and copied metadata.",

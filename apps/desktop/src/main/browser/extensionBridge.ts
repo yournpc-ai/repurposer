@@ -83,7 +83,9 @@ export interface OpenPublishPrefillResult {
   fieldsFilled: string[]
   needsLogin: boolean
   captchaDetected: boolean
+  draftBannerDetected?: boolean
   tabUrl?: string
+  diagnostic?: string
   error?: string
 }
 

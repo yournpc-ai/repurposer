@@ -153,55 +153,136 @@ export const xiaohongshuDriver = {
       return { fieldsFilled: [], needsLogin: true, captchaDetected: false, fileInputFound: false }
     }
 
+    const isVisible = (el) => {
+      if (!el) return false
+      const rect = el.getBoundingClientRect?.()
+      return !rect || (rect.width > 0 && rect.height > 0)
+    }
+
+    const readText = (el) => {
+      if (!el) return ""
+      if (el.isContentEditable || el.getAttribute("contenteditable") === "true") {
+        return (el.textContent || "").trim()
+      }
+      return String(el.value || "").trim()
+    }
+
     const setValue = (el, val) => {
       if (!el || !val) return false
+      const doc = el.ownerDocument || document
+      const win = doc.defaultView || window
+      const probe = val.slice(0, Math.min(6, val.length))
+      if (readText(el).includes(probe)) return true
+      el.click?.()
       el.focus()
       if (el.isContentEditable || el.getAttribute("contenteditable") === "true") {
-        const sel = window.getSelection()
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        sel?.removeAllRanges()
-        sel?.addRange(range)
-        const ok = document.execCommand("insertText", false, val)
-        if (!ok || !(el.textContent || "").includes(val.slice(0, 6))) {
-          el.textContent = val
+        try {
+          const sel = win.getSelection()
+          const range = doc.createRange()
+          range.selectNodeContents(el)
+          sel?.removeAllRanges()
+          sel?.addRange(range)
+        } catch {
+          // ignore
         }
-        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: val }))
-        el.dispatchEvent(new Event("change", { bubbles: true }))
-        return true
+        // TipTap/ProseMirror handles native paste events cleanly and updates internal state.
+        try {
+          const dt = new win.DataTransfer()
+          dt.setData("text/plain", val)
+          el.dispatchEvent(
+            new win.ClipboardEvent("paste", {
+              bubbles: true,
+              cancelable: true,
+              clipboardData: dt,
+            }),
+          )
+        } catch {
+          // ignore
+        }
+        if (!(el.textContent || "").includes(probe)) {
+          try {
+            doc.execCommand("insertText", false, val)
+          } catch {
+            // ignore
+          }
+        }
+        if (!(el.textContent || "").includes(probe)) {
+          const p = doc.createElement("p")
+          p.textContent = val
+          el.replaceChildren(p)
+        }
+        el.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: val }))
+        el.dispatchEvent(new win.Event("change", { bubbles: true }))
+        return (el.textContent || "").includes(probe)
       }
-      const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+      const proto = el.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set
       if (setter) setter.call(el, val)
       else el.value = val
-      el.dispatchEvent(new Event("input", { bubbles: true }))
-      el.dispatchEvent(new Event("change", { bubbles: true }))
-      el.dispatchEvent(new Event("blur", { bubbles: true }))
-      return true
+      el.dispatchEvent(new win.Event("input", { bubbles: true }))
+      el.dispatchEvent(new win.Event("change", { bubbles: true }))
+      el.dispatchEvent(new win.Event("blur", { bubbles: true }))
+      return String(el.value || "").includes(probe)
+    }
+
+    const findTitleInput = () => {
+      const direct = Array.from(
+        document.querySelectorAll(
+          'input.d-text[placeholder*="填写标题"], input.d-text[placeholder*="标题"], input[placeholder*="填写标题"], input[placeholder*="标题"], input[maxlength="20"]',
+        ),
+      ).find((el) => {
+        if (el.disabled || el.type === "hidden") return false
+        const ph = el.getAttribute("placeholder") || ""
+        return !/搜索/.test(ph)
+      })
+      if (direct) return direct
+      for (const container of document.querySelectorAll('[class*="title"]')) {
+        const inputs = container.querySelectorAll('input[type="text"], input:not([type])')
+        for (const inp of inputs) {
+          const ph = inp.getAttribute("placeholder") || ""
+          if (!inp.disabled && !/搜索/.test(ph) && isVisible(inp)) return inp
+        }
+      }
+      return null
+    }
+
+    const findBodyEditor = () => {
+      const direct = document.querySelector(
+        '.tiptap.ProseMirror[contenteditable="true"], .ProseMirror[contenteditable="true"], #post-textarea[contenteditable="true"], .ql-editor[contenteditable="true"], [contenteditable="true"][data-placeholder*="正文"], [contenteditable="true"][data-placeholder*="描述"], [role="textbox"][contenteditable="true"]',
+      )
+      if (direct) return direct
+      const placeholderNodes = document.querySelectorAll(
+        '[data-placeholder*="输入正文"], [data-placeholder*="正文描述"]',
+      )
+      for (const node of placeholderNodes) {
+        const editable = node.closest('[contenteditable="true"]')
+        if (editable) return editable
+      }
+      return null
     }
 
     const title = (payload.title || "").trim()
     const body = (payload.body || "").trim()
     const tags = Array.isArray(payload.tags) ? payload.tags.map((t) => String(t).replace(/^#/, "").trim()).filter(Boolean) : []
+    const tagSuffix =
+      tags.length > 0 && !tags.every((t) => body.toLowerCase().includes(`#${t.toLowerCase()}`))
+        ? tags.map((t) => `#${t}`).join(" ")
+        : ""
+    const fullBody = [body, tagSuffix].filter(Boolean).join("\n\n").trim()
 
     const tryFillFields = () => {
       const filled = []
       if (title) {
-        const titleInput = document.querySelector(
-          'input.d-text[placeholder*="标题"], input[placeholder*="填写标题"], input[placeholder*="标题"], input[maxlength="20"]',
-        )
-        if (titleInput && setValue(titleInput, title.slice(0, 20))) {
+        const titleInput = findTitleInput()
+        const target = title.slice(0, 20)
+        if (titleInput && setValue(titleInput, target)) {
           filled.push("title")
         }
       }
-
-      const tagSuffix = tags.length > 0 && !tags.every((t) => body.includes(`#${t}`)) ? tags.map((t) => `#${t}`).join(" ") : ""
-      const fullBody = [body, tagSuffix].filter(Boolean).join("\n\n").trim()
       if (fullBody) {
-        const editor = document.querySelector(
-          '.tiptap.ProseMirror[contenteditable="true"], #post-textarea[contenteditable="true"], [contenteditable="true"][data-placeholder*="正文"], [contenteditable="true"][data-placeholder*="描述"], .ql-editor[contenteditable="true"], .post-content [contenteditable="true"]',
-        )
-        if (editor && setValue(editor, fullBody.slice(0, 1000))) {
+        const editor = findBodyEditor()
+        const target = fullBody.slice(0, 1000)
+        if (editor && setValue(editor, target)) {
           filled.push("body")
         }
       }
@@ -209,24 +290,55 @@ export const xiaohongshuDriver = {
     }
 
     const fieldsFilled = tryFillFields()
+    const wantTitle = Boolean(title)
+    const wantBody = Boolean(fullBody)
+    const allFilled =
+      (!wantTitle || fieldsFilled.includes("title")) && (!wantBody || fieldsFilled.includes("body"))
 
-    // Two-stage upload page: auto-fill details as soon as user drops a video/image (never clicks Publish).
-    if (fieldsFilled.length === 0 && (title || body) && !window.__rookieXhsPrefillObserver) {
-      const obs = new MutationObserver(() => {
+    // Two-stage upload page & post-upload hydration reset: watch & re-check until both fields stick.
+    if (!allFilled && (wantTitle || wantBody)) {
+      if (typeof window.__rookieXhsPrefillCleanup === "function") {
+        window.__rookieXhsPrefillCleanup()
+      }
+      const timers = []
+      let obs = null
+      let stopped = false
+
+      const cleanup = () => {
+        if (stopped) return
+        stopped = true
+        try {
+          obs?.disconnect()
+        } catch {
+          // ignore
+        }
+        for (const t of timers) clearTimeout(t)
+        window.__rookieXhsPrefillObserver = null
+        if (window.__rookieXhsPrefillCleanup === cleanup) {
+          window.__rookieXhsPrefillCleanup = null
+        }
+      }
+
+      const runCheck = () => {
+        if (stopped) return
         const later = tryFillFields()
-        if (later.length > 0) {
-          obs.disconnect()
-          window.__rookieXhsPrefillObserver = null
+        const doneTitle = !wantTitle || later.includes("title")
+        const doneBody = !wantBody || later.includes("body")
+        if (doneTitle && doneBody) {
+          cleanup()
         }
-      })
-      obs.observe(document.body, { childList: true, subtree: true })
-      window.__rookieXhsPrefillObserver = obs
-      setTimeout(() => {
-        if (window.__rookieXhsPrefillObserver === obs) {
-          obs.disconnect()
-          window.__rookieXhsPrefillObserver = null
-        }
-      }, 180_000)
+      }
+
+      if (document.body) {
+        obs = new MutationObserver(() => runCheck())
+        obs.observe(document.body, { childList: true, subtree: true })
+        window.__rookieXhsPrefillObserver = obs
+      }
+      for (const waitMs of [2000, 5000, 10000]) {
+        timers.push(setTimeout(runCheck, waitMs))
+      }
+      timers.push(setTimeout(cleanup, 180_000))
+      window.__rookieXhsPrefillCleanup = cleanup
     }
 
     const fileInputFound = Boolean(

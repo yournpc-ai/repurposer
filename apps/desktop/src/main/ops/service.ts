@@ -54,6 +54,7 @@ export interface OpsExtensionBridgeLike {
     fieldsFilled?: string[]
     needsLogin?: boolean
     captchaDetected?: boolean
+    diagnostic?: string
     error?: string
   }>
   scoutProfile?(params: {
@@ -738,6 +739,11 @@ export class OpsService {
           // Compliance: NEVER mark as "published" automatically. User must confirm after manual submit.
           this.store.patchPublication(pub.id, { status: "awaiting_user" })
           const reportedFields = Array.isArray(res.fieldsFilled) ? res.fieldsFilled : []
+          if (reportedFields.length === 0) {
+            console.info(
+              `[ops:prefill:${pub.platform}] ${res.diagnostic || `attached=${Boolean(res.fileAttached)}; filled=none`}`,
+            )
+          }
           const effectiveFields =
             reportedFields.length > 0
               ? reportedFields

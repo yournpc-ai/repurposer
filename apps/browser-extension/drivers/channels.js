@@ -12,70 +12,253 @@ export const channelsDriver = {
 
   // L1 Prefill Handoff ONLY: NEVER click 发表!
   prefillPublish(payload = {}) {
+    const collectRoots = () => {
+      const roots = []
+      const visited = new Set()
+      const visit = (root) => {
+        if (!root || !root.querySelectorAll || visited.has(root)) return
+        visited.add(root)
+        roots.push(root)
+        let nodes = []
+        try {
+          nodes = root.querySelectorAll("*")
+        } catch {
+          nodes = []
+        }
+        for (const n of nodes) {
+          if (n.shadowRoot) visit(n.shadowRoot)
+          if (n.tagName === "IFRAME") {
+            try {
+              if (n.contentDocument) visit(n.contentDocument)
+            } catch {
+              // cross-origin iframe
+            }
+          }
+        }
+      }
+      visit(document)
+      return roots
+    }
+
     const queryAllDeep = (selector) => {
       const out = []
-      const visit = (root) => {
-        if (!root || !root.querySelectorAll) return
+      for (const root of collectRoots()) {
         try {
           for (const el of root.querySelectorAll(selector)) out.push(el)
         } catch {
           // ignore
         }
-        for (const n of root.querySelectorAll("*")) {
-          if (n.shadowRoot) visit(n.shadowRoot)
-        }
       }
-      visit(document)
       return out
     }
 
-    const bodyText = (document.body?.innerText || "").slice(0, 1500)
-    if (/安全验证|拖动滑块|人机验证/.test(bodyText)) {
+    const collectDeepText = () => {
+      const chunks = []
+      for (const root of collectRoots()) {
+        const target = root.body || root
+        if (target?.innerText) chunks.push(String(target.innerText).slice(0, 1200))
+      }
+      return chunks.join("\n").slice(0, 3000)
+    }
+
+    const deepText = collectDeepText()
+    if (/安全验证|拖动滑块|人机验证/.test(deepText)) {
       return { fieldsFilled: [], needsLogin: false, captchaDetected: true, fileInputFound: false }
     }
+
+    const findTitleInput = () =>
+      queryAllDeep(
+        'input[placeholder*="填写短标题"], input[placeholder*="短标题"], input[placeholder*="标题"]',
+      ).find((el) => {
+        if (el.disabled || el.type === "hidden") return false
+        const ph = el.getAttribute("placeholder") || ""
+        return !/搜索|位置/.test(ph)
+      }) || null
+
+    const findDescEditor = () =>
+      queryAllDeep(
+        '.input-editor[contenteditable="true"], [contenteditable="true"][data-placeholder*="添加描述"], [contenteditable="true"][data-placeholder*="描述"], [contenteditable="true"][placeholder*="添加描述"], [contenteditable="true"][placeholder*="描述"], textarea[placeholder*="添加描述"]',
+      ).find((el) => !el.disabled) || null
+
+    const fileInputFound = queryAllDeep('input[type="file"][accept*="video"], input[type="file"]').length > 0
+    const hasEditorOrUpload = Boolean(findTitleInput() || findDescEditor() || fileInputFound)
+
     const needsLogin = Boolean(
       location.pathname.includes("/login") ||
-        queryAllDeep(".login-qrcode, [class*='login-content'] img").length > 0,
+        queryAllDeep('.login-qrcode, [class*="qrcode"], [class*="login-content"] img').length > 0 ||
+        (!hasEditorOrUpload && /微信扫码登录|扫码登录视频号|请使用微信扫一扫/.test(deepText)),
     )
     if (needsLogin) {
       return { fieldsFilled: [], needsLogin: true, captchaDetected: false, fileInputFound: false }
     }
 
-    const setValue = (el, val) => {
-      if (!el || !val) return false
-      el.focus()
+    const readText = (el) => {
+      if (!el) return ""
       if (el.isContentEditable || el.getAttribute("contenteditable") === "true") {
-        const ok = document.execCommand("insertText", false, val)
-        if (!ok || !(el.textContent || "").includes(val.slice(0, 6))) el.textContent = val
-        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: val }))
-        return true
+        return (el.textContent || "").trim()
       }
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set
-      if (setter) setter.call(el, val)
-      else el.value = val
-      el.dispatchEvent(new Event("input", { bubbles: true }))
-      el.dispatchEvent(new Event("change", { bubbles: true }))
-      return true
+      return String(el.value || "").trim()
     }
 
-    const fieldsFilled = []
+    const setValue = (el, val) => {
+      if (!el || !val) return false
+      const doc = el.ownerDocument || document
+      const win = doc.defaultView || window
+      const probe = val.slice(0, Math.min(6, val.length))
+      el.click?.()
+      el.focus()
+      if (el.isContentEditable || el.getAttribute("contenteditable") === "true") {
+        try {
+          const sel = win.getSelection()
+          const range = doc.createRange()
+          range.selectNodeContents(el)
+          sel?.removeAllRanges()
+          sel?.addRange(range)
+        } catch {
+          // ignore
+        }
+        try {
+          const dt = new win.DataTransfer()
+          dt.setData("text/plain", val)
+          el.dispatchEvent(
+            new win.ClipboardEvent("paste", {
+              bubbles: true,
+              cancelable: true,
+              clipboardData: dt,
+            }),
+          )
+        } catch {
+          // ignore
+        }
+        if (!(el.textContent || "").includes(probe)) {
+          try {
+            doc.execCommand("insertText", false, val)
+          } catch {
+            // ignore
+          }
+        }
+        if (!(el.textContent || "").includes(probe)) {
+          el.textContent = val
+        }
+        el.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: val }))
+        el.dispatchEvent(new win.Event("change", { bubbles: true }))
+        return (el.textContent || "").includes(probe)
+      }
+      const proto = el.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set
+      if (setter) setter.call(el, val)
+      else el.value = val
+      el.dispatchEvent(new win.Event("input", { bubbles: true }))
+      el.dispatchEvent(new win.Event("change", { bubbles: true }))
+      el.dispatchEvent(new win.Event("blur", { bubbles: true }))
+      return String(el.value || "").includes(probe)
+    }
+
     const title = (payload.title || "").trim()
     const body = (payload.body || "").trim()
     const tags = Array.isArray(payload.tags) ? payload.tags.map((t) => String(t).replace(/^#/, "").trim()).filter(Boolean) : []
-
-    if (title) {
-      const shortTitle = queryAllDeep('input[placeholder*="短标题"], input[placeholder*="标题"]')[0]
-      if (shortTitle && setValue(shortTitle, title.slice(0, 16))) fieldsFilled.push("title")
-    }
-
-    const tagSuffix = tags.length > 0 && !tags.every((t) => body.includes(`#${t}`)) ? tags.map((t) => `#${t}`).join(" ") : ""
+    const tagSuffix =
+      tags.length > 0 && !tags.every((t) => body.toLowerCase().includes(`#${t.toLowerCase()}`))
+        ? tags.map((t) => `#${t}`).join(" ")
+        : ""
     const fullBody = [body, tagSuffix].filter(Boolean).join("\n").trim()
-    if (fullBody) {
-      const desc = queryAllDeep('.input-editor[contenteditable="true"], [contenteditable="true"][data-placeholder*="描述"], [contenteditable="true"][data-placeholder*="添加描述"]')[0]
-      if (desc && setValue(desc, fullBody.slice(0, 1000))) fieldsFilled.push("body")
+
+    const tryFillFields = () => {
+      const filled = []
+      if (title) {
+        const shortTitle = findTitleInput()
+        if (shortTitle) {
+          const target = title.slice(0, 16)
+          const probe = target.slice(0, Math.min(6, target.length))
+          if (readText(shortTitle).includes(probe)) {
+            filled.push("title")
+          } else if (setValue(shortTitle, target)) {
+            filled.push("title")
+          }
+        }
+      }
+      if (fullBody) {
+        const desc = findDescEditor()
+        if (desc) {
+          const target = fullBody.slice(0, 1000)
+          const probe = target.slice(0, Math.min(10, target.length))
+          if (readText(desc).includes(probe)) {
+            filled.push("body")
+          } else if (setValue(desc, target)) {
+            filled.push("body")
+          }
+        }
+      }
+      return filled
     }
 
-    const fileInputFound = queryAllDeep('input[type="file"][accept*="video"], input[type="file"]').length > 0
+    const fieldsFilled = tryFillFields()
+    const wantTitle = Boolean(title)
+    const wantBody = Boolean(fullBody)
+    const allFilled =
+      (!wantTitle || fieldsFilled.includes("title")) && (!wantBody || fieldsFilled.includes("body"))
+
+    // WeChat Channels (<wujie-app> Shadow DOM + same-origin iframe) mounts/unlocks form asynchronously after upload.
+    if (!allFilled && (wantTitle || wantBody)) {
+      if (typeof window.__rookieChannelsPrefillCleanup === "function") {
+        window.__rookieChannelsPrefillCleanup()
+      }
+      const observers = []
+      const timers = []
+      const observed = new Set()
+      let stopped = false
+
+      const cleanup = () => {
+        if (stopped) return
+        stopped = true
+        for (const obs of observers) {
+          try {
+            obs.disconnect()
+          } catch {
+            // ignore
+          }
+        }
+        for (const t of timers) clearTimeout(t)
+        if (window.__rookieChannelsPrefillCleanup === cleanup) {
+          window.__rookieChannelsPrefillCleanup = null
+        }
+      }
+
+      const attachObservers = () => {
+        if (stopped) return
+        for (const root of collectRoots()) {
+          const target = root.body || root
+          if (!target || observed.has(target)) continue
+          observed.add(target)
+          try {
+            const obs = new MutationObserver(() => runCheck())
+            obs.observe(target, { childList: true, subtree: true })
+            observers.push(obs)
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      const runCheck = () => {
+        if (stopped) return
+        attachObservers()
+        const later = tryFillFields()
+        const doneTitle = !wantTitle || later.includes("title")
+        const doneBody = !wantBody || later.includes("body")
+        if (doneTitle && doneBody) {
+          cleanup()
+        }
+      }
+
+      attachObservers()
+      for (const waitMs of [2000, 5000, 10000, 20000]) {
+        timers.push(setTimeout(runCheck, waitMs))
+      }
+      timers.push(setTimeout(cleanup, 120_000))
+      window.__rookieChannelsPrefillCleanup = cleanup
+    }
+
     return { fieldsFilled, needsLogin: false, captchaDetected: false, fileInputFound }
   },
 

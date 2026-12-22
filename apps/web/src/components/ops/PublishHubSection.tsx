@@ -101,6 +101,12 @@ function fileBasename(filePath: string | null): string {
   return parts[parts.length - 1] ?? filePath
 }
 
+function isLikelyUuidTitle(name: string): boolean {
+  return /^[0-9a-f]{8}[\s_-]?[0-9a-f]{4}[\s_-]?[0-9a-f]{4}[\s_-]?[0-9a-f]{4}[\s_-]?[0-9a-f]{12}$/i.test(
+    name.trim(),
+  )
+}
+
 function normalizeTag(tag: string): string {
   return tag.trim().replace(/^#+/, "")
 }
@@ -201,7 +207,9 @@ export function PublishHubSection({
             .replace(/\.[^.]+$/, "")
             .replace(/[_-]+/g, " ")
             .trim()
-          if (inferredTitle) setSourceTitle(inferredTitle)
+          if (inferredTitle && !isLikelyUuidTitle(inferredTitle)) {
+            setSourceTitle(inferredTitle)
+          }
         }
       } else {
         setCoverPath(picked)
@@ -332,12 +340,14 @@ export function PublishHubSection({
       toast.success(t("ops.publish.prefillClipboard"))
     } else if (res.via === "external") {
       toast.success(t("ops.publish.prefillExternal", { platform: platformLabel }))
-    } else if (res.fileAttached) {
+    } else if (res.fileAttached && Array.isArray(res.fieldsFilled) && res.fieldsFilled.length > 0) {
       toast.success(t("ops.publish.prefillStartedWithVideo", { platform: platformLabel }))
-    } else if (Array.isArray(res.fieldsFilled) && res.fieldsFilled.length === 0) {
-      toast.info(t("ops.publish.prefillAwaitVideo", { platform: platformLabel }))
-    } else {
+    } else if (res.fileAttached) {
+      toast.info(t("ops.publish.prefillVideoOnly", { platform: platformLabel }))
+    } else if (Array.isArray(res.fieldsFilled) && res.fieldsFilled.length > 0) {
       toast.success(t("ops.publish.prefillStarted", { platform: platformLabel }))
+    } else {
+      toast.info(t("ops.publish.prefillAwaitVideo", { platform: platformLabel }))
     }
   }
 

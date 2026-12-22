@@ -20,10 +20,11 @@ import { CreatorProfileSection } from "./CreatorProfileSection"
 import { PublishHubSection } from "./PublishHubSection"
 import { ViralRadarSection } from "./ViralRadarSection"
 
-const { apiFetchMock, navigateMock, toastSuccessMock, toastErrorMock } = vi.hoisted(() => ({
+const { apiFetchMock, navigateMock, toastSuccessMock, toastInfoMock, toastErrorMock } = vi.hoisted(() => ({
   apiFetchMock: vi.fn(),
   navigateMock: vi.fn(),
   toastSuccessMock: vi.fn(),
+  toastInfoMock: vi.fn(),
   toastErrorMock: vi.fn(),
 }))
 
@@ -38,6 +39,7 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("sonner", () => ({
   toast: {
     success: toastSuccessMock,
+    info: toastInfoMock,
     error: toastErrorMock,
   },
 }))
@@ -340,6 +342,67 @@ describe("PublishHubSection", () => {
       )
       expect(ops.launchPublishPrefill).toHaveBeenCalledWith("pub-0")
       expect(onChanged).toHaveBeenCalled()
+    })
+  })
+
+  it("shows honest video-only info toast when file attached without fieldsFilled, and skips UUID auto-title", async () => {
+    const ops = createMockOps()
+    vi.mocked(ops.pickMediaFile).mockResolvedValueOnce(
+      "/tmp/a1b2c3d4-e5f6-7890-abcd-ef1234567890.mp4",
+    )
+    vi.mocked(ops.launchPublishPrefill).mockResolvedValueOnce({
+      ok: true,
+      publication: null,
+      via: "extension",
+      fileAttached: true,
+      fieldsFilled: [],
+    })
+
+    const existingPub: DesktopPublicationRecord = {
+      id: "pub-video-only",
+      batchId: "batch-0",
+      profileId: "preset-rookie-growth",
+      projectId: null,
+      outputId: null,
+      platform: "channels",
+      title: "Short video",
+      body: "Body copy",
+      tags: [],
+      aiLabeled: true,
+      localVideoPath: "/tmp/demo.mp4",
+      coverPath: null,
+      deliveryMode: "extension_prefill",
+      status: "draft",
+      publishedUrl: null,
+      publishedAt: null,
+      notes: null,
+      createdAt: "2026-12-22T00:00:00Z",
+      updatedAt: "2026-12-22T00:00:00Z",
+    }
+
+    render(
+      <PublishHubSection
+        ops={ops}
+        publications={[existingPub]}
+        activeProfileId="preset-rookie-growth"
+        onChanged={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.pickVideo }))
+    await waitFor(() => {
+      expect(ops.pickMediaFile).toHaveBeenCalledWith("video")
+    })
+    const titleInput = screen.getByPlaceholderText(
+      en.ops.publish.sourceTitlePlaceholder,
+    ) as HTMLInputElement
+    expect(titleInput.value).toBe("")
+
+    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.prefillUpload }))
+    await waitFor(() => {
+      expect(toastInfoMock).toHaveBeenCalledWith(
+        lookupEn("ops.publish.prefillVideoOnly", { platform: "WeChat Channels" }),
+      )
     })
   })
 })

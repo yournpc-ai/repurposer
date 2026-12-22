@@ -128,4 +128,14 @@ test("adaptCopyForPlatform respects limits and creates native formats across all
   })
   assert.ok(x.body.length <= 280)
   assert.ok(x.tags.length <= 3)
+
+  const xDup = adaptCopyForPlatform({
+    platform: "x",
+    sourceTitle: "Ship faster with #AI",
+    sourceSummary: "Ship faster with #AI",
+    tags: ["ai", "Video", "BuildInPublic"],
+    language: "en",
+  })
+  assert.ok(!xDup.body.includes("—"), `expected no duplicate separator in: ${xDup.body}`)
+  assert.equal((xDup.body.match(/#ai/gi) ?? []).length, 1)
 })

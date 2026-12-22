@@ -124,39 +124,89 @@ async function attachMediaToTab(tabId, { mediaUrl, filename, mimeType }) {
   const resolvedMime = (mimeType || res.headers.get("content-type") || "video/mp4").split(";")[0].trim()
   const resolvedName = filename || "rookie-video.mp4"
 
-  // Wait briefly for a file input (including shadow roots) to mount.
-  const [{ result: hasInput }] = await chrome.scripting.executeScript({
+  // Wait briefly for a file input (including shadow roots and same-origin iframes) to mount.
+  const [{ result: probeResult }] = await chrome.scripting.executeScript({
     target: { tabId },
     func: async (wantedMime) => {
       const findBestInput = () => {
         const inputs = []
+        const visited = new Set()
         const visit = (root) => {
-          if (!root || !root.querySelectorAll) return
-          for (const el of root.querySelectorAll('input[type="file"]')) inputs.push(el)
-          for (const n of root.querySelectorAll("*")) {
+          if (!root || !root.querySelectorAll || visited.has(root)) return
+          visited.add(root)
+          let found = []
+          try {
+            found = root.querySelectorAll('input[type="file"]')
+          } catch {
+            found = []
+          }
+          for (const el of found) inputs.push(el)
+          let nodes = []
+          try {
+            nodes = root.querySelectorAll("*")
+          } catch {
+            nodes = []
+          }
+          for (const n of nodes) {
             if (n.shadowRoot) visit(n.shadowRoot)
+            if (n.tagName === "IFRAME") {
+              try {
+                if (n.contentDocument) visit(n.contentDocument)
+              } catch {
+                // cross-origin iframe
+              }
+            }
           }
         }
         visit(document)
-        if (inputs.length === 0) return null
-        const kind = (wantedMime || "").split("/")[0]
+        if (inputs.length === 0) return { input: null, count: 0 }
+        const mime = (wantedMime || "").toLowerCase()
+        const kind = mime.split("/")[0]
+        const isImageOnly = (el) => {
+          const acc = (el.getAttribute("accept") || "").toLowerCase()
+          if (!acc) return false
+          if (acc.includes("video") || acc.includes(".mp4") || acc.includes("*/*")) return false
+          return acc.includes("image") || /\.(png|jpe?g|webp|gif)\b/.test(acc)
+        }
+        if (kind === "video") {
+          const exact = inputs.find((el) => {
+            const acc = (el.getAttribute("accept") || "").toLowerCase()
+            return acc.includes("video") || acc.includes(".mp4")
+          })
+          if (exact) return { input: exact, count: inputs.length }
+          const unrestricted = inputs.find((el) => {
+            const acc = (el.getAttribute("accept") || "").toLowerCase().trim()
+            return !acc || acc.includes("*/*")
+          })
+          if (unrestricted) return { input: unrestricted, count: inputs.length }
+          const nonImage = inputs.find((el) => !isImageOnly(el))
+          return { input: nonImage || null, count: inputs.length }
+        }
         if (kind) {
           const matched = inputs.find((el) => (el.getAttribute("accept") || "").toLowerCase().includes(kind))
-          if (matched) return matched
+          if (matched) return { input: matched, count: inputs.length }
         }
-        return inputs[0]
+        return { input: inputs[0], count: inputs.length }
       }
+      let lastCount = 0
       for (let i = 0; i < 12; i++) {
-        if (findBestInput()) return true
+        const res = findBestInput()
+        lastCount = res.count
+        if (res.input) return { found: true, inputCount: res.count, pageUrl: location.href }
         await new Promise((r) => setTimeout(r, 500))
       }
-      return false
+      return { found: false, inputCount: lastCount, pageUrl: location.href }
     },
     args: [resolvedMime],
   })
 
-  if (!hasInput) {
-    return { fileAttached: false, fileTooLargeForInline: false }
+  if (!probeResult?.found) {
+    return {
+      fileAttached: false,
+      fileTooLargeForInline: false,
+      inputCount: probeResult?.inputCount ?? 0,
+      pageUrl: probeResult?.pageUrl || "",
+    }
   }
 
   const bytes = new Uint8Array(buffer)
@@ -181,40 +231,83 @@ async function attachMediaToTab(tabId, { mediaUrl, filename, mimeType }) {
       })
     }
 
-    const [{ result: attached }] = await chrome.scripting.executeScript({
+    const [{ result: attachOut }] = await chrome.scripting.executeScript({
       target: { tabId },
       func: (name, type) => {
         const findBestInput = () => {
           const dialogInputs = []
           const allInputs = []
+          const visited = new Set()
           const visit = (root, inDialog) => {
-            if (!root || !root.querySelectorAll) return
-            for (const el of root.querySelectorAll('input[type="file"]')) {
+            if (!root || !root.querySelectorAll || visited.has(root)) return
+            visited.add(root)
+            let found = []
+            try {
+              found = root.querySelectorAll('input[type="file"]')
+            } catch {
+              found = []
+            }
+            for (const el of found) {
               const insideDialog = inDialog || Boolean(el.closest && el.closest('[role="dialog"]'))
               if (insideDialog) dialogInputs.push(el)
               allInputs.push(el)
             }
-            for (const n of root.querySelectorAll("*")) {
-              if (n.shadowRoot) visit(n.shadowRoot, inDialog || n.getAttribute?.("role") === "dialog")
+            let nodes = []
+            try {
+              nodes = root.querySelectorAll("*")
+            } catch {
+              nodes = []
+            }
+            for (const n of nodes) {
+              const nextDialog = inDialog || n.getAttribute?.("role") === "dialog"
+              if (n.shadowRoot) visit(n.shadowRoot, nextDialog)
+              if (n.tagName === "IFRAME") {
+                try {
+                  if (n.contentDocument) visit(n.contentDocument, nextDialog)
+                } catch {
+                  // cross-origin iframe
+                }
+              }
             }
           }
           visit(document, false)
           const pool = dialogInputs.length > 0 ? dialogInputs : allInputs
-          if (pool.length === 0) return null
-          const kind = (type || "").split("/")[0]
+          if (pool.length === 0) return { input: null, count: 0 }
+          const mime = (type || "").toLowerCase()
+          const kind = mime.split("/")[0]
+          const isImageOnly = (el) => {
+            const acc = (el.getAttribute("accept") || "").toLowerCase()
+            if (!acc) return false
+            if (acc.includes("video") || acc.includes(".mp4") || acc.includes("*/*")) return false
+            return acc.includes("image") || /\.(png|jpe?g|webp|gif)\b/.test(acc)
+          }
+          if (kind === "video") {
+            const exact = pool.find((el) => {
+              const acc = (el.getAttribute("accept") || "").toLowerCase()
+              return acc.includes("video") || acc.includes(".mp4")
+            })
+            if (exact) return { input: exact, count: allInputs.length }
+            const unrestricted = pool.find((el) => {
+              const acc = (el.getAttribute("accept") || "").toLowerCase().trim()
+              return !acc || acc.includes("*/*")
+            })
+            if (unrestricted) return { input: unrestricted, count: allInputs.length }
+            const nonImage = pool.find((el) => !isImageOnly(el))
+            return { input: nonImage || null, count: allInputs.length }
+          }
           if (kind) {
             const matched = pool.find((el) => (el.getAttribute("accept") || "").toLowerCase().includes(kind))
-            if (matched) return matched
+            if (matched) return { input: matched, count: allInputs.length }
           }
-          return pool[0]
+          return { input: pool[0], count: allInputs.length }
         }
 
         const chunks = Array.isArray(window.__rookiePendingMedia) ? window.__rookiePendingMedia : []
         delete window.__rookiePendingMedia
-        if (chunks.length === 0) return false
+        if (chunks.length === 0) return { ok: false, inputCount: 0, pageUrl: location.href }
 
-        const input = findBestInput()
-        if (!input) return false
+        const { input, count } = findBestInput()
+        if (!input) return { ok: false, inputCount: count, pageUrl: location.href }
 
         const parts = chunks.map((b64) => {
           const bin = atob(b64)
@@ -223,18 +316,32 @@ async function attachMediaToTab(tabId, { mediaUrl, filename, mimeType }) {
           return arr
         })
 
-        const file = new File(parts, name, { type })
-        const dt = new DataTransfer()
+        const win = input.ownerDocument?.defaultView || window
+        const file = new win.File(parts, name, { type })
+        const dt = new win.DataTransfer()
         dt.items.add(file)
-        input.files = dt.files
-        input.dispatchEvent(new Event("input", { bubbles: true }))
-        input.dispatchEvent(new Event("change", { bubbles: true }))
-        return true
+        try {
+          input.files = dt.files
+        } catch {
+          // fallback below
+        }
+        if (!input.files || input.files.length === 0) {
+          const filesSetter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "files")?.set
+          if (filesSetter) filesSetter.call(input, dt.files)
+        }
+        input.dispatchEvent(new win.Event("input", { bubbles: true }))
+        input.dispatchEvent(new win.Event("change", { bubbles: true }))
+        return { ok: true, inputCount: count, pageUrl: location.href }
       },
       args: [resolvedName, resolvedMime],
     })
 
-    return { fileAttached: Boolean(attached), fileTooLargeForInline: false }
+    return {
+      fileAttached: Boolean(attachOut?.ok),
+      fileTooLargeForInline: false,
+      inputCount: attachOut?.inputCount ?? probeResult?.inputCount ?? 0,
+      pageUrl: attachOut?.pageUrl || probeResult?.pageUrl || "",
+    }
   } catch (err) {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -245,6 +352,8 @@ async function attachMediaToTab(tabId, { mediaUrl, filename, mimeType }) {
     return {
       fileAttached: false,
       fileTooLargeForInline: false,
+      inputCount: probeResult?.inputCount ?? 0,
+      pageUrl: probeResult?.pageUrl || "",
       error: err instanceof Error ? err.message : String(err),
     }
   }
@@ -472,6 +581,35 @@ async function handleOpenPublishPrefill(params = {}) {
 
   let fileAttached = false
   let fileTooLargeForInline = false
+  let attachInputCount = undefined
+  let attachPageUrl = ""
+  let prefillOut = { fieldsFilled: [], needsLogin: false, captchaDetected: false, draftBannerDetected: false }
+
+  if (params.mediaUrl && driver.prefillPublish) {
+    // Quick login/captcha probe before transferring media chunks.
+    const [{ result: gateProbe }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: driver.prefillPublish,
+      args: [{ title: "", body: "", tags: [] }],
+    }).catch(() => [{ result: null }])
+    if (gateProbe && (gateProbe.needsLogin || gateProbe.captchaDetected)) {
+      const finalTab = await chrome.tabs.get(tab.id).catch(() => tab)
+      const finalUrl = finalTab?.url || tab.url || driver.uploadUrl
+      return {
+        opened: true,
+        platform: driver.id,
+        fileAttached: false,
+        fileTooLargeForInline: false,
+        fieldsFilled: [],
+        needsLogin: Boolean(gateProbe.needsLogin),
+        captchaDetected: Boolean(gateProbe.captchaDetected),
+        draftBannerDetected: Boolean(gateProbe.draftBannerDetected),
+        tabUrl: finalUrl,
+        diagnostic: `url=${finalUrl}; attached=false; filled=none; needsLogin=${Boolean(gateProbe.needsLogin)}; captcha=${Boolean(gateProbe.captchaDetected)}`,
+      }
+    }
+  }
+
   if (params.mediaUrl) {
     const attachRes = await attachMediaToTab(tab.id, {
       mediaUrl: params.mediaUrl,
@@ -480,15 +618,16 @@ async function handleOpenPublishPrefill(params = {}) {
     })
     fileAttached = Boolean(attachRes.fileAttached)
     fileTooLargeForInline = Boolean(attachRes.fileTooLargeForInline)
+    if (typeof attachRes.inputCount === "number") attachInputCount = attachRes.inputCount
+    if (attachRes.pageUrl) attachPageUrl = attachRes.pageUrl
     if (fileAttached) {
-      // Allow two-stage upload UIs (YouTube Studio / Xiaohongshu / Douyin) to transition to details form.
-      await delay(3000)
+      // Allow two-stage upload UIs (YouTube Studio / XHS / Channels / Douyin) to mount the form asynchronously.
+      await delay(3500)
     }
   }
 
-  let prefillOut = { fieldsFilled: [], needsLogin: false, captchaDetected: false }
   if (driver.prefillPublish) {
-    const maxAttempts = fileAttached ? 6 : 3
+    const maxAttempts = fileAttached ? 8 : 3
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const [{ result }] = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -512,8 +651,26 @@ async function handleOpenPublishPrefill(params = {}) {
       ) {
         break
       }
-      if (attempt < maxAttempts - 1) await delay(1500)
+      if (attempt < maxAttempts - 1) {
+        const waitMs = fileAttached ? (attempt < 4 ? 2000 : 2500) : 1500
+        await delay(waitMs)
+      }
     }
+  }
+
+  const finalTab = await chrome.tabs.get(tab.id).catch(() => tab)
+  const finalUrl = finalTab?.url || attachPageUrl || tab.url || driver.uploadUrl
+  const fieldsFilled = Array.isArray(prefillOut.fieldsFilled) ? prefillOut.fieldsFilled : []
+  const diagParts = [
+    `url=${finalUrl}`,
+    `attached=${fileAttached}`,
+    `filled=${fieldsFilled.join(",") || "none"}`,
+  ]
+  if (typeof attachInputCount === "number" && !fileAttached) {
+    diagParts.push(`inputs=${attachInputCount}`)
+  }
+  if (prefillOut.draftBannerDetected) {
+    diagParts.push("draftBanner=true")
   }
 
   return {
@@ -521,10 +678,12 @@ async function handleOpenPublishPrefill(params = {}) {
     platform: driver.id,
     fileAttached,
     fileTooLargeForInline,
-    fieldsFilled: Array.isArray(prefillOut.fieldsFilled) ? prefillOut.fieldsFilled : [],
+    fieldsFilled,
     needsLogin: Boolean(prefillOut.needsLogin),
     captchaDetected: Boolean(prefillOut.captchaDetected),
-    tabUrl: tab.url || driver.uploadUrl,
+    draftBannerDetected: Boolean(prefillOut.draftBannerDetected),
+    tabUrl: finalUrl,
+    diagnostic: diagParts.join("; "),
   }
 }
 
