@@ -3,16 +3,20 @@
 
 Chat 历史与 SSE 已使用单一 TurnView。工作手记、两类问答、Stop 和刷新验证入口见 [Chat 架构](CHAT_ARCHITECTURE.md)。
 
-> 更新于 2026-12-21，主分支开发与生产基线为 `main`（生产 `sabma` 已部署 `2f7046d6`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
+> 更新于 2026-12-22，主分支开发基线为 `main`（本地最新提交 `5bed69fb`，生产 `sabma` 同步于 `b8af8e8b`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
 
 ## 0. 当前里程碑与施工序列
 
-**2026-12-21 · 常驻热 Chrome 池、离线 Tailwind v4、独立封面 PNG 与 Wave 6–7 质量收口（当前线上基线）**
+**2026-12-22 · Skill 架构大一统（13 正交 Skill）与解释视频 4 案真机实测收口（`4981561b` → `5bed69fb`）**
+- **彻底去薄壳、正交 Skill 统一**：删除 4 个过时薄壳 `public` skill（`paper-collage-explainer`、`vox-editorial-explainer`、`story-talking-head`、`pro-interview-cut`），保留精确 13 个 Skill（4 `public`：`minimalist-product-ad`/`beat-vlog`/`christmas-cinema`/`reference-recreator` + 9 `internal` 后台正交工艺包），并全部统一为「中文主体 + 英文核心术语」摘要（`66–132 / 180` 字零截断）。
+- **4 条 1080p@60fps 解释视频端到端实测与硬伤收口（`5bed69fb`）**：真机跑通飞机升力（零素材物理科普）、NVIDIA Q4 FY25 真实 2 页财报 PDF（全英文 + 中英双语字幕）、诺基亚 vs iPhone（多源历史档案 + 数据曲线）、AI Test-Time Compute《THINK LONGER》（全英文 + 中英双语字幕）4 条成片；实锤修复 `render_style_frame` 浅/暖色 `@theme` 透传、全片导出轮抑制中间 `generate_image`/`generate_video` 预览卡片与流式 `AnchorCards` 闪烁、MiniMax T2A 多音节数字/符号重复词合并（保留阿拉伯数字字幕）、`insert_audio(narration_alignment_id=...)` 省略 `source_id` 自动反查音频快照、`record_creative_decision` 批处理优先排序、裸 `function render(ctx)` 自动导出兼容、`kind="html"` 解放 `ctx.libs.d3` 几何计算、`ctx.spring`/`ctx.mixColor`/`ctx.keyframes` 轻量封装、`roughjs` 60fps 固定 `seed` 防闪烁，以及移除 `talking-head-craft` 与真 Chrome 3 帧审计冲突的旧 `innerHTML` 条款。
+- **当前推进序列**：① **架构主线（P0）**：**SFX 与 BGM 全链路架构重构**（4 条实跑暴露的 5 大系统性硬伤：BGM 单曲坍塌与无视段落、SFX 检索/真实 CC0 Foley/峰值对齐全线 0 调用、FFmpeg 自动侧链与模型手写 `duck_windows` 双重闪避、编导与审片听觉双盲、`ask_user` 缺少音频试听闭环）+ **失败轮次后提案消费与断点续跑状态机修复**；② **运营主线（P1）**：落地「白底 Before vs Rookie Edit」运营对比视频纯 Agentic 流程；③ **P2 储备**：`generate_voice` 失败预占 `hold` 清理、Composer 迭代 F/G、Stripe 公网验收与 Renderer Linux x86_64 音频时钟生产切换。
+
+**2026-12-21 · 常驻热 Chrome 池、离线 Tailwind v4、独立封面 PNG 与 Wave 6–7 质量收口**
 - **渲染内核与编辑态审计升维**：落地常驻热 Chromium 池（`chrome-pool.ts` 随服务启动预热，按请求隔离 `BrowserContext` 并行执行，`/audit-program` 真 Chrome 3 帧冒烟 ~70ms）；集成离线编译的 Tailwind CSS v4 + 项目 `@theme` token（`tailwind.ts`：`bg-bg`/`bg-surface`/`text-ink`/`text-muted`/`text-accent`/`border-line`/`font-display`/`font-sans`），并在工具说明与工艺 Skill 中设为 `html` 程序默认写法；修复 `set_camera` 未夹紧 `camera.pan` 导致 `zoom=1.0` 偏心焦点露出顶部黑边的数学缺陷，以及 24fps 下短音频淡入/淡出被量化坍缩到第 0 帧的 bug；定点复核 `review_video(at_seconds=...)` 同步刷新导出预览版本，消除收尾导出版本错配卡死。
 - **独立定制封面 PNG + MP4 `attached_pic` 全链路**：`export_video(cover_frame | cover_snapshot_id)` 支持在导出前零额外回合用热 Chrome + Tailwind v4 渲染独立杂志级封面 PNG，绑定至 `Output.files.poster` 与 `publishing.cover_image_url`，经 FFmpeg 无损写入 MP4 文件头 `attached_pic`（`0:00` 正常开播零闪帧），并开放 `GET /api/v1/outputs/{id}/poster/download` 与前端交付卡/查看器一键「下载封面」；同步修复 Chat 回到底部按钮被 `.ui-icbc { margin: 0 }` 覆盖而贴紧 composer 的样式问题。
 - **Agentic 正交工艺体系与口播默认体验**：将跨题材通用剪辑文法抽为独立后台工艺包 `narration-and-evidence-craft`（A/B-Roll 自由交换、J/L-Cut 声画交错、蒙版转场与动势衔接、伴随 PiP 形态自由与圆框几何防呆、多点逐拍揭示、Tailwind v4 与独立封面 PNG），与聚焦声学/镜头的 `talking-head-craft`（默认纯人声零 BGM + 合适音效）、`feed-performance-ad-craft`、`editorial-art-direction-craft` 正交解耦，支持 `load_skill(skill_ids=[...])` 与 `extract_subject(items=[...])` 批量调用及 `set_visual_fx(gradient_map)` 跨源色板统一；宣传片工艺补齐落版小 Logo 禁硬放大与商店徽章 `56–72px` 克制比例规范。
 - **60fps 现代 CSS 引擎、网页原生媒体直提与非终结过稿架构**：新工程默认 `60fps`（静帧零重截复用 `frame-state.ts` + JPEG98 管道 + `@rookie/motion-math` 物理弹簧/摇晃/3D/父子联动/速度动态模糊）；视觉层收敛为 6 个正交对象（退役 `WebObject`），统一 `CanvasBoxArg` 坐标与 `text_presets.json` 六套明暗自适应字幕；网页采集直提原生 `<video>` / Alpha `<img>` / 高倍 `<svg>`；彻底退场 `answer`，拆为非终结 `submit_proposal` + `resolve_pending_question`，独立审片支持真视频流多模态。
-- **当前推进序列**：① **主线（P1）**：落地「白底 Before vs Rookie Edit」运营对比视频纯 Agentic Skill（含真实 Rookie Chat 流程录屏，不走 `CompositionTemplate`）；② **生产观测与回归**：核对生产 MiniMax 账户余额，基于 `main @ 2f7046d6` 验证独立定制封面 PNG、Tailwind HTML 使用率与口播默认纯人声无黑边成片；③ **P2 储备**：`generate_voice` 失败预占 `hold` 清理、Composer 迭代 F/G、Stripe 公网验收与 Renderer Linux x86_64 音频时钟生产切换。
 
 **2026-12-15 · 「打开 AI 之前」架构减法收口、首片自动交付、统一渲染与全栈体验升级（已完成）**
 - **0→1 全自动交付与续改直通**：拆除过度设计门禁（恢复普通新片默认 `delivery`、删除 `file_request`/`/visible` 阻塞/首刀强制读帧/`_freeze_group`/`frame_quotes`，独立审片继承正常思考深度并建立二审强制收敛与定点修正导出通路；放行带执行微调留痕的 `approve`、`read_style_frame` 并行、非音乐音频入轨淡入淡出、批量 `move_clip`/`remove_clip`、同成片多次框选引用去重，工具轮次上限提至 80，纯进度更新轮不再重复吐出过渡语），OxValue.AI 48 秒横屏宣传片已真机跑通全流程；修复已有成片续改（`status="edit"`）误调 `record_creative_decision` 导致自锁的 P0 Bug。

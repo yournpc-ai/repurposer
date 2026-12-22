@@ -8,8 +8,8 @@
 
 | 内容 | 如何取得来源 | 如何进入作品 |
 |---|---|---|
-| BGM 配乐 | 从可访问的 Music 库调用 `search_music` 搜索，需要用户试听比较时在 `ask_user` 选项中附带 `audio_ref={kind:"music", id}` 内联试听拍板。需要原创配乐时，`generate_music` 经 MediaJob 将受控乐谱合成为 WAV | 选中 `music_id` 直接交给 `insert_audio(role="music")`（或 `prepare_video_materials(material_music_ids=…)` 固定音频）；短于作品总长的 BGM 自动按连续标准 `Clip` 无缝循环铺满，首段淡入、末段淡出（保存为 Skill 时保留首尾淡变）。旁白下 BGM 常规压低至 `−24 ~ −26 dB` |
-| Voice 旁白 | 先用 `search_voices` 检索永久音色库（如需试听比较在 `ask_user` 选项中附带 `audio_ref={kind:"voice", id}`），再用 `generate_voice` 经 MediaJob 调用现役 MiniMax `speech-2.6-hd`（支持 `en/zh/fr/de/es/it`）合成语音，回执含固定音频、台词和对齐身份 | 独立录音可用 `insert_audio(role="dialogue")` 并配 `narration_alignment_id` 生成词轴字幕，多幕旁白留 `0.4–0.6s` 呼吸气口避免撞车 |
+| BGM 配乐 | 从可访问的 Music 库调用 `search_music` 搜索，需要用户试听比较时在 `ask_user` 选项中附带 `audio_ref={kind:"music", id}` 内联试听拍板。需要原创配乐时，`generate_music` 经 MediaJob 将受控乐谱合成为 WAV | 选中 `music_id` 直接交给 `insert_audio(role="music")`（或 `prepare_video_materials(material_music_ids=…)` 固定音频）；短于作品总长的 BGM 自动按连续标准 `Clip` 无缝循环铺满，首段淡入、末段淡出（保存为 Skill 时保留首尾淡变）。渲染器 `four-bus.ts` 对 `music` 总线默认开启人声 1160 Hz 避让与约 5.7 dB 侧链闪避（当前未自动归一相对人声 LUFS，存在与模型手动 `gain_db`/`duck_windows` 叠加的待重构项） |
+| Voice 旁白 | 先用 `search_voices` 检索永久音色库（如需试听比较在 `ask_user` 选项中附带 `audio_ref={kind:"voice", id}`），再用 `generate_voice` 经 MediaJob 调用现役 MiniMax `speech-2.6-hd`（支持 `en/zh/fr/de/es/it`；已兼容多音节数字/符号重复词合并保留原始阿拉伯数字）合成语音，回执含固定音频、台词和对齐身份 | 独立录音可用 `insert_audio(role="dialogue", narration_alignment_id=...)`（可省略 `source_id`，自动经 `ready_alignment` 反查音频快照）并可选生成词轴字幕，多幕旁白留 `0.4–0.6s` 呼吸气口避免撞车 |
 | SFX 音效 | **主力来源**：洁净室共享纯 TS 分层引擎 `@rookie/sound-engine` v3（80 个配方，24 个分类）经 `insert_sfx` 确定性合成 48 kHz 立体声 WAV 并固定为项目 `SourceSnapshot`（0 新 SQL 表）。`search_sfx_library` 一次返回可合成的配方参数或 CC0 实录的固定 slug | 固定快照经 `insert_audio` 或 `insert_sfx(place_at_seconds=...)` 落入空闲 `effect` 轨（支持同幕多音效重叠不撞轨）；单实例调增益或仅替换目标音效音源走 `edit_audio_clip`，保留其他同源实例与旧版本 |
 
 ## 共享纯 TS 分层音效引擎（`@rookie/sound-engine` v3）
@@ -44,7 +44,7 @@ ReactBits Sound Lab 仅作交互、分类与分层参数设计参考。其 MIT +
 - `app/pipeline/music.py:seed_default_music` 在应用启动时 reconcile：按 `mood` 核对对象存储中的新曲，自动解码时长、计算 SHA-256、门控响度 LUFS、72 段 `waveform_peaks`、BeatGrid 与按实测时长展开的 `sections` 段落时间窗。
 - 启动 reconcile **不调用 MiniMax、不生成音频、不花配额**；尚未导入音频字节的曲目保持等待态并记录明确日志。
 - 16 首 Music 3.0 生成提示词位于 `apps/api/assets/music/README.md` 与 `music3_prompts.json`（可经 `uv run python scripts/import_library_music.py --export-prompts assets/music` 随时重新导出）；音频就绪后执行 `uv run python scripts/import_library_music.py assets/music --reconcile` 即可一键校验、上传并入库（若有已开通 Music API 的付费 Key，亦可传 `--generate` 直接调用 `music-3.0` 生成）。
-- 常驻实录 Foley 共 36 条。双语动作标签、作者和许可位于 `apps/api/assets/sfx/manifest.json`。用 `scripts/seed_sfx_library.py --dry-run` 测量，再在目标环境显式导入。
+- 常驻实录 Foley 清单共 36 条，双语动作标签、作者和许可位于 `apps/api/assets/sfx/manifest.json`，需在目标环境显式运行 `scripts/seed_sfx_library.py` 测量并导入（注：当前本地开发库仅入库 80 条 `dsp_recipe`，`sample` 类型仍为 0 行，属音效架构待打通项）。
 - reset_db 保留 `music/` 对象前缀，清库后重启只重建可对应记录。
 
 ## 向共享曲库上传音乐（待实施）

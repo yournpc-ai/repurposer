@@ -24,15 +24,13 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 
 ### 确定性代码动效（`ProgramObject`）
 
-代码动画优先用 Motion。用 `ctx.libs.motion` 或从 `motion` 具名导入[可采样函数](../apps/render/src/html-runtime/programs/motion.ts)，将计算结果交给 HTML、SVG、Canvas、D3 或 Three.js。宿主控制播放与跳帧，沙箱不开放自走的 `animate()` 和帧调度器。
+代码动画以纯函数 `export function render(ctx)`（兼容顶层 `function render(ctx)`）按片段局部时钟 `ctx.localTime` 采样绘制。`ctx` 暴露轻量封装 `ctx.spring(delaySec?, opts?)`、`ctx.mixColor(from, to, p)`、`ctx.keyframes(times, values, opts?)` 以及完整 `ctx.libs.motion` / `ctx.libs.d3`（可用于 `html` 与 `svg` 比例尺与曲线路径计算）/ `ctx.libs.rough`（60fps 需固定整数 `seed`）/ `ctx.libs.THREE`；[完整 Motion 导出列表](../apps/render/src/html-runtime/programs/motion.ts)。宿主控制播放与跳帧，沙箱不开放自走的 `animate()` 和帧调度器。
 
 ```js
-import { transform, easeOut, spring } from "motion"
-const slide = transform([0, 0.5], [40, 0], { ease: easeOut })
-const settle = spring({ keyframes: [0.96, 1], stiffness: 160, damping: 20 })
-export function render({ localTime, root }) {
-  const scale = settle.next(localTime * 1000).value
-  root.innerHTML = `<div style="transform:translateY(${slide(localTime)}px) scale(${scale})">Luma</div>`
+export function render(ctx) {
+  const s = ctx.spring(0.05, { stiffness: 180, damping: 20 })
+  const bg = ctx.mixColor("#F1EDE2", "#FF4B2B", ctx.keyframes([0, 0.5], [0, 1]))
+  ctx.root.innerHTML = `<div style="background:${bg};transform:scale(${0.92 + 0.08 * s})">Luma</div>`
 }
 ```
 
@@ -54,7 +52,7 @@ export function render({ localTime, root }) {
 
 **网页像素读取**　Live 入口保持不透明来源和 `sandbox="allow-scripts"`。使用已获授权的包内图片与视频，先设置匿名跨域模式再赋予资源地址。图片解码后用独立画布试读，避免画到主画布后才发现无法取像素，致使作者程序走备用绘制。点击取样失败时不扩大权限。复验同时看实际网页截图、原尺寸画布和同一工程帧号的服务端结果。动作需覆盖起、中、止。
 
-提案静帧沿用 `/preview-frames`。仅[风格帧调用方](../apps/api/app/tools/video/style_frames.py)传 `picture_only=true`、第 0 帧和最长边 1920，跳过音频总线。按拟用画幅在本地时刻零摆好姿态，影片预计时点另存。沿用程序审计和资源打包，解码校验 PNG 尺寸并拒绝空白或原字节复制。无须创建时间线、缓存一次完整预览或启动导出。普通预览与审片保持原有视听路径。
+提案静帧沿用 `/preview-frames`。仅[风格帧调用方](../apps/api/app/tools/video/style_frames.py)传 `picture_only=true`、第 0 帧和最长边 1920，跳过音频总线，并支持显式透传 `style`（`theme`/`canvas_bg`/`accent_color`/`backdrop_style`）以正确渲染浅色/暖纸 `@theme` 风格帧。按拟用画幅在本地时刻零摆好姿态，影片预计时点另存。沿用程序审计和资源打包，解码校验 PNG 尺寸并拒绝空白或原字节复制。无须创建时间线、缓存一次完整预览或启动导出。普通预览与审片保持原有视听路径。
 
 `POST /runtime-bundle` 接受含不可变版本身份的 `{spec, audio_buses?}`，成功返回 201，以及 `entry_url`、`manifest_url`、`composition_id`、`version_id`、`content_digest`、`runtime_digest`。相对 URL 以渲染服务为基址。Web 宿主以 HTTPS 和 `<iframe sandbox="allow-scripts">` 加载入口，等待 `rookie-runtime-v1` 的 `ready` 后发送带版本、摘要与请求 ID 的消息。包按清单提供资源，24 小时后失效。用 `ROOKIE_PREVIEW_PARENT_ORIGIN` 固定父页来源，用 `ROOKIE_PREVIEW_MEDIA_ORIGINS` 指定允许暂存的 HTTPS 媒体来源（逗号分隔）。本机 `pnpm dev` 优先采用进程或根目录 `.env` 中显式配置的来源列表，显式空值仍禁止远程来源。未设置时只取 `S3_PUBLIC_URL` 的源。工作台从清单的 `output.fps` 读取版本帧率，实际播放流畅度还取决于浏览器和设备。
 
