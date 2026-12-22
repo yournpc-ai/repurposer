@@ -1683,6 +1683,19 @@ async def continue_media_turn(db, project, receipt, **hooks):
             Composition.origin_project_id == project.id,
         )) if comp_id else None
         intent = opening.intent or {}
+        # Desktop local/CLI turns require a live WebSocket tunnel in this process;
+        # never consume resume attempts or fail an active Desktop turn from an isolated worker.
+        chat_model = intent.get("chat_model")
+        if isinstance(chat_model, str) and chat_model.startswith(("cli:", "local:")):
+            from app.platform.desktop_relay import desktop_relay_hub
+
+            if desktop_relay_hub.get(project.user_id) is None:
+                logger.debug(
+                    "continue_media_turn_skipped_no_desktop_relay",
+                    turn_id=str(turn_id),
+                    chat_model=chat_model,
+                )
+                return None
         # Once a continuation has begun, its own version receipts are authoritative.
         # An interrupted edit with committed writes is reported, never applied a second time.
         exported = receipt.intent["media_result"].get("role") == "export"

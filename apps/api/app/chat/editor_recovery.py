@@ -628,11 +628,12 @@ async def resume_job_receipts():
     from sqlalchemy.orm import aliased
     from app.models.database import AsyncSessionLocal
     from app.chat.editor_media import continue_media_turn
+    from app.platform.desktop_relay import desktop_relay_hub
 
     opening = aliased(Message)
     later = aliased(Message)
     async with AsyncSessionLocal() as db:
-        rows = (await db.execute(select(Conversation.project_id, Message.id)
+        rows = (await db.execute(select(Conversation.project_id, Message.id, Conversation.user_id, opening.intent["chat_model"].astext)
             .select_from(Message).join(Conversation, Conversation.id == Message.conversation_id)
             .join(opening, opening.id == Message.turn_id)
             .where(opening.turn_state == "in_flight", Message.intent.has_key("media_result"),
@@ -642,6 +643,11 @@ async def resume_job_receipts():
                                          (later.intent.has_key("editor_media") |
                                           (later.question.isnot(None) & later.answer.is_(None)))).exists())
             .order_by(Message.created_at).limit(32))).all()
-    for project_id, receipt_id in rows:
+    for project_id, receipt_id, user_id, chat_model in rows:
+        # Desktop local/CLI turns rely on the API process's live WebSocket tunnel;
+        # a separate worker process has no relay connection and must never hijack or fail them.
+        if isinstance(chat_model, str) and chat_model.startswith(("cli:", "local:")):
+            if desktop_relay_hub.get(user_id) is None:
+                continue
         async with AsyncSessionLocal() as db:
             await continue_media_turn(db, await db.get(Project, project_id), await db.get(Message, receipt_id))

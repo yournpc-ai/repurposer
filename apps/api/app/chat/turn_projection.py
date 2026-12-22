@@ -131,7 +131,11 @@ def append_call(items, row_id, frame, start, zh, *, run_id=None):
         if frame.get("stream_started_at")
         else start
     )
-    if not items or items[-1]["kind"] != "action_run":
+    if (
+        not items
+        or items[-1]["kind"] != "action_run"
+        or items[-1].get("status") in {"done", "stopped", "failed"}
+    ):
         items.append(
             {
                 "kind": "action_run",
@@ -286,6 +290,8 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
     steps, waited = meta.get("steps"), meta.get("retry_wait_ms", 0)
     work_finished = None
     run_anchor = str(opening.id)
+    resume_after_seq = meta.get("resume_after_seq", 0) or 0
+    crossed_resume = False
     last_boundary_seq = opening.seq or 0
     ask_answered_at: dict[str, int] = {}
     media = {}
@@ -350,6 +356,10 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         turn["seq"] = max(turn["seq"], row.seq or 0, intent.get("revision_seq", 0))
         if row.id == opening.id:
             continue
+        if resume_after_seq and not crossed_resume and (row.seq or 0) > resume_after_seq:
+            crossed_resume = True
+            seal(items)
+            run_anchor = f"resume:{resume_after_seq}"
         suppress_intermediate_visual = bool(intent.get("silent_chat_receipt")) or (
             has_film_delivery and intent.get("tool") in {"generate_image", "generate_video"}
         )
@@ -559,6 +569,10 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         focus_fresh = focus_seq is None or focus_seq > last_boundary_seq
         if status != "working":
             seal(items, {"stopped": "stopped", "failed": "failed"}.get(status, "done"))
+        elif resume_after_seq and not crossed_resume:
+            # Turn was retried after an interruption and has not emitted a new activity yet;
+            # seal the pre-retry action_run so its stale start timestamp cannot inflate the live timer.
+            seal(items)
         elif (
             meta.get("focus")
             and focus_fresh
