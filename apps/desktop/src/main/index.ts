@@ -289,7 +289,13 @@ function updateTrayMenu(): void {
 }
 
 function createTray(): void {
-  const icon = nativeImage.createFromPath(join(__dirname, "tray.png")).resize({ width: 18, height: 18 })
+  const icon =
+    process.platform === "darwin"
+      ? nativeImage.createFromPath(join(__dirname, "trayTemplate.png"))
+      : nativeImage.createFromPath(join(__dirname, "tray.png")).resize({ width: 18, height: 18 })
+  if (process.platform === "darwin") {
+    icon.setTemplateImage(true)
+  }
   tray = new Tray(icon)
   updateTrayMenu()
   tray.on("click", showWindow)
