@@ -522,3 +522,24 @@ def test_estimate_usd_range_and_price_text_tokens_work_when_bai_chat_model_is_bo
         assert low == high and low > 0
         # Also prices non-zero text estimates against the bound b.ai model
         assert price_text_tokens(1_000_000, 1_000_000) == pytest.approx(0.75)
+
+
+def test_speech_28_turbo_default_and_dual_voice_pricing():
+    from app.providers.llm.minimax import price_units
+    from app.providers.voice import DEFAULT_TTS_MODEL, tts_model
+
+    assert DEFAULT_TTS_MODEL == "speech-2.8-turbo"
+    assert tts_model() == "speech-2.8-turbo"
+    with bind_media_models({"voice": "speech-2.8-hd"}):
+        assert tts_model() == "speech-2.8-hd"
+    assert tts_model("speech-2.8-hd") == "speech-2.8-hd"
+
+    # Turbo is $60/1M chars vs HD $100/1M chars (40% cheaper)
+    assert price_units({"tts_chars_turbo": 1_000_000}) == pytest.approx(60.0)
+    assert price_units({"tts_chars_hd": 1_000_000}) == pytest.approx(100.0)
+    assert price_units({"tts_chars": 1_000_000}) == pytest.approx(100.0)
+
+    # Media registry exposes both voice options with turbo as default
+    assert media_registry.default_media_models()["voice"] == "speech-2.8-turbo"
+    voice_ids = [opt["id"] for opt in media_registry.available_media_options()["voice"]]
+    assert voice_ids == ["speech-2.8-turbo", "speech-2.8-hd"]

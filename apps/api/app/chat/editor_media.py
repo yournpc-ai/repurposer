@@ -576,6 +576,13 @@ async def _prepare_media_submission(
         if args.items is None:
             return _PreparedMediaSubmission(params=prepared_items[0])
         return _PreparedMediaSubmission(params={"items": prepared_items})
+    if name == "generate_voice":
+        from app.providers.llm.base import current_media_models
+        from app.providers.voice import tts_model
+
+        selected_media = current_media_models() or (opening.intent or {}).get("media_models") or {}
+        chosen_voice_model = tts_model(selected_media.get("voice"))
+        return _PreparedMediaSubmission(params={**raw_params, "tts_model": chosen_voice_model})
     return _PreparedMediaSubmission(params=raw_params)
 
 

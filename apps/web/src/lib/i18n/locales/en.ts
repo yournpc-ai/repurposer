@@ -534,9 +534,13 @@ const en = {
           desc: "Full arrangement & mood scoring",
           caption: "Rich scoring · Beat-aligned cues",
         },
+        speech28Turbo: {
+          desc: "Fast bilingual VO · ~40% lower cost",
+          caption: "Default value · Crisp fast narration",
+        },
         speech28Hd: {
-          desc: "Natural cadence & multilingual VO",
-          caption: "HD voice · Cloning supported",
+          desc: "Studio cadence & fine vocal nuance",
+          caption: "HD voice · Best for flagship VO",
         },
       },
     },

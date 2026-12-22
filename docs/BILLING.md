@@ -1,6 +1,6 @@
 # BILLING — 积分与计费架构
 
-> Status: 当前规范（2026-12-14）。积分、钱包、hold/capture/release 与按实测 LLM token 换算积分扣费均为当前能力；Stripe 一次性积分充值首批已落码、真实验收未运行，支付架构归 `PAYMENTS.md`，订阅经济仍按 `PROGRESS.md` 挂起。
+> Status: 当前规范（2026-12-22）。积分、钱包、hold/capture/release 与按实测 LLM token（MiniMax + `b.ai`）及多模态媒体成本换算积分扣费均为当前能力；Stripe 一次性积分充值首批已落码、真实验收未运行，支付架构归 `PAYMENTS.md`，订阅经济仍按 `PROGRESS.md` 挂起。
 > 本文是积分 / 钱包 / 计费架构的**唯一事实源**：概念、表、扣费时序、比例参数、负余额语义、API 与边界。参数的当前生效值以 `app/platform/configs.py` 注册表为准（本文只写默认）。
 
 ## 1. 概念层（三个词，两层货币）
@@ -108,7 +108,11 @@ CREDITS_COST_MULTIPLIER = 1.5  # 全局统一小数倍率（0.0 = 关闭扣费�
 **会话层 LLM 调用按实测 token 成本换算积分结算，同时全量入账 `conversation_usage`。** 每次调用按真实模型 token、缓存命中与 `api.minimax.io` USD 价格表逐次累加 `cost_usd`，回合结束时通过 `charge_chat_tokens` 以幂等键 `chat_turn:{turn_id}` 写入 `credit_transactions`（`credits = round(cost_usd × CREDITS_COST_MULTIPLIER × 100)`，默认 `1.5`；将 `CREDITS_COST_MULTIPLIER` 设为 `0.0` 可无缝切回只计量不收费）。
 
 - **`conversation_usage` 表**（owner = 平台层）：每回合一行（user / project / prompt_tokens / completion_tokens / cached_tokens / cost_usd 写入时定型 / model / created_at）。chat 回合入口绑 `bind_conversation_turn()` contextvar，复用 `record_usage` 唯一咽喉（`providers/llm` 边界），tool loop 多轮迭代聚合为一行；写纪律 = 与回合 assistant 消息同一 commit；计量永不打断生成。
-- MiniMax 通道（`api.minimax.io`）现役定价：MiniMax-M4 每百万 token 普通输入 \$0.80、缓存读取 \$0.05、输出 \$3.10；DeepSeek-Flash 高峰刊例普通输入 \$0.30、缓存读取 \$0.006、输出 \$1.20；`music-3.0` 每首 \$0.15；`speech-2.8-hd` 每百万字符 \$100。所有模型普通输入均扣除缓存命中量后逐次计价，Composer 模型选择器的每百万输出积分与 `CREDITS_COST_MULTIPLIER` 同源。
+- **MiniMax 通道（`api.minimax.io` / `api.minimax.chat`）**：`MiniMax-M4` 普通输入 \$0.80 / 缓存读 \$0.05 / 输出 \$3.10（每百万 token）；`DeepSeek-Flash` 普通输入 \$0.30 / 缓存读 \$0.006 / 输出 \$1.20；`speech-2.8-turbo`（**默认旁白档**）\$60 / 百万字符（省约 40%），`speech-2.8-hd` \$100 / 百万字符；`image-01` \$0.0035/张；`music-3.0` \$0.15/首（当前 `music_generation_provider="programmatic"` 默认走零积分本地代码合成）。
+- **`b.ai` 统一多模型通道（`api.b.ai/v1`，由 `app/providers/bai.py` 与 `app/providers/media_registry.py` 托管）**：
+  - 对话 LLM（每百万 token，含 1.25× 5m / 2.0× 1h Claude 缓存写入计费）：`deepseek-v4.1-flash`（\$0.15 / \$0.60 / 缓存读 \$0.003）、`claude-sonnet-5.5`（\$2.00 / \$10.00 / 缓存读 \$0.20）、`claude-opus-5.5`（\$4.00 / \$20.00 / 缓存读 \$0.20）、`gpt-5.2`（\$1.75 / \$14.00 / 缓存读 \$0.175）、`gemini-4-neon`（\$3.00 / \$15.00 / 缓存读 \$0.15，支持原生音视频）；
+  - Token 计费媒体（通过 `record_media_cost_usd` 实价记入 `fixed_cost` 防重复计费）：`gpt-image-2`（文本入 \$5 / 图入 \$8 / 图出 \$30 每百万 token，预扣区间 \$0.04–\$0.15 + 审图上界，强制 16 倍数分辨率）；`seedance-2.0-mini`（视频输出 \$3.50/1M token 或带视频入 \$2.10/1M，预扣 \$0.04–\$0.12/秒，三步异步轮询严格等待 `status=="completed"` 且 `billing_status=="settled"`）。
+- 所有通道成本最终汇入唯一换算口 `credits_for_usd(usd)`（`ROUND_HALF_UP`，倍率 `CREDITS_COST_MULTIPLIER` 默认 `1.5`）；`price_text_tokens()` 自动感知当前绑定的 `current_chat_model()`，确保 `b.ai` 回合内媒体报价与对话结算绝不串表。
 - 会话计量按真实调用聚合；空回合无调用时零 usage 行，记录失败不能打断回复。取证级 agent_calls envelope 是独立需求，不由 conversation_usage 冒充。
 - **token 数字与 USD 永不上用户 UI**：用户面只展示积分（credit），钱包流水按语义归集，内部 `conversation_usage` 服务于 COGS 可见性、倍率校准与 context 预算观察。
 - **context 预算**（纯后端零 UI）：装配超 `chat.context_budget_tokens`（ops 参数）→ 消息历史滑动窗口收编（现有 `history[-n:]` 散座归一预算谓词）；世界状态（图快照 / 资产元数据）不走消息窗，天然幸存。LLM 滚动摘要 = 缓做项（真实溢出率由台账观察后再评）。prefix cache 友好装配顺序不动。

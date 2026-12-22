@@ -316,7 +316,8 @@ async def prepare_original_narration(
                 trace_id=result.trace_id,
             )
             run_usage = result.usage_characters
-            await record_media_usage({"tts_chars": float(run_usage)})
+            tts_key = "tts_chars_turbo" if voice.tts_model() == "speech-2.8-turbo" else "tts_chars_hd"
+            await record_media_usage({tts_key: float(run_usage)})
             resolution = {"state": "needs_alignment", "audio": audio, "normalized_text": normalized}
         else:
             # Confirmed audio from an earlier attempt resumes without re-metering.

@@ -6,8 +6,8 @@
 
 | 角色（`role`） | 来源与检索 | 入轨与核心能力 |
 |---|---|---|
-| `dialogue` | 先用 `search_voices` 检索永久音色库（`ask_user` 选项附 `audio_ref={kind:"voice", id}` 就地试听），再用 `generate_voice` 经 MediaJob 调用 MiniMax `speech-2.6-hd` 合成语音，输出固定音频与连续词轴对齐 | `insert_audio(role="dialogue", narration_alignment_id=...)`（可省略 `source_id`，自动反查音频快照）；可选 `insert_text(from_audio_clip_id=...)` 生成词轴字幕 |
-| `music` | 优先 `search_music`（支持 `voice_friendly` / `texture_family` 筛选，`ask_user` 可附 2–3 个对比鲜明的 `audio_ref={kind:"music", id}`）；库曲不足时已重新开放 `generate_music` 生成原创纯器乐并自动入库跨片复用 | `insert_audio(role="music")` 支持 `start_section` / `align_section_at` 对齐乐段、单片段 `loop=true` 无缝循环、淡入淡出与四总线自动侧链闪避；`gain_db=0` 即为已校准平衡基准，无需手动逐句 `duck_windows` |
+| `dialogue` | 先用 `search_voices` 检索永久音色库（经独立 `input_kind="voice"` 的 `ask_user` 项附 `audio_ref={kind:"voice", id}`，直连 TOS 播放波形试听），再用 `generate_voice` 经 MediaJob 调用 MiniMax T2A（默认 **`speech-2.8-turbo`** \$60/百万字，可在 Composer `ModelPicker` 切换 **`speech-2.8-hd`** \$100/百万字），输出固定音频与连续词轴对齐 | `insert_audio(role="dialogue", narration_alignment_id=...)`（可省略 `source_id`，自动反查音频快照）；可选 `insert_text(from_audio_clip_id=...)` 生成词轴字幕 |
+| `music` | 优先 `search_music`（支持 `voice_friendly` / `texture_family` 筛选），导演需**客观批判默认曲库**：合拍则放入独立 `input_kind="music"` 的 `ask_user` 波形试听项（直连 TOS、`start_seconds` 精华段秒响 + 48 柱波形）并附「定制原创配乐」/「无配乐」选项；不够贴合则直说不足并推荐 `generate_music` 原创配乐（当前 `music_generation_provider="programmatic"` 默认零积分纯代码合成，待接入专用音乐 API 后可一键切换，生成后自动入库跨片复用） | `insert_audio(role="music")` 支持 `start_section` / `align_section_at` 对齐乐段、单片段 `loop=true` 无缝循环、淡入淡出与四总线动态分频侧链闪避；`gain_db=0` 即为已校准平衡基准，已移除常规 `duck_windows` |
 | `ambience` | `@rookie/sound-engine` v3 长环境/铺底配方（`durationMs` 最高 `60000`、`loopable: true`）或 CC0 长环境实录，统一经 `search_sfx_library` 检索 | `insert_audio(role="ambience")` 或 `insert_sfx`，单片段 `loop=true` 平滑铺底，自动归入低干扰环境总线 |
 | `foley` / `effect` | **统一音效池**：85 个 `@rookie/sound-engine` v3 确定性 DSP 配方（含 5 个长环境/riser 铺底）+ 36 条启动自动入库的 CC0 实录 Foley（`apps/api/assets/sfx/manifest.json`） | `search_sfx_library` 先为整片挑选 3–6 个质感统一的调色板，再经 `insert_sfx` 批量落轨；传 `at_seconds` 自动按 `sync_cue`（`onset` / `energy_peak` / `end_peak`）对齐起音或实测峰值，兼容 `edit_audio_clip` 单实例精修 |
 
@@ -16,20 +16,20 @@
 除基础 `source` / `range` / `fade_in_seconds` / `fade_out_seconds` 外，音频片段统一暴露 7 个正交创作字段：
 
 1. `gain_db`：相对四总线自动校准基准的创意微调（默认 `0.0 dB`，无需手动扣 `-14.5 dB`）；
-2. `loop`：单片段无缝循环（替代多段碎切复制），适配 `music` 与 `ambience`；
-3. `tone`：预设音色塑造（`muffled` / `telephone` / `warm` / `crisp` 等）；
-4. `pan`：立体声声像定位（`-1.0 .. 1.0`）；
+2. `muted`：无损单片段静音开关；
+3. `loop`：单片段 O(1) 三角淡入淡出无缝循环（替代多段碎切复制），适配 `music` 与 `ambience`；
+4. `pan`：立体声声像定位（`-1.0 .. 1.0`，并支持 `audio.pan` 关键帧/弹簧/摇晃动态声像扫动）；
 5. `pitch_semitones`：音高微调（复用同一 Foley/SFX 做出自然轻重变化）；
-6. `duck_windows`：可选显式闪避窗（常规旁白避让由四总线侧链自动完成）；
-7. `duck_mode`：总线避让策略控制。
+6. `tone`：预设音色塑造（`muffled` / `telephone` / `warm` / `crisp`）；
+7. `duck_mode`：总线避让策略控制（常规旁白避让由四总线动态分频侧链自动完成，已移除繁琐的常规 `duck_windows`）。
 
 ## 四总线 v2 确定性 Gain Staging 与混音
 
-渲染器 `apps/render/src/four-bus.ts` 与浏览器实时预听 `apps/web/src/lib/fourBusWebAudio.ts` 共用同一套四总线 v2 参数：
+渲染器 `apps/render/src/four-bus.ts`（`engine_version="rookie-four-bus-v2"`）与浏览器实时预听 `apps/web/src/lib/fourBusWebAudio.ts` 共用同一套四总线 v2 参数：
 
 - **统一确定性增益基准（Gain Staging）**：按各音源实测响度（`lufs` / `active_db_35ms`）自动校准到各自总线基准电平，模型默认写 `gain_db=0` 即可获得人声清晰、背景托底、音效不炸耳的开箱混音。
-- **呼吸感侧链避让（Breathable Sidechain）**：`music` / `ambience` 总线在人声活跃时自动平滑压低并在气口自然回弹，保留中低频呼吸感而不抽搐。
-- **客观掩蔽与健康度测量（`measureFourBuses`）**：输出分窗能量、`masking`（如 `severe_voice_masking`）与 `health` 指标供预览与审片消费。
+- **动态分频人声挖槽侧链（Multiband Vocal-Pocket Sidechain）**：`music` 总线经 Linkwitz-Riley 二阶 `acrossover=split=350 3200:order=2nd` 分频，在人声活跃时重点动态闪避中频人声主窗（`350–3200 Hz`），同时保留低频脉动与空气感，并在气口平滑回弹；`ambience` 归入 `foley` 总线温柔避让。
+- **客观掩蔽与健康度测量（`measureFourBuses`）**：输出分窗能量、严格掩蔽阈值（`-14/-10 LU`）、`midband_clash_lu`、`loudness_arc_10`、`max_silence_gap_s`、`abrupt_ending` 与 `health` 指标供预览与审片消费。
 
 ## 共享纯 TS 分层音效引擎（`@rookie/sound-engine` v3）
 
@@ -55,8 +55,8 @@
 ### Track B：原生听感审片（`apps/api/app/tools/video/review.py`）
 
 - **`audio_available_to_model` 真实能力绑定**：依据 `attach_video`、音轨解码状态与客户端 `capabilities.understands_video_audio` 动态计算，消除硬编码 `False`。
-- **可选主审视频模型切换**：通过 `review_video_provider`（`"gemini"` / `"minimax"`）选择是否由具备原生视听能力的模型直审成片。
-- **可选并行轻量音频 Critic**：当主审模型不具备原生听觉且配置 `review_audio_provider="gemini"`（默认模型 `review_audio_model="gemini-2.5-flash"`）时，后台通过 `ffmpeg` 抽取 64 kbps 立体声 M4A 与主审并行运行 `run_audio_critic`，失败自动降级不阻塞审片，结果以 `channel="audio"` 合并进审片报告。
+- **可选主审视频模型切换**：通过 `review_video_provider`（`"bai"` / `"gemini"` / `"minimax"`）选择是否由具备原生视听能力的模型（如经 `b.ai` 路由的 `gemini-4-neon` 或直连 `gemini-2.5-pro`）直审成片。
+- **可选并行轻量音频 Critic**：当主审模型不具备原生听觉且配置 `review_audio_provider="bai"|"gemini"` 时，后台通过 `ffmpeg` 抽取 64 kbps 立体声 M4A 与主审并行运行 `run_audio_critic`，失败自动降级不阻塞审片，结果以 `channel="audio"` 合并进审片报告。
 - **审片口径**：`severe_voice_masking` 归为 `correctness` 硬伤；`sfx_oversaturated`、`high_freq_ui_overload`、`all_synthetic_palette`、`sfx_peak_misaligned` 归为 `aesthetic_suggestion`（`upgrade`）；未实际听音的主审模型仍严格受幻觉防护约束，不得推断主观听感。
 
 ## 策展曲库、CC0 Foley 与版权边界

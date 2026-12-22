@@ -73,11 +73,15 @@ async def media_quote(db, kind, params, *, project):
     units = {}
     if kind == "generate_voice":
         from app.pipeline.voices import resolve_voice_id
+        from app.providers.llm.base import bind_media_models
+        from app.providers.voice import tts_model
         from app.tools.video.narration import (
             narration_original_request_key,
             narration_original_quote_characters,
         )
 
+        chosen_tts = tts_model(params.get("tts_model"))
+        unit_key = "tts_chars_turbo" if chosen_tts == "speech-2.8-turbo" else "tts_chars_hd"
         resolved_voice, _ = await resolve_voice_id(
             db,
             voice_ref=str(params.get("voice_id") or "presenter_male"),
@@ -88,19 +92,20 @@ async def media_quote(db, kind, params, *, project):
             "text": params["text"], "language": params["language"], "voice_id": resolved_voice,
             "speed": params.get("speed", 1.0), "emotion": params.get("emotion"),
         }
-        aligning = await db.scalar(
-            select(VideoNarration.id).where(
-                VideoNarration.user_id == project.user_id,
-                VideoNarration.content_hash == narration_original_request_key(**voice_params),
-                VideoNarration.status == "aligning",
-                VideoNarration.audio_digest.is_not(None),
-                VideoNarration.storage_key.is_not(None),
+        with bind_media_models({"voice": chosen_tts}):
+            aligning = await db.scalar(
+                select(VideoNarration.id).where(
+                    VideoNarration.user_id == project.user_id,
+                    VideoNarration.content_hash == narration_original_request_key(**voice_params),
+                    VideoNarration.status == "aligning",
+                    VideoNarration.audio_digest.is_not(None),
+                    VideoNarration.storage_key.is_not(None),
+                )
             )
-        )
-        if aligning is None:
-            units["tts_chars"] = await narration_original_quote_characters(
-                user_id=project.user_id, **voice_params
-            )
+            if aligning is None:
+                units[unit_key] = await narration_original_quote_characters(
+                    user_id=project.user_id, **voice_params
+                )
     elif kind == "generate_video":
         from app.providers.media_registry import video_quote_usd_range
 
@@ -143,8 +148,14 @@ async def media_quote(db, kind, params, *, project):
         raise ValueError("Unsupported media request")
     credits = await _unit_credits(db, units)
     if kind == "generate_voice":
+        quoted_chars = int(
+            units.get("tts_chars_turbo")
+            or units.get("tts_chars_hd")
+            or units.get("tts_chars")
+            or 0
+        )
         return VoiceEstimate(total=[credits, credits], per_task=[[credits, credits]],
-                             tts_characters=units.get("tts_chars", 0))
+                             tts_characters=quoted_chars)
     return PlanEstimate(total=[credits, credits], per_task=[[credits, credits]])
 
 
@@ -600,10 +611,14 @@ async def _record_video(db, job, project, receipt, data):
 
 async def _voice(job, project, token):
     from app.pipeline.voices import resolve_voice_id
+    from app.providers.llm.base import bind_media_models
+    from app.providers.voice import tts_model
     from app.tools.video.alignment_store import request_alignment
     from app.tools.video.preparation import snapshot_narration_original
 
     req = dict(job.request)
+    chosen_tts = tts_model(req.get("tts_model"))
+    unit_key = "tts_chars_turbo" if chosen_tts == "speech-2.8-turbo" else "tts_chars_hd"
     async with AsyncSessionLocal() as voice_db:
         receipt = await voice_db.get(Message, job.receipt_id)
         authorized = (receipt.intent or {}).get("tts_characters")
@@ -623,13 +638,14 @@ async def _voice(job, project, token):
     # Old zero-credit jobs have no evidence of fresh synthesis permission.
     if authorized is None:
         authorized = limit if job.authorized_credits else 0
-    original, _ = await prepare_original_narration(
-        speech,
-        user_id=project.user_id,
-        execution_id=str(job.id),
-        policy=narration_original_policy(min(limit, authorized)),
-        before_submit=lambda: _start_provider(job.id, token),
-    )
+    with bind_media_models({"voice": chosen_tts}):
+        original, _ = await prepare_original_narration(
+            speech,
+            user_id=project.user_id,
+            execution_id=str(job.id),
+            policy=narration_original_policy(min(limit, authorized)),
+            before_submit=lambda: _start_provider(job.id, token),
+        )
     async with AsyncSessionLocal() as db:
         _, snapshot = await snapshot_narration_original(
             db, project, text=speech.text, original=original
@@ -646,7 +662,7 @@ async def _voice(job, project, token):
         "audio_digest": snapshot.digest,
         "alignment_id": alignment["alignment_id"],
         "cache_hit": not generated,
-    }, {"tts_chars": original["usage_characters"] if generated else 0}
+    }, {unit_key: original["usage_characters"] if generated else 0}
 
 
 async def execute_media(job_id, token):

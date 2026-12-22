@@ -521,9 +521,13 @@ const zh: Resources = {
           desc: "完整编曲与情绪配乐",
           caption: "高质感编曲 · 适配镜头节奏",
         },
+        speech28Turbo: {
+          desc: "高性价比双语旁白 · 省约 40%",
+          caption: "省钱默认 · 快捷自然旁白",
+        },
         speech28Hd: {
-          desc: "自然韵律与多语旁白",
-          caption: "高清人声 · 支持声纹克隆",
+          desc: "高清韵律与细节表现",
+          caption: "精品人声 · 适合纯口播精修",
         },
       },
     },

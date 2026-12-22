@@ -85,20 +85,20 @@ def _active_music_model() -> tuple[str, str]:
 
 
 def default_media_models() -> dict[str, str]:
-    from app.providers.voice import tts_model
+    from app.providers.voice import DEFAULT_TTS_MODEL
 
     music_id, _ = _active_music_model()
     return {
         "music": music_id,
         "video": settings.minimax_video_model,
-        "voice": tts_model(),
+        "voice": DEFAULT_TTS_MODEL,
         "image": "image-01",
     }
 
 
 def available_media_options() -> dict[str, list[dict[str, str]]]:
     """Return selectable media options per modality for ``composer-models``."""
-    from app.providers.voice import tts_model
+    from app.providers.voice import SUPPORTED_TTS_MODELS
 
     music_id, music_provider = _active_music_model()
     video_options = [
@@ -129,7 +129,10 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
     return {
         "music": [{"id": music_id, "label": music_id, "provider": music_provider}],
         "video": video_options,
-        "voice": [{"id": tts_model(), "label": tts_model(), "provider": "minimax"}],
+        "voice": [
+            {"id": model_id, "label": model_id, "provider": "minimax"}
+            for model_id in SUPPORTED_TTS_MODELS
+        ],
         "image": image_options,
     }
 
