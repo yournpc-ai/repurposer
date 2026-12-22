@@ -142,7 +142,7 @@ afterEach(() => {
 })
 
 function showLibrary(data = SAMPLE_LIBRARY) {
-  apiFetchMock.mockResolvedValueOnce(Response.json(data))
+  apiFetchMock.mockImplementation(async () => Response.json(data))
   render(<AssetsPage />)
 }
 
@@ -163,10 +163,11 @@ describe("AssetsPage (/assets)", () => {
     expect(screen.getByText("0:30")).toBeTruthy()
     expect(button("common.upload")).toBeTruthy()
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Hiring" } })
-    expect(screen.getAllByRole("article")).toHaveLength(1)
+    await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1))
     expect(screen.getByText("team-photo.png")).toBeTruthy()
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } })
     fireEvent.click(screen.getByRole("tab", { name: "assetsPage.tabs.exports" }))
+    await screen.findByText("OxValue Final Cut")
     expect(screen.getAllByRole("article")).toHaveLength(1)
     fireEvent.click(button("assetsPage.useInNewChat"))
     expect(navigateMock).toHaveBeenCalledWith({ to: "/home", state: {
@@ -217,7 +218,57 @@ describe("AssetsPage (/assets)", () => {
     fireEvent.click(within(confirmation).getByText("common.delete"))
     await waitFor(() => expect(screen.queryByText("team-photo.png")).toBeNull())
     expect(apiFetchMock).toHaveBeenCalledWith(path, { method: "DELETE" })
-    expect(apiFetchMock).toHaveBeenLastCalledWith("/api/v1/assets/library", expect.anything())
+    expect(apiFetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/assets/library?category=all&page=1&page_size=24",
+      expect.anything(),
+    )
+  })
+
+  it("renders affectUI Pagination when total exceeds page size and requests the next page", async () => {
+    const page1Items = Array.from({ length: 24 }, (_, idx) => ({
+      category: "uploads" as const,
+      id: `up-${idx + 1}`,
+      title: `Clip ${idx + 1}.mp4`,
+      media_kind: "video",
+      created_at: `2026-11-26T10:${String(59 - idx).padStart(2, "0")}:00Z`,
+      preview_url: `https://cdn.example/clip-${idx + 1}.mp4`,
+    }))
+    const page2Items = [
+      {
+        category: "uploads" as const,
+        id: "up-25",
+        title: "Clip 25.mp4",
+        media_kind: "video",
+        created_at: "2026-11-26T09:00:00Z",
+        preview_url: "https://cdn.example/clip-25.mp4",
+      },
+    ]
+
+    apiFetchMock
+      .mockResolvedValueOnce(Response.json({
+        projects: [], uploads: [], exports: [], audio: [], skills: [],
+        items: page1Items, total: 25, page: 1, page_size: 24, has_any: true,
+      }))
+      .mockResolvedValueOnce(Response.json({
+        projects: [], uploads: [], exports: [], audio: [], skills: [],
+        items: page2Items, total: 25, page: 2, page_size: 24, has_any: true,
+      }))
+
+    render(<AssetsPage />)
+    await screen.findByText("Clip 1.mp4")
+    expect(screen.getAllByRole("article")).toHaveLength(24)
+
+    const pager = screen.getByRole("navigation", { name: "Pagination" })
+    expect(pager.textContent).toContain("1–24")
+    expect(pager.textContent).toContain("25")
+
+    fireEvent.click(within(pager).getByRole("button", { name: "Page 2" }))
+    await screen.findByText("Clip 25.mp4")
+    expect(screen.getAllByRole("article")).toHaveLength(1)
+    expect(apiFetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/assets/library?category=all&page=2&page_size=24",
+      expect.anything(),
+    )
   })
 
   it.each(["music", "voice"])("uses a human-readable %s prompt without a raw ID", async kind => {

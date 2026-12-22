@@ -1,5 +1,5 @@
 import { useMatch } from "@tanstack/react-router"
-import { User } from "@/components/ui/icons"
+import { Settings, User } from "@/components/ui/icons"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -7,6 +7,7 @@ import { AccountConsole } from "@/components/account-console"
 import { CreditsPill } from "@/components/credits/CreditsPill"
 import { SOCIAL_CHANNELS } from "@/components/landing/content"
 import { DiscordIcon } from "@/components/landing/SocialIcons"
+import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import { StudioNavigation, StudioSidebar } from "@/components/StudioSidebar"
 import { ProjectConversationsTree, useSidebarProjects } from "@/components/project/ProjectConversationsTree"
 import { Avatar } from "@/components/ui/avatar-clean"
@@ -85,21 +86,34 @@ export function AccountMenu({ expanded = false }: { expanded?: boolean }) {
   )
 }
 
-export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
+export function AppSidebar({
+  defaultOpen,
+  desktopMode = false,
+  controlledExpanded,
+  onControlledToggle,
+}: {
+  defaultOpen: boolean
+  desktopMode?: boolean
+  controlledExpanded?: boolean
+  onControlledToggle?: () => void
+}) {
   const { t } = useTranslation()
   const mobile = useIsMobile()
+  const { openSettings } = useSettingsDialog()
   const projectMatch = useMatch({ from: "/_app/projects/$id", shouldThrow: false })
   const activeProjectId = projectMatch?.params.id
   const activeConversationId = (projectMatch?.search as { c?: string } | undefined)?.c
-  const [expanded, setExpanded] = useState(defaultOpen)
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(defaultOpen)
+  const expanded = controlledExpanded ?? uncontrolledExpanded
   const [mobileOpen, setMobileOpen] = useState(false)
   const { isAuthenticated } = useAuth()
   const tree = useSidebarProjects(activeProjectId, !mobile && !expanded, isAuthenticated)
   function toggle() {
     if (mobile) setMobileOpen(!mobileOpen)
+    else if (onControlledToggle) onControlledToggle()
     else {
       document.cookie = `${SIDEBAR_COOKIE_NAME}=${!expanded}; path=/; max-age=604800`
-      setExpanded(!expanded)
+      setUncontrolledExpanded(!expanded)
     }
   }
   useEffect(() => {
@@ -119,8 +133,14 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
       window.removeEventListener("repurposer:toggle-mobile-sidebar", onMobileToggle)
     }
   }, [mobile, mobileOpen, expanded])
-  const nav = <StudioNavigation expanded={mobile || expanded} onNavigate={() => setMobileOpen(false)} />
-  if (mobile)
+  const nav = (
+    <StudioNavigation
+      expanded={mobile || expanded}
+      desktopMode={desktopMode}
+      onNavigate={() => setMobileOpen(false)}
+    />
+  )
+  if (mobile && !desktopMode)
     return (
       <Dialog
         className="ui-as-mobile-nav"
@@ -145,7 +165,13 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
       </Dialog>
     )
   return (
-    <StudioSidebar expanded={expanded} onToggle={toggle} shortcut="⌘B">
+    <StudioSidebar
+      expanded={expanded}
+      onToggle={toggle}
+      shortcut="⌘B"
+      hideHeader={desktopMode}
+      className={desktopMode ? "ui-as-side--desktop" : undefined}
+    >
       {nav}
       <ProjectConversationsTree tree={tree}
         projectId={activeProjectId}
@@ -153,8 +179,21 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
         collapsed={!expanded}
       />
       <div className="mt-auto flex flex-col gap-1">
-        <SidebarDiscordLink expanded={expanded} />
-        <AccountMenu expanded={expanded} />
+        {desktopMode ? (
+          <button
+            type="button"
+            className="ui-as-side__item"
+            onClick={() => openSettings("personal")}
+          >
+            <Settings size={16} />
+            <span className="ui-as-side__label truncate">{t("common.settings")}</span>
+          </button>
+        ) : (
+          <>
+            <SidebarDiscordLink expanded={expanded} />
+            <AccountMenu expanded={expanded} />
+          </>
+        )}
       </div>
     </StudioSidebar>
   )

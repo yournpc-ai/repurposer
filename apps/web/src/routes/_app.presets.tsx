@@ -91,8 +91,8 @@ function PresetsPage() {
       </header>
 
       <section aria-label={t("workbench.tabs.presets")} className="flex flex-col gap-5">
-        <div className="flex flex-col gap-3 border-b border-subtle pb-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="min-w-0">
+        <div className="flex flex-col gap-3 border-b border-subtle pb-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
+          <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <SegmentedControl<PresetSection>
               kind="tabs"
               aria-label={t("workbench.tabs.presets")}

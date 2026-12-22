@@ -287,10 +287,18 @@ class Agent(Generic[OutT]):
         # per-call executor, never registered as Chat tools or DAG capabilities.
         self.read_tools = read_tools or []
         self.max_read_iterations = max_read_iterations
-        self.client = client or get_llm_client()
+        self._explicit_client = client
         if name in AGENTS:
             raise RuntimeError(f"Duplicate agent declaration: {name}")
         AGENTS[name] = self
+
+    @property
+    def client(self):
+        return self._explicit_client if self._explicit_client is not None else get_llm_client()
+
+    @client.setter
+    def client(self, value) -> None:
+        self._explicit_client = value
 
     async def call(self, **ctx: Any) -> OutT:
         """Run the funnel: assemble → render → generate (one bounded repair

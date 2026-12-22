@@ -108,7 +108,7 @@ class MiniMaxImageSource(BaseModel):
     kind: Literal["minimax_image"] = "minimax_image"
     prompt: str = Field(min_length=1, max_length=2000)
     provider: Literal["minimax", "bai"] = "minimax"
-    model: Literal["image-01", "gpt-image-2"] = "image-01"
+    model: Literal["image-01", "minimax-h3-image", "gpt-image-2"] = "image-01"
     aspect_ratio: Literal["16:9", "9:16", "1:1", "3:4", "4:3"] = Field(
         default="16:9", exclude_if=lambda value: value == "16:9"
     )

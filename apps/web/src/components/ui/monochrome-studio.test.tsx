@@ -187,6 +187,7 @@ describe("Studio monochrome UI contract", () => {
         chat("Preview", "working"), chat("Waiting", "awaiting_input"),
         chat("Script", "awaiting_approval"), chat("Stopped", "failed"),
       ]
+      if (project_id === "p6") return [chat("Draft p6", "idle"), chat("Alt p6", "idle")]
       return [chat("Draft " + project_id, "idle")]
     })
     const view = render(<TestProjectTree projectId="p8" activeConversationId="Script" />)
@@ -207,12 +208,14 @@ describe("Studio monochrome UI contract", () => {
 
     fireEvent.click(running.getByText("Export"))
     expect(navigate).toHaveBeenCalledWith({ to: "/projects/$id", params: { id: "p7" }, search: { c: "Export" } })
-    const folders = () => view.getAllByText(/^Project \d+$/).map(node => node.textContent)
-    expect(folders()).toEqual(["Project 1", "Project 2", "Project 3", "Project 4", "Project 8"])
+    // Single-chat projects p1..p4 flatten directly; multi-chat project p8 keeps its folder row.
+    const idleTitles = () =>
+      view.getAllByText(/^(Draft p\d+|Project \d+)$/).map(node => node.textContent)
+    expect(idleTitles()).toEqual(["Draft p1", "Draft p2", "Draft p3", "Draft p4", "Project 8"])
     const toggle = view.getByRole("button", { name: "Show 2 More" })
     expect(toggle.getAttribute("aria-expanded")).toBe("false")
     fireEvent.click(toggle)
-    expect(folders()).toEqual(["Project 1", "Project 2", "Project 3", "Project 4", "Project 5", "Project 6", "Project 8"])
+    expect(idleTitles()).toEqual(["Draft p1", "Draft p2", "Draft p3", "Draft p4", "Draft p5", "Project 6", "Project 8"])
     fireEvent.click(view.getByText("Project 6"))
     expect(view.getByText("Draft p6")).toBeTruthy()
     fireEvent.click(view.getByRole("button", { name: "conversations.showLess" }))

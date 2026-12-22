@@ -1,12 +1,15 @@
 import { useTranslation } from "react-i18next"
+import { REPLAY_DESKTOP_ONBOARDING_EVENT } from "@/components/DesktopOnboarding"
 import { AppearanceChoice, LanguageChoice } from "./PreferenceChoices"
 import { AssistantSection } from "./AssistantSection"
 import { useAccountSettings } from "./account-settings-context"
 import { Button } from "@/components/ui/button-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
+import { useDesktopShell } from "@/lib/desktop"
 
 export function PreferencesSection() {
   const { t } = useTranslation()
+  const { isDesktop } = useDesktopShell()
   const { data, failed, reload } = useAccountSettings()
   return (
     <>
@@ -25,6 +28,21 @@ export function PreferencesSection() {
           </div>
           <AppearanceChoice />
         </div>
+        {isDesktop ? (
+          <div className="settings-row">
+            <div>
+              <b>{t("desktopOnboarding.replayTitle")}</b>
+              <small>{t("desktopOnboarding.replayHint")}</small>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => window.dispatchEvent(new Event(REPLAY_DESKTOP_ONBOARDING_EVENT))}
+            >
+              {t("desktopOnboarding.replayAction")}
+            </Button>
+          </div>
+        ) : null}
       </section>
       {data ? (
         <AssistantSection />

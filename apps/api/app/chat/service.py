@@ -1619,7 +1619,7 @@ async def answer_question(
                 project_id=conversation.project_id,
             ) as _usage_bind,
             bind_reasoning_effort(data.reasoning_effort),
-            bind_chat_model(data.chat_model),
+            bind_chat_model(data.chat_model, user_id=user_id),
             bind_media_models(data.media_models),
         ):
             follow_up = (
@@ -2390,7 +2390,7 @@ async def execute_chat_turn(
             project_id=prepared.project.id,
         ) as usage,
         bind_reasoning_effort(request.reasoning_effort),
-        bind_chat_model(request.chat_model),
+        bind_chat_model(request.chat_model, user_id=prepared.user_id),
         bind_media_models(request.media_models),
     ):
         assistant_message, answered = await _plan_turn(

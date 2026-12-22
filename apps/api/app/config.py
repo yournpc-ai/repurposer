@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     object_matting_model_path: Path = Path.home() / ".cache/rookie/models/isnet-general-use.onnx"
 
     # Text/code LLM provider. Media generation stays with its own providers.
-    llm_provider: Literal["minimax", "deepseek", "gemini"] = "minimax"
+    llm_provider: Literal["minimax", "deepseek", "gemini", "openai", "anthropic"] = "minimax"
 
     # Minimax
     minimax_api_key: str = Field(default="", repr=False)  # Chat, vision and structured reasoning.
@@ -80,22 +80,37 @@ class Settings(BaseSettings):
 
     # Opt-in Gemini native audio-video multimodal adapter for controlled
     # side-by-side comparison. Empty key never affects the default provider.
-    gemini_api_key: str = ""
+    gemini_api_key: str = Field(default="", repr=False)
     gemini_model: str = "gemini-2.5-pro"
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    gemini_max_output_tokens: int = Field(default=32768, ge=1, le=65536)
+
+    # OpenAI text/vision/tool client (cloud or Desktop BYOK).
+    openai_api_key: str = Field(default="", repr=False)
+    openai_model: str = "gpt-4.1"
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_max_output_tokens: int = Field(default=32768, ge=1, le=128000)
+
+    # Anthropic (Claude) native Messages API client (cloud or Desktop BYOK).
+    anthropic_api_key: str = Field(default="", repr=False)
+    anthropic_model: str = "claude-sonnet-4-6"
+    anthropic_base_url: str = "https://api.anthropic.com/v1"
+    anthropic_max_output_tokens: int = Field(default=16384, ge=1, le=64000)
 
     # Unified b.ai multi-model gateway (Chat + Image + Video).
     # Empty key keeps b.ai models hidden and disables b.ai routing.
     bai_api_key: str = Field(default="", repr=False)
     bai_base_url: str = "https://api.b.ai/v1"
-    bai_image_model: str = "gpt-image-2"
-    bai_video_model: str = "seedance-2.0-mini"
+    bai_image_model: str = "minimax-h3-image"
+    bai_image_models: tuple[str, ...] = ("minimax-h3-image", "gpt-image-2")
+    bai_video_model: str = "seedance-2.0"
+    bai_video_models: tuple[str, ...] = ("seedance-2.6", "seedance-2.0", "seedance-2.0-mini")
     bai_chat_models: tuple[str, ...] = (
-        "deepseek-v4.1-flash",
-        "claude-sonnet-5.5",
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
         "claude-opus-5.5",
-        "gpt-5.2",
-        "gemini-4-neon",
+        "claude-sonnet-5.5",
     )
     deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"

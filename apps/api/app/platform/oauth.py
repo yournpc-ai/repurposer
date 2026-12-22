@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 import secrets
 import time
@@ -30,6 +32,15 @@ logger = structlog.get_logger()
 oauth_router = APIRouter()
 
 OAuthProvider = Literal["google", "github"]
+OAuthClient = Literal["web", "desktop"]
+
+# Rookie Desktop signs in through the system browser (RFC 8252) and receives the exchange
+# code on its rookie:// handler. PKCE (RFC 7636, S256) binds the code to the app instance
+# that started the flow, so a code intercepted by another rookie:// claimant is useless.
+_DESKTOP_STATE_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+_PKCE_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_PKCE_VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
+_DESKTOP_COMPLETE_PATH = "/desktop/auth-complete"
 
 _STATE_TTL_MINUTES = 10
 _EXCHANGE_TTL_SECONDS = 90
@@ -75,6 +86,15 @@ def _safe_next_path(raw: str | None) -> str:
     if not raw or not raw.startswith("/") or raw.startswith("//"):
         return "/home"
     return raw
+
+
+def _pkce_s256(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _desktop_redirect(web_origin: str, params: dict[str, str]) -> RedirectResponse:
+    return RedirectResponse(f"{web_origin}{_DESKTOP_COMPLETE_PATH}?{urlencode(params)}", status_code=302)
 
 
 def _provider_configured(provider: str) -> bool:
@@ -126,6 +146,7 @@ class OAuthProvidersResponse(BaseModel):
 
 class OAuthExchangeRequest(BaseModel):
     code: str
+    code_verifier: str | None = None
 
 
 class GoogleOneTapRequest(BaseModel):
@@ -159,6 +180,9 @@ async def oauth_start(
     provider: OAuthProvider,
     request: Request,
     next: str = Query("/home"),
+    client: OAuthClient = Query("web"),
+    code_challenge: str | None = Query(None),
+    desktop_state: str | None = Query(None),
 ):
     """Redirect the browser to the selected OAuth provider's consent screen."""
     if not _provider_configured(provider):
@@ -166,6 +190,13 @@ async def oauth_start(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"{provider} login is not configured",
         )
+    desktop: dict[str, str] = {}
+    if client == "desktop":
+        if not code_challenge or not _PKCE_CHALLENGE_RE.fullmatch(code_challenge):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid desktop sign-in challenge")
+        if not desktop_state or not _DESKTOP_STATE_RE.fullmatch(desktop_state):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid desktop sign-in state")
+        desktop = {"client": "desktop", "code_challenge": code_challenge, "desktop_state": desktop_state}
 
     api_origin = _public_api_origin(request)
     redirect_uri = f"{api_origin}/api/v1/auth/oauth/{provider}/callback"
@@ -179,6 +210,7 @@ async def oauth_start(
             "web_origin": web_origin,
             "next": next_path,
             "nonce": secrets.token_hex(12),
+            **desktop,
         },
         ttl=timedelta(minutes=_STATE_TTL_MINUTES),
     )
@@ -407,16 +439,21 @@ async def oauth_callback(
 ):
     """Complete OAuth callback, create/find the user, and redirect with a short-lived exchange code."""
     fallback_web = (app_settings.web_public_url or "http://localhost:3000").strip().rstrip("/")
-    if error:
-        return _error_redirect(fallback_web, "cancelled")
-    if not code or not state:
-        return _error_redirect(fallback_web, "invalid_callback")
+    claims = _decode_oauth_token(state, "oauth_state") if state else None
+    desktop = bool(claims and claims.get("client") == "desktop")
+    web_origin = str((claims or {}).get("web_origin") or fallback_web).rstrip("/")
 
-    claims = _decode_oauth_token(state, "oauth_state")
+    def fail(reason: str) -> RedirectResponse:
+        # Desktop flows land on a page that explains the failure and returns to the app.
+        return _desktop_redirect(web_origin, {"error": reason}) if desktop else _error_redirect(web_origin, reason)
+
+    if error:
+        return fail("cancelled")
+    if not code or not state:
+        return fail("invalid_callback")
     if not claims or claims.get("provider") != provider:
         return _error_redirect(fallback_web, "invalid_state")
 
-    web_origin = str(claims.get("web_origin") or fallback_web).rstrip("/")
     redirect_uri = str(claims.get("redirect_uri") or "")
     next_path = _safe_next_path(claims.get("next"))
 
@@ -427,18 +464,20 @@ async def oauth_callback(
             email, display_name = await _fetch_github_identity(code, redirect_uri)
     except Exception as exc:
         logger.warning("oauth_identity_fetch_failed", provider=provider, error=str(exc))
-        return _error_redirect(web_origin, "oauth_failed")
+        return fail("oauth_failed")
 
     user = await _upsert_oauth_user(db, email, display_name)
 
-    exchange_code = _sign_oauth_token(
-        {
-            "kind": "oauth_exchange",
-            "sub": str(user.id),
-            "jti": secrets.token_hex(16),
-        },
-        ttl=timedelta(seconds=_EXCHANGE_TTL_SECONDS),
-    )
+    exchange_claims = {
+        "kind": "oauth_exchange",
+        "sub": str(user.id),
+        "jti": secrets.token_hex(16),
+    }
+    if desktop:
+        exchange_claims["code_challenge"] = str(claims["code_challenge"])
+    exchange_code = _sign_oauth_token(exchange_claims, ttl=timedelta(seconds=_EXCHANGE_TTL_SECONDS))
+    if desktop:
+        return _desktop_redirect(web_origin, {"code": exchange_code, "state": str(claims["desktop_state"])})
     sep = "&" if "?" in next_path else "?"
     return RedirectResponse(f"{web_origin}{next_path}{sep}{urlencode({'oauth_code': exchange_code})}", status_code=302)
 
@@ -453,6 +492,14 @@ async def oauth_exchange(
     claims = _decode_oauth_token(body.code.strip(), "oauth_exchange")
     if not claims or not claims.get("sub") or not claims.get("jti"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired sign-in link")
+
+    # Desktop codes are bound to the PKCE verifier held by the app that started the flow.
+    # Checked before the code is consumed so an interceptor cannot burn the real app's code.
+    challenge = claims.get("code_challenge")
+    if challenge is not None:
+        verifier = (body.code_verifier or "").strip()
+        if not _PKCE_VERIFIER_RE.fullmatch(verifier) or not secrets.compare_digest(_pkce_s256(verifier), str(challenge)):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid sign-in verifier")
 
     now_ts = datetime.now(UTC).timestamp()
     _prune_consumed(now_ts)

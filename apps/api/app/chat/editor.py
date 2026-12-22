@@ -4086,9 +4086,11 @@ async def edit_clip(
 ):
     from app.chat.service import TurnStopped, _lock_turn_for_transcript_write
 
-    opening = await _lock_turn_for_transcript_write(db, opening_id)
-    if opening.conversation_id != conversation_id or opening.role != "user":
-        raise ValueError("The editing request is unavailable.")
+    opening = None
+    if opening_id is not None:
+        opening = await _lock_turn_for_transcript_write(db, opening_id)
+        if opening.conversation_id != conversation_id or opening.role != "user":
+            raise ValueError("The editing request is unavailable.")
     if name == "remove_clip" and type(args) is ClipArgs:
         args = TemporalTargetArgs(clip_id=args.clip_id)
     tool = WRITE_TOOLS.get(name)
@@ -4097,11 +4099,12 @@ async def edit_clip(
         args = validated.items[0] if len(validated.items) == 1 else validated
     elif not tool or not isinstance(args, tool.params_model):
         raise ValueError("Arguments do not match this editor operation.")
-    identity = uuid5(opening_id, call_id)
-    if str(identity) in (opening.intent or {}).get("media_replay_ids", {}) or await db.scalar(select(Message.id).where(
-        Message.turn_id == opening_id, Message.intent["editor_media"].astext == str(identity),
-    )):
-        raise RequestMismatch("This call already belongs to a media request.")
+    identity = uuid5(opening_id if opening_id is not None else project.id, str(call_id))
+    if opening is not None:
+        if str(identity) in (opening.intent or {}).get("media_replay_ids", {}) or await db.scalar(select(Message.id).where(
+            Message.turn_id == opening_id, Message.intent["editor_media"].astext == str(identity),
+        )):
+            raise RequestMismatch("This call already belongs to a media request.")
     # A replay can arrive after the round reader has already observed our new
     # head. Reconstruct the original request against its immutable base and
     # let the store compare its digest before returning the committed row.
@@ -4112,10 +4115,11 @@ async def edit_clip(
         )
     )
     if previous is None:
-        from app.chat.creative_review import ensure_current_opening
-        await ensure_current_opening(db, opening, call_identity=identity)
-        if opening.turn_state != "in_flight":
-            raise TurnStopped(str(opening_id))
+        if opening is not None:
+            from app.chat.creative_review import ensure_current_opening
+            await ensure_current_opening(db, opening, call_identity=identity)
+            if opening.turn_state != "in_flight":
+                raise TurnStopped(str(opening_id))
         if inspected_version and inspected_version != base["composition_version_id"]:
             raise ValueError(
                 "The timeline changed since inspection. Inspect the current clips again."
@@ -4134,7 +4138,7 @@ async def edit_clip(
     content = content_of(version, project_scenes=True)
     entries = [(track, clip) for track in content.timeline.tracks for clip in track.clips]
     clips = {clip.clip_id: clip for _, clip in entries}
-    commits = (opening.intent or {}).get("editor_commits", [])
+    commits = (opening.intent or {}).get("editor_commits", []) if opening is not None else []
     prior = next((c for c in commits if c["request"] == str(identity)), None)
     wire_args = args.model_dump(mode="json")
     if isinstance(args, EditTextArgs):
@@ -4575,7 +4579,7 @@ async def edit_clip(
             "version": version.version, "content_digest": version.content_digest,
             "changed_clips": [], **extra,
         }
-    if previous is None:
+    if previous is None and opening is not None:
         # The pointer and the immutable version live in the same store transaction.
         # Neither becomes visible unless the version passes validation and CAS.
         active = await db.scalar(
@@ -4717,6 +4721,8 @@ def _remember_labels(turn, facts, version_id, digest, number, composition_id=Non
 
 
 async def _save_preview_fingerprint(db, turn):
+    if not getattr(turn, "turn_id", None) or not getattr(turn, "conversation_id", None):
+        return
     from app.chat.conversation_context import lock_context, working_context, store_working_context
     from app.chat.service import _lock_turn_for_transcript_write
 
@@ -5368,14 +5374,17 @@ async def execute_editor(turn, name, args, *, statements=()):
             if not base:
                 from app.editing.store import project_timeline
 
-                from app.chat.creative_review import ensure_current_opening, scoped_state
-                from app.chat.readiness import creative_state_for_pending
-                from app.chat.service import _lock_turn_for_transcript_write
-                opening = await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
-                await ensure_current_opening(db, opening)
-                review = getattr(turn, "creative_review", None)
-                initial = scoped_state(review, creative_state_for_pending(turn._current_pending())) if review else None
-                composition, version = await project_timeline(db, turn.project, initial_state=initial, require_new=bool(review))
+                if getattr(turn, "_mcp_stateless", False):
+                    composition, version = await project_timeline(db, turn.project)
+                else:
+                    from app.chat.creative_review import ensure_current_opening, scoped_state
+                    from app.chat.readiness import creative_state_for_pending
+                    from app.chat.service import _lock_turn_for_transcript_write
+                    opening = await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
+                    await ensure_current_opening(db, opening)
+                    review = getattr(turn, "creative_review", None)
+                    initial = scoped_state(review, creative_state_for_pending(turn._current_pending())) if review else None
+                    composition, version = await project_timeline(db, turn.project, initial_state=initial, require_new=bool(review))
                 turn._initialized_work = str(composition.id)
                 await db.commit()
                 base = turn._video_base_ref = {
@@ -5401,21 +5410,23 @@ async def execute_editor(turn, name, args, *, statements=()):
                             target_ids.update(item.clip_ids or [])
                     if target_ids.intersection(previous_write[2]):
                         raise ValueError("Observe the saved split before addressing the new clip or object.")
-                if not turn.turn_id or not current_call_id():
+                stateless_mcp = bool(getattr(turn, "_mcp_stateless", False))
+                if not current_call_id() or (not stateless_mcp and not turn.turn_id):
                     raise ValueError("A persisted turn and native call identity are required.")
                 from contextlib import nullcontext
                 from app.chat.editor_recovery import editor_lock_key
 
+                lock_target = turn.project.id if stateless_mcp else turn.turn_id
                 with getattr(turn.db, "no_autoflush", nullcontext()):
                     await turn.db.execute(
-                        select(func.pg_advisory_xact_lock(editor_lock_key(turn.turn_id)))
+                        select(func.pg_advisory_xact_lock(editor_lock_key(lock_target)))
                     )
                 result = await edit_clip(
                     db,
                     name=name,
                     project=turn.project,
-                    opening_id=turn.turn_id,
-                    conversation_id=turn.conversation_id,
+                    opening_id=None if stateless_mcp else turn.turn_id,
+                    conversation_id=None if stateless_mcp else turn.conversation_id,
                     call_id=current_call_id(),
                     base=base,
                     args=args,

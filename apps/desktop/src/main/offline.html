@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>Rookie</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #111113;
+        color: #e8e8ea;
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+        -webkit-app-region: drag;
+      }
+      main { text-align: center; max-width: 360px; }
+      h1 { font-size: 17px; font-weight: 600; margin: 0 0 6px; }
+      p { margin: 0 0 20px; color: #9a9aa2; }
+      button {
+        -webkit-app-region: no-drag;
+        border: 1px solid #2c2c31;
+        background: #1c1c20;
+        color: inherit;
+        padding: 8px 18px;
+        border-radius: 999px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover { background: #26262b; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Can’t reach Rookie</h1>
+      <p>Check your connection, then try again. 无法连接 Rookie，请检查网络后重试。</p>
+      <button id="retry" type="button">Try again · 重试</button>
+    </main>
+    <script>
+      const target = new URLSearchParams(location.search).get("target") || ""
+      document.getElementById("retry").addEventListener("click", () => {
+        if (/^https?:\/\//.test(target)) location.href = target
+      })
+    </script>
+  </body>
+</html>

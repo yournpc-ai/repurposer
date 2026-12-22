@@ -34,7 +34,7 @@ def _trace_safe(value: Any, path: Path) -> Any:
     if isinstance(value, dict):
         safe = {}
         for key, item in value.items():
-            if key.lower() in {"authorization", "cookie", "api_key", "apikey", "token"}:
+            if key.lower() in {"authorization", "x-api-key", "cookie", "api_key", "apikey", "token"}:
                 safe[key] = "<redacted>"
             else:
                 safe[key] = _trace_safe(item, path)

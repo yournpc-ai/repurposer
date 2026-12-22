@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Rookie Browser Companion",
+  "version": "0.2.2",
+  "description": "Connects your logged-in Chrome (8 global & CN creator platforms) locally to Rookie Desktop for read-only scouting, creator metrics, and L1 publish prefill handoff. Never auto-clicks publish or send. Cookies never leave Chrome.",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "cookies",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://*.youtube.com/*",
+    "https://youtube.com/*",
+    "https://studio.youtube.com/*",
+    "https://*.x.com/*",
+    "https://x.com/*",
+    "https://*.twitter.com/*",
+    "https://twitter.com/*",
+    "https://*.xiaohongshu.com/*",
+    "https://creator.xiaohongshu.com/*",
+    "https://*.douyin.com/*",
+    "https://creator.douyin.com/*",
+    "https://*.bilibili.com/*",
+    "https://member.bilibili.com/*",
+    "https://channels.weixin.qq.com/*",
+    "https://*.tiktok.com/*",
+    "https://*.instagram.com/*",
+    "http://127.0.0.1:47318/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Rookie Browser Companion",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icon.png"
+    }
+  },
+  "icons": {
+    "128": "icon.png"
+  }
+}

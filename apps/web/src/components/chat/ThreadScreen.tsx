@@ -3,6 +3,12 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { apiFetch, WALLET_REFRESH_EVENT } from "@/lib/api"
 import { clearContextUsage, rememberContextUsage } from "@/lib/contextUsage"
+import {
+  desktopBridge,
+  isLocalSessionId,
+  parseCliModelId,
+  type DesktopLocalTurnImageInput,
+} from "@/lib/desktop"
 import type { FirstMessageHandoff } from "@/lib/chatAttachments"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import { asCreditsInsufficient } from "@/lib/credits"
@@ -13,7 +19,7 @@ import { handoffConversationBusy, notifyConversationsChanged, setConversationBus
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { Button } from "@/components/ui/button-clean"
-import type { ChatOutputEntry } from "@/lib/types"
+import type { ChatAttachment, ChatOutputEntry } from "@/lib/types"
 import { ChatOutputViewer } from "./ChatOutputViewer"
 import { TurnMinimap } from "./TurnMinimap"
 import { TurnView } from "./TurnView"
@@ -34,6 +40,39 @@ import {
 } from "./MessageScroller"
 import { threadReducer, type Turn, type Frame } from "./store/threadReducer"
 import type { BriefAnswerItem } from "./domainTypes"
+
+async function extractLocalImages(attachments?: ChatAttachment[]): Promise<DesktopLocalTurnImageInput[]> {
+  if (!attachments?.length) return []
+  const images: DesktopLocalTurnImageInput[] = []
+  for (const att of attachments) {
+    if (att.type !== "image" || !att.url) continue
+    try {
+      let mimeType = "image/png"
+      let dataBase64 = ""
+      if (att.url.startsWith("data:") && att.url.includes(";base64,")) {
+        const [header, encoded] = att.url.split(",", 2)
+        mimeType = header.slice(5).split(";")[0] || "image/png"
+        dataBase64 = encoded || ""
+      } else {
+        const res = att.url.startsWith("/api/")
+          ? await apiFetch(att.url, { toast: false })
+          : await fetch(att.url)
+        if (!res.ok) continue
+        const blob = await res.blob()
+        mimeType = blob.type && blob.type.startsWith("image/") ? blob.type : "image/png"
+        const buf = new Uint8Array(await blob.arrayBuffer())
+        let binary = ""
+        for (let i = 0; i < buf.length; i++) binary += String.fromCharCode(buf[i]!)
+        dataBase64 = btoa(binary)
+      }
+      if (dataBase64) images.push({ name: att.name, mimeType, dataBase64 })
+    } catch {
+      // Skip unreadable image attachment without blocking the turn.
+    }
+    if (images.length >= 8) break
+  }
+  return images
+}
 
 function Journal({
   turns,
@@ -128,11 +167,13 @@ export function ThreadScreen({
   projectId,
   conversationId,
   firstMessage,
+  prefillPrompt,
   onProjectChanged,
 }: {
   projectId: string
   conversationId?: string
   firstMessage?: FirstMessageHandoff | null
+  prefillPrompt?: string | null
   onProjectChanged: () => void
 }) {
   const { t } = useTranslation()
@@ -163,8 +204,35 @@ export function ThreadScreen({
   const history = useRef(new Set<string>())
   const restored = useRef<Turn | undefined>(undefined)
   const firstSent = useRef(false)
+  const prefillApplied = useRef(false)
+  useEffect(() => {
+    if (!prefillPrompt || prefillApplied.current || loading) return
+    prefillApplied.current = true
+    requestAnimationFrame(() => {
+      editorRef.current?.replacePlainText(prefillPrompt, { focus: true })
+    })
+  }, [prefillPrompt, loading])
   const stopping = useRef<string | null>(null)
   const latest = turns.at(-1)
+  const openedAutomationRunRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!workbench) return
+    const autoTurn = [...turns].reverse().find((item) => item.automation_meta?.run_id)
+    const meta = autoTurn?.automation_meta
+    if (!meta?.run_id) return
+    const sig = `${meta.run_id}:${meta.needs_login_platform ?? ""}`
+    if (openedAutomationRunRef.current === sig) return
+    openedAutomationRunRef.current = sig
+    workbench.openArtifact({
+      key: `community:${meta.run_id}`,
+      kind: "community",
+      runId: meta.run_id,
+      taskId: meta.task_id,
+      platform: meta.platform,
+      needsLoginPlatform: meta.needs_login_platform,
+      title: meta.task_name || t("automations.community.tabTitle"),
+    })
+  }, [turns, workbench, t])
   const dockTurn = [...turns].reverse().find((turn) => turn.active_dock)
   const dock = dockTurn?.active_dock
   const [dockFolded, setDockFolded] = useState(false)
@@ -175,13 +243,17 @@ export function ThreadScreen({
   const showDock = Boolean(dock)
   const showComposer = !isMobile || !dock || (showDock && dockFolded)
   const active = latest?.status === "working" || latest?.status === "streaming_final"
-  const canRewind = cid && !busy && !stopRequested && !turns.some(
+  const canRewind = cid && !isLocalSessionId(cid) && !busy && !stopRequested && !turns.some(
     turn => turn.status === "working" || turn.status === "streaming_final" || turn.active_dock?.inline,
   )
+  const activeLocalSessionRef = useRef<string | null>(isLocalSessionId(conversationId) ? conversationId : null)
   const receive = useCallback((frame: Frame) => {
     if (stopping.current === frame.turn_id && frame.turn?.status !== "stopped") return
     if (frame.conversation_id) {
       setCid(frame.conversation_id)
+      if (isLocalSessionId(frame.conversation_id)) {
+        activeLocalSessionRef.current = frame.conversation_id
+      }
       if (announcedCid.current !== frame.conversation_id) {
         announcedCid.current = frame.conversation_id
         notifyConversationsChanged(projectId)
@@ -198,6 +270,20 @@ export function ThreadScreen({
   }, [projectId])
 
   const loadHistory = useCallback(async (id: string, signal: AbortSignal) => {
+    if (isLocalSessionId(id)) {
+      const bridge = desktopBridge()?.agents
+      const rawTurns = (await bridge?.getSessionTurns?.(id)) ?? []
+      if (signal.aborted) return
+      const loaded = rawTurns as unknown as Turn[]
+      const tail = loaded.at(-1)
+      restored.current = tail?.status === "working" || tail?.status === "streaming_final" ? tail : undefined
+      history.current = new Set(
+        loaded.filter((t) => t.status !== "working" && t.status !== "streaming_final").map((t) => t.turn_id),
+      )
+      activeLocalSessionRef.current = id
+      dispatch({ type: "history", turns: loaded })
+      return
+    }
     const res = await apiFetch(`/api/v1/chat/conversations/${id}`, { signal, toast: false })
     if (!res.ok) throw new Error(res.statusText)
     const snapshot = await res.json()
@@ -235,12 +321,18 @@ export function ThreadScreen({
       if (!id) {
         const res = await apiFetch(`/api/v1/chat/conversation?project_id=${projectId}`, options)
         if (res.status === 404) {
-          setLoadingHistory(false)
-          setLoading(false)
-          return
+          const localList = await desktopBridge()?.agents?.listSessions?.(projectId).catch(() => [])
+          if (localList && localList.length > 0) {
+            id = localList[0]!.id
+          } else {
+            setLoadingHistory(false)
+            setLoading(false)
+            return
+          }
+        } else {
+          if (!res.ok) throw new Error(res.statusText)
+          id = (await res.json()).id as string
         }
-        if (!res.ok) throw new Error(res.statusText)
-        id = (await res.json()).id as string
       }
       if (!firstMessage) setLoadingHistory(true)
       await loadHistory(id, controller.signal)
@@ -306,7 +398,7 @@ export function ThreadScreen({
     if (frame.turn.status !== "working" && frame.turn.status !== "streaming_final") syncProject()
   })
   useEffect(() => {
-    if (!cid || !active || busy || loading) {
+    if (!cid || isLocalSessionId(cid) || !active || busy || loading) {
       setReconnecting(false)
       return
     }
@@ -436,12 +528,99 @@ export function ThreadScreen({
       }
     }
   }
+  const syncProjectEvent = useEffectEvent(() => {
+    syncProject()
+  })
+
+  useEffect(() => {
+    const onAgentEvent = desktopBridge()?.agents?.onEvent
+    if (!onAgentEvent) return
+    return onAgentEvent((ev) => {
+      if (ev.projectId !== projectId) return
+      if (ev.type === "workbench_version_updated") {
+        syncProjectEvent()
+        return
+      }
+      if (ev.type === "sessions_changed") {
+        notifyConversationsChanged(projectId)
+        return
+      }
+      const targetSessionId = activeLocalSessionRef.current ?? (isLocalSessionId(cid) ? cid : null)
+      if (ev.type === "context_usage") {
+        if (!targetSessionId || ev.sessionId === targetSessionId) {
+          rememberContextUsage(ev.usage)
+        }
+        return
+      }
+      if (ev.type === "frame") {
+        if (targetSessionId && ev.sessionId !== targetSessionId) return
+        activeLocalSessionRef.current = ev.sessionId
+        const frame = ev.frame as unknown as Frame
+        receive(frame)
+        const settled =
+          frame.turn?.status === "completed" ||
+          frame.turn?.status === "stopped" ||
+          frame.turn?.status === "failed"
+        if (settled) {
+          setBusy(false)
+          syncProjectEvent()
+        }
+      }
+    })
+  }, [projectId, cid, receive])
+
+  async function sendLocalCliTurn(
+    draft: FirstMessageHandoff,
+    cli: { providerId: "agy" | "claude-code"; model: string },
+    objects: unknown[] | undefined,
+  ): Promise<boolean> {
+    const agents = desktopBridge()?.agents
+    if (!agents?.startTurn) return false
+    stopping.current = null
+    pendingStop.current = false
+    setStopRequested(false)
+    setBusy(true)
+    try {
+      const images = await extractLocalImages(draft.attachments)
+      const existingLocalId = isLocalSessionId(cid)
+        ? cid
+        : activeLocalSessionRef.current
+      const started = await agents.startTurn({
+        projectId,
+        sessionId: existingLocalId ?? undefined,
+        providerId: cli.providerId,
+        model: cli.model,
+        effort: draft.reasoningEffort ?? reasoningEffort,
+        prompt: draft.text,
+        images: images.length ? images : undefined,
+        userAssets: draft.attachments,
+        selectionContext: objects?.length ? { runtime_objects: objects } : undefined,
+      })
+      activeLocalSessionRef.current = started.sessionId
+      setCid(started.sessionId)
+      if (announcedCid.current !== started.sessionId) {
+        announcedCid.current = started.sessionId
+        notifyConversationsChanged(projectId)
+      }
+      return true
+    } catch (error) {
+      setBusy(false)
+      toast.error(error instanceof Error ? error.message : t("common.requestFailed"))
+      return false
+    }
+  }
+
   function send(draft: FirstMessageHandoff, opening = false) {
     const objects = draft.mentions?.flatMap(m =>
       m.type === "runtime_object" ? [m.target, ...(m.additionalTargets ?? [])] : [])
+    const targetModel = draft.chatModel ?? selection.model ?? undefined
+    const cli = parseCliModelId(targetModel)
+    if (cli && desktopBridge()?.agents?.startTurn) {
+      return sendLocalCliTurn(draft, cli, objects)
+    }
     return execute("/api/v1/chat", {
       project_id: projectId,
-      conversation_id: cid,
+      conversation_id: isLocalSessionId(cid) ? null : cid,
       first_message: opening,
       client_request_id: crypto.randomUUID(),
       message: objects?.length ? draft.text + "\n\n" + JSON.stringify({ runtime_objects: objects }) : draft.text,
@@ -452,7 +631,7 @@ export function ThreadScreen({
       template_version_id: draft.templateVersionId,
       persona_id: draft.personaId,
       reasoning_effort: draft.reasoningEffort ?? reasoningEffort,
-      chat_model: draft.chatModel ?? selection.model ?? undefined,
+      chat_model: targetModel,
       media_models: draft.mediaModels ?? selection.mediaModels ?? undefined,
     })
   }
@@ -477,6 +656,16 @@ export function ThreadScreen({
         .slice(0, length)
         .join(""),
     })
+    if (isLocalSessionId(cid)) {
+      try {
+        await desktopBridge()?.agents?.cancelTurn?.(cid, latest.turn_id)
+      } finally {
+        stopping.current = null
+        setStopRequested(false)
+        setBusy(false)
+      }
+      return
+    }
     try {
       const r = await apiFetch(`/api/v1/chat/turns/${latest.turn_id}/stop`, {
         method: "POST",

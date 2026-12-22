@@ -7,6 +7,7 @@ import type { PaymentOrder } from "@/lib/payments"
 export type SettingsSectionId =
   | "personal"
   | "profile"
+  | "localModels"
   | "channels"
   | "credits"
   | "apiKeys"

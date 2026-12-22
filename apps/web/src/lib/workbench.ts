@@ -238,6 +238,19 @@ export function setConversationPendingQuestion(
   emitConversationActivity(projectId)
 }
 
+export function markConversationCompleted(
+  projectId: string,
+  conversationId: string | null | undefined,
+) {
+  if (!conversationId) return
+  busyConversationKeys.delete(conversationId)
+  backgroundBusyKeys.delete(conversationId)
+  if (!completedConversationKeys.has(conversationId)) {
+    completedConversationKeys.add(conversationId)
+    emitConversationActivity(projectId)
+  }
+}
+
 export function markConversationSeen(
   projectId: string,
   conversationId: string | null | undefined,

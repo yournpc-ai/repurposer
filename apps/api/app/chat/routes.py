@@ -860,7 +860,7 @@ def _resume_stream(user_id, conversation_id, ui_language):
 
             with (
                 bind_reasoning_effort(intent.get("reasoning_effort")),
-                bind_chat_model(intent.get("chat_model")),
+                bind_chat_model(intent.get("chat_model"), user_id=user_id),
                 bind_media_models(intent.get("media_models")),
                 bind_conversation_turn(
                     conversation_id=conversation_id, turn_id=opening.id, project_id=project.id

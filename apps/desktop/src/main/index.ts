@@ -1,0 +1,778 @@
+import { chmodSync, existsSync, mkdirSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
+
+import {
+  BrowserWindow,
+  Menu,
+  Notification,
+  Tray,
+  app,
+  clipboard,
+  dialog,
+  ipcMain,
+  nativeImage,
+  powerMonitor,
+  safeStorage,
+  screen,
+  session,
+  shell,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from "electron"
+
+import { IPC, type DesktopAppAction, type DesktopEnv } from "../shared/protocol"
+import { ADAPTERS } from "./agents/providers"
+import { AgentRunner } from "./agents/runner"
+import { loginShellEnv } from "./agents/shellEnv"
+import type { ProviderId } from "./agents/types"
+import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth"
+import { CommunityBrowserService } from "./browser/communityBrowser"
+import { COMMUNITY_PARTITION } from "./browser/communityBrowserHelpers"
+import { ExtensionBridgeServer } from "./browser/extensionBridge"
+import * as v from "./ipc/validate"
+import { Ledger } from "./ledger/store"
+import { installAppMenu } from "./menu"
+import { LocalCliModelStore } from "./models/cliStore"
+import { LocalModelRelay } from "./models/relay"
+import { LocalProviderStore, type SecretCipher } from "./models/store"
+import { createOpsIpcAdapter, type OpsIpcBridge } from "./ops/ipcAdapter"
+import { OpsService } from "./ops/service"
+import { OpsStore } from "./ops/store"
+import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
+import { AgyAcpClient } from "./sessions/acpClient"
+import { CliCapabilityRegistry } from "./sessions/capabilities"
+import { ClaudeSessionRunner } from "./sessions/claudeRunner"
+import { AuthorizedFoldersStore, DesktopMcpToolProvider } from "./sessions/desktopTools"
+import { LocalMcpBridge } from "./sessions/localMcpBridge"
+import { ProjectMcpKeyStore } from "./sessions/projectKeys"
+import { LocalSessionService } from "./sessions/service"
+import type { DesktopAgentStreamEvent } from "./sessions/types"
+import { AutomationScheduler } from "./tasks/scheduler"
+import { TaskService, type AutomationRunEvent } from "./tasks/service"
+import { BUILTIN_TASKS } from "./tasks/templates"
+import { loadWindowState, saveWindowState } from "./windowState"
+
+const config = resolveShellConfig(process.env, app.isPackaged)
+app.setName("Rookie")
+// Dev and smoke runs may isolate their data; packaged builds always use the standard location.
+if (!app.isPackaged && process.env.ROOKIE_DESKTOP_USER_DATA) app.setPath("userData", process.env.ROOKIE_DESKTOP_USER_DATA)
+const OFFLINE_PAGE = join(__dirname, "offline.html")
+const OFFLINE_HREF = pathToFileURL(OFFLINE_PAGE).href
+// Chromium "aborted" — a navigation replaced by another one, not a failure.
+const ERR_ABORTED = -3
+
+let mainWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+let quitting = false
+let services: {
+  ledger: Ledger
+  runner: AgentRunner
+  tasks: TaskService
+  scheduler: AutomationScheduler
+  models: LocalProviderStore
+  cliModels: LocalCliModelStore
+  relay: LocalModelRelay
+  projectKeys: ProjectMcpKeyStore
+  folders: AuthorizedFoldersStore
+  extensionBridge: ExtensionBridgeServer
+  browser: CommunityBrowserService
+  sessions: LocalSessionService
+  ops: OpsService
+  opsIpc: OpsIpcBridge
+} | null = null
+const activeAutomationRuns = new Map<string, string>() // runId -> taskName
+let shutdown: "none" | "pending" | "done" = "none"
+let ready = false
+const queuedDeepLinks: string[] = []
+// A session that arrived while the window was not on a trusted page; delivered once it is.
+let undeliveredSession: AuthSession | null = null
+
+function openOAuthExternal(url: string): Promise<void> | undefined {
+  if (isExternalWebUrl(url) || isTrustedUrl(url, config) || url.startsWith(`${config.apiOrigin}/`)) {
+    return shell.openExternal(url)
+  }
+  return undefined
+}
+
+const desktopAuth = new DesktopAuth({
+  apiOrigin: config.apiOrigin,
+  openExternal: openOAuthExternal,
+})
+
+function openExternally(url: string): void {
+  if (isExternalWebUrl(url)) void shell.openExternal(url)
+}
+
+function isOfflinePage(url: string): boolean {
+  return url === OFFLINE_HREF || url.startsWith(`${OFFLINE_HREF}?`)
+}
+
+/** Every IPC call must come from the trusted top-level Rookie page. */
+function isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  const frame = event.senderFrame
+  return Boolean(frame && frame.parent === null && isTrustedUrl(frame.url, config))
+}
+
+function guardCommunityContents(contents: WebContents): void {
+  const isAllowedNav = (url: string) => {
+    try {
+      const u = new URL(url)
+      return u.protocol === "https:" || u.protocol === "about:"
+    } catch {
+      return false
+    }
+  }
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedNav(url)) {
+      void contents.loadURL(url)
+    }
+    return { action: "deny" }
+  })
+  const keepHttps = (event: Electron.Event, url: string) => {
+    if (isAllowedNav(url)) return
+    event.preventDefault()
+  }
+  contents.on("will-navigate", keepHttps)
+  contents.on("will-redirect", keepHttps)
+  contents.on("will-attach-webview", (event) => event.preventDefault())
+}
+
+function guardContents(contents: WebContents): void {
+  if (contents.session === session.fromPartition(COMMUNITY_PARTITION)) {
+    guardCommunityContents(contents)
+    return
+  }
+  // No in-app popups. Web links open in the system browser.
+  contents.setWindowOpenHandler(({ url }) => {
+    openExternally(url)
+    return { action: "deny" }
+  })
+  const keepInside = (event: Electron.Event, url: string) => {
+    if (isTrustedUrl(url, config) || isOfflinePage(url)) return
+    event.preventDefault()
+    openExternally(url)
+  }
+  contents.on("will-navigate", keepInside)
+  contents.on("will-redirect", keepInside)
+  contents.on("will-attach-webview", (event) => event.preventDefault())
+}
+
+function showOffline(target: string): void {
+  void mainWindow?.loadFile(OFFLINE_PAGE, { query: { target } })
+}
+
+function createWindow(): BrowserWindow {
+  const isMac = process.platform === "darwin"
+  const userDataDir = app.getPath("userData")
+  const initialBounds = loadWindowState(
+    userDataDir,
+    screen.getAllDisplays().map((d) => d.workArea),
+  )
+  const win = new BrowserWindow({
+    x: initialBounds.x,
+    y: initialBounds.y,
+    width: initialBounds.width,
+    height: initialBounds.height,
+    minWidth: 960,
+    minHeight: 640,
+    title: "Rookie",
+    show: false,
+    backgroundColor: "#0c0c0e",
+    ...(isMac
+      ? {
+          titleBarStyle: "hiddenInset" as const,
+          trafficLightPosition: { x: 14, y: 13 },
+        }
+      : {}),
+    icon: join(__dirname, "icon.png"),
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false,
+    },
+  })
+
+  if (initialBounds.maximized) win.maximize()
+
+  let saveTimer: NodeJS.Timeout | null = null
+  const persistBounds = () => {
+    if (win.isDestroyed() || win.isMinimized()) return
+    const maximized = win.isMaximized()
+    const rect = maximized ? win.getNormalBounds() : win.getBounds()
+    saveWindowState(userDataDir, { ...rect, maximized })
+  }
+  const schedulePersist = () => {
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(persistBounds, 300)
+  }
+  win.on("resize", schedulePersist)
+  win.on("move", schedulePersist)
+
+  win.once("ready-to-show", () => win.show())
+  win.webContents.on("did-finish-load", () => {
+    if (undeliveredSession && sendToPage(IPC.authSession, undeliveredSession)) undeliveredSession = null
+  })
+  win.webContents.on("did-fail-load", (_event, code, _desc, url, isMainFrame) => {
+    if (isMainFrame && code !== ERR_ABORTED && !isOfflinePage(url)) showOffline(url || config.startUrl)
+  })
+  // Closing hides to the tray so local work keeps running; Quit lives in the tray menu.
+  win.on("close", (event) => {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    persistBounds()
+    if (quitting) return
+    event.preventDefault()
+    win.hide()
+  })
+  win.on("closed", () => {
+    mainWindow = null
+  })
+
+  void win.loadURL(config.startUrl)
+  return win
+}
+
+function showWindow(): void {
+  if (!mainWindow) mainWindow = createWindow()
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return
+  const runningNames = [...activeAutomationRuns.values()]
+  const statusItems: Electron.MenuItemConstructorOptions[] =
+    runningNames.length > 0
+      ? [
+          {
+            label: `Running: ${runningNames.slice(0, 2).join(", ")}${runningNames.length > 2 ? ` +${runningNames.length - 2}` : ""}`,
+            enabled: false,
+          },
+          { type: "separator" },
+        ]
+      : []
+
+  tray.setToolTip(
+    runningNames.length > 0 ? `Rookie — Running ${runningNames[0]}` : "Rookie",
+  )
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      ...statusItems,
+      { label: "Open Rookie", click: showWindow },
+      {
+        label: "Open Automations & Leads",
+        click: () => {
+          showWindow()
+          sendToPage(IPC.appAction, "open-automations" satisfies DesktopAppAction)
+        },
+      },
+      { type: "separator" },
+      {
+        label: "Quit Rookie",
+        click: () => {
+          quitting = true
+          app.quit()
+        },
+      },
+    ]),
+  )
+}
+
+function createTray(): void {
+  const icon = nativeImage.createFromPath(join(__dirname, "tray.png")).resize({ width: 18, height: 18 })
+  tray = new Tray(icon)
+  updateTrayMenu()
+  tray.on("click", showWindow)
+}
+
+function registerIpc(): void {
+  ipcMain.on(IPC.env, (event) => {
+    const env: DesktopEnv = {
+      isDesktop: true,
+      appVersion: app.getVersion(),
+      platform: process.platform as DesktopEnv["platform"],
+    }
+    event.returnValue = isTrustedSender(event) ? env : null
+  })
+
+  const handle = (channel: string, fn: (...args: unknown[]) => unknown) => {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!isTrustedSender(event)) throw new Error("Untrusted sender")
+      if (!services) throw new Error("Desktop services are not ready")
+      return fn(...args)
+    })
+  }
+  const svc = () => services!
+  const builtinIds = new Set(BUILTIN_TASKS.map((t) => t.id))
+
+  handle(IPC.providers, () => Promise.all((Object.keys(ADAPTERS) as ProviderId[]).map((id) => svc().runner.detect(id))))
+  handle(IPC.agentsListSessions, (projectId) =>
+    svc().sessions.listSessions(
+      projectId === undefined || projectId === null ? undefined : v.id(projectId, "projectId"),
+    ),
+  )
+  handle(IPC.agentsGetSessionTurns, (sessionId) => svc().sessions.getSessionTurns(v.localSessionId(sessionId)))
+  handle(IPC.agentsStartTurn, (input) => svc().sessions.startTurn(v.startLocalTurnInput(input)))
+  handle(IPC.agentsCancelTurn, (sessionId, turnId) =>
+    svc().sessions.cancelTurn(v.localSessionId(sessionId), typeof turnId === "string" ? turnId : undefined),
+  )
+  handle(IPC.agentsDeleteSession, (sessionId) => svc().sessions.deleteSession(v.localSessionId(sessionId)))
+  handle(IPC.automationsList, () => svc().ledger.listAutomations())
+  handle(IPC.automationsUpsert, (input) => {
+    const saved = svc().ledger.upsertAutomation(v.automationInput(input))
+    svc().scheduler.syncSchedules()
+    return svc().ledger.getAutomation(saved.id) ?? saved
+  })
+  handle(IPC.automationsRemove, (taskId) => {
+    const id = v.id(taskId)
+    if (builtinIds.has(id)) throw new Error("Built-in tasks can be edited but not removed")
+    if (svc().ledger.listRuns(id, 1)[0]?.status === "running") throw new Error("Stop the running task before removing it")
+    svc().ledger.removeAutomation(id)
+    svc().scheduler.syncSchedules()
+  })
+  handle(IPC.automationsRun, (taskId) => svc().tasks.runNow(v.id(taskId)))
+  handle(IPC.automationsCancel, (runId) => svc().tasks.cancel(v.id(runId, "runId")))
+  handle(IPC.automationsRuns, (taskId, limit) =>
+    svc().ledger.listRuns(taskId === undefined || taskId === null ? undefined : v.id(taskId), v.limit(limit)),
+  )
+  handle(IPC.automationsSyncDefaultModel, (model) => {
+    const clean = model === null || model === undefined || model === "" ? null : v.optionalModelId(model) ?? null
+    svc().tasks.syncComposerDefaultModel(clean)
+  })
+  handle(IPC.leadsList, (day) => svc().ledger.listLeads(v.optionalDay(day)))
+  handle(IPC.leadsListByRun, (runId) => svc().ledger.listLeadsByRun(v.id(runId, "runId")))
+  handle(IPC.leadsUpdate, (leadId, patch) => svc().ledger.updateLead(v.id(leadId, "leadId"), v.leadPatch(patch)))
+  handle(IPC.leadsSummary, (day) => svc().ledger.summary(v.optionalDay(day)))
+  handle(IPC.authStart, async (provider) => {
+    if (provider !== "google" && provider !== "github") throw new Error("Unknown provider")
+    await desktopAuth.start(provider)
+  })
+  handle(IPC.modelsListProviders, () => svc().models.listProviders())
+  handle(IPC.modelsSaveProvider, (input) => {
+    const saved = svc().models.saveProvider(v.saveLocalProviderInput(input))
+    svc().relay.refreshConnection()
+    return saved
+  })
+  handle(IPC.modelsTestProvider, (provider) => svc().models.testProvider(v.localLlmProviderId(provider)))
+  handle(IPC.modelsListCliProviders, (forceRefresh) => svc().cliModels.listProviders(forceRefresh === true))
+  handle(IPC.modelsSaveCliProvider, async (input) => {
+    const saved = await svc().cliModels.saveProvider(v.saveCliProviderInput(input))
+    svc().relay.refreshConnection()
+    return saved
+  })
+  handle(IPC.modelsTestCliProvider, (provider, model) =>
+    svc().cliModels.testProvider(v.cliProviderId(provider), v.optionalModelId(model)),
+  )
+  handle(IPC.modelsLaunchCliLogin, (provider) => {
+    svc().cliModels.launchLogin(v.cliProviderId(provider))
+  })
+  handle(IPC.modelsListEnabled, async () => {
+    const [apiModels, cliModels] = await Promise.all([
+      Promise.resolve(svc().models.listEnabledModels()),
+      svc().cliModels.listEnabledModels(),
+    ])
+    return [
+      ...cliModels.map((m) => ({ ...m, kind: "cli" as const })),
+      ...apiModels.map((m) => ({ ...m, kind: "api_key" as const })),
+    ]
+  })
+  handle(IPC.modelsRelayStatus, () => svc().relay.getStatus())
+  handle(IPC.modelsSyncAuth, (token) => {
+    const parsed = v.optionalAuthToken(token)
+    svc().relay.syncAuth(parsed)
+    svc().projectKeys.syncAuth(parsed)
+    svc().tasks.syncAuth(parsed)
+  })
+  handle(IPC.filesListFolders, () => svc().folders.list())
+  handle(IPC.filesPickFolder, async () => {
+    const res = await dialog.showOpenDialog(mainWindow ?? undefined, {
+      properties: ["openDirectory", "createDirectory"],
+      title: "Authorize local media folder for Rookie",
+    })
+    if (!res.canceled && res.filePaths[0]) {
+      return svc().folders.add(res.filePaths[0])
+    }
+    return svc().folders.list()
+  })
+  handle(IPC.filesRemoveFolder, (folder) => {
+    if (typeof folder !== "string" || !folder.trim()) throw new Error("Invalid folder path")
+    return svc().folders.remove(folder)
+  })
+  handle(IPC.browserStatus, () => svc().browser.getStatus())
+  handle(IPC.browserOpenLogin, (platform) => svc().browser.openLogin(v.communityPlatform(platform)))
+  handle(IPC.browserLogout, (platform) => svc().browser.logout(v.communityPlatform(platform)))
+  handle(IPC.browserOpenReply, (input) => svc().browser.openReplyInBrowser(v.openReplyInput(input)))
+  handle(IPC.browserInstallExtension, () => svc().browser.openExtensionInstall())
+  handle(IPC.opsGetOverview, () => svc().opsIpc.getOverview())
+  handle(IPC.opsListProfiles, () => svc().opsIpc.listProfiles())
+  handle(IPC.opsUpsertProfile, (input) => svc().opsIpc.upsertProfile(input))
+  handle(IPC.opsSetDefaultProfile, (id) => svc().opsIpc.setDefaultProfile(id))
+  handle(IPC.opsRemoveProfile, (id) => svc().opsIpc.removeProfile(id))
+  handle(IPC.opsListWatchlist, (profileId) => svc().opsIpc.listWatchlist(profileId))
+  handle(IPC.opsUpsertWatchlist, (input) => svc().opsIpc.upsertWatchlist(input))
+  handle(IPC.opsRemoveWatchlist, (id) => svc().opsIpc.removeWatchlist(id))
+  handle(IPC.opsScanWatchlistAccount, (id) => svc().opsIpc.scanWatchlistAccount(id))
+  handle(IPC.opsListViralItems, (opts) => svc().opsIpc.listViralItems(opts))
+  handle(IPC.opsUpdateViralItemStatus, (id, status) => svc().opsIpc.updateViralItemStatus(id, status))
+  handle(IPC.opsGeneratePlatformCopies, (input) => svc().opsIpc.generatePlatformCopies(input))
+  handle(IPC.opsListPublications, (opts) => svc().opsIpc.listPublications(opts))
+  handle(IPC.opsCreatePublishBatch, (input) => svc().opsIpc.createPublishBatch(input))
+  handle(IPC.opsUpdatePublication, (id, patch) => svc().opsIpc.updatePublication(id, patch))
+  handle(IPC.opsRemovePublication, (id) => svc().opsIpc.removePublication(id))
+  handle(IPC.opsLaunchPublishPrefill, (id) => svc().opsIpc.launchPublishPrefill(id))
+  handle(IPC.opsPickMediaFile, async (kind) => {
+    const isImage = kind === "image"
+    const filters = isImage
+      ? [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }]
+      : [{ name: "Videos", extensions: ["mp4", "mov", "webm", "m4v", "mkv"] }]
+    const opts = {
+      properties: ["openFile" as const],
+      title: isImage ? "Select cover image" : "Select video file",
+      filters,
+    }
+    const res = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, opts)
+      : await dialog.showOpenDialog(opts)
+    return !res.canceled && res.filePaths[0] ? res.filePaths[0] : null
+  })
+  handle(IPC.opsListMetricSnapshots, (pubId, limit) => svc().opsIpc.listMetricSnapshots(pubId, limit))
+  handle(IPC.opsRecordMetricSnapshot, (input) => svc().opsIpc.recordMetricSnapshot(input))
+  handle(IPC.opsSyncCreatorMetrics, (platform) => svc().opsIpc.syncCreatorMetrics(platform))
+}
+
+/** Send to the main window only while it shows a trusted Rookie page. */
+function sendToPage(channel: string, payload: unknown): boolean {
+  const contents = mainWindow?.webContents
+  if (!contents || contents.isDestroyed() || !isTrustedUrl(contents.getURL(), config)) return false
+  contents.send(channel, payload)
+  return true
+}
+
+function handleDeepLink(url: string): void {
+  if (!url.startsWith(`${AUTH_PROTOCOL}://`)) return
+  if (!ready) {
+    queuedDeepLinks.push(url)
+    return
+  }
+  void desktopAuth.handleCallback(url).then((outcome) => {
+    if (outcome.ok) {
+      showWindow()
+      if (!sendToPage(IPC.authSession, outcome.session)) undeliveredSession = outcome.session
+    } else if (outcome.matched) {
+      showWindow()
+      sendToPage(IPC.authError, outcome.reason)
+    }
+  })
+}
+
+function registerProtocol(): void {
+  // Unpackaged runs register the Electron binary plus this app's path; packaged builds
+  // declare the scheme in their bundle metadata.
+  if (process.defaultApp && process.argv[1]) {
+    app.setAsDefaultProtocolClient(AUTH_PROTOCOL, process.execPath, [resolve(process.argv[1])])
+  } else {
+    app.setAsDefaultProtocolClient(AUTH_PROTOCOL)
+  }
+}
+
+function broadcast(event: AutomationRunEvent): void {
+  if (event.type === "started") {
+    const taskName = services?.ledger.getAutomation(event.run.taskId)?.name ?? "Automation"
+    activeAutomationRuns.set(event.run.id, taskName)
+    updateTrayMenu()
+  } else if (event.type === "finished") {
+    const taskName =
+      activeAutomationRuns.get(event.run.id) ??
+      services?.ledger.getAutomation(event.run.taskId)?.name ??
+      "Automation"
+    activeAutomationRuns.delete(event.run.id)
+    updateTrayMenu()
+    if (!quitting && Notification.isSupported() && event.run.status !== "cancelled") {
+      const needsLogin = event.needsLoginPlatform
+      const platformLabel = needsLogin === "youtube" ? "YouTube" : needsLogin === "x" ? "X" : ""
+      const title = needsLogin
+        ? `${taskName} · 需要登录 ${platformLabel}`
+        : event.run.status === "succeeded"
+          ? `${taskName} · ${event.run.leadCount > 0 ? `发现 ${event.run.leadCount} 条线索` : "运行完成"}`
+          : `${taskName} · 运行失败`
+      const body = needsLogin
+        ? `点击进入会话登录 ${platformLabel} 后即可继续后台巡检。`
+        : event.run.status === "succeeded"
+          ? "点击进入会话查看结果，在右侧边栏一键预填评论或用 Rookie 开拍。"
+          : (event.run.error || "请在定时任务工作台查看详情。").slice(0, 180)
+      const n = new Notification({ title, body })
+      n.on("click", () => {
+        showWindow()
+        if (event.run.projectId && event.run.sessionId) {
+          sendToPage(IPC.appAction, {
+            type: "open-conversation",
+            projectId: event.run.projectId,
+            sessionId: event.run.sessionId,
+          } satisfies DesktopAppAction)
+        } else {
+          sendToPage(IPC.appAction, "open-automations" satisfies DesktopAppAction)
+        }
+      })
+      n.show()
+    }
+  }
+  const contents = mainWindow?.webContents
+  if (contents && !contents.isDestroyed() && isTrustedUrl(contents.getURL(), config)) contents.send(IPC.automationsEvent, event)
+}
+
+function startServices(): void {
+  const dataDir = app.getPath("userData")
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+  const dbPath = join(dataDir, "desktop.db")
+  const fresh = !existsSync(dbPath)
+  const ledger = new Ledger(dbPath)
+  if (fresh) chmodSync(dbPath, 0o600)
+  ledger.recoverStaleRuns()
+  ledger.seed(BUILTIN_TASKS)
+
+  const workRoot = join(app.getPath("temp"), "rookie-desktop-runs")
+  mkdirSync(workRoot, { recursive: true, mode: 0o700 })
+  let shellEnv: Promise<Record<string, string>> | undefined
+  const runner = new AgentRunner({ adapters: ADAPTERS, shellEnv: () => (shellEnv ??= loginShellEnv()) })
+  const folders = new AuthorizedFoldersStore(dataDir)
+  const devExtPath = resolve(__dirname, "../../browser-extension")
+  const packagedExtPath = join(process.resourcesPath, "browser-extension")
+  const extensionPath = existsSync(devExtPath) ? devExtPath : packagedExtPath
+  let browser!: CommunityBrowserService
+  const extensionBridge = new ExtensionBridgeServer({
+    onChanged: () => {
+      if (!quitting && browser) void browser.emitStatus()
+    },
+  })
+  void extensionBridge.start().catch(() => undefined)
+  browser = new CommunityBrowserService({
+    extensionBridge,
+    extensionPath,
+    storeUrl: process.env.ROOKIE_CHROME_EXTENSION_STORE_URL,
+    onChanged: (status) => {
+      if (!quitting) sendToPage(IPC.browserChanged, status)
+    },
+  })
+  const emitAgentEvent = (ev: DesktopAgentStreamEvent) => {
+    if (!quitting) sendToPage(IPC.agentsEvent, ev)
+  }
+  const cipher: SecretCipher = {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
+    decrypt: (enc) => safeStorage.decryptString(Buffer.from(enc, "base64")),
+  }
+  const tasks = new TaskService(ledger, runner, workRoot, broadcast, {
+    apiOrigin: config.apiOrigin,
+    dataDir,
+    browser,
+    emitAgentEvent,
+  })
+  const scheduler = new AutomationScheduler({ ledger, tasks })
+  const notifyModels = () => {
+    if (!quitting && services) sendToPage(IPC.modelsChanged, { relay: services.relay.getStatus() })
+  }
+  const models = new LocalProviderStore({ dataDir, cipher, onChanged: notifyModels })
+  const cliModels = new LocalCliModelStore({
+    dataDir,
+    workRoot,
+    runner,
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+    onChanged: notifyModels,
+  })
+  const relay = new LocalModelRelay({
+    apiOrigin: config.apiOrigin,
+    store: models,
+    onStatus: (status) => {
+      if (!quitting && services) sendToPage(IPC.modelsChanged, { relay: status })
+    },
+  })
+  const projectKeys = new ProjectMcpKeyStore({
+    dataDir,
+    apiOrigin: config.apiOrigin,
+    cipher,
+  })
+  const capabilities = new CliCapabilityRegistry({
+    dataDir,
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+  })
+  const desktopTools = new DesktopMcpToolProvider({
+    folders,
+    ledger,
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+    notify: (title, body) => {
+      if (!Notification.isSupported()) return
+      const n = new Notification({ title, body })
+      n.on("click", () => showWindow())
+      n.show()
+    },
+  })
+  const mcpBridge = new LocalMcpBridge({
+    apiOrigin: config.apiOrigin,
+    keyStore: projectKeys,
+    desktopTools,
+  })
+  const acpClient = new AgyAcpClient({
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+    getAuthorizedFolders: () => folders.list(),
+  })
+  const claudeRunner = new ClaudeSessionRunner({
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+  })
+  const sessionsRoot = join(dataDir, "local-sessions")
+  mkdirSync(sessionsRoot, { recursive: true, mode: 0o700 })
+  const sessions = new LocalSessionService({
+    ledger,
+    cliStore: cliModels,
+    mcpBridge,
+    acpClient,
+    claudeRunner,
+    capabilities,
+    folders,
+    sessionsRoot,
+    emit: emitAgentEvent,
+    isExternalRunning: (sid) => tasks.isSessionRunning(sid),
+  })
+  const opsStore = new OpsStore(ledger.getDatabase())
+  opsStore.seedDefaults()
+  const ops = new OpsService({
+    store: opsStore,
+    bridge: extensionBridge,
+    copyText: (text) => clipboard.writeText(text),
+    openExternal: (url) => openExternally(url),
+    revealInFinder: (filePath) => shell.showItemInFolder(filePath),
+  })
+  const opsIpc = createOpsIpcAdapter(ops)
+  // Background best-effort CLI capability warm-up (never blocks startup).
+  void Promise.allSettled([capabilities.discover("agy"), capabilities.discover("claude-code")])
+  services = {
+    ledger,
+    runner,
+    tasks,
+    scheduler,
+    models,
+    cliModels,
+    relay,
+    projectKeys,
+    folders,
+    extensionBridge,
+    browser,
+    sessions,
+    ops,
+    opsIpc,
+  }
+  scheduler.start()
+  powerMonitor.on("resume", () => {
+    services?.scheduler.handleWake()
+  })
+  powerMonitor.on("unlock-screen", () => {
+    services?.scheduler.handleWake()
+  })
+}
+
+/** Stop running agents and close the ledger before the process exits. Always finishes. */
+function onBeforeQuit(event: Electron.Event): void {
+  quitting = true
+  if (shutdown === "done" || !services) return
+  event.preventDefault()
+  if (shutdown === "pending") return
+  shutdown = "pending"
+  const { tasks, scheduler, ledger, relay, extensionBridge, browser, sessions } = services
+  scheduler.stop()
+  browser.dispose()
+  extensionBridge.dispose()
+  const finish = () => {
+    if (shutdown === "done") return
+    try {
+      relay.dispose()
+    } catch {
+      // Closing relay must never block quitting.
+    }
+    try {
+      ledger.close()
+    } catch {
+      // Closing must never block quitting.
+    }
+    services = null
+    shutdown = "done"
+    // Cleanup is complete; exit directly. A second app.quit() after a prevented
+    // before-quit can stall on macOS with the tray alive.
+    app.exit(0)
+  }
+  const deadline = setTimeout(finish, 10_000)
+  void Promise.allSettled([tasks.dispose(), sessions.dispose()]).finally(() => {
+    clearTimeout(deadline)
+    finish()
+  })
+}
+
+function lockDownSession(): void {
+  // Deny device and notification prompts by default; the page never needs camera or location.
+  const allowed = new Set(["clipboard-sanitized-write", "fullscreen"])
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
+    callback(allowed.has(permission) && isTrustedUrl(contents.getURL(), config))
+  })
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on("second-instance", (_event, argv) => {
+    showWindow()
+    const link = argv.find((arg) => arg.startsWith(`${AUTH_PROTOCOL}://`))
+    if (link) handleDeepLink(link)
+  })
+  // macOS delivers rookie:// links here, possibly before the app is ready.
+  app.on("open-url", (event, url) => {
+    event.preventDefault()
+    handleDeepLink(url)
+  })
+  app.on("web-contents-created", (_event, contents) => guardContents(contents))
+  app.on("before-quit", onBeforeQuit)
+  app.on("activate", showWindow)
+  // Keep running in the tray when every window is closed.
+  app.on("window-all-closed", () => undefined)
+
+  void app.whenReady().then(() => {
+    if (process.platform === "darwin" && app.dock) {
+      const dockIcon = nativeImage.createFromPath(join(__dirname, "icon.png"))
+      if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon)
+    }
+    // Identify Rookie Desktop in the User-Agent so apps/web SSR renders the desktop shell on first paint.
+    const desktopToken = `RookieDesktop/${app.getVersion()}`
+    if (!app.userAgentFallback.includes("RookieDesktop/")) {
+      app.userAgentFallback = `${app.userAgentFallback} ${desktopToken}`
+    }
+    lockDownSession()
+    startServices()
+    registerIpc()
+    registerProtocol()
+    installAppMenu({
+      isMac: process.platform === "darwin",
+      isDev: !app.isPackaged,
+      onAction: (action: DesktopAppAction) => {
+        showWindow()
+        sendToPage(IPC.appAction, action)
+      },
+      onCloseWindow: () => {
+        mainWindow?.close()
+      },
+      onQuit: () => {
+        quitting = true
+        app.quit()
+      },
+    })
+    createTray()
+    mainWindow = createWindow()
+    ready = true
+    const fromArgv = process.argv.find((arg) => arg.startsWith(`${AUTH_PROTOCOL}://`))
+    for (const link of [...queuedDeepLinks.splice(0), ...(fromArgv ? [fromArgv] : [])]) handleDeepLink(link)
+  })
+}

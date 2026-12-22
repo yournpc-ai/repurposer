@@ -22,10 +22,12 @@ import {
 } from "@/lib/googleOneTap"
 import { consumeLandingCreate } from "@/lib/landingCreate"
 import { AuthContext } from "@/lib/auth-context"
+import { desktopBridge, useDesktopShell } from "@/lib/desktop"
 import { LoginDialog } from "@/components/LoginDialog"
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
+  const { isDesktop } = useDesktopShell()
   const [token, setToken] = useState<string | null>(null)
   const [user, setUser] = useState<AuthUser | null>(null)
   const authed = !!token
@@ -40,7 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     pathname === "/" ||
     /^\/s\/[^/]+\/?$/.test(pathname) ||
     /^\/v\/[^/]+\/?$/.test(pathname) ||
-    /^\/(terms|privacy)\/?$/.test(pathname)
+    /^\/(terms|privacy)\/?$/.test(pathname) ||
+    /^\/desktop\/auth-complete\/?$/.test(pathname)
   const navigate = useNavigate()
 
   const refreshAuth = useCallback(() => {
@@ -112,6 +115,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })()
   }, [navigate, refreshAuth, t])
 
+  // Rookie Desktop: browser OAuth completes in the system browser, and the desktop app
+  // exchanges the PKCE-bound code and hands the session to this page.
+  useEffect(() => {
+    const auth = desktopBridge()?.auth
+    if (!auth) return
+    return auth.onSession(({ token: nextToken, user: nextUser }) => {
+      clearGoogleOneTapSuppression()
+      setAuth(nextToken, nextUser)
+      refreshAuth()
+      setLoginOpen(false)
+      const current = window.location.pathname
+      if (current === "/" || /^\/s\/[^/]+\/?$/.test(current)) void navigate({ to: "/home" })
+    })
+  }, [navigate, refreshAuth])
+
+  // Keep Desktop's Plan A local-model relay tunnel synchronized with the active session.
+  useEffect(() => {
+    const models = desktopBridge()?.models
+    if (!models) return
+    void models.syncAuth(token).catch(() => undefined)
+  }, [token])
+
   // Any API call that answers 401 (expired/invalid token) clears auth silently
   // on public landing pages; only protected studio routes force re-login.
   useEffect(() => {
@@ -147,6 +172,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const handleLoginOpenChange = useCallback(
     (open: boolean) => {
+      if (!open && isDesktop && shouldBlock && !isAuthenticated()) return
       setLoginOpen(open)
       // Bounce home only when the dialog closed WITHOUT a login. `shouldBlock`
       // is stale here on the success path (setAuth → close → refreshAuth:
@@ -157,7 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (shouldBlock) navigate({ to: "/" })
       }
     },
-    [isPublicPath, shouldBlock, navigate]
+    [isDesktop, isPublicPath, shouldBlock, navigate]
   )
 
   const handleLoginSuccess = useCallback(() => {
@@ -180,6 +206,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authed ||
       loginOpen ||
       exchangingOAuth ||
+      desktopBridge() !== null ||
       !shouldShowGoogleOneTap(pathname) ||
       isGoogleOneTapSuppressed()
     ) {
@@ -264,12 +291,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }}
     >
       <AccountSettingsProvider token={token}>{children}</AccountSettingsProvider>
+      {isDesktop && !mounted && !isPublicPath ? (
+        <div aria-hidden="true" className="fixed inset-0 z-[60] bg-background" />
+      ) : null}
       <LoginDialog
-        open={loginOpen}
+        open={loginOpen || (isDesktop && shouldBlock)}
         onOpenChange={handleLoginOpenChange}
         onSuccess={handleLoginSuccess}
+        surface={isDesktop && shouldBlock ? "desktop" : "modal"}
       />
-      {shouldBlock && !loginOpen && (
+      {shouldBlock && !loginOpen && !isDesktop && (
         <div className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm" />
       )}
     </AuthContext.Provider>

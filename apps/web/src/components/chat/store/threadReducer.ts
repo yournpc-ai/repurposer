@@ -33,11 +33,20 @@ export type WorkItem =
       status: "awaiting_user" | "answered" | "skipped"
     }
 
+export interface TurnAutomationMeta {
+  run_id: string
+  task_id?: string
+  task_name?: string
+  platform?: "youtube" | "x" | "web"
+  needs_login_platform?: "youtube" | "x"
+}
+
 export interface Turn {
   turn_id: string
   run_id: string
   seq: number
   status: "working" | "streaming_final" | "completed" | "stopped" | "awaiting_user_reply" | "failed"
+  automation_meta?: TurnAutomationMeta
   user: {
     text?: string
     assets?: ChatAttachment[]

@@ -22,9 +22,11 @@ import { Button } from "@/components/ui/button-clean"
 import { AlertDialog, Dialog } from "@/components/ui/dialog-clean"
 import { DropdownMenu } from "@/components/ui/dropdown-menu-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
+import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { apiFetch } from "@/lib/api"
+import { desktopBridge, isLocalSessionId } from "@/lib/desktop"
 import {
   compactConversation,
   CONVERSATION_ACTIVITY_EVENT,
@@ -33,6 +35,7 @@ import {
   deleteConversation,
   getConversationActivitySnapshot,
   listProjectConversations,
+  markConversationCompleted,
   markConversationSeen,
   notifyConversationsChanged,
   renameConversation,
@@ -131,6 +134,12 @@ function formatCompactAge(
 
 export function useSidebarProjects(projectId: string | undefined, collapsed: boolean, enabled: boolean) {
   const [projects, setProjects] = useState<SidebarProject[]>([])
+  const [projectsLoaded, setProjectsLoaded] = useState(false)
+  const initialLoadedRef = useRef(false)
+  const collapsedRef = useRef(collapsed)
+  collapsedRef.current = collapsed
+  const activeProjectIdRef = useRef(projectId)
+  activeProjectIdRef.current = projectId
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() =>
     projectId ? new Set([projectId]) : new Set(),
   )
@@ -144,8 +153,26 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
     const sequence = (conversationRequests.current.get(pid) ?? 0) + 1
     conversationRequests.current.set(pid, sequence)
     try {
-      const list = await listProjectConversations(pid)
-      if (conversationRequests.current.get(pid) === sequence && Array.isArray(list)) {
+      const [cloudList, localList] = await Promise.all([
+        listProjectConversations(pid),
+        desktopBridge()?.agents?.listSessions?.(pid).catch(() => []) ?? Promise.resolve([]),
+      ])
+      const localMapped: ProjectConversationSummary[] = (localList ?? []).map((s) => ({
+        id: s.id,
+        project_id: s.projectId,
+        title: s.title,
+        created_at: s.createdAt,
+        updated_at: s.updatedAt,
+        message_count: 1,
+        has_active_job: s.running,
+        session_state: s.running ? "working" : "idle",
+        compacted: false,
+        compacted_at: null,
+      }))
+      const list = [...localMapped, ...(Array.isArray(cloudList) ? cloudList : [])].sort((a, b) =>
+        (b.updated_at ?? b.created_at).localeCompare(a.updated_at ?? a.created_at),
+      )
+      if (conversationRequests.current.get(pid) === sequence) {
         setConversationsByProject((prev) => ({ ...prev, [pid]: list }))
         settleBackgroundBusyConversations(pid, list.map((c) => c.id))
       }
@@ -159,10 +186,13 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
     if (!enabled) return
     const sequence = ++projectRequest.current
     try {
-      const res = await apiFetch(
-        "/api/v1/projects?skip=0&limit=50&include_thumbnail=false",
-        { toast: false },
-      )
+      const [res, localSessions] = await Promise.all([
+        apiFetch(
+          "/api/v1/projects?skip=0&limit=50&include_thumbnail=false",
+          { toast: false },
+        ),
+        desktopBridge()?.agents?.listSessions?.().catch(() => []) ?? Promise.resolve([]),
+      ])
       if (!res.ok) return
       const rows = (await res.json()) as {
         id?: string
@@ -173,7 +203,7 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
         updated_at?: string | null
       }[]
       if (sequence !== projectRequest.current || !Array.isArray(rows)) return
-      const parsed = rows
+      const parsed: SidebarProject[] = rows
         .filter((r): r is { id: string } & typeof r => Boolean(r?.id))
         .map((r) => ({
           id: r.id,
@@ -183,11 +213,67 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
           created_at: r.created_at ?? null,
           updated_at: r.updated_at ?? null,
         }))
-      setProjects(parsed)
+
+      const localLatestByProject = new Map<string, { title: string; updatedAt: string; createdAt: string }>()
+      for (const s of localSessions ?? []) {
+        const prev = localLatestByProject.get(s.projectId)
+        if (!prev || s.updatedAt > prev.updatedAt) {
+          localLatestByProject.set(s.projectId, {
+            title: s.title,
+            updatedAt: s.updatedAt,
+            createdAt: s.createdAt,
+          })
+        }
+      }
+      if (localLatestByProject.size === 0) {
+        if (!initialLoadedRef.current && !collapsedRef.current && parsed.length > 0) {
+          const initialIds = parsed.slice(0, IDLE_PROJECT_LIMIT).map((p) => p.id)
+          const activePid = activeProjectIdRef.current
+          if (activePid && !initialIds.includes(activePid)) initialIds.push(activePid)
+          await Promise.all(initialIds.map((pid) => loadConversations(pid)))
+        }
+        if (sequence === projectRequest.current) setProjects(parsed)
+        return
+      }
+
+      const merged = parsed.map((p) => {
+        const local = localLatestByProject.get(p.id)
+        if (!local) return p
+        const cloudTs = p.updated_at ?? p.created_at ?? ""
+        return local.updatedAt > cloudTs ? { ...p, updated_at: local.updatedAt } : p
+      })
+      const existingIds = new Set(merged.map((p) => p.id))
+      for (const [pid, local] of localLatestByProject.entries()) {
+        if (!existingIds.has(pid)) {
+          merged.push({
+            id: pid,
+            title: local.title,
+            created_at: local.createdAt,
+            updated_at: local.updatedAt,
+          })
+        }
+      }
+      merged.sort((a, b) => {
+        const ta = Date.parse(a.updated_at ?? a.created_at ?? "") || 0
+        const tb = Date.parse(b.updated_at ?? b.created_at ?? "") || 0
+        return tb - ta
+      })
+      if (!initialLoadedRef.current && !collapsedRef.current && merged.length > 0) {
+        const initialIds = merged.slice(0, IDLE_PROJECT_LIMIT).map((p) => p.id)
+        const activePid = activeProjectIdRef.current
+        if (activePid && !initialIds.includes(activePid)) initialIds.push(activePid)
+        await Promise.all(initialIds.map((pid) => loadConversations(pid)))
+      }
+      if (sequence === projectRequest.current) setProjects(merged)
     } catch {
       // Keep existing project list on transient fetch error
+    } finally {
+      if (sequence === projectRequest.current) {
+        initialLoadedRef.current = true
+        setProjectsLoaded(true)
+      }
     }
-  }, [enabled])
+  }, [enabled, loadConversations])
 
   useEffect(() => {
     void loadProjects()
@@ -238,6 +324,7 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
   return {
     projects, setProjects, expandedIds, setExpandedIds,
     conversationsByProject, setConversationsByProject, loadConversations,
+    loadingProjects: enabled && !projectsLoaded,
   }
 }
 
@@ -254,6 +341,7 @@ export function ProjectConversationsTree({
   const {
     projects, setProjects, expandedIds, setExpandedIds,
     conversationsByProject, setConversationsByProject, loadConversations,
+    loadingProjects,
   } = tree
   const [creatingForProject, setCreatingForProject] = useState<string | null>(
     null,
@@ -309,13 +397,21 @@ export function ProjectConversationsTree({
       list.push(p.title ? p : { ...p, title: t("common.untitled") })
     }
     if (projectId && !seen.has(projectId)) {
-      list.push({
+      const latestConv = conversationsByProject[projectId]?.[0]
+      const entry: SidebarProject = {
         id: projectId,
-        title: t("nav.myProjects"),
-      })
+        title: latestConv?.title || t("nav.myProjects"),
+        created_at: latestConv?.created_at,
+        updated_at: latestConv?.updated_at ?? latestConv?.created_at,
+      }
+      if (latestConv && isLocalSessionId(latestConv.id)) {
+        list.unshift(entry)
+      } else {
+        list.push(entry)
+      }
     }
     return list
-  }, [projects, projectId, t])
+  }, [projects, projectId, conversationsByProject, t])
 
   // Running conversations can belong to an unopened folder, even beyond the first five.
   // The recent-project request is bounded, and loadConversations deduplicates by project.
@@ -338,6 +434,36 @@ export function ProjectConversationsTree({
     }, RUNNING_REFRESH_MS)
     return () => window.clearInterval(timer)
   }, [collapsed, orderedProjects, conversationsByProject, activityState.busy, loadConversations])
+
+  const prevRunningRef = useRef<Map<string, string>>(new Map())
+
+  // Mark any background conversation that just transitioned from Running -> Idle as unread
+  // so its blue dot lights up even if the user never visited it before (e.g. automations / home launch).
+  useEffect(() => {
+    const nextRunning = new Map<string, string>()
+    for (const proj of orderedProjects) {
+      const conversations = conversationsByProject[proj.id] ?? []
+      for (const conv of conversations) {
+        const active = proj.id === projectId && conv.id === currentId
+        if (conversationState(conv, activityState, active) === "working") {
+          nextRunning.set(conv.id, proj.id)
+        }
+      }
+    }
+    const prev = prevRunningRef.current
+    if (prev.size > 0) {
+      const activeId = projectId ? currentId : undefined
+      for (const [cid, pid] of prev.entries()) {
+        if (nextRunning.has(cid)) continue
+        if (cid === activeId) continue
+        const settled = conversationsByProject[pid]?.find((c) => c.id === cid)
+        if (settled && settled.session_state !== "failed") {
+          markConversationCompleted(pid, cid)
+        }
+      }
+    }
+    prevRunningRef.current = nextRunning
+  }, [orderedProjects, conversationsByProject, activityState, projectId, currentId])
 
   const toggleProject = (pid: string) => {
     setExpandedIds((prev) => {
@@ -568,7 +694,40 @@ export function ProjectConversationsTree({
     idle: "",
   }
 
-  if (orderedProjects.length === 0) return null
+  if (orderedProjects.length === 0) {
+    if (!loadingProjects) return null
+    if (collapsed) {
+      return (
+        <Loading
+          label={t("common.loading")}
+          data-slot="sidebar-projects-skeleton"
+          className="mt-1 flex min-h-0 flex-1 flex-col gap-1 overflow-hidden"
+        >
+          {[0, 1, 2, 3, 4].map((i) => (
+            <span key={i} className="ui-as-side__item pointer-events-none">
+              <Skeleton width={16} height={16} radius={4} />
+            </span>
+          ))}
+        </Loading>
+      )
+    }
+    return (
+      <Loading
+        label={t("common.loading")}
+        data-slot="sidebar-projects-skeleton"
+        className="mt-1 flex min-h-0 flex-1 flex-col gap-1 overflow-hidden"
+      >
+        <div className="px-2 pb-1 pt-2">
+          <Skeleton width={40} height={8} />
+        </div>
+        {[136, 112, 152, 100, 126].map((w, i) => (
+          <div key={i} className="flex h-8 shrink-0 items-center px-2">
+            <Skeleton width={w} height={11} />
+          </div>
+        ))}
+      </Loading>
+    )
+  }
 
   // Collapsed 48px icon rail: cap to IDLE_PROJECT_LIMIT folder icons (keeping the active project visible)
   if (collapsed) {
@@ -645,11 +804,16 @@ export function ProjectConversationsTree({
     if (currentIndex >= IDLE_PROJECT_LIMIT) visibleProjects[IDLE_PROJECT_LIMIT - 1] = idleProjects[currentIndex]
   }
 
-  const renderConversation = ({ proj, conv, active, state }: ConversationRow) => {
+  const renderConversation = (
+    { proj, conv, active, state }: ConversationRow,
+    { flat = false }: { flat?: boolean } = {},
+  ) => {
     const statusLabel = statusLabels[state]
     const seen = activityState.seenUpdates.get(conv.id)
-    const unread = !active && seen != null && conv.updated_at &&
-      Date.parse(conv.updated_at) > seen
+    const unread =
+      !active &&
+      (activityState.completed.has(conv.id) ||
+        (seen != null && typeof conv.updated_at === "string" && Date.parse(conv.updated_at) > seen))
     const relTime =
       nowMs != null
         ? formatCompactAge(
@@ -658,14 +822,16 @@ export function ProjectConversationsTree({
             isZh,
           )
         : ""
+    const displayTitle = conv.title || proj.title || t("conversations.defaultTitle")
 
     return (
       <div
         key={conv.id}
         data-conversation-id={conv.id}
+        data-flat-project={flat ? proj.id : undefined}
         data-active={active || undefined}
         className={cn(
-          "group relative flex h-8 items-center rounded-lg border transition-colors",
+          "group relative flex h-8 shrink-0 items-center rounded-lg border transition-colors",
           active
             ? "border-foreground/15 bg-[var(--select)] text-foreground"
             : "border-transparent text-muted-foreground hover:bg-[var(--hover)] hover:text-foreground",
@@ -678,7 +844,7 @@ export function ProjectConversationsTree({
             statusLabel,
           )}
           side="right"
-          offset={10}
+          offset={28}
           delay={380}
           className="ui-sidebar-hover-card"
         >
@@ -688,7 +854,7 @@ export function ProjectConversationsTree({
             aria-current={active ? "page" : undefined}
             className={cn(
               "flex h-full min-w-0 flex-1 items-center justify-between gap-2 rounded-lg pr-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring max-md:pr-10",
-              state === "working" ? "pl-2" : "pl-8",
+              flat || state === "working" ? "pl-2" : "pl-8",
             )}
           >
             <span
@@ -699,7 +865,7 @@ export function ProjectConversationsTree({
                   : "font-normal",
               )}
             >
-              {conv.title || t("conversations.defaultTitle")}
+              {displayTitle}
             </span>
             <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground/65 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-[[aria-expanded='true']]:opacity-0">
               {state === "working" ? (
@@ -747,6 +913,17 @@ export function ProjectConversationsTree({
               />
             )}
             items={[
+              ...(flat
+                ? [
+                    {
+                      label: t("conversations.newChat"),
+                      icon: <Plus className="size-3.5" />,
+                      onSelect: () => {
+                        void handleNewChat(proj.id)
+                      },
+                    },
+                  ]
+                : []),
               {
                 label: t("conversations.rename"),
                 icon: <Pencil className="size-3.5" />,
@@ -760,11 +937,11 @@ export function ProjectConversationsTree({
                 },
               },
               {
-                label: t("conversations.deleteConversation"),
+                label: flat ? t("common.delete") : t("conversations.deleteConversation"),
                 icon: <Trash2 className="size-3.5" />,
                 danger: true,
                 divider: true,
-                onSelect: () => setDeletingConv(conv),
+                onSelect: () => (flat ? setDeletingProject(proj) : setDeletingConv(conv)),
               },
             ]}
           />
@@ -782,37 +959,43 @@ export function ProjectConversationsTree({
       data-slot="project-conversations-tree"
       className="mt-3 flex min-h-0 flex-1 flex-col gap-1"
     >
-      <div className="thin-scroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
-        {hasRunning && (
-          <section className="mb-3 flex flex-col gap-0.5" aria-label={t("conversations.running")}>
-            <h3 className={headingClass}>{t("conversations.running")}</h3>
-            {pendingFirstChat && (
-              <div
-                data-slot="pending-conversation-row"
-                data-active="true"
-                className="flex h-8 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-2 pr-2.5 text-foreground"
-              >
-                <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium">
-                  {t("conversations.defaultTitle")}
-                </span>
-                <ConversationActivityDots />
-              </div>
-            )}
-            {running.map(renderConversation)}
-          </section>
-        )}
-        {idleProjects.length > 0 && <h3 className={headingClass}>{t("conversations.idle")}</h3>}
+      {hasRunning && (
+        <section className="mb-2 flex shrink-0 flex-col gap-1" aria-label={t("conversations.running")}>
+          <h3 className={headingClass}>{t("conversations.running")}</h3>
+          {pendingFirstChat && (
+            <div
+              data-slot="pending-conversation-row"
+              data-active="true"
+              className="flex h-8 shrink-0 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-2 pr-2.5 text-foreground"
+            >
+              <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium">
+                {t("conversations.defaultTitle")}
+              </span>
+              <ConversationActivityDots />
+            </div>
+          )}
+          {running.map((row) => renderConversation(row, { flat: true }))}
+        </section>
+      )}
+      {idleProjects.length > 0 && <h3 className={cn(headingClass, "shrink-0")}>{t("conversations.idle")}</h3>}
+      <div className="thin-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
         {visibleProjects.map(({ proj, items }) => {
           const isExpanded = expandedIds.has(proj.id)
           const isLoaded = conversationsByProject[proj.id] !== undefined
+          const totalConversations = conversationsByProject[proj.id]?.length ?? 0
+          // Single-conversation projects flatten directly to a clean conversation row;
+          // multi-conversation projects automatically show the folder hierarchy.
+          if (isLoaded && totalConversations === 1 && items.length === 1) {
+            return renderConversation(items[0], { flat: true })
+          }
           return (
-            <div key={proj.id} className="flex flex-col gap-0.5">
+            <div key={proj.id} className="flex shrink-0 flex-col gap-1">
               {/* Project Folder Row — owns expand/collapse with AppShell hover chevron, hover ⋮ menu, and + new chat */}
-              <div className="group/proj relative flex h-8 items-center rounded-lg border border-transparent text-muted-foreground transition-colors hover:bg-[var(--hover)] hover:text-foreground">
+              <div className="group/proj relative flex h-8 shrink-0 items-center rounded-lg border border-transparent text-muted-foreground transition-colors hover:bg-[var(--hover)] hover:text-foreground">
                 <Tooltip
                   content={renderProjectHoverCard(proj)}
                   side="right"
-                  offset={10}
+                  offset={28}
                   delay={400}
                   className="ui-sidebar-hover-card"
                 >
@@ -821,12 +1004,12 @@ export function ProjectConversationsTree({
                     aria-expanded={isExpanded}
                     onPointerEnter={() => void loadConversations(proj.id)}
                     onClick={() => toggleProject(proj.id)}
-                    className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:outline-ring max-md:pr-14"
                   >
                     <ProjectFolderLabel title={proj.title} isExpanded={isExpanded} />
                   </button>
                 </Tooltip>
-                <div className="flex shrink-0 items-center pr-0.5 opacity-0 transition-opacity group-hover/proj:opacity-100 group-focus-within/proj:opacity-100 max-md:opacity-100">
+                <div className="pointer-events-none absolute inset-y-0.5 right-0.5 flex items-center rounded-r-lg bg-gradient-to-l from-[var(--page)] via-[var(--page)]/90 to-transparent pl-5 pr-0.5 opacity-0 transition-opacity group-hover/proj:pointer-events-auto group-hover/proj:opacity-100 group-focus-within/proj:pointer-events-auto group-focus-within/proj:opacity-100 group-has-[[aria-expanded='true']]:pointer-events-auto group-has-[[aria-expanded='true']]:opacity-100 max-md:pointer-events-auto max-md:opacity-100">
                   <DropdownMenu
                     align="end"
                     items={[
@@ -889,13 +1072,21 @@ export function ProjectConversationsTree({
 
               {/* Indented Conversations under this Project — pl-8 + 1px border aligns flush with project title (1px + px-2 + size-4 + gap-2 = 33px) */}
               {isExpanded ? (
-                <div className="flex flex-col gap-0.5">
-                  {isLoaded && items.length === 0 ? (
+                <div className="flex shrink-0 flex-col gap-1">
+                  {!isLoaded ? (
+                    <Loading label={t("common.loading")} className="flex flex-col gap-1">
+                      {[118, 92].map((w, i) => (
+                        <div key={i} className="flex h-8 shrink-0 items-center pl-8 pr-2">
+                          <Skeleton width={w} height={10} />
+                        </div>
+                      ))}
+                    </Loading>
+                  ) : items.length === 0 ? (
                     <p className="py-1 pl-[33px] pr-2 text-xs text-muted-foreground/60">
                       {t("conversations.empty")}
                     </p>
                   ) : (
-                    items.map(renderConversation)
+                    items.map((row) => renderConversation(row))
                   )}
                 </div>
               ) : null}
@@ -1010,7 +1201,11 @@ export function ProjectConversationsTree({
         onConfirm={async () => {
           if (!deletingConv) return
           const target = deletingConv
-          await deleteConversation(target.id, target.project_id)
+          if (isLocalSessionId(target.id)) {
+            await desktopBridge()?.agents?.deleteSession?.(target.id)
+          } else {
+            await deleteConversation(target.id, target.project_id)
+          }
           const remaining = (
             conversationsByProject[target.project_id] ?? []
           ).filter((c) => c.id !== target.id)

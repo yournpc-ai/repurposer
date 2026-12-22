@@ -11,10 +11,14 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from typing import Any, TypeVar
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
 from app.providers.llm.base import LLMError, LLMSchemaError, ToolCall
+
+T = TypeVar("T", bound=BaseModel)
 
 
 _client_pool: tuple[asyncio.AbstractEventLoop, httpx.AsyncClient] | None = None
@@ -41,7 +45,20 @@ def _shared_client() -> httpx.AsyncClient:
 
 @asynccontextmanager
 async def _pooled_client() -> AsyncIterator[httpx.AsyncClient]:
-    """Yield the shared pool without closing it after an individual call."""
+    """Yield the shared pool, or a Plan A local desktop transport when a turn uses a local key."""
+    from app.providers.llm.base import current_local_llm
+
+    local = current_local_llm()
+    if local is not None and local.kind == "api_key":
+        from app.platform.desktop_relay import desktop_relay_hub
+
+        transport = desktop_relay_hub.transport_for(local.user_id, local.provider)
+        async with httpx.AsyncClient(
+            transport=transport,
+            timeout=httpx.Timeout(120, read=600),
+        ) as client:
+            yield client
+        return
     yield _shared_client()
 
 
@@ -209,6 +226,57 @@ def _tool_call_from_object(tc: dict, finish_reason: str | None) -> ToolCall:
     )
 
 
+def _clean_json_text(raw: str) -> str:
+    """Strip markdown code fences around a JSON payload."""
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+    return cleaned
+
+
+def _validated_json(
+    response_model: type[T],
+    raw: str,
+    finish_reason: str | None,
+    *,
+    provider: str = "LLM",
+) -> T:
+    """Validate structured JSON output with benign comma repair; truncation stays a schema error."""
+    if finish_reason == "length":
+        raise LLMSchemaError(f"{provider} JSON output was truncated (finish_reason=length)")
+    content = _clean_json_text(raw)
+    if not content:
+        raise LLMSchemaError(f"{provider} returned empty JSON output")
+    try:
+        return response_model.model_validate_json(content)
+    except ValidationError:
+        try:
+            repaired = _loads_with_comma_repair(content)
+            return response_model.model_validate(repaired)
+        except (json.JSONDecodeError, ValidationError) as exc:
+            raise LLMSchemaError(
+                f"{provider} structured response failed validation: {exc}\nRaw: {content[:500]}"
+            ) from exc
+
+
+async def _iter_sse_json(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
+    """Yield parsed JSON objects from an OpenAI-compatible Server-Sent Events stream."""
+    async for line in response.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        raw = line[5:].strip()
+        if not raw or raw == "[DONE]":
+            if raw == "[DONE]":
+                break
+            continue
+        yield json.loads(raw)
+
+
 @dataclass
 class _AccCall:
     """One in-flight tool call inside the streaming accumulator."""
@@ -216,6 +284,7 @@ class _AccCall:
     id: str | None = None
     name: str | None = None
     arg_parts: list[str] = field(default_factory=list)
+    extra_content: dict[str, Any] | None = None
 
 
 class _ToolCallAccumulator:
@@ -232,6 +301,8 @@ class _ToolCallAccumulator:
             call = self._calls.setdefault(index, _AccCall())
             if tool_call.get("id"):
                 call.id = tool_call["id"]
+            if isinstance(tool_call.get("extra_content"), dict):
+                call.extra_content = tool_call["extra_content"]
             function = tool_call.get("function") or {}
             if function.get("name"):
                 if call.name is None:
@@ -244,14 +315,34 @@ class _ToolCallAccumulator:
 
     def raw_calls(self) -> list[dict]:
         """Return unparsed wire arguments in call order for full tracing."""
-        return [
-            {
+        out: list[dict] = []
+        for _, call in sorted(self._calls.items()):
+            entry: dict[str, Any] = {
                 "id": call.id,
                 "name": call.name,
                 "arguments": "".join(call.arg_parts),
             }
-            for _, call in sorted(self._calls.items())
-        ]
+            if call.extra_content is not None:
+                entry["extra_content"] = call.extra_content
+            out.append(entry)
+        return out
+
+    def wire_calls(self) -> list[dict]:
+        """Return OpenAI-format assistant tool_calls preserving vendor extra_content (e.g. Gemini thought_signature)."""
+        out: list[dict] = []
+        for item in self.raw_calls():
+            wire: dict[str, Any] = {
+                "id": item["id"],
+                "type": "function",
+                "function": {
+                    "name": item["name"],
+                    "arguments": item["arguments"],
+                },
+            }
+            if "extra_content" in item:
+                wire["extra_content"] = item["extra_content"]
+            out.append(wire)
+        return out
 
     def finish(self, finish_reason: str | None) -> list[ToolCall]:
         """Return calls in wire order, validating every argument payload."""

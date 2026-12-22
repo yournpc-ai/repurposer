@@ -9,31 +9,53 @@ import { ThemeProvider } from "@/lib/theme/ThemeProvider"
 
 import { AuthProvider } from "@/components/AuthProvider"
 import { SettingsDialogProvider } from "@/components/settings/SettingsDialog"
+import {
+  DesktopShellProvider,
+  desktopPlatformFromUserAgent,
+  detectDesktopOnClient,
+  isDesktopUserAgent,
+  type DesktopPlatform,
+} from "@/lib/desktop"
 import { LANG_COOKIE, normalizeLocale, readLangCookie, type Locale } from "@/lib/i18n"
 import enLocale from "@/lib/i18n/locales/en"
 import zhLocale from "@/lib/i18n/locales/zh"
 import appCss from "../styles.css?url"
 
+interface RootLoaderData {
+  lang: Locale | null
+  isDesktop: boolean
+  desktopPlatform: DesktopPlatform | null
+}
+
 // Server-module imports are denied in the client bundle (import-protection),
-// even behind a dynamic import — the cookie read crosses via a server fn,
+// even behind a dynamic import — the cookie/UA read crosses via a server fn,
 // whose handler is eliminated from the client build.
-const readLangCookieOnServer = createServerFn({ method: "GET" }).handler(
-  async (): Promise<Locale | null> => {
-    const { getCookie } = await import("@tanstack/react-start/server")
-    return normalizeLocale(getCookie(LANG_COOKIE))
-  }
+const readRootShellOnServer = createServerFn({ method: "GET" }).handler(
+  async (): Promise<RootLoaderData> => {
+    const { getCookie, getRequestHeader } = await import("@tanstack/react-start/server")
+    const ua = getRequestHeader("user-agent")
+    const isDesktop = isDesktopUserAgent(ua)
+    return {
+      lang: normalizeLocale(getCookie(LANG_COOKIE)),
+      isDesktop,
+      desktopPlatform: isDesktop ? desktopPlatformFromUserAgent(ua) : null,
+    }
+  },
 )
 
 export const Route = createRootRoute({
-  loader: async (): Promise<{ lang: Locale | null }> => {
-    // SSR: read the language cookie so the server renders in the user's
-    // language — the first client render reads the same cookie, so hydration
-    // never sees a language switch. On client navigations the mounted
-    // provider keeps its own language; this value is unused there.
+  loader: async (): Promise<RootLoaderData> => {
+    // SSR: read the language cookie + RookieDesktop UA so the server renders the
+    // exact language and desktop shell on first paint without flash or mismatch.
     if (typeof document === "undefined") {
-      return { lang: await readLangCookieOnServer() }
+      return await readRootShellOnServer()
     }
-    return { lang: readLangCookie() }
+    const desktop = detectDesktopOnClient()
+    return {
+      lang: readLangCookie(),
+      isDesktop: desktop.isDesktop,
+      desktopPlatform: desktop.platform,
+    }
   },
   head: ({ loaderData }) => {
     const copy = loaderData?.lang === "zh" ? zhLocale.landing.meta : enLocale.landing.meta
@@ -78,7 +100,7 @@ export const Route = createRootRoute({
 })
 
 function RootComponent() {
-  const { lang } = Route.useLoaderData()
+  const { lang, isDesktop, desktopPlatform } = Route.useLoaderData()
   useEffect(() => {
     const timers = new WeakMap<Element, number>()
     const onScroll = (event: Event) => {
@@ -101,25 +123,33 @@ function RootComponent() {
     return () => document.removeEventListener("scroll", onScroll, { capture: true })
   }, [])
   return (
-    <ThemeProvider>
-      <I18nProvider lang={lang}>
-        <AuthProvider>
-          <SettingsDialogProvider>
-            <Outlet />
-          </SettingsDialogProvider>
-          <Toaster />
-        </AuthProvider>
-      </I18nProvider>
-    </ThemeProvider>
+    <DesktopShellProvider value={{ isDesktop, platform: desktopPlatform }}>
+      <ThemeProvider>
+        <I18nProvider lang={lang}>
+          <AuthProvider>
+            <SettingsDialogProvider>
+              <Outlet />
+            </SettingsDialogProvider>
+            <Toaster />
+          </AuthProvider>
+        </I18nProvider>
+      </ThemeProvider>
+    </DesktopShellProvider>
   )
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   // SSR renders in the cookie language — the document element must say the
   // same (search engines / screen readers read this, never the i18n state).
-  const { lang } = Route.useLoaderData()
+  const { lang, isDesktop, desktopPlatform } = Route.useLoaderData()
   return (
-    <html lang={lang ?? "en"} className="dark" suppressHydrationWarning>
+    <html
+      lang={lang ?? "en"}
+      className="dark"
+      data-desktop={isDesktop ? "true" : undefined}
+      data-desktop-platform={isDesktop && desktopPlatform ? desktopPlatform : undefined}
+      suppressHydrationWarning
+    >
       <head>
         <HeadContent />
       </head>

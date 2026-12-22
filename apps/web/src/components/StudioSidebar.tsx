@@ -4,15 +4,24 @@ import { useTranslation } from "react-i18next"
 
 import { LogoMark } from "@/components/LogoMark"
 import { IconButton } from "@/components/ui/icon-button-clean"
-import { ChevronRight, Folder, FolderOpen, Home, Library, PanelLeft } from "@/components/ui/icons"
+import { ChevronRight, Clock, Folder, FolderOpen, Home, Layers, Library, PanelLeft } from "@/components/ui/icons"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { cn } from "@/lib/utils"
 
 // Studio's affectUI App Shell Inset sidebar. The caller owns routing, persistence and project data.
-export function StudioSidebar({ expanded, onToggle, shortcut, children, className, label }: {
+export function StudioSidebar({
+  expanded,
+  onToggle,
+  shortcut,
+  hideHeader = false,
+  children,
+  className,
+  label,
+}: {
   expanded: boolean
   onToggle: () => void
   shortcut?: string
+  hideHeader?: boolean
   children: ReactNode
   className?: string
   label?: string
@@ -20,51 +29,63 @@ export function StudioSidebar({ expanded, onToggle, shortcut, children, classNam
   const { t } = useTranslation()
   return (
     <aside className={cn("ui-as-side", className)} aria-label={label} data-expanded={expanded}>
-      <div className="flex items-center">
-        <div
-          aria-hidden={!expanded}
-          className={
-            expanded
-              ? "ui-as-side__label flex min-w-0 flex-1 items-center overflow-hidden pl-2"
-              : "ui-as-side__label flex min-w-0 flex-1 items-center overflow-hidden"
-          }
-        >
-          <LogoMark className="size-6" />
+      {!hideHeader ? (
+        <div className="flex items-center">
+          <div
+            aria-hidden={!expanded}
+            className={
+              expanded
+                ? "ui-as-side__label flex min-w-0 flex-1 items-center overflow-hidden pl-2"
+                : "ui-as-side__label flex min-w-0 flex-1 items-center overflow-hidden"
+            }
+          >
+            <LogoMark className="size-6" />
+          </div>
+          <Tooltip
+            content={t(expanded ? "a11y.toggleSidebar" : "a11y.openSidebar")}
+            shortcut={shortcut}
+            side="right"
+            offset={8}
+            delay={300}
+          >
+            <IconButton
+              className="ui-as-side__toggle"
+              aria-expanded={expanded}
+              icon={<PanelLeft />}
+              label={t(expanded ? "a11y.toggleSidebar" : "a11y.openSidebar")}
+              onClick={onToggle}
+            />
+          </Tooltip>
         </div>
-        <Tooltip
-          content={t(expanded ? "a11y.toggleSidebar" : "a11y.openSidebar")}
-          shortcut={shortcut}
-          side="right"
-          offset={8}
-          delay={300}
-        >
-          <IconButton
-            className="ui-as-side__toggle"
-            aria-expanded={expanded}
-            icon={<PanelLeft />}
-            label={t(expanded ? "a11y.toggleSidebar" : "a11y.openSidebar")}
-            onClick={onToggle}
-          />
-        </Tooltip>
-      </div>
+      ) : null}
       {children}
     </aside>
   )
 }
 
-export function StudioNavigation({ expanded, onNavigate }: {
+export function StudioNavigation({
+  expanded,
+  desktopMode = false,
+  onNavigate,
+}: {
   expanded: boolean
+  desktopMode?: boolean
   onNavigate?: () => void
 }) {
   const { t } = useTranslation()
+  const navItems = [
+    { to: "/home" as const, label: t("nav.home"), Icon: Home },
+    { to: "/assets" as const, label: t("nav.assets"), Icon: Library },
+    ...(desktopMode
+      ? [
+          { to: "/automations" as const, label: t("nav.automations"), Icon: Clock },
+          { to: "/ops" as const, label: t("nav.ops"), Icon: Layers },
+        ]
+      : []),
+  ]
   return (
     <nav className="flex flex-col gap-1" aria-hidden={onNavigate ? undefined : true}>
-      {(
-        [
-          { to: "/home", label: t("nav.home"), Icon: Home },
-          { to: "/assets", label: t("nav.assets"), Icon: Library },
-        ] as const
-      ).map(({ to, label, Icon }) => (
+      {navItems.map(({ to, label, Icon }) => (
         <Tooltip
           key={to}
           content={label}

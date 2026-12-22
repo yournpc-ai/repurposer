@@ -14,12 +14,15 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AppAssetsRouteImport } from './routes/_app.assets'
+import { Route as AppAutomationsRouteImport } from './routes/_app.automations'
 import { Route as AppBrandTemplateRouteImport } from './routes/_app.brand-template'
 import { Route as AppHomeRouteImport } from './routes/_app.home'
+import { Route as AppOpsRouteImport } from './routes/_app.ops'
 import { Route as AppPersonasRouteImport } from './routes/_app.personas'
 import { Route as AppPresetsRouteImport } from './routes/_app.presets'
 import { Route as AppProjectsRouteImport } from './routes/_app.projects'
 import { Route as AppSettingsRouteImport } from './routes/_app.settings'
+import { Route as DesktopAuthCompleteRouteImport } from './routes/desktop.auth-complete'
 import { Route as SSlugRouteImport } from './routes/s.$slug'
 import { Route as VTokenRouteImport } from './routes/v.$token'
 import { Route as AppPersonasIndexRouteImport } from './routes/_app.personas.index'
@@ -51,6 +54,11 @@ const AppAssetsRoute = AppAssetsRouteImport.update({
   path: '/assets',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAutomationsRoute = AppAutomationsRouteImport.update({
+  id: '/automations',
+  path: '/automations',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppBrandTemplateRoute = AppBrandTemplateRouteImport.update({
   id: '/brand-template',
   path: '/brand-template',
@@ -59,6 +67,11 @@ const AppBrandTemplateRoute = AppBrandTemplateRouteImport.update({
 const AppHomeRoute = AppHomeRouteImport.update({
   id: '/home',
   path: '/home',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppOpsRoute = AppOpsRouteImport.update({
+  id: '/ops',
+  path: '/ops',
   getParentRoute: () => AppRoute,
 } as any)
 const AppPersonasRoute = AppPersonasRouteImport.update({
@@ -80,6 +93,11 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => AppRoute,
+} as any)
+const DesktopAuthCompleteRoute = DesktopAuthCompleteRouteImport.update({
+  id: '/desktop/auth-complete',
+  path: '/desktop/auth-complete',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const SSlugRoute = SSlugRouteImport.update({
   id: '/s/$slug',
@@ -117,12 +135,15 @@ export interface FileRoutesByFullPath {
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/assets': typeof AppAssetsRoute
+  '/automations': typeof AppAutomationsRoute
   '/brand-template': typeof AppBrandTemplateRoute
   '/home': typeof AppHomeRoute
+  '/ops': typeof AppOpsRoute
   '/personas': typeof AppPersonasRouteWithChildren
   '/presets': typeof AppPresetsRoute
   '/projects': typeof AppProjectsRouteWithChildren
   '/settings': typeof AppSettingsRoute
+  '/desktop/auth-complete': typeof DesktopAuthCompleteRoute
   '/s/$slug': typeof SSlugRoute
   '/v/$token': typeof VTokenRoute
   '/personas/$id': typeof AppPersonasIdRoute
@@ -135,10 +156,13 @@ export interface FileRoutesByTo {
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/assets': typeof AppAssetsRoute
+  '/automations': typeof AppAutomationsRoute
   '/brand-template': typeof AppBrandTemplateRoute
   '/home': typeof AppHomeRoute
+  '/ops': typeof AppOpsRoute
   '/presets': typeof AppPresetsRoute
   '/settings': typeof AppSettingsRoute
+  '/desktop/auth-complete': typeof DesktopAuthCompleteRoute
   '/s/$slug': typeof SSlugRoute
   '/v/$token': typeof VTokenRoute
   '/personas/$id': typeof AppPersonasIdRoute
@@ -153,12 +177,15 @@ export interface FileRoutesById {
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/_app/assets': typeof AppAssetsRoute
+  '/_app/automations': typeof AppAutomationsRoute
   '/_app/brand-template': typeof AppBrandTemplateRoute
   '/_app/home': typeof AppHomeRoute
+  '/_app/ops': typeof AppOpsRoute
   '/_app/personas': typeof AppPersonasRouteWithChildren
   '/_app/presets': typeof AppPresetsRoute
   '/_app/projects': typeof AppProjectsRouteWithChildren
   '/_app/settings': typeof AppSettingsRoute
+  '/desktop/auth-complete': typeof DesktopAuthCompleteRoute
   '/s/$slug': typeof SSlugRoute
   '/v/$token': typeof VTokenRoute
   '/_app/personas/$id': typeof AppPersonasIdRoute
@@ -173,12 +200,15 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/terms'
     | '/assets'
+    | '/automations'
     | '/brand-template'
     | '/home'
+    | '/ops'
     | '/personas'
     | '/presets'
     | '/projects'
     | '/settings'
+    | '/desktop/auth-complete'
     | '/s/$slug'
     | '/v/$token'
     | '/personas/$id'
@@ -191,10 +221,13 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/terms'
     | '/assets'
+    | '/automations'
     | '/brand-template'
     | '/home'
+    | '/ops'
     | '/presets'
     | '/settings'
+    | '/desktop/auth-complete'
     | '/s/$slug'
     | '/v/$token'
     | '/personas/$id'
@@ -208,12 +241,15 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/terms'
     | '/_app/assets'
+    | '/_app/automations'
     | '/_app/brand-template'
     | '/_app/home'
+    | '/_app/ops'
     | '/_app/personas'
     | '/_app/presets'
     | '/_app/projects'
     | '/_app/settings'
+    | '/desktop/auth-complete'
     | '/s/$slug'
     | '/v/$token'
     | '/_app/personas/$id'
@@ -227,6 +263,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   PrivacyRoute: typeof PrivacyRoute
   TermsRoute: typeof TermsRoute
+  DesktopAuthCompleteRoute: typeof DesktopAuthCompleteRoute
   SSlugRoute: typeof SSlugRoute
   VTokenRoute: typeof VTokenRoute
 }
@@ -268,6 +305,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAssetsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/automations': {
+      id: '/_app/automations'
+      path: '/automations'
+      fullPath: '/automations'
+      preLoaderRoute: typeof AppAutomationsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/brand-template': {
       id: '/_app/brand-template'
       path: '/brand-template'
@@ -280,6 +324,13 @@ declare module '@tanstack/react-router' {
       path: '/home'
       fullPath: '/home'
       preLoaderRoute: typeof AppHomeRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/ops': {
+      id: '/_app/ops'
+      path: '/ops'
+      fullPath: '/ops'
+      preLoaderRoute: typeof AppOpsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/personas': {
@@ -309,6 +360,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/desktop/auth-complete': {
+      id: '/desktop/auth-complete'
+      path: '/desktop/auth-complete'
+      fullPath: '/desktop/auth-complete'
+      preLoaderRoute: typeof DesktopAuthCompleteRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/s/$slug': {
       id: '/s/$slug'
@@ -385,8 +443,10 @@ const AppProjectsRouteWithChildren = AppProjectsRoute._addFileChildren(
 
 interface AppRouteChildren {
   AppAssetsRoute: typeof AppAssetsRoute
+  AppAutomationsRoute: typeof AppAutomationsRoute
   AppBrandTemplateRoute: typeof AppBrandTemplateRoute
   AppHomeRoute: typeof AppHomeRoute
+  AppOpsRoute: typeof AppOpsRoute
   AppPersonasRoute: typeof AppPersonasRouteWithChildren
   AppPresetsRoute: typeof AppPresetsRoute
   AppProjectsRoute: typeof AppProjectsRouteWithChildren
@@ -395,8 +455,10 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAssetsRoute: AppAssetsRoute,
+  AppAutomationsRoute: AppAutomationsRoute,
   AppBrandTemplateRoute: AppBrandTemplateRoute,
   AppHomeRoute: AppHomeRoute,
+  AppOpsRoute: AppOpsRoute,
   AppPersonasRoute: AppPersonasRouteWithChildren,
   AppPresetsRoute: AppPresetsRoute,
   AppProjectsRoute: AppProjectsRouteWithChildren,
@@ -410,6 +472,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   PrivacyRoute: PrivacyRoute,
   TermsRoute: TermsRoute,
+  DesktopAuthCompleteRoute: DesktopAuthCompleteRoute,
   SSlugRoute: SSlugRoute,
   VTokenRoute: VTokenRoute,
 }

@@ -15,10 +15,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import load_only
@@ -51,9 +51,11 @@ from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY, load_composit
 
 router = APIRouter()
 
-_MAX_LIBRARY_ITEMS = 200
+_MAX_LIBRARY_ITEMS = 1000
 _MAX_MENTION_ITEMS = 60
 _INTERNAL_ORIGINS = ("extract_subject", "extract_frame", "proposal_frame")
+
+LibraryCategory = Literal["all", "exports", "uploads", "audio", "skills"]
 
 
 class LibraryProjectFolder(BaseModel):
@@ -133,6 +135,24 @@ class LibrarySkillItem(BaseModel):
     created_at: datetime | None = None
 
 
+class LibraryGalleryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal["uploads", "exports", "audio", "skills"]
+    id: UUID
+    title: str
+    media_kind: str
+    created_at: datetime | None = None
+    project_id: UUID | None = None
+    project_title: str | None = None
+    preview_url: str | None = None
+    poster_url: str | None = None
+    duration_seconds: float | None = None
+    description: str | None = None
+    audio_kind: Literal["music", "voice"] | None = None
+    tags: list[str] = []
+
+
 class AssetLibraryResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -141,6 +161,11 @@ class AssetLibraryResponse(BaseModel):
     exports: list[LibraryExportItem]
     audio: list[LibraryAudioItem]
     skills: list[LibrarySkillItem]
+    items: list[LibraryGalleryItem] = []
+    total: int = 0
+    page: int = 1
+    page_size: int = 24
+    has_any: bool = False
 
 
 class AssetDownloadUrlResponse(BaseModel):
@@ -465,12 +490,102 @@ async def _library_media(
     return uploads, exports
 
 
+def _media_kind_for_asset_type(asset_type: str) -> str:
+    lower = (asset_type or "").lower()
+    if lower in {"video", "image", "audio", "slides", "transcript"}:
+        return lower
+    return "document"
+
+
+def _build_gallery_items(
+    uploads: list[LibraryUploadItem],
+    exports: list[LibraryExportItem],
+    audio: list[LibraryAudioItem],
+    skills: list[LibrarySkillItem],
+) -> list[LibraryGalleryItem]:
+    items: list[LibraryGalleryItem] = []
+    for u in uploads:
+        items.append(
+            LibraryGalleryItem(
+                category="uploads",
+                id=u.id,
+                title=u.title,
+                media_kind=_media_kind_for_asset_type(u.type),
+                created_at=u.created_at,
+                project_id=u.project_id,
+                project_title=u.project_title,
+                preview_url=u.stream_url,
+                poster_url=u.thumbnail_url if u.type == "video" else None,
+                duration_seconds=float(u.duration_seconds) if u.duration_seconds is not None else None,
+            )
+        )
+    for e in exports:
+        items.append(
+            LibraryGalleryItem(
+                category="exports",
+                id=e.id,
+                title=e.title,
+                media_kind="video",
+                created_at=e.created_at,
+                project_id=e.project_id,
+                project_title=e.project_title,
+                preview_url=e.video_url,
+                poster_url=e.poster_url,
+                duration_seconds=e.duration_seconds,
+            )
+        )
+    for a in audio:
+        items.append(
+            LibraryGalleryItem(
+                category="audio",
+                id=a.id,
+                title=a.title,
+                media_kind="audio",
+                created_at=a.created_at,
+                preview_url=a.stream_url,
+                duration_seconds=a.duration_seconds,
+                description=a.subtitle,
+                audio_kind=a.kind,
+                tags=a.tags,
+            )
+        )
+    for s in skills:
+        items.append(
+            LibraryGalleryItem(
+                category="skills",
+                id=s.skill_version_id,
+                title=s.name,
+                media_kind="document",
+                created_at=s.created_at,
+                duration_seconds=s.duration_s,
+                description=s.description,
+            )
+        )
+    items.sort(key=lambda item: item.created_at.timestamp() if item.created_at else 0.0, reverse=True)
+    return items
+
+
+def _matches_query(item: LibraryGalleryItem, needle: str) -> bool:
+    for field in (item.title, item.project_title, item.description, *item.tags):
+        if field and needle in field.lower():
+            return True
+    return False
+
+
 @router.get("/library", response_model=AssetLibraryResponse)
 async def get_asset_library(
     db: DBDep,
     current_user: User = Depends(get_current_user_required),
+    category: Annotated[LibraryCategory, Query()] = "all",
+    q: Annotated[str | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int | None, Query(ge=1, le=100)] = None,
 ) -> AssetLibraryResponse:
-    """Return an owner-scoped index of the user's TOS-backed assets, exports, audio, and saved skills."""
+    """Return an owner-scoped index of the user's TOS-backed assets, exports, audio, and saved skills.
+
+    Supports optional server-side category filtering, search (`q`), and pagination (`page`, `page_size`).
+    Omitting `page_size` preserves the full legacy response shape while also populating `items` and `total`.
+    """
     owner_id = UUID(str(current_user.id))
 
     uploads, exports = await _library_media(db, owner_id, for_picker=False)
@@ -620,12 +735,49 @@ async def get_asset_library(
         )
     ]
 
+    all_items = _build_gallery_items(uploads, exports, audio, skills)
+    has_any = len(all_items) > 0
+    filtered = all_items
+    if category != "all":
+        filtered = [item for item in filtered if item.category == category]
+    needle = (q or "").strip().lower()
+    if needle:
+        filtered = [item for item in filtered if _matches_query(item, needle)]
+
+    total = len(filtered)
+    if page_size is not None:
+        max_page = max(1, (total + page_size - 1) // page_size)
+        effective_page = min(page, max_page)
+        start = (effective_page - 1) * page_size
+        page_items = filtered[start : start + page_size]
+        upload_ids = {item.id for item in page_items if item.category == "uploads"}
+        export_ids = {item.id for item in page_items if item.category == "exports"}
+        audio_ids = {item.id for item in page_items if item.category == "audio"}
+        skill_ver_ids = {item.id for item in page_items if item.category == "skills"}
+        return AssetLibraryResponse(
+            projects=projects,
+            uploads=[u for u in uploads if u.id in upload_ids],
+            exports=[e for e in exports if e.id in export_ids],
+            audio=[a for a in audio if a.id in audio_ids],
+            skills=[s for s in skills if s.skill_version_id in skill_ver_ids],
+            items=page_items,
+            total=total,
+            page=effective_page,
+            page_size=page_size,
+            has_any=has_any,
+        )
+
     return AssetLibraryResponse(
         projects=projects,
         uploads=uploads,
         exports=exports,
         audio=audio,
         skills=skills,
+        items=filtered,
+        total=total,
+        page=1,
+        page_size=max(total, 1),
+        has_any=has_any,
     )
 
 

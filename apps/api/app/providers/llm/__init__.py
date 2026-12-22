@@ -8,12 +8,59 @@ from app.config import settings
 from app.providers.llm.base import (
     DeltaCallback,
     LLMClient,
+    LocalLlmBinding,
     ProviderCapabilities,
     ToolGeneration,
     current_chat_model,
+    current_local_llm,
 )
 
 T = TypeVar("T", bound=BaseModel)
+
+_LOCAL_SENTINEL_KEY = "__rookie_desktop_local__"
+
+
+def _local_llm_client(local: LocalLlmBinding) -> LLMClient:
+    if local.provider == "deepseek":
+        from app.providers.llm.deepseek import DeepSeekClient
+
+        return DeepSeekClient(
+            api_key=_LOCAL_SENTINEL_KEY,
+            base_url="https://api.deepseek.com/v1",
+            model=local.model,
+        )
+    if local.provider == "gemini":
+        from app.providers.llm.gemini import GeminiClient
+
+        return GeminiClient(
+            api_key=_LOCAL_SENTINEL_KEY,
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+            model=local.model,
+        )
+    if local.provider == "openai":
+        from app.providers.llm.openai import OpenAIClient
+
+        return OpenAIClient(
+            provider="openai",
+            api_key=_LOCAL_SENTINEL_KEY,
+            base_url="https://api.openai.com/v1",
+            model=local.model,
+        )
+    if local.provider == "anthropic":
+        from app.providers.llm.anthropic import AnthropicClient
+
+        return AnthropicClient(
+            api_key=_LOCAL_SENTINEL_KEY,
+            base_url="https://api.anthropic.com/v1",
+            model=local.model,
+        )
+    from app.providers.llm.minimax import MiniMaxClient
+
+    return MiniMaxClient(
+        api_key=_LOCAL_SENTINEL_KEY,
+        base_url="https://api.minimax.io/v1",
+        model=local.model,
+    )
 
 
 def _default_llm_client() -> LLMClient:
@@ -25,12 +72,23 @@ def _default_llm_client() -> LLMClient:
         from app.providers.llm.gemini import gemini_client
 
         return gemini_client
+    if settings.llm_provider == "openai":
+        from app.providers.llm.openai import openai_client
+
+        return openai_client
+    if settings.llm_provider == "anthropic":
+        from app.providers.llm.anthropic import anthropic_client
+
+        return anthropic_client
     from app.providers.llm.minimax import minimax_client
 
     return minimax_client
 
 
 def _resolve_active_client() -> LLMClient:
+    local = current_local_llm()
+    if local is not None:
+        return _local_llm_client(local)
     selected = current_chat_model()
     if selected and settings.bai_api_key:
         from app.providers.bai import BAIChatClient, is_bai_chat_model
@@ -137,7 +195,10 @@ _routing_llm_client = RoutingLLMClient()
 
 
 def get_llm_client() -> LLMClient:
-    """Return the active text/code client, dynamically routing bound b.ai models."""
+    """Return the active turn's local BYOK client or dynamic cloud/b.ai router."""
+    local = current_local_llm()
+    if local is not None:
+        return _local_llm_client(local)
     return _routing_llm_client
 
 
@@ -205,9 +266,12 @@ def price_text_tokens(
             model=effective_model,
             cached_tokens=cached_tokens,
         )
+    # Keep "deepseek-" case-sensitive so MiniMax's "DeepSeek-Flash" alias falls through to MiniMax.
     selected = provider or (
         "deepseek" if effective_model and effective_model.startswith("deepseek-")
-        else "gemini" if effective_model and effective_model.startswith("gemini-")
+        else "gemini" if effective_model and effective_model.lower().startswith("gemini-")
+        else "anthropic" if effective_model and effective_model.lower().startswith("claude-")
+        else "openai" if effective_model and effective_model.lower().startswith(("gpt-", "o1", "o3", "o4"))
         else None
     )
     selected = selected or settings.llm_provider
@@ -218,7 +282,15 @@ def price_text_tokens(
     if selected == "gemini":
         from app.providers.llm.gemini import price_tokens
 
-        return price_tokens(prompt_tokens, completion_tokens, model=effective_model)
+        return price_tokens(prompt_tokens, completion_tokens, model=effective_model, cached_tokens=cached_tokens)
+    if selected == "openai":
+        from app.providers.llm.openai import price_tokens
+
+        return price_tokens(prompt_tokens, completion_tokens, model=effective_model, cached_tokens=cached_tokens)
+    if selected == "anthropic":
+        from app.providers.llm.anthropic import price_tokens
+
+        return price_tokens(prompt_tokens, completion_tokens, model=effective_model, cached_tokens=cached_tokens)
     from app.providers.llm.minimax import price_tokens
 
     return price_tokens(prompt_tokens, completion_tokens, model=effective_model, cached_tokens=cached_tokens)

@@ -54,6 +54,7 @@ import {
   Login01Icon,
   Logout01Icon,
   MagicWand01Icon,
+  Mail01Icon,
   Maximize02Icon,
   Menu01Icon,
   Mic01Icon,
@@ -145,6 +146,7 @@ export const CircleCheck = createAppIcon(CheckmarkCircle02Icon, "CircleCheck")
 export const CircleCheckIcon = createAppIcon(CheckmarkCircle02Icon, "CircleCheckIcon")
 export const CircleHelp = createAppIcon(HelpCircleIcon, "CircleHelp")
 export const Clapperboard = createAppIcon(ClapperboardIcon, "Clapperboard")
+export const Clock = createAppIcon(Clock01Icon, "Clock")
 export const Copy = createAppIcon(Copy01Icon, "Copy")
 export const Crop = createAppIcon(CropIcon, "Crop")
 export const Crosshair = createAppIcon(Target02Icon, "Crosshair")
@@ -176,6 +178,7 @@ export const Loader2Icon = createAppIcon(Loading03Icon, "Loader2Icon")
 export const Lock = createAppIcon(LockedIcon, "Lock")
 export const LogIn = createAppIcon(Login01Icon, "LogIn")
 export const LogOut = createAppIcon(Logout01Icon, "LogOut")
+export const Mail = createAppIcon(Mail01Icon, "Mail")
 export const Maximize2 = createAppIcon(Maximize02Icon, "Maximize2")
 export const Menu = createAppIcon(Menu01Icon, "Menu")
 export const MessageSquarePlus = createAppIcon(BubbleChatAddIcon, "MessageSquarePlus")

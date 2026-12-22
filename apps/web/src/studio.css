@@ -549,3 +549,75 @@
 @media (prefers-reduced-motion: reduce) {
   .ui-conv-dots > i { animation: none; opacity: 0.75; }
 }
+
+/* ── Rookie Desktop native shell (Antigravity-inspired inset frame) ──────────── */
+.desktop-drag-region {
+  -webkit-app-region: drag;
+}
+.desktop-drag-region :is(button, a, input, select, textarea, [role="button"], [role="tab"], .desktop-no-drag) {
+  -webkit-app-region: no-drag;
+}
+
+html[data-desktop="true"],
+html[data-desktop="true"] body {
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-desktop="true"] .ui-as-app--desktop {
+  flex-direction: column;
+  --frame-gap: 8px;
+  --radius-panel: 10px;
+}
+
+:where(.dark, [data-theme="dark"]) .ui-as-app--desktop {
+  --page: #0c0c0e;
+  --panel: #131316;
+  --line: rgba(255, 255, 255, 0.075);
+  --line-strong: rgba(255, 255, 255, 0.13);
+}
+
+.ui-as-app--desktop .ui-as-main {
+  margin: 0 var(--frame-gap) var(--frame-gap) 0;
+}
+
+.ui-as-app--desktop[data-sidebar-expanded="false"] .ui-as-main {
+  margin-left: var(--frame-gap);
+}
+
+.ui-as-app--desktop .ui-as-panel {
+  margin: 0 var(--frame-gap) var(--frame-gap) 0;
+}
+
+.ui-as-side--desktop {
+  padding: 2px 8px 8px 10px;
+  gap: 8px;
+  user-select: none;
+}
+
+.ui-as-side--desktop[data-expanded="false"] {
+  width: 0;
+  padding-inline: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+html[data-desktop="true"] :is(button:not(:disabled), a, [role="button"], [role="tab"]) {
+  cursor: pointer;
+}
+
+/* Keep mouse clicks in desktop chrome from leaving bright focus outlines. */
+html[data-desktop="true"] :is(.desktop-chrome, .ui-as-side--desktop) :is(button, a):focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+html[data-desktop="true"] .ui-as-app--desktop .projects-page {
+  padding-top: 24px;
+}
+
+html[data-desktop="true"] .ui-as-start {
+  padding: clamp(28px, 6svh, 56px) 0 12px;
+}
+

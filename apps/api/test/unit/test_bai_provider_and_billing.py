@@ -321,21 +321,26 @@ async def test_seedance_3_step_lifecycle_and_billing(monkeypatch):
     assert create_payload["content"][1]["role"] == "first_frame"
     assert create_payload["content"][2]["role"] == "last_frame"
 
-    q1 = await bai.query_video(task_id, duration=6)
+    q1 = await bai.query_video(task_id, duration=6, model="seedance-2.0-mini")
     assert q1["status"] == "queued" and q1["ready"] is False
 
-    q2 = await bai.query_video(task_id, duration=6)
+    q2 = await bai.query_video(task_id, duration=6, model="seedance-2.0-mini")
     assert q2["status"] == "in_progress" and q2["ready"] is False
 
     # completed with non-settled billing_status is NOT ready yet
-    q3 = await bai.query_video(task_id, duration=6)
+    q3 = await bai.query_video(task_id, duration=6, model="seedance-2.0-mini")
     assert q3["status"] == "completed" and q3["ready"] is False
 
     # completed + settled IS ready with exact video-token cost
-    q4 = await bai.query_video(task_id, duration=6)
+    q4 = await bai.query_video(task_id, duration=6, model="seedance-2.0-mini")
     assert q4["status"] == "completed" and q4["ready"] is True
     assert q4["cost_usd"] == pytest.approx(0.35)  # 100k * $3.50/1M
     assert credits_for_usd(q4["cost_usd"]) == _expected_credits(0.35)
+
+    # Seedance 2.0 ($7.00/1M) & 2.6 ($11.70/1M) + MiniMax-H3-Image pricing
+    assert bai.price_video_response({"usage": {"video_tokens": 100_000}}, duration=6, model="seedance-2.0") == pytest.approx(0.70)
+    assert bai.price_video_response({"usage": {"video_tokens": 100_000}}, duration=6, model="seedance-2.6") == pytest.approx(1.17)
+    assert bai.image_quote_range_usd("minimax-h3-image") == (0.02, 0.07)
 
     # Video input discount rate ($2.10/1M)
     assert bai.price_video_response({"usage": {"video_tokens": 100_000}}, duration=6, has_video_input=True) == pytest.approx(0.21)
@@ -393,14 +398,15 @@ async def test_composer_models_with_and_without_bai_key(monkeypatch):
     # With BAI_API_KEY
     monkeypatch.setattr(settings, "bai_api_key", "sk-bai-test")
     res_on = await catalog.composer_models(db=None)
+    assert "deepseek-v4.1-flash" not in res_on["models"]
     for model in (
         "MiniMax-M4",
         "DeepSeek-Flash",
-        "deepseek-v4.1-flash",
-        "claude-sonnet-5.5",
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
         "claude-opus-5.5",
-        "gpt-5.2",
-        "gemini-4-neon",
+        "claude-sonnet-5.5",
     ):
         assert model in res_on["models"]
         assert model in res_on["output_usd_per_million"]
@@ -410,10 +416,18 @@ async def test_composer_models_with_and_without_bai_key(monkeypatch):
 
     assert res_on["output_usd_per_million"]["claude-opus-5.5"] == pytest.approx(20.0)
     assert res_on["output_credits_per_million"]["claude-opus-5.5"] == 3000
-    assert {"id": "seedance-2.0-mini", "label": "seedance-2.0-mini", "provider": "bai"} in res_on["media_options"]["video"]
-    assert {"id": "gpt-image-2", "label": "gpt-image-2", "provider": "bai"} in res_on["media_options"]["image"]
-    assert res_on["media"]["image"] == "image-01"
-    assert res_on["media"]["video"] == settings.minimax_video_model
+    assert [o["id"] for o in res_on["media_options"]["video"]] == [
+        "seedance-2.6",
+        "seedance-2.0",
+        "seedance-2.0-mini",
+    ]
+    assert [o["id"] for o in res_on["media_options"]["image"]] == [
+        "minimax-h3-image",
+        "gpt-image-2",
+    ]
+    assert res_on["media_options"]["asr"][0]["provider"] == "rookie"
+    assert res_on["media"]["image"] == "minimax-h3-image"
+    assert res_on["media"]["video"] == "seedance-2.0"
 
 
 # ---- 6. bind_media_models ContextVar propagation ----------------------------

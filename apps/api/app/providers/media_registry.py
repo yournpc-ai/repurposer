@@ -84,15 +84,31 @@ def _active_music_model() -> tuple[str, str]:
     return "minimal-underscore-v3", "programmatic"
 
 
+_MEDIA_DISPLAY_LABELS: dict[str, str] = {
+    "seedance-2.6": "Seedance 2.6",
+    "seedance-2.0": "Seedance 2.0",
+    "seedance-2.0-mini": "Seedance 2.0 Mini",
+    "minimax-h3-image": "MiniMax-H3-Image",
+    "gpt-image-2": "GPT-Image-2",
+}
+
+
+def _active_asr_model() -> tuple[str, str]:
+    model_name = (settings.asr_model or "base").strip()
+    return f"faster-whisper-{model_name}", f"Faster Whisper ({model_name})"
+
+
 def default_media_models() -> dict[str, str]:
     from app.providers.voice import DEFAULT_TTS_MODEL
 
     music_id, _ = _active_music_model()
+    asr_id, _ = _active_asr_model()
     return {
         "music": music_id,
-        "video": settings.minimax_video_model,
+        "video": settings.bai_video_model if settings.bai_api_key else settings.minimax_video_model,
         "voice": DEFAULT_TTS_MODEL,
-        "image": "image-01",
+        "image": settings.bai_image_model if settings.bai_api_key else "image-01",
+        "asr": asr_id,
     }
 
 
@@ -101,31 +117,37 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
     from app.providers.voice import SUPPORTED_TTS_MODELS
 
     music_id, music_provider = _active_music_model()
-    video_options = [
-        {
-            "id": settings.minimax_video_model,
-            "label": settings.minimax_video_model,
-            "provider": "minimax",
-        }
-    ]
-    image_options = [
-        {"id": "image-01", "label": "image-01", "provider": "minimax"},
-    ]
+    asr_id, asr_label = _active_asr_model()
     if settings.bai_api_key:
-        video_options.append(
+        video_options = [
             {
-                "id": settings.bai_video_model,
-                "label": settings.bai_video_model,
+                "id": model_id,
+                "label": _MEDIA_DISPLAY_LABELS.get(model_id, model_id),
                 "provider": "bai",
             }
-        )
-        image_options.append(
+            for model_id in settings.bai_video_models
+            if bai.is_bai_video_model(model_id)
+        ]
+        image_options = [
             {
-                "id": settings.bai_image_model,
-                "label": settings.bai_image_model,
+                "id": model_id,
+                "label": _MEDIA_DISPLAY_LABELS.get(model_id, model_id),
                 "provider": "bai",
             }
-        )
+            for model_id in settings.bai_image_models
+            if bai.is_bai_image_model(model_id)
+        ]
+    else:
+        video_options = [
+            {
+                "id": settings.minimax_video_model,
+                "label": settings.minimax_video_model,
+                "provider": "minimax",
+            }
+        ]
+        image_options = [
+            {"id": "image-01", "label": "image-01", "provider": "minimax"},
+        ]
     return {
         "music": [{"id": music_id, "label": music_id, "provider": music_provider}],
         "video": video_options,
@@ -134,6 +156,7 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
             for model_id in SUPPORTED_TTS_MODELS
         ],
         "image": image_options,
+        "asr": [{"id": asr_id, "label": asr_label, "provider": "rookie"}],
     }
 
 
