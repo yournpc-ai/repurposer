@@ -8,15 +8,23 @@ import { Button } from "@/components/ui/button-clean"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
+import {
+  FilterMenu,
+  type FilterGroup,
+  type FilterValue,
+} from "@/components/ui/filter-menu-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import {
   Clapperboard,
   ExternalLink,
   Plus,
   Scan,
+  SlidersHorizontal,
   Trash2,
+  X,
   Zap,
 } from "@/components/ui/icons"
+import { Popover } from "@/components/ui/popover-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select, type SelectOption } from "@/components/ui/select-clean"
 import { Switch } from "@/components/ui/switch-clean"
@@ -42,6 +50,7 @@ interface ViralRadarSectionProps {
 }
 
 type ViralFilter = "all" | DesktopViralItemStatus
+type VelocityBucket = "hot" | "rising" | "normal"
 
 const SCOUTABLE_PLATFORMS = SOCIAL_PLATFORM_CATALOG.filter((p) => p.supportsScout)
 
@@ -56,6 +65,18 @@ function viralStatusTone(status: DesktopViralItemStatus): BadgeTone {
     default:
       return "warning"
   }
+}
+
+function velocityTone(score: number): BadgeTone {
+  if (score >= 3) return "warning"
+  if (score >= 1.5) return "info"
+  return "neutral"
+}
+
+function getVelocityBucket(score: number | null): VelocityBucket {
+  if (typeof score === "number" && score >= 3) return "hot"
+  if (typeof score === "number" && score >= 1.5) return "rising"
+  return "normal"
 }
 
 export function ViralRadarSection({
@@ -84,12 +105,70 @@ export function ViralRadarSection({
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [shootingId, setShootingId] = useState<string | null>(null)
   const [updatingItemId, setUpdatingItemId] = useState<string | null>(null)
+
+  // Filters
   const [statusFilter, setStatusFilter] = useState<ViralFilter>("all")
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [facetFilters, setFacetFilters] = useState<FilterValue>({})
 
   const platformOptions: SelectOption[] = SCOUTABLE_PLATFORMS.map((p) => ({
     value: p.id,
     label: t(`ops.platforms.${p.id}`),
   }))
+
+  const filterGroups = useMemo<FilterGroup[]>(
+    () => [
+      {
+        id: "platform",
+        label: t("ops.radar.filterPlatform"),
+        options: SCOUTABLE_PLATFORMS.map((p) => ({
+          id: p.id,
+          label: t(`ops.platforms.${p.id}`),
+        })),
+      },
+      {
+        id: "velocity",
+        label: t("ops.radar.filterVelocity"),
+        options: [
+          { id: "hot", label: t("ops.radar.velocityHot") },
+          { id: "rising", label: t("ops.radar.velocityRising") },
+          { id: "normal", label: t("ops.radar.velocityNormal") },
+        ],
+      },
+    ],
+    [t],
+  )
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ groupId: string; optionId: string; label: string }> = []
+    for (const group of filterGroups) {
+      const selected = facetFilters[group.id] ?? []
+      for (const optionId of selected) {
+        const option = group.options.find((o) => o.id === optionId)
+        if (option) {
+          chips.push({
+            groupId: group.id,
+            optionId,
+            label: `${group.label}: ${option.label}`,
+          })
+        }
+      }
+    }
+    return chips
+  }, [facetFilters, filterGroups])
+
+  const activeFacetCount = activeFilterChips.length
+
+  const removeFacetChip = (groupId: string, optionId: string) => {
+    setFacetFilters((prev) => ({
+      ...prev,
+      [groupId]: (prev[groupId] ?? []).filter((id) => id !== optionId),
+    }))
+  }
+
+  const clearFacetFilters = () => {
+    setFacetFilters({})
+  }
 
   const resetAccountForm = () => {
     setPlatform("youtube")
@@ -258,19 +337,39 @@ export function ViralRadarSection({
   }
 
   const filteredItems = useMemo(() => {
-    if (statusFilter === "all") return viralItems
-    return viralItems.filter((item) => item.status === statusFilter)
-  }, [statusFilter, viralItems])
+    const selectedPlatforms = facetFilters.platform ?? []
+    const selectedVelocities = facetFilters.velocity ?? []
+
+    return viralItems.filter((item) => {
+      if (statusFilter !== "all" && item.status !== statusFilter) return false
+      if (
+        selectedPlatforms.length > 0 &&
+        !selectedPlatforms.includes(item.platform)
+      ) {
+        return false
+      }
+      if (selectedVelocities.length > 0) {
+        const bucket = getVelocityBucket(item.velocityScore)
+        if (!selectedVelocities.includes(bucket)) return false
+      }
+      return true
+    })
+  }, [facetFilters, statusFilter, viralItems])
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Watchlist Accounts */}
+      {/* Benchmark Watchlist — Clean Airy Table */}
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
-              {t("ops.radar.watchlistTitle")}
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
+                {t("ops.radar.watchlistTitle")}
+              </h2>
+              {watchlist.length > 0 ? (
+                <Badge tone="neutral" count={watchlist.length} />
+              ) : null}
+            </div>
             <p className="mt-0.5 text-[13px] text-muted-foreground">
               {t("ops.radar.watchlistDesc")}
             </p>
@@ -305,89 +404,111 @@ export function ViralRadarSection({
             }
           />
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {watchlist.map((account) => (
-              <Card key={account.id} className={cn(!account.enabled && "opacity-70")}>
-                <CardHeader
-                  title={
-                    <span className="flex flex-wrap items-center gap-2">
-                      <Badge tone="info">
-                        {t(`ops.platforms.${account.platform}`)}
-                      </Badge>
-                      <span>{account.displayName || account.handle}</span>
-                      {account.category ? (
-                        <Badge tone="neutral">{account.category}</Badge>
-                      ) : null}
-                    </span>
-                  }
-                  description={
-                    <span className="flex flex-wrap items-center gap-2">
-                      <a
-                        href={account.profileUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
-                      >
-                        <ExternalLink className="size-3" />
-                        <span>{account.handle}</span>
-                      </a>
-                      {account.followerCount !== null ? (
-                        <span>
-                          {t("ops.radar.followersCount", {
-                            count: formatCompactMetric(account.followerCount),
-                          })}
-                        </span>
-                      ) : null}
-                    </span>
-                  }
-                  action={
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      disabled={removingId === account.id}
-                      icon={<Trash2 className="size-3.5" />}
-                      label={t("common.delete")}
-                      onClick={() => void handleRemoveAccount(account)}
-                    />
-                  }
-                />
-
-                <CardFooter className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <Switch
-                      size="sm"
-                      label={t("ops.radar.enabledLabel")}
-                      checked={account.enabled}
-                      disabled={togglingId === account.id}
-                      onChange={() => void handleToggleEnabled(account)}
-                    />
-                    <span className="text-[11.5px] text-muted-foreground">
-                      {account.lastScannedAt
-                        ? t("ops.radar.lastScanned", {
-                            time: account.lastScannedAt.slice(0, 16).replace("T", " "),
-                          })
-                        : t("ops.radar.neverScanned")}
-                    </span>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={scanningId === account.id}
-                    icon={<Scan className="size-3.5" />}
-                    onClick={() => void handleScanAccount(account)}
-                  >
-                    {scanningId === account.id
-                      ? t("ops.radar.scanning")
-                      : t("ops.radar.scanNow")}
-                  </Button>
-                </CardFooter>
-              </Card>
-            ))}
-          </div>
+          <Card className="overflow-hidden p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] border-collapse text-left text-[12.5px]">
+                <thead>
+                  <tr className="border-b border-subtle bg-muted/30 text-[11.5px] font-medium text-muted-foreground">
+                    <th className="px-4 py-2.5">{t("ops.radar.colAccount")}</th>
+                    <th className="px-3 py-2.5">{t("ops.radar.colPlatform")}</th>
+                    <th className="px-3 py-2.5">{t("ops.radar.colCategory")}</th>
+                    <th className="px-3 py-2.5 text-right">{t("ops.radar.colFollowers")}</th>
+                    <th className="px-3 py-2.5">{t("ops.radar.colLastScan")}</th>
+                    <th className="px-3 py-2.5 text-center">{t("ops.radar.colActive")}</th>
+                    <th className="px-4 py-2.5 text-right">{t("ops.radar.colActions")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {watchlist.map((account) => (
+                    <tr
+                      key={account.id}
+                      className={cn(
+                        "border-b border-subtle transition-colors last:border-b-0 hover:bg-muted/25",
+                        !account.enabled && "opacity-60",
+                      )}
+                    >
+                      <td className="max-w-[260px] px-4 py-3">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="truncate font-semibold text-foreground">
+                            {account.displayName || account.handle}
+                          </span>
+                          <a
+                            href={account.profileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex w-fit items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            <ExternalLink className="size-3" />
+                            <span className="truncate">{account.handle}</span>
+                          </a>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3">
+                        <Badge tone="info">
+                          {t(`ops.platforms.${account.platform}`)}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-3">
+                        {account.category ? (
+                          <Badge tone="neutral">{account.category}</Badge>
+                        ) : (
+                          <span className="text-muted-foreground">--</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground">
+                        {account.followerCount !== null
+                          ? formatCompactMetric(account.followerCount)
+                          : "--"}
+                      </td>
+                      <td className="px-3 py-3 text-[12px] text-muted-foreground">
+                        {account.lastScannedAt
+                          ? account.lastScannedAt.slice(0, 16).replace("T", " ")
+                          : t("ops.radar.neverScanned")}
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex justify-center">
+                          <Switch
+                            size="sm"
+                            aria-label={t("ops.radar.enabledLabel")}
+                            checked={account.enabled}
+                            disabled={togglingId === account.id}
+                            onChange={() => void handleToggleEnabled(account)}
+                          />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            loading={scanningId === account.id}
+                            icon={<Scan className="size-3.5" />}
+                            onClick={() => void handleScanAccount(account)}
+                          >
+                            {scanningId === account.id
+                              ? t("ops.radar.scanning")
+                              : t("ops.radar.scanNow")}
+                          </Button>
+                          <IconButton
+                            variant="ghost"
+                            size="sm"
+                            disabled={removingId === account.id}
+                            icon={<Trash2 className="size-3.5" />}
+                            label={t("common.delete")}
+                            onClick={() => void handleRemoveAccount(account)}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
         )}
       </div>
 
-      {/* Viral Feed */}
+      {/* Viral Breakdown Feed */}
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
@@ -398,70 +519,271 @@ export function ViralRadarSection({
               {t("ops.radar.feedDesc")}
             </p>
           </div>
-          <SegmentedControl<ViralFilter>
-            size="sm"
-            variant="underline"
-            value={statusFilter}
-            onChange={setStatusFilter}
-            options={(["all", "new", "saved", "filmed", "dismissed"] as const).map(
-              (f) => ({
-                value: f,
-                label:
-                  f === "all"
-                    ? t("ops.radar.allStatuses")
-                    : t(`ops.radar.status.${f}`),
-              }),
-            )}
-          />
+
+          <div className="flex flex-wrap items-center gap-3">
+            <SegmentedControl<ViralFilter>
+              size="sm"
+              variant="underline"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={(["all", "new", "saved", "filmed", "dismissed"] as const).map(
+                (f) => ({
+                  value: f,
+                  label:
+                    f === "all"
+                      ? t("ops.radar.allStatuses")
+                      : t(`ops.radar.status.${f}`),
+                }),
+              )}
+            />
+
+            <div className="relative inline-flex">
+              <Button
+                variant={activeFacetCount > 0 ? "primary" : "secondary"}
+                size="sm"
+                icon={<SlidersHorizontal className="size-3.5" />}
+                aria-expanded={filterOpen}
+                onClick={() => setFilterOpen((prev) => !prev)}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <span>{t("ops.radar.filterButton")}</span>
+                  {activeFacetCount > 0 ? (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-current/25 px-1 text-[10px] font-semibold leading-none tabular-nums">
+                      {activeFacetCount}
+                    </span>
+                  ) : null}
+                </span>
+              </Button>
+              <Popover
+                open={filterOpen}
+                onClose={() => setFilterOpen(false)}
+                side="bottom"
+                align="end"
+                unstyled
+                width={300}
+              >
+                <FilterMenu
+                  title={t("ops.radar.filterButton")}
+                  groups={filterGroups}
+                  value={facetFilters}
+                  onChange={setFacetFilters}
+                  defaultOpen={["platform", "velocity"]}
+                  hints={false}
+                />
+              </Popover>
+            </div>
+          </div>
         </div>
+
+        {/* Active Filter Chips */}
+        {activeFilterChips.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {activeFilterChips.map((chip) => (
+              <Button
+                key={`${chip.groupId}:${chip.optionId}`}
+                variant="secondary"
+                size="sm"
+                iconRight={<X className="size-3" />}
+                onClick={() => removeFacetChip(chip.groupId, chip.optionId)}
+              >
+                {chip.label}
+              </Button>
+            ))}
+            <Button variant="ghost" size="sm" onClick={clearFacetFilters}>
+              {t("ops.radar.clearFilters")}
+            </Button>
+          </div>
+        ) : null}
 
         {filteredItems.length === 0 ? (
           <EmptyState
             icon={<Zap className="size-6" />}
             title={t("ops.radar.feedEmptyTitle")}
             text={t("ops.radar.feedEmptyText")}
+            action={
+              activeFacetCount > 0 || statusFilter !== "all" ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    clearFacetFilters()
+                    setStatusFilter("all")
+                  }}
+                >
+                  {t("ops.radar.clearFilters")}
+                </Button>
+              ) : undefined
+            }
           />
         ) : (
           <div className="flex flex-col gap-3">
-            {filteredItems.map((item) => (
-              <Card
-                key={item.id}
-                className={cn(item.status === "dismissed" && "opacity-65")}
-              >
-                <CardHeader
-                  title={
-                    <span className="flex flex-wrap items-center gap-2">
-                      <Badge tone="info">
-                        {t(`ops.platforms.${item.platform}`)}
-                      </Badge>
-                      {typeof item.velocityScore === "number" ? (
-                        <Badge tone="warning">
-                          {t("ops.radar.velocityBadge", {
-                            score: item.velocityScore.toFixed(1),
-                          })}
-                        </Badge>
+            {filteredItems.map((item) => {
+              const vTone =
+                typeof item.velocityScore === "number"
+                  ? velocityTone(item.velocityScore)
+                  : null
+              return (
+                <Card
+                  key={item.id}
+                  className={cn(
+                    "transition-shadow",
+                    item.status === "dismissed" && "opacity-65",
+                  )}
+                >
+                  <CardHeader
+                    title={
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone="info">
+                            {t(`ops.platforms.${item.platform}`)}
+                          </Badge>
+                          {typeof item.velocityScore === "number" && vTone ? (
+                            <Badge
+                              tone={vTone}
+                              icon={
+                                item.velocityScore >= 3 ? (
+                                  <Zap className="size-3" />
+                                ) : undefined
+                              }
+                            >
+                              {t("ops.radar.velocityBadge", {
+                                score: item.velocityScore.toFixed(1),
+                              })}
+                            </Badge>
+                          ) : null}
+                          <Badge tone={viralStatusTone(item.status)} dot>
+                            {t(`ops.radar.status.${item.status}`)}
+                          </Badge>
+                        </div>
+                        <span className="text-[14.5px] font-semibold leading-snug tracking-tight text-foreground">
+                          {item.title}
+                        </span>
+                      </div>
+                    }
+                    description={
+                      <span className="mt-0.5 flex flex-wrap items-center gap-2.5 text-[12px]">
+                        <span className="font-medium text-foreground/80">
+                          {item.authorName || item.authorHandle}
+                        </span>
+                        <a
+                          href={item.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
+                        >
+                          <ExternalLink className="size-3" />
+                          <span>{t("ops.radar.openSource")}</span>
+                        </a>
+                      </span>
+                    }
+                  />
+
+                  <CardContent className="flex flex-col gap-3.5">
+                    {/* 4-Column Metric Bar */}
+                    <div className="grid grid-cols-2 gap-y-2 rounded-lg border border-subtle bg-muted/25 px-3 py-2.5 sm:grid-cols-4 sm:gap-y-0 sm:divide-x sm:divide-subtle">
+                      <div className="flex flex-col gap-0.5 px-2 sm:first:pl-1">
+                        <span className="text-[11px] text-muted-foreground">
+                          {t("ops.radar.views")}
+                        </span>
+                        <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">
+                          {formatCompactMetric(item.views)}
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-0.5 px-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          {t("ops.radar.likes")}
+                        </span>
+                        <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">
+                          {formatCompactMetric(item.likes)}
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-0.5 px-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          {t("ops.radar.bookmarks")}
+                        </span>
+                        <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">
+                          {formatCompactMetric(item.bookmarks)}
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-0.5 px-2 sm:last:pr-1">
+                        <span className="text-[11px] text-muted-foreground">
+                          {t("ops.radar.comments")}
+                        </span>
+                        <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">
+                          {formatCompactMetric(item.comments)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Structured 3-Part Hook Breakdown */}
+                    {item.hookBreakdown ? (
+                      <div className="flex flex-col gap-2">
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                          {t("ops.radar.hookTitle")}
+                        </p>
+                        <div className="grid grid-cols-1 gap-3 text-[12.5px] sm:grid-cols-3">
+                          <div className="border-l-2 border-foreground/30 pl-3">
+                            <p className="text-[11px] font-medium text-muted-foreground">
+                              {t("ops.radar.openingHook")}
+                            </p>
+                            <p className="mt-1 leading-relaxed text-foreground/95">
+                              {item.hookBreakdown.openingHook}
+                            </p>
+                          </div>
+                          <div className="border-l-2 border-foreground/15 pl-3">
+                            <p className="text-[11px] font-medium text-muted-foreground">
+                              {t("ops.radar.pacingStructure")}
+                            </p>
+                            <p className="mt-1 leading-relaxed text-foreground/90">
+                              {item.hookBreakdown.pacingStructure}
+                            </p>
+                          </div>
+                          <div className="border-l-2 border-foreground/15 pl-3">
+                            <p className="text-[11px] font-medium text-muted-foreground">
+                              {t("ops.radar.takeaway")}
+                            </p>
+                            <p className="mt-1 leading-relaxed text-foreground/90">
+                              {item.hookBreakdown.takeaway}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                  </CardContent>
+
+                  <CardFooter className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {item.status !== "saved" ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={updatingItemId === item.id}
+                          onClick={() => void handleUpdateItemStatus(item, "saved")}
+                        >
+                          {t("ops.radar.saveItem")}
+                        </Button>
                       ) : null}
-                      <Badge tone={viralStatusTone(item.status)} dot>
-                        {t(`ops.radar.status.${item.status}`)}
-                      </Badge>
-                      <span>{item.title}</span>
-                    </span>
-                  }
-                  description={
-                    <span className="flex flex-wrap items-center gap-3">
-                      <span>{item.authorName || item.authorHandle}</span>
-                      <a
-                        href={item.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
-                      >
-                        <ExternalLink className="size-3" />
-                        <span>{t("ops.radar.openSource")}</span>
-                      </a>
-                    </span>
-                  }
-                  action={
+                      {item.status !== "dismissed" ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={updatingItemId === item.id}
+                          onClick={() => void handleUpdateItemStatus(item, "dismissed")}
+                        >
+                          {t("ops.radar.dismissItem")}
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={updatingItemId === item.id}
+                          onClick={() => void handleUpdateItemStatus(item, "new")}
+                        >
+                          {t("ops.radar.restoreItem")}
+                        </Button>
+                      )}
+                    </div>
+
                     <Button
                       variant={item.projectId ? "secondary" : "primary"}
                       size="sm"
@@ -475,100 +797,10 @@ export function ViralRadarSection({
                           ? t("ops.radar.shooting")
                           : t("ops.radar.shootNow")}
                     </Button>
-                  }
-                />
-
-                <CardContent className="flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-                    <span>
-                      {t("ops.radar.views")}:{" "}
-                      <strong className="font-medium text-foreground">
-                        {formatCompactMetric(item.views)}
-                      </strong>
-                    </span>
-                    <span>
-                      {t("ops.radar.likes")}:{" "}
-                      <strong className="font-medium text-foreground">
-                        {formatCompactMetric(item.likes)}
-                      </strong>
-                    </span>
-                    <span>
-                      {t("ops.radar.bookmarks")}:{" "}
-                      <strong className="font-medium text-foreground">
-                        {formatCompactMetric(item.bookmarks)}
-                      </strong>
-                    </span>
-                    <span>
-                      {t("ops.radar.comments")}:{" "}
-                      <strong className="font-medium text-foreground">
-                        {formatCompactMetric(item.comments)}
-                      </strong>
-                    </span>
-                  </div>
-
-                  {item.hookBreakdown ? (
-                    <div className="grid grid-cols-1 gap-2 rounded-lg border border-subtle bg-muted/30 p-3 text-[12.5px] sm:grid-cols-3">
-                      <div>
-                        <p className="text-[11px] font-medium text-muted-foreground">
-                          {t("ops.radar.openingHook")}
-                        </p>
-                        <p className="mt-0.5 text-foreground/90">
-                          {item.hookBreakdown.openingHook}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] font-medium text-muted-foreground">
-                          {t("ops.radar.pacingStructure")}
-                        </p>
-                        <p className="mt-0.5 text-foreground/90">
-                          {item.hookBreakdown.pacingStructure}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] font-medium text-muted-foreground">
-                          {t("ops.radar.takeaway")}
-                        </p>
-                        <p className="mt-0.5 text-foreground/90">
-                          {item.hookBreakdown.takeaway}
-                        </p>
-                      </div>
-                    </div>
-                  ) : null}
-                </CardContent>
-
-                <CardFooter className="flex items-center justify-end gap-2">
-                  {item.status !== "saved" ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={updatingItemId === item.id}
-                      onClick={() => void handleUpdateItemStatus(item, "saved")}
-                    >
-                      {t("ops.radar.saveItem")}
-                    </Button>
-                  ) : null}
-                  {item.status !== "dismissed" ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={updatingItemId === item.id}
-                      onClick={() => void handleUpdateItemStatus(item, "dismissed")}
-                    >
-                      {t("ops.radar.dismissItem")}
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={updatingItemId === item.id}
-                      onClick={() => void handleUpdateItemStatus(item, "new")}
-                    >
-                      {t("ops.radar.restoreItem")}
-                    </Button>
-                  )}
-                </CardFooter>
-              </Card>
-            ))}
+                  </CardFooter>
+                </Card>
+              )
+            })}
           </div>
         )}
       </div>

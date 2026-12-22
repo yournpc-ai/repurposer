@@ -10,13 +10,24 @@ import { CommunityLeadsSection } from "@/components/ops/CommunityLeadsSection"
 import { CreatorProfileSection } from "@/components/ops/CreatorProfileSection"
 import { PublishHubSection } from "@/components/ops/PublishHubSection"
 import { ViralRadarSection } from "@/components/ops/ViralRadarSection"
+import { AwaySummary, type AwayItem } from "@/components/ui/away-summary-clean"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Card } from "@/components/ui/card-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
-import { Layers, Monitor, RefreshCw } from "@/components/ui/icons"
+import {
+  Layers,
+  Monitor,
+  RefreshCw,
+  Scan,
+  Sparkles,
+  Upload,
+  Zap,
+} from "@/components/ui/icons"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select, type SelectOption } from "@/components/ui/select-clean"
+import { StatCard } from "@/components/ui/stat-card-clean"
+import { TrendChart } from "@/components/ui/trend-chart-clean"
 import {
   desktopBridge,
   useDesktopShell,
@@ -87,7 +98,7 @@ function readPlatformSession(
 }
 
 function OpsPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { isDesktop } = useDesktopShell()
   const search = Route.useSearch()
   const ops = getDesktopOpsBridge()
@@ -96,6 +107,7 @@ function OpsPage() {
   const [loading, setLoading] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [todayLeadsCount, setTodayLeadsCount] = useState(0)
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date>(() => new Date())
 
   useEffect(() => {
     if (search.tab && VALID_OPS_TABS.has(search.tab)) {
@@ -160,6 +172,7 @@ function OpsPage() {
             null
           setActiveProfileId((prev) => prev ?? fallbackDefault)
         }
+        setLastRefreshedAt(new Date())
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
       } finally {
@@ -227,6 +240,95 @@ function OpsPage() {
     }
   }
 
+  const extConnected = Boolean(browserStatus?.extensionConnected)
+
+  const pendingViralCount =
+    overview?.pendingViralCount ??
+    viralItems.filter((item) => item.status === "new" || item.status === "saved").length
+  const publishedCount =
+    overview?.publishedCount ??
+    publications.filter((item) => item.status === "published").length
+  const awaitingPublishCount = useMemo(
+    () =>
+      publications.filter(
+        (p) => p.status === "draft" || p.status === "awaiting_user",
+      ).length,
+    [publications],
+  )
+
+  const viewsSparkline = useMemo(() => {
+    const sorted = [...snapshots]
+      .filter((s) => typeof s.views === "number" && Number.isFinite(s.views))
+      .sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))
+    if (sorted.length < 2) return undefined
+    const labels = sorted.map((s) => s.windowTag || s.capturedAt.slice(5, 10))
+    const values = sorted.map((s) => s.views ?? 0)
+    return (
+      <TrendChart
+        variant="sparkline"
+        labels={labels}
+        series={[{ label: t("ops.kpi.totalViews"), values }]}
+        height={32}
+        axis={false}
+        tooltip={false}
+        format={formatCompactMetric}
+      />
+    )
+  }, [snapshots, t])
+
+  const awayItems = useMemo<AwayItem[]>(() => {
+    const list: AwayItem[] = []
+    if (!extConnected) {
+      list.push({
+        id: "ext-offline",
+        kind: "failed",
+        title: t("ops.away.extOfflineTitle"),
+        detail: t("ops.away.extOfflineDetail"),
+        action: t("ops.away.extOfflineAction"),
+      })
+    }
+    if (todayLeadsCount > 0) {
+      list.push({
+        id: "pending-leads",
+        kind: "needs-you",
+        title: t("ops.away.pendingLeadsTitle"),
+        detail: t("ops.away.pendingLeadsDetail", { count: todayLeadsCount }),
+        action: t("ops.away.pendingLeadsAction"),
+      })
+    }
+    if (pendingViralCount > 0) {
+      list.push({
+        id: "pending-viral",
+        kind: "needs-you",
+        title: t("ops.away.pendingViralTitle"),
+        detail: t("ops.away.pendingViralDetail", { count: pendingViralCount }),
+        action: t("ops.away.pendingViralAction"),
+      })
+    }
+    if (awaitingPublishCount > 0) {
+      list.push({
+        id: "awaiting-publish",
+        kind: "done",
+        title: t("ops.away.awaitingPublishTitle"),
+        detail: t("ops.away.awaitingPublishDetail", { count: awaitingPublishCount }),
+        action: t("ops.away.awaitingPublishAction"),
+      })
+    }
+    return list
+  }, [awaitingPublishCount, extConnected, pendingViralCount, t, todayLeadsCount])
+
+  const handleAwayAction = (id: string) => {
+    if (id === "ext-offline") {
+      void handleConnectChrome()
+    } else if (id === "pending-leads") {
+      setTab("leads")
+    } else if (id === "pending-viral") {
+      setTab("radar")
+    } else if (id === "awaiting-publish") {
+      setTab("publish")
+    }
+  }
+
   if (!isDesktop || !ops) {
     return (
       <div className="mx-auto flex w-full max-w-4xl flex-col px-6 py-16">
@@ -248,8 +350,6 @@ function OpsPage() {
     })),
   ]
 
-  const extConnected = Boolean(browserStatus?.extensionConnected)
-
   const renderPlatformBadge = (platformId: SocialPlatformId) => {
     const session = readPlatformSession(browserStatus, platformId)
     const connected = Boolean(session?.signedIn)
@@ -260,16 +360,11 @@ function OpsPage() {
     )
   }
 
-  const pendingViralCount =
-    overview?.pendingViralCount ??
-    viralItems.filter((item) => item.status === "new" || item.status === "saved").length
-  const publishedCount =
-    overview?.publishedCount ??
-    publications.filter((item) => item.status === "published").length
+  const kpiInitialLoading = loading && !overview
 
   return (
-    <div className="rookie-semantic-badges mx-auto flex w-full max-w-6xl flex-col gap-6 px-6 py-7">
-      {/* Header */}
+    <div className="rookie-semantic-badges mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7">
+      {/* Command Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
@@ -302,9 +397,9 @@ function OpsPage() {
         </div>
       </div>
 
-      {/* Live Chrome Extension 8-Platform Status Strip */}
-      <Card className="gap-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Compact Live Chrome Extension 8-Platform Status Strip */}
+      <Card className="gap-2.5 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-foreground">
               {t("ops.statusStrip.title")}
@@ -315,7 +410,7 @@ function OpsPage() {
                 : t("ops.statusStrip.extDisconnected")}
             </Badge>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {!extConnected ? (
               <Button
                 variant="primary"
@@ -337,22 +432,18 @@ function OpsPage() {
           </div>
         </div>
 
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-16 shrink-0 text-[11px] font-medium text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-muted-foreground">
               {t("ops.regions.global")}
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {GLOBAL_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
-            </div>
+            {GLOBAL_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-16 shrink-0 text-[11px] font-medium text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-muted-foreground">
               {t("ops.regions.cn")}
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {CN_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
-            </div>
+            {CN_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
           </div>
         </div>
 
@@ -364,38 +455,66 @@ function OpsPage() {
         />
       </Card>
 
-      {/* Top KPI Overview Bar */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[
-          {
-            key: "watchlist",
-            label: t("ops.kpi.watchlist"),
-            value: overview?.watchlistCount ?? watchlist.length,
-          },
-          {
-            key: "pendingViral",
-            label: t("ops.kpi.pendingViral"),
-            value: pendingViralCount,
-          },
-          {
-            key: "published",
-            label: t("ops.kpi.published"),
-            value: publishedCount,
-          },
-          {
-            key: "totalViews",
-            label: t("ops.kpi.totalViews"),
-            value: formatCompactMetric(overview?.totalViews ?? 0),
-          },
-        ].map((stat) => (
-          <Card key={stat.key} className="gap-1">
-            <span className="text-xs text-muted-foreground">{stat.label}</span>
-            <span className="text-2xl font-semibold tracking-tight text-foreground">
-              {stat.value}
-            </span>
-          </Card>
-        ))}
+      {/* Top KPI Overview Bar (affectUI Pro StatCard) */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          label={t("ops.kpi.watchlist")}
+          icon={<Scan className="size-4" />}
+          value={overview?.watchlistCount ?? watchlist.length}
+          footer={t("ops.kpi.watchlistFoot")}
+          loading={kpiInitialLoading}
+          onClick={() => setTab("radar")}
+          selected={tab === "radar" ? true : undefined}
+        />
+        <StatCard
+          label={t("ops.kpi.pendingViral")}
+          icon={<Zap className="size-4" />}
+          value={pendingViralCount}
+          footer={t("ops.kpi.pendingViralFoot")}
+          loading={kpiInitialLoading}
+          onClick={() => setTab("radar")}
+        />
+        <StatCard
+          label={t("ops.kpi.published")}
+          icon={<Upload className="size-4" />}
+          value={publishedCount}
+          footer={t("ops.kpi.publishedFoot")}
+          loading={kpiInitialLoading}
+          onClick={() => setTab("publish")}
+        />
+        <StatCard
+          label={t("ops.kpi.totalViews")}
+          icon={<Sparkles className="size-4" />}
+          value={overview?.totalViews ?? 0}
+          format={(n) => formatCompactMetric(n)}
+          footer={t("ops.kpi.totalViewsFoot")}
+          loading={kpiInitialLoading}
+          layout={viewsSparkline ? "inline" : "stacked"}
+          chart={viewsSparkline}
+          onClick={() => setTab("analytics")}
+        />
       </div>
+
+      {/* Contextual Ops Briefing */}
+      {awayItems.length > 0 ? (
+        <AwaySummary
+          since={lastRefreshedAt}
+          timeStyle="clock"
+          locale={i18n.language}
+          items={awayItems}
+          onAction={handleAwayAction}
+          labels={{
+            title: t("ops.away.title"),
+            gotIt: t("ops.away.gotIt"),
+            showMore: (n) => t("ops.away.showMore", { count: n }),
+            showLess: t("ops.away.showLess"),
+            collapsed: (_away, n) => t("ops.away.collapsed", { count: n }),
+            needsYou: (n) => t("ops.away.needsYou", { count: n }),
+            done: (n) => t("ops.away.done", { count: n }),
+            failed: (n) => t("ops.away.failed", { count: n }),
+          }}
+        />
+      ) : null}
 
       {/* Main View Switcher */}
       <SegmentedControl<OpsTab>

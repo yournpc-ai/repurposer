@@ -486,8 +486,14 @@ describe("AnalyticsLoopSection", () => {
       />,
     )
 
-    expect(screen.getByText("12.4K")).toBeTruthy()
+    expect(screen.getAllByText("12.4K").length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText("48.5%")).toBeTruthy()
+    expect(screen.getByText(en.ops.analytics.trendTitle)).toBeTruthy()
+    expect(screen.getByText(en.ops.analytics.breakdownTitle)).toBeTruthy()
+
+    const likesTab = screen.getByRole("tab", { name: new RegExp(en.ops.analytics.metricLikes) })
+    fireEvent.click(likesTab)
+    expect(likesTab.getAttribute("aria-selected")).toBe("true")
 
     fireEvent.click(
       screen.getByRole("button", {

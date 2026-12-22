@@ -5,12 +5,28 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Card, CardContent, CardHeader } from "@/components/ui/card-clean"
+import {
+  CompactBreakdown,
+  type BreakdownItem,
+} from "@/components/ui/compact-breakdown-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
-import { Check, Copy, ExternalLink, Plus, RefreshCw } from "@/components/ui/icons"
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Globe,
+  MessageSquarePlus,
+  Plus,
+  RefreshCw,
+  Save,
+  ThumbsUp,
+} from "@/components/ui/icons"
 import { Select, type SelectOption } from "@/components/ui/select-clean"
+import { StatCard } from "@/components/ui/stat-card-clean"
 import { TextArea } from "@/components/ui/text-area-clean"
 import { TextField } from "@/components/ui/text-field-clean"
+import { TrendChart, type TrendSeries } from "@/components/ui/trend-chart-clean"
 import {
   SOCIAL_PLATFORM_CATALOG,
   formatCompactMetric,
@@ -29,11 +45,45 @@ interface AnalyticsLoopSectionProps {
   onChanged: () => Promise<void> | void
 }
 
+type ActiveMetric = "views" | "likes" | "bookmarks" | "comments"
+
+const METRIC_COLORS: Record<ActiveMetric, string> = {
+  views: "var(--aui-blue, #0190fe)",
+  likes: "var(--aui-pink, #ee3e9e)",
+  bookmarks: "var(--aui-amber, #e8b000)",
+  comments: "var(--aui-teal, #13b3a0)",
+}
+
+const PLATFORM_COLORS: Record<SocialPlatformId, string> = {
+  youtube: "var(--aui-blue, #0190fe)",
+  x: "rgba(0, 96, 226, 0.58)",
+  tiktok: "var(--aui-teal, #13b3a0)",
+  instagram: "var(--aui-pink, #ee3e9e)",
+  xiaohongshu: "var(--aui-amber, #e8b000)",
+  douyin: "var(--aui-purple, #a651f0)",
+  bilibili: "var(--aui-green, #5fc88a)",
+  channels: "rgba(120, 128, 142, 0.72)",
+}
+
 function parseOptionalNumber(raw: string): number | null {
   const cleaned = raw.trim().replace(/,/g, "")
   if (!cleaned) return null
   const num = Number(cleaned)
   return Number.isFinite(num) ? num : null
+}
+
+function formatRoundedMetric(value: number): string {
+  return formatCompactMetric(Math.round(value))
+}
+
+function getDateKey(iso: string): string {
+  if (/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso.slice(5, 10)
+  return iso.slice(0, 10) || "—"
+}
+
+function getTimeKey(iso: string): string {
+  const match = iso.match(/T(\d{2}:\d{2})/)
+  return match ? match[1]! : ""
 }
 
 export function AnalyticsLoopSection({
@@ -44,6 +94,7 @@ export function AnalyticsLoopSection({
   onChanged,
 }: AnalyticsLoopSectionProps) {
   const { t } = useTranslation()
+  const [activeMetric, setActiveMetric] = useState<ActiveMetric>("views")
   const [copiedDigest, setCopiedDigest] = useState(false)
   const [syncingPlatform, setSyncingPlatform] = useState<SocialPlatformId | null>(null)
 
@@ -75,6 +126,135 @@ export function AnalyticsLoopSection({
     }
     return map
   }, [snapshots])
+
+  const effectiveLatestSnapshots = useMemo(() => {
+    const map = new Map<string, DesktopMetricSnapshot>()
+    for (const pub of publishedWorks) {
+      const snap = latestSnapshotByPubId.get(pub.id) ?? pub.latestMetrics ?? null
+      if (snap) map.set(pub.id, snap)
+    }
+    for (const [pubId, snap] of latestSnapshotByPubId.entries()) {
+      if (!map.has(pubId)) map.set(pubId, snap)
+    }
+    return Array.from(map.values())
+  }, [latestSnapshotByPubId, publishedWorks])
+
+  const aggregates = useMemo(() => {
+    let totalViews = 0
+    let totalLikes = 0
+    let totalBookmarks = 0
+    let totalComments = 0
+    let completionSum = 0
+    let completionCount = 0
+
+    for (const snap of effectiveLatestSnapshots) {
+      totalViews += typeof snap.views === "number" && Number.isFinite(snap.views) ? snap.views : 0
+      totalLikes += typeof snap.likes === "number" && Number.isFinite(snap.likes) ? snap.likes : 0
+      totalBookmarks +=
+        typeof snap.bookmarks === "number" && Number.isFinite(snap.bookmarks)
+          ? snap.bookmarks
+          : 0
+      totalComments +=
+        typeof snap.comments === "number" && Number.isFinite(snap.comments)
+          ? snap.comments
+          : 0
+      if (
+        typeof snap.completionRate === "number" &&
+        Number.isFinite(snap.completionRate)
+      ) {
+        completionSum += snap.completionRate
+        completionCount += 1
+      }
+    }
+
+    const avgCompletion =
+      completionCount > 0 ? completionSum / completionCount : null
+    const engagementRate =
+      totalViews > 0
+        ? ((totalLikes + totalBookmarks + totalComments) / totalViews) * 100
+        : null
+
+    return {
+      totalViews,
+      totalLikes,
+      totalBookmarks,
+      totalComments,
+      avgCompletion,
+      engagementRate,
+    }
+  }, [effectiveLatestSnapshots])
+
+  const activeMetricLabel = useMemo(() => {
+    switch (activeMetric) {
+      case "likes":
+        return t("ops.analytics.metricLikes")
+      case "bookmarks":
+        return t("ops.analytics.metricBookmarks")
+      case "comments":
+        return t("ops.analytics.metricComments")
+      default:
+        return t("ops.analytics.metricViews")
+    }
+  }, [activeMetric, t])
+
+  const { chartLabels, chartTooltipLabels, chartSeries } = useMemo(() => {
+    const sorted = [...snapshots].sort((a, b) =>
+      a.capturedAt.localeCompare(b.capturedAt) || a.id.localeCompare(b.id),
+    )
+
+    const countsByDate = new Map<string, number>()
+    for (const snap of sorted) {
+      const dateKey = getDateKey(snap.capturedAt)
+      countsByDate.set(dateKey, (countsByDate.get(dateKey) ?? 0) + 1)
+    }
+
+    const labels: string[] = []
+    const tooltipLabels: string[] = []
+    const values: (number | null)[] = []
+
+    for (const snap of sorted) {
+      const dateKey = getDateKey(snap.capturedAt)
+      const timeKey = getTimeKey(snap.capturedAt)
+      const windowLabel = t(`ops.analytics.window.${snap.windowTag}`)
+      const sharedDay = (countsByDate.get(dateKey) ?? 0) > 1
+
+      labels.push(sharedDay ? `${dateKey} · ${windowLabel}` : dateKey)
+      tooltipLabels.push(
+        `${dateKey}${timeKey ? ` ${timeKey}` : ""} · ${t(`ops.platforms.${snap.platform}`)} · ${windowLabel}`,
+      )
+
+      const raw = snap[activeMetric]
+      values.push(typeof raw === "number" && Number.isFinite(raw) ? raw : null)
+    }
+
+    const series: TrendSeries[] = [
+      {
+        label: activeMetricLabel,
+        values,
+        color: METRIC_COLORS[activeMetric],
+      },
+    ]
+
+    return { chartLabels: labels, chartTooltipLabels: tooltipLabels, chartSeries: series }
+  }, [activeMetric, activeMetricLabel, snapshots, t])
+
+  const breakdownItems = useMemo<BreakdownItem[]>(() => {
+    const totals = new Map<SocialPlatformId, number>()
+    for (const snap of effectiveLatestSnapshots) {
+      const val = snap[activeMetric]
+      if (typeof val !== "number" || !Number.isFinite(val) || val <= 0) continue
+      totals.set(snap.platform, (totals.get(snap.platform) ?? 0) + val)
+    }
+
+    return Array.from(totals.entries())
+      .map(([platform, value]) => ({
+        id: platform,
+        label: t(`ops.platforms.${platform}`),
+        value,
+        color: PLATFORM_COLORS[platform],
+      }))
+      .sort((a, b) => b.value - a.value)
+  }, [activeMetric, effectiveLatestSnapshots, t])
 
   const handleCopyDigest = async () => {
     if (!weeklyDigest.trim()) return
@@ -164,67 +344,182 @@ export function AnalyticsLoopSection({
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Weekly Feedback Digest */}
-      <Card>
-        <CardHeader
-          title={t("ops.analytics.digestTitle")}
-          description={t("ops.analytics.digestDesc")}
-          action={
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!weeklyDigest.trim()}
-              icon={
-                copiedDigest ? (
-                  <Check className="size-3.5" />
-                ) : (
-                  <Copy className="size-3.5" />
-                )
-              }
-              onClick={() => void handleCopyDigest()}
-            >
-              {copiedDigest ? t("common.copied") : t("ops.analytics.copyDigest")}
-            </Button>
+      {/* Interactive Metric Selector Cards */}
+      <div
+        role="tablist"
+        aria-label={t("ops.analytics.trendTitle")}
+        className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+      >
+        <StatCard
+          className="h-full"
+          label={t("ops.analytics.metricViews")}
+          icon={<Globe className="size-3.5" />}
+          value={aggregates.totalViews}
+          format={formatRoundedMetric}
+          selected={activeMetric === "views"}
+          onClick={() => setActiveMetric("views")}
+          hitProps={{
+            role: "tab",
+            "aria-selected": activeMetric === "views",
+          }}
+          footer={
+            aggregates.avgCompletion !== null
+              ? `${t("ops.analytics.avgCompletion")}: ${aggregates.avgCompletion.toFixed(1)}%`
+              : undefined
           }
         />
-        <CardContent>
-          {weeklyDigest.trim() ? (
-            <pre className="whitespace-pre-wrap rounded-lg border border-subtle bg-muted/35 p-3 font-mono text-[12px] leading-relaxed text-foreground/90">
-              {weeklyDigest}
-            </pre>
-          ) : (
-            <p className="text-[13px] text-muted-foreground">
-              {t("ops.analytics.digestEmpty")}
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Per-platform quick sync */}
-      <Card>
-        <CardHeader
-          title={t("ops.analytics.syncTitle")}
-          description={t("ops.analytics.syncDesc")}
+        <StatCard
+          className="h-full"
+          label={t("ops.analytics.metricLikes")}
+          icon={<ThumbsUp className="size-3.5" />}
+          value={aggregates.totalLikes}
+          format={formatRoundedMetric}
+          selected={activeMetric === "likes"}
+          onClick={() => setActiveMetric("likes")}
+          hitProps={{
+            role: "tab",
+            "aria-selected": activeMetric === "likes",
+          }}
+          footer={
+            aggregates.engagementRate !== null
+              ? `${t("ops.analytics.engagementRate")}: ${aggregates.engagementRate.toFixed(1)}%`
+              : undefined
+          }
         />
-        <CardContent className="flex flex-wrap gap-2">
-          {SOCIAL_PLATFORM_CATALOG.map((platform) => (
-            <Button
-              key={platform.id}
-              variant="secondary"
-              size="sm"
-              loading={syncingPlatform === platform.id}
-              icon={<RefreshCw className="size-3.5" />}
-              onClick={() => void handleSyncPlatform(platform.id)}
-            >
-              {syncingPlatform === platform.id
-                ? t("ops.analytics.syncing")
-                : t("ops.analytics.syncPlatform", {
-                    platform: t(`ops.platforms.${platform.id}`),
-                  })}
-            </Button>
-          ))}
-        </CardContent>
-      </Card>
+        <StatCard
+          className="h-full"
+          label={t("ops.analytics.metricBookmarks")}
+          icon={<Save className="size-3.5" />}
+          value={aggregates.totalBookmarks}
+          format={formatRoundedMetric}
+          selected={activeMetric === "bookmarks"}
+          onClick={() => setActiveMetric("bookmarks")}
+          hitProps={{
+            role: "tab",
+            "aria-selected": activeMetric === "bookmarks",
+          }}
+        />
+        <StatCard
+          className="h-full"
+          label={t("ops.analytics.metricComments")}
+          icon={<MessageSquarePlus className="size-3.5" />}
+          value={aggregates.totalComments}
+          format={formatRoundedMetric}
+          selected={activeMetric === "comments"}
+          onClick={() => setActiveMetric("comments")}
+          hitProps={{
+            role: "tab",
+            "aria-selected": activeMetric === "comments",
+          }}
+        />
+      </div>
+
+      {/* 2-Column Visual Intelligence Row */}
+      <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
+        <Card className="flex flex-col lg:col-span-8">
+          <CardHeader
+            title={t("ops.analytics.trendTitle")}
+            description={t("ops.analytics.trendDesc")}
+            action={
+              <Badge tone="info" size="md">
+                {activeMetricLabel}
+              </Badge>
+            }
+          />
+          <CardContent className="flex flex-1 flex-col justify-center pt-2">
+            <TrendChart
+              variant="area"
+              height={200}
+              labels={chartLabels}
+              tooltipLabels={chartTooltipLabels}
+              series={chartSeries}
+              format={formatRoundedMetric}
+              label={activeMetricLabel}
+              emptyText={t("ops.analytics.trendEmpty")}
+            />
+          </CardContent>
+        </Card>
+
+        <div className="lg:col-span-4">
+          <CompactBreakdown
+            className="h-full !max-w-none"
+            title={t("ops.analytics.breakdownTitle")}
+            items={breakdownItems}
+            format={formatRoundedMetric}
+            totalLabel={t("ops.analytics.breakdownTotalLabel")}
+            footer={
+              breakdownItems.length === 0 ? (
+                <span className="text-xs text-muted-foreground">
+                  {t("ops.analytics.breakdownEmpty")}
+                </span>
+              ) : undefined
+            }
+          />
+        </div>
+      </div>
+
+      {/* Weekly Feedback Digest & Platform Sync Strip */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <Card className="flex flex-col lg:col-span-7">
+          <CardHeader
+            title={t("ops.analytics.digestTitle")}
+            description={t("ops.analytics.digestDesc")}
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!weeklyDigest.trim()}
+                icon={
+                  copiedDigest ? (
+                    <Check className="size-3.5" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )
+                }
+                onClick={() => void handleCopyDigest()}
+              >
+                {copiedDigest ? t("common.copied") : t("ops.analytics.copyDigest")}
+              </Button>
+            }
+          />
+          <CardContent className="flex-1">
+            {weeklyDigest.trim() ? (
+              <pre className="whitespace-pre-wrap rounded-lg border border-subtle bg-muted/35 p-3 font-mono text-[12px] leading-relaxed text-foreground/90">
+                {weeklyDigest}
+              </pre>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                {t("ops.analytics.digestEmpty")}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="flex flex-col lg:col-span-5">
+          <CardHeader
+            title={t("ops.analytics.syncTitle")}
+            description={t("ops.analytics.syncDesc")}
+          />
+          <CardContent className="flex flex-wrap gap-2">
+            {SOCIAL_PLATFORM_CATALOG.map((platform) => (
+              <Button
+                key={platform.id}
+                variant="secondary"
+                size="sm"
+                loading={syncingPlatform === platform.id}
+                icon={<RefreshCw className="size-3.5" />}
+                onClick={() => void handleSyncPlatform(platform.id)}
+              >
+                {syncingPlatform === platform.id
+                  ? t("ops.analytics.syncing")
+                  : t("ops.analytics.syncPlatform", {
+                      platform: t(`ops.platforms.${platform.id}`),
+                    })}
+              </Button>
+            ))}
+          </CardContent>
+        </Card>
+      </div>
 
       {/* Published Works Table */}
       <div className="flex flex-col gap-3">
@@ -246,7 +541,7 @@ export function AnalyticsLoopSection({
         ) : (
           <Card className="overflow-hidden p-0">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] border-collapse text-left text-[12.5px]">
+              <table className="w-full min-w-[740px] border-collapse text-left text-[12.5px]">
                 <thead>
                   <tr className="border-b border-subtle bg-muted/30 text-[11.5px] font-medium text-muted-foreground">
                     <th className="px-4 py-2.5">{t("ops.analytics.colWork")}</th>
@@ -267,7 +562,7 @@ export function AnalyticsLoopSection({
                     return (
                       <tr
                         key={pub.id}
-                        className="border-b border-subtle last:border-b-0"
+                        className="border-b border-subtle transition-colors last:border-b-0 hover:bg-muted/25"
                       >
                         <td className="max-w-[240px] px-4 py-3">
                           <div className="flex flex-col gap-0.5">
@@ -301,19 +596,19 @@ export function AnalyticsLoopSection({
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums">
                           {formatCompactMetric(snap?.views)}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums">
                           {formatCompactMetric(snap?.likes)}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums">
                           {formatCompactMetric(snap?.bookmarks)}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums">
                           {formatCompactMetric(snap?.comments)}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums">
                           {typeof snap?.completionRate === "number"
                             ? `${snap.completionRate.toFixed(1)}%`
                             : "--"}
