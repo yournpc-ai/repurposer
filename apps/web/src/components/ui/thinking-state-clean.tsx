@@ -291,9 +291,10 @@ const css = /* css */ `
   width: fit-content;
   align-items: center;
   gap: 6px;
-  max-width: 100%;
+  max-width: calc(100% + 6px);
   height: calc(20px + 2 * var(--work-inset, 8px));
-  padding: 0 4px 0 0;
+  margin-left: -6px;
+  padding: 0 6px;
   border-radius: calc(var(--aui-radius, 7px) + 1px);
   text-align: left;
   color: var(--ui-tkc-muted);

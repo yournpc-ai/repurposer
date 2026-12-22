@@ -312,7 +312,7 @@ it("keeps Steps anchored above the trailing live action row alongside a StageNot
   expect(dom.getByText("Thinking")).toBeTruthy()
 })
 
-it("surfaces focus and latest completed milestone on the collapsed Thinking pill", () => {
+it("keeps Thinking pill pure without concatenating prior completed milestones", () => {
   const baseWork = (runOverrides: Partial<Extract<WorkItem, { kind: "action_run" }>>): NonNullable<Turn["work"]> => ({
     started_at_ms: Date.now() - 5000,
     elapsed_ms: 5000,
@@ -345,8 +345,6 @@ it("surfaces focus and latest completed milestone on the collapsed Thinking pill
       })}
     />,
   )
-  expect(dom.getByText("Thinking · Style frame ready")).toBeTruthy()
-
-  dom.rerender(<WorkFold status="working" work={baseWork({ calls: [] })} />)
   expect(dom.getByText("Thinking")).toBeTruthy()
+  expect(dom.queryByText(/Thinking ·/)).toBeNull()
 })

@@ -75,19 +75,8 @@ function RunRow({ run, allowLive = true, paused, liveLabel }: {
   const { t, i18n } = useTranslation()
   const zh = (i18n?.language || "").toLowerCase().startsWith("zh")
   const live = allowLive && (run.status === "running" || run.status === "thinking")
-  const lastCompletedCall =
-    live && run.status === "thinking" && run.calls.length > 0
-      ? [...run.calls]
-          .reverse()
-          .find((c) => c.status !== "active" && c.status !== "failed" && c.status !== "cancelled")
-      : undefined
-  const lastCompletedLabel = lastCompletedCall
-    ? lastCompletedCall.key
-      ? t(lastCompletedCall.key, { defaultValue: lastCompletedCall.label })
-      : lastCompletedCall.label
-    : null
   const label = live && run.status === "thinking"
-    ? liveLabel || run.active_label || (lastCompletedLabel ? `${t("chat.thinking")} · ${lastCompletedLabel}` : t("chat.thinking"))
+    ? liveLabel || run.active_label || t("chat.thinking")
     : live
       ? run.active_label || liveLabel || run.summary
       : run.summary

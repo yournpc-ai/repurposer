@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 import type { LocalCliModelStore } from "../models/cliStore"
 import type { CliTurnStartMessage } from "../models/relay"
-import type { AcpPromptContentBlock, AgyAcpClient } from "./acpClient"
+import type { AcpPromptContentBlock, AcpUsage, AgyAcpClient } from "./acpClient"
 import { buildDesktopCliAddendum, type CliCapabilityRegistry } from "./capabilities"
 import type { ClaudeSessionRunner } from "./claudeRunner"
 import type { AuthorizedFoldersStore } from "./desktopTools"
@@ -169,7 +169,7 @@ export class RelayCliExecutor {
           }
         }
 
-        const runAgyAttempt = async (allowRetry: boolean): Promise<{ stopReason: string; usage?: { inputTokens?: number } }> => {
+        const runAgyAttempt = async (allowRetry: boolean): Promise<{ stopReason: string; usage?: AcpUsage }> => {
           const reused = Boolean(runtime!.remoteSessionId)
           let remoteId = runtime!.remoteSessionId
           if (!remoteId) {
@@ -216,15 +216,24 @@ export class RelayCliExecutor {
                 }
               } else if (kind === "usage_update") {
                 const used = typeof update.used === "number" ? update.used : 0
+                const outputTokens = typeof update.outputTokens === "number" ? update.outputTokens : undefined
+                const cachedTokens =
+                  typeof update.cachedReadTokens === "number"
+                    ? update.cachedReadTokens
+                    : typeof update.cachedTokens === "number"
+                      ? update.cachedTokens
+                      : undefined
                 const size =
                   typeof update.size === "number" && update.size > 0
                     ? update.size
                     : capacityForModel(effectiveModel)
-                if (used > 0) {
+                if (used > 0 || (outputTokens !== undefined && outputTokens > 0)) {
                   send({
                     type: "cli_usage",
                     requestId: req.requestId,
                     inputTokens: used,
+                    ...(outputTokens !== undefined ? { outputTokens } : {}),
+                    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
                     capacity: size,
                   })
                 }
@@ -242,12 +251,19 @@ export class RelayCliExecutor {
 
         const res = await runAgyAttempt(true)
 
-        if (!cancelled && res.usage?.inputTokens && res.usage.inputTokens > 0) {
+        if (
+          !cancelled &&
+          res.usage &&
+          ((res.usage.inputTokens ?? 0) > 0 || (res.usage.outputTokens ?? 0) > 0)
+        ) {
           send({
             type: "cli_usage",
             requestId: req.requestId,
-            inputTokens: res.usage.inputTokens,
+            inputTokens: res.usage.inputTokens ?? 0,
+            ...(res.usage.outputTokens !== undefined ? { outputTokens: res.usage.outputTokens } : {}),
+            ...(res.usage.cachedReadTokens !== undefined ? { cachedTokens: res.usage.cachedReadTokens } : {}),
             capacity: capacityForModel(effectiveModel),
+            final: true,
           })
         }
         sendEnd(cancelled ? "cancelled" : res.stopReason)
@@ -303,13 +319,16 @@ export class RelayCliExecutor {
             }
           },
           onToolDone: () => undefined,
-          onUsage: ({ inputTokens }) => {
-            if (inputTokens > 0) {
+          onUsage: ({ inputTokens, outputTokens, cachedTokens }) => {
+            if (inputTokens > 0 || outputTokens > 0) {
               send({
                 type: "cli_usage",
                 requestId: req.requestId,
                 inputTokens,
+                outputTokens,
+                ...(cachedTokens !== undefined ? { cachedTokens } : {}),
                 capacity: capacityForModel(effectiveModel),
+                final: true,
               })
             }
           },

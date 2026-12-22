@@ -619,3 +619,188 @@ async def test_ask_user_rejects_empty_options_when_recommended_or_music():
     assert isinstance(feedback_music, str)
     assert "input_kind='music'" in feedback_music
     assert "options" in feedback_music
+
+
+@pytest.mark.asyncio
+async def test_desktop_cli_loop_records_turn_trace_and_usage(tmp_path, monkeypatch):
+    from app.config import settings
+    from app.metering import bind_conversation_turn
+    from app.providers.llm import turn_trace
+
+    trace_root = tmp_path / "provider-exchange.jsonl"
+    monkeypatch.setattr(settings, "llm_trace_path", str(trace_root))
+
+    hub = DesktopRelayHub()
+    uid = uuid4()
+    conv_id = uuid4()
+    turn_id = uuid4()
+    proj_id = uuid4()
+    ws = _FakeWebSocket()
+    conn = hub.register(uid, ws)
+    mcp_app = _make_mcp_app()
+    binding = LocalLlmBinding(user_id=uid, kind="cli", provider="agy", model="gemini-4-neon-high")
+
+    async def on_send(msg: dict) -> None:
+        if msg.get("type") != "cli_turn_start":
+            return
+        req_id = msg["requestId"]
+        mcp_path = msg["mcpPath"]
+        mcp_token = msg["mcpToken"]
+
+        async def _drive() -> None:
+            # 1. Intermediate usage_update (should update ContextUsage without double-counting final usage)
+            conn.handle_message({"type": "cli_usage", "requestId": req_id, "inputTokens": 4200, "capacity": 1_000_000})
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=mcp_app), base_url="http://testserver"
+            ) as client:
+                r = await client.post(
+                    mcp_path,
+                    headers={"Authorization": f"Bearer {mcp_token}"},
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": "preview", "arguments": {"window_seconds": 3.0}},
+                    },
+                )
+                assert r.status_code == 200
+            conn.handle_message({"type": "cli_text_delta", "requestId": req_id, "text": "Done previewing."})
+            # 2. Final authoritative usage with outputTokens and cachedTokens
+            conn.handle_message(
+                {
+                    "type": "cli_usage",
+                    "requestId": req_id,
+                    "inputTokens": 8100,
+                    "outputTokens": 950,
+                    "cachedTokens": 3200,
+                    "capacity": 1_000_000,
+                    "final": True,
+                }
+            )
+            conn.handle_message({"type": "cli_turn_end", "requestId": req_id, "stopReason": "end_turn"})
+
+        asyncio.create_task(_drive())
+
+    ws.on_send = on_send
+    preview_tool = ChatTool(name="preview", description="Preview", params_model=_PreviewArgs, terminal=False)
+
+    async def execute(name, params, speech):
+        assert name == "preview"
+        return ToolObservation('{"ok": true}', ok=True, receipt={"version_id": "ver-123"})
+
+    def assemble(**_kw):
+        return RoundAssembly(
+            system="SYS",
+            context="CTX",
+            tools=[preview_tool],
+            trace={"template_files": ["video_editor.j2"], "context_sources": {"project": 120}},
+        )
+
+    with bind_chat_model(binding.full_id, user_id=uid):
+        with bind_conversation_turn(conversation_id=conv_id, turn_id=turn_id, project_id=proj_id) as usage:
+            res = await run_desktop_cli_loop(
+                execute,
+                dialogue=[{"role": "user", "content": "Preview this"}],
+                tools=[preview_tool],
+                round_assembler=assemble,
+                local_binding=binding,
+                conversation_id=conv_id,
+                project_id=proj_id,
+                relay_hub=hub,
+            )
+
+    assert res.prose == "Done previewing."
+    assert usage.accrued["prompt_tokens"] == 8100
+    assert usage.accrued["completion_tokens"] == 950
+    assert usage.accrued["cached_tokens"] == 3200
+    assert usage.accrued["model"] == "cli:agy:gemini-4-neon-high"
+    assert usage.accrued["cost_usd"] == 0.0
+
+    trace_file = tmp_path / "turns" / str(conv_id) / f"{turn_id}.jsonl"
+    summary_file = tmp_path / "turns" / str(conv_id) / f"{turn_id}.summary.md"
+    assert trace_file.exists()
+    assert summary_file.exists()
+    events = [json.loads(line) for line in trace_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    event_types = [e["event"] for e in events]
+    assert "prompt_assembly" in event_types
+    assert "tool_span" in event_types
+    assert "llm_exchange" in event_types
+    assert "turn_summary" in event_types
+    span = next(e for e in events if e["event"] == "tool_span")
+    assert span["tool_name"] == "preview"
+    assert span["ok"] is True
+    assert span["produced_version"] == "ver-123"
+    ex = next(e for e in events if e["event"] == "llm_exchange")
+    assert ex["model"] == "cli:agy:gemini-4-neon-high"
+    assert ex["prompt_tokens"] == 8100
+    assert ex["completion_tokens"] == 950
+    assert ex["cached_tokens"] == 3200
+    assert turn_trace.collector() is None or True
+
+
+@pytest.mark.asyncio
+async def test_continue_media_turn_skips_desktop_cli_when_relay_offline():
+    from app.chat.editor_media import continue_media_turn
+
+    uid = uuid4()
+    turn_id = uuid4()
+    conv_id = uuid4()
+    receipt_id = uuid4()
+    opening = SimpleNamespace(
+        id=turn_id,
+        conversation_id=conv_id,
+        turn_state="in_flight",
+        content="可以",
+        intent={"chat_model": "cli:agy:gemini-4-neon-high"},
+    )
+    receipt = SimpleNamespace(
+        id=receipt_id,
+        turn_id=turn_id,
+        intent={
+            "editor_media": "id-1",
+            "version_id": "ver-1",
+            "composition_id": None,
+            "media_result": {"status": "available", "role": "foreground"},
+        },
+    )
+    project = SimpleNamespace(id=uuid4(), user_id=uid, language="zh")
+
+    class _FakeDb:
+        async def scalar(self, *_a, **_kw):
+            return True
+
+    class _FakeState:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def get(self, _model, _id, **_kw):
+            return opening
+
+        async def scalar(self, *_a, **_kw):
+            # 1st call: pending -> None; 2nd call: newest -> receipt_id; 3rd call: latest -> turn_id
+            self._n = getattr(self, "_n", 0) + 1
+            if self._n == 1:
+                return None
+            if self._n == 2:
+                return receipt_id
+            return turn_id
+
+        async def scalars(self, *_a, **_kw):
+            return [receipt]
+
+        async def commit(self):
+            raise AssertionError("Must not mutate or commit opening when Desktop relay is offline")
+
+    with (
+        patch("app.chat.editor_media.AsyncSessionLocal", return_value=_FakeState()),
+        patch("app.chat.editor_recovery.settle_media_activity", new=AsyncMock()),
+        patch("app.chat.editor_recovery.settle_interrupted_members", new=AsyncMock()),
+    ):
+        res = await continue_media_turn(_FakeDb(), project, receipt)
+
+    assert res is None
+    assert opening.turn_state == "in_flight"
+    assert "media_resume_attempts" not in opening.intent

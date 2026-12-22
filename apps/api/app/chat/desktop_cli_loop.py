@@ -12,6 +12,7 @@ import asyncio
 import inspect
 import time
 import uuid
+from contextlib import contextmanager
 from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -38,13 +39,25 @@ from app.agents.tool_loop import (
     compact_json_schema,
 )
 from app.agents.tool_progress import bind_progress
+from app.metering import (
+    _current_conversation_ledger,
+    _current_conversation_trace,
+    record_usage,
+)
 from app.platform.desktop_relay import (
     DesktopRelayHub,
     desktop_relay_hub,
     register_cli_mcp,
     unregister_cli_mcp,
 )
-from app.providers.llm.base import LLMError, LocalLlmBinding
+from app.providers.llm import turn_trace
+from app.providers.llm.base import (
+    LLMError,
+    LocalLlmBinding,
+    bind_media_models,
+    bind_reasoning_effort,
+    current_media_models,
+)
 
 logger = structlog.get_logger()
 
@@ -256,6 +269,64 @@ def _format_validation_error(exc: ValidationError) -> str:
     return "; ".join(parts) or str(exc)
 
 
+def _summarize_args(arguments: dict[str, Any]) -> Any:
+    """Compact trace-safe argument summary (never dumps giant code/document blobs)."""
+    summary: dict[str, Any] = {}
+    for key, val in arguments.items():
+        if isinstance(val, (bool, int, float)) or val is None:
+            summary[key] = val
+        elif isinstance(val, str):
+            summary[key] = val if len(val) <= 120 else f"<{len(val)} chars>"
+        elif isinstance(val, list):
+            if all(isinstance(x, (str, int, float, bool)) and len(str(x)) <= 64 for x in val[:12]):
+                summary[key] = val[:12] if len(val) <= 12 else [*val[:12], f"...+{len(val) - 12}"]
+            else:
+                summary[key] = f"<list:{len(val)}>"
+        elif isinstance(val, dict):
+            summary[key] = f"<dict:{','.join(sorted(val.keys())[:8])}>"
+        else:
+            summary[key] = f"<{type(val).__name__}>"
+    return summary
+
+
+def _record_prompt_assembly_trace(
+    iteration: int,
+    assembly: RoundAssembly,
+    offered_tools: list[ChatTool],
+    local_binding: LocalLlmBinding,
+    user_prompt_bytes: int | None = None,
+) -> None:
+    if turn_trace.collector() is None:
+        return
+    trace_meta = assembly.trace if isinstance(assembly.trace, dict) else {}
+    context_sources = dict(trace_meta.get("context_sources") or {})
+    if user_prompt_bytes is not None:
+        context_sources.setdefault("cli_user_prompt", user_prompt_bytes)
+    diagnostics = dict(trace_meta.get("diagnostics") or {})
+    diagnostics["channel"] = "desktop_cli"
+    diagnostics["cli_provider"] = local_binding.provider
+    diagnostics["cli_model"] = local_binding.full_id
+    turn_trace.record_prompt_assembly(
+        iteration=iteration,
+        agent="desktop_cli_loop",
+        template_files=list(trace_meta.get("template_files") or []),
+        context_sources=context_sources,
+        project_resources=dict(trace_meta.get("project_resources") or {}),
+        offered_tools=[tool.name for tool in offered_tools],
+        diagnostics=diagnostics,
+    )
+
+
+def _extract_receipt_ids(obs: ToolObservation) -> tuple[str | None, str | None]:
+    receipt = obs.receipt if isinstance(obs.receipt, dict) else {}
+    version_id = receipt.get("version_id") or receipt.get("composition_version_id")
+    output_id = receipt.get("output_id")
+    return (
+        str(version_id) if version_id else None,
+        str(output_id) if output_id else None,
+    )
+
+
 async def run_desktop_cli_loop(
     execute: LoopExecute,
     *,
@@ -331,6 +402,43 @@ async def run_desktop_cli_loop(
     ended_by: str | None = None
     refusal_facts: dict[str, Any] | None = None
 
+    turn_started = time.monotonic()
+    best_input_tokens = 0
+    best_output_tokens = 0
+    best_cached_tokens: int | None = None
+    saw_final_usage = False
+
+    # Capture turn-scoped ContextVars so FastAPI HTTP callbacks on `/desktop/cli-mcp/{token}`
+    # execute with the exact same turn_trace, usage ledger, media model picks, and effort.
+    captured_trace_identity = _current_conversation_trace.get()
+    captured_trace_collector = turn_trace.collector()
+    captured_conv_ledger = _current_conversation_ledger.get()
+    captured_media_models = current_media_models()
+
+    @contextmanager
+    def _bind_turn_context():
+        t_trace = _current_conversation_trace.set(captured_trace_identity) if captured_trace_identity is not None else None
+        t_col = turn_trace._current.set(captured_trace_collector) if captured_trace_collector is not None else None
+        t_led = _current_conversation_ledger.set(captured_conv_ledger) if captured_conv_ledger is not None else None
+        try:
+            with bind_media_models(captured_media_models), bind_reasoning_effort(reasoning_effort):
+                yield
+        finally:
+            if t_led is not None:
+                _current_conversation_ledger.reset(t_led)
+            if t_col is not None:
+                turn_trace._current.reset(t_col)
+            if t_trace is not None:
+                _current_conversation_trace.reset(t_trace)
+
+    _record_prompt_assembly_trace(
+        0,
+        assembly,
+        offered_tools,
+        local_binding,
+        user_prompt_bytes=len(user_prompt.encode("utf-8")),
+    )
+
     segment_prose = ""
     emitted_prose = ""
     stop_requested = False
@@ -405,6 +513,7 @@ async def run_desktop_cli_loop(
             roadmap_established = True
         for t in assembly.tools:
             tools_by_name.setdefault(t.name, t)
+        _record_prompt_assembly_trace(iterations, assembly, offered_tools, local_binding)
 
     async def _handle_mcp(body: dict[str, Any]) -> dict[str, Any] | None:
         nonlocal iterations, version_saved, stop_requested, roadmap_established
@@ -450,6 +559,7 @@ async def run_desktop_cli_loop(
             )
 
         async with tool_lock:
+          with _bind_turn_context():
             started = time.monotonic()
             if stop_requested:
                 return _jsonrpc_ok(
@@ -486,6 +596,15 @@ async def run_desktop_cli_loop(
                 )
                 rejections.append(rej)
                 await _invoke(on_loop_event, rej)
+                turn_trace.record_tool_span(
+                    iteration=iterations,
+                    tool_call_id=f"cli_unknown_{uuid.uuid4().hex[:8]}",
+                    tool_name=tool_name,
+                    args_summary=_summarize_args(arguments),
+                    duration_ms=duration_ms,
+                    ok=False,
+                    error={"type": "unknown_tool", "message": f"Unknown tool: {tool_name}"},
+                )
                 return _jsonrpc_ok(
                     req_id,
                     {
@@ -512,6 +631,15 @@ async def run_desktop_cli_loop(
                     )
                     rejections.append(rej)
                     await _invoke(on_loop_event, rej)
+                    turn_trace.record_tool_span(
+                        iteration=iterations,
+                        tool_call_id=f"cli_invalid_{uuid.uuid4().hex[:8]}",
+                        tool_name=tool.name,
+                        args_summary=_summarize_args(arguments),
+                        duration_ms=duration_ms,
+                        ok=False,
+                        error={"type": "params_validation", "message": detail},
+                    )
                     return _jsonrpc_ok(
                         req_id,
                         {
@@ -522,6 +650,8 @@ async def run_desktop_cli_loop(
 
             call_id = f"cli_{uuid.uuid4().hex[:12]}"
             iterations += 1
+            if (active_trace := turn_trace.collector()) is not None:
+                active_trace.iterations = iterations
             calls.append(tool.name)
             await _invoke(on_tool_call, tool.name)
             if not tool.terminal:
@@ -535,6 +665,7 @@ async def run_desktop_cli_loop(
                 raw_res = await execute(tool.name, validated, speech_arg)
 
             duration_ms = max(0, int((time.monotonic() - started) * 1000))
+            args_summary = _summarize_args(arguments)
 
             if isinstance(raw_res, TerminalRefusal):
                 rej = ToolRejected(
@@ -546,6 +677,15 @@ async def run_desktop_cli_loop(
                 )
                 rejections.append(rej)
                 await _invoke(on_loop_event, rej)
+                turn_trace.record_tool_span(
+                    iteration=iterations - 1,
+                    tool_call_id=call_id,
+                    tool_name=tool.name,
+                    args_summary=args_summary,
+                    duration_ms=duration_ms,
+                    ok=False,
+                    error={"type": "terminal_refusal", "message": raw_res.reason},
+                )
                 ended_by = tool.name
                 refusal_facts = raw_res.facts
                 stop_requested = True
@@ -560,6 +700,14 @@ async def run_desktop_cli_loop(
 
             if raw_res is None:
                 await _invoke(on_loop_event, TerminalAccepted(tool_name=tool.name))
+                turn_trace.record_tool_span(
+                    iteration=iterations - 1,
+                    tool_call_id=call_id,
+                    tool_name=tool.name,
+                    args_summary=args_summary,
+                    duration_ms=duration_ms,
+                    ok=True,
+                )
                 terminal_tool = tool.name
                 terminal_params = validated
                 stop_requested = True
@@ -587,6 +735,15 @@ async def run_desktop_cli_loop(
                 )
                 rejections.append(rej)
                 await _invoke(on_loop_event, rej)
+                turn_trace.record_tool_span(
+                    iteration=iterations - 1,
+                    tool_call_id=call_id,
+                    tool_name=tool.name,
+                    args_summary=args_summary,
+                    duration_ms=duration_ms,
+                    ok=False,
+                    error={"type": "execute_guardrail", "message": raw_res[:500]},
+                )
                 return _jsonrpc_ok(
                     req_id,
                     {
@@ -603,6 +760,22 @@ async def run_desktop_cli_loop(
                         ok=raw_res.ok,
                         awaiting_authorization=raw_res.awaiting_authorization,
                         receipt=raw_res.receipt,
+                    ),
+                )
+                produced_version, produced_output_id = _extract_receipt_ids(raw_res)
+                turn_trace.record_tool_span(
+                    iteration=iterations - 1,
+                    tool_call_id=call_id,
+                    tool_name=tool.name,
+                    args_summary=args_summary,
+                    duration_ms=duration_ms,
+                    ok=raw_res.ok,
+                    produced_version=produced_version,
+                    produced_output_id=produced_output_id,
+                    error=(
+                        {"type": "tool_error", "message": (raw_res.user_error or raw_res.text)[:500]}
+                        if not raw_res.ok
+                        else None
                     ),
                 )
                 observations.append((tool.name, raw_res.ok))
@@ -629,123 +802,182 @@ async def run_desktop_cli_loop(
             )
 
     turn_token = register_cli_mcp(_handle_mcp)
-    try:
-        payload: dict[str, Any] = {
-            "provider": local_binding.provider,
-            "model": local_binding.model,
-            "effort": reasoning_effort,
-            "reasoningEffort": reasoning_effort,
-            "systemPrompt": assembly.system,
-            "userPrompt": user_prompt,
-            "images": images,
-            "mcpToken": turn_token,
-            "mcpPath": f"/api/v1/desktop/cli-mcp/{turn_token}",
-            "toolNames": [t["name"] for t in mcp_tools],
-            "conversationId": str(conversation_id) if conversation_id is not None else None,
-            "projectId": str(project_id) if project_id is not None else None,
-        }
-        request_id, pending = await hub.start_cli_turn(local_binding.user_id, payload)
-        pending_turn = pending
+    turn_error: dict[str, Any] | None = None
+    async with turn_trace.trace_loop():
+        try:
+            payload: dict[str, Any] = {
+                "provider": local_binding.provider,
+                "model": local_binding.model,
+                "effort": reasoning_effort,
+                "reasoningEffort": reasoning_effort,
+                "systemPrompt": assembly.system,
+                "userPrompt": user_prompt,
+                "images": images,
+                "mcpToken": turn_token,
+                "mcpPath": f"/api/v1/desktop/cli-mcp/{turn_token}",
+                "toolNames": [t["name"] for t in mcp_tools],
+                "conversationId": str(conversation_id) if conversation_id is not None else None,
+                "projectId": str(project_id) if project_id is not None else None,
+            }
+            request_id, pending = await hub.start_cli_turn(local_binding.user_id, payload)
+            pending_turn = pending
 
-        async with asyncio.timeout(_TURN_END_TIMEOUT_SECONDS):
-            while True:
-                if buffered_events:
-                    event = buffered_events.popleft()
-                else:
-                    event = await pending.events.get()
-                if event is None:
-                    finished = True
-                    break
-                if isinstance(event, Exception):
-                    if stop_requested:
+            async with asyncio.timeout(_TURN_END_TIMEOUT_SECONDS):
+                while True:
+                    if buffered_events:
+                        event = buffered_events.popleft()
+                    else:
+                        event = await pending.events.get()
+                    if event is None:
                         finished = True
                         break
-                    raise event
+                    if isinstance(event, Exception):
+                        if stop_requested:
+                            finished = True
+                            break
+                        turn_error = {"type": type(event).__name__, "message": str(event)[:500]}
+                        raise event
 
-                ev_type = event.get("type")
-                if ev_type == "cli_text_delta":
-                    if stop_requested:
-                        continue
-                    fragment = event.get("text")
-                    if not isinstance(fragment, str):
-                        fragment = event.get("delta") if isinstance(event.get("delta"), str) else ""
-                    if not fragment:
-                        continue
-                    segment_prose += fragment
-                    # Mirror RoundSpeech: only stream live via on_delta when the round is
-                    # unambiguously final (after submit_proposal sets project_final or when
-                    # no tools are offered). Pre-tool prose buffers until promoted to a note
-                    # or flushed on turn completion, avoiding stale partial rows.
-                    if assembly.project_final is not None or not offered_tools:
-                        safe = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
-                        if assembly.project_final is not None:
-                            safe = assembly.project_final(safe, False)
-                        if safe.startswith(emitted_prose) and len(safe) > len(emitted_prose):
-                            await _invoke(on_delta, safe[len(emitted_prose):])
-                            emitted_prose = safe
-                elif ev_type == "cli_usage":
-                    raw_input = event.get("inputTokens")
-                    if not isinstance(raw_input, (int, float)):
-                        raw_input = event.get("input_tokens") or 0
-                    raw_cap = event.get("capacity")
-                    capacity = int(raw_cap) if isinstance(raw_cap, (int, float)) else _context_capacity(local_binding.model)
-                    context_usage = ContextUsage(
-                        input_tokens=max(0, int(raw_input)),
-                        estimated=False,
-                        capacity=capacity,
-                    )
-                    await _invoke(on_loop_event, context_usage)
-                elif ev_type == "cli_tool_event":
-                    phase = event.get("phase")
-                    ev_name = event.get("name")
-                    if phase == "start" and isinstance(ev_name, str) and ev_name in tools_by_name:
-                        await _invoke(on_tool_stream, ev_name)
-                    logger.debug(
-                        "desktop_cli_tool_event",
-                        request_id=request_id,
-                        provider=local_binding.provider,
-                        phase=phase,
-                        tool=ev_name,
-                    )
-                elif ev_type == "cli_turn_end":
-                    err = event.get("error")
-                    finished = True
-                    if err and not stop_requested:
-                        raise LLMError(str(err), user_key="provider_unavailable")
-                    break
-    except TimeoutError as exc:
-        raise LLMError(
-            "Timed out waiting for Rookie Desktop local CLI response.",
-            user_key="provider_unavailable",
-        ) from exc
-    finally:
-        unregister_cli_mcp(turn_token)
-        if not finished and request_id is not None:
-            await hub.cancel_cli_turn(local_binding.user_id, request_id)
-        if cancel_tasks:
-            await asyncio.gather(*cancel_tasks, return_exceptions=True)
+                    ev_type = event.get("type")
+                    if ev_type == "cli_text_delta":
+                        if stop_requested:
+                            continue
+                        fragment = event.get("text")
+                        if not isinstance(fragment, str):
+                            fragment = event.get("delta") if isinstance(event.get("delta"), str) else ""
+                        if not fragment:
+                            continue
+                        segment_prose += fragment
+                        # Mirror RoundSpeech: only stream live via on_delta when the round is
+                        # unambiguously final (after submit_proposal sets project_final or when
+                        # no tools are offered). Pre-tool prose buffers until promoted to a note
+                        # or flushed on turn completion, avoiding stale partial rows.
+                        if assembly.project_final is not None or not offered_tools:
+                            safe = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
+                            if assembly.project_final is not None:
+                                safe = assembly.project_final(safe, False)
+                            if safe.startswith(emitted_prose) and len(safe) > len(emitted_prose):
+                                await _invoke(on_delta, safe[len(emitted_prose):])
+                                emitted_prose = safe
+                    elif ev_type == "cli_usage":
+                        raw_input = event.get("inputTokens")
+                        if not isinstance(raw_input, (int, float)):
+                            raw_input = event.get("input_tokens") or 0
+                        raw_output = event.get("outputTokens")
+                        if not isinstance(raw_output, (int, float)):
+                            raw_output = event.get("output_tokens") or 0
+                        raw_cached = event.get("cachedTokens")
+                        if not isinstance(raw_cached, (int, float)):
+                            raw_cached = event.get("cached_tokens")
+                        if not isinstance(raw_cached, (int, float)):
+                            raw_cached = event.get("cachedReadTokens")
+                        in_toks = max(0, int(raw_input))
+                        out_toks = max(0, int(raw_output))
+                        cached_toks = max(0, int(raw_cached)) if isinstance(raw_cached, (int, float)) else None
+                        is_final = bool(event.get("final"))
+                        if is_final:
+                            saw_final_usage = True
+                            best_input_tokens = max(in_toks, best_input_tokens) if in_toks == 0 else in_toks
+                            best_output_tokens = out_toks
+                            if cached_toks is not None:
+                                best_cached_tokens = cached_toks
+                        elif not saw_final_usage:
+                            best_input_tokens = max(best_input_tokens, in_toks)
+                            best_output_tokens = max(best_output_tokens, out_toks)
+                            if cached_toks is not None:
+                                best_cached_tokens = max(best_cached_tokens or 0, cached_toks)
+                        if in_toks > 0:
+                            raw_cap = event.get("capacity")
+                            capacity = int(raw_cap) if isinstance(raw_cap, (int, float)) else _context_capacity(local_binding.model)
+                            context_usage = ContextUsage(
+                                input_tokens=in_toks,
+                                estimated=False,
+                                capacity=capacity,
+                            )
+                            await _invoke(on_loop_event, context_usage)
+                    elif ev_type == "cli_tool_event":
+                        phase = event.get("phase")
+                        ev_name = event.get("name")
+                        if phase == "start" and isinstance(ev_name, str) and ev_name in tools_by_name:
+                            await _invoke(on_tool_stream, ev_name)
+                        logger.debug(
+                            "desktop_cli_tool_event",
+                            request_id=request_id,
+                            provider=local_binding.provider,
+                            phase=phase,
+                            tool=ev_name,
+                        )
+                    elif ev_type == "cli_turn_end":
+                        err = event.get("error")
+                        finished = True
+                        if err and not stop_requested:
+                            turn_error = {"type": "cli_turn_error", "message": str(err)[:500]}
+                            raise LLMError(str(err), user_key="provider_unavailable")
+                        break
+        except TimeoutError as exc:
+            turn_error = {"type": "TimeoutError", "message": "Timed out waiting for Rookie Desktop local CLI response."}
+            raise LLMError(
+                "Timed out waiting for Rookie Desktop local CLI response.",
+                user_key="provider_unavailable",
+            ) from exc
+        finally:
+            unregister_cli_mcp(turn_token)
+            if not finished and request_id is not None:
+                await hub.cancel_cli_turn(local_binding.user_id, request_id)
+            if cancel_tasks:
+                await asyncio.gather(*cancel_tasks, return_exceptions=True)
+            turn_duration_ms = max(0, int((time.monotonic() - turn_started) * 1000))
+            if turn_trace.collector() is not None:
+                turn_trace.record_llm_exchange(
+                    iteration=max(0, iterations - 1),
+                    model_call_id=request_id or f"cli_{uuid.uuid4().hex[:12]}",
+                    provider=local_binding.provider,
+                    model=local_binding.full_id,
+                    prompt_tokens=best_input_tokens,
+                    cached_tokens=best_cached_tokens,
+                    completion_tokens=best_output_tokens,
+                    duration_ms=turn_duration_ms,
+                    tool_calls=[{"name": name} for name in calls],
+                    error=turn_error,
+                )
+            if best_input_tokens > 0 or best_output_tokens > 0:
+                usage_payload: dict[str, Any] = {
+                    "prompt_tokens": best_input_tokens,
+                    "completion_tokens": best_output_tokens,
+                }
+                if best_cached_tokens is not None:
+                    usage_payload["cached_tokens"] = best_cached_tokens
+                await record_usage(
+                    usage_payload,
+                    provider=local_binding.provider,
+                    model=local_binding.full_id,
+                    cost_usd=0.0,
+                )
 
-    final_prose = segment_prose.strip()
-    if not stop_requested:
-        projected = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
-        if assembly.project_final is not None:
-            projected = assembly.project_final(projected, True)
-        if projected.startswith(emitted_prose) and len(projected) > len(emitted_prose):
-            await _invoke(on_delta, projected[len(emitted_prose):])
-            emitted_prose = projected
-        final_prose = projected.strip()
+        final_prose = segment_prose.strip()
+        if not stop_requested:
+            projected = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
+            if assembly.project_final is not None:
+                projected = assembly.project_final(projected, True)
+            if projected.startswith(emitted_prose) and len(projected) > len(emitted_prose):
+                await _invoke(on_delta, projected[len(emitted_prose):])
+                emitted_prose = projected
+            final_prose = projected.strip()
 
-    return LoopResult(
-        prose=final_prose,
-        tool_name=terminal_tool,
-        params=terminal_params,
-        iterations=max(1, iterations),
-        calls=calls,
-        exhausted=False,
-        version_saved=version_saved,
-        ended_by=ended_by,
-        refusal_facts=refusal_facts,
-        context_usage=context_usage,
-        observations=observations,
-        rejections=rejections,
-    )
+        outcome = terminal_tool or ended_by or "bare_reply"
+        turn_trace.finalize_turn_trace(outcome=outcome, total_iterations=max(1, iterations))
+
+        return LoopResult(
+            prose=final_prose,
+            tool_name=terminal_tool,
+            params=terminal_params,
+            iterations=max(1, iterations),
+            calls=calls,
+            exhausted=False,
+            version_saved=version_saved,
+            ended_by=ended_by,
+            refusal_facts=refusal_facts,
+            context_usage=context_usage,
+            observations=observations,
+            rejections=rejections,
+        )
