@@ -156,29 +156,53 @@ export const douyinDriver = {
       return true
     }
 
-    const fieldsFilled = []
     const title = (payload.title || "").trim()
     const body = (payload.body || "").trim()
     const tags = Array.isArray(payload.tags) ? payload.tags.map((t) => String(t).replace(/^#/, "").trim()).filter(Boolean) : []
 
-    if (title) {
-      const titleInput = document.querySelector(
-        'input[placeholder*="填写作品标题"], input[placeholder*="作品标题"], input[placeholder*="标题"], input.semi-input[maxlength]',
-      )
-      if (titleInput && setValue(titleInput, title.slice(0, 30))) {
-        fieldsFilled.push("title")
+    const tryFillFields = () => {
+      const filled = []
+      if (title) {
+        const titleInput = document.querySelector(
+          'input[placeholder*="填写作品标题"], input[placeholder*="作品标题"], input[placeholder*="标题"], input.semi-input[maxlength]',
+        )
+        if (titleInput && setValue(titleInput, title.slice(0, 30))) {
+          filled.push("title")
+        }
       }
+
+      const tagSuffix = tags.length > 0 && !tags.every((t) => body.includes(`#${t}`)) ? tags.map((t) => `#${t}`).join(" ") : ""
+      const fullBody = [body, tagSuffix].filter(Boolean).join(" ").trim()
+      if (fullBody) {
+        const editor = document.querySelector(
+          '.zone-container[contenteditable="true"], .DraftEditor-root [contenteditable="true"], [contenteditable="true"][data-placeholder*="作品简介"], [contenteditable="true"][data-placeholder*="描述"], [contenteditable="true"].editor-kit-container',
+        )
+        if (editor && setValue(editor, fullBody.slice(0, 1000))) {
+          filled.push("body")
+        }
+      }
+      return filled
     }
 
-    const tagSuffix = tags.length > 0 && !tags.every((t) => body.includes(`#${t}`)) ? tags.map((t) => `#${t}`).join(" ") : ""
-    const fullBody = [body, tagSuffix].filter(Boolean).join(" ").trim()
-    if (fullBody) {
-      const editor = document.querySelector(
-        '.zone-container[contenteditable="true"], .DraftEditor-root [contenteditable="true"], [contenteditable="true"][data-placeholder*="作品简介"], [contenteditable="true"][data-placeholder*="描述"], [contenteditable="true"].editor-kit-container',
-      )
-      if (editor && setValue(editor, fullBody.slice(0, 1000))) {
-        fieldsFilled.push("body")
-      }
+    const fieldsFilled = tryFillFields()
+
+    // Two-stage upload page: if user drops a video manually, auto-fill details as soon as the form mounts (never clicks Publish).
+    if (fieldsFilled.length === 0 && (title || body) && !window.__rookieDouyinPrefillObserver) {
+      const obs = new MutationObserver(() => {
+        const later = tryFillFields()
+        if (later.length > 0) {
+          obs.disconnect()
+          window.__rookieDouyinPrefillObserver = null
+        }
+      })
+      obs.observe(document.body, { childList: true, subtree: true })
+      window.__rookieDouyinPrefillObserver = obs
+      setTimeout(() => {
+        if (window.__rookieDouyinPrefillObserver === obs) {
+          obs.disconnect()
+          window.__rookieDouyinPrefillObserver = null
+        }
+      }, 180_000)
     }
 
     const fileInputFound = Boolean(

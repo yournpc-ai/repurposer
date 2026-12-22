@@ -180,29 +180,53 @@ export const xiaohongshuDriver = {
       return true
     }
 
-    const fieldsFilled = []
     const title = (payload.title || "").trim()
     const body = (payload.body || "").trim()
     const tags = Array.isArray(payload.tags) ? payload.tags.map((t) => String(t).replace(/^#/, "").trim()).filter(Boolean) : []
 
-    if (title) {
-      const titleInput = document.querySelector(
-        'input.d-text[placeholder*="标题"], input[placeholder*="填写标题"], input[placeholder*="标题"], input[maxlength="20"]',
-      )
-      if (titleInput && setValue(titleInput, title.slice(0, 20))) {
-        fieldsFilled.push("title")
+    const tryFillFields = () => {
+      const filled = []
+      if (title) {
+        const titleInput = document.querySelector(
+          'input.d-text[placeholder*="标题"], input[placeholder*="填写标题"], input[placeholder*="标题"], input[maxlength="20"]',
+        )
+        if (titleInput && setValue(titleInput, title.slice(0, 20))) {
+          filled.push("title")
+        }
       }
+
+      const tagSuffix = tags.length > 0 && !tags.every((t) => body.includes(`#${t}`)) ? tags.map((t) => `#${t}`).join(" ") : ""
+      const fullBody = [body, tagSuffix].filter(Boolean).join("\n\n").trim()
+      if (fullBody) {
+        const editor = document.querySelector(
+          '.tiptap.ProseMirror[contenteditable="true"], #post-textarea[contenteditable="true"], [contenteditable="true"][data-placeholder*="正文"], [contenteditable="true"][data-placeholder*="描述"], .ql-editor[contenteditable="true"], .post-content [contenteditable="true"]',
+        )
+        if (editor && setValue(editor, fullBody.slice(0, 1000))) {
+          filled.push("body")
+        }
+      }
+      return filled
     }
 
-    const tagSuffix = tags.length > 0 && !tags.every((t) => body.includes(`#${t}`)) ? tags.map((t) => `#${t}`).join(" ") : ""
-    const fullBody = [body, tagSuffix].filter(Boolean).join("\n\n").trim()
-    if (fullBody) {
-      const editor = document.querySelector(
-        '.tiptap.ProseMirror[contenteditable="true"], #post-textarea[contenteditable="true"], [contenteditable="true"][data-placeholder*="正文"], [contenteditable="true"][data-placeholder*="描述"], .ql-editor[contenteditable="true"], .post-content [contenteditable="true"]',
-      )
-      if (editor && setValue(editor, fullBody.slice(0, 1000))) {
-        fieldsFilled.push("body")
-      }
+    const fieldsFilled = tryFillFields()
+
+    // Two-stage upload page: auto-fill details as soon as user drops a video/image (never clicks Publish).
+    if (fieldsFilled.length === 0 && (title || body) && !window.__rookieXhsPrefillObserver) {
+      const obs = new MutationObserver(() => {
+        const later = tryFillFields()
+        if (later.length > 0) {
+          obs.disconnect()
+          window.__rookieXhsPrefillObserver = null
+        }
+      })
+      obs.observe(document.body, { childList: true, subtree: true })
+      window.__rookieXhsPrefillObserver = obs
+      setTimeout(() => {
+        if (window.__rookieXhsPrefillObserver === obs) {
+          obs.disconnect()
+          window.__rookieXhsPrefillObserver = null
+        }
+      }, 180_000)
     }
 
     const fileInputFound = Boolean(

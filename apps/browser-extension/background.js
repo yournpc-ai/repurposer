@@ -185,22 +185,28 @@ async function attachMediaToTab(tabId, { mediaUrl, filename, mimeType }) {
       target: { tabId },
       func: (name, type) => {
         const findBestInput = () => {
-          const inputs = []
-          const visit = (root) => {
+          const dialogInputs = []
+          const allInputs = []
+          const visit = (root, inDialog) => {
             if (!root || !root.querySelectorAll) return
-            for (const el of root.querySelectorAll('input[type="file"]')) inputs.push(el)
+            for (const el of root.querySelectorAll('input[type="file"]')) {
+              const insideDialog = inDialog || Boolean(el.closest && el.closest('[role="dialog"]'))
+              if (insideDialog) dialogInputs.push(el)
+              allInputs.push(el)
+            }
             for (const n of root.querySelectorAll("*")) {
-              if (n.shadowRoot) visit(n.shadowRoot)
+              if (n.shadowRoot) visit(n.shadowRoot, inDialog || n.getAttribute?.("role") === "dialog")
             }
           }
-          visit(document)
-          if (inputs.length === 0) return null
+          visit(document, false)
+          const pool = dialogInputs.length > 0 ? dialogInputs : allInputs
+          if (pool.length === 0) return null
           const kind = (type || "").split("/")[0]
           if (kind) {
-            const matched = inputs.find((el) => (el.getAttribute("accept") || "").toLowerCase().includes(kind))
+            const matched = pool.find((el) => (el.getAttribute("accept") || "").toLowerCase().includes(kind))
             if (matched) return matched
           }
-          return inputs[0]
+          return pool[0]
         }
 
         const chunks = Array.isArray(window.__rookiePendingMedia) ? window.__rookiePendingMedia : []
@@ -437,7 +443,27 @@ async function handleOpenPublishPrefill(params = {}) {
     }
   }
 
-  const tab = await chrome.tabs.create({ url: params.uploadUrl || driver.uploadUrl, active: true })
+  let targetUploadUrl = params.uploadUrl || driver.uploadUrl
+  if (driver.id === "x") {
+    const title = String(params.title || "").trim()
+    const body = String(params.body || "").trim()
+    const tags = Array.isArray(params.tags)
+      ? params.tags.map((t) => String(t).replace(/^#/, "").trim()).filter(Boolean)
+      : []
+    const tagLine =
+      tags.length > 0 && !tags.every((t) => body.includes(`#${t}`))
+        ? tags.map((t) => `#${t}`).join(" ")
+        : ""
+    const composed = [title && !body.startsWith(title) ? title : "", body, tagLine]
+      .filter(Boolean)
+      .join("\n\n")
+      .trim()
+    if (composed) {
+      targetUploadUrl = `https://x.com/intent/post?text=${encodeURIComponent(composed)}`
+    }
+  }
+
+  const tab = await chrome.tabs.create({ url: targetUploadUrl, active: true })
   if (tab.windowId) {
     await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined)
   }

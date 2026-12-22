@@ -146,22 +146,46 @@ export const xDriver = {
     const composed = [title && !body.startsWith(title) ? title : "", body, tagLine].filter(Boolean).join("\n\n").trim()
 
     if (composed) {
-      const box = document.querySelector(
-        '[data-testid="tweetTextarea_0"][contenteditable="true"], [role="textbox"][data-testid*="tweetTextarea"]',
-      )
+      // Prioritize the open compose modal dialog over the background timeline composer.
+      const box =
+        document.querySelector('[role="dialog"] [data-testid="tweetTextarea_0"][contenteditable="true"]') ||
+        document.querySelector('[role="dialog"] [role="textbox"][data-testid*="tweetTextarea"]') ||
+        document.querySelector('[data-testid="tweetTextarea_0"][contenteditable="true"]') ||
+        document.querySelector('[role="textbox"][data-testid*="tweetTextarea"]')
       if (box) {
-        box.focus()
-        const ok = document.execCommand("insertText", false, composed)
-        if (!ok || !(box.textContent || "").includes(composed.slice(0, 6))) {
-          box.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: composed }))
-          box.textContent = composed
+        const existing = (box.textContent || "").trim()
+        if (existing && existing.includes(composed.slice(0, Math.min(12, composed.length)))) {
+          fieldsFilled.push("body")
+        } else {
+          box.focus()
+          let inserted = false
+          try {
+            const dt = new DataTransfer()
+            dt.setData("text/plain", composed)
+            const pasteEv = new ClipboardEvent("paste", {
+              bubbles: true,
+              cancelable: true,
+              clipboardData: dt,
+            })
+            box.dispatchEvent(pasteEv)
+            inserted = (box.textContent || "").includes(composed.slice(0, Math.min(8, composed.length)))
+          } catch {
+            inserted = false
+          }
+          if (!inserted) {
+            document.execCommand("insertText", false, composed)
+            box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: composed }))
+          }
+          if ((box.textContent || "").trim().length > 0) {
+            fieldsFilled.push("body")
+          }
         }
-        box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: composed }))
-        fieldsFilled.push("body")
       }
     }
 
-    const fileInputFound = Boolean(document.querySelector('input[data-testid="fileInput"], input[type="file"]'))
+    const fileInputFound = Boolean(
+      document.querySelector('[role="dialog"] input[data-testid="fileInput"], input[data-testid="fileInput"], input[type="file"]'),
+    )
     return { fieldsFilled, needsLogin: false, captchaDetected: false, fileInputFound }
   },
 

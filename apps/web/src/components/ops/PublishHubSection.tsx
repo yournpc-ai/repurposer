@@ -286,8 +286,10 @@ export function PublishHubSection({
       toast.success(t("ops.publish.prefillClipboard"))
     } else if (res.via === "external") {
       toast.success(t("ops.publish.prefillExternal", { platform: platformLabel }))
-    } else if (res.publication?.localVideoPath ?? pub.localVideoPath) {
+    } else if (res.fileAttached) {
       toast.success(t("ops.publish.prefillStartedWithVideo", { platform: platformLabel }))
+    } else if (Array.isArray(res.fieldsFilled) && res.fieldsFilled.length === 0) {
+      toast.info(t("ops.publish.prefillAwaitVideo", { platform: platformLabel }))
     } else {
       toast.success(t("ops.publish.prefillStarted", { platform: platformLabel }))
     }

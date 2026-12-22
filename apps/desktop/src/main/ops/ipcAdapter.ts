@@ -207,6 +207,8 @@ export interface RendererPublishPrefillResult {
   publication: RendererPublicationRecord | null
   via: "extension" | "external" | "clipboard"
   uploadUrl?: string
+  fileAttached?: boolean
+  fieldsFilled?: string[]
   needsLogin?: boolean
   captchaDetected?: boolean
   error?: string
@@ -756,6 +758,8 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
         publication: pub ? mapPublication(pub, latestMap[pub.id]) : null,
         via: res.via === "none" ? "clipboard" : res.via,
         uploadUrl: res.uploadUrl ?? undefined,
+        fileAttached: res.fileAttached,
+        fieldsFilled: res.fieldsFilled,
         needsLogin: res.needsLogin,
         captchaDetected: res.captchaDetected,
         error: res.error,

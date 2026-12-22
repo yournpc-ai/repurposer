@@ -311,6 +311,8 @@ export interface DesktopPublishPrefillResult {
   publication: DesktopPublicationRecord | null
   via: "extension" | "external" | "clipboard"
   uploadUrl?: string
+  fileAttached?: boolean
+  fieldsFilled?: string[]
   needsLogin?: boolean
   captchaDetected?: boolean
   error?: string
