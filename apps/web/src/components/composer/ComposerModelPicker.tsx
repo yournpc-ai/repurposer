@@ -70,6 +70,27 @@ const MODEL_PROFILES: Record<
     speed: 3.5,
     quality: 5,
   },
+  "gpt-6.3-astra": {
+    name: "GPT-6.3 Astra",
+    icon: "G",
+    descKey: "composer.modelPicker.gpt63Astra",
+    speed: 3,
+    quality: 5,
+  },
+  "gpt-6.2-astra": {
+    name: "GPT-6.2 Astra",
+    icon: "G",
+    descKey: "composer.modelPicker.gpt62Astra",
+    speed: 3.5,
+    quality: 4.5,
+  },
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    icon: "G",
+    descKey: "composer.modelPicker.gpt62Sol",
+    speed: 4.5,
+    quality: 4,
+  },
   "gemini-4-neon": {
     name: "Gemini 4 Neon",
     icon: "G",
@@ -113,13 +134,37 @@ const MEDIA_MODEL_PROFILES: Record<string, MediaProfile> = {
     quality: 3.5,
     cost: 1.5,
   },
+  "seedance-2.6": {
+    icon: "S",
+    descKey: "composer.modelPicker.mediaModels.seedance26.desc",
+    captionKey: "composer.modelPicker.mediaModels.seedance26.caption",
+    speed: 3,
+    quality: 5,
+    cost: 5,
+  },
+  "seedance-2.0": {
+    icon: "S",
+    descKey: "composer.modelPicker.mediaModels.seedance20.desc",
+    captionKey: "composer.modelPicker.mediaModels.seedance20.caption",
+    speed: 4,
+    quality: 4.5,
+    cost: 3,
+  },
   "seedance-2.0-mini": {
     icon: "S",
     descKey: "composer.modelPicker.mediaModels.seedance20Mini.desc",
     captionKey: "composer.modelPicker.mediaModels.seedance20Mini.caption",
-    speed: 4,
+    speed: 5,
+    quality: 3.5,
+    cost: 1.5,
+  },
+  "minimax-h3-image": {
+    icon: "I",
+    descKey: "composer.modelPicker.mediaModels.minimaxH3Image.desc",
+    captionKey: "composer.modelPicker.mediaModels.minimaxH3Image.caption",
+    speed: 4.5,
     quality: 4.5,
-    cost: 3.5,
+    cost: 2,
   },
   "image-01": {
     icon: "I",
@@ -143,6 +188,14 @@ const MEDIA_MODEL_PROFILES: Record<string, MediaProfile> = {
     captionKey: "composer.modelPicker.mediaModels.minimalUnderscoreV3.caption",
     speed: 5,
     quality: 2.5,
+    cost: 0,
+  },
+  "faster-whisper": {
+    icon: "W",
+    descKey: "composer.modelPicker.mediaModels.fasterWhisper.desc",
+    captionKey: "composer.modelPicker.mediaModels.fasterWhisper.caption",
+    speed: 5,
+    quality: 4.5,
     cost: 0,
   },
   "music-3.0": {
@@ -203,6 +256,7 @@ function clampEffortToAllowed(
 function contextLabelFor(id: string): string {
   const lower = id.toLowerCase()
   if (/claude|opus|sonnet|haiku/.test(lower)) return "200K"
+  if (/gpt-6/.test(lower)) return "1M"
   if (/gpt-5/.test(lower)) return "400K"
   if (/deepseek|gpt-4o|o3|o4/.test(lower)) return "128K"
   return "1M"
@@ -482,11 +536,13 @@ export function ComposerModelPicker({
     return fallbackId ? [{ id: fallbackId, label: fallbackId, provider: "" }] : []
   }
 
-  const renderMediaIcon = (option: MediaModelOption, kind: MediaModality) => {
+  const renderMediaIcon = (option: MediaModelOption, kind: MediaModality | "asr") => {
     const lower = option.id.toLowerCase()
     const inferredProvider =
       option.provider ||
       (lower.includes("gpt") ? "openai" : "") ||
+      (lower.includes("seedance") ? "seedance" : "") ||
+      (lower.includes("minimal-underscore") || lower.includes("whisper") ? "rookie" : "") ||
       (lower.includes("minimax") ||
       lower.startsWith("h3-") ||
       lower === "image-01" ||
@@ -504,8 +560,10 @@ export function ComposerModelPicker({
     return <Mic className="size-3.5 text-foreground/80" />
   }
 
-  const toMediaPickerModel = (option: MediaModelOption, kind: MediaModality): PickerModel => {
-    const profile = MEDIA_MODEL_PROFILES[option.id]
+  const toMediaPickerModel = (option: MediaModelOption, kind: MediaModality | "asr"): PickerModel => {
+    const profile =
+      MEDIA_MODEL_PROFILES[option.id] ??
+      (option.id.startsWith("faster-whisper") ? MEDIA_MODEL_PROFILES["faster-whisper"] : undefined)
     const icon = renderMediaIcon(option, kind)
     if (profile) {
       return {
@@ -533,11 +591,14 @@ export function ComposerModelPicker({
   const activeImage = mediaModels?.image ?? catalog.media.image
   const activeMusic = mediaModels?.music ?? catalog.media.music
   const activeVoice = mediaModels?.voice ?? catalog.media.voice
+  const asrOptions = catalog.media_options?.asr ?? []
+  const activeAsr = catalog.media.asr ?? asrOptions[0]?.id
 
   const videoModels = resolveMediaOptions("video").map((o) => toMediaPickerModel(o, "video"))
   const imageModels = resolveMediaOptions("image").map((o) => toMediaPickerModel(o, "image"))
   const musicModels = resolveMediaOptions("music").map((o) => toMediaPickerModel(o, "music"))
   const voiceModels = resolveMediaOptions("voice").map((o) => toMediaPickerModel(o, "voice"))
+  const asrModels = asrOptions.map((o) => toMediaPickerModel(o, "asr"))
 
   const sections: PickerSection[] = [
     {
@@ -602,13 +663,23 @@ export function ComposerModelPicker({
           models: voiceModels,
         }
       : null,
+    asrModels.length > 0
+      ? {
+          id: "asr",
+          label: t("composer.modelPicker.asr"),
+          selectedId: activeAsr,
+          onSelect: () => undefined,
+          closeOnPick: false,
+          models: asrModels,
+        }
+      : null,
   ].filter((group): group is NonNullable<typeof group> => group !== null)
 
   if (audioGroups.length > 0) {
     sections.push({
       id: "audio",
       label: t("composer.modelPicker.tabs.audio"),
-      count: musicModels.length + voiceModels.length,
+      count: musicModels.length + voiceModels.length + asrModels.length,
       groups: audioGroups,
     })
   }
@@ -799,6 +870,14 @@ export function ComposerModelPicker({
     )
   }
 
+  const selectedMeta = hoverMetaById.get(model)
+  const triggerEffortLabel =
+    selectedMeta?.efforts && selectedMeta.efforts.length > 0
+      ? t(
+          `composer.reasoningEffort.options.${clampEffortToAllowed(effort, selectedMeta.efforts)}.label`,
+        )
+      : undefined
+
   return (
     <ModelPicker
       models={allChatModels}
@@ -807,6 +886,7 @@ export function ComposerModelPicker({
       onChange={selectModel}
       thinking={effort !== "low"}
       effort={effort === "low" ? lastExtended.current : effort}
+      effortLabel={triggerEffortLabel}
       onThinkingChange={(enabled) => {
         if (effort !== "low") lastExtended.current = effort
         onEffortChange(enabled ? lastExtended.current : "low")

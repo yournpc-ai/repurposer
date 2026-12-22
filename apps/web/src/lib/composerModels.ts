@@ -16,8 +16,8 @@ export interface ComposerModelCatalog {
   output_usd_per_million: Record<string, number>
   output_credits_per_million?: Record<string, number>
   default_model: string | null
-  media: Record<MediaModality, string>
-  media_options?: Partial<Record<MediaModality, MediaModelOption[]>>
+  media: Record<MediaModality, string> & { asr?: string }
+  media_options?: Partial<Record<MediaModality | "asr", MediaModelOption[]>>
 }
 
 export const MEDIA_MODALITIES: readonly MediaModality[] = ["music", "video", "voice", "image"]

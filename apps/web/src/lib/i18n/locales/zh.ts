@@ -478,6 +478,9 @@ const zh: Resources = {
       claudeSonnet55: "均衡精致的叙事编排",
       claudeOpus55: "旗舰深度创作推理",
       gpt52: "通用全能深度推理",
+      gpt63Astra: "旗舰长程创作与视觉推理",
+      gpt62Astra: "深度专业推理与编排",
+      gpt62Sol: "高效均衡日常创作",
       gemini4Neon: "多模态敏锐编排",
       m4: "复杂创作与编排",
       extended: "增强思考",
@@ -491,6 +494,7 @@ const zh: Resources = {
       music: "音乐",
       video: "视频",
       voice: "旁白",
+      asr: "字幕识别",
       image: "图片",
       cloudGroup: "云端",
       cliGroup: "本机订阅",
@@ -526,9 +530,21 @@ const zh: Resources = {
           desc: "电影感镜头与稳定动态",
           caption: "768P · 5–6s · 稳定镜头生成",
         },
+        seedance26: {
+          desc: "旗舰画质 · 电影级光影与声画同步",
+          caption: "旗舰档 · 720P–4K · 原生音轨",
+        },
+        seedance20: {
+          desc: "性价比首选 · 画面稳定与精准运镜",
+          caption: "性价比默认 · 720P/1080P · 原生音轨",
+        },
         seedance20Mini: {
-          desc: "原生音轨同步生成",
-          caption: "720P · 4–8s · 原生音轨",
+          desc: "最经济 · 轻量快速原生音轨",
+          caption: "经济档 · 720P · 4–8s · 原生音轨",
+        },
+        minimaxH3Image: {
+          desc: "原生高清生图 · 高性价比与多图参考",
+          caption: "默认生图 · 支持高清与多图参考",
         },
         image01: {
           desc: "快速生图与人物参考",
@@ -539,8 +555,12 @@ const zh: Resources = {
           caption: "高清细节 · 强文字排版",
         },
         minimalUnderscoreV3: {
-          desc: "本地程序化背景铺底",
-          caption: "0 积分 · 代码合成",
+          desc: "Rookie 内置程序化背景铺底",
+          caption: "0 积分 · Rookie 本地合成",
+        },
+        fasterWhisper: {
+          desc: "Rookie 内置语音转写与词轴对齐",
+          caption: "0 积分 · 本地自托管识别",
         },
         music30: {
           desc: "完整编曲与情绪配乐",

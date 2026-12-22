@@ -21,16 +21,25 @@ const ZH_LABELS: Record<string, string> = {
   "composer.modelPicker.tabs.audio": "音频",
   "composer.modelPicker.music": "音乐",
   "composer.modelPicker.voice": "旁白",
+  "composer.modelPicker.asr": "字幕识别",
   "composer.modelPicker.mediaModels.minimaxH3.desc": "电影感镜头与稳定动态",
   "composer.modelPicker.mediaModels.minimaxH3.caption": "768P · 5–6s · 稳定镜头生成",
+  "composer.modelPicker.mediaModels.seedance26.desc": "旗舰画质 · 电影级光影与声画同步",
+  "composer.modelPicker.mediaModels.seedance26.caption": "旗舰档 · 720P–4K · 原生音轨",
+  "composer.modelPicker.mediaModels.seedance20.desc": "性价比首选 · 画面稳定与精准运镜",
+  "composer.modelPicker.mediaModels.seedance20.caption": "性价比默认 · 720P/1080P · 原生音轨",
   "composer.modelPicker.mediaModels.seedance20Mini.desc": "原生音轨同步生成",
   "composer.modelPicker.mediaModels.seedance20Mini.caption": "720P · 4–8s · 原生音轨",
+  "composer.modelPicker.mediaModels.minimaxH3Image.desc": "原生高清生图 · 高性价比与多图参考",
+  "composer.modelPicker.mediaModels.minimaxH3Image.caption": "默认生图 · 支持高清与多图参考",
   "composer.modelPicker.mediaModels.image01.desc": "快速生图与人物参考",
   "composer.modelPicker.mediaModels.image01.caption": "快速生图 · 支持人物参考",
   "composer.modelPicker.mediaModels.gptImage2.desc": "高清细节与文字排版",
   "composer.modelPicker.mediaModels.gptImage2.caption": "高清细节 · 强文字排版",
   "composer.modelPicker.mediaModels.minimalUnderscoreV3.desc": "本地程序化背景铺底",
   "composer.modelPicker.mediaModels.minimalUnderscoreV3.caption": "0 积分 · 代码合成",
+  "composer.modelPicker.mediaModels.fasterWhisper.desc": "Rookie 内置语音转写与词轴对齐",
+  "composer.modelPicker.mediaModels.fasterWhisper.caption": "0 积分 · 本地自托管识别",
   "composer.modelPicker.mediaModels.music30.desc": "完整编曲与情绪配乐",
   "composer.modelPicker.mediaModels.music30.caption": "高质感编曲 · 适配镜头节奏",
   "composer.modelPicker.mediaModels.speech28Hd.desc": "自然韵律与多语旁白",
@@ -156,7 +165,9 @@ describe("ComposerModelPicker", () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: /Claude Sonnet 5.5/ }))
+    const trigger = screen.getByRole("button", { name: /Claude Sonnet 5.5/ })
+    expect(trigger.querySelector(".ui-mdpc__trigger-effort")?.textContent).toBe("深度")
+    fireEvent.click(trigger)
 
     const tabs = screen.getAllByRole("tab")
     expect(tabs).toHaveLength(4)
@@ -199,7 +210,9 @@ describe("ComposerModelPicker", () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: /Claude Sonnet 5.5/ }))
+    const trigger = screen.getByRole("button", { name: /Claude Sonnet 5.5/ })
+    expect(trigger.querySelector(".ui-mdpc__trigger-effort")?.textContent).toBe("深度")
+    fireEvent.click(trigger)
 
     const listEl = screen.getByRole("listbox")
     const scrollToSpy = vi.fn()
@@ -246,7 +259,9 @@ describe("ComposerModelPicker", () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: /Claude Sonnet 5.5/ }))
+    const trigger = screen.getByRole("button", { name: /Claude Sonnet 5.5/ })
+    expect(trigger.querySelector(".ui-mdpc__trigger-effort")?.textContent).toBe("深度")
+    fireEvent.click(trigger)
 
     const listEl = screen.getByRole("listbox")
     setMetric(listEl, "scrollHeight", 1000)
@@ -338,7 +353,9 @@ describe("ComposerModelPicker", () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: /Claude Sonnet 5.5/ }))
+    const trigger = screen.getByRole("button", { name: /Claude Sonnet 5.5/ })
+    expect(trigger.querySelector(".ui-mdpc__trigger-effort")?.textContent).toBe("深度")
+    fireEvent.click(trigger)
 
     const captionEl = () => container.querySelector(".ui-mdpc__caption") as HTMLElement
 
@@ -371,7 +388,9 @@ describe("ComposerModelPicker", () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: /Claude Sonnet 5.5/ }))
+    const trigger = screen.getByRole("button", { name: /Claude Sonnet 5.5/ })
+    expect(trigger.querySelector(".ui-mdpc__trigger-effort")?.textContent).toBe("深度")
+    fireEvent.click(trigger)
 
     // Main picker popover has NO pinned thinking switch / effort controls, and KEEPS the bottom footer
     expect(screen.queryByRole("switch", { name: "增强思考" })).toBeNull()
@@ -450,7 +469,9 @@ describe("ComposerModelPicker", () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: /Claude Sonnet 5.5/ }))
+    const trigger = screen.getByRole("button", { name: /Claude Sonnet 5.5/ })
+    expect(trigger.querySelector(".ui-mdpc__trigger-effort")?.textContent).toBe("均衡")
+    fireEvent.click(trigger)
 
     // Still renders all 4 unified tabs
     expect(screen.getAllByRole("tab")).toHaveLength(4)

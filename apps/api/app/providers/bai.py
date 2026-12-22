@@ -66,6 +66,21 @@ BAI_CHAT_PRICING: dict[str, dict[str, float]] = {
         "completion": 14.00,
         "cache_read": 0.175,
     },
+    "gpt-6.3-astra": {
+        "prompt": 8.00,
+        "completion": 40.00,
+        "cache_read": 0.40,
+    },
+    "gpt-6.2-astra": {
+        "prompt": 8.00,
+        "completion": 40.00,
+        "cache_read": 0.40,
+    },
+    "gpt-6.2-sol": {
+        "prompt": 2.00,
+        "completion": 10.00,
+        "cache_read": 0.10,
+    },
     "gemini-4-neon": {
         "prompt": 3.00,
         "completion": 15.00,
@@ -118,6 +133,39 @@ BAI_CHAT_CAPABILITIES: dict[str, ProviderCapabilities] = {
         supports_tool_result_images=True,
         understands_video_audio=False,
     ),
+    "gpt-6.3-astra": ProviderCapabilities(
+        supports_native_tools=True,
+        supports_json_schema=True,
+        reasoning_dialect="reasoning_content",
+        supports_constrained_decoding=False,
+        prompt_cache="passive_prefix",
+        supports_image_input=True,
+        supports_video_input=False,
+        supports_tool_result_images=True,
+        understands_video_audio=False,
+    ),
+    "gpt-6.2-astra": ProviderCapabilities(
+        supports_native_tools=True,
+        supports_json_schema=True,
+        reasoning_dialect="reasoning_content",
+        supports_constrained_decoding=False,
+        prompt_cache="passive_prefix",
+        supports_image_input=True,
+        supports_video_input=False,
+        supports_tool_result_images=True,
+        understands_video_audio=False,
+    ),
+    "gpt-6.2-sol": ProviderCapabilities(
+        supports_native_tools=True,
+        supports_json_schema=True,
+        reasoning_dialect="reasoning_content",
+        supports_constrained_decoding=False,
+        prompt_cache="passive_prefix",
+        supports_image_input=True,
+        supports_video_input=False,
+        supports_tool_result_images=True,
+        understands_video_audio=False,
+    ),
     "gemini-4-neon": ProviderCapabilities(
         supports_native_tools=True,
         supports_json_schema=True,
@@ -141,6 +189,13 @@ BAI_IMAGE_SIZE_MAP: dict[str, str] = {
 }
 
 BAI_IMAGE_PRICING: dict[str, dict[str, Any]] = {
+    "minimax-h3-image": {
+        "text_input_per_mtoken": 2.30,
+        "image_input_per_mtoken": 1.50,
+        "image_output_per_mtoken": 3.80,
+        "fallback_usd": 0.03,
+        "quote_range_usd": (0.02, 0.07),
+    },
     "gpt-image-2": {
         "text_input_per_mtoken": 5.00,
         "image_input_per_mtoken": 8.00,
@@ -151,6 +206,24 @@ BAI_IMAGE_PRICING: dict[str, dict[str, Any]] = {
 }
 
 BAI_VIDEO_PRICING: dict[str, dict[str, Any]] = {
+    "seedance-2.6": {
+        "video_output_per_mtoken": 11.70,
+        "video_with_input_per_mtoken": 7.00,
+        "fallback_usd_per_second": 0.18,
+        "quote_low_per_second": 0.12,
+        "quote_high_per_second": 0.36,
+        "allowed_durations": (4, 5, 6, 8),
+        "resolution": "720p",
+    },
+    "seedance-2.0": {
+        "video_output_per_mtoken": 7.00,
+        "video_with_input_per_mtoken": 4.30,
+        "fallback_usd_per_second": 0.11,
+        "quote_low_per_second": 0.07,
+        "quote_high_per_second": 0.22,
+        "allowed_durations": (4, 5, 6, 8),
+        "resolution": "720p",
+    },
     "seedance-2.0-mini": {
         "video_output_per_mtoken": 3.50,
         "video_with_input_per_mtoken": 2.10,
@@ -993,12 +1066,17 @@ async def generate_image(
         "model": chosen_model,
         "prompt": prompt,
         "size": size,
-        "quality": "high",
-        "output_format": "png",
-        "background": "opaque",
-        "moderation": "auto",
         "n": 1,
     }
+    if chosen_model.startswith("gpt-image"):
+        payload.update(
+            {
+                "quality": "high",
+                "output_format": "png",
+                "background": "opaque",
+                "moderation": "auto",
+            }
+        )
     async with _pooled_client() as client:
         response = await client.post(
             f"{root}/images/generations",

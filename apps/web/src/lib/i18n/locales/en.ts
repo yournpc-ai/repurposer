@@ -491,6 +491,9 @@ const en = {
       claudeSonnet55: "Balanced craft & storytelling",
       claudeOpus55: "Flagship depth & nuance",
       gpt52: "Frontier reasoning all-rounder",
+      gpt63Astra: "Flagship reasoning & visual direction",
+      gpt62Astra: "Deep multi-step creative reasoning",
+      gpt62Sol: "Fast balanced everyday editing",
       gemini4Neon: "Sharp multimodal direction",
       m4: "Complex creative work",
       extended: "Extended thinking",
@@ -504,6 +507,7 @@ const en = {
       music: "Music",
       video: "Video",
       voice: "Narration",
+      asr: "Transcription",
       image: "Image",
       cloudGroup: "Cloud",
       cliGroup: "Local subscription",
@@ -539,9 +543,21 @@ const en = {
           desc: "Cinematic motion & steady framing",
           caption: "768P · 5–6s · Steady video clips",
         },
+        seedance26: {
+          desc: "Flagship cinema lighting & synced audio",
+          caption: "Flagship · 720P–4K · Native audio",
+        },
+        seedance20: {
+          desc: "Best value · Steady motion & camera control",
+          caption: "Default value · 720P/1080P · Native audio",
+        },
         seedance20Mini: {
-          desc: "Native audio-synced video",
-          caption: "720P · 4–8s · Native audio track",
+          desc: "Most economical · Fast audio-synced clips",
+          caption: "Budget · 720P · 4–8s · Native audio",
+        },
+        minimaxH3Image: {
+          desc: "Native hi-res stills & multi-ref editing",
+          caption: "Default stills · Hi-res & multi-reference",
         },
         image01: {
           desc: "Fast stills & subject reference",
@@ -552,8 +568,12 @@ const en = {
           caption: "High detail · Strong typography",
         },
         minimalUnderscoreV3: {
-          desc: "Programmatic ambient underscore",
-          caption: "0 credits · Code synthesis",
+          desc: "Rookie built-in programmatic underscore",
+          caption: "0 credits · Built-in local synthesis",
+        },
+        fasterWhisper: {
+          desc: "Rookie built-in speech & caption alignment",
+          caption: "0 credits · Self-hosted local ASR",
         },
         music30: {
           desc: "Full arrangement & mood scoring",

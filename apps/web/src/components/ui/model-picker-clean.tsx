@@ -88,6 +88,8 @@ export type ModelPickerProps = {
   effort?: ModelEffort;
   defaultEffort?: ModelEffort;
   onEffortChange?: (effort: ModelEffort) => void;
+  /** Optional concise thinking-depth label displayed beside the model name on the trigger button */
+  effortLabel?: string;
   /** Controlled open state of the menu */
   open?: boolean;
   defaultOpen?: boolean;
@@ -319,6 +321,7 @@ export function ModelPicker({
   "data-tour": tour,
   effort,
   defaultEffort = "medium",
+  effortLabel,
   open,
   defaultOpen = false,
   onOpenChange,
@@ -788,6 +791,9 @@ export function ModelPicker({
         <span className="ui-mdpc__name" title={chosen?.name}>
           <Swap id={chosen?.id ?? "none"}>{chosen?.name ?? t("composer.modelPicker.title")}</Swap>
         </span>
+        {effortLabel ? (
+          <span className="ui-mdpc__trigger-effort">{effortLabel}</span>
+        ) : null}
         <ChevronIcon />
       </button>
 
@@ -1102,6 +1108,7 @@ const css = /* css */ `
 .ui-mdpc__trigger { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 6px 0 6px; border-radius: calc(var(--aui-radius, 7px) - 1px); font-weight: 500; color: var(--ui-mdpc-text); white-space: nowrap; transition: background-color 160ms ease, color 160ms ease; }
 .ui-mdpc__trigger:hover, .ui-mdpc[data-open] .ui-mdpc__trigger { background: var(--ui-mdpc-wash); color: var(--ui-mdpc-ink); }
 .ui-mdpc__name { display: grid; min-width: 0; }
+.ui-mdpc__trigger-effort { flex: none; font-weight: 400; color: var(--ui-mdpc-muted); white-space: nowrap; }
 .ui-mdpc__chevron { margin-left: -2px; color: var(--ui-mdpc-icon); transition: transform 300ms var(--ui-mdpc-ease); }
 .ui-mdpc[data-open] .ui-mdpc__trigger .ui-mdpc__chevron { transform: rotate(180deg); }
 

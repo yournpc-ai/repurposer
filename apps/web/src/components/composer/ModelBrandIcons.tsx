@@ -1,5 +1,6 @@
 import { useId } from "react"
 
+import { LogoMark } from "@/components/LogoMark"
 import { ClaudeMark, OpenAiMark } from "@/components/settings/AgentBrandIcons"
 import { cn } from "@/lib/utils"
 
@@ -9,6 +10,8 @@ export type ModelBrand =
   | "openai"
   | "deepseek"
   | "minimax"
+  | "seedance"
+  | "rookie"
   | "antigravity"
   | "generic"
 
@@ -47,6 +50,17 @@ export function detectModelBrand(
   if (text.includes("minimax")) {
     return "minimax"
   }
+  if (text.includes("seedance") || text.includes("bytedance")) {
+    return "seedance"
+  }
+  if (
+    text.includes("minimal-underscore") ||
+    text.includes("faster-whisper") ||
+    text.includes("whisper") ||
+    text.includes("rookie")
+  ) {
+    return "rookie"
+  }
   if (text.includes("orchestrator") || text.includes("antigravity")) {
     return "antigravity"
   }
@@ -57,6 +71,8 @@ export function detectModelBrand(
   if (provider === "openai") return "openai"
   if (provider === "deepseek") return "deepseek"
   if (provider === "minimax") return "minimax"
+  if (provider === "seedance" || provider === "bytedance") return "seedance"
+  if (provider === "rookie" || provider === "programmatic" || provider === "self-hosted") return "rookie"
   if (provider === "agy" || provider === "antigravity") return "antigravity"
 
   return "generic"
@@ -176,6 +192,23 @@ export function MiniMaxBrandMark({ className }: IconProps) {
   )
 }
 
+/** ByteDance Seed / Seedance official 4-bar blue-to-turquoise vector mark. */
+export function SeedanceBrandMark({ className }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={cn("size-3.5 shrink-0", className)}
+      aria-hidden="true"
+    >
+      <path fill="#325AB4" d="M1.2 3.2l3.8 1v15.6l-3.8 1V3.2Z" />
+      <path fill="#3C8CFF" d="M7.2 10.9l3.8 1v8.4l-3.8 1V10.9Z" />
+      <path fill="#00C8D2" d="M13.2 8.2l3.8 1v9.5l-3.8-1V8.2Z" />
+      <path fill="#78E6DC" d="M19.2 2.2l3.8 1v17.6l-3.8 1V2.2Z" />
+    </svg>
+  )
+}
+
 /** Antigravity / Orchestrator stylized upward chevron-orbit mark. */
 export function AntigravityBrandMark({ className }: IconProps) {
   const uid = useId().replace(/:/g, "")
@@ -224,6 +257,10 @@ export function ModelBrandIcon({
       return <DeepSeekBrandMark className={className} />
     case "minimax":
       return <MiniMaxBrandMark className={className} />
+    case "seedance":
+      return <SeedanceBrandMark className={className} />
+    case "rookie":
+      return <LogoMark className={cn("size-3.5 rounded-[3px]", className)} />
     case "antigravity":
       return <AntigravityBrandMark className={className} />
     default:

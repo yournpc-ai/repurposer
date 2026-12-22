@@ -101,14 +101,17 @@ class Settings(BaseSettings):
     # Empty key keeps b.ai models hidden and disables b.ai routing.
     bai_api_key: str = Field(default="", repr=False)
     bai_base_url: str = "https://api.b.ai/v1"
-    bai_image_model: str = "gpt-image-2"
-    bai_video_model: str = "seedance-2.0-mini"
+    bai_image_model: str = "minimax-h3-image"
+    bai_image_models: tuple[str, ...] = ("minimax-h3-image", "gpt-image-2")
+    bai_video_model: str = "seedance-2.0"
+    bai_video_models: tuple[str, ...] = ("seedance-2.6", "seedance-2.0", "seedance-2.0-mini")
     bai_chat_models: tuple[str, ...] = (
-        "deepseek-v4.1-flash",
-        "claude-sonnet-5.5",
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
         "claude-opus-5.5",
-        "gpt-5.2",
-        "gemini-4-neon",
+        "claude-sonnet-5.5",
+        "deepseek-v4.1-flash",
     )
     deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"

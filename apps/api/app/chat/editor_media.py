@@ -306,6 +306,7 @@ async def _visual_requests(db, project, opening, name, shots):
 
 def _visual_question(params, estimate, zh):
     from app.chat.activity import sanitize_focus_text
+    from app.providers.bai import is_bai_video_model
 
     lines = []
     for index, (shot, price) in enumerate(zip(params["shots"], estimate.per_task, strict=True), 1):
@@ -332,7 +333,7 @@ def _visual_question(params, estimate, zh):
                 else shot["scene"]["source"].get("model", "image-01")
             )
         )
-        res_label = "720P" if model == "seedance-2.0-mini" else "768P"
+        res_label = "720P" if is_bai_video_model(model) else "768P"
         spec = (
             f"{model} · {shot['duration']}s · {shot['ratio']} · {res_label}"
             if "duration" in shot
