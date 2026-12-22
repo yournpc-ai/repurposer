@@ -640,11 +640,16 @@ export function ComposerModelPicker({
       onEffortChange(lvl)
     }
 
+    const segmentedEfforts = canToggleThinking ? nonLowEfforts : (allowed ?? [])
+    const showSegmented = canToggleThinking
+      ? isThinkingOn && segmentedEfforts.length > 1
+      : segmentedEfforts.length > 1
+
     return (
       <div
         role="region"
         aria-label={meta.name}
-        className="w-[268px] select-none rounded-2xl border border-subtle bg-popover p-3.5 text-popover-foreground shadow-[0_12px_36px_rgba(0,0,0,0.2)]"
+        className="w-[264px] select-none rounded-[10px] border border-border/80 bg-popover p-3 text-popover-foreground shadow-[0_10px_28px_-8px_rgba(0,0,0,0.16),0_1px_2px_rgba(0,0,0,0.06)]"
       >
         <div className="space-y-2.5">
           <div>
@@ -659,12 +664,12 @@ export function ComposerModelPicker({
                   {meta.name}
                 </span>
               </span>
-              <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              <span className="shrink-0 rounded-[5px] bg-foreground/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                 {meta.sourceLabel}
               </span>
             </div>
             {meta.description ? (
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
                 {meta.description}
               </p>
             ) : null}
@@ -703,9 +708,9 @@ export function ComposerModelPicker({
                       applyEffort(clampEffortToAllowed(lastExtended.current, nonLowEfforts))
                     }
                   }}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-1 py-0.5 text-[11px] text-foreground outline-none transition-colors hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-foreground/40"
+                  className="flex w-full items-center justify-between gap-2 rounded-[5px] py-0.5 text-[11px] text-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-foreground/40"
                 >
-                  <span className="font-medium text-foreground/90">
+                  <span className="font-medium text-foreground">
                     {t("composer.modelPicker.extended")}
                   </span>
                   <span
@@ -723,32 +728,34 @@ export function ComposerModelPicker({
                     />
                   </span>
                 </button>
-              ) : null}
-
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                  <span className="text-muted-foreground">
-                    {t("composer.reasoningEffort.title")}
-                  </span>
-                  <span className="font-medium text-foreground">
-                    {t(`composer.reasoningEffort.options.${effective}.label`)}
-                  </span>
+              ) : (
+                <div className="text-[11px] font-medium text-muted-foreground">
+                  {t("composer.reasoningEffort.title")}
                 </div>
+              )}
+
+              {showSegmented ? (
                 <div
-                  className="grid gap-0.5 rounded-lg bg-foreground/[0.05] p-0.5"
-                  style={{ gridTemplateColumns: `repeat(${allowed.length}, minmax(0, 1fr))` }}
+                  role="radiogroup"
+                  aria-label={t("composer.reasoningEffort.title")}
+                  className="grid gap-0.5 rounded-[6px] bg-foreground/[0.045] p-0.5 ring-1 ring-inset ring-foreground/[0.06]"
+                  style={{
+                    gridTemplateColumns: `repeat(${segmentedEfforts.length}, minmax(0, 1fr))`,
+                  }}
                 >
-                  {allowed.map((lvl) => {
+                  {segmentedEfforts.map((lvl) => {
                     const active = effective === lvl
                     return (
                       <button
                         key={lvl}
                         type="button"
+                        role="radio"
+                        aria-checked={active}
                         onClick={() => applyEffort(lvl)}
                         className={cn(
-                          "rounded-md py-1 text-center text-[10.5px] font-medium outline-none transition-colors focus:outline-none",
+                          "rounded-[4.5px] py-1 text-center text-[11px] font-medium outline-none transition-colors focus:outline-none",
                           active
-                            ? "bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.14)]"
+                            ? "bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-foreground/[0.08]"
                             : "text-muted-foreground hover:text-foreground",
                         )}
                       >
@@ -757,7 +764,7 @@ export function ComposerModelPicker({
                     )
                   })}
                 </div>
-              </div>
+              ) : null}
             </div>
           ) : null}
 

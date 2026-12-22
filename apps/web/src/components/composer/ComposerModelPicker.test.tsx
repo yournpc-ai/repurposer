@@ -387,8 +387,9 @@ describe("ComposerModelPicker", () => {
     expect(flyout.textContent).toContain("$18 / 1M")
     expect(screen.getByRole("switch", { name: "增强思考" }).getAttribute("aria-checked")).toBe("true")
 
-    // Clicking an effort pill selects the hovered model and updates effort
-    fireEvent.click(screen.getByRole("button", { name: "极限" }))
+    // Clicking an effort pill selects the hovered model and updates effort (and "极速" isn't duplicated alongside the switch)
+    expect(screen.queryByRole("radio", { name: "极速" })).toBeNull()
+    fireEvent.click(screen.getByRole("radio", { name: "极限" }))
     expect(selectModel).toHaveBeenCalledWith("gpt-5.2")
     expect(onEffortChange).toHaveBeenCalledWith("max")
 
@@ -479,7 +480,9 @@ describe("ComposerModelPicker", () => {
     expect(flyout.textContent).toContain("Claude Code 额度")
     expect(flyout.textContent).toContain("剩余 72%")
     expect(flyout.textContent).toContain("0 积分")
-    expect(screen.queryByRole("button", { name: "极限" })).toBeNull()
+    expect(screen.queryByRole("radio", { name: "极限" })).toBeNull()
+    expect(screen.getByRole("radio", { name: "均衡" })).toBeTruthy()
+    expect(screen.getByRole("radio", { name: "深度" })).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "重新扫描" }))
     expect(refreshLocalModels).toHaveBeenCalledWith(true)
   })
