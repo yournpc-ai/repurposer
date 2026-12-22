@@ -1,5 +1,6 @@
 import type { FrameOverrides } from "@rookie/html-runtime-contract";
 import { deriveTextParts, evaluateAnimation, type VideoAnimation, type VideoClip, type VideoSpec } from "@rookie/video-spec";
+import { programUsesHeavy3D } from "./programs/heavy3d";
 
 // The browser and the export planner must agree about which layers participate,
 // including sources drawn only through a track matte.
@@ -39,18 +40,18 @@ function unchanged(animations: VideoAnimation[], local: number, fps: VideoSpec["
 }
 
 const DYNAMIC_PROGRAM_JS_RE =
-  /\b(?:localTime|localFrame|localProgress|localDuration|localDurationFrames|durationFrames|time|frame|progress|duration|fps|elapsed|Date|performance|requestAnimationFrame|setInterval|setTimeout|motion|three|THREE|d3|roughjs|libs|audio|rms|speechActive|assets|assetMeta|videos)\b|\bMath\s*\.\s*random\b/;
+  /\b(?:localTime|localFrame|localProgress|localDuration|localDurationFrames|durationFrames|time|frame|progress|duration|fps|elapsed|Date|performance|requestAnimationFrame|setInterval|setTimeout|motion|three|THREE|RoomEnvironment|WebGLRenderer|getThreeRenderer|createStudioEnv|d3|roughjs|libs|audio|rms|speechActive|assets|assetMeta|videos)\b|\bMath\s*\.\s*random\b/;
 const DYNAMIC_PROGRAM_MARKUP_RE =
-  /@keyframes\b|\b(?:animate|animateTransform|animateMotion|animateColor|animation|transition|video)\b|data-video-slot/i;
+  /@keyframes\b|\b(?:animate|animateTransform|animateMotion|animateColor|animation|transition|video|canvas)\b|data-video-slot/i;
 
 /**
- * Conservative static analyzer for ProgramObject sources.
- * Only HTML/SVG programs that reference no time, frame, progress, randomness,
- * audio-reactivity, animation, or external asset/media APIs qualify.
+ * Conservative static analyzer for unified HTML stage ProgramObject sources.
+ * Only programs that reference no clock, randomness, audio-reactivity, canvas/WebGL,
+ * animation, or external asset/media APIs qualify.
  */
-export function isStaticProgramSource(source: string, programKind: string): boolean {
-  if (programKind !== "html" && programKind !== "svg") return false;
+export function isStaticProgramSource(source: string): boolean {
   if (!source) return false;
+  if (programUsesHeavy3D(source)) return false;
   return !DYNAMIC_PROGRAM_JS_RE.test(source) && !DYNAMIC_PROGRAM_MARKUP_RE.test(source);
 }
 
@@ -93,7 +94,7 @@ export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: numbe
       if (object.kind === "video" && !current.some(row => row.clip_id === clip_id)) return false;
       if (object.kind === "image" && !stillImages.has(clip.source!.digest)) return false;
       if ("color_grade" in object && object.color_grade?.grain) return false;
-      if (object.kind === "text" && (object.style.finish === "neon" || frame <= motionEnds.get(clip_id)!)) return false;
+      if (object.kind === "text" && frame <= motionEnds.get(clip_id)!) return false;
       // Without an explicit progress animation the primitive uses elapsed clip time.
       if (primitives?.mask && !clip.animations.some(a => a.property === "mask.progress" && a.target_text_part_id === null)) return false;
       if (!unchanged(clip.animations, frame - clip.start_frame, spec.fps)) return false;

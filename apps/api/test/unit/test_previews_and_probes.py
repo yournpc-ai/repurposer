@@ -264,7 +264,7 @@ def test_scrub_preserves_program_clip_clock():
     content = two_scene_content()
     window = content.scenes[1].range
     source = "export function render(ctx) { return String(ctx.localFrame) }"
-    obj = ProgramObject(kind="program", object_id="drawing", program_kind="html", source=source,
+    obj = ProgramObject(kind="program", object_id="drawing", source=source,
                         sha256=hashlib.sha256(source.encode()).hexdigest(), layout=LayoutBox(x=0, y=0, width=100, height=100))
     content.timeline.tracks.append(Track(track_id="graphics", kind="visual", role="overlay", order=88, clips=[
         Clip(clip_id="graphic", scene_id="scn_second", range=window, object=obj)]))

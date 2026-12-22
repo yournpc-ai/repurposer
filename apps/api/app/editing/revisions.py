@@ -28,7 +28,9 @@ from app.editing.edits import (
 )
 from app.editing.schemas import (
     Animation,
+    AudioDuckMode,
     AudioObject,
+    AudioTone,
     Clip,
     ClipSource,
     VersionSettings,
@@ -218,7 +220,17 @@ def music_clips_for_window(
     source_ticks: int, id_stem: str, gain_db: float,
     fade_in_seconds: float | None, fade_out_seconds: float | None,
     source_start_ticks: int = 0,
+    loop: bool = True,
+    pan: float = 0.0,
+    pitch_semitones: float = 0.0,
+    tone: AudioTone = "none",
+    duck_mode: AudioDuckMode | None = None,
 ) -> list[Clip]:
+    """Build a single clean audio clip for music/ambience windows.
+
+    Uses native ``AudioObject.loop=True`` instead of fragmenting long beds into
+    multiple ``clp_xxx_2`` / ``clp_xxx_3`` slices.
+    """
     rate = settings.timebase
     frame_clock = (rate, settings.fps.num, settings.fps.den)
     frame_ticks = frames_to_ticks(1, *frame_clock)
@@ -231,49 +243,49 @@ def music_clips_for_window(
     first_out_ticks = source_ticks_to_output_ticks(first_source_ticks, rate)
     if first_out_ticks < max(1, frame_ticks):
         raise ValueError("Remaining music duration after source_start_seconds must span at least one output frame.")
+    if ticks_to_frames(start, *frame_clock) >= ticks_to_frames(end, *frame_clock):
+        raise ValueError("Music clip must span at least one output frame.")
 
-    # Build slice boundaries: first slice starts at source_start_ticks; any wrapped tail restarts at 0.
-    cuts: list[int] = [start]
-    cursor = start + first_out_ticks
-    while cursor < end:
-        cuts.append(cursor)
-        cursor += loop_ticks
-    cuts.append(end)
-    # Leave the tail a visible frame if an almost-exact multiple collapses its last cut.
-    if len(cuts) > 2 and ticks_to_frames(cuts[-2], *frame_clock) == ticks_to_frames(end, *frame_clock):
-        min_prev = cuts[-3] + frame_ticks if len(cuts) >= 3 else start + frame_ticks
-        cuts[-2] = max(min_prev, cuts[-2] - frame_ticks)
-
-    clips = []
-    for index, (left, right) in enumerate(zip(cuts, cuts[1:])):
-        if ticks_to_frames(left, *frame_clock) >= ticks_to_frames(right, *frame_clock):
-            raise ValueError("Each music slice must span an output frame.")
-        slice_src_start = source_start_ticks if index == 0 else 0
-        slice_cap = first_source_ticks if index == 0 else source_ticks
-        slice_out_cap = first_out_ticks if index == 0 else loop_ticks
-        used_src = (
-            slice_cap
-            if right - left == slice_out_cap
-            else min(slice_cap, output_ticks_to_source_ticks(right - left, rate))
-        )
-        stem = id_stem if index == 0 else f"{id_stem}_{index + 1}"
-        gain = build_audio_gain_animation(
-            object_id=f"obj_{stem}", clip_start_ticks=left, clip_end_ticks=right,
-            timebase=rate, fps_num=settings.fps.num, fps_den=settings.fps.den,
-            fade_in_seconds=fade_in_seconds if left == start else None,
-            fade_out_seconds=fade_out_seconds if right == end else None,
-        )
-        clips.append(Clip(
-            clip_id=f"clp_{stem}", range=TimeRange(start=left, end=right),
+    needed_source_ticks = output_ticks_to_source_ticks(end - start, rate)
+    if loop:
+        source_end = source_ticks if needed_source_ticks > first_source_ticks else (source_start_ticks + needed_source_ticks)
+    else:
+        if needed_source_ticks > first_source_ticks:
+            raise ValueError("Only looping audio can extend past its recording duration.")
+        source_end = source_start_ticks + needed_source_ticks
+    object_id = f"obj_{id_stem}"
+    gain = build_audio_gain_animation(
+        object_id=object_id,
+        clip_start_ticks=start,
+        clip_end_ticks=end,
+        timebase=rate,
+        fps_num=settings.fps.num,
+        fps_den=settings.fps.den,
+        fade_in_seconds=fade_in_seconds,
+        fade_out_seconds=fade_out_seconds,
+    )
+    return [
+        Clip(
+            clip_id=f"clp_{id_stem}",
+            range=TimeRange(start=start, end=end),
             source=ClipSource(
                 snapshot_id=source_id,
                 snapshot_digest=digest,
-                source_range=TimeRange(start=slice_src_start, end=slice_src_start + used_src),
+                source_range=TimeRange(start=source_start_ticks, end=source_end),
             ),
-            object=AudioObject(kind="audio", object_id=f"obj_{stem}", gain_db=gain_db),
+            object=AudioObject(
+                kind="audio",
+                object_id=object_id,
+                gain_db=gain_db,
+                loop=loop,
+                pan=pan,
+                pitch_semitones=pitch_semitones,
+                tone=tone,
+                duck_mode=duck_mode,
+            ),
             animations=[Animation.model_validate(gain)] if gain else [],
-        ))
-    return clips
+        )
+    ]
 
 
 def build_audio_gain_animation(
@@ -286,13 +298,12 @@ def build_audio_gain_animation(
     fps_den: int,
     fade_in_seconds: float | None = None,
     fade_out_seconds: float | None = None,
-    duck_windows: list[dict[str, float]] | None = None,
 ) -> dict[str, Any] | None:
     """Build one frame-safe piecewise linear `audio.gain` Animation dict.
 
-    Evaluates fade-in, fade-out, and optional timeline-second ducking windows
-    at deduplicated integer-frame breakpoints so keyframes never collapse on
-    quantization and always stay inside [0.0, 1.0].
+    Evaluates fade-in and fade-out at deduplicated integer-frame breakpoints so
+    keyframes never collapse on quantization and always stay inside [0.0, 1.0].
+    Routine speech ducking is handled automatically by four-bus-v2.
     """
     from app.editing.timing import frames_to_ticks, ticks_to_frames
 
@@ -304,19 +315,7 @@ def build_audio_gain_animation(
     fade_in_ticks = min(fade_in_ticks, dur_ticks)
     fade_out_ticks = min(fade_out_ticks, dur_ticks)
 
-    ducks: list[tuple[int, int, int, float]] = []
-    for win in duck_windows or []:
-        s_abs = seconds_to_ticks(float(win["start_seconds"]), timebase)
-        e_abs = seconds_to_ticks(float(win["end_seconds"]), timebase)
-        s_loc = max(0, min(dur_ticks, s_abs - clip_start_ticks))
-        e_loc = max(0, min(dur_ticks, e_abs - clip_start_ticks))
-        if e_loc <= s_loc:
-            continue
-        ramp = max(1, seconds_to_ticks(float(win.get("ramp_seconds", 0.25)), timebase))
-        mult = max(0.0, min(1.0, 10.0 ** (float(win.get("duck_db", -6.0)) / 20.0)))
-        ducks.append((s_loc, e_loc, ramp, mult))
-
-    if fade_in_ticks == 0 and fade_out_ticks == 0 and not ducks:
+    if fade_in_ticks == 0 and fade_out_ticks == 0:
         return None
 
     max_frame = ticks_to_frames(dur_ticks, timebase, fps_num, fps_den)
@@ -340,13 +339,6 @@ def build_audio_gain_animation(
         raw_points.add(eff_fade_in)
     if eff_fade_out > 0:
         raw_points.add(max(0, dur_ticks - eff_fade_out))
-    for s_loc, e_loc, ramp, _ in ducks:
-        raw_points.update({
-            max(0, s_loc - ramp),
-            s_loc,
-            e_loc,
-            min(dur_ticks, e_loc + ramp),
-        })
 
     def eval_envelope(t: int) -> float:
         g = 1.0
@@ -355,22 +347,6 @@ def build_audio_gain_animation(
         if eff_fade_out > 0 and t > dur_ticks - eff_fade_out:
             rem = dur_ticks - t
             g *= max(0.0, min(1.0, rem / eff_fade_out))
-        if ducks:
-            duck_mult = 1.0
-            for s_loc, e_loc, ramp, mult in ducks:
-                if s_loc <= t <= e_loc:
-                    local = mult
-                elif s_loc - ramp < t < s_loc:
-                    u = (t - (s_loc - ramp)) / ramp
-                    local = 1.0 + (mult - 1.0) * u
-                elif e_loc < t < e_loc + ramp:
-                    u = (t - e_loc) / ramp
-                    local = mult + (1.0 - mult) * u
-                else:
-                    local = 1.0
-                if local < duck_mult:
-                    duck_mult = local
-            g *= duck_mult
         return round(max(0.0, min(1.0, g)), 4)
 
     # Snap breakpoints to unique quantized frames inside [0, dur_ticks]
@@ -401,7 +377,10 @@ def build_audio_gain_animation(
 
 def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_id, object_id,
                     scene_id, start, end, source_start, source_end, gain_db,
-                    fade_in_seconds: float | None = None, fade_out_seconds: float | None = None):
+                    fade_in_seconds: float | None = None, fade_out_seconds: float | None = None,
+                    loop: bool = False, pan: float = 0.0, pitch_semitones: float = 0.0,
+                    tone: AudioTone = "none", duck_mode: AudioDuckMode | None = None,
+                    playback_rate: float = 1.0, preserve_pitch: bool = True):
     ops: list[Op] = []
     if source_id not in {binding.snapshot_id for binding in content.sources}:
         ops.append(BindSource(op="bind_source", snapshot_id=source_id))
@@ -433,28 +412,38 @@ def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_i
         if (fade_in_seconds is not None or fade_out_seconds is not None)
         else None
     )
+    clip_payload: dict[str, Any] = {
+        "clip_id": clip_id,
+        "range": {"start": start, "end": end},
+        "scene_id": scene_id,
+        "source": {
+            "snapshot_id": str(source_id),
+            "snapshot_digest": source_digest,
+            "source_range": {
+                "start": source_start,
+                "end": source_end,
+            },
+        },
+        "object": AudioObject(
+            kind="audio",
+            object_id=object_id,
+            gain_db=gain_db,
+            loop=loop,
+            pan=pan,
+            pitch_semitones=pitch_semitones,
+            tone=tone,
+            duck_mode=duck_mode,
+        ).model_dump(mode="json"),
+        "animations": [gain_anim] if gain_anim else [],
+    }
+    if playback_rate != 1.0:
+        clip_payload["playback_rate"] = playback_rate
+    if not preserve_pitch:
+        clip_payload["preserve_pitch"] = False
     ops.append(AddClip(
         op="add_clip",
         track_id=track_id,
-        clip={
-            "clip_id": clip_id,
-            "range": {"start": start, "end": end},
-            "scene_id": scene_id,
-            "source": {
-                "snapshot_id": str(source_id),
-                "snapshot_digest": source_digest,
-                "source_range": {
-                    "start": source_start,
-                    "end": source_end,
-                },
-            },
-            "object": AudioObject(
-                kind="audio",
-                object_id=object_id,
-                gain_db=gain_db,
-            ).model_dump(mode="json"),
-            "animations": [gain_anim] if gain_anim else [],
-        },
+        clip=clip_payload,
     ))
     return ops
 
@@ -830,10 +819,10 @@ def _text_appearance(
         style["background_padding"] = background_padding
     elif (background or background_mode) and not any(style.get("background_padding", ())):
         mode = style.get("background_mode", "box")
-        if mode in ("pill", "line", "box"):
-            style["background_padding"] = {"pill": (20, 10), "line": (20, 8), "box": (18, 10)}[mode]
+        if mode in ("pill", "box"):
+            style["background_padding"] = {"pill": (20, 10), "box": (18, 10)}[mode]
             if not style.get("background_radius"):
-                style["background_radius"] = {"pill": 10, "line": 4, "box": 0}[mode]
+                style["background_radius"] = {"pill": 10, "box": 0}[mode]
     if background_radius is not None:
         style["background_radius"] = background_radius
     style.update({k: v for k, v in typography.items() if v is not None})
@@ -1312,9 +1301,11 @@ def insert_text_ops(
     word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
     post_process_bypass: bool = False,
     parent_clip_id: str | None = None,
+    z: float = 0.0,
     rotate_x: float = 0.0,
     rotate_y: float = 0.0,
     perspective: float = 1200.0,
+    blur_px: float | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a direct native TextObject clip."""
     eff_position = position or ("bottom" if role == "caption" else "center")
@@ -1340,8 +1331,10 @@ def insert_text_ops(
         align=align,
         secondary_line_scale=secondary_line_scale,
     )
-    text_kwargs["transform"] = Transform(rotation=rotation or 0.0, rotate_x=rotate_x,
+    text_kwargs["transform"] = Transform(rotation=rotation or 0.0, z=z, rotate_x=rotate_x,
                                          rotate_y=rotate_y, perspective=perspective)
+    if blur_px:
+        text_kwargs["blur_px"] = blur_px
     if post_process_bypass:
         text_kwargs["post_process_bypass"] = True
     clip = Clip(
@@ -1415,9 +1408,11 @@ def insert_aligned_captions_ops(
     secondary_line_scale: float | None = None,
     post_process_bypass: bool = False,
     parent_clip_id: str | None = None,
+    z: float = 0.0,
     rotate_x: float = 0.0,
     rotate_y: float = 0.0,
     perspective: float = 1200.0,
+    blur_px: float | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a full derived caption track from aligned audio/speech cues."""
     if not cues:
@@ -1449,8 +1444,10 @@ def insert_aligned_captions_ops(
         align=align,
         secondary_line_scale=secondary_line_scale,
     )
-    text_kwargs["transform"] = Transform(rotation=rotation or 0.0, rotate_x=rotate_x,
+    text_kwargs["transform"] = Transform(rotation=rotation or 0.0, z=z, rotate_x=rotate_x,
                                          rotate_y=rotate_y, perspective=perspective)
+    if blur_px:
+        text_kwargs["blur_px"] = blur_px
     eff_highlight = _karaoke_highlight(content.settings, highlight_color) if karaoke else None
 
     clips: list[Clip] = []
@@ -1546,6 +1543,7 @@ def edit_text_ops(
     word_timings_by_clip: dict[str, list[dict[str, Any]]] | None = None,
     post_process_bypass: bool | None = None,
     parent_clip_id: str | None = None,
+    blur_px: float | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to update text content, style, preset, or position.
 
@@ -1599,6 +1597,7 @@ def edit_text_ops(
             rotation,
             parent_clip_id,
             post_process_bypass,
+            blur_px,
         )
     ) or clear_background or bool(treatment)
     if not has_change:
@@ -1795,6 +1794,8 @@ def edit_text_ops(
             obj_updates["transform"] = base_tf.model_copy(update={"rotation": rotation})
         if post_process_bypass is not None:
             obj_updates["post_process_bypass"] = post_process_bypass
+        if blur_px is not None:
+            obj_updates["blur_px"] = blur_px if blur_px > 0 else None
 
         updated_obj = TextObject.model_validate({**obj.model_dump(), **obj_updates})
         had_karaoke = any(a.animation_id.startswith("karaoke_") for a in clip.animations)

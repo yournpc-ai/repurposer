@@ -38,8 +38,8 @@ Immediately inspect any uploaded photos/clips (via `prepare_video_materials`—a
 2. **Your 2026 Story & Personal Sign-Off (100% English)**:
    - For Story Montage / Year-in-Review: Guide the user to share **2–4 personal beats, places, or an emotional theme from their year** (plus any humor/stats if doing Story Journal) AND their **recipient/sender sign-off**—always provide a warm ready-to-use default (e.g., *"Four seasons of detours, warm cafés, long roads, and coming home for Christmas · Love, Alex & Mia"*) so even a blank-minded user can confirm effortlessly!
    - For Holiday Cards: Recipient & sender sign-off (e.g., `For Mia · From Alex`), headline/year (`Merry Christmas & Happy 2027`), and optional 1-line wish.
-3. **Curated European Holiday Score (`audio_ref`)**:
-   - Attach inline playable `audio_ref: {kind: "music", id}` for all 4 tracks from `search_music(query="christmas")` so the user can audition inline.
+3. **Curated European Holiday Score (dedicated `input_kind="music"` item, `slot="music"`)**:
+   - Place music audition in its **own dedicated `input_kind="music"` item** (never mixed into a visual `choice` question), attaching `audio_ref: {kind: "music", id}` for the matching tracks from `search_music(query="christmas")`. Critically note if none of the curated tracks match the user's exact mood, and always include a non-audio **Custom Original Score** (`generate_music`) option alongside the curated tracks (recommending it when the stock options fall short).
 4. **Aspect Ratio & Length** *(only if not already specified)*:
    - `16:9` widescreen (16–18s, family TV / WhatsApp / interactive `/s/` envelope share page) vs `9:16` vertical (15–18s, Reels / Shorts / Stories).
 

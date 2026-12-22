@@ -24,7 +24,6 @@ from app.editing.schemas import (
     CompositionContent,
     ImageObject,
     ProgramObject,
-    ShapeObject,
     CaptionDerivation,
     SourceCaptionDerivation,
     SpeechObject,
@@ -156,7 +155,7 @@ def _validate_clip_source(
 ) -> None:
     obj = clip.object
     src = clip.source
-    if isinstance(obj, (TextObject, ShapeObject, AdjustmentObject, ProgramObject)):
+    if isinstance(obj, (TextObject, AdjustmentObject, ProgramObject)):
         if src is not None:
             _fail(problems, f"clip {clip.clip_id}: {obj.kind} objects take no media source")
         if isinstance(obj, ProgramObject):
@@ -178,7 +177,7 @@ def _validate_clip_source(
                         f"clip {clip.clip_id}: video_slot {slot.name!r} requires a video snapshot, got {slot_facts.get('kind')!r}",
                     )
             return
-        if isinstance(obj, (ShapeObject, AdjustmentObject)):
+        if isinstance(obj, AdjustmentObject):
             return
         if obj.segmentation_version != SEGMENTATION_VERSION:
             _fail(problems, f"clip {clip.clip_id}: unsupported text segmentation version")
@@ -283,6 +282,8 @@ def _validate_clip_source(
             source_len = source_ticks_to_output_ticks(
                 src.source_range.duration, content.settings.timebase
             )
+        if isinstance(obj, AudioObject) and obj.loop:
+            return
         if clip.playback_rate == 1.0:
             if source_len != clip.range.duration:
                 _fail(
@@ -342,25 +343,14 @@ def _validate_animation(
             f"animation {anim.animation_id}: target {anim.target_object_id} is not an object "
             f"of its owning clip {clip.clip_id} (cross-clip targets never resolve)",
         )
-    if anim.property == "audio.gain" and not isinstance(obj, (AudioObject, SpeechObject, VideoObject)):
-        _fail(problems, f"animation {anim.animation_id}: audio.gain on a non-audio object")
-    if anim.property == "path.reveal":
-        if not isinstance(obj, ShapeObject) or obj.shape != "path" or not obj.path:
-            _fail(
-                problems,
-                f"animation {anim.animation_id}: path.reveal requires a path shape with non-empty path data",
-            )
-        if anim.text_part is not None or anim.narration_anchor is not None:
-            _fail(
-                problems,
-                f"animation {anim.animation_id}: path.reveal accepts only whole-object targets",
-            )
+    if anim.property in {"audio.gain", "audio.pan"} and not isinstance(obj, (AudioObject, SpeechObject, VideoObject)):
+        _fail(problems, f"animation {anim.animation_id}: {anim.property} on a non-audio object")
     if anim.property in {
         "text.letter_spacing", "text.color", "text.stroke_color",
         "text.weight", "text.stroke_width",
     } and not isinstance(obj, TextObject):
         _fail(problems, f"animation {anim.animation_id}: {anim.property} on a non-text object")
-    if anim.property != "audio.gain" and isinstance(obj, (AudioObject, SpeechObject)):
+    if anim.property not in {"audio.gain", "audio.pan"} and isinstance(obj, (AudioObject, SpeechObject)):
         _fail(problems, f"animation {anim.animation_id}: visual property on an audio object")
     if anim.property.startswith("mask.") and getattr(obj, "mask", None) is None and not (clip.primitives and "mask" in clip.primitives):
         _fail(problems, f"animation {anim.animation_id}: {anim.property} requires a mask on the object")
@@ -424,12 +414,14 @@ def _validate_animation(
                 _fail(problems, f"animation {anim.animation_id}: {anim.property} needs a scalar")
             elif anim.property == "opacity" and not 0 <= kf.value <= 1:
                 _fail(problems, f"animation {anim.animation_id}: opacity out of [0, 1]")
-            elif anim.property == "path.reveal" and not 0 <= kf.value <= 1:
-                _fail(problems, f"animation {anim.animation_id}: path.reveal out of [0, 1]")
             elif anim.property == "transform.scale" and not 0 < kf.value <= 10:
                 _fail(problems, f"animation {anim.animation_id}: scale out of (0, 10]")
+            elif anim.property == "transform.z" and not -10000 <= kf.value <= 10000:
+                _fail(problems, f"animation {anim.animation_id}: transform.z out of [-10000, 10000] px")
             elif anim.property == "audio.gain" and not 0 <= kf.value <= 4:
                 _fail(problems, f"animation {anim.animation_id}: gain out of [0, 4]")
+            elif anim.property == "audio.pan" and not -1 <= kf.value <= 1:
+                _fail(problems, f"animation {anim.animation_id}: pan out of [-1, 1]")
             elif anim.property == "filter.blur" and not 0 <= kf.value <= 100:
                 _fail(problems, f"animation {anim.animation_id}: blur out of [0, 100] px")
             elif anim.property == "filter.motion_blur" and not 0 <= kf.value <= 100:
@@ -562,7 +554,7 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
     clips_by_id: dict[str, Clip] = {}
 
     for track in content.timeline.tracks:
-        if track.role in {"voice", "sfx", "foley"} and track.kind != "audio":
+        if track.role in {"voice", "sfx", "foley", "ambience"} and track.kind != "audio":
             _fail(problems, f"track {track.track_id}: {track.role} is an audio bus")
         seen_orders = [item.order for item in content.timeline.tracks if item.kind == track.kind]
         if seen_orders.count(track.order) > 1:

@@ -115,22 +115,49 @@ async def _owned_video_output(db, project, mention):
     ))
 
 
+async def _owned_video_version(db, project, mention):
+    from sqlalchemy import select
+
+    from app.models.tables import Composition, CompositionVersion
+
+    try:
+        version_id = UUID(str(mention.id))
+    except ValueError:
+        return None
+    return await db.scalar(
+        select(CompositionVersion)
+        .join(Composition, CompositionVersion.composition_id == Composition.id)
+        .where(
+            CompositionVersion.id == version_id,
+            Composition.origin_project_id == project.id,
+            Composition.owner_id == project.user_id,
+        )
+    )
+
+
 async def video_target_hint(db, project, mentions=()):
     pins = [m for m in mentions or [] if m.type == "output"]
     if pins:
         unique_ids = list(dict.fromkeys(m.id for m in pins))
         if len(unique_ids) > 1:
             return {"unavailable": True, "multiple_outputs": True}
-        row = await _owned_video_output(db, project, pins[0])
-        if row is None or not row.composition_id or not row.composition_version_id:
-            return {"unavailable": True}
         regions = [m.region.model_dump(mode="json") for m in pins if m.region]
-        hint = {
-            "output_id": str(row.id),
-            "output_version_id": str(row.composition_version_id),
-            "composition_id": str(row.composition_id),
-            "version_id": str(row.composition_version_id),
-        }
+        row = await _owned_video_output(db, project, pins[0])
+        if row is not None and row.composition_id and row.composition_version_id:
+            hint = {
+                "output_id": str(row.id),
+                "output_version_id": str(row.composition_version_id),
+                "composition_id": str(row.composition_id),
+                "version_id": str(row.composition_version_id),
+            }
+        else:
+            ver = await _owned_video_version(db, project, pins[0])
+            if ver is None:
+                return {"unavailable": True}
+            hint = {
+                "composition_id": str(ver.composition_id),
+                "version_id": str(ver.id),
+            }
         if len(regions) == 1:
             hint["selected_region"] = regions[0]
         elif len(regions) > 1:
@@ -183,6 +210,17 @@ async def video_context_lines(
             if mention.region:
                 payload["selected_region"] = mention.region.model_dump(mode="json")
             lines.append("用户提到的视频输出：" + json.dumps(payload, ensure_ascii=False))
+        else:
+            ver = await _owned_video_version(db, project, mention)
+            if ver is not None:
+                payload = {
+                    "composition_id": str(ver.composition_id),
+                    "composition_version_id": str(ver.id),
+                    "content_digest": ver.content_digest,
+                }
+                if mention.region:
+                    payload["selected_region"] = mention.region.model_dump(mode="json")
+                lines.append("用户提到的实时草稿预览：" + json.dumps(payload, ensure_ascii=False))
     return lines
 
 
@@ -261,8 +299,10 @@ async def _review_saved_draft(turn, args):
         composition_diagnostics,
         enrich_video_scrub,
         inspect_preview_frames,
+        motion_energy_telemetry,
         render_preview,
         saved_preview_media,
+        summarize_dom_telemetry,
     )
     from app.tools.video.review import (
         REVIEW_VIDEO_MAX_BYTES,
@@ -390,6 +430,9 @@ async def _review_saved_draft(turn, args):
                 execution["changes"] = changes_since(prior, ver, issues)
 
     # Cache the MP4 alongside the editor's preview, before adding round-specific focus frames.
+    diagnostics = dict(diagnostics)
+    evidence = dict(evidence)
+    motion_telemetry = evidence.get("motion_telemetry") or {}
     if (not args.at_seconds and duration <= REVIEW_VIDEO_MAX_DURATION_SECONDS and reviewer_supports_video()
             and not any(item.type == MediaInputType.VIDEO for item in media)):
         try:
@@ -400,19 +443,60 @@ async def _review_saved_draft(turn, args):
         else:
             fitted = await asyncio.to_thread(fit_review_video_bytes, video, REVIEW_VIDEO_MAX_BYTES)
             if fitted:
+                if not motion_telemetry:
+                    motion_telemetry = await asyncio.to_thread(motion_energy_telemetry, video, spec)
+                has_images = any(item.type != MediaInputType.VIDEO for item in media)
                 media = (review_video_input(fitted), *media)
-                evidence = {**evidence, "visual_evidence_mode": "native_video_stream"}
-                turn._editor_last_preview_bundle.update(media=media, evidence=evidence)
+                evidence = {
+                    **evidence,
+                    "visual_evidence_mode": "native_video_stream+contact_sheet" if has_images else "native_video_stream",
+                    **({"motion_telemetry": motion_telemetry} if motion_telemetry else {}),
+                }
+                if hasattr(turn, "_editor_last_preview_bundle") and isinstance(turn._editor_last_preview_bundle, dict):
+                    turn._editor_last_preview_bundle.update(media=media, evidence=evidence)
+    elif not motion_telemetry:
+        cached_video = next((m for m in media if m.type == MediaInputType.VIDEO), None)
+        if cached_video and getattr(cached_video, "data_url", None):
+            payload_b64 = cached_video.data_url.partition(",")[2]
+            if payload_b64:
+                try:
+                    raw_mp4 = base64.b64decode(payload_b64)
+                    motion_telemetry = await asyncio.to_thread(motion_energy_telemetry, raw_mp4, spec)
+                    if motion_telemetry:
+                        evidence["motion_telemetry"] = motion_telemetry
+                except Exception:
+                    pass
 
-    # The editor's sheet stays cached. Only stills sent to this reviewer get F numbers.
+    if motion_telemetry:
+        diagnostics["motion_telemetry"] = motion_telemetry
+    compact_dom = summarize_dom_telemetry(evidence.get("dom_telemetry"))
+    if compact_dom:
+        diagnostics["dom_telemetry"] = compact_dom
+
+    # Retain the crisp contact sheet alongside VIDEO so the reviewer sees both
+    # continuous motion (VIDEO) and crisp per-act stills (F01..F06) + focus frames.
     mode = evidence.get("visual_evidence_mode", "contact_sheet")
-    evidence = dict(evidence)
-    if video_media := tuple(m for m in media if m.type == MediaInputType.VIDEO):
+    video_media = tuple(m for m in media if m.type == MediaInputType.VIDEO)
+    image_media = tuple(m for m in media if m.type != MediaInputType.VIDEO)
+    if video_media and image_media:
+        media = (*video_media, *image_media)
+        times = list(evidence.get("sample_seconds") or [])
+        if "contact_sheet" not in mode:
+            mode = f"{mode}+contact_sheet"
+    elif video_media:
         media = video_media
         times = []
     else:
-        times = list(evidence["sample_seconds"])
-    focus = [] if args.at_seconds else focus_times(spec, execution, dossier, issues)
+        times = list(evidence.get("sample_seconds") or [])
+    telemetry_bundle = (
+        {
+            **({"motion_telemetry": motion_telemetry} if motion_telemetry else {}),
+            **({"dom_telemetry": evidence["dom_telemetry"]} if evidence.get("dom_telemetry") else {}),
+        }
+        if (motion_telemetry or evidence.get("dom_telemetry"))
+        else None
+    )
+    focus = [] if args.at_seconds else focus_times(spec, execution, dossier, issues, telemetry=telemetry_bundle)
     if focus:
         evidence["focus_requested"] = focus
         try:
@@ -420,7 +504,7 @@ async def _review_saved_draft(turn, args):
 
             if not getattr(get_llm_client().capabilities, "supports_tool_result_images", False):
                 raise ScrubTargetError("High-resolution images unavailable.")
-            extra, detail = await inspect_preview_frames(preview, version_id, focus)
+            extra, detail = await inspect_preview_frames(preview, version_id, focus, picture_only=True)
             if detail.get("visual_evidence_mode") == "microscope_frames":
                 evidence["focus_returned"] = detail["sample_seconds"]
                 evidence["sample_frames"] = [
@@ -1190,7 +1274,7 @@ def guard_statements(request, decisions, opened_at):
 def asks_for_new_video(text: str) -> bool:
     """Recognize a commission for a new video."""
     return bool(re.search(
-        r"新品发布|(?:制作|生成|创作|做)(?:一[条个部支段]|个)?[^。！？\n]{0,20}(?:宣传片|发布片|短片|广告片|演示片|视频|成片)|"
+        r"新品发布|(?:(?<!剩余)(?<!完成)(?:制作|生成|创作)|(?<![继续接着])做)(?:一[条个部支段]|个)?(?:(?!(?:导出|交付|审片|审阅|当前|这版|本版))[^。！？\n、,，;；]){0,20}(?:宣传片|发布片|短片|广告片|演示片|视频|成片)|"
         r"\b(?:make|create|produce|generate)\s+(?:a|an|the)?\s*(?:[a-z0-9_-]+\s+){0,4}(?:promo|launch|product|marketing|brand)?\s*(?:video|film|commercial|trailer)\b",
         text, re.I,
     ))
@@ -1268,9 +1352,18 @@ def is_continuation_utterance(text: str) -> bool:
     }
 
 
+_CANCEL_OR_DISCUSS_RE = re.compile(
+    r"(?:^\s*(?:取消|算了|cancel|stop)[。.!！]?\s*$|聊聊|只看方案|先讨论|先聊|取消制作|停止制作|先停|先不做|just (?:discuss|talk)|cancel (?:it|production))",
+    re.I,
+)
+
+
+def stops_production_request(text: str) -> bool:
+    return bool(_CANCEL_OR_DISCUSS_RE.search(text))
+
+
 def draft_only_request(text: str) -> bool:
-    return bool(re.search(
-        r"(?:^\s*(?:取消|算了|cancel|stop)[。.!！]?\s*$|聊聊|只看方案|先讨论|先聊|取消制作|停止制作|先停|先不做|just (?:discuss|talk)|cancel (?:it|production))|"
+    return bool(_CANCEL_OR_DISCUSS_RE.search(text) or re.search(
         r"(?:只(?:要|需|看|出|做)|仅(?:需|要)?)(?:可编辑的?)?(?:初稿|初版|草稿|分镜|预览)|"
         r"(?:不要|不用|无需|不需要|暂不|先不|别|不)(?:正式)?(?:导出|交付)|"
         r"\b(?:preview only|draft only|only (?:a |the )?(?:draft|preview)|no new media or export|(?:do not|don't|no) (?:formal )?(?:export|render|deliver))\b",

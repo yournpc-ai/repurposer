@@ -14,6 +14,7 @@ import {
   type Decision,
   type DecisionAnswer,
   type DecisionCardLabels,
+  type DecisionKind,
 } from "@/components/ui/decision-card-clean"
 import { Dropzone, type DropzoneLabels, type UploadItem } from "@/components/ui/dropzone-clean"
 import { uploadProjectAsset } from "@/lib/uploadAsset"
@@ -43,7 +44,7 @@ interface OptionDockProps {
   mediaApproval?: boolean
   /** The question's human text (LLM-written user data, shown as-is). */
   question: string
-  inputKind?: "choice" | "upload"
+  inputKind?: "choice" | "upload" | "music" | "voice"
   upload?: UploadQuestionSpec | null
   options: DockOption[]
   items?: BriefQuestionItem[]
@@ -70,6 +71,11 @@ interface OptionDockProps {
 const IMAGE_EXTS = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".avif", ".gif"]
 const VIDEO_EXTS = [".mp4", ".mov", ".webm", ".m4v"]
 const AUDIO_EXTS = [".mp3", ".wav", ".m4a", ".aac", ".ogg"]
+
+function decisionKindFor(inputKind?: "choice" | "upload" | "music" | "voice"): DecisionKind {
+  if (inputKind === "upload" || inputKind === "music" || inputKind === "voice") return inputKind
+  return "decision"
+}
 
 function extensionsForAccept(accept?: UploadQuestionSpec["accept"]): string[] {
   if (accept === "video") return VIDEO_EXTS
@@ -206,7 +212,9 @@ function OptionForm({
   const labels = useDecisionLabels(bailLabel)
   const [uploadedIds, setUploadedIds] = useState<string[]>([])
   const [isUploading, setIsUploading] = useState(false)
-  const isUploadQuestion = inputKind === "upload"
+  const decisionKind = decisionKindFor(inputKind)
+  const isUploadQuestion = decisionKind === "upload"
+  const allowAudio = decisionKind === "music" || decisionKind === "voice"
 
   const handleUploadedChange = useCallback((ids: string[], uploading: boolean) => {
     setUploadedIds(ids)
@@ -226,7 +234,7 @@ function OptionForm({
       {
         id: "single-question",
         question,
-        kind: isUploadQuestion ? "upload" : "decision",
+        kind: decisionKind,
         content: uploadWidget,
         customReady: isUploadQuestion && uploadedIds.length > 0 && !isUploading,
         onCustomSubmit: isUploadQuestion
@@ -242,11 +250,13 @@ function OptionForm({
           title: option.label,
           summary: option.description,
           recommended: recommendedId === option.id,
-          audio: option.audio ?? undefined,
+          audio: allowAudio ? (option.audio ?? undefined) : undefined,
         })),
       },
     ],
     [
+      allowAudio,
+      decisionKind,
       freeformDisabled,
       isUploadQuestion,
       isUploading,
@@ -333,12 +343,14 @@ function QuestionGroupForm(props: OptionDockProps) {
   const decisions = useMemo<Decision[]>(
     () =>
       items.map((item) => {
-        const isUpload = item.input_kind === "upload"
+        const kind = decisionKindFor(item.input_kind)
+        const isUpload = kind === "upload"
+        const allowAudio = kind === "music" || kind === "voice"
         return {
           id: item.slot,
           task: props.question || undefined,
           question: item.question,
-          kind: isUpload ? "upload" : "decision",
+          kind,
           content: isUpload ? (
             <UploadQuestionWidget
               key={`upload-${item.slot}`}
@@ -358,7 +370,7 @@ function QuestionGroupForm(props: OptionDockProps) {
             title: option.label,
             summary: option.description,
             recommended: item.recommended_id === option.id,
-            audio: option.audio ?? undefined,
+            audio: allowAudio ? (option.audio ?? undefined) : undefined,
           })),
         }
       }),

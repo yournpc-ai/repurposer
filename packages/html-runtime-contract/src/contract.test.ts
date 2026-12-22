@@ -5,7 +5,7 @@ import test from "node:test";
 import { ticksToFrames } from "../../video-spec/src/timing";
 import { assertRuntimeMessageMatchesVersion, audioBusGroupSchema, audioDigestInputSchema, buildRuntimeCsp, computeAudioDigest, computeSceneDigest,
   hitResultSchema, hostToIframeMessageSchema, iframeToHostMessageSchema, runtimeManifestSchema, sceneDigestInputSchema,
-  type AudioDigestInput, type SceneDigestInput } from "./index";
+  type AudioDigestInput, type AudioEvent, type SceneDigestInput } from "./index";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -186,4 +186,64 @@ test("audio digest hashes acoustic inputs, preserving event, FX and curve order"
   for (const fields of [{ url: "https://example.invalid/signed" }, { source_in_sample: -1 },
     { start_sample: 48000 }, { source_sha256: "missing" }, { source_time_curve: curved.events[0].source_time_curve }])
     await assert.rejects(computeAudioDigest({ ...input, events: [Object.assign({}, event, fields)] }));
+
+  // New golden audio fields affect digest and validate loop / bounds.
+  const loopEvent: AudioEvent = {
+    ...event,
+    duration_samples: 48000,
+    source_in_sample: 0,
+    source_out_sample: 12000,
+    loop: true,
+    pan: -0.5,
+    pitch_semitones: 3,
+    tone: "telephone",
+    source_lufs: -20,
+    source_active_db: -18,
+    source_energy: "high",
+    is_ambience: true,
+  };
+  const loopBase = await computeAudioDigest({ ...input, events: [loopEvent] });
+  for (const mutate of [
+    (e: AudioEvent) => { e.loop = false },
+    (e: AudioEvent) => { e.pan = 0.5 },
+    (e: AudioEvent) => { e.pitch_semitones = -2 },
+    (e: AudioEvent) => { e.tone = "crisp" },
+    (e: AudioEvent) => { e.source_lufs = -14 },
+    (e: AudioEvent) => { e.source_active_db = -12 },
+    (e: AudioEvent) => { e.source_energy = "subtle" },
+    (e: AudioEvent) => { e.is_ambience = false },
+  ]) {
+    const next = structuredClone(loopEvent); mutate(next);
+    assert.notEqual(await computeAudioDigest({ ...input, events: [next] }), loopBase);
+  }
+  assert.equal(audioDigestInputSchema.safeParse({ ...input, events: [{ ...loopEvent, source_out_sample: 0 }] }).success, false);
+  assert.equal(audioDigestInputSchema.safeParse({ ...input, events: [{ ...loopEvent, pan: 1.5 }] }).success, false);
+  assert.equal(audioDigestInputSchema.safeParse({ ...input, events: [{ ...loopEvent, pitch_semitones: -13 }] }).success, false);
+  assert.equal(audioDigestInputSchema.safeParse({ ...input, events: [{ ...loopEvent, tone: "echo" }] }).success, false);
+  assert.equal(audioDigestInputSchema.safeParse({ ...input, events: [{ ...loopEvent, source_energy: "loud" }] }).success, false);
+
+  // pan_automation participates in digest and enforces [-1, 1] and strictly increasing samples.
+  const panEvent: AudioEvent = {
+    ...event,
+    pan_automation: [
+      { sample: 0, pan: -1, easing: { kind: "linear" } },
+      { sample: 12000, pan: 1, easing: { kind: "hold" } },
+    ],
+  };
+  const panBase = await computeAudioDigest({ ...input, events: [panEvent] });
+  assert.notEqual(panBase, base);
+  assert.notEqual(
+    await computeAudioDigest({
+      ...input,
+      events: [{ ...panEvent, pan_automation: [{ sample: 0, pan: 1, easing: { kind: "linear" } }, { sample: 12000, pan: -1, easing: { kind: "hold" } }] }],
+    }),
+    panBase,
+  );
+  assert.equal(audioDigestInputSchema.safeParse({ ...input, events: [{ ...event, pan_automation: [] }] }).success, false);
+  assert.equal(audioDigestInputSchema.safeParse({ ...input, events: [{ ...event, pan_automation: [{ sample: 0, pan: 1.1, easing: { kind: "linear" } }] }] }).success, false);
+  assert.equal(audioDigestInputSchema.safeParse({ ...input, events: [{ ...event, pan_automation: [{ sample: 0, pan: -1.1, easing: { kind: "linear" } }] }] }).success, false);
+  assert.equal(audioDigestInputSchema.safeParse({
+    ...input,
+    events: [{ ...event, pan_automation: [{ sample: 100, pan: 0, easing: { kind: "linear" } }, { sample: 100, pan: 1, easing: { kind: "linear" } }] }],
+  }).success, false);
 });

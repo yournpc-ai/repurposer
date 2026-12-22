@@ -15,7 +15,7 @@ import { stageVideoSpecSources } from "./staging";
 export { stageVideoSpecSources } from "./staging";
 import { stageRemoteSource } from "../stage";
 import { compileStagedBundle, htmlScenePlan, type BundleOptions } from "../html-runtime/prepare";
-import { createCdpRenderer, type CdpObserver } from "../html-runtime/cdp-renderer";
+import { createCdpRenderer, type CdpObserver, type DomTelemetry } from "../html-runtime/cdp-renderer";
 import type { FrameFormat } from "../html-runtime/cdp";
 
 export interface VideoRenderOptions {
@@ -48,7 +48,7 @@ export async function captureFrames(spec: VideoSpec, frames: number[], audioBuse
   try {
     const staged = await stageVideoSpecSources(spec, undefined, {prepareSpeedAudio: false});
     const picture = async () => {
-      const shots: {frame: number; png: string}[] = [];
+      const shots: {frame: number; png: string; dom_telemetry?: DomTelemetry}[] = [];
       if (!frames.length) return shots;
       const directory = path.join(work, "bundle");
       // The runtime paints frame zero before accepting the first CDP seek.
@@ -58,8 +58,13 @@ export async function captureFrames(spec: VideoSpec, frames: number[], audioBuse
       const renderer = await createCdpRenderer(directory, manifest, staged);
       try {
         const clampedMax = Math.max(320, Math.min(1920, Math.round(maxDimension)));
-        await renderer.capture(frames, (frame, png) => { shots.push({frame, png: png.toString("base64")}); },
-          {singlePage: true, scale: Math.min(1, clampedMax / Math.max(spec.width, spec.height))});
+        await renderer.capture(frames, (frame, png, domTelemetry) => {
+          shots.push({
+            frame,
+            png: png.toString("base64"),
+            ...(domTelemetry ? { dom_telemetry: domTelemetry } : {}),
+          });
+        }, {singlePage: true, scale: Math.min(1, clampedMax / Math.max(spec.width, spec.height)), collectDomTelemetry: true});
       } finally { await renderer.close(); }
       return shots;
     };

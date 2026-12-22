@@ -46,7 +46,9 @@ it.each(["dark", "light"] as const)("previews the six %s caption tokens with the
   expect(preview("yellow_pop").innerHTML).toContain("rgba(17, 17, 20, 0.95)")
   expect(preview("glass").innerHTML).toContain("blur(12px)")
   expect(preview("subtitle_box").innerHTML).toContain("rgba(15, 18, 24, 0.74)")
-  expect(preview("label_strip").querySelectorAll("[style*='background-color']")).toHaveLength(2)
+  const labelStrip = preview("label_strip")
+  expect(labelStrip.querySelectorAll("[style*='background-color']")).toHaveLength(1)
+  expect(labelStrip.innerHTML).toContain(theme === "dark" ? "rgba(24, 24, 27, 0.95)" : "rgb(254, 240, 138)")
   for (const id of Object.keys(TEXT_STYLE_PRESETS)) {
     expect(i18n.exists(`chat.activitySemantic.textPresets.${id}`)).toBe(true)
     expect(i18n.exists(`visualGallery.textStyleSummaries.${id}`)).toBe(true)

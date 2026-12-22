@@ -3,9 +3,22 @@
 
 Chat 历史与 SSE 已使用单一 TurnView。工作手记、两类问答、Stop 和刷新验证入口见 [Chat 架构](CHAT_ARCHITECTURE.md)。
 
-> 更新于 2026-12-22，主分支开发基线为 `main`（本地最新提交 `5bed69fb`，生产 `sabma` 同步于 `b8af8e8b`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
+> 更新于 2026-12-22 晚，主分支开发基线为 `main`（本地含本次大升维提交，生产 `sabma` 同步于 `b8af8e8b`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
 
 ## 0. 当前里程碑与施工序列
+
+**2026-12-22 晚 · 「不破不立」下一代创作引擎全栈升维 + 音频重构 + `b.ai` 多模型网关**
+- **P0 状态机自愈、批处理提速与播放器抛光（Wave A1）**：彻底根治失败/中断轮次后提案消费与断点续跑锁死（`creative_review.py`/`video_turn_seats.py` 放开任意话术续跑、`decide()` 幂等重申、`_turn_decision_committed()` 诚实置位 `decision_committed=True`、答完 `ask_user` 后首拍拦截零工具空头预告）；`insert_audio` 批内自动先落人声/音效再铺底床音乐；`tool_loop` 落地确定性批优先级调度（状态 → `record_creative_decision` → 写轨 → `preview` → `review_video` → 延期 `export_video`）；`review_video` 补帧传 `picture_only=True` 跳过重复混音；`OutputDeliveryCard` 改为 `rounded-lg` + `::after` 顶层微描边彻底修复左缘构图切尖感。
+- **单一全能 HTML 舞台、对象模型减法与影棚级 Three.js PBR（Wave A2）**：不破不立移除 `program_kind` 四分与 `ShapeObject` / `insert_shape` / `edit_shape` / `path.reveal`（视觉对象收敛为 5 个正交实体：`video`/`image`/`text`/`program`/`adjustment`）；精简 `TextObject`（仅留 `box`/`pill`，移除 `finish`/`text_path`）；所有 `ProgramObject` 统一为全能 HTML `<div>` 舞台，新增 browser-safe AST `heavy3d.ts` 自动识别 3D、`ctx.getThreeRenderer()` + `ctx.createStudioEnv(renderer)`（一键 `RoomEnvironment` IBL + `ACESFilmicToneMapping` + `PCFSoftShadowMap`）、32×18 `<canvas>` 非全黑像素审计探针，以及 `tailwind.ts` 无 `class` 快速跳过。
+- **通用 `blur_px`、真 3D 时间线舞台与统一单手势像素标注（Wave B1）**：全视觉对象新增 `blur_px`（`0..60`，支持 `filter.blur` 动画）与 `transform.z` / `camera.z` 真 3D 空间舞台（`has3DStage` + `preserve-3d`，背景与调色安全移出 `worldContent` 防压扁）；Live 预览与导出 MP4 彻底统一为单手势 Frame.io 像素坐标标注（点击 `<6px` 插点 / 拖拽 `>=6px` 框选，移除双按钮与前端 `hitTest`）；在 `visual-acting-and-spatial-craft` 与 `video_editor.j2` 非锁定区补齐「2D/3D 维度分配」导演心法。
+- **审片只读传感器与 PDF 自动页图快照（Wave B2）**：`/preview-frames` 新增只读 `dom_telemetry`（小字/裁切/重叠/前景占比），`preview.py` 新增 PyAV `motion_energy_telemetry`（静帧发呆/近似空白/闪切）驱动疑点补帧并在视频流模式同步保留清晰接触表；`prepare_video_materials` 自动物化并缓存 PDF 第 1–2 页为 `SourceSnapshot`（`page_snapshots`）。
+- **5 关键时刻数组风格帧 + 3D CoverFlow 导演分镜轨 + 流式纯动作状态行 + 侧栏精简**：
+  - 将 `render_style_frame` 升级为数组型 **`render_style_frames(width, height, style?, frames=[1..6])`**，单次调用内 `asyncio.gather` 真并发渲染 + 1 次 DB 读/1 次提交，根治多轮拆画刷屏；
+  - 前端新增影院宽幅版零依赖 3D [CoverFlow](apps/web/src/components/ui/cover-flow.tsx)（`fit="contain"` 零裁字、对称 2+1+2 阵型、点击正中主卡进 `MediaLightbox` 审 1080p 原图），`AssistantText` 自动聚合连续原生 Markdown 帧嵌入；
+  - 打通 `on_tool_stream` → `work.live_label` 瞬态流式纯动作早报（消灭 20–50s `思考中` 盲区，保留极简纯动作文案）并补齐 `submit_proposal` 展示状态；
+  - 侧边栏移除顶级 `/presets` 入口并将首页/资产库图标升级为 `Home09Icon` + `GalleryVerticalEndIcon`。
+- **并线成果（音频重构 + `b.ai` 多模型网关）**：完成四总线响度与混音、音色/配乐 `ask_user` 独立试听项与 SFX 检索重构（详见 [音乐与音效架构](MUSIC_ARCHITECTURE.md)），并接入 `b.ai` 统一多模型网关与 Composer 实时模型选择器（支持 `claude-opus-5.5` 等）。
+- **下一阶段主线（Stage 3 真机成片实战与打磨）**：以真实用户模糊需求 + `Claude Opus 5.5` 实跑 Rookie 高端宣传片与 AI 科普解释片，针对真机成片中暴露的 2D/3D 混排、5 帧 CoverFlow、声音节奏与交付细节做靶向精修。
 
 **2026-12-22 · Skill 架构大一统（13 正交 Skill）与解释视频 4 案真机实测收口（`4981561b` → `5bed69fb`）**
 - **彻底去薄壳、正交 Skill 统一**：删除 4 个过时薄壳 `public` skill（`paper-collage-explainer`、`vox-editorial-explainer`、`story-talking-head`、`pro-interview-cut`），保留精确 13 个 Skill（4 `public`：`minimalist-product-ad`/`beat-vlog`/`christmas-cinema`/`reference-recreator` + 9 `internal` 后台正交工艺包），并全部统一为「中文主体 + 英文核心术语」摘要（`66–132 / 180` 字零截断）。

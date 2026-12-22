@@ -159,6 +159,7 @@ class Transform(BaseModel):
 
     x: float = Field(default=0.0, description="相对于布局框的水平偏移，单位为画布像素。")
     y: float = Field(default=0.0, description="相对于布局框的垂直偏移，单位为画布像素。")
+    z: float = Field(default=0.0, ge=-10000.0, le=10000.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0, description="Z-axis depth offset in px (+ closer to camera, - further back into 3D stage).")
     scale: float = Field(default=1.0, gt=0, description="正的缩放倍数。1 为原大小，2 为布局尺寸的两倍，不使用像素或百分比。")
     rotation: float = Field(default=0.0, description="绕指定原点旋转的角度，单位为度，不使用弧度。")
     rotate_x: float = Field(default=0.0, ge=-180, le=180, exclude_if=lambda v: v == 0)
@@ -370,7 +371,6 @@ class TextStyle(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    finish: Literal["chrome", "outline", "gradient_pill", "split_ink", "neon"] | None = Field(default=None, exclude_if=lambda v: v is None)
     font_size: int = Field(gt=0, le=400, description="字号，单位为画布像素。")
     color: str = _HEX_COLOR
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
@@ -503,20 +503,6 @@ class TextMotion(BaseModel):
     stagger_frames: int = Field(ge=0, le=3600)
 
 
-class RoughShape(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    seed: int = Field(ge=1, le=2147483647)
-    roughness: float = Field(ge=0, le=10)
-    bowing: float = Field(ge=0, le=10)
-    stroke_sketch: bool = Field(default=True, exclude_if=lambda v: v, description="Draw a second sketch pass along the outline.")
-
-
-class SvgIcon(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    collection: Literal["lucide"]
-    name: Literal["arrow-left", "arrow-right", "bookmark", "check", "heart", "sparkles", "star", "zap"]
-
-
 class TextTreatment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -529,7 +515,6 @@ class TextTreatment(BaseModel):
         default=None, min_length=0, max_length=8, exclude_if=lambda v: v is None,
         description="Ordered text shadows. Supply [] to clear all shadows, including preset layers.",
     )
-    text_path: PathData | None = Field(default=None, min_length=1, max_length=4096, pattern=r"^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$", exclude_if=lambda v: v is None)
     motion: TextMotion | None = Field(default=None, exclude_if=lambda v: v is None)
     fill_gradient: TextGradient | None = Field(default=None, exclude_if=lambda v: v is None)
 
@@ -552,6 +537,7 @@ class TextObject(TextTreatment):
     caption: CaptionDerivation | SourceCaptionDerivation | None = None
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
     visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
     post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
@@ -589,6 +575,7 @@ class ImageObject(BaseModel):
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
     visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
     post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
@@ -613,59 +600,7 @@ class VideoObject(BaseModel):
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
     visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
-    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
-    post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
-
-
-ShapeKind = Literal["rect", "ellipse", "path", "svg_icon"]
-
-
-class ShapePatch(BaseModel):
-    """一个原生矢量图元，路径数据仅描述几何，不传渲染器代码。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    rough: RoughShape | None = Field(default=None, exclude_if=lambda v: v is None)
-    svg_icon: SvgIcon | None = Field(default=None, exclude_if=lambda v: v is None)
-    shape: ShapeKind | None = None
-    fill: str | None = Field(default="#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
-    stroke: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
-    stroke_width: float = Field(default=0.0, ge=0, le=200)
-    fill_opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 1.0)
-    stroke_opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 1.0)
-    shadow: Literal["none", "soft", "elevated"] = Field(default="none", exclude_if=lambda v: v == "none")
-    backdrop_blur: float = Field(default=0.0, ge=0.0, le=40.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
-    corner_radius: float = Field(default=0.0, ge=0, le=1000)
-    path: PathData | None = Field(default=None, max_length=4096)
-
-
-class ShapeGeometry(ShapePatch):
-    shape: ShapeKind
-
-    @model_validator(mode="after")
-    def _geometry_matches_shape(self) -> ShapeGeometry:
-        if (self.shape == "svg_icon") != (self.svg_icon is not None):
-            raise ValueError("svg_icon shapes require an icon reference")
-        if self.shape == "path":
-            if not self.path or not re.fullmatch(
-                r"[Mm][MmLlHhVvCcQqZz0-9eE+\-.,\s]+", self.path
-            ):
-                raise ValueError("path shapes need numeric M/L/H/V/C/Q/Z path data")
-        elif self.path is not None:
-            raise ValueError("only path shapes carry path data")
-        if self.shape != "rect" and self.corner_radius:
-            raise ValueError("corner_radius belongs to rect shapes")
-        return self
-
-
-class ShapeObject(ShapeGeometry):
-    kind: Literal["shape"]
-    object_id: str = _ID
-    layout: LayoutBox
-    transform: Transform = Transform()
-    opacity: float = _OPACITY
-    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
-    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
     post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
@@ -708,13 +643,12 @@ class ProgramVideoSlot(BaseModel):
 
 
 class ProgramObject(BaseModel):
-    """First-class audited HTML/SVG/Canvas2D/WebGL clip participating fully in masks, layer order, grades & transitions."""
+    """First-class unified HTML stage clip (DOM/CSS/Tailwind v4/SVG/D3/Canvas2D/WebGL Three.js)."""
 
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["program"]
     object_id: str = _ID
-    program_kind: Literal["html", "svg", "canvas2d", "webgl"]
     label: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
     source: str = Field(min_length=1, max_length=524288)
     sha256: str = Field(min_length=64, max_length=64)
@@ -726,6 +660,7 @@ class ProgramObject(BaseModel):
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
     visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
     post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
@@ -749,12 +684,22 @@ class NarrationAlignmentRef(BaseModel):
     audio_digest: str = Field(min_length=64, max_length=64)
 
 
+AudioTone = Literal["none", "muffled", "telephone", "warm", "crisp"]
+AudioDuckMode = Literal["auto", "none"]
+
+
 class AudioObject(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["audio"]
     object_id: str = _ID
     gain_db: float = Field(default=0.0, ge=-60, le=12)
+    muted: bool = Field(default=False, exclude_if=lambda v: not v)
+    loop: bool = Field(default=False, exclude_if=lambda v: not v)
+    pan: float = Field(default=0.0, ge=-1.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    pitch_semitones: float = Field(default=0.0, ge=-12.0, le=12.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    tone: AudioTone = Field(default="none", exclude_if=lambda v: v == "none")
+    duck_mode: AudioDuckMode | None = Field(default=None, exclude_if=lambda v: v is None)
     alignment: NarrationAlignmentRef | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -804,7 +749,7 @@ class SpeechObject(BaseModel):
 
 
 Object = Annotated[
-    TextObject | ShapeObject | AdjustmentObject | ProgramObject | ImageObject | VideoObject
+    TextObject | AdjustmentObject | ProgramObject | ImageObject | VideoObject
     | AudioObject | SpeechObject,
     Field(discriminator="kind"),
 ]
@@ -863,13 +808,14 @@ class Keyframe(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     at: int = Field(ge=0, description="以 settings.timebase 表示的片段局部整数刻度。0 对应该 Clip 在成片中的起点，不使用秒数、帧数或绝对时间线时间。")
-    value: float | tuple[float, float] | str = Field(description="单位由所属 Animation.property 决定：opacity/path.reveal 为 [0,1] 的归一化值，transform.scale 为倍数，transform.rotation 为度，transform.position 为画布像素偏移 [x,y]，filter.blur/text.stroke_width 为像素，text.letter_spacing 为 em，audio.gain 为线性倍数。仅 text.color/text.stroke_color 使用精确的 #RRGGBB 字符串。")
+    value: float | tuple[float, float] | str = Field(description="单位由所属 Animation.property 决定：opacity 为 [0,1] 的归一化值，transform.scale 为倍数，transform.rotation 为度，transform.position 为画布像素偏移 [x,y]，filter.blur/text.stroke_width 为像素，text.letter_spacing 为 em，audio.gain 为线性倍数。仅 text.color/text.stroke_color 使用精确的 #RRGGBB 字符串。")
     easing: Easing = Easing()
 
 
 AnimatableProperty = Literal[
     "opacity",
     "transform.position",
+    "transform.z",
     "transform.scale",
     "transform.rotation",
     "transform.rotate_x",
@@ -899,12 +845,12 @@ AnimatableProperty = Literal[
     "text.stroke_color",
     "text.weight",
     "text.stroke_width",
-    "path.reveal",
     "audio.gain",
+    "audio.pan",
 ]
 
 
-CameraProperty = Literal["camera.zoom", "camera.pan", "camera.rotation", "camera.rotate_x", "camera.rotate_y"]
+CameraProperty = Literal["camera.zoom", "camera.pan", "camera.z", "camera.rotation", "camera.rotate_x", "camera.rotate_y"]
 
 
 class TextPartTarget(BaseModel):
@@ -1029,6 +975,8 @@ class CameraTrack(BaseModel):
                         raise ValueError("camera.pan requires a pixel offset [x, y]")
                 elif not isinstance(k.value, float) or (a.property == "camera.zoom" and k.value <= 0):
                     raise ValueError("camera needs scalar angles and positive zoom")
+                elif a.property == "camera.z" and abs(k.value) > 10000:
+                    raise ValueError("camera.z must stay in [-10000, 10000]")
         return self
 
 
@@ -1190,9 +1138,9 @@ class Clip(BaseModel):
         if self.audio_override is not None and kind not in {"audio", "video"}:
             raise ValueError("audio override requires an audio or video clip")
         if self.primitives is not None:
-            if (kind not in {"video", "image", "text", "shape", "program"}
+            if (kind not in {"video", "image", "text", "program", "adjustment"}
                     or "typography" in self.primitives and kind != "text"
-                    or "particles" in self.primitives and kind != "shape"
+                    or "particles" in self.primitives and kind not in {"program", "adjustment"}
                     or {"mirror_tile", "motion_blur"} & self.primitives.keys() and kind not in {"video", "image"}):
                 raise ValueError("visual primitives must match the target object kind")
         if self.source_time_curve is not None:
@@ -1207,7 +1155,7 @@ class Clip(BaseModel):
 
 
 TrackKind = Literal["visual", "audio"]
-TrackRole = Literal["main", "overlay", "title", "caption", "dialogue", "music", "effect", "voice", "sfx", "foley"]
+TrackRole = Literal["main", "overlay", "title", "caption", "dialogue", "music", "effect", "voice", "sfx", "foley", "ambience"]
 
 
 class Track(BaseModel):

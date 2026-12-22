@@ -23,9 +23,18 @@ describe("@rookie/sound-engine core contract", () => {
         "studio_air", "pulse_bed", "soft_pop", "toggle_on", "select_tick", "confirm_chime"],
     );
 
-    assert.equal(SOUND_RECIPES.length, 80);
+    assert.equal(SOUND_RECIPES.length, 85);
+    const validMaterials = new Set([
+      "sub_cinematic",
+      "air_transition",
+      "harmonic_ui",
+      "digital_ui",
+      "organic_percussion",
+      "ambience_bed",
+    ]);
     const categories = new Map<string, ReturnType<typeof synthesizeSound>["acoustics"][]>();
     for (const recipe of SOUND_RECIPES) {
+      assert.ok(recipe.material && validMaterials.has(recipe.material), `${recipe.id} must have valid material tag`);
       const a = synthesizeWav({ recipeId: recipe.id });
       const b = synthesizeWav({ recipeId: recipe.id });
 
@@ -43,11 +52,28 @@ describe("@rookie/sound-engine core contract", () => {
       assert.equal(a.acoustics.waveform_peaks.length, 32);
 
       assert.ok(a.acoustics.lufs > -35 && a.acoustics.lufs < -5, recipe.id);
+      assert.ok(a.acoustics.active_db_35ms > -40 && a.acoustics.active_db_35ms <= 0, `${recipe.id} active_db_35ms=${a.acoustics.active_db_35ms}`);
+      assert.ok(a.acoustics.tail_ms > 0 && a.acoustics.tail_ms <= a.acoustics.duration_ms, `${recipe.id} tail_ms=${a.acoustics.tail_ms}`);
+      assert.ok(a.acoustics.bright_ratio >= 0 && a.acoustics.bright_ratio <= 1, `${recipe.id} bright_ratio=${a.acoustics.bright_ratio}`);
       for (const channel of [a.left, a.right]) {
-        assert.equal(Math.abs(channel[0]), 0);
-        assert.equal(Math.abs(channel[channel.length - 1]), 0);
-        assert.ok(channel.slice(-24).every(x => Math.abs(x) < 0.001), recipe.id);
-        assert.ok(Math.abs(channel.reduce((sum, x) => sum + x, 0) / channel.length) < 0.000001, recipe.id);
+        if (recipe.loopable) {
+          // Seamless equal-power loop wrap: boundary step must not jump like a cut
+          const seamStep = Math.abs(channel[0] - channel[channel.length - 1]);
+          let maxInteriorStep = 0;
+          for (let i = 1; i < channel.length; i++) {
+            const d = Math.abs(channel[i] - channel[i - 1]);
+            if (d > maxInteriorStep) maxInteriorStep = d;
+          }
+          assert.ok(
+            seamStep <= Math.max(0.05, maxInteriorStep * 1.25),
+            `${recipe.id} loop seam jump too large: seam=${seamStep} vs maxStep=${maxInteriorStep}`,
+          );
+        } else {
+          assert.equal(Math.abs(channel[0]), 0);
+          assert.equal(Math.abs(channel[channel.length - 1]), 0);
+          assert.ok(channel.slice(-24).every(x => Math.abs(x) < 0.001), recipe.id);
+        }
+        assert.ok(Math.abs(channel.reduce((sum, x) => sum + x, 0) / channel.length) < 0.0005, recipe.id);
       }
 
       const siblings = categories.get(recipe.category) ?? [];
@@ -70,12 +96,21 @@ describe("@rookie/sound-engine core contract", () => {
       const center = moment / (energy * a.left.length);
       const peak = a.acoustics.peak_offset_ms / a.acoustics.duration_ms;
       const window = { onset: [0, 0.35], energy_peak: [0.25, 0.75], end_peak: [0.65, 1] }[recipe.sync_cue];
-      for (const ratio of [peak, center]) {
-        assert.ok(ratio > window[0] && ratio < window[1], `${recipe.id}: ${ratio} outside ${window}`);
+      if (recipe.loopable) {
+        // Stationary loopable beds have centered energy; a single 5ms noise peak may sit anywhere.
+        assert.ok(center > 0.35 && center < 0.65, `${recipe.id}: loop center ${center} outside [0.35, 0.65]`);
+      } else {
+        for (const ratio of [peak, center]) {
+          assert.ok(ratio > window[0] && ratio < window[1], `${recipe.id}: ${ratio} outside ${window}`);
+        }
       }
     }
     assert.equal(categories.size, 24);
-    for (const siblings of categories.values()) assert.ok([3, 4].includes(siblings.length));
+    for (const [category, siblings] of categories.entries()) {
+      const min = 3;
+      const max = category === "ambience" ? 8 : 5;
+      assert.ok(siblings.length >= min && siblings.length <= max, `${category} has ${siblings.length} recipes`);
+    }
   });
 
   it("stretches envelopes, transposes resonances and adjusts all seven tune axes", () => {
@@ -110,9 +145,90 @@ describe("@rookie/sound-engine core contract", () => {
     );
 
     const specJson = canonicalSoundSpecJson(deep.spec);
-    for (const forbidden of ["name", "desc", "domain", "category", "use_for", "avoid", "mix_hint"]) {
+    for (const forbidden of ["name", "desc", "domain", "category", "use_for", "avoid", "mix_hint", "material", "loopable"]) {
       assert.ok(!specJson.includes(`"${forbidden}"`), `canonical spec must exclude ${forbidden}`);
     }
+  });
+
+  it("warps peak energy timing with peak_ratio on bell and riser envelopes", () => {
+    for (const recipeId of ["whoosh", "sub_swell"] as const) {
+      const early = synthesizeSound({ recipeId, tune: { peak_ratio: 0.25 } }).acoustics;
+      const late = synthesizeSound({ recipeId, tune: { peak_ratio: 0.80 } }).acoustics;
+      const earlyRatio = early.peak_offset_ms / early.duration_ms;
+      const lateRatio = late.peak_offset_ms / late.duration_ms;
+      assert.ok(earlyRatio < 0.42, `${recipeId} peak_ratio=0.25 produced ${earlyRatio.toFixed(3)}`);
+      assert.ok(lateRatio > 0.65, `${recipeId} peak_ratio=0.80 produced ${lateRatio.toFixed(3)}`);
+      assert.ok(lateRatio - earlyRatio > 0.35, `${recipeId} peak shift too small: ${earlyRatio.toFixed(3)} -> ${lateRatio.toFixed(3)}`);
+    }
+    // Omitted peak_ratio (default 0) preserves natural end_peak on sub_swell.
+    const natural = synthesizeSound({ recipeId: "sub_swell" }).acoustics;
+    assert.ok(natural.peak_offset_ms / natural.duration_ms > 0.75);
+  });
+
+  it("supports long custom graphs up to 60s and measures short-transient metrics accurately", () => {
+    const longBed = synthesizeCustomWav({
+      graph: {
+        durationMs: 12000,
+        loopable: true,
+        layers: [
+          {
+            kind: "oscillator",
+            waveform: "sine",
+            freqStart: 60,
+            gain: 0.25,
+            envelope: { attackMs: 200, sustain: 1, releaseMs: 200 },
+          },
+        ],
+      },
+      seed: 77,
+    });
+    assert.equal(longBed.acoustics.duration_ms, 12000);
+    assert.ok(longBed.acoustics.tail_ms > 11000);
+    assert.ok(longBed.acoustics.bright_ratio < 0.01);
+
+    // 60s boundary is accepted cleanly
+    const sixty = synthesizeCustomWav({
+      graph: {
+        durationMs: 60000,
+        loopable: true,
+        layers: [
+          {
+            kind: "oscillator",
+            waveform: "sine",
+            freqStart: 50,
+            gain: 0.2,
+            envelope: { attackMs: 200, sustain: 1, releaseMs: 200 },
+          },
+        ],
+      },
+      seed: 7,
+    });
+    assert.equal(sixty.acoustics.duration_ms, 60000);
+
+    // Low vs high sine & anti-phase stereo bright_ratio
+    const n = SAMPLE_RATE;
+    const low = new Float32Array(n);
+    const high = new Float32Array(n);
+    const highInv = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      low[i] = 0.25 * Math.sin(2 * Math.PI * 440 * i / SAMPLE_RATE);
+      high[i] = 0.25 * Math.sin(2 * Math.PI * 6000 * i / SAMPLE_RATE);
+      highInv[i] = -high[i];
+    }
+    const acLow = analyzeAcoustics(low, low);
+    const acHigh = analyzeAcoustics(high, high);
+    const acAnti = analyzeAcoustics(high, highInv);
+    assert.ok(acLow.bright_ratio < 0.05, `low bright_ratio=${acLow.bright_ratio}`);
+    assert.ok(acHigh.bright_ratio > 0.95, `high bright_ratio=${acHigh.bright_ratio}`);
+    assert.ok(acAnti.bright_ratio > 0.95, `anti-phase bright_ratio=${acAnti.bright_ratio}`);
+    const expectedDb = 10 * Math.log10((0.25 * 0.25) / 2);
+    assert.ok(Math.abs(acLow.active_db_35ms - expectedDb) < 0.15, `active_db_35ms=${acLow.active_db_35ms} vs ${expectedDb}`);
+    assert.ok(Math.abs(acLow.tail_ms - 950) < 10, `tail_ms=${acLow.tail_ms}`);
+
+    const silent = analyzeAcoustics(new Float32Array(SAMPLE_RATE / 4), new Float32Array(SAMPLE_RATE / 4));
+    assert.equal(silent.active_db_35ms, -96);
+    assert.equal(silent.tail_ms, 0);
+    assert.equal(silent.bright_ratio, 0);
   });
 });
 

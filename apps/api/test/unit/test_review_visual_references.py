@@ -101,8 +101,11 @@ def test_style_defect_requires_observed_corresponding_shot(status, result, fid, 
 
 @pytest.mark.asyncio
 async def test_short_titles_for_new_frames_preserve_existing_receipts():
-    raw = drawing(intent="光" * 120).tool_calls[0].arguments
-    args = StyleFrameArgs.model_validate(raw)
+    from app.tools.video.style_frames import RenderStyleFramesArgs
+
+    raw_batch = drawing(intent="光" * 120).tool_calls[0].arguments
+    args = RenderStyleFramesArgs.model_validate(raw_batch).to_single_args()[0]
+    raw = args.model_dump(mode="json")
     legacy = {**raw, "intent": args.intent + "。"}
     with pytest.raises(ValidationError, match="intent"):
         StyleFrameArgs.model_validate(legacy)

@@ -20,7 +20,8 @@ from app.config import settings
 from app.models.tables import CreditTransaction, Wallet
 from app.platform.configs import get_config
 from app.providers.llm import price_text_tokens
-from app.providers.llm.minimax import price_tokens, price_units
+from app.providers.llm.minimax import price_tokens
+from app.providers.media_registry import price_media_units
 
 CREDITS_PER_USD = 100  # Matches Stripe $1.00 = 100 credits face value
 
@@ -44,7 +45,7 @@ def estimate_usd_range(fold: dict) -> tuple[float, float]:
     [low, high]. Token ranges price per side; mechanical units are exact and
     join both. Reads PRICING through the client's price fns (禁第二份价目)."""
     units = fold.get("units") or {}
-    units_usd = price_units(units) if units else 0.0
+    units_usd = price_media_units(units) if units else 0.0
     prompt_low, prompt_high = (int(v) for v in fold["prompt_tokens"])
     completion_low, completion_high = (int(v) for v in fold["completion_tokens"])
     return (
@@ -65,7 +66,7 @@ def estimate_rate_credits(fold: dict, seconds: float, ratio: int) -> tuple[int, 
     _usd_low, usd_high = estimate_usd_range(fold)
     if usd_high <= 0 or seconds <= 0:
         return 0, 0
-    one_shot_usd = price_units(
+    one_shot_usd = price_media_units(
         {"voice_clones": (fold.get("units") or {}).get("voice_clones", 0.0)}
     )
     rate = math.ceil((usd_high - one_shot_usd) / seconds * ratio)
@@ -81,20 +82,35 @@ def cost_usd(cost: dict | None) -> float:
         return 0.0
     if cost.get("token_cost_usd") is not None:
         token_cost = float(cost["token_cost_usd"])
-    elif cost.get("provider") == "deepseek" or str(cost.get("model") or "").startswith("deepseek-"):
+    elif (
+        cost.get("provider") in {"bai", "deepseek", "gemini"}
+        or str(cost.get("model") or "").startswith(("deepseek-", "gemini-"))
+    ):
         token_cost = price_text_tokens(
             int(cost.get("prompt_tokens") or 0),
             int(cost.get("completion_tokens") or 0),
+            cached_tokens=int(cost.get("cached_tokens") or 0),
             provider=cost.get("provider"),
             model=cost.get("model"),
         )
     else:
-        # Rows without provider identity are legacy MiniMax ledgers.
-        token_cost = price_tokens(
-            int(cost.get("prompt_tokens") or 0),
-            int(cost.get("completion_tokens") or 0),
-            model=cost.get("model"), cached_tokens=int(cost.get("cached_tokens") or 0),
-        )
+        from app.providers.bai import is_bai_chat_model
+
+        if is_bai_chat_model(cost.get("model")):
+            token_cost = price_text_tokens(
+                int(cost.get("prompt_tokens") or 0),
+                int(cost.get("completion_tokens") or 0),
+                cached_tokens=int(cost.get("cached_tokens") or 0),
+                provider="bai",
+                model=cost.get("model"),
+            )
+        else:
+            # Rows without provider identity are legacy MiniMax ledgers.
+            token_cost = price_tokens(
+                int(cost.get("prompt_tokens") or 0),
+                int(cost.get("completion_tokens") or 0),
+                model=cost.get("model"), cached_tokens=int(cost.get("cached_tokens") or 0),
+            )
     return token_cost + float(cost.get("fixed_cost") or 0.0)
 
 

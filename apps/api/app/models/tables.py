@@ -906,17 +906,54 @@ def index_library_audio(mapper, connection, row):
     """Keep searchable bilingual facets current on ordinary library writes."""
     if isinstance(row, Music):
         meta = row.meta or {}
-        reference = meta.get("bpm") or meta.get("reference_bpm")
-        if row.bpm is None and str(reference).isdigit() and 0 < int(reference) <= 1000:
-            row.bpm = int(reference)
-        values = [row.title,row.mood,row.prompt,row.tags,row.genre,row.energy,row.summary,
-                  meta.get("style"),row.bpm]
+        beat_grid = meta.get("beat_grid")
+        reference = (
+            beat_grid.get("bpm") if isinstance(beat_grid, dict) else None
+        ) or meta.get("reference_bpm")
+        if row.bpm is None and reference is not None:
+            try:
+                bpm_val = round(float(reference))
+                if 0 < bpm_val <= 1000:
+                    row.bpm = bpm_val
+            except (TypeError, ValueError):
+                pass
+        # Never index `row.avoid` or long `row.prompt` into Music.search_text:
+        # negative terms boost irrelevant queries and prompt boilerplate poisons recall.
+        values = [
+            row.title,
+            meta.get("title_zh"),
+            row.mood,
+            meta.get("category"),
+            meta.get("texture_family"),
+            row.tags,
+            row.genre,
+            row.energy,
+            row.summary,
+            meta.get("style"),
+            row.bpm,
+            row.compatible_styles,
+            row.use_for,
+        ]
     else:
-        values = [row.name,row.description,row.design_prompt,row.gender,row.age_band,row.provider_voice_id,
-                  row.languages,row.tone_tags,row.pacing]
-    values.extend([row.compatible_styles,row.use_for,row.avoid])
-    row.search_text = " ".join(" ".join(map(str,v)) if isinstance(v,list) else str(v)
-                               for v in values if v is not None)
+        values = [
+            row.name,
+            row.description,
+            row.design_prompt,
+            row.gender,
+            row.age_band,
+            row.provider_voice_id,
+            row.languages,
+            row.tone_tags,
+            row.pacing,
+            row.compatible_styles,
+            row.use_for,
+            row.avoid,
+        ]
+    row.search_text = " ".join(
+        " ".join(map(str, v)) if isinstance(v, list) else str(v)
+        for v in values
+        if v is not None
+    )
 
 
 class VideoNarration(Base):

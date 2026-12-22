@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import io
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, NotRequired, TypedDict
@@ -37,6 +38,7 @@ logger = structlog.get_logger()
 # Bytes never live in the DB. (通用件随消费方，N-42 批④：音乐库消费侧即本层。)
 
 AUDIO_EXT = "mp3"
+CURRENT_MUSIC_ANALYSIS_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -88,47 +90,13 @@ def probe_music_duration_seconds(data: bytes) -> int:
 
 
 def measure_audio_lufs(data: bytes) -> float | None:
-    """Fast PyAV + NumPy integrated LUFS estimate (K-weighted RMS approximation).
+    """True BS.1770-4 K-weighted gated integrated loudness (LUFS).
 
     Returns rounded dB LUFS (e.g. -14.2) or None when audio is silent or undecodable.
     """
-    try:
-        chunks: list[np.ndarray] = []
-        with av.open(io.BytesIO(data), mode="r") as container:
-            if not container.streams.audio:
-                return None
-            resampler = av.AudioResampler(format="flt", layout="mono", rate=48000)
-            for frame in container.decode(audio=0):
-                for resampled in resampler.resample(frame):
-                    chunks.append(resampled.to_ndarray().reshape(-1))
-            for resampled in resampler.resample(None):
-                chunks.append(resampled.to_ndarray().reshape(-1))
-        if not chunks:
-            return None
-        pcm = np.concatenate(chunks).astype(np.float64, copy=False)
-        if pcm.size < 64:
-            return None
-        # Remove DC offset; gate 400 ms blocks (19,200 samples @ 48 kHz) per BS.1770 integrated loudness
-        centered = pcm - float(np.mean(pcm))
-        block = 19200
-        if centered.size >= block:
-            n_blocks = centered.size // block
-            energies = np.mean(centered[: n_blocks * block].reshape(n_blocks, block) ** 2, axis=1)
-            active = energies[energies > 1e-7]
-            if active.size == 0:
-                return None
-            mean_square = float(np.mean(active))
-        else:
-            mean_square = float(np.mean(centered**2))
-        if not math.isfinite(mean_square) or mean_square <= 1e-10:
-            return None
-        lufs = -0.691 + 10.0 * math.log10(mean_square)
-        if not math.isfinite(lufs):
-            return None
-        return round(float(lufs), 2)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("measure_audio_lufs_failed", error=str(exc))
-        return None
+    from app.tools.music.loudness import measure_integrated_lufs
+
+    return measure_integrated_lufs(data)
 
 
 def compute_waveform_peaks(data: bytes, bins: int = 72) -> list[float]:
@@ -253,7 +221,7 @@ async def generate_music(
             ext=AUDIO_EXT,
             duration_seconds=dur_s,
             size_bytes=len(mp3_bytes),
-            model="studio-synth-v2",
+            model="minimal-underscore-v3",
             generation_id=f"synth-{uuid4().hex[:12]}",
             extra_meta={
                 "fallback_from": "minimax_music",
@@ -341,6 +309,8 @@ class CuratedMusicEntry(TypedDict):
     avoid: list[str]
     compatible_styles: list[str]
     tags: list[str]
+    texture_family: str
+    voice_friendly: bool
     section_specs: NotRequired[list[CuratedMusicSectionSpec]]
 
 
@@ -455,6 +425,80 @@ _MUSIC3_URL = "https://www.minimax.cn/blog/minimax-music-3-0-cn"
 _MUSIC3_LICENSE = "MiniMax Music 3.0 — Rookie Studio Curated (verify commercial terms before public release)"
 
 
+_TEXTURE_FAMILY_BY_MOOD: dict[str, str] = {
+    "vlog-nagoya-citypop": "city_pop",
+    "vlog-cafe-acoustic": "acoustic_lofi",
+    "vlog-night-rail": "ambient_garage",
+    "vlog-golden-cinema": "cinematic_indie",
+    "craft-swiss-funk": "minimal_pulse",
+    "craft-tech-arpeggio": "atmospheric_tech",
+    "craft-dark-impact": "kinetic_percussion",
+    "hook-showreel-15s": "atmospheric_tech",
+    "hook-matchcut-15s": "kinetic_percussion",
+    "hook-editorial-20s": "minimal_pulse",
+    "promo-keynote-percussion": "atmospheric_tech",
+    "promo-editorial-truth": "minimal_pulse",
+    "promo-hybrid-anthem": "atmospheric_tech",
+    "hook-launch-22s": "atmospheric_tech",
+    "launch-band-drive": "live_band",
+    "launch-funk-punch": "indie_funk",
+    "launch-minimal-groove": "minimal_pulse",
+    "launch-bright-plucks": "indie_funk",
+    "launch-kinetic-clap": "kinetic_percussion",
+    "kinetic-swiss-minimal": "minimal_pulse",
+    "editorial-neo-ink": "neo_ink",
+    "keynote-snap-drive": "kinetic_percussion",
+    "explainer-vox-pluck": "chamber_piano",
+    "explainer-minimal-rhodes": "warm_rhodes",
+    "explainer-science-curiosity": "curious_pluck",
+    "explainer-doc-tension": "doc_tension",
+    "holiday-jingle-joy": "festive_orchestral",
+    "holiday-nutcracker-doorstep": "festive_orchestral",
+    "holiday-market-waltz": "festive_orchestral",
+    "holiday-carol-rush": "festive_orchestral",
+}
+
+
+def _derive_texture_family(mood: str, style: str) -> str:
+    if mood in _TEXTURE_FAMILY_BY_MOOD:
+        return _TEXTURE_FAMILY_BY_MOOD[mood]
+    lower = style.lower()
+    if "piano" in lower:
+        return "chamber_piano"
+    if "rhodes" in lower:
+        return "warm_rhodes"
+    if "minimal" in lower:
+        return "minimal_pulse"
+    if "percuss" in lower or "dark" in lower:
+        return "kinetic_percussion"
+    if "lofi" in lower or "acoustic" in lower:
+        return "acoustic_lofi"
+    if "funk" in lower:
+        return "indie_funk"
+    return "atmospheric_tech"
+
+
+def _derive_voice_friendly(
+    *,
+    category: str,
+    format_kind: str,
+    energy: str,
+    tags: list[str],
+    section_specs: list[CuratedMusicSectionSpec] | None,
+) -> bool:
+    if "voice-friendly" in tags or category == "explainer":
+        return True
+    if format_kind == "short_hook":
+        return False
+    if energy == "calm":
+        return True
+    if section_specs:
+        recommended = [s for s in section_specs if s.get("recommended")]
+        if recommended:
+            return all(bool(s.get("voice_friendly")) for s in recommended)
+    return False
+
+
 def _m3_entry(
     *,
     mood: str,
@@ -496,6 +540,14 @@ def _m3_entry(
         "avoid": avoid,
         "compatible_styles": compatible_styles,
         "tags": tags,
+        "texture_family": _derive_texture_family(mood, style),
+        "voice_friendly": _derive_voice_friendly(
+            category=category,
+            format_kind=format_kind,
+            energy=energy,
+            tags=tags,
+            section_specs=section_specs,
+        ),
     }
     if section_specs:
         entry["section_specs"] = section_specs
@@ -1104,6 +1156,60 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         compatible_styles=["institutional_dark", "swiss_paper", "vox_editorial"],
         tags=["explainer", "essay", "minimal", "rhodes", "audiophile", "calm", "voice-friendly"],
     ),
+    _m3_entry(
+        mood="explainer-science-curiosity",
+        title="Curiosity Pluck Pulse",
+        title_zh="好奇探索拨弦律动",
+        category="explainer",
+        format_kind="arc_90s",
+        energy="medium",
+        style="Science Explainer Pluck",
+        bpm=108,
+        target_duration_seconds=90,
+        summary="Inquisitive acoustic-electronic pluck pulse with muted pizzicato warmth, deep gentle sub-bass, and an open vocal pocket tailored for science and curiosity explainers.",
+        generation_prompt=(
+            "Pure instrumental prestige science-explainer underscore, 108 BPM, F major / D minor, no vocals, zero cheesy corporate ukulele or bright toy synths. "
+            "Soft muted marimba-like and pizzicato plucked motifs interlocking gently over a warm round analog sub-pulse and feather-light brushed rim ticks. "
+            "Spacious, uncluttered 350Hz to 3.2kHz vocal pocket so spoken narration stays crystal clear across every section."
+        ),
+        use_for=["科学/技术原理拆解与好奇心驱动科普", "数据演进动画与步骤可视化解说", "Science, engineering & curiosity-driven explainer"],
+        avoid=["廉价广告尤克里里", "厚重暗黑史诗"],
+        compatible_styles=["swiss_paper", "vox_editorial", "institutional_dark"],
+        tags=["explainer", "science", "curiosity", "pluck", "pizzicato", "voice-friendly", "minimal"],
+        section_specs=[
+            {"name": "intro", "label": "Spark Intro", "label_zh": "悬念拨弦起势", "start_seconds": 0, "end_seconds": 14, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Light inquisitive pluck pulse opening", "note_zh": "轻盈拨弦引入开篇问题"},
+            {"name": "groove", "label": "Inquiry Pulse", "label_zh": "探索主律动", "start_seconds": 14, "end_seconds": 52, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Steady open-midrange groove built under spoken narration", "note_zh": "中频留白的稳定探索律动，适配连续口播"},
+            {"name": "lift", "label": "Insight Lift", "label_zh": "洞察揭晓推进", "start_seconds": 52, "end_seconds": 76, "energy": "medium", "voice_friendly": True, "note": "Subtle warm harmonic bloom for key takeaway reveal", "note_zh": "细腻和声展开，承接核心结论"},
+            {"name": "outro", "label": "Clean Resolve", "label_zh": "利落余韵收束", "start_seconds": 76, "end_seconds": 90, "energy": "calm", "voice_friendly": True, "note": "Gentle resolved pluck cadence", "note_zh": "柔和干净收尾"},
+        ],
+    ),
+    _m3_entry(
+        mood="explainer-doc-tension",
+        title="Documentary Low Strings",
+        title_zh="深度纪录片弦乐张力",
+        category="explainer",
+        format_kind="arc_90s",
+        energy="calm",
+        style="Documentary Low Strings",
+        bpm=92,
+        target_duration_seconds=90,
+        summary="Restrained prestige-documentary low cello ostinato, warm filtered analog sub-bed, and subtle tension swells built for investigative and high-stakes narration.",
+        generation_prompt=(
+            "Pure instrumental prestige investigative documentary underscore, 92 BPM, D minor, no vocals, zero bloated trailer brass or harsh percussion. "
+            "Intimate close-mic'd low cello and viola muted ostinato resting over a warm sub-bass pedal and soft low-pass filtered pad below 900Hz. "
+            "Intentional open 350Hz to 3.2kHz vocal pocket for serious analytical narration, rising with poised dramatic restraint before resolving quietly."
+        ),
+        use_for=["深度调查、历史事件与商业博弈解说", "危机分析与高张力转折段落", "Investigative documentary & high-stakes essay"],
+        avoid=["欢快轻喜剧", "高频电音快剪"],
+        compatible_styles=["institutional_dark", "swiss_paper", "vox_editorial"],
+        tags=["explainer", "documentary", "tension", "low-strings", "cello", "voice-friendly", "investigative"],
+        section_specs=[
+            {"name": "intro", "label": "Low Pedal Open", "label_zh": "低音铺垫蓄势", "start_seconds": 0, "end_seconds": 16, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Subtle low cello breath setting serious tone", "note_zh": "克制低音弦乐引入严肃语境"},
+            {"name": "groove", "label": "Measured Tension", "label_zh": "克制张力推进", "start_seconds": 16, "end_seconds": 50, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Steady investigative pulse with open vocal pocket", "note_zh": "稳健低频律动，人声清晰突出"},
+            {"name": "lift", "label": "Turning Point Swell", "label_zh": "转折情绪抬升", "start_seconds": 50, "end_seconds": 74, "energy": "medium", "voice_friendly": True, "note": "Controlled string swell for pivotal reveal", "note_zh": "克制弦乐推进，承接关键转折"},
+            {"name": "outro", "label": "Lingering Resolve", "label_zh": "沉静留白收尾", "start_seconds": 74, "end_seconds": 90, "energy": "calm", "voice_friendly": True, "note": "Quiet lingering chord fade", "note_zh": "安静余韵收束"},
+        ],
+    ),
     # ---- 5. 圣诞节日电影配乐 (European Holiday Classics & Modern Film Reimaginings) ----
     _m3_entry(
         mood="holiday-jingle-joy",
@@ -1247,15 +1353,36 @@ async def search_music_library(
     energy: str | None = None,
     bpm: int | None = None,
     instrumental_only: bool = True,
+    voice_friendly: bool | None = None,
+    texture_family: str | None = None,
+    exclude_recent_ids: Sequence[UUID] = (),
     queries=(), categories=(), ids=(),
     limit: int = 20,
     platform_catalog: bool = False,
 ) -> list[Music]:
     """Multi-facet reuse-first search over the permanent music library."""
     from app.catalog.audio_search import search_audio
-    return await search_audio(db,Music,owner_id,query=query,queries=queries,categories=categories,ids=ids,style=style_preset,limit=limit,
-                              mood=mood,tags=tags,genre=genre,energy=energy,bpm=bpm,instrumental_only=instrumental_only,
-                              platform_catalog=platform_catalog)
+    return await search_audio(
+        db,
+        Music,
+        owner_id,
+        query=query,
+        queries=queries,
+        categories=categories,
+        ids=ids,
+        style=style_preset,
+        limit=limit,
+        mood=mood,
+        tags=tags,
+        genre=genre,
+        energy=energy,
+        bpm=bpm,
+        instrumental_only=instrumental_only,
+        platform_catalog=platform_catalog,
+        voice_friendly=voice_friendly,
+        texture_family=texture_family,
+        exclude_recent_ids=exclude_recent_ids,
+    )
 
 
 async def increment_music_use_count(db: AsyncSession, music_id: UUID) -> None:
@@ -1349,10 +1476,19 @@ async def create_music_from_generation(
         "audio_profile": await asyncio.to_thread(analyze_audio_profile, generated.audio_bytes),
     }
     file_path, size_bytes = await persist_music(music_id, generated, owner_id=user_id)
+    detected_bpm: int | None = None
     try:
-        grid = analyze_beat_grid(generated.audio_bytes)
+        ref_bpm = meta.get("reference_bpm") or meta.get("bpm")
+        grid = analyze_beat_grid(
+            generated.audio_bytes,
+            reference_bpm=float(ref_bpm) if ref_bpm is not None else None,
+        )
         if grid is not None:
-            meta.update(grid)
+            meta["beat_grid"] = grid
+            meta.pop("bpm", None)
+            meta.pop("beats", None)
+            meta.pop("origin", None)
+            detected_bpm = round(grid["bpm"])
     except Exception as e:  # noqa: BLE001 — analysis is best-effort
         logger.warning("beat_grid_birth_failed", music_id=str(music_id), error=str(e))
     if not meta.get("waveform_peaks"):
@@ -1372,7 +1508,7 @@ async def create_music_from_generation(
     clean_styles = [str(s).strip() for s in (compatible_styles or []) if str(s).strip()]
     search_text = " ".join(
         part
-        for part in [title, base_mood, prompt, *clean_tags, *clean_styles]
+        for part in [title, base_mood, *clean_tags, *clean_styles]
         if part
     )
     music = Music(
@@ -1383,6 +1519,7 @@ async def create_music_from_generation(
         file_path=file_path,
         size_bytes=size_bytes,
         duration_seconds=duration_seconds,
+        bpm=detected_bpm,
         prompt=prompt,
         model=generated.model,
         generation_id=generated.generation_id,
@@ -1510,13 +1647,20 @@ async def seed_default_music(db: AsyncSession) -> list[Music]:
 
         meta = dict((row.meta or {}) if row is not None else {})
         expected_digest = meta.get("content_sha256")
+        existing_grid = meta.get("beat_grid")
+        stale_grid = (
+            not isinstance(existing_grid, dict)
+            or not existing_grid.get("beats")
+            or existing_grid.get("analyzer_version") != CURRENT_MUSIC_ANALYSIS_VERSION
+        )
         needs_bytes = (
             row is None
             or not expected_digest
             or row.duration_seconds is None
             or not row.size_bytes
+            or row.lufs is None
             or "audio_profile" not in meta
-            or not meta.get("beats")
+            or stale_grid
             or not meta.get("waveform_peaks")
         )
         data: bytes | None = None
@@ -1540,18 +1684,22 @@ async def seed_default_music(db: AsyncSession) -> list[Music]:
             meta["content_sha256"] = actual_digest
             if "audio_profile" not in meta:
                 meta["audio_profile"] = await asyncio.to_thread(analyze_audio_profile, data)
-            if not meta.get("beats"):
+            if stale_grid:
                 try:
-                    grid = analyze_beat_grid(data)
+                    grid = analyze_beat_grid(data, reference_bpm=entry["reference_bpm"])
                 except Exception as e:  # noqa: BLE001 — analysis is best-effort
                     logger.warning("curated_beat_grid_failed", mood=mood, error=str(e))
                 else:
                     if grid is not None:
-                        meta.update(grid)
+                        meta["beat_grid"] = grid
             if not meta.get("waveform_peaks"):
                 peaks = compute_waveform_peaks(data)
                 if peaks:
                     meta["waveform_peaks"] = peaks
+
+        # Single source of truth: remove stale top-level beat grid copies if present.
+        for stale_key in ("bpm", "beats", "origin"):
+            meta.pop(stale_key, None)
 
         effective_duration = duration_seconds if duration_seconds is not None else (row.duration_seconds if row is not None else None)
         sections = build_music_sections(entry, effective_duration)
@@ -1562,11 +1710,19 @@ async def seed_default_music(db: AsyncSession) -> list[Music]:
             "author": entry["author"],
             "style": entry["style"],
             "reference_bpm": entry["reference_bpm"],
+            "texture_family": entry["texture_family"],
+            "voice_friendly": entry["voice_friendly"],
             "original_filename": entry["original_filename"],
             "provenance": entry["provenance"],
             "generation_prompt": entry["generation_prompt"],
             "sections": sections,
         })
+        grid_meta = meta.get("beat_grid")
+        resolved_bpm = (
+            round(grid_meta["bpm"])
+            if isinstance(grid_meta, dict) and grid_meta.get("bpm")
+            else entry["reference_bpm"]
+        )
         lufs_val = measure_audio_lufs(data) if data is not None else (row.lufs if row is not None else None)
         search_text = " ".join(
             part
@@ -1575,6 +1731,7 @@ async def seed_default_music(db: AsyncSession) -> list[Music]:
                 entry["title_zh"],
                 entry["mood"],
                 entry["category"],
+                entry["texture_family"],
                 entry["style"],
                 entry["energy"],
                 entry["format_kind"],
@@ -1588,7 +1745,7 @@ async def seed_default_music(db: AsyncSession) -> list[Music]:
         discovery: dict[str, Any] = {
             "genre": entry["style"].lower(),
             "energy": entry["energy"],
-            "bpm": entry["reference_bpm"],
+            "bpm": resolved_bpm,
             "summary": entry["summary"],
             "tags": list(entry["tags"]),
             "compatible_styles": list(entry["compatible_styles"]),
@@ -1670,6 +1827,7 @@ def _default_title(prompt: str, mood: str) -> str:
 
 __all__ = [
     "AUDIO_EXT",
+    "CURRENT_MUSIC_ANALYSIS_VERSION",
     "CURATED_MUSIC_CATALOG",
     "MUSIC3_CURATED_CATALOG",
     "CuratedMusicAudio",

@@ -46,6 +46,7 @@ def _probe_audio_duration_seconds(data: bytes) -> int:
 
 
 def _member_payload(voice: Voice, *, duration_s: int) -> dict[str, Any]:
+    key = voice.preview_audio_key or voice.reference_audio_key
     return {
         "start": 0,
         "end": duration_s,
@@ -66,7 +67,7 @@ def _member_payload(voice: Voice, *, duration_s: int) -> dict[str, Any]:
         "compatible_styles": list(voice.compatible_styles or []),
         "use_count": int(voice.use_count or 0),
         "duration_seconds": duration_s,
-        "preview_url": f"/api/v1/voices/{voice.id}/audio",
+        "preview_url": (storage.public_url(key) if key else None) or f"/api/v1/voices/{voice.id}/audio",
     }
 
 
@@ -237,6 +238,7 @@ async def select_voice_candidate(
         raise VoiceCandidateError("the selected Voice library entry is no longer accessible")
 
     duration_s = member.get("duration_seconds") or member.get("end") or 10
+    key = voice.preview_audio_key or voice.reference_audio_key
     return {
         "voice_id": str(voice.id),
         "provider_voice_id": voice.provider_voice_id,
@@ -252,7 +254,7 @@ async def select_voice_candidate(
         "compatible_styles": list(voice.compatible_styles or []),
         "use_count": int(voice.use_count or 0),
         "duration_seconds": duration_s,
-        "preview_url": f"/api/v1/voices/{voice.id}/audio",
+        "preview_url": (storage.public_url(key) if key else None) or f"/api/v1/voices/{voice.id}/audio",
     }
 
 

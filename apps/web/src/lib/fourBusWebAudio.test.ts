@@ -21,6 +21,10 @@ const param = () => ({ value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTim
 class BufferSource extends Node {
   buffer = null
   playbackRate = param()
+  detune = param()
+  loop = false
+  loopStart = 0
+  loopEnd = 0
   start = vi.fn()
   stop = vi.fn()
   onended: (() => void) | null = null
@@ -28,11 +32,12 @@ class BufferSource extends Node {
 function recordingContext() {
   const destination = new Node()
   const gain = () => Object.assign(new Node(), { gain: param() })
+  const panner = () => Object.assign(new Node(), { pan: param() })
   const filter = () => Object.assign(new Node(), { type: "", frequency: param(), gain: param(), Q: param() })
   const compressor = () => Object.assign(new Node(), { threshold: param(), ratio: param(), attack: param(), release: param(), knee: param() })
   return {
     currentTime: 3, destination,
-    createGain: vi.fn(gain), createBiquadFilter: vi.fn(filter), createDynamicsCompressor: vi.fn(compressor),
+    createGain: vi.fn(gain), createStereoPanner: vi.fn(panner), createBiquadFilter: vi.fn(filter), createDynamicsCompressor: vi.fn(compressor),
     createBufferSource: vi.fn(() => new BufferSource()),
     createWaveShaper: vi.fn(() => Object.assign(new Node(), { curve: new Float32Array() })),
     decodeAudioData: vi.fn(async (_bytes: ArrayBuffer) => ({ duration: 1, numberOfChannels: 2, length: Number(SAMPLE_RATE) })),
@@ -134,7 +139,83 @@ describe("fourBusWebAudio", () => {
       expect(() => validateAudioEvents([event])).toThrow()
     }
     expect(() => validateAudioEvents([voice, { ...voice, bus: "music", ducking: true }])).toThrow(/ducking/)
+    expect(() => validateAudioEvents([voice, { ...voice, bus: "foley", ducking: true }])).toThrow(/ducking/)
+    expect(() => validateAudioEvents([{ ...voice, pan: 1.5 }])).toThrow()
+    expect(() => validateAudioEvents([{ ...voice, pan_automation: [] }])).toThrow()
+    expect(() => validateAudioEvents([{ ...voice, pan_automation: [{ sample: 0, pan: -1.2, easing: { kind: "linear" } }] }])).toThrow()
+    expect(() => validateAudioEvents([{ ...voice, pan_automation: [{ sample: 100, pan: 0, easing: { kind: "linear" } }, { sample: 100, pan: 1, easing: { kind: "linear" } }] }])).toThrow()
+    expect(() => validateAudioEvents([{ ...voice, pitch_semitones: 13 }])).toThrow()
+    expect(() => validateAudioEvents([{ ...voice, tone: "reverb" }])).toThrow()
+    expect(() => validateAudioEvents([{ ...voice, source_energy: "huge" }])).toThrow()
+    expect(() => validateAudioEvents([{
+      ...voice, loop: true, pan: -0.5, pitch_semitones: 2, tone: "warm",
+      source_lufs: -20, source_active_db: -18, source_energy: "subtle", is_ambience: true,
+      pan_automation: [
+        { sample: 0, pan: -1, easing: { kind: "linear" } },
+        { sample: 12000, pan: 1, easing: { kind: "hold" } },
+      ],
+    }])).not.toThrow()
     expect(ctx.resume).not.toHaveBeenCalled()
+  })
+
+  it("drives StereoPannerNode.pan from pan_automation keyframes in WebAudio playback", async () => {
+    const graph = createFourBusWebAudio(audioBuses(), [{
+      ...voice,
+      bus: "sfx",
+      start_sample: 0,
+      source_in_sample: 0,
+      source_out_sample: 48000,
+      duration_samples: 48000,
+      fade_in_samples: 0,
+      fade_out_samples: 0,
+      pan_automation: [
+        { sample: 0, pan: -1, easing: { kind: "linear" } },
+        { sample: 48000, pan: 1, easing: { kind: "hold" } },
+      ],
+    }], async () => wav)
+    await graph.prepare()
+    graph.play(0)
+    const panner = ctx.createStereoPanner.mock.results[0].value
+    expect(panner.pan.setValueAtTime).toHaveBeenCalledWith(-1, 3)
+    expect(panner.pan.linearRampToValueAtTime).toHaveBeenCalledWith(1, 4)
+    graph.pause()
+    expect(panner.disconnect).toHaveBeenCalled()
+    await graph.dispose()
+  })
+
+  it("applies live loop, pan, pitch detune and tone filters in WebAudio playback", async () => {
+    const graph = createFourBusWebAudio(audioBuses(), [{
+      ...voice,
+      bus: "sfx",
+      start_sample: 0,
+      source_in_sample: 0,
+      source_out_sample: 24000,
+      duration_samples: 96000,
+      fade_in_samples: 0,
+      fade_out_samples: 0,
+      loop: true,
+      pan: -0.75,
+      pitch_semitones: 4,
+      tone: "muffled",
+    }], async () => wav)
+    await graph.prepare()
+    graph.play(0.75)
+    const src = ctx.createBufferSource.mock.results[0].value
+    expect(src.loop).toBe(true)
+    expect(src.loopStart).toBe(0)
+    expect(src.loopEnd).toBe(0.5)
+    expect(src.detune.value).toBe(400)
+    expect(src.start).toHaveBeenCalledWith(3, 0.25)
+    expect(src.stop).toHaveBeenCalledWith(4.25)
+    const filter = ctx.createBiquadFilter.mock.results[0].value
+    expect(filter.type).toBe("lowpass")
+    expect(filter.frequency.value).toBe(850)
+    const panner = ctx.createStereoPanner.mock.results[0].value
+    expect(panner.pan.value).toBe(-0.75)
+    graph.pause()
+    expect(filter.disconnect).toHaveBeenCalled()
+    expect(panner.disconnect).toHaveBeenCalled()
+    await graph.dispose()
   })
 
   it("fetches only registered package-relative bytes without credentials or redirects", async () => {

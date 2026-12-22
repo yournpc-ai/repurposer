@@ -158,11 +158,9 @@ def test_update_focus_emits_lightweight_sanitized_frame_without_persisting():
 def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_internal_ids():
     from app.chat.activity import project_tool_detail
     from app.chat.editor import (
-        AudioDuckWindowArgs,
         EditAudioClipArgs,
         EditTextArgs,
         GenerateSfxArgs,
-        InsertShapeArgs,
         InsertTextArgs,
         ConfigureTimelineArgs,
         SetTransitionArgs,
@@ -170,12 +168,6 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
 
     leaked_id = str(uuid4())
     cases = [
-        (
-            "insert_shape",
-            InsertShapeArgs(start_seconds=0.5, end_seconds=2.0, layout={"x": 10, "y": 10, "width": 50, "height": 50},
-                            geometry={"shape": "svg_icon", "svg_icon": {"collection": "lucide", "name": "star"}}),
-            {"kind": "shape_insert", "role": "sticker", "window": "0.5–2s"},
-        ),
         (
             "configure_timeline",
             ConfigureTimelineArgs(theme="light", backdrop_style="editorial_paper"),
@@ -238,7 +230,8 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
                 clip_id="clp_bgm_01",
                 gain_db=-24.0,
                 fade_in_seconds=0.5,
-                duck_windows=[AudioDuckWindowArgs(start_seconds=1.0, end_seconds=4.0)],
+                pan=-0.25,
+                tone="warm",
             ),
             {"kind": "audio_edit", "aspects": ["gain", "fade"]},
         ),

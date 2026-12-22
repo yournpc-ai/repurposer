@@ -791,6 +791,122 @@ async def _execute_capture_plan(
         await asyncio.sleep(_CAPTURE_SETTLE_POLL_S)
 
 
+async def _ensure_pdf_page_snapshots(
+    db: AsyncSession,
+    *,
+    asset: Asset,
+    owner_id: UUID,
+    project_id: UUID,
+    max_pages: int = 2,
+) -> list[dict[str, Any]]:
+    """Persist immutable image SourceSnapshots for pages 1..2 of a PDF asset (cached by PDF digest).
+
+    Strictly non-fatal: if rendering or storage fails in a minimal environment, logs a warning and returns [].
+    """
+    import tempfile
+    from pathlib import Path
+
+    from app.editing.sources import register_snapshot, snapshot_accessible_in_project
+    from app.pipeline.extraction import render_pdf_pages
+    from app.providers import storage
+    from app.tools.video.preparation import _captured_at, asset_snapshot_dir
+
+    file_url = str(asset.file_url or "")
+    name = str(asset.display_name or "")
+    content_type = str((asset.meta or {}).get("content_type") or "")
+    is_pdf = (
+        asset.type == AssetType.SLIDES
+        or file_url.lower().endswith(".pdf")
+        or name.lower().endswith(".pdf")
+        or content_type == "application/pdf"
+    )
+    if not is_pdf:
+        return []
+
+    try:
+        pdf_digest = str((asset.meta or {}).get("content_sha256") or "")
+        slide_pages = [k for k in (asset.slide_pages or []) if isinstance(k, str) and k]
+        # Reuse existing cached page snapshots for the same asset/digest before touching storage.
+        existing_rows = list((await db.scalars(
+            select(SourceSnapshot).where(
+                SourceSnapshot.owner_id == owner_id,
+                SourceSnapshot.asset_id == asset.id,
+                SourceSnapshot.kind == "image",
+            )
+        )).all())
+        cached_by_page: dict[int, SourceSnapshot] = {}
+        for snap in existing_rows:
+            meta = snap.meta or {}
+            if meta.get("origin") != "pdf_page":
+                continue
+            if pdf_digest and meta.get("pdf_digest") != pdf_digest:
+                continue
+            if not snapshot_accessible_in_project(snap, owner_id=owner_id, project_id=project_id):
+                continue
+            page_num = meta.get("pdf_page")
+            if isinstance(page_num, int) and 1 <= page_num <= max_pages:
+                cached_by_page[page_num] = snap
+
+        directory = asset_snapshot_dir(asset)
+        captured_at = _captured_at(asset.created_at)
+        rendered_bytes: dict[int, bytes] = {}
+        # Fast path: reuse already-rendered slide_pages PNG keys when present.
+        if slide_pages:
+            for page_num in range(1, min(max_pages, len(slide_pages)) + 1):
+                if page_num in cached_by_page:
+                    continue
+                rendered_bytes[page_num] = await storage.read(slide_pages[page_num - 1])
+        elif file_url.lower().endswith(".pdf") and any(p not in cached_by_page for p in range(1, max_pages + 1)):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                paths = await render_pdf_pages(file_url, Path(tmpdir), max_pages=max_pages, target_width=1280)
+                for page_num, page_path in enumerate(paths, start=1):
+                    if page_num not in cached_by_page:
+                        rendered_bytes[page_num] = page_path.read_bytes()
+
+        target_pages = sorted(set(cached_by_page.keys()) | set(rendered_bytes.keys()))[:max_pages]
+        results: list[dict[str, Any]] = []
+        for page_num in target_pages:
+            if page_num in cached_by_page:
+                snap = cached_by_page[page_num]
+            else:
+                png_bytes = rendered_bytes[page_num]
+                with Image.open(io.BytesIO(png_bytes)) as img:
+                    width, height = img.size
+                storage_key, png_digest = await store_source_bytes(
+                    png_bytes, ".png", "image/png", directory=directory,
+                )
+                identity = uuid5(
+                    UUID(int=0),
+                    f"pdf-page:{asset.id}:{pdf_digest or 'unknown'}:p{page_num}",
+                )
+                snap = await register_snapshot(
+                    db,
+                    owner_id=owner_id,
+                    asset=asset,
+                    origin_project_id=project_id if asset.project_id is not None else None,
+                    identity=identity,
+                    kind="image",
+                    storage_key=storage_key,
+                    digest=png_digest,
+                    duration_ticks=None,
+                    meta={
+                        "origin": "pdf_page",
+                        "pdf_page": page_num,
+                        "pdf_digest": pdf_digest,
+                        "content_type": "image/png",
+                        "width": width,
+                        "height": height,
+                        "title": f"{asset.display_name or 'PDF'} — page {page_num}",
+                    },
+                    captured_at=captured_at,
+                )
+            results.append({"page": page_num, "snapshot_id": str(snap.id)})
+        return results
+    except Exception as exc:
+        logger.warning("pdf_page_snapshot_failed", asset_id=str(asset.id), error=str(exc))
+        return []
+
+
 async def prepare_video_materials(
     *,
     owner_id: UUID,
@@ -920,11 +1036,17 @@ async def prepare_video_materials(
                 row = asset_record(asset, limit=12000 // document_count)
                 # Keep the document's existing top-level text contract.
                 evidence = row.pop("evidence")
-                reference_documents.append({
+                doc_entry: dict[str, Any] = {
                     **row, "role": "read_only_reference_document",
                     "text": evidence.pop("text", ""), "truncated": evidence.get("truncated", False),
                     "evidence": evidence,
-                })
+                }
+                page_snaps = await _ensure_pdf_page_snapshots(
+                    db, asset=asset, owner_id=owner_id, project_id=project_id,
+                )
+                if page_snaps:
+                    doc_entry["page_snapshots"] = page_snaps
+                reference_documents.append(doc_entry)
                 continue
             await report_progress("prepare_media")
             snapshots.append(await (

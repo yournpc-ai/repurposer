@@ -291,6 +291,7 @@ export function HomeComposer({
       existing,
       referenceDemoSlug: isRefTemplate ? undefined : reference?.demo.slug,
       chatModel: selection.model ?? undefined,
+      mediaModels: selection.mediaModels ?? undefined,
       reasoningEffort,
       onStart: onGenerateStart,
       onSent: () => {

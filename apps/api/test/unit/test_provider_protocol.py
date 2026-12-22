@@ -296,7 +296,7 @@ async def test_native_program_preserves_the_declared_kind():
     from app.providers.llm.base import ProviderCapabilities, ToolGeneration
     from app.tools.video.programs import ProgramArgs
 
-    arguments = {"scene_id": "opening", "kind": "svg", "source": "export function render({root,frame}) {}"}
+    arguments = {"scene_id": "opening", "source": "export function render({root,frame}) {}"}
 
     class Client:
         capabilities = ProviderCapabilities(supports_native_tools=True)

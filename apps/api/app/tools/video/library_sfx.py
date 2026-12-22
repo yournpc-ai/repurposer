@@ -12,6 +12,7 @@ from app.editing.timing import SOURCE_TIMEBASE
 from app.models.tables import SoundEffect
 from app.providers import storage
 from app.tools.music.beats import analyze_audio_profile
+from app.tools.music.loudness import measure_audio_acoustics
 
 
 async def freeze_library_sfx(db, project, slug):
@@ -30,6 +31,7 @@ async def freeze_library_sfx(db, project, slug):
     if hashlib.sha256(data).hexdigest() != row.content_sha256:
         raise ValueError("Library recording bytes differ from the catalog digest.")
     profile = await asyncio.to_thread(analyze_audio_profile, data)
+    acoustics = await asyncio.to_thread(measure_audio_acoustics, data)
     return await register_snapshot(
         db,
         owner_id=project.user_id,
@@ -41,5 +43,19 @@ async def freeze_library_sfx(db, project, slug):
         digest=row.content_sha256,
         duration_ticks=round(row.duration_ms * SOURCE_TIMEBASE / 1000),
         captured_at=row.created_at,
-        meta={"audio_profile": profile, "origin": {"kind": "library_sfx", "slug": row.slug}},
+        meta={
+            "audio_profile": profile,
+            "acoustics": {
+                "lufs": row.lufs if row.lufs is not None else acoustics["lufs"],
+                "peak_offset_ms": row.peak_offset_ms,
+                "duration_ms": row.duration_ms,
+                "sync_cue": row.sync_cue,
+                "energy": row.energy,
+                "peak_dbfs": acoustics["peak_dbfs"],
+                "active_db_35ms": acoustics["active_db_35ms"],
+                "tail_ms": acoustics["tail_ms"],
+                "bright_ratio": acoustics["bright_ratio"],
+            },
+            "origin": {"kind": "library_sfx", "slug": row.slug},
+        },
     )

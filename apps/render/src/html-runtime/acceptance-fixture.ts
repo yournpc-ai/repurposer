@@ -14,17 +14,18 @@ export function orbitDiagram(scene_id: string, color = "#ef7800") {
   const source = `import { cubicBezier } from "motion";
 export function render({root, frame, width, height}) {
   const p = cubicBezier(0.3, 0, 0.7, 1)(frame % 120 / 119);
-  root.innerHTML = '<line x1="60%" x2="95%" y1="80%" y2="80%" stroke="white" stroke-width="2"/>' +
+  root.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" width="100%" height="100%">' +
+    '<line x1="60%" x2="95%" y1="80%" y2="80%" stroke="white" stroke-width="2"/>' +
     '<circle cx="' + width*(0.6+p*0.35) + '" cy="80%" r="' + width*.03 + '" fill="${color}"/>' +
-    '<text x="60%" y="90%" font-size="' + height*.04 + '" fill="white">Distance over time</text>';
+    '<text x="60%" y="90%" font-size="' + height*.04 + '" fill="white">Distance over time</text></svg>';
 }`;
-  return programClip(scene_id, "svg", source, 720, 840, 1920, 1080);
+  return programClip(scene_id, source, 720, 840, 1920, 1080);
 }
 
-export function programClip(scene_id: string, kind: "html"|"svg"|"canvas2d"|"webgl", source: string,
+export function programClip(scene_id: string, source: string,
   start_frame: number, end_frame: number, width: number, height: number) {
   return { scene_id, clip_id:"graphic-"+scene_id, start_frame, end_frame, source:null, animations:[],
-    object:{kind:"program" as const, program_kind:kind, object_id:"drawing-"+scene_id, source, sha256:sha256(source),
+    object:{kind:"program" as const, object_id:"drawing-"+scene_id, source, sha256:sha256(source),
       layout:layout(0,0,width,height), opacity:1, transform:{...transform, origin:"center" as const}} };
 }
 
@@ -114,8 +115,8 @@ export async function minuteFixture(directory: string) {
       ...(i === 10 && { end_frame: 1330 }), ...(i === 11 && { start_frame: 1310 }),
       primitives: { mask: i % 2 ? { kind: "stepped_blinds", bands: 12, stagger: 0.35 }
         : { kind: "diagonal_wipe", angle_deg: 42 } } })),
-    clip("bokeh", 7, { kind: "shape", shape: "path", layout: layout(120, 200, 800, 480),
-      transform, opacity: 1, fill: "#ffc668", stroke: null, stroke_width: 0, corner_radius: 0, path: fromPath },
+    clip("bokeh", 7, { kind: "adjustment", layout: layout(120, 200, 800, 480),
+      transform, opacity: 1 },
     { primitives: { particles: { kind: "particle_transition", from_path: fromPath, to_path: toPath,
       count: 384, seed: 71, turns: 2.5, spread: 72, depth: 160, radius: 3, focus_z: 5, aperture: 0.09, color: "#ffbb70" } } })];
   const audio = (role: string, name: string, at: number, length: number, gain: number) => ({

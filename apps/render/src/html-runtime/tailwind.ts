@@ -106,10 +106,11 @@ async function getCompiler(tokens: TailwindThemeTokens) {
  */
 export function extractTailwindCandidates(sources: readonly string[]): string[] {
   const seen = new Set<string>();
+  const hasClassAttrRe = /\b(?:class|className)\s*=/;
   // Match whitespace/quote/delimiter-separated class-like tokens, allowing balanced [...] arbitrary values.
   const tokenRe = /[A-Za-z0-9_:@!\-./]+(?:\[[^\s"'`<>]+\](?:\/[A-Za-z0-9_.\-%\[\]]+)?)?/g;
   for (const src of sources) {
-    if (!src) continue;
+    if (!src || !hasClassAttrRe.test(src)) continue;
     for (const match of src.matchAll(tokenRe)) {
       const tok = match[0];
       if (tok.length >= 2 && tok.length <= 96 && !tok.includes("://")) {

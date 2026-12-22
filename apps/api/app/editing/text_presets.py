@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, StrictFloat, TypeAdapter
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import TypedDict
 
 TextStylePresetId = Literal["clean", "outline", "yellow_pop", "glass", "subtitle_box", "label_strip"]
-TextBackgroundMode = Literal["box", "pill", "line", "tape", "slant", "brush"]
+TextBackgroundMode = Literal["box", "pill"]
 TextTransform = Literal["none", "uppercase"]
 
 KARAOKE_DEFAULT_HIGHLIGHT_COLOR = "#FACC15"
@@ -42,7 +42,6 @@ class TextShadowToken(TypedDict):
 
 
 class TextStylePresetToken(TypedDict):
-    finish: NotRequired[Literal["chrome", "outline", "gradient_pill", "split_ink", "neon"]]
     color: _HexColor
     weight: Literal[400, 500, 600, 700, 800, 900]
     background: _HexColor | None

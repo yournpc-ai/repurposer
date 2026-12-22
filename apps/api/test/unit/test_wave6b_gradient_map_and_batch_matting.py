@@ -173,7 +173,6 @@ def test_program_asset_ids_limit_expanded_to_24():
     prog_args = ProgramArgs(
         start_seconds=0.0,
         end_seconds=5.0,
-        kind="html",
         asset_ids=ids_16,
         source="export function render(ctx) {}",
     )
@@ -183,7 +182,6 @@ def test_program_asset_ids_limit_expanded_to_24():
         ProgramArgs(
             start_seconds=0.0,
             end_seconds=5.0,
-            kind="html",
             asset_ids=ids_25,
             source="export function render(ctx) {}",
         )
@@ -191,7 +189,6 @@ def test_program_asset_ids_limit_expanded_to_24():
     prog_obj = ProgramObject(
         kind="program",
         object_id="obj_prog",
-        program_kind="html",
         source="export function render(ctx) {}",
         sha256="b" * 64,
         asset_ids=[str(u) for u in ids_16],
@@ -203,7 +200,6 @@ def test_program_asset_ids_limit_expanded_to_24():
         ProgramObject(
             kind="program",
             object_id="obj_prog_bad",
-            program_kind="html",
             source="export function render(ctx) {}",
             sha256="b" * 64,
             asset_ids=[str(u) for u in ids_25],

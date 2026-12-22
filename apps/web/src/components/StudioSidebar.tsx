@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next"
 
 import { LogoMark } from "@/components/LogoMark"
 import { IconButton } from "@/components/ui/icon-button-clean"
-import { ChevronRight, Folder, FolderOpen, Home, Library, PanelLeft, SlidersHorizontal } from "@/components/ui/icons"
+import { ChevronRight, Folder, FolderOpen, Home, Library, PanelLeft } from "@/components/ui/icons"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { cn } from "@/lib/utils"
 
@@ -63,7 +63,6 @@ export function StudioNavigation({ expanded, onNavigate }: {
         [
           { to: "/home", label: t("nav.home"), Icon: Home },
           { to: "/assets", label: t("nav.assets"), Icon: Library },
-          { to: "/presets", label: t("nav.presets"), Icon: SlidersHorizontal },
         ] as const
       ).map(({ to, label, Icon }) => (
         <Tooltip

@@ -33,7 +33,7 @@ _BUILTIN_VIDEO_CAPABILITIES = {
         "native_motion_graphics",
         "progressive_skill_package",
     ),
-    "data-visualization-craft": ("native_motion_graphics", "insert_shape"),
+    "data-visualization-craft": ("native_motion_graphics",),
     "kinetic-typography-craft": ("native_motion_graphics", "edit_text", "beat_led_typography"),
     "christmas-cinema": ("native_motion_graphics", "edit_text", "beat_led_typography", "audio_profile"),
 }

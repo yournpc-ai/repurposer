@@ -399,13 +399,24 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         )
     if review := facts.get("creative_review"):
         # Keep bare_production_feedback active on iteration 0 of an authorized delivery
-        # turn so the model cannot stop on an empty "starting now" promise; clear it
-        # when production is not authorized or after at least one tool has run.
+        # turn (or immediately after answering ask_user while still in discussion) so
+        # the model cannot stop on an empty "starting now" promise; clear it otherwise
+        # or after at least one tool has run.
         if bare_production_feedback and not confirmation:
             if review.can_make and not facts.get("iteration"):
                 context["delivery_scope"] = (
                     "Finish the requested MP4 before closing. Start production tools now; "
                     "do not close on a progress promise."
+                )
+            elif (
+                facts.get("resumed_from_ask_user")
+                and review.status == "discussion"
+                and not facts.get("iteration")
+            ):
+                bare_production_feedback = (
+                    "你刚收到用户的定调回答，不要只输出口头预告而不调用任何工具就结束本轮。"
+                    "请立刻调用工具推进下一步（例如准备素材、一次调用 render_style_frames(frames=[...]) 试排关键时刻风格帧并调用 submit_proposal 提交完整编导稿），"
+                    "或说明确切阻碍。"
                 )
             else:
                 if review.can_make:

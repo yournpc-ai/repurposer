@@ -4,10 +4,11 @@ import { resolveAudioBus, videoSpecSchema, videoStyleSchema } from "./schema";
 import { resolveStyleTokens, STYLE_PRESETS } from "./styles";
 import { resolveTextPresetToken, TEXT_STYLE_PRESETS } from "./textPresets";
 
-test("all resolved caption presets retain their finish in the render contract", () => {
+test("all resolved caption presets retain their background mode and ink in the render contract", () => {
   for (const preset of Object.values(STYLE_PRESETS)) {
     const { caption_style } = videoStyleSchema.parse(resolveStyleTokens({ preset_id: preset.preset_id }));
-    assert.equal(caption_style.finish, preset.caption_style.finish);
+    assert.equal(caption_style.background_mode, preset.caption_style.background_mode);
+    assert.equal(caption_style.color, preset.caption_style.color);
   }
 });
 
@@ -248,14 +249,94 @@ test("text styles supply defaults and validate pill, line and bilingual fields",
   assert.throws(() => videoSpecSchema.parse(badMode));
 });
 
-test("audio tracks resolve to four buses including dialogue and effect tracks", () => {
+test("audio tracks resolve to four buses including dialogue, effect, and ambience tracks", () => {
   for (const [role, bus] of [["voice", "voice"], ["dialogue", "voice"], ["music", "music"],
-    ["sfx", "sfx"], ["effect", "sfx"], ["foley", "foley"]] as const) {
+    ["sfx", "sfx"], ["effect", "sfx"], ["foley", "foley"], ["ambience", "foley"]] as const) {
     const spec = textSpec();
     const parsed = videoSpecSchema.parse({ ...spec, tracks: [{ ...spec.tracks[0], kind: "audio", role, clips: [] }] });
     assert.equal(parsed.tracks[0].role, role);
     assert.equal(resolveAudioBus(role), bus);
   }
+});
+
+test("audio objects support golden orthogonal properties, source acoustics, and audio.pan animation", () => {
+  const base = textSpec();
+  const clip = base.tracks[0].clips[0];
+  const makeAudio = (objectPatch: Record<string, unknown> = {}, sourcePatch: Record<string, unknown> = {}, animations: unknown[] = []) => ({
+    ...base,
+    tracks: [{
+      ...base.tracks[0],
+      kind: "audio",
+      role: "ambience",
+      clips: [{
+        ...clip,
+        source: {
+          url: "rain.wav",
+          digest: "a".repeat(64),
+          start_frame: 0,
+          end_frame: 60,
+          ...sourcePatch,
+        },
+        object: {
+          kind: "audio",
+          object_id: "rain",
+          gain_db: -6,
+          muted: false,
+          loop: true,
+          pan: -0.4,
+          pitch_semitones: 2.5,
+          tone: "warm",
+          duck_mode: "auto",
+          ...objectPatch,
+        },
+        animations,
+      }],
+    }],
+  });
+  const ok = videoSpecSchema.parse(makeAudio({}, {
+    acoustics: { lufs: -22.5, active_db_35ms: -18.2, peak_offset_ms: 12.5, energy: "subtle" },
+  }, [{
+    animation_id: "pan_sweep",
+    target_object_id: "rain",
+    target_text_part_id: null,
+    property: "audio.pan",
+    keyframes: [
+      { at: 0, value: -0.8, easing: { kind: "linear" } },
+      { at: 60, value: 0.8, easing: { kind: "linear" } },
+    ],
+  }]));
+  assert.equal(ok.tracks[0].role, "ambience");
+  const obj = ok.tracks[0].clips[0].object;
+  assert.equal(obj.kind, "audio");
+  if (obj.kind === "audio") {
+    assert.equal(obj.loop, true);
+    assert.equal(obj.pan, -0.4);
+    assert.equal(obj.pitch_semitones, 2.5);
+    assert.equal(obj.tone, "warm");
+    assert.equal(obj.duck_mode, "auto");
+    assert.equal(obj.muted, false);
+  }
+  assert.deepEqual(ok.tracks[0].clips[0].source?.acoustics, {
+    lufs: -22.5,
+    active_db_35ms: -18.2,
+    peak_offset_ms: 12.5,
+    energy: "subtle",
+  });
+  for (const bad of [
+    { pan: -1.1 }, { pan: 1.1 }, { pitch_semitones: 13 }, { pitch_semitones: -13 },
+    { tone: "reverb" }, { duck_mode: "manual" },
+  ]) {
+    assert.equal(videoSpecSchema.safeParse(makeAudio(bad)).success, false, JSON.stringify(bad));
+  }
+  assert.equal(videoSpecSchema.safeParse(makeAudio({}, { acoustics: { peak_offset_ms: -1 } })).success, false);
+  assert.equal(videoSpecSchema.safeParse(makeAudio({}, { acoustics: { energy: "extreme" } })).success, false);
+  assert.equal(videoSpecSchema.safeParse(makeAudio({}, {}, [{
+    animation_id: "bad_pan",
+    target_object_id: "rain",
+    target_text_part_id: null,
+    property: "audio.pan",
+    keyframes: [{ at: 0, value: 1.5, easing: { kind: "linear" } }],
+  }])).success, false);
 });
 
 test("source-time curves cover both output boundaries and quantize to the declared source trims", () => {
@@ -319,7 +400,7 @@ test("camera and numeric motion have closed, disjoint targets and bounded parame
     clips: [follower, {...clip, parent_clip_id: "other"}]}]}).success, false);
 });
 
-test("device frames and shape paint are optional, bounded and closed", () => {
+test("device frames are optional, bounded and closed; retired shape objects and text finishes are rejected", () => {
   const base = textSpec(), track = base.tracks[0], clip = track.clips[0];
   const {object_id, layout, transform, opacity} = clip.object;
   const visual = {object_id, layout, transform, opacity};
@@ -332,16 +413,11 @@ test("device frames and shape paint are optional, bounded and closed", () => {
 
   const shape = {...visual, kind: "shape", shape: "rect", fill: "#FFFFFF", stroke: "#334455",
     stroke_width: 2, corner_radius: 16, path: null};
-  const plain = parse(shape);
-  assert.ok(plain.success);
-  const paint = {fill_opacity: 0, stroke_opacity: 1, shadow: "elevated", backdrop_blur: 40};
-  for (const key of Object.keys(paint)) assert.ok(!(key in plain.data.tracks[0].clips[0].object));
-  assert.ok(parse({...shape, ...paint}).success);
-  assert.ok(parse({...shape, shadow: "soft", backdrop_blur: 0}).success);
-  for (const invalid of [{fill_opacity: -0.1}, {fill_opacity: 1.1}, {stroke_opacity: NaN},
-    {stroke_opacity: -1}, {stroke_opacity: 1.01}, {shadow: "hard"}, {backdrop_blur: -1},
-    {backdrop_blur: 41}, {backdrop_blur: Infinity}]) {
-    assert.equal(parse({...shape, ...invalid}).success, false);
+  assert.equal(parse(shape).success, false);
+  assert.equal(parse({...clip.object, text_path: "M0 0 L100 100"}).success, false);
+  assert.equal(parse({...clip.object, style: {...clip.object.style, finish: "neon"}}).success, false);
+  for (const mode of ["line", "tape", "slant", "brush"]) {
+    assert.equal(parse({...clip.object, style: {...clip.object.style, background_mode: mode}}).success, false);
   }
 });
 
@@ -406,7 +482,6 @@ test("visual_fx.gradient_map, fx.gradient_map_mix, and program asset_ids up to 2
   const progBase = {
     kind: "program" as const,
     object_id: "obj_prog",
-    program_kind: "html" as const,
     source: "export function render() {}",
     sha256: "b".repeat(64),
     layout: clip.object.layout,
@@ -424,5 +499,92 @@ test("visual_fx.gradient_map, fx.gradient_map_mix, and program asset_ids up to 2
     ...base,
     program_assets: Object.fromEntries(ids25.map((id) => [id, { url: `${id}.png`, digest: "c".repeat(64) }])),
     tracks: [{ ...track, clips: [{ ...clip, animations: [], source: null, object: { ...progBase, asset_ids: ids25 } }] }],
+  }).success, false);
+});
+
+test("universal blur_px, transform.z, and camera.z validate bounds across visual kinds", () => {
+  const base = textSpec(), track = base.tracks[0], clip = track.clips[0];
+  // Text with blur_px and transform.z
+  const textOk = videoSpecSchema.safeParse({
+    ...base,
+    camera: {
+      perspective: 1200,
+      animations: [{
+        animation_id: "cam_z",
+        target_object_id: "camera",
+        target_text_part_id: null,
+        property: "camera.z",
+        keyframes: [
+          { at: 0, value: 0, easing: { kind: "linear" } },
+          { at: 30, value: 450, easing: { kind: "linear" } },
+        ],
+      }],
+    },
+    tracks: [{
+      ...track,
+      clips: [{
+        ...clip,
+        object: {
+          ...clip.object,
+          blur_px: 14.5,
+          transform: { ...clip.object.transform, z: -400 },
+        },
+        animations: [{
+          animation_id: "tz",
+          target_object_id: clip.object.object_id,
+          target_text_part_id: null,
+          property: "transform.z",
+          keyframes: [
+            { at: 0, value: -400, easing: { kind: "linear" } },
+            { at: 30, value: 200, easing: { kind: "linear" } },
+          ],
+        }],
+      }],
+    }],
+  });
+  assert.ok(textOk.success, textOk.success ? "" : JSON.stringify(textOk.error.issues));
+
+  // Image, video, program accept blur_px and z
+  for (const obj of [
+    { kind: "image", object_id: "img1", layout: clip.object.layout, fit: "cover", transform: { ...clip.object.transform, z: 120 }, opacity: 1, blur_px: 8 },
+    { kind: "video", object_id: "vid1", layout: clip.object.layout, fit: "cover", transform: { ...clip.object.transform, z: -200 }, opacity: 1, gain_db: 0, muted: true, blur_px: 20 },
+    { kind: "program", object_id: "prg1", source: "export function render() {}", sha256: "a".repeat(64), layout: clip.object.layout, transform: { ...clip.object.transform, z: 300 }, opacity: 1, blur_px: 60 },
+  ]) {
+    const isMedia = obj.kind === "image" || obj.kind === "video";
+    const source = isMedia
+      ? (obj.kind === "video" ? { url: "v.mp4", digest: "b".repeat(64), start_frame: 0, end_frame: 120 } : { url: "i.png", digest: "b".repeat(64) })
+      : null;
+    const res = videoSpecSchema.safeParse({
+      ...base,
+      tracks: [{ ...track, clips: [{ ...clip, animations: [], source, object: obj }] }],
+    });
+    assert.ok(res.success, `${obj.kind} should accept blur_px and z: ${res.success ? "" : JSON.stringify(res.error.issues)}`);
+  }
+
+  // Reject out-of-range blur_px, transform.z, camera.z
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{ ...track, clips: [{ ...clip, object: { ...clip.object, blur_px: 61 } }] }],
+  }).success, false);
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{ ...track, clips: [{ ...clip, object: { ...clip.object, blur_px: -1 } }] }],
+  }).success, false);
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{ ...track, clips: [{ ...clip, object: { ...clip.object, transform: { ...clip.object.transform, z: 12000 } } }] }],
+  }).success, false);
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    camera: {
+      perspective: 1200,
+      animations: [{
+        animation_id: "cam_z_bad",
+        target_object_id: "camera",
+        target_text_part_id: null,
+        property: "camera.z",
+        keyframes: [{ at: 0, value: -15000, easing: { kind: "linear" } }],
+      }],
+    },
   }).success, false);
 });

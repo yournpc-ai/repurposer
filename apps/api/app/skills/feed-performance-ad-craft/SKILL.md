@@ -5,7 +5,7 @@ license: Proprietary
 metadata:
   version: "1.0.0"
   visibility: internal
-  capabilities: [timed_captions, mixed_real_video, native_motion_graphics, insert_shape]
+  capabilities: [timed_captions, mixed_real_video, native_motion_graphics]
 ---
 
 # 信息流转化广告工艺（无真人实拍 / 带货）

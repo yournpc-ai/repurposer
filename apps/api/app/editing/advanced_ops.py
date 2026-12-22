@@ -122,6 +122,22 @@ def _clip_focus_xy(content: CompositionContent, clip_id: str) -> tuple[float, fl
     return (cx, cy)
 
 
+def _has_3d_depth(content: CompositionContent, shots: list[dict[str, Any]]) -> bool:
+    if any((shot.get("z") or 0) != 0 for shot in shots):
+        return True
+    for track in content.timeline.tracks:
+        if track.kind != "visual":
+            continue
+        for clip in track.clips:
+            if isinstance(clip.object, (AudioObject, SpeechObject)):
+                continue
+            if clip.object.transform.z != 0:
+                return True
+            if any(a.property == "transform.z" for a in clip.animations):
+                return True
+    return False
+
+
 def build_camera_track(
     content: CompositionContent, shots: list[dict[str, Any]], *, perspective: float = 1200,
     wiggle: WiggleParams | None = None, wiggle_seconds: tuple[float, float] | None = None,
@@ -135,30 +151,58 @@ def build_camera_track(
     elif shots[0]["at_seconds"] > 0:
         # A single destination implicitly starts from the neutral wide shot.
         shots.insert(0, {**{k: shots[0].get(k) for k in ("easing", "spring_params", "bezier")}, "at_seconds": 0})
-    state = {"zoom": 1.0, "focus_xy": (0.5, 0.5), "rotation": 0.0, "rotate_x": 0.0, "rotate_y": 0.0}
+    is_3d = _has_3d_depth(content, shots)
+    emit_z = any(shot.get("z") is not None for shot in shots)
+    state: dict[str, Any] = {
+        "zoom": 1.0,
+        "focus_xy": (0.5, 0.5),
+        "pan_px": None,
+        "z": 0.0,
+        "rotation": 0.0,
+        "rotate_x": 0.0,
+        "rotate_y": 0.0,
+    }
     curves: dict[str, list[Keyframe]] = {}
+    props = ("zoom", "pan", "z", "rotation", "rotate_x", "rotate_y") if emit_z else ("zoom", "pan", "rotation", "rotate_x", "rotate_y")
     for shot in shots:
-        if shot.get("focus_clip_id") is not None and shot.get("focus_xy") is not None:
+        has_focus_xy = shot.get("focus_xy") is not None
+        has_focus_clip = shot.get("focus_clip_id") is not None
+        has_pan_px = shot.get("pan_px") is not None
+        if has_focus_xy and has_focus_clip and not has_pan_px:
             raise ValueError("Provide either focus_xy or focus_clip_id on a camera shot, not both.")
+        if sum((has_focus_xy, has_focus_clip, has_pan_px)) > 1:
+            raise ValueError("Provide at most one of focus_xy, focus_clip_id, or pan_px on a camera shot.")
         at = seconds_to_ticks(shot["at_seconds"], rate)
-        if shot.get("focus_clip_id") is not None:
+        if has_pan_px:
+            px_pair = shot["pan_px"]
+            state["pan_px"] = (float(px_pair[0]), float(px_pair[1]))
+        elif has_focus_clip:
+            state["pan_px"] = None
             state["focus_xy"] = _clip_focus_xy(content, shot["focus_clip_id"])
-        state.update({k: shot[k] for k in state if shot.get(k) is not None})
+        elif has_focus_xy:
+            state["pan_px"] = None
+        state.update({k: shot[k] for k in ("zoom", "focus_xy", "z", "rotation", "rotate_x", "rotate_y") if shot.get(k) is not None})
         x, y = state["focus_xy"]
         zoom = state["zoom"]
-        # Pan precedes the camera rotations, so a centered focus remains centered under tilt.
-        # Clamp pan to the zoomed viewport overhang so full-bleed footage never pulls away
-        # from canvas edges and exposes black bars (e.g. zoom=1.0 with focus_xy != 0.5).
-        max_pan_x = max(0.0, (zoom - 1.0) * settings.width / 2.0)
-        max_pan_y = max(0.0, (zoom - 1.0) * settings.height / 2.0)
-        raw_pan_x = (0.5 - x) * settings.width * zoom
-        raw_pan_y = (0.5 - y) * settings.height * zoom
-        pan = (
-            max(-max_pan_x, min(max_pan_x, raw_pan_x)),
-            max(-max_pan_y, min(max_pan_y, raw_pan_y)),
-        )
+        if state["pan_px"] is not None:
+            pan = state["pan_px"]
+        else:
+            # Pan precedes the camera rotations, so a centered focus remains centered under tilt.
+            raw_pan_x = (0.5 - x) * settings.width * zoom
+            raw_pan_y = (0.5 - y) * settings.height * zoom
+            if is_3d:
+                pan = (raw_pan_x, raw_pan_y)
+            else:
+                # Clamp pan to the zoomed viewport overhang so flat 2D footage never pulls away
+                # from canvas edges and exposes black bars (e.g. zoom=1.0 with focus_xy != 0.5).
+                max_pan_x = max(0.0, (zoom - 1.0) * settings.width / 2.0)
+                max_pan_y = max(0.0, (zoom - 1.0) * settings.height / 2.0)
+                pan = (
+                    max(-max_pan_x, min(max_pan_x, raw_pan_x)),
+                    max(-max_pan_y, min(max_pan_y, raw_pan_y)),
+                )
         easing = _key_easing(shot)
-        for prop in ("zoom", "pan", "rotation", "rotate_x", "rotate_y"):
+        for prop in props:
             value = pan if prop == "pan" else state[prop]
             curves.setdefault(prop, []).append(Keyframe(at=at, value=value, easing=easing))
     window = tuple(seconds_to_ticks(t, rate) for t in wiggle_seconds) if wiggle_seconds else None
@@ -331,11 +375,13 @@ def build_insert_visual_ops(
     flip_x: bool = False,
     flip_y: bool = False,
     rotation: float = 0.0,
+    z: float = 0.0,
     rotate_x: float = 0.0,
     rotate_y: float = 0.0,
     perspective: float = 1200.0,
     parent_clip_id: str | None = None,
     velocity_blur: float = 0.0,
+    blur_px: float | None = None,
     corner_pin: Sequence[Sequence[float | str]] | None = None,
     opacity: float = 1.0,
     layer: str = "below_captions",
@@ -429,7 +475,7 @@ def build_insert_visual_ops(
         )
     crop_obj = CropBox(**crop) if crop is not None else None
     pin_tuple = resolve_corner_pin(corner_pin, settings.width, settings.height) if corner_pin is not None else None
-    transform = Transform(flip_x=flip_x, flip_y=flip_y, corner_pin=pin_tuple,
+    transform = Transform(flip_x=flip_x, flip_y=flip_y, corner_pin=pin_tuple, z=z,
                           rotation=rotation, rotate_x=rotate_x, rotate_y=rotate_y, perspective=perspective)
     origin_val = source_meta.get("origin")
     origin_kind = origin_val.get("kind") if isinstance(origin_val, dict) else origin_val
@@ -496,6 +542,7 @@ def build_insert_visual_ops(
             audio_trail_seconds=audio_trail_seconds,
             crop=crop_obj,
             frame=frame_obj,
+            blur_px=blur_px if blur_px else None,
             blend_mode=blend_mode,
             post_process_bypass=post_process_bypass,
         )
@@ -509,6 +556,7 @@ def build_insert_visual_ops(
             opacity=opacity,
             crop=crop_obj,
             frame=frame_obj,
+            blur_px=blur_px if blur_px else None,
             blend_mode=blend_mode,
             post_process_bypass=post_process_bypass,
         )
@@ -604,6 +652,7 @@ def build_update_visual_ops(
     blend_mode: BlendMode | None = None,
     x: float | None = None,
     y: float | None = None,
+    z: float | None = None,
     scale: float | None = None,
     rotation: float | None = None,
     flip_x: bool | None = None,
@@ -615,6 +664,7 @@ def build_update_visual_ops(
     perspective: float | None = None,
     parent_clip_id: str | None = None,
     velocity_blur: float | None = None,
+    blur_px: float | None = None,
     opacity: float | None = None,
     muted: bool | None = None,
     gain_db: float | None = None,
@@ -644,6 +694,9 @@ def build_update_visual_ops(
     if opacity is not None:
         obj.opacity = opacity
         changed.append("opacity")
+    if blur_px is not None:
+        obj.blur_px = blur_px if isinstance(obj, AdjustmentObject) else (blur_px if blur_px > 0 else None)
+        changed.append("blur_px")
     if blend_mode is not None:
         obj.blend_mode = blend_mode
         changed.append("blend_mode")
@@ -660,6 +713,8 @@ def build_update_visual_ops(
         tf_updates["x"] = x
     if y is not None:
         tf_updates["y"] = y
+    if z is not None:
+        tf_updates["z"] = z
     if scale is not None:
         tf_updates["scale"] = scale
     if rotation is not None:
@@ -851,10 +906,10 @@ def _wiggle_base(content: CompositionContent, obj: Any, prop: str) -> float | tu
     if family == "filter":
         target = getattr(obj, "color_grade", None)
         if name == "blur":
-            return getattr(obj, "blur_px", 0.0)
+            return getattr(obj, "blur_px", None) or 0.0
     if prop == "mask.feather":
         name = "feather_px"
-    defaults = {"audio.gain": 1.0, "path.reveal": 1.0, "mask.progress": 1.0, "color_grade.intensity": 1.0}
+    defaults = {"audio.gain": 1.0, "mask.progress": 1.0, "color_grade.intensity": 1.0}
     return getattr(target, name, defaults.get(prop, 0.0))
 
 
@@ -915,8 +970,6 @@ def build_animate_object_ops(
         raise ValueError(f"{prop} requires a video, image, adjustment, or program clip.")
     if prop.startswith("text.") and obj.kind != "text":
         raise ValueError(f"{prop} requires a text clip.")
-    if prop == "path.reveal" and obj.kind != "shape":
-        raise ValueError("path.reveal requires a shape clip.")
 
     kept_others = [
         copy.deepcopy(a)

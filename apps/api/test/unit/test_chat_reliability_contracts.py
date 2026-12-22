@@ -308,7 +308,7 @@ async def test_insert_program_upserts_in_place_and_isolates_layers(monkeypatch):
     async def fake_audit(args):
         return {
             "scene_id": args.scene_id,
-            "module": f"authored-{args.kind}",
+            "module": "authored-html",
             "params": {"source": args.source},
             "sha256": "a" * 64,
         }
@@ -319,13 +319,13 @@ async def test_insert_program_upserts_in_place_and_isolates_layers(monkeypatch):
     # 1. Create two adjacent main ProgramObject clips + transition
     first = await editor._stage_program(
         content,
-        ProgramArgs(start_seconds=0.0, end_seconds=4.0, kind="canvas2d", source="export function render(){ /* v1 */ }"),
+        ProgramArgs(start_seconds=0.0, end_seconds=4.0, source="export function render(){ /* v1 */ }"),
         uuid4(),
         replay=False,
     )
     second = await editor._stage_program(
         content,
-        ProgramArgs(start_seconds=4.0, end_seconds=8.0, kind="canvas2d", source="export function render(){ /* s2 */ }"),
+        ProgramArgs(start_seconds=4.0, end_seconds=8.0, source="export function render(){ /* s2 */ }"),
         uuid4(),
         replay=False,
     )
@@ -342,7 +342,6 @@ async def test_insert_program_upserts_in_place_and_isolates_layers(monkeypatch):
     )
     assert updated["updated_in_place"] is True
     assert updated["clip_id"] == first["clip_id"]
-    assert updated["program_kind"] == "canvas2d"
     main_tracks = [t for t in content.timeline.tracks if t.kind == "visual" and t.role == "main"]
     assert len(main_tracks) == 1
     assert len(main_tracks[0].clips) == 2
@@ -352,7 +351,7 @@ async def test_insert_program_upserts_in_place_and_isolates_layers(monkeypatch):
     # 3. Foreground layer="above_main" on the exact same [0, 4.0] window MUST NOT overwrite main background
     fg = await editor._stage_program(
         content,
-        ProgramArgs(start_seconds=0.0, end_seconds=4.0, kind="svg", layer="above_main", source="export function render(){ /* fg */ }"),
+        ProgramArgs(start_seconds=0.0, end_seconds=4.0, layer="above_main", source="export function render(){ /* fg */ }"),
         uuid4(),
         replay=False,
     )
@@ -369,7 +368,6 @@ async def test_insert_program_upserts_in_place_and_isolates_layers(monkeypatch):
     )
     assert fg_v2["updated_in_place"] is True
     assert fg_v2["clip_id"] == fg["clip_id"]
-    assert fg_v2["program_kind"] == "svg"
     overlay_clips = [c for t in content.timeline.tracks if t.role == "overlay" for c in t.clips if isinstance(c.object, ProgramObject)]
     assert len(overlay_clips) == 1 and overlay_clips[0].object.source == "export function render(){ /* fg_v2 */ }"
 
@@ -537,13 +535,13 @@ def test_sfx_placement_preflight_allows_auditions_and_checks_entire_batch(monkey
 
     monkeypatch.setattr(store, "content_of", lambda version: version)
     audition = editor.GenerateSfxArgs(recipe_id="impact")
-    peak = editor.GenerateSfxArgs(recipe_id="impact", align_peak_at_seconds=0)
+    peak = editor.GenerateSfxArgs(recipe_id="impact", at_seconds=0, anchor="peak")
     _check_sfx_placements([audition], None)
     with pytest.raises(ValueError, match="timeline is empty"):
         _check_sfx_placements([audition, peak], CompositionContent(settings={"width":1920,"height":1080}))
     _check_sfx_placements([audition, peak], valid_content())
     with pytest.raises(ValueError, match="composition end"):
-        _check_sfx_placements([peak, editor.GenerateSfxArgs(recipe_id="impact", place_at_seconds=4)], valid_content())
+        _check_sfx_placements([peak, editor.GenerateSfxArgs(recipe_id="impact", at_seconds=4, anchor="onset")], valid_content())
 
 
 @pytest.mark.asyncio
@@ -553,10 +551,10 @@ async def test_repeated_sfx_share_waveforms_without_losing_placements_or_variant
 
     preset = dict(recipe_id="type_soft_key")
     items = [
-        editor.GenerateSfxArgs(**preset, place_at_seconds=0.1, gain_db=-14),
-        editor.GenerateSfxArgs(**preset, seed=7, place_at_seconds=0.2),
-        editor.GenerateSfxArgs(sfx_id="dsp_type_soft_key", align_peak_at_seconds=0.3, gain_db=-18),
-        editor.GenerateSfxArgs(**preset, target_duration_ms=250, place_at_seconds=0.4),
+        editor.GenerateSfxArgs(**preset, at_seconds=0.1, anchor="onset", gain_db=-14),
+        editor.GenerateSfxArgs(**preset, seed=7, at_seconds=0.2, anchor="onset"),
+        editor.GenerateSfxArgs(sfx_id="dsp_type_soft_key", at_seconds=0.3, anchor="peak", gain_db=-18),
+        editor.GenerateSfxArgs(**preset, target_duration_ms=250, at_seconds=0.4, anchor="onset"),
         editor.GenerateSfxArgs(**preset),
     ]
     specs = [await _sfx_spec(item, None) for item in items]

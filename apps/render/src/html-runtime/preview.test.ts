@@ -17,13 +17,14 @@ import { prepareHtmlBundle } from "../video";
 import { defaultAudioBuses } from "../video/audio-plan";
 import { createPage, launchChrome } from "./cdp";
 
+const solidSource = 'export function render(){return "<div style=\\"width:100%;height:100%;background:#22ff22\\"></div>"}';
 const spec: VideoSpec = {
   family: "video", format: 1, width: 96, height: 64, background: "#111111", sample_rate: 48000,
   fps: { num: 30, den: 1 }, duration_frames: 4, fonts: [],
   tracks: [{ track_id: "main", kind: "visual", role: "main", order: 0, clips: [{
     scene_id: "opening", clip_id: "subject", start_frame: 0, end_frame: 4, source: null, animations: [],
-    object: { object_id: "badge", kind: "shape", shape: "rect", layout: { x: 8, y: 8, width: 72, height: 48 },
-      fill: "#22ff22", opacity: 1, stroke: null, stroke_width: 0, corner_radius: 0, path: null,
+    object: { object_id: "badge", kind: "program", source: solidSource, sha256: createHash("sha256").update(solidSource).digest("hex"),
+      layout: { x: 8, y: 8, width: 72, height: 48 }, opacity: 1,
       transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" } },
   }] }],
   provenance: { composition_id: randomUUID(), composition_version_id: randomUUID(), content_digest: "a".repeat(64) },
@@ -56,9 +57,8 @@ test("published preview serves the export entry bytes and answers a real sandbox
   const post = (route: string, body = spec, engine = "html", audio_buses?: AudioBusGroup[]) => fetch(base + route, { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spec: body, engine, audio_buses }) });
   const roughSpec = structuredClone(spec);
-  const shape = roughSpec.tracks[0].clips[0].object;
-  assert.equal(shape.kind, "shape");
-  if (shape.kind === "shape") shape.rough = { seed: 1, roughness: 1, bowing: 1 };
+  const roughObj = roughSpec.tracks[0].clips[0].object;
+  assert.equal(roughObj.kind, "program");
   const roughBundle = await post("/runtime-bundle", roughSpec);
   assert.equal(roughBundle.status, 201, await roughBundle.clone().text());
 
@@ -224,13 +224,13 @@ test("published preview serves the export entry bytes and answers a real sandbox
   assert.equal((await denied.json() as { code: string }).code, "DISALLOWED_PREVIEW_SOURCE");
   const diagram = orbitDiagram("opening");
   const audit = await fetch(base + "/audit-program", {method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({kind:"svg",source:diagram.object.source})});
-  assert.deepEqual(await audit.json(), {sha256:diagram.object.sha256});
-  function withGraphic(kind:"svg"|"html"|"canvas2d"|"webgl", source:string):VideoSpec {
+    body:JSON.stringify({source:diagram.object.source})});
+  assert.deepEqual(await audit.json(), {sha256:diagram.object.sha256, heavy3d:false});
+  function withGraphic(source:string):VideoSpec {
     return {...spec, tracks:[...spec.tracks, {kind:"visual", role:"overlay", order:1, track_id:"graphics",
-      clips:[programClip("opening", kind, source, 0, 4, 96, 64)]}]};
+      clips:[programClip("opening", source, 0, 4, 96, 64)]}]};
   }
-  const submitted = await post("/runtime-bundle", {...withGraphic("svg", diagram.object.source),provenance:{
+  const submitted = await post("/runtime-bundle", {...withGraphic(diagram.object.source),provenance:{
     ...spec.provenance,content_digest:"d".repeat(64),composition_version_id:randomUUID()}});
   assert.equal(submitted.status,201,await submitted.clone().text());
   const dynamic = await submitted.json();
@@ -330,12 +330,12 @@ test("published preview serves the export entry bytes and answers a real sandbox
     });
     for (const kind of ["html","canvas2d","webgl"] as const) {
       await t.test(kind + " overlays retain the main clip through transparent pixels", async () => {
-        const operation = kind === "webgl" ? `const gl=root.getContext("webgl2"); gl.enable(gl.SCISSOR_TEST);
-          gl.scissor(32,14,32,38);gl.clearColor(1,.4,0,1);gl.clear(gl.COLOR_BUFFER_BIT)`
-          : kind === "canvas2d" ? 'root.fillStyle="#ff6600";root.fillRect(32,12,32,38)'
+        const operation = kind === "webgl" ? `const c=document.createElement("canvas");c.width=96;c.height=64;const gl=c.getContext("webgl2",{preserveDrawingBuffer:true}); gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(32,14,32,38);gl.clearColor(1,.4,0,1);gl.clear(gl.COLOR_BUFFER_BIT);root.append(c);`
+          : kind === "canvas2d" ? 'const c=document.createElement("canvas");c.width=96;c.height=64;const g=c.getContext("2d");g.fillStyle="#ff6600";g.fillRect(32,12,32,38);root.append(c);'
           : `root.innerHTML='<div style="position:absolute;left:32px;top:12px;width:32px;height:38px;background:#ff6600"></div>'`;
         const source = "export function render({root}){" + operation + ";}";
-        const bundle = await post("/runtime-bundle",withGraphic(kind,source));
+        const bundle = await post("/runtime-bundle",withGraphic(source));
         assert.equal(bundle.status,201,await bundle.clone().text());
         const published = await bundle.json();
         const page = await createPage(chrome.endpoint,base+published.entry_url,96,64,"");

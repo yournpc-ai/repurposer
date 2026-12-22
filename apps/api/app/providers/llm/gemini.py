@@ -8,6 +8,7 @@ unless explicitly selected via `LLM_PROVIDER=gemini` with `GEMINI_API_KEY`.
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any, TypeVar
 
 import httpx
@@ -24,11 +25,10 @@ from app.providers.llm.base import (
 )
 from app.providers.llm.openai_chat import (
     _ToolCallAccumulator,
-    _iter_sse_json,
     _pooled_client,
     _raise_for_status,
 )
-from app.providers.llm.trace import record_llm_exchange
+from app.providers.llm.trace import trace_finish, trace_start
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -50,6 +50,25 @@ def price_tokens(
         _PRICING_USD_PER_M["gemini-2.5-pro"],
     )
     return (prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000.0
+
+
+async def _iter_sse_json(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
+    """Yield decoded JSON objects from an OpenAI-compatible SSE response stream."""
+    async for raw_line in response.aiter_lines():
+        line = raw_line.strip()
+        if not line or line.startswith(":") or not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if not payload:
+            continue
+        if payload == "[DONE]":
+            break
+        try:
+            event = json.loads(payload)
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"Malformed Gemini SSE JSON chunk: {exc}") from exc
+        if isinstance(event, dict):
+            yield event
 
 
 def _project_messages(messages: list[dict]) -> list[dict]:
@@ -211,16 +230,21 @@ class GeminiClient:
         payload = self._payload(
             messages, temperature=temperature, stream=False, tools=tools, tool_choice=tool_choice
         )
+        call_id = trace_start(payload, "tools", provider=self.provider, model=self.model)
         async with _pooled_client() as client:
-            resp = await client.post(
-                f"{self.base_url}/chat/completions",
-                headers=self._headers(),
-                json=payload,
-                timeout=240.0,
-            )
-            _raise_for_status(resp, provider="Gemini")
-            data = resp.json()
-        record_llm_exchange(self.provider, self.model, payload, data)
+            try:
+                resp = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=self._headers(),
+                    json=payload,
+                    timeout=240.0,
+                )
+                _raise_for_status(resp, provider="Gemini")
+                data = resp.json()
+            except BaseException as exc:
+                trace_finish(call_id, provider=self.provider, model=self.model, error=exc)
+                raise
+        trace_finish(call_id, provider=self.provider, model=self.model, response=data)
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         calls: list[ToolCall] = []

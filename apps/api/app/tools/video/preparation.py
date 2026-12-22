@@ -1114,15 +1114,27 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
         container.close()
 
     profile = await _source_audio_profile(db, track, data, digest)
-    track_meta = track.meta
-    beat_grid = track_meta.get("beat_grid") or {
-        key: track_meta.get(key) for key in ("bpm", "beats")
-    }
-    if beat_grid.get("beats") and not beat_grid.get("origin"):
+    track_meta = track.meta or {}
+    beat_grid = track_meta.get("beat_grid")
+    if beat_grid is None and track_meta.get("beats"):
+        beat_grid = {
+            "bpm": track_meta.get("bpm") or track_meta.get("reference_bpm"),
+            "beats": track_meta.get("beats"),
+            "origin": "estimated",
+        }
+    elif isinstance(beat_grid, dict) and beat_grid.get("beats") and not beat_grid.get("origin"):
         beat_grid = {**beat_grid, "origin": "estimated"}
     meta = {
         "media": media,
-        "music": {"music_id": str(track.id), "title": track.title},
+        "music": {
+            "music_id": str(track.id),
+            "title": track.title,
+            "lufs": track.lufs,
+            "sections": track_meta.get("sections"),
+            "texture_family": track_meta.get("texture_family"),
+            "voice_friendly": track_meta.get("voice_friendly"),
+        },
+        "acoustics": {"lufs": track.lufs},
         "audio_profile": profile,
         "beat_grid": beat_grid,
     }

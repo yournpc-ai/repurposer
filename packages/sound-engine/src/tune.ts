@@ -13,6 +13,7 @@ export const TUNE_SCHEMA = {
   punch_pct: axis("%", -100, 100, 1, 0, "Soften or sharpen the attack."),
   variation_pct: axis("%", 0, 100, 1, 0, "Introduce seeded performance variation."),
   volume_db: axis("dB", -24, 6, 0.5, 0, "Trim the mastered output."),
+  peak_ratio: axis("", 0, 0.92, 0.01, 0, "Warp peak energy timing as a fraction of duration (0 = recipe default; 0.08–0.92 = target peak ratio)."),
 } satisfies Record<keyof SoundTune, SoundParamSpec>;
 
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x));
@@ -38,8 +39,11 @@ export function normalizeSoundTune(input: SoundTune = {}): Required<SoundTune> {
 export function applySoundTune(base: SoundGraph, input: SoundTune, seed: number): SoundGraph {
   const t = normalizeSoundTune(input);
   const graph = structuredClone(base);
-  graph.durationMs = clamp(Math.round(base.durationMs * t.length_scale), 25, 12000);
+  graph.durationMs = clamp(Math.round(base.durationMs * t.length_scale), 25, 60000);
   const scale = graph.durationMs / base.durationMs;
+  const warpPeak = t.peak_ratio > 0;
+  const targetPeak = warpPeak ? clamp(t.peak_ratio, 0.08, 0.92) : 0;
+  const peakWarpPow = warpPeak ? Math.log(0.5) / Math.log(targetPeak) : 1;
   const random = createPrng(seed ^ 0x9e3779b9);
   const jitter = () => (2 * random() - 1) * t.variation_pct;
   const brightness = 2 ** (t.tone_pct / 50);
@@ -62,6 +66,12 @@ export function applySoundTune(base: SoundGraph, input: SoundTune, seed: number)
       const ratio = color * (l.filter.kind === "bandpass" ? pitch : 1);
       l.filter.freqStart = hz(l.filter.freqStart * ratio);
       if (l.filter.freqEnd) l.filter.freqEnd = hz(l.filter.freqEnd * ratio);
+      if (warpPeak && l.filter.freqEnd !== undefined) {
+        l.filter.curve = clamp((l.filter.curve ?? 1) * peakWarpPow, 0.1, 8);
+      }
+    }
+    if (warpPeak && l.kind === "oscillator" && l.freqEnd !== undefined && l.pitchDecayRate === undefined) {
+      l.curve = clamp((l.curve ?? 1) * peakWarpPow, 0.1, 8);
     }
     l.startMs = Math.max(0, (l.startMs ?? 0) * scale + jitter() * 0.024);
     if (l.durationMs) l.durationMs *= scale;
@@ -74,6 +84,23 @@ export function applySoundTune(base: SoundGraph, input: SoundTune, seed: number)
     env.attackMs *= (env.attackMs <= 12 ? scale ** 0.35 : scale) * 2 ** (-t.punch_pct / 35);
     for (const key of ["riseMs", "holdMs", "decayMs", "releaseMs"] as const) {
       if (env[key] !== undefined) env[key] *= scale;
+    }
+    if (warpPeak) {
+      if (env.bellPower !== undefined || env.risePower !== undefined) {
+        env.peakRatio = targetPeak;
+      } else {
+        const layerDur = Math.max(10, (l.durationMs ?? (graph.durationMs - (l.startMs ?? 0))));
+        const leadIn = Math.max(0.4, env.attackMs + (env.riseMs ?? 0));
+        const targetLead = Math.max(0.4, layerDur * targetPeak);
+        const leadScale = targetLead / leadIn;
+        env.attackMs = Math.max(0.4, env.attackMs * leadScale);
+        if (env.riseMs !== undefined) env.riseMs *= leadScale;
+        const tailBudget = Math.max(4, layerDur - targetLead);
+        const release = Math.min(tailBudget * 0.35, Math.max(4, env.releaseMs ?? 12));
+        env.releaseMs = release;
+        env.decayMs = Math.max(4, (tailBudget - release) * 0.55);
+        env.peakRatio = targetPeak;
+      }
     }
   }
   const space = t.space_pct / 100;

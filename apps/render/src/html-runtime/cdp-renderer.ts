@@ -15,6 +15,189 @@ import { frameReuse, isStaticProgramSource } from "./frame-state";
 import { frameIndexPath, type FrameIndex } from "./source-frames";
 export { resolveChrome } from "./cdp";
 
+export type DomTelemetry = {
+  tiny_text_nodes: Array<{ text: string; font_size_1080p: number }>;
+  clipped_text_nodes: Array<{ text: string; edge: "left" | "right" | "top" | "bottom" }>;
+  text_overlap_pairs: Array<{ a: string; b: string; overlap_pct: number }>;
+  foreground_coverage_ratio: number;
+};
+
+function domTelemetryExpression(width: number, height: number): string {
+  return `(() => {
+    const W = ${JSON.stringify(width)};
+    const H = ${JSON.stringify(height)};
+    const stageArea = Math.max(1, W * H);
+    const root = document.querySelector("main") || document.body;
+    const opacityCache = new WeakMap();
+    const isTransparent = c => !c || c === "transparent" || c === "rgba(0, 0, 0, 0)" || /rgba\\([^)]*,\\s*0(?:\\.0+)?\\s*\\)/.test(c);
+    const effectiveOpacity = el => {
+      if (!el || el.nodeType !== 1) return 1;
+      if (opacityCache.has(el)) return opacityCache.get(el);
+      const st = getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden" || st.visibility === "collapse") {
+        opacityCache.set(el, 0);
+        return 0;
+      }
+      const own = parseFloat(st.opacity);
+      const val = (Number.isFinite(own) ? own : 1) * (el.parentElement && el !== document.documentElement ? effectiveOpacity(el.parentElement) : 1);
+      opacityCache.set(el, val);
+      return val;
+    };
+    const clipByOverflow = (el, r) => {
+      let l = r.left, t = r.top, ri = r.right, b = r.bottom;
+      let cur = el.parentElement;
+      while (cur && cur !== root && cur !== document.body && cur !== document.documentElement) {
+        if (cur.hasAttribute("data-rookie-stage")) break;
+        const st = getComputedStyle(cur);
+        const ovx = st.overflowX, ovy = st.overflowY;
+        const clipsX = ovx === "hidden" || ovx === "clip" || ovx === "scroll" || ovx === "auto";
+        const clipsY = ovy === "hidden" || ovy === "clip" || ovy === "scroll" || ovy === "auto";
+        if (clipsX || clipsY) {
+          const cr = cur.getBoundingClientRect();
+          if (clipsX) { l = Math.max(l, cr.left); ri = Math.min(ri, cr.right); }
+          if (clipsY) { t = Math.max(t, cr.top); b = Math.min(b, cr.bottom); }
+          if (ri <= l || b <= t) return null;
+        }
+        cur = cur.parentElement;
+      }
+      return { left: l, top: t, right: ri, bottom: b };
+    };
+    const skipTextParent = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TITLE", "DESC", "TEMPLATE"]);
+    const tiny = [];
+    const clipped = [];
+    const textBoxes = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let node;
+    while ((node = walker.nextNode())) {
+      const raw = node.nodeValue || "";
+      const text = raw.trim();
+      if (!text) continue;
+      const el = node.parentElement;
+      if (!el || skipTextParent.has(el.tagName.toUpperCase())) continue;
+      if (effectiveOpacity(el) <= 0.05) continue;
+      range.selectNodeContents(node);
+      const r = range.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      const vis = clipByOverflow(el, r);
+      if (!vis) continue;
+      if (vis.right <= 0 || vis.left >= W || vis.bottom <= 0 || vis.top >= H) continue;
+      const st = getComputedStyle(el);
+      const fontSize1080 = parseFloat(st.fontSize) * (1080 / Math.max(1, H));
+      if (Number.isFinite(fontSize1080) && fontSize1080 > 0 && fontSize1080 < 13 && tiny.length < 6) {
+        tiny.push({ text: text.slice(0, 40), font_size_1080p: Math.round(fontSize1080 * 100) / 100 });
+      }
+      if (clipped.length < 6) {
+        let edge = null;
+        if (r.left < -3) edge = "left";
+        else if (r.right > W + 3) edge = "right";
+        else if (r.top < -3) edge = "top";
+        else if (r.bottom > H + 3) edge = "bottom";
+        if (edge) clipped.push({ text: text.slice(0, 40), edge });
+      }
+      if (textBoxes.length < 80) {
+        textBoxes.push({
+          text: text.slice(0, 40),
+          el,
+          l: Math.max(0, vis.left),
+          t: Math.max(0, vis.top),
+          r: Math.min(W, vis.right),
+          b: Math.min(H, vis.bottom),
+        });
+      }
+    }
+    const overlaps = [];
+    for (let i = 0; i < textBoxes.length && overlaps.length < 6; i++) {
+      const a = textBoxes[i];
+      const areaA = Math.max(0, a.r - a.l) * Math.max(0, a.b - a.t);
+      if (areaA <= 0) continue;
+      for (let j = i + 1; j < textBoxes.length && overlaps.length < 6; j++) {
+        const b = textBoxes[j];
+        if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const ix = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+        const iy = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+        if (ix <= 0 || iy <= 0) continue;
+        const areaB = Math.max(0, b.r - b.l) * Math.max(0, b.b - b.t);
+        const smaller = Math.min(areaA, areaB);
+        if (smaller <= 0) continue;
+        const frac = (ix * iy) / smaller;
+        if (frac > 0.15) {
+          overlaps.push({ a: a.text, b: b.text, overlap_pct: Math.round(frac * 1000) / 10 });
+        }
+      }
+    }
+    const skipCov = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "DEFS", "CLIPPATH", "MASK", "LINEARGRADIENT", "RADIALGRADIENT", "FILTER", "PATTERN", "MARKER", "SYMBOL", "TITLE", "DESC", "STOP", "SVG", "G", "TEMPLATE"]);
+    const svgShapes = new Set(["PATH", "CIRCLE", "ELLIPSE", "RECT", "POLYGON", "POLYLINE", "LINE", "TEXT", "IMAGE"]);
+    const GW = 64, GH = 36;
+    const grid = new Uint8Array(GW * GH);
+    const cw = W / GW, ch = H / GH;
+    let subCellArea = 0;
+    const elements = root.querySelectorAll("*");
+    for (const el of elements) {
+      const tag = el.tagName.toUpperCase();
+      if (skipCov.has(tag)) continue;
+      if (el.hasAttribute("data-rookie-stage") || el.hasAttribute("data-rookie-stage-content") || el.hasAttribute("data-rookie-stage-plane") || el.hasAttribute("data-rookie-backdrop")) continue;
+      if (effectiveOpacity(el) <= 0.05) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      const vis = clipByOverflow(el, r);
+      if (!vis) continue;
+      const l = Math.max(0, vis.left), t = Math.max(0, vis.top), ri = Math.min(W, vis.right), b = Math.min(H, vis.bottom);
+      const rw = ri - l, rh = b - t;
+      if (rw <= 0 || rh <= 0) continue;
+      const area = rw * rh;
+      const isMedia = tag === "IMG" || tag === "VIDEO";
+      if (!isMedia && area >= stageArea * 0.9) continue;
+      const st = getComputedStyle(el);
+      const isSvgShape = svgShapes.has(tag) && el.namespaceURI === "http://www.w3.org/2000/svg";
+      let painted = false;
+      if (isSvgShape) {
+        if (tag === "IMAGE" || tag === "TEXT") painted = true;
+        else {
+          const fillOk = st.fill && st.fill !== "none" && !isTransparent(st.fill);
+          const strokeOk = st.stroke && st.stroke !== "none" && !isTransparent(st.stroke) && parseFloat(st.strokeWidth) > 0;
+          painted = Boolean(fillOk || strokeOk);
+        }
+      } else if (isMedia || tag === "CANVAS") {
+        painted = true;
+      } else {
+        const hasBg = !isTransparent(st.backgroundColor) || (st.backgroundImage && st.backgroundImage !== "none");
+        const hasBorder = (parseFloat(st.borderTopWidth) > 0 && !isTransparent(st.borderTopColor))
+          || (parseFloat(st.borderRightWidth) > 0 && !isTransparent(st.borderRightColor))
+          || (parseFloat(st.borderBottomWidth) > 0 && !isTransparent(st.borderBottomColor))
+          || (parseFloat(st.borderLeftWidth) > 0 && !isTransparent(st.borderLeftColor));
+        let hasText = false;
+        for (const chNode of el.childNodes) {
+          if (chNode.nodeType === 3 && (chNode.nodeValue || "").trim()) { hasText = true; break; }
+        }
+        painted = Boolean(hasBg || hasBorder || hasText);
+      }
+      if (!painted) continue;
+      if (rw < cw && rh < ch) {
+        subCellArea += area;
+      } else {
+        const x0 = Math.max(0, Math.floor(l / cw));
+        const x1 = Math.min(GW - 1, Math.floor((ri - 0.001) / cw));
+        const y0 = Math.max(0, Math.floor(t / ch));
+        const y1 = Math.min(GH - 1, Math.floor((b - 0.001) / ch));
+        for (let gy = y0; gy <= y1; gy++) {
+          const row = gy * GW;
+          for (let gx = x0; gx <= x1; gx++) grid[row + gx] = 1;
+        }
+      }
+    }
+    let occupied = 0;
+    for (let i = 0; i < grid.length; i++) occupied += grid[i];
+    const coverage = Math.min(1, occupied / (GW * GH) + subCellArea / stageArea);
+    return {
+      tiny_text_nodes: tiny,
+      clipped_text_nodes: clipped,
+      text_overlap_pairs: overlaps,
+      foreground_coverage_ratio: Math.round(coverage * 10000) / 10000,
+    };
+  })()`;
+}
+
 export type CdpObserver = {
   frame?(frame: number, bytes: Buffer): void | Promise<void>;
   source?(sample: { frame: number; clipId: string; targetTicks: number; pts: number; timeBase: string; sourceIndex: number; sha256: string }): void;
@@ -158,7 +341,7 @@ function staticProgramPaths(spec: VideoSpec, assets: Map<string, string>) {
       !object.scrub &&
       !object.asset_ids?.length &&
       !object.video_slots?.length &&
-      isStaticProgramSource(object.source, object.program_kind)
+      isStaticProgramSource(object.source)
     ) {
       paths.add(object.asset_path);
     }
@@ -227,17 +410,19 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
     );
   }
   let reusePlan: ReturnType<typeof planReuse> | undefined;
-  async function captureWindows(frames: readonly number[], receive: (frame: number, bytes: Buffer) => void | Promise<void>,
-    options: { sample?: ReadonlySet<number>; singlePage?: boolean; scale?: number; frameFormat?: FrameFormat } = {}) {
+  async function captureWindows(frames: readonly number[], receive: (frame: number, bytes: Buffer, telemetry?: DomTelemetry) => void | Promise<void>,
+    options: { sample?: ReadonlySet<number>; singlePage?: boolean; scale?: number; frameFormat?: FrameFormat; collectDomTelemetry?: boolean } = {}) {
     if (frames.some(n => !Number.isSafeInteger(n) || n < 0 || n >= manifest.duration_frames)) throw new RangeError("Invalid capture frame");
     const windowSize = options.singlePage ? frames.length : pageFrames;
     const contiguous = !options.sample && frames.length > 1 && frames.every((f, i) => f === frames[0] + i);
     const canReuse = contiguous && await (reusePlan ??= planReuse());
+    const telemetryExpr = options.collectDomTelemetry ? domTelemetryExpression(manifest.output.width, manifest.output.height) : undefined;
     for (let i = 0; i < frames.length; i += windowSize) {
       const window = frames.slice(i, i + windowSize);
       const page = await openPooledPage(url, manifest.output.width, manifest.output.height, init);
       try {
         let previous: Buffer | undefined;
+        let previousTelemetry: DomTelemetry | undefined;
         let capturedFrames = 0, reusedFrames = 0;
         for (const frame of window) {
           const reuse = canReuse && previous && canReuse(frame);
@@ -250,8 +435,15 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
           } else {
             previous = await page.screenshot(options.scale, options.frameFormat);
             capturedFrames++;
+            if (telemetryExpr) {
+              try {
+                previousTelemetry = await page.evaluate<DomTelemetry>(telemetryExpr);
+              } catch {
+                previousTelemetry = undefined;
+              }
+            }
           }
-          await receive(frame, previous);
+          await receive(frame, previous, telemetryExpr ? previousTelemetry : undefined);
         }
         const gl = await page.evaluate<{ contextLosses: number; webglContexts: number }>("window.__ROOKIE_GL__");
         observe.page?.({ startFrame: window[0], endFrame: window.at(-1)! + 1, frames: window.length,

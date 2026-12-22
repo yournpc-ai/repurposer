@@ -45,7 +45,14 @@ export interface Turn {
     at: number
     qa?: { question: string; answer: string; muted?: boolean }[]
   }
-  work?: { collapsed: boolean; started_at_ms?: number; elapsed_ms: number; steps?: StepPlanItem[]; items: WorkItem[] }
+  work?: {
+    collapsed: boolean
+    started_at_ms?: number
+    elapsed_ms: number
+    live_label?: string | null
+    steps?: StepPlanItem[]
+    items: WorkItem[]
+  }
   delivery?: {
     outputs: Output[]
     candidates: CandidateSurface[]

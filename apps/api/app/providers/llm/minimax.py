@@ -139,7 +139,7 @@ def price_tokens(
     one (provider+model 分家). An unknown model is a deployment-config error
     — it raises, never silently prices at zero (fabricated pricing is worse
     than a loud failure)."""
-    key = model or minimax_client.model
+    key = model or (minimax_client.model if minimax_client.model in PRICING else settings.minimax_model)
     line = PRICING.get(key)
     if line is None:
         raise ValueError(f"no PRICING line for chat model {key!r}")

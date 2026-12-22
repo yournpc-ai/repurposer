@@ -120,7 +120,17 @@ class BiquadFilter {
 function evalEnvelope(env: EnvelopeConfig, t: number, duration: number): number {
   if (t <= 0 || t >= duration) return 0;
   const u = t / duration;
-  if (env.bellPower !== undefined) return Math.sin(Math.PI * u) ** env.bellPower;
+  if (env.bellPower !== undefined) {
+    const wu = env.peakRatio !== undefined
+      ? u ** (Math.log(0.5) / Math.log(Math.min(0.92, Math.max(0.08, env.peakRatio))))
+      : u;
+    return Math.sin(Math.PI * wu) ** env.bellPower;
+  }
+  if (env.risePower !== undefined && env.peakRatio !== undefined) {
+    const r = Math.min(0.92, Math.max(0.08, env.peakRatio));
+    if (u <= r) return (u / r) ** env.risePower;
+    return Math.sin((Math.PI / 2) * (1 - u) / (1 - r)) ** 2;
+  }
   const release = Math.min(1, (duration - t) / Math.max(0.4, env.releaseMs ?? 12));
   const fade = Math.sin(Math.PI * release / 2) ** (env.releaseCurve ?? 2);
   if (env.risePower !== undefined) return u ** env.risePower * fade;
@@ -363,7 +373,7 @@ function centerChannel(channel: Float32Array): number {
   return peak;
 }
 
-function master(left: Float32Array, right: Float32Array, volumeDb: number): void {
+function master(left: Float32Array, right: Float32Array, volumeDb: number, loopable = false): void {
   const peaks = new Float64Array(Math.ceil(left.length / LIMITER_BLOCK));
   const peak = Math.max(measurePeaks(left, peaks), measurePeaks(right, peaks));
   if (peak === 0) return;
@@ -377,7 +387,7 @@ function master(left: Float32Array, right: Float32Array, volumeDb: number): void
   const recovery = 1 - Math.exp(-LIMITER_BLOCK / (SAMPLE_RATE * 0.035));
   let last = gains[0];
   for (let block = 0; block < gains.length; block++) {
-    const goal = Math.min(gains[block], gains[block + 1] ?? 1);
+    const goal = Math.min(gains[block], gains[block + 1] ?? (loopable ? gains[0] : 1));
     const end = goal < last ? goal : last + recovery * (goal - last);
     const start = block * LIMITER_BLOCK;
     for (let i = start; i < Math.min(start + LIMITER_BLOCK, left.length); i++) {
@@ -417,8 +427,13 @@ function master(left: Float32Array, right: Float32Array, volumeDb: number): void
 
 export function renderGraph(graph: SoundGraph, seed: number): { left: Float32Array; right: Float32Array } {
   const totalSamples = Math.max(1, Math.round((graph.durationMs * SAMPLE_RATE) / 1000));
-  const left = new Float32Array(totalSamples);
-  const right = new Float32Array(totalSamples);
+  const loopable = Boolean(graph.loopable) && totalSamples >= 64;
+  const overlapSamples = loopable
+    ? Math.max(1, Math.min(Math.floor(totalSamples * 0.25), Math.round(SAMPLE_RATE * 0.25)))
+    : 0;
+  const renderSamples = totalSamples + overlapSamples;
+  const left = new Float32Array(renderSamples);
+  const right = new Float32Array(renderSamples);
 
   for (let idx = 0; idx < graph.layers.length; idx++) {
     renderLayer({ pitchCurve: graph.pitchCurve, ...graph.layers[idx] }, left, right, (seed + Math.imul(idx + 1, 2654435761)) >>> 0);
@@ -430,13 +445,13 @@ export function renderGraph(graph: SoundGraph, seed: number): { left: Float32Arr
     const amount = Math.max(0, Math.min(1, graph.reflections.amount));
     for (const tap of graph.reflections.taps) {
       const shift = Math.round((tap.delayMs * SAMPLE_RATE) / 1000);
-      if (shift <= 0 || shift >= totalSamples) continue;
+      if (shift <= 0 || shift >= renderSamples) continue;
       const src = tap.channel === 0 ? dryL : dryR;
       const dst = tap.channel === 0 ? left : right;
       const g = tap.gain * amount;
       // Gentle one-pole damping so reflections sit behind the dry body
       let lp = 0;
-      for (let i = shift; i < totalSamples; i++) {
+      for (let i = shift; i < renderSamples; i++) {
         lp = lp + 0.35 * (src[i - shift] - lp);
         dst[i] += lp * g;
       }
@@ -449,7 +464,7 @@ export function renderGraph(graph: SoundGraph, seed: number): { left: Float32Arr
     const lines = [new Float32Array(delay), new Float32Array(delay)];
     const alpha = 1 - Math.exp(-TWO_PI * dampHz / SAMPLE_RATE);
     let l = 0, r = 0;
-    for (let i = 0; i < totalSamples; i++) {
+    for (let i = 0; i < renderSamples; i++) {
       const j = i % delay;
       l += alpha * (lines[0][j] - l);
       r += alpha * (lines[1][j] - r);
@@ -469,7 +484,7 @@ export function renderGraph(graph: SoundGraph, seed: number): { left: Float32Arr
     const tilt = graph.tiltDb ? new BiquadFilter() : undefined;
     tilt?.configure("peaking", 4300, 0.36, graph.tiltDb);
     lowpass?.configure("lowpass", graph.lowpass!, Math.SQRT1_2);
-    for (let i = 0; i < totalSamples; i++) {
+    for (let i = 0; i < renderSamples; i++) {
       let x = channel[i];
       if (graph.glitch) {
         const { sampleHoldSteps, mix } = graph.glitch;
@@ -486,25 +501,41 @@ export function renderGraph(graph: SoundGraph, seed: number): { left: Float32Arr
     }
   }
   const width = graph.width ?? 1;
-  for (let i = 0; i < totalSamples; i++) {
+  for (let i = 0; i < renderSamples; i++) {
     const mid = (left[i] + right[i]) * 0.5;
     const side = (left[i] - right[i]) * 0.5 * width;
     left[i] = mid + side;
     right[i] = mid - side;
   }
 
-  // Smooth tail fade to prevent click at buffer end
-  const fadeSamples = Math.min(totalSamples, Math.round(((graph.tailFadeMs ?? 6) * SAMPLE_RATE) / 1000));
-  for (let i = 0; i < fadeSamples; i++) {
-    const r = i / Math.max(1, fadeSamples);
-    const gain = Math.sin((Math.PI / 2) * r) ** 2;
-    const idx = totalSamples - 1 - i;
-    left[idx] *= gain;
-    right[idx] *= gain;
+  let outLeft = left;
+  let outRight = right;
+  if (loopable) {
+    // Equal-power overlap-add wrap: fold tail [totalSamples, totalSamples+overlap)
+    // onto head [0, overlap) so loop boundary is continuous with zero click/dip.
+    outLeft = left.subarray(0, totalSamples).slice();
+    outRight = right.subarray(0, totalSamples).slice();
+    for (let i = 0; i < overlapSamples; i++) {
+      const theta = (Math.PI / 2) * (i / overlapSamples);
+      const tailGain = Math.cos(theta);
+      const headGain = Math.sin(theta);
+      outLeft[i] = left[totalSamples + i] * tailGain + left[i] * headGain;
+      outRight[i] = right[totalSamples + i] * tailGain + right[i] * headGain;
+    }
+  } else {
+    // Smooth tail fade to prevent click at buffer end
+    const fadeSamples = Math.min(totalSamples, Math.round(((graph.tailFadeMs ?? 6) * SAMPLE_RATE) / 1000));
+    for (let i = 0; i < fadeSamples; i++) {
+      const r = i / Math.max(1, fadeSamples);
+      const gain = Math.sin((Math.PI / 2) * r) ** 2;
+      const idx = totalSamples - 1 - i;
+      outLeft[idx] *= gain;
+      outRight[idx] *= gain;
+    }
   }
 
-  master(left, right, graph.volumeDb ?? 0);
-  return { left, right };
+  master(outLeft, outRight, graph.volumeDb ?? 0, loopable);
+  return { left: outLeft, right: outRight };
 }
 
 /** Deterministic in-place radix-2 Cooley-Tukey FFT (power-of-two N). */
@@ -632,34 +663,107 @@ export function analyzeAcoustics(left: Float32Array, right: Float32Array): Acous
   }
   const peakOffsetMs = Math.round((bestCenter * 1000) / SAMPLE_RATE);
 
-  // Spectral centroid over energy-weighted 2048-sample Hann frames across the clip
+  // Max 35ms sliding-window stereo RMS in dBFS (ring buffer avoids float drift on 60s beds)
+  const win35 = Math.min(totalSamples, Math.max(1, Math.round(SAMPLE_RATE * 0.035)));
+  const ring = new Float64Array(win35);
+  let ringSum = 0;
+  let maxMeanSq = 0;
+  let totalEnergy = 0;
+  for (let i = 0; i < totalSamples; i++) {
+    const p = 0.5 * (left[i] * left[i] + right[i] * right[i]);
+    totalEnergy += p;
+    const slot = i % win35;
+    ringSum += p - ring[slot];
+    ring[slot] = p;
+    if (slot === win35 - 1) {
+      // Periodically recompute exact sum to eliminate cumulative rounding drift.
+      let exact = 0;
+      for (let j = 0; j < win35; j++) exact += ring[j];
+      ringSum = exact;
+    }
+    if ((i >= win35 - 1 || totalSamples < win35) && ringSum > maxMeanSq) {
+      maxMeanSq = ringSum;
+    }
+  }
+  const activeDb35ms = toDbfs(Math.sqrt(Math.max(0, maxMeanSq) / win35));
+
+  // Time (ms) at which 95% of cumulative energy is reached (detects speech-tail collisions)
+  let tailMs = 0;
+  if (totalEnergy > 1e-12) {
+    const energy95 = 0.95 * totalEnergy;
+    let cum = 0;
+    let idx95 = totalSamples - 1;
+    for (let i = 0; i < totalSamples; i++) {
+      cum += 0.5 * (left[i] * left[i] + right[i] * right[i]);
+      if (cum >= energy95) {
+        idx95 = i;
+        break;
+      }
+    }
+    tailMs = Math.round(((idx95 + 1) * 10000) / SAMPLE_RATE) / 10;
+  }
+
+  // Spectral centroid (mono energy-weighted Hann frames) and bright_ratio (>= 3 kHz per-channel
+  // so opposite-polarity stereo does not cancel).
   const fftSize = 2048;
   const hop = 1024;
   const frame = new Float64Array(fftSize);
+  const frameL = new Float64Array(fftSize);
+  const frameR = new Float64Array(fftSize);
+  const brightCutoffBin = Math.ceil((3000 * fftSize) / SAMPLE_RATE); // exact bin 128 at 48 kHz / 2048
   let weightedFreqSum = 0;
   let totalMagSum = 0;
+  let totalSpecPower = 0;
+  let highSpecPower = 0;
   const numFrames = Math.max(1, Math.ceil(totalSamples / hop));
   for (let f = 0; f < numFrames; f++) {
     const offset = f * hop;
     let frameEnergy = 0;
+    let frameEnergyL = 0;
+    let frameEnergyR = 0;
+    let stereoDiff = 0;
     for (let i = 0; i < fftSize; i++) {
       const idx = offset + i;
-      const mono = idx < totalSamples ? 0.5 * (left[idx] + right[idx]) : 0;
+      const lv = idx < totalSamples ? left[idx] : 0;
+      const rv = idx < totalSamples ? right[idx] : 0;
       const w = 0.5 * (1 - Math.cos((TWO_PI * i) / (fftSize - 1)));
-      const windowed = mono * w;
-      frame[i] = windowed;
-      frameEnergy += windowed * windowed;
+      const wl = lv * w;
+      const wr = rv * w;
+      const wm = 0.5 * (wl + wr);
+      frame[i] = wm;
+      frameL[i] = wl;
+      frameR[i] = wr;
+      frameEnergy += wm * wm;
+      frameEnergyL += wl * wl;
+      frameEnergyR += wr * wr;
+      stereoDiff += Math.abs(wl - wr);
     }
-    if (frameEnergy < 1e-10) continue;
-    const mag = fftRealMagnitude(frame);
-    for (let k = 1; k < mag.length; k++) {
-      const freq = (k * SAMPLE_RATE) / fftSize;
-      const weight = mag[k] * mag[k];
-      weightedFreqSum += freq * weight;
-      totalMagSum += weight;
+    if (frameEnergy >= 1e-10) {
+      const mag = fftRealMagnitude(frame);
+      for (let k = 1; k < mag.length; k++) {
+        const freq = (k * SAMPLE_RATE) / fftSize;
+        const weight = mag[k] * mag[k];
+        weightedFreqSum += freq * weight;
+        totalMagSum += weight;
+      }
+    }
+    if (frameEnergyL + frameEnergyR >= 1e-10) {
+      const magL = fftRealMagnitude(frameL);
+      const lastBin = magL.length - 1;
+      const sameLR = stereoDiff < 1e-12;
+      const magR = sameLR ? magL : fftRealMagnitude(frameR);
+      for (let k = 0; k <= lastBin; k++) {
+        const scale = k === 0 || k === lastBin ? 1 : 2;
+        const pwr = scale * (magL[k] * magL[k] + magR[k] * magR[k]);
+        totalSpecPower += pwr;
+        if (k >= brightCutoffBin) highSpecPower += pwr;
+      }
     }
   }
   const spectralCentroidHz = totalMagSum > 0 ? Math.round(weightedFreqSum / totalMagSum) : 0;
+  const brightRatio = totalSpecPower > 1e-18
+    ? Math.round(Math.max(0, Math.min(1, highSpecPower / totalSpecPower)) * 10000) / 10000
+    : 0;
 
   // 32-bar normalized waveform peaks for chat playback surface
   const bars = 32;
@@ -683,6 +787,9 @@ export function analyzeAcoustics(left: Float32Array, right: Float32Array): Acous
     peak_dbfs: toDbfs(maxAbs),
     rms_dbfs: toDbfs(rms),
     lufs: integratedLufs(left, right),
+    active_db_35ms: activeDb35ms,
+    tail_ms: tailMs,
+    bright_ratio: brightRatio,
     spectral_centroid_hz: spectralCentroidHz,
     waveform_peaks: waveformPeaks,
   };

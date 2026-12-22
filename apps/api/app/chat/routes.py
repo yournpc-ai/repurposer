@@ -23,7 +23,7 @@ from app.chat.activity import (
     frame_persistence,
     project_tool_detail,
 )
-from app.chat.turn_projection import conversation_turns, turn_changes
+from app.chat.turn_projection import active_action_label, conversation_turns, turn_changes
 from app.chat.rewind import rewind_turn
 from app.chat.run_bus import run_bus
 from app.chat.service import (
@@ -397,6 +397,36 @@ def _failure_detail(
     )
 
 
+async def _turn_decision_committed(turn_id: UUID | None) -> bool:
+    if turn_id is None:
+        return False
+    from app.models.database import AsyncSessionLocal
+
+    try:
+        async with AsyncSessionLocal() as db:
+            opening = await db.get(Message, turn_id)
+            if opening is None:
+                return False
+            intent = opening.intent or {}
+            review = intent.get("creative_review") or {}
+            if review.get("status") in {"approved", "direct"}:
+                return True
+            if intent.get("editor_commits"):
+                return True
+            media_row = await db.scalar(
+                select(Message.id)
+                .where(
+                    Message.turn_id == turn_id,
+                    Message.intent.has_key("editor_media"),
+                )
+                .limit(1)
+            )
+            return media_row is not None
+    except Exception:
+        logger.warning("failure_decision_committed_lookup_failed", turn_id=str(turn_id), exc_info=True)
+        return False
+
+
 def _build_failure_checkpoint(
     exc: Exception,
     detail: str | dict,
@@ -467,6 +497,15 @@ def _retain_detached_task(task: asyncio.Task) -> None:
 
 
 class TurnStream:
+    _SILENT_STREAM_TOOLS = frozenset({
+        "update_focus",
+        "update_steps",
+        "load_skill",
+        "resolve_pending_question",
+        "record_creative_decision",
+        "freeze_director_ledger",
+    })
+
     def __init__(self):
         self.queue = asyncio.Queue()
         self.conversation_id = None
@@ -475,6 +514,8 @@ class TurnStream:
         self.partial_id = None
         self.closing = None
         self.detached = False
+        self.streaming_tool = None
+        self.ui_language = "zh"
         self.lock = asyncio.Lock()
 
     def send(self, event, payload):
@@ -506,6 +547,19 @@ class TurnStream:
                 )
             for turn in turns:
                 tid = turn["turn_id"]
+                if (
+                    tid == str(self.turn_id)
+                    and not settled
+                    and turn.get("status") == "working"
+                    and self.streaming_tool
+                ):
+                    work = turn.setdefault(
+                        "work",
+                        {"collapsed": False, "items": [], "started_at_ms": turn["user"]["at"], "elapsed_ms": 0},
+                    )
+                    work["live_label"] = active_action_label(
+                        self.streaming_tool, self.ui_language.lower().startswith("zh")
+                    )
                 prev = self.previous.get(tid)
                 self.previous[tid] = turn
                 if tid != str(self.turn_id) and prev == turn:
@@ -547,6 +601,7 @@ class TurnStream:
         async def delta(fragment):
             from app.models.database import AsyncSessionLocal
 
+            self.streaming_tool = None
             async with AsyncSessionLocal() as writer:
                 row = await persist_partial_prose(
                     writer, self.conversation_id, self.turn_id, fragment, message_id=self.partial_id
@@ -557,11 +612,25 @@ class TurnStream:
 
         async def note(*_args):
             self.partial_id = None
+            self.streaming_tool = None
             await self.refresh()
 
         async def tool(name):
             for frame in projector.name_known(name):
                 await mirror(frame)
+
+        async def tool_stream(name):
+            if not name or name in self._SILENT_STREAM_TOOLS or self.streaming_tool == name:
+                return
+            self.streaming_tool = name
+            await self.refresh(current_only=True)
+
+        raw_loop_event = _make_loop_event_hook(self, projector, append, mirror, self.conversation_id)
+
+        async def loop_event(event):
+            if self.streaming_tool is not None and not isinstance(event, ContextUsage):
+                self.streaming_tool = None
+            await raw_loop_event(event)
 
         async def activity(key, count):
             await mirror(projector.explore_milestone(key, count=count))
@@ -583,14 +652,16 @@ class TurnStream:
         return dict(
             on_delta=prose,
             on_tool_call=tool,
+            on_tool_stream=tool_stream,
             on_interim_prose=note,
             on_activity=activity,
             on_candidates=candidates,
             on_row_append=self.refresh,
-            on_loop_event=_make_loop_event_hook(self, projector, append, mirror, self.conversation_id),
+            on_loop_event=loop_event,
         )
 
     async def run(self, operation, language):
+        self.ui_language = language or "zh"
         outcome = "completed"
         try:
             await operation(self)
@@ -605,13 +676,16 @@ class TurnStream:
                 return
             outcome = "failed"
             logger.exception("chat_execution_failed", turn_id=str(self.turn_id))
-            detail = _failure_detail(exc, language)
+            decision_committed = await _turn_decision_committed(self.turn_id)
+            detail = _failure_detail(exc, language, decision_committed=decision_committed)
             if self.turn_id:
                 topup = isinstance(detail, dict) and detail.get("code") == "credits.insufficient"
                 line = ("积分不足" if language.startswith("zh") else "Insufficient credits") if topup else detail
                 await settle_failed_chat_turn(
                     self.turn_id, self.conversation_id, line if isinstance(line, str) else None,
-                    checkpoint=_build_failure_checkpoint(exc, detail),
+                    checkpoint=_build_failure_checkpoint(
+                        exc, detail, run_id=str(self.turn_id), decision_committed=decision_committed,
+                    ),
                     credit_topup=detail if topup else None,
                 )
             else:
@@ -692,7 +766,7 @@ async def _answer_with_projection(db, user_id, message_id, data, stream=None):
 
     names = ["on_tool_call", "on_loop_event"]
     if stream is not None:
-        names.extend(["on_delta", "on_interim_prose", "on_activity", "on_candidates", "on_row_append"])
+        names.extend(["on_delta", "on_tool_stream", "on_interim_prose", "on_activity", "on_candidates", "on_row_append"])
     try:
         message, _ = await answer_question(
             db,
@@ -782,11 +856,12 @@ def _resume_stream(user_id, conversation_id, ui_language):
                 )
                 await writer.commit()
             await stream.start(conversation_id, opening.id)
-            from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
+            from app.providers.llm.base import bind_chat_model, bind_media_models, bind_reasoning_effort
 
             with (
                 bind_reasoning_effort(intent.get("reasoning_effort")),
                 bind_chat_model(intent.get("chat_model")),
+                bind_media_models(intent.get("media_models")),
                 bind_conversation_turn(
                     conversation_id=conversation_id, turn_id=opening.id, project_id=project.id
                 ) as usage,
@@ -870,7 +945,11 @@ async def send_chat_message(
             match = _match_option(data.message, question.options) if not question.items else None
             if match:
                 choice = OptionAnswerRequest(
-                    kind="option", option_id=match.id, reasoning_effort=data.reasoning_effort, chat_model=data.chat_model
+                    kind="option",
+                    option_id=match.id,
+                    reasoning_effort=data.reasoning_effort,
+                    chat_model=data.chat_model,
+                    media_models=data.media_models,
                 )
                 return await answer_message(pending.id, choice, request, db, current_user)
     if "text/event-stream" not in request.headers.get("accept", ""):

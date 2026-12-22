@@ -56,6 +56,14 @@
       "step": 0.5,
       "default": 0,
       "description": "Trim the mastered output."
+    },
+    "peak_ratio": {
+      "unit": "",
+      "min": 0,
+      "max": 0.92,
+      "step": 0.01,
+      "default": 0,
+      "description": "Warp peak energy timing as a fraction of duration (0 = recipe default; 0.08–0.92 = target peak ratio)."
     }
   },
   "recipes": {
@@ -127,7 +135,8 @@
           "step": 1,
           "description": "Stereo travel width and subtle spatial spread."
         }
-      }
+      },
+      "material": "air_transition"
     },
     "impact": {
       "id": "impact",
@@ -197,7 +206,8 @@
           "step": 1,
           "description": "Stereo early-reflection ambience."
         }
-      }
+      },
+      "material": "sub_cinematic"
     },
     "click": {
       "id": "click",
@@ -267,7 +277,8 @@
           "step": 1,
           "description": "Subtle room reflection amount."
         }
-      }
+      },
+      "material": "digital_ui"
     },
     "riser": {
       "id": "riser",
@@ -337,7 +348,8 @@
           "step": 1,
           "description": "Stereo widening and reflection tail."
         }
-      }
+      },
+      "material": "air_transition"
     },
     "stinger": {
       "id": "stinger",
@@ -407,7 +419,8 @@
           "step": 1,
           "description": "Stereo spread and early reflections."
         }
-      }
+      },
+      "material": "harmonic_ui"
     },
     "swoosh_cut": {
       "id": "swoosh_cut",
@@ -477,7 +490,8 @@
           "step": 1,
           "description": "Stereo cross-panning width and subtle room tail."
         }
-      }
+      },
+      "material": "air_transition"
     },
     "sub_swell": {
       "id": "sub_swell",
@@ -528,7 +542,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "air_transition"
     },
     "shimmer_lift": {
       "id": "shimmer_lift",
@@ -579,7 +594,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "air_transition"
     },
     "deep_hit": {
       "id": "deep_hit",
@@ -630,7 +646,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "sub_cinematic"
     },
     "sub_drop": {
       "id": "sub_drop",
@@ -681,7 +698,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "sub_cinematic"
     },
     "kinetic_thud": {
       "id": "kinetic_thud",
@@ -732,7 +750,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "sub_cinematic"
     },
     "velvet_pass": {
       "id": "velvet_pass",
@@ -783,7 +802,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "air_transition"
     },
     "page_turn": {
       "id": "page_turn",
@@ -834,7 +854,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "organic_percussion"
     },
     "title_bloom": {
       "id": "title_bloom",
@@ -885,7 +906,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "harmonic_ui"
     },
     "metric_chime": {
       "id": "metric_chime",
@@ -936,7 +958,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "harmonic_ui"
     },
     "callout_ping": {
       "id": "callout_ping",
@@ -987,7 +1010,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "harmonic_ui"
     },
     "studio_air": {
       "id": "studio_air",
@@ -1038,7 +1062,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "ambience_bed"
     },
     "pulse_bed": {
       "id": "pulse_bed",
@@ -1089,7 +1114,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "ambience_bed"
     },
     "soft_pop": {
       "id": "soft_pop",
@@ -1140,7 +1166,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "harmonic_ui"
     },
     "toggle_on": {
       "id": "toggle_on",
@@ -1191,7 +1218,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "digital_ui"
     },
     "select_tick": {
       "id": "select_tick",
@@ -1242,7 +1270,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "digital_ui"
     },
     "confirm_chime": {
       "id": "confirm_chime",
@@ -1293,7 +1322,8 @@
           "step": 1,
           "description": "Room send and stereo width."
         }
-      }
+      },
+      "material": "harmonic_ui"
     },
     "tap_glass": {
       "id": "tap_glass",
@@ -1319,7 +1349,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "tap_soft": {
       "id": "tap_soft",
@@ -1345,7 +1376,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "tap_wood": {
       "id": "tap_wood",
@@ -1371,7 +1403,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "select_lock": {
       "id": "select_lock",
@@ -1397,7 +1430,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "select_pill": {
       "id": "select_pill",
@@ -1423,7 +1457,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "toggle_off": {
       "id": "toggle_off",
@@ -1449,7 +1484,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "toggle_magnetic": {
       "id": "toggle_magnetic",
@@ -1475,7 +1511,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "feedback_success": {
       "id": "feedback_success",
@@ -1501,7 +1538,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "feedback_complete": {
       "id": "feedback_complete",
@@ -1527,7 +1565,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "feedback_error": {
       "id": "feedback_error",
@@ -1553,7 +1592,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "notify_crystal": {
       "id": "notify_crystal",
@@ -1579,7 +1619,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "notify_bubble": {
       "id": "notify_bubble",
@@ -1605,7 +1646,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "motion_drawer_open": {
       "id": "motion_drawer_open",
@@ -1631,7 +1673,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "motion_drawer_close": {
       "id": "motion_drawer_close",
@@ -1657,7 +1700,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "motion_spring": {
       "id": "motion_spring",
@@ -1683,7 +1727,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "type_mech_thock": {
       "id": "type_mech_thock",
@@ -1709,7 +1754,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "type_soft_key": {
       "id": "type_soft_key",
@@ -1735,7 +1781,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "type_enter": {
       "id": "type_enter",
@@ -1761,7 +1808,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "type_backspace": {
       "id": "type_backspace",
@@ -1787,7 +1835,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "system_unlock": {
       "id": "system_unlock",
@@ -1813,7 +1862,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "system_deploy": {
       "id": "system_deploy",
@@ -1839,7 +1889,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "system_connect": {
       "id": "system_connect",
@@ -1865,7 +1916,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "nav_forward": {
       "id": "nav_forward",
@@ -1891,7 +1943,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "nav_back": {
       "id": "nav_back",
@@ -1917,7 +1970,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "nav_tab": {
       "id": "nav_tab",
@@ -1943,7 +1997,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "drag_pickup": {
       "id": "drag_pickup",
@@ -1969,7 +2024,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "drag_snap": {
       "id": "drag_snap",
@@ -1995,7 +2051,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "drag_drop": {
       "id": "drag_drop",
@@ -2021,7 +2078,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "progress_tick": {
       "id": "progress_tick",
@@ -2047,7 +2105,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "progress_pulse": {
       "id": "progress_pulse",
@@ -2073,7 +2132,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "progress_milestone": {
       "id": "progress_milestone",
@@ -2099,7 +2159,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "msg_send": {
       "id": "msg_send",
@@ -2125,7 +2186,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "msg_receive": {
       "id": "msg_receive",
@@ -2151,7 +2213,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "msg_ai_start": {
       "id": "msg_ai_start",
@@ -2177,7 +2240,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "riser_snap_half": {
       "id": "riser_snap_half",
@@ -2203,7 +2267,8 @@
       ],
       "sync_cue": "end_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "impact_metal_cold": {
       "id": "impact_metal_cold",
@@ -2229,7 +2294,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "sub_cinematic"
     },
     "whoosh_micro": {
       "id": "whoosh_micro",
@@ -2255,7 +2321,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "trans_tape_stop": {
       "id": "trans_tape_stop",
@@ -2281,7 +2348,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "trans_vinyl_pull": {
       "id": "trans_vinyl_pull",
@@ -2307,7 +2375,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "trans_shutter": {
       "id": "trans_shutter",
@@ -2333,7 +2402,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "accent_spark": {
       "id": "accent_spark",
@@ -2359,7 +2429,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "accent_counter": {
       "id": "accent_counter",
@@ -2385,7 +2456,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "drop_vacuum": {
       "id": "drop_vacuum",
@@ -2411,7 +2483,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "drop_pitch_dive": {
       "id": "drop_pitch_dive",
@@ -2437,7 +2510,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "sub_cinematic"
     },
     "glitch_rip": {
       "id": "glitch_rip",
@@ -2463,7 +2537,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "glitch_data": {
       "id": "glitch_data",
@@ -2489,7 +2564,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "glitch_stutter": {
       "id": "glitch_stutter",
@@ -2515,7 +2591,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "ambience_obsidian": {
       "id": "ambience_obsidian",
@@ -2541,7 +2618,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "ambience_bed"
     },
     "ambience_warm_pad": {
       "id": "ambience_warm_pad",
@@ -2567,7 +2645,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "ambience_bed"
     },
     "title_slam": {
       "id": "title_slam",
@@ -2593,7 +2672,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "sub_cinematic"
     },
     "title_shimmer": {
       "id": "title_shimmer",
@@ -2619,7 +2699,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "air_transition"
     },
     "pop_crisp": {
       "id": "pop_crisp",
@@ -2645,7 +2726,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "pop_droplet": {
       "id": "pop_droplet",
@@ -2671,7 +2753,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "stinger_marimba": {
       "id": "stinger_marimba",
@@ -2697,7 +2780,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "stinger_tech": {
       "id": "stinger_tech",
@@ -2723,7 +2807,8 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "harmonic_ui"
     },
     "tension_radar": {
       "id": "tension_radar",
@@ -2749,7 +2834,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "digital_ui"
     },
     "tension_clock": {
       "id": "tension_clock",
@@ -2775,7 +2861,8 @@
       ],
       "sync_cue": "energy_peak",
       "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
-      "params": {}
+      "params": {},
+      "material": "organic_percussion"
     },
     "tension_heartbeat": {
       "id": "tension_heartbeat",
@@ -2801,7 +2888,147 @@
       ],
       "sync_cue": "onset",
       "mix_hint": "Seat the attack on contact, around −14 dB under speech.",
-      "params": {}
+      "params": {},
+      "material": "sub_cinematic"
+    },
+    "ambience_airflow": {
+      "id": "ambience_airflow",
+      "domain": "video",
+      "category": "ambience",
+      "version": 1,
+      "name": "Airflow Wind Bed",
+      "name_zh": "气流风洞底噪",
+      "moods": [
+        "calm"
+      ],
+      "energy": "subtle",
+      "desc": "Hold a subtle filtered airflow wind bed under science, physics, or aviation visuals",
+      "use_for": [
+        "Hold a subtle filtered airflow wind bed under science, physics, or aviation visuals"
+      ],
+      "avoid": [
+        "unaccented dialogue"
+      ],
+      "suggested_duration_ms": [
+        3900,
+        9000
+      ],
+      "sync_cue": "energy_peak",
+      "mix_hint": "Loop seamlessly as a subtle bed at −24 to −18 dB under narration.",
+      "loopable": true,
+      "params": {},
+      "material": "ambience_bed"
+    },
+    "ambience_dark_drone": {
+      "id": "ambience_dark_drone",
+      "domain": "video",
+      "category": "ambience",
+      "version": 1,
+      "name": "Dark Sub Drone",
+      "name_zh": "深邃低频氛围底",
+      "moods": [
+        "dark"
+      ],
+      "energy": "subtle",
+      "desc": "Anchor institutional, tech, or data visuals with a warm seamless sub harmonic drone",
+      "use_for": [
+        "Anchor institutional, tech, or data visuals with a warm seamless sub harmonic drone"
+      ],
+      "avoid": [
+        "unaccented dialogue"
+      ],
+      "suggested_duration_ms": [
+        5200,
+        12000
+      ],
+      "sync_cue": "energy_peak",
+      "mix_hint": "Loop seamlessly as a subtle bed at −24 to −18 dB under narration.",
+      "loopable": true,
+      "params": {},
+      "material": "ambience_bed"
+    },
+    "ambience_minimal_pulse": {
+      "id": "ambience_minimal_pulse",
+      "domain": "video",
+      "category": "ambience",
+      "version": 1,
+      "name": "Minimal Sub Pulse",
+      "name_zh": "极简低频脉动",
+      "moods": [
+        "technical"
+      ],
+      "energy": "subtle",
+      "desc": "Understated 7.2s 100 BPM clean sub pulse (12 beats) with open midrange for zero-copyright underscore",
+      "use_for": [
+        "Understated 7.2s 100 BPM clean sub pulse (12 beats) with open midrange for zero-copyright underscore"
+      ],
+      "avoid": [
+        "unaccented dialogue"
+      ],
+      "suggested_duration_ms": [
+        4680,
+        10800
+      ],
+      "sync_cue": "energy_peak",
+      "mix_hint": "Loop seamlessly as a subtle bed at −24 to −18 dB under narration.",
+      "loopable": true,
+      "params": {},
+      "material": "ambience_bed"
+    },
+    "ambience_paper_room": {
+      "id": "ambience_paper_room",
+      "domain": "video",
+      "category": "ambience",
+      "version": 1,
+      "name": "Quiet Studio Room",
+      "name_zh": "静谧纸面房间底纹",
+      "moods": [
+        "calm"
+      ],
+      "energy": "subtle",
+      "desc": "Ultra-subtle airy studio room tone to keep clean editorial pauses alive",
+      "use_for": [
+        "Ultra-subtle airy studio room tone to keep clean editorial pauses alive"
+      ],
+      "avoid": [
+        "unaccented dialogue"
+      ],
+      "suggested_duration_ms": [
+        3900,
+        9000
+      ],
+      "sync_cue": "energy_peak",
+      "mix_hint": "Loop seamlessly as a subtle bed at −24 to −18 dB under narration.",
+      "loopable": true,
+      "params": {},
+      "material": "ambience_bed"
+    },
+    "riser_long_swell": {
+      "id": "riser_long_swell",
+      "domain": "video",
+      "category": "risers",
+      "version": 1,
+      "name": "Long Tension Swell",
+      "name_zh": "长程蓄力爬坡",
+      "moods": [
+        "cinematic"
+      ],
+      "energy": "high",
+      "desc": "Smooth 3.5s cinematic swell building cleanly into a major reveal cut",
+      "use_for": [
+        "Smooth 3.5s cinematic swell building cleanly into a major reveal cut"
+      ],
+      "avoid": [
+        "unaccented dialogue"
+      ],
+      "suggested_duration_ms": [
+        2275,
+        5250
+      ],
+      "sync_cue": "end_peak",
+      "mix_hint": "Align the measured peak with the picture cut and leave room for the tail.",
+      "params": {},
+      "material": "air_transition"
     }
   },
   "acoustics": {
@@ -2813,6 +3040,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -16.9,
       "lufs": -11.23,
+      "active_db_35ms": -12.69,
+      "tail_ms": 396,
+      "bright_ratio": 0.2184,
       "spectral_centroid_hz": 1948,
       "waveform_peaks": [
         0.005,
@@ -2857,6 +3087,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -12.84,
       "lufs": -11.44,
+      "active_db_35ms": -6.55,
+      "tail_ms": 185.4,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 127,
       "waveform_peaks": [
         1,
@@ -2901,6 +3134,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.45,
       "lufs": -19.38,
+      "active_db_35ms": -11.81,
+      "tail_ms": 24,
+      "bright_ratio": 0.0002,
       "spectral_centroid_hz": 871,
       "waveform_peaks": [
         0.94,
@@ -2945,6 +3181,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.71,
       "lufs": -12.11,
+      "active_db_35ms": -8.77,
+      "tail_ms": 1027.6,
+      "bright_ratio": 0.0509,
       "spectral_centroid_hz": 755,
       "waveform_peaks": [
         0.001,
@@ -2989,6 +3228,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.36,
       "lufs": -13.7,
+      "active_db_35ms": -9,
+      "tail_ms": 396.3,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 406,
       "waveform_peaks": [
         0.938,
@@ -3033,6 +3275,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -16.33,
       "lufs": -12.97,
+      "active_db_35ms": -11.56,
+      "tail_ms": 219.9,
+      "bright_ratio": 0.1667,
       "spectral_centroid_hz": 1891,
       "waveform_peaks": [
         0.001,
@@ -3077,6 +3322,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -10.01,
       "lufs": -10.22,
+      "active_db_35ms": -4.95,
+      "tail_ms": 879.2,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 64,
       "waveform_peaks": [
         0.004,
@@ -3121,6 +3369,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.19,
       "lufs": -10.46,
+      "active_db_35ms": -10.58,
+      "tail_ms": 1112.4,
+      "bright_ratio": 0.0655,
       "spectral_centroid_hz": 1383,
       "waveform_peaks": [
         0.005,
@@ -3165,6 +3416,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.38,
       "lufs": -15.81,
+      "active_db_35ms": -6.69,
+      "tail_ms": 146.3,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 87,
       "waveform_peaks": [
         1,
@@ -3209,6 +3463,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.2,
       "lufs": -14,
+      "active_db_35ms": -7.02,
+      "tail_ms": 269.9,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 109,
       "waveform_peaks": [
         1,
@@ -3253,6 +3510,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.94,
       "lufs": -15.87,
+      "active_db_35ms": -8.19,
+      "tail_ms": 71.2,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 143,
       "waveform_peaks": [
         0.995,
@@ -3297,6 +3557,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.48,
       "lufs": -12.97,
+      "active_db_35ms": -10.38,
+      "tail_ms": 363.9,
+      "bright_ratio": 0.0001,
       "spectral_centroid_hz": 261,
       "waveform_peaks": [
         0.001,
@@ -3341,6 +3604,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -17.36,
       "lufs": -13.12,
+      "active_db_35ms": -12.93,
+      "tail_ms": 232.3,
+      "bright_ratio": 0.1477,
       "spectral_centroid_hz": 1991,
       "waveform_peaks": [
         0.004,
@@ -3385,6 +3651,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -12.56,
       "lufs": -8.77,
+      "active_db_35ms": -8.74,
+      "tail_ms": 525.1,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 273,
       "waveform_peaks": [
         0.089,
@@ -3429,6 +3698,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.89,
       "lufs": -11.74,
+      "active_db_35ms": -7.58,
+      "tail_ms": 177.1,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 672,
       "waveform_peaks": [
         1,
@@ -3473,6 +3745,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.96,
       "lufs": -15.39,
+      "active_db_35ms": -8.67,
+      "tail_ms": 64,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 920,
       "waveform_peaks": [
         1,
@@ -3517,6 +3792,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.69,
       "lufs": -12.92,
+      "active_db_35ms": -9.85,
+      "tail_ms": 1096.9,
+      "bright_ratio": 0.0014,
       "spectral_centroid_hz": 319,
       "waveform_peaks": [
         0,
@@ -3561,6 +3839,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -18.76,
       "lufs": -16.08,
+      "active_db_35ms": -7.74,
+      "tail_ms": 996.1,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 120,
       "waveform_peaks": [
         0,
@@ -3605,6 +3886,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.33,
       "lufs": -19.12,
+      "active_db_35ms": -11.01,
+      "tail_ms": 25.6,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 433,
       "waveform_peaks": [
         1,
@@ -3649,6 +3933,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15,
       "lufs": -17.06,
+      "active_db_35ms": -10.79,
+      "tail_ms": 53.5,
+      "bright_ratio": 0.0002,
       "spectral_centroid_hz": 752,
       "waveform_peaks": [
         1,
@@ -3693,6 +3980,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -17.58,
       "lufs": -22.06,
+      "active_db_35ms": -14.96,
+      "tail_ms": 10.1,
+      "bright_ratio": 0.0203,
       "spectral_centroid_hz": 1178,
       "waveform_peaks": [
         1,
@@ -3737,6 +4027,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.47,
       "lufs": -12.75,
+      "active_db_35ms": -7.44,
+      "tail_ms": 127.5,
+      "bright_ratio": 0.0006,
       "spectral_centroid_hz": 577,
       "waveform_peaks": [
         1,
@@ -3781,6 +4074,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.76,
       "lufs": -14.43,
+      "active_db_35ms": -9.07,
+      "tail_ms": 57,
+      "bright_ratio": 0.225,
       "spectral_centroid_hz": 2103,
       "waveform_peaks": [
         1,
@@ -3825,6 +4121,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.12,
       "lufs": -20.17,
+      "active_db_35ms": -11.66,
+      "tail_ms": 21.6,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 174,
       "waveform_peaks": [
         0.307,
@@ -3869,6 +4168,9 @@
       "peak_dbfs": -2.02,
       "rms_dbfs": -19.36,
       "lufs": -19.73,
+      "active_db_35ms": -14.3,
+      "tail_ms": 42.6,
+      "bright_ratio": 0.1828,
       "spectral_centroid_hz": 1827,
       "waveform_peaks": [
         1,
@@ -3913,6 +4215,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -20.51,
       "lufs": -19.44,
+      "active_db_35ms": -14.96,
+      "tail_ms": 40,
+      "bright_ratio": 0.5983,
       "spectral_centroid_hz": 4224,
       "waveform_peaks": [
         0.718,
@@ -3957,6 +4262,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.52,
       "lufs": -14.06,
+      "active_db_35ms": -7.28,
+      "tail_ms": 77,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 543,
       "waveform_peaks": [
         1,
@@ -4001,6 +4309,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -16.72,
       "lufs": -21,
+      "active_db_35ms": -12.85,
+      "tail_ms": 31,
+      "bright_ratio": 0.0002,
       "spectral_centroid_hz": 298,
       "waveform_peaks": [
         1,
@@ -4045,6 +4356,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -18.11,
       "lufs": -18.55,
+      "active_db_35ms": -12.53,
+      "tail_ms": 58.3,
+      "bright_ratio": 0.016,
       "spectral_centroid_hz": 507,
       "waveform_peaks": [
         1,
@@ -4089,6 +4403,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -16.71,
       "lufs": -13.04,
+      "active_db_35ms": -9.13,
+      "tail_ms": 166.6,
+      "bright_ratio": 0.0294,
       "spectral_centroid_hz": 989,
       "waveform_peaks": [
         1,
@@ -4133,6 +4450,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.39,
       "lufs": -12.27,
+      "active_db_35ms": -4.99,
+      "tail_ms": 205,
+      "bright_ratio": 0.0029,
       "spectral_centroid_hz": 757,
       "waveform_peaks": [
         0.939,
@@ -4177,6 +4497,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.52,
       "lufs": -14.68,
+      "active_db_35ms": -9.35,
+      "tail_ms": 121.3,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 197,
       "waveform_peaks": [
         1,
@@ -4221,6 +4544,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.59,
       "lufs": -9.61,
+      "active_db_35ms": -6.59,
+      "tail_ms": 193.1,
+      "bright_ratio": 0.1032,
       "spectral_centroid_hz": 1735,
       "waveform_peaks": [
         1,
@@ -4265,6 +4591,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.57,
       "lufs": -15.61,
+      "active_db_35ms": -8.66,
+      "tail_ms": 73.2,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 536,
       "waveform_peaks": [
         1,
@@ -4309,6 +4638,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.97,
       "lufs": -13.55,
+      "active_db_35ms": -10.21,
+      "tail_ms": 204.2,
+      "bright_ratio": 0.0197,
       "spectral_centroid_hz": 671,
       "waveform_peaks": [
         0.002,
@@ -4353,6 +4685,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.09,
       "lufs": -15.12,
+      "active_db_35ms": -10.68,
+      "tail_ms": 138.2,
+      "bright_ratio": 0.0296,
       "spectral_centroid_hz": 907,
       "waveform_peaks": [
         0.003,
@@ -4397,6 +4732,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.34,
       "lufs": -13.87,
+      "active_db_35ms": -8.43,
+      "tail_ms": 106.8,
+      "bright_ratio": 0.0046,
       "spectral_centroid_hz": 463,
       "waveform_peaks": [
         1,
@@ -4441,6 +4779,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -19.54,
       "lufs": -19.32,
+      "active_db_35ms": -14.65,
+      "tail_ms": 40,
+      "bright_ratio": 0.4861,
       "spectral_centroid_hz": 3330,
       "waveform_peaks": [
         1,
@@ -4485,6 +4826,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -19.86,
       "lufs": -26.03,
+      "active_db_35ms": -18.39,
+      "tail_ms": 11.1,
+      "bright_ratio": 0.0059,
       "spectral_centroid_hz": 490,
       "waveform_peaks": [
         0.386,
@@ -4529,6 +4873,9 @@
       "peak_dbfs": -2.22,
       "rms_dbfs": -19.81,
       "lufs": -17.96,
+      "active_db_35ms": -13.43,
+      "tail_ms": 58.8,
+      "bright_ratio": 0.2992,
       "spectral_centroid_hz": 2306,
       "waveform_peaks": [
         1,
@@ -4573,6 +4920,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -17.34,
       "lufs": -20.38,
+      "active_db_35ms": -13.86,
+      "tail_ms": 15.4,
+      "bright_ratio": 0.0685,
       "spectral_centroid_hz": 1357,
       "waveform_peaks": [
         1,
@@ -4617,6 +4967,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.6,
       "lufs": -11.51,
+      "active_db_35ms": -7.66,
+      "tail_ms": 94.9,
+      "bright_ratio": 0.2226,
       "spectral_centroid_hz": 1672,
       "waveform_peaks": [
         1,
@@ -4661,6 +5014,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -19.63,
       "lufs": -14.65,
+      "active_db_35ms": -12.44,
+      "tail_ms": 181.2,
+      "bright_ratio": 0.152,
       "spectral_centroid_hz": 1326,
       "waveform_peaks": [
         1,
@@ -4705,6 +5061,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.65,
       "lufs": -14.51,
+      "active_db_35ms": -7.73,
+      "tail_ms": 76.9,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 601,
       "waveform_peaks": [
         1,
@@ -4749,6 +5108,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -16.46,
       "lufs": -14.66,
+      "active_db_35ms": -11.71,
+      "tail_ms": 160,
+      "bright_ratio": 0.1065,
       "spectral_centroid_hz": 1707,
       "waveform_peaks": [
         0.002,
@@ -4793,6 +5155,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.11,
       "lufs": -14.61,
+      "active_db_35ms": -9.12,
+      "tail_ms": 114.8,
+      "bright_ratio": 0.0048,
       "spectral_centroid_hz": 411,
       "waveform_peaks": [
         0.003,
@@ -4837,6 +5202,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.03,
       "lufs": -18.43,
+      "active_db_35ms": -11.75,
+      "tail_ms": 21.9,
+      "bright_ratio": 0.0475,
       "spectral_centroid_hz": 1310,
       "waveform_peaks": [
         1,
@@ -4881,6 +5249,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.82,
       "lufs": -15.8,
+      "active_db_35ms": -8.26,
+      "tail_ms": 64,
+      "bright_ratio": 0.0008,
       "spectral_centroid_hz": 210,
       "waveform_peaks": [
         1,
@@ -4925,6 +5296,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -17.28,
       "lufs": -20.54,
+      "active_db_35ms": -13.66,
+      "tail_ms": 21.3,
+      "bright_ratio": 0.0067,
       "spectral_centroid_hz": 911,
       "waveform_peaks": [
         1,
@@ -4969,6 +5343,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -17.45,
       "lufs": -16.36,
+      "active_db_35ms": -10.45,
+      "tail_ms": 72.2,
+      "bright_ratio": 0.0868,
       "spectral_centroid_hz": 742,
       "waveform_peaks": [
         0.929,
@@ -5013,6 +5390,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -23.21,
       "lufs": -26.44,
+      "active_db_35ms": -21.1,
+      "tail_ms": 12.2,
+      "bright_ratio": 0.2194,
       "spectral_centroid_hz": 1232,
       "waveform_peaks": [
         1,
@@ -5057,6 +5437,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.84,
       "lufs": -13.89,
+      "active_db_35ms": -6.82,
+      "tail_ms": 105.6,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 130,
       "waveform_peaks": [
         1,
@@ -5101,6 +5484,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.48,
       "lufs": -12.16,
+      "active_db_35ms": -6.47,
+      "tail_ms": 159.3,
+      "bright_ratio": 0.1424,
       "spectral_centroid_hz": 1288,
       "waveform_peaks": [
         1,
@@ -5145,6 +5531,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.1,
       "lufs": -14.26,
+      "active_db_35ms": -7.66,
+      "tail_ms": 73.8,
+      "bright_ratio": 0.0003,
       "spectral_centroid_hz": 833,
       "waveform_peaks": [
         1,
@@ -5189,6 +5578,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.48,
       "lufs": -13.12,
+      "active_db_35ms": -7.38,
+      "tail_ms": 78.5,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 591,
       "waveform_peaks": [
         1,
@@ -5233,6 +5625,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.99,
       "lufs": -9.72,
+      "active_db_35ms": -6.78,
+      "tail_ms": 134.6,
+      "bright_ratio": 0.1776,
       "spectral_centroid_hz": 1367,
       "waveform_peaks": [
         1,
@@ -5277,6 +5672,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.32,
       "lufs": -11.66,
+      "active_db_35ms": -9.9,
+      "tail_ms": 474.6,
+      "bright_ratio": 0.1931,
       "spectral_centroid_hz": 1776,
       "waveform_peaks": [
         0.001,
@@ -5321,6 +5719,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.93,
       "lufs": -13.42,
+      "active_db_35ms": -7,
+      "tail_ms": 227,
+      "bright_ratio": 0.0008,
       "spectral_centroid_hz": 484,
       "waveform_peaks": [
         1,
@@ -5365,6 +5766,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.87,
       "lufs": -15.52,
+      "active_db_35ms": -11.25,
+      "tail_ms": 157.6,
+      "bright_ratio": 0.0568,
       "spectral_centroid_hz": 751,
       "waveform_peaks": [
         0.001,
@@ -5409,6 +5813,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -13.23,
       "lufs": -11.45,
+      "active_db_35ms": -6.5,
+      "tail_ms": 298.3,
+      "bright_ratio": 0.0051,
       "spectral_centroid_hz": 360,
       "waveform_peaks": [
         1,
@@ -5453,6 +5860,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.01,
       "lufs": -10.39,
+      "active_db_35ms": -9.58,
+      "tail_ms": 341.5,
+      "bright_ratio": 0.0349,
       "spectral_centroid_hz": 711,
       "waveform_peaks": [
         0.002,
@@ -5497,6 +5907,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -21.97,
       "lufs": -20.02,
+      "active_db_35ms": -15.74,
+      "tail_ms": 42.3,
+      "bright_ratio": 0.332,
       "spectral_centroid_hz": 2637,
       "waveform_peaks": [
         1,
@@ -5541,6 +5954,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -16.9,
       "lufs": -12.96,
+      "active_db_35ms": -9.17,
+      "tail_ms": 72.3,
+      "bright_ratio": 0.183,
       "spectral_centroid_hz": 2790,
       "waveform_peaks": [
         0.984,
@@ -5585,6 +6001,9 @@
       "peak_dbfs": -2.04,
       "rms_dbfs": -20.43,
       "lufs": -20.31,
+      "active_db_35ms": -14.55,
+      "tail_ms": 38.7,
+      "bright_ratio": 0.1042,
       "spectral_centroid_hz": 1216,
       "waveform_peaks": [
         1,
@@ -5629,6 +6048,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -11.74,
       "lufs": -11.39,
+      "active_db_35ms": -7.17,
+      "tail_ms": 638.5,
+      "bright_ratio": 0.0008,
       "spectral_centroid_hz": 83,
       "waveform_peaks": [
         0.003,
@@ -5673,6 +6095,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -12.75,
       "lufs": -11.3,
+      "active_db_35ms": -6.09,
+      "tail_ms": 198.6,
+      "bright_ratio": 0.0038,
       "spectral_centroid_hz": 145,
       "waveform_peaks": [
         0.999,
@@ -5717,6 +6142,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -17.09,
       "lufs": -17.35,
+      "active_db_35ms": -11.33,
+      "tail_ms": 46.2,
+      "bright_ratio": 0.0745,
       "spectral_centroid_hz": 1180,
       "waveform_peaks": [
         0.979,
@@ -5761,6 +6189,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.58,
       "lufs": -10.67,
+      "active_db_35ms": -10.04,
+      "tail_ms": 295,
+      "bright_ratio": 0.1052,
       "spectral_centroid_hz": 1499,
       "waveform_peaks": [
         0.001,
@@ -5805,6 +6236,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -20.6,
       "lufs": -17.18,
+      "active_db_35ms": -12.53,
+      "tail_ms": 48.6,
+      "bright_ratio": 0.3189,
       "spectral_centroid_hz": 2532,
       "waveform_peaks": [
         1,
@@ -5849,6 +6283,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -11.41,
       "lufs": -10.32,
+      "active_db_35ms": -6.52,
+      "tail_ms": 1617,
+      "bright_ratio": 0.0001,
       "spectral_centroid_hz": 74,
       "waveform_peaks": [
         0.004,
@@ -5893,6 +6330,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -11.81,
       "lufs": -8.14,
+      "active_db_35ms": -7.24,
+      "tail_ms": 2121.2,
+      "bright_ratio": 0.0014,
       "spectral_centroid_hz": 232,
       "waveform_peaks": [
         0.003,
@@ -5937,6 +6377,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.11,
       "lufs": -12.29,
+      "active_db_35ms": -7.23,
+      "tail_ms": 147.5,
+      "bright_ratio": 0.0241,
       "spectral_centroid_hz": 276,
       "waveform_peaks": [
         1,
@@ -5981,6 +6424,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -11.37,
       "lufs": -7.03,
+      "active_db_35ms": -7.22,
+      "tail_ms": 771.6,
+      "bright_ratio": 0.0247,
       "spectral_centroid_hz": 870,
       "waveform_peaks": [
         0.003,
@@ -6025,6 +6471,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -16.57,
       "lufs": -19.74,
+      "active_db_35ms": -13.89,
+      "tail_ms": 15.7,
+      "bright_ratio": 0.097,
       "spectral_centroid_hz": 1611,
       "waveform_peaks": [
         1,
@@ -6069,6 +6518,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.66,
       "lufs": -13.9,
+      "active_db_35ms": -7.72,
+      "tail_ms": 70.5,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 955,
       "waveform_peaks": [
         1,
@@ -6113,6 +6565,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -22.31,
       "lufs": -16.33,
+      "active_db_35ms": -12.82,
+      "tail_ms": 246.3,
+      "bright_ratio": 0.3064,
       "spectral_centroid_hz": 2526,
       "waveform_peaks": [
         1,
@@ -6157,6 +6612,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -14.47,
       "lufs": -12.95,
+      "active_db_35ms": -7.19,
+      "tail_ms": 224.6,
+      "bright_ratio": 0.0023,
       "spectral_centroid_hz": 535,
       "waveform_peaks": [
         0.999,
@@ -6201,6 +6659,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -12.15,
       "lufs": -8.65,
+      "active_db_35ms": -7.66,
+      "tail_ms": 1090.2,
+      "bright_ratio": 0.001,
       "spectral_centroid_hz": 607,
       "waveform_peaks": [
         0.004,
@@ -6245,6 +6706,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -23.68,
       "lufs": -14.93,
+      "active_db_35ms": -9.2,
+      "tail_ms": 553,
+      "bright_ratio": 0.0892,
       "spectral_centroid_hz": 1528,
       "waveform_peaks": [
         0.348,
@@ -6289,6 +6753,9 @@
       "peak_dbfs": -2,
       "rms_dbfs": -15.75,
       "lufs": -15.21,
+      "active_db_35ms": -6.16,
+      "tail_ms": 196.7,
+      "bright_ratio": 0,
       "spectral_centroid_hz": 88,
       "waveform_peaks": [
         1,
@@ -6323,6 +6790,241 @@
         0,
         0,
         0
+      ]
+    },
+    "ambience_airflow": {
+      "sample_rate": 48000,
+      "channels": 2,
+      "duration_ms": 6000,
+      "peak_offset_ms": 5360,
+      "peak_dbfs": -2,
+      "rms_dbfs": -12.72,
+      "lufs": -10.99,
+      "active_db_35ms": -10.42,
+      "tail_ms": 5678.3,
+      "bright_ratio": 0.0021,
+      "spectral_centroid_hz": 341,
+      "waveform_peaks": [
+        0.877,
+        0.952,
+        0.952,
+        0.971,
+        0.968,
+        1,
+        0.961,
+        0.969,
+        0.969,
+        0.989,
+        0.941,
+        0.927,
+        0.955,
+        0.885,
+        0.957,
+        0.938,
+        0.99,
+        0.914,
+        0.983,
+        0.928,
+        0.96,
+        0.996,
+        0.903,
+        0.979,
+        0.971,
+        0.935,
+        0.987,
+        1,
+        0.971,
+        0.99,
+        0.987,
+        0.886
+      ]
+    },
+    "ambience_dark_drone": {
+      "sample_rate": 48000,
+      "channels": 2,
+      "duration_ms": 8000,
+      "peak_offset_ms": 7175,
+      "peak_dbfs": -2,
+      "rms_dbfs": -9.28,
+      "lufs": -10.29,
+      "active_db_35ms": -6.93,
+      "tail_ms": 7602.3,
+      "bright_ratio": 0,
+      "spectral_centroid_hz": 56,
+      "waveform_peaks": [
+        0.868,
+        0.962,
+        0.938,
+        0.963,
+        0.872,
+        0.867,
+        0.909,
+        0.897,
+        0.935,
+        0.922,
+        0.928,
+        0.87,
+        1,
+        0.925,
+        0.996,
+        0.939,
+        0.828,
+        0.992,
+        0.922,
+        0.951,
+        0.86,
+        0.953,
+        0.934,
+        0.891,
+        0.989,
+        0.93,
+        0.911,
+        0.902,
+        0.983,
+        0.995,
+        0.746,
+        0.868
+      ]
+    },
+    "ambience_minimal_pulse": {
+      "sample_rate": 48000,
+      "channels": 2,
+      "duration_ms": 7200,
+      "peak_offset_ms": 5115,
+      "peak_dbfs": -2,
+      "rms_dbfs": -14.71,
+      "lufs": -15.13,
+      "active_db_35ms": -5.48,
+      "tail_ms": 6921.8,
+      "bright_ratio": 0,
+      "spectral_centroid_hz": 65,
+      "waveform_peaks": [
+        0.224,
+        0.998,
+        0.453,
+        0.246,
+        0.95,
+        0.37,
+        0.925,
+        0.533,
+        0.251,
+        0.936,
+        0.292,
+        0.261,
+        0.999,
+        0.339,
+        0.961,
+        0.532,
+        0.309,
+        0.936,
+        0.471,
+        0.278,
+        0.918,
+        0.325,
+        1,
+        0.663,
+        0.219,
+        0.911,
+        0.469,
+        0.271,
+        0.917,
+        0.331,
+        0.842,
+        0.538
+      ]
+    },
+    "ambience_paper_room": {
+      "sample_rate": 48000,
+      "channels": 2,
+      "duration_ms": 6000,
+      "peak_offset_ms": 2643,
+      "peak_dbfs": -2,
+      "rms_dbfs": -13.25,
+      "lufs": -9.39,
+      "active_db_35ms": -11.87,
+      "tail_ms": 5685.4,
+      "bright_ratio": 0.0603,
+      "spectral_centroid_hz": 1205,
+      "waveform_peaks": [
+        0.936,
+        0.963,
+        0.958,
+        0.978,
+        0.963,
+        0.992,
+        0.987,
+        0.938,
+        0.982,
+        0.931,
+        0.945,
+        0.965,
+        0.956,
+        0.924,
+        0.943,
+        0.94,
+        0.985,
+        0.976,
+        0.96,
+        1,
+        0.954,
+        0.968,
+        0.953,
+        0.985,
+        0.97,
+        0.94,
+        0.968,
+        0.97,
+        0.958,
+        0.98,
+        0.969,
+        0.995
+      ]
+    },
+    "riser_long_swell": {
+      "sample_rate": 48000,
+      "channels": 2,
+      "duration_ms": 3500,
+      "peak_offset_ms": 3430,
+      "peak_dbfs": -2,
+      "rms_dbfs": -15.49,
+      "lufs": -11.74,
+      "active_db_35ms": -9.64,
+      "tail_ms": 3430.9,
+      "bright_ratio": 0.0427,
+      "spectral_centroid_hz": 438,
+      "waveform_peaks": [
+        0.002,
+        0.007,
+        0.013,
+        0.025,
+        0.033,
+        0.047,
+        0.059,
+        0.076,
+        0.093,
+        0.133,
+        0.165,
+        0.188,
+        0.215,
+        0.22,
+        0.294,
+        0.346,
+        0.362,
+        0.356,
+        0.442,
+        0.495,
+        0.622,
+        0.66,
+        0.65,
+        0.684,
+        0.876,
+        0.803,
+        0.705,
+        0.884,
+        0.921,
+        0.975,
+        1,
+        0.994
       ]
     }
   }

@@ -17,7 +17,8 @@ import { createPage, launchChrome } from "./cdp";
 import { createCdpRenderer } from "./cdp-renderer";
 import { compileRuntimeBundle, describeRuntimeScenes } from "./compiler";
 import { frameReuse, isStaticProgramSource } from "./frame-state";
-import { auditProgram, compileProgram } from "./programs/audit";
+import { auditProgram, compileProgram, programUsesHeavy3D, smokeTestProgram } from "./programs/audit";
+import { extractTailwindCandidates } from "./tailwind";
 
 const execFileAsync = promisify(execFile);
 const HASH = "0".repeat(64);
@@ -155,47 +156,123 @@ async function captureLiveAndOffline(
 test("scene modules accept frame-driven JavaScript and reject external effects", () => {
   const wrap = (statement:string) => "export function render({root, frame}){" + statement + "}";
   for (const source of [
-    "import x from 'other';" + wrap(""), "import 'three';" + wrap(""),
+    "import x from 'other';" + wrap(""),
     ...["fetch('x')","Date.now()","Math.random()","setTimeout(fn)","eval('x')","import('x')",
         "new WebSocket('wss://outside.test')","window.open('about:blank')","navigator.sendBeacon('x')",
         "crypto.getRandomValues(bytes)","requestAnimationFrame(fn)","performance.now()","new Function('x')",
         "root.src='//outside.test/x'", "root.src=`https://outside.test/x`"].map(wrap),
-  ]) assert.throws(() => auditProgram({kind:"svg",source}));
-  const program = compileProgram(auditProgram({kind:"svg",source:
-    "import {line} from 'd3';" + wrap("for(let i=0;i<frame;i++) root.setAttribute('d',line()([[i,0],[1,2]]))")}));
+  ]) assert.throws(() => auditProgram({source}));
+  const d3Audit = auditProgram({source:
+    "import {line} from 'd3';" + wrap("for(let i=0;i<frame;i++) root.setAttribute('d',line()([[i,0],[1,2]]))")});
+  assert.equal(d3Audit.heavy3d, false);
+  const program = compileProgram(d3Audit);
   assert.match(program.source,/export/);
   assert.doesNotMatch(program.source,/WebGLRenderer/);
+
+  const threeAudit = auditProgram({ source: "import * as THREE from 'three';" + wrap("void THREE; root.innerHTML='<div>ok</div>';") });
+  assert.equal(threeAudit.heavy3d, true);
+  assert.equal(programUsesHeavy3D(threeAudit.source), true);
+  assert.equal(programUsesHeavy3D(d3Audit.source), false);
 });
 
 test("Motion named imports and ctx.libs.motion can seek in either direction", async () => {
-  const { smokeTestProgram } = await import("./programs/audit");
-  const program = auditProgram({kind:"canvas2d", source:`
+  const program = auditProgram({source:`
     import { transform, spring, easeOut } from "motion";
     const curve = transform([0, 3], [0, 90], {ease:easeOut});
     const bounce = spring({keyframes:[0,1], stiffness:140, damping:18});
-    export function render({libs,localTime:t,ctx2d}) {
+    export function render({libs,localTime:t,root}) {
       const x = curve(t);
       const y = bounce.next(t*1000).value;
       if (!Number.isFinite(x+y) || x !== libs.motion.transform([0,3],[0,90],{ease:libs.motion.easeOut})(t))
         throw Error("Motion sampling mismatch");
       bounce.next(3000);
       if (y !== bounce.next(t*1000).value) throw Error("Non-repeatable spring");
-      ctx2d.fillRect(x,y,2,2);
+      const c = document.createElement("canvas"); c.width = 16; c.height = 16;
+      const ctx2d = c.getContext("2d"); ctx2d.fillStyle = "#ff5500"; ctx2d.fillRect(0,0,10,10);
+      root.append(c);
     }`});
   await smokeTestProgram(program);
   assert.match(compileProgram(program).source, /export/);
   for (const api of ["animate", "frame", "scroll", "delay"]) {
-    assert.throws(() => auditProgram({kind:"html",source:
+    assert.throws(() => auditProgram({source:
       "import {"+api+"} from 'motion';export function render(){}"}), /frame-driven Motion/);
   }
 });
 
 test("the renderer's internal math library is not an authoring API", async () => {
-  const { smokeTestProgram } = await import("./programs/audit");
-  assert.throws(() => auditProgram({kind:"svg", source:
+  assert.throws(() => auditProgram({source:
     "import { speedGraph } from '@rookie/motion-math'; export function render(){}"}), /Unavailable program import/);
-  await smokeTestProgram(auditProgram({kind:"canvas2d", source:
-    "export function render({libs}){if ('motionMath' in libs || !libs.motion) throw Error('Wrong animation API')}"}));
+  await smokeTestProgram(auditProgram({source:
+    "export function render({libs, root}){if ('motionMath' in libs || !libs.motion) throw Error('Wrong animation API'); root.innerHTML='<div>ok</div>';}"}));
+});
+
+test("unified HTML stage supports Three.js + RoomEnvironment + getThreeRenderer and rejects pitch-black canvas", async () => {
+  const good3d = auditProgram({
+    source: `export function render(ctx) {
+      const THREE = ctx.libs.THREE;
+      if (!THREE || !ctx.libs.RoomEnvironment || typeof ctx.getThreeRenderer !== 'function' || typeof ctx.createStudioEnv !== 'function') {
+        throw new Error('Missing unified 3D stage helpers');
+      }
+      if (!ctx.state.scene) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 360;
+        const renderer = ctx.getThreeRenderer(canvas);
+        const scene = new THREE.Scene();
+        scene.environment = ctx.createStudioEnv(renderer);
+        const camera = new THREE.PerspectiveCamera(45, 640 / 360, 0.1, 100);
+        camera.position.set(0, 0, 3);
+        const mesh = new THREE.Mesh(
+          new THREE.SphereGeometry(1.1, 24, 24),
+          new THREE.MeshStandardMaterial({ color: 0xff6633, roughness: 0.25, metalness: 0.3 })
+        );
+        scene.add(mesh);
+        ctx.state.canvas = canvas;
+        ctx.state.renderer = renderer;
+        ctx.state.scene = scene;
+        ctx.state.camera = camera;
+        ctx.state.mesh = mesh;
+      }
+      ctx.state.mesh.rotation.y = ctx.localTime * 1.2;
+      ctx.state.renderer.render(ctx.state.scene, ctx.state.camera);
+      ctx.root.append(ctx.state.canvas);
+    }`,
+  });
+  assert.equal(good3d.heavy3d, true);
+  await smokeTestProgram(good3d);
+
+  const blackCanvas = auditProgram({
+    source: `export function render(ctx) {
+      if (!ctx.state.canvas) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = 180;
+        const renderer = ctx.getThreeRenderer(canvas);
+        const scene = new ctx.libs.THREE.Scene();
+        const camera = new ctx.libs.THREE.PerspectiveCamera(45, 16 / 9, 0.1, 100);
+        camera.position.set(0, 0, 5);
+        ctx.state.canvas = canvas;
+        ctx.state.renderer = renderer;
+        ctx.state.scene = scene;
+        ctx.state.camera = camera;
+      }
+      ctx.state.renderer.setClearColor(0x000000, 1);
+      ctx.state.renderer.render(ctx.state.scene, ctx.state.camera);
+      ctx.root.append(ctx.state.canvas);
+    }`,
+  });
+  assert.equal(blackCanvas.heavy3d, true);
+  await assert.rejects(
+    () => smokeTestProgram(blackCanvas),
+    /blank or pitch-black <canvas>/,
+  );
+});
+
+test("extractTailwindCandidates fast-skips programs without class/className attributes", () => {
+  const pureInline = `export function render(ctx) { const flex = 1; ctx.root.innerHTML = '<div style="display:flex">hi</div>'; }`;
+  assert.deepEqual(extractTailwindCandidates([pureInline]), []);
+  const withClass = `export function render(ctx) { ctx.root.innerHTML = '<div class="flex bg-accent p-6">hi</div>'; }`;
+  assert.ok(extractTailwindCandidates([withClass]).includes("bg-accent"));
 });
 
 test("HTML ProgramObject with <div data-video-slot='screen'> renders advancing frames identically in live and shuffled offline export", async t => {
@@ -207,7 +284,7 @@ test("HTML ProgramObject with <div data-video-slot='screen'> renders advancing f
       + '<div data-video-slot="screen" style="width:48px;height:48px;object-fit:cover;overflow:hidden"></div>'
       + '</div>';
   }`;
-  const audited = auditProgram({ kind: "html", source });
+  const audited = auditProgram({ source });
   const spec = videoSpecSchema.parse({
     family: "video",
     format: 1,
@@ -238,7 +315,6 @@ test("HTML ProgramObject with <div data-video-slot='screen'> renders advancing f
         object: {
           kind: "program",
           object_id: "obj_prog_html",
-          program_kind: "html",
           source: audited.source,
           sha256: audited.sha256,
           video_slots: [{
@@ -281,20 +357,24 @@ test("HTML ProgramObject with <div data-video-slot='screen'> renders advancing f
   assert.ok(centers[5][0] > 170 && centers[5][2] > 170 && centers[5][1] < 80, `frame 5 should be magenta, got ${centers[5]}`);
 });
 
-test("Canvas2D ProgramObject drawing ctx.videos.screen.source renders advancing frames identically in live and offline export", async t => {
+test("Unified HTML stage drawing ctx.videos.screen.source onto <canvas> renders advancing frames identically in live and offline export", async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-prog-vslot-c2d-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { file: videoFile, digest } = await generateColorSequenceVideo(dir);
   const source = `export function render(ctx) {
-    const g = ctx.ctx2d;
+    const c = document.createElement("canvas");
+    c.width = ctx.width;
+    c.height = ctx.height;
+    const g = c.getContext("2d");
     g.fillStyle = "#181818";
     g.fillRect(0, 0, ctx.width, ctx.height);
     const v = ctx.videos.screen;
     if (v && v.source) {
       g.drawImage(v.source, 8, 8, 48, 48);
     }
+    ctx.root.append(c);
   }`;
-  const audited = auditProgram({ kind: "canvas2d", source });
+  const audited = auditProgram({ source });
   const spec = videoSpecSchema.parse({
     family: "video",
     format: 1,
@@ -325,7 +405,6 @@ test("Canvas2D ProgramObject drawing ctx.videos.screen.source renders advancing 
         object: {
           kind: "program",
           object_id: "obj_prog_c2d",
-          program_kind: "canvas2d",
           source: audited.source,
           sha256: audited.sha256,
           video_slots: [{
@@ -367,8 +446,8 @@ test("Canvas2D ProgramObject drawing ctx.videos.screen.source renders advancing 
 test("ProgramObject with video_slots is never classified as static in frame-state.ts", () => {
   const slotHtml = 'export function render() { return \'<div data-video-slot="screen"></div>\'; }';
   const videosJs = "export function render(ctx) { return String(ctx.videos.screen.url); }";
-  assert.equal(isStaticProgramSource(slotHtml, "html"), false);
-  assert.equal(isStaticProgramSource(videosJs, "html"), false);
+  assert.equal(isStaticProgramSource(slotHtml), false);
+  assert.equal(isStaticProgramSource(videosJs), false);
 
   const assetPath = "assets/programs/" + "a".repeat(64) + ".mjs";
   const spec = videoSpecSchema.parse({
@@ -401,7 +480,6 @@ test("ProgramObject with video_slots is never classified as static in frame-stat
         object: {
           kind: "program",
           object_id: "obj_prog_vslot",
-          program_kind: "html",
           source: "export function render() { return '<div>plain</div>'; }",
           sha256: HASH,
           asset_path: assetPath,
@@ -432,7 +510,6 @@ test("real-Chrome smokeTestProgram supports querySelector on innerHTML and flags
   const { smokeTestProgram } = await import("./programs/audit");
   // Previously crashed fake DOM because querySelector returned null!
   const good = auditProgram({
-    kind: "html",
     source: `export function render(ctx) {
       ctx.root.innerHTML = '<div id="band" class="flex items-center p-6 bg-accent"><span data-k="0">ok</span></div>';
       const band = ctx.root.querySelector('#band');
@@ -445,7 +522,6 @@ test("real-Chrome smokeTestProgram supports querySelector on innerHTML and flags
 
   // Guarding DOM build behind ctx.state renders empty at midpoint because pen.ts provides a fresh root each frame.
   const staleState = auditProgram({
-    kind: "html",
     source: `export function render(ctx) {
       if (!ctx.state.ready) {
         ctx.state.ready = true;
@@ -455,7 +531,7 @@ test("real-Chrome smokeTestProgram supports querySelector on innerHTML and flags
   });
   await assert.rejects(
     () => smokeTestProgram(staleState),
-    /fresh empty element on every frame/,
+    /fresh empty <div> on every frame/,
   );
 });
 
@@ -467,7 +543,7 @@ test("offline Tailwind CSS v4 utilities and global theme tokens render exact pix
       + '<div class="w-full h-full rounded-none bg-accent"></div>'
       + '</div>';
   }`;
-  const audited = auditProgram({ kind: "html", source });
+  const audited = auditProgram({ source });
   const spec = videoSpecSchema.parse({
     family: "video",
     format: 1,
@@ -523,7 +599,6 @@ test("offline Tailwind CSS v4 utilities and global theme tokens render exact pix
         object: {
           kind: "program",
           object_id: "obj_prog_tw",
-          program_kind: "html",
           source,
           sha256: audited.sha256,
           asset_path: "assets/programs/placeholder.mjs",

@@ -24,10 +24,7 @@ const english = createI18n("en")
 const compositionId = "00000000-0000-4000-8000-000000000001"
 const original = { version_id: "00000000-0000-4000-8000-000000000002", content_digest: "a".repeat(64) }
 const revision = { version_id: "00000000-0000-4000-8000-000000000003", content_digest: "b".repeat(64) }
-const object = {
-  scene_id: "intro", clip_id: "hero-title", object_id: "Headline", object_kind: "text",
-  bbox: { x: 0.125, y: 0.25, width: 0.5, height: 0.375 },
-}
+
 function descriptor(identity: RuntimeIdentity): HtmlRuntimePreview {
   const manifest = {
     contract_version: 1 as const, mode: "preview_live" as const, entry: "index.html",
@@ -94,14 +91,38 @@ function runtime(frame: HTMLIFrameElement, identity: RuntimeIdentity) {
   return { post, requests, send }
 }
 
-function surface(mode: "point" | "box") {
-  const overlay = document.querySelector<HTMLElement>(`[data-runtime-selection="${mode}"]`)!
+function surface() {
+  const overlay = document.querySelector<HTMLElement>("[data-runtime-selection]")!
   // 2:1 content fills x=10..410, y=120..320 within a 400 px square.
   vi.spyOn(overlay.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 20, 400, 400))
   return overlay
 }
-async function clickPoint(overlay: HTMLElement, x: number, y: number) {
-  await act(async () => { fireEvent.click(overlay, { clientX: x, clientY: y }) })
+
+async function enterAnnotate() {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Annotate frame" }))
+  })
+}
+
+async function tapPoint(overlay: HTMLElement, x: number, y: number, pointerId = 1) {
+  await act(async () => {
+    fireEvent.pointerDown(overlay, { button: 0, pointerId, clientX: x, clientY: y })
+    fireEvent.pointerUp(overlay, { button: 0, pointerId, clientX: x + 2, clientY: y + 2 })
+  })
+}
+
+async function dragBox(
+  overlay: HTMLElement,
+  from: [number, number],
+  to: [number, number],
+  pointerId = 3,
+) {
+  const mid: [number, number] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]
+  await act(async () => {
+    fireEvent.pointerDown(overlay, { button: 0, pointerId, clientX: from[0], clientY: from[1] })
+    fireEvent.pointerMove(overlay, { button: 0, pointerId, clientX: mid[0], clientY: mid[1] })
+    fireEvent.pointerUp(overlay, { button: 0, pointerId, clientX: to[0], clientY: to[1] })
+  })
 }
 
 it("opens a timed workbench link at the requested project frame instead of the poster", async () => {
@@ -111,80 +132,103 @@ it("opens a timed workbench link at the requested project frame instead of the p
   expect(transport.requests("seek").map(request => request.frame)).toEqual([45])
 })
 
-it("mounts a scripts-only preview at frame zero, ignores the letterbox and cites a hit into the editor", async () => {
+it("uses one unified annotate toggle, ignores the letterbox, and pins a pixel point without hit_test RPC", async () => {
   const app = mount()
   const frame = app.frame()
   expect(frame.getAttribute("src")).toBe(descriptor(original).entry_url)
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts")
   const transport = runtime(frame, original)
-  const overlay = surface("point")
-  await clickPoint(overlay, 90, 170)
-  expect(transport.post).not.toHaveBeenCalled()
+  expect(screen.queryByRole("button", { name: "Select an object" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Select a region" })).toBeNull()
+  expect(screen.getByRole("button", { name: "Annotate frame" }).hasAttribute("disabled")).toBe(true)
+
+  const overlay = surface()
+  await tapPoint(overlay, 90, 170)
+  expect(app.onCite).not.toHaveBeenCalled()
   await transport.send({ type: "ready" })
-  expect(transport.post).not.toHaveBeenCalled()
-  await clickPoint(overlay, 90, 70)
-  expect(transport.post).not.toHaveBeenCalled()
-  await clickPoint(overlay, 90, 170)
-  const [command] = transport.requests("hit_test")
-  expect(command.point).toEqual({ x: 0.2, y: 0.25 })
-  expect(transport.post.mock.lastCall?.[1]).toBe("*")
-  await transport.send({ type: "hit_result", request_id: command.request_id, hit: object })
-  const outline = screen.getAllByText(/0s · Selection 1 · \d+×\d+ \(\d+,\d+\)/)[0].parentElement!
-  expect([outline.style.left, outline.style.top, outline.style.width, outline.style.height])
-    .toEqual(["12.5%", "25%", "50%", "37.5%"])
+  expect(screen.getByRole("button", { name: "Annotate frame" }).hasAttribute("disabled")).toBe(false)
+
+  await enterAnnotate()
+  expect(overlay.dataset.runtimeSelection).toBe("annotate")
+  expect(screen.getByText("Click to pin or drag to select a region")).toBeTruthy()
+
+  // Outside the 2:1 content rect (letterbox) is ignored.
+  await tapPoint(overlay, 90, 70)
+  expect(app.onCite).not.toHaveBeenCalled()
+
+  // Short drag (< 6px) resolves as a single-click pin centered on (64, 40).
+  await tapPoint(overlay, 90, 170)
+  expect(transport.requests("hit_test")).toHaveLength(0)
+  expect(transport.requests("hit_test_box")).toHaveLength(0)
   expect(app.onCite).toHaveBeenCalledOnce()
-  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
-    type: "runtime_object", target: { ...original, frame: 0, ...object },
-  }])
-  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selection 1 · \d+×\d+ \(\d+,\d+\)/)
+  expect(overlay.dataset.runtimeSelection).toBe("idle")
+  const marker = document.querySelector<HTMLElement>("[data-runtime-annotation='point']")!
+  expect([marker.style.left, marker.style.top]).toEqual(["20%", "25%"])
+  expect(app.onChange.mock.lastCall?.[1]).toEqual([expect.objectContaining({
+    type: "output",
+    id: original.version_id,
+    region: expect.objectContaining({
+      coordinateSpace: "source_pixels",
+      mediaTimeMs: 0,
+      sourceSize: { width: 320, height: 160 },
+      sourceRect: { x: 62, y: 38, width: 4, height: 4 },
+    }),
+  })])
+  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selection 1 · 4×4 \(62,38\)/)
 })
 
-it("inserts a reverse drag into the composer as one region with all overlapping targets", async () => {
+it("draws a live box on reverse drag (>= 6px) and cites pixel region without hit_test_box RPC", async () => {
   const app = mount()
   const transport = runtime(app.frame(), original)
   await transport.send({ type: "ready" })
-  fireEvent.click(screen.getByRole("button", { name: "Select a region" }))
-  const overlay = surface("box")
-  Object.defineProperty(overlay, "setPointerCapture", { value: vi.fn(), configurable: true })
-  const pointer = { button: 0, pointerId: 3 }
-  await act(async () => {
-    fireEvent.pointerDown(overlay, { ...pointer, clientX: 310, clientY: 270 })
-    fireEvent.pointerMove(overlay, { ...pointer, clientX: 210, clientY: 220 })
-    fireEvent.pointerUp(overlay, { ...pointer, clientX: 110, clientY: 170 })
-  })
-  const [command] = transport.requests("hit_test_box")
-  expect(command.box).toEqual({ x: 0.25, y: 0.25, width: 0.5, height: 0.5 })
-  const background = {
-    ...object, clip_id: "background-clip", object_id: "Backdrop", object_kind: "shape",
-    bbox: { x: 0, y: 0, width: 1, height: 1 },
-  }
-  await transport.send({ type: "box_result", request_id: command.request_id, hits: [object, background] })
+  await enterAnnotate()
+  const overlay = surface()
+  await dragBox(overlay, [310, 270], [110, 170])
+  expect(transport.requests("hit_test")).toHaveLength(0)
+  expect(transport.requests("hit_test_box")).toHaveLength(0)
   expect(app.onCite).toHaveBeenCalledOnce()
-  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selected region · \d+×\d+ \(\d+,\d+\)/)
+  const box = document.querySelector<HTMLElement>("[data-runtime-annotation='box']")!
+  expect([box.style.left, box.style.top, box.style.width, box.style.height])
+    .toEqual(["25%", "25%", "50%", "50%"])
+  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selected region · 160×80 \(80,40\)/)
   expect(app.onChange.mock.lastCall?.[1]).toEqual([expect.objectContaining({
-    target: { ...original, frame: 0, ...object, bbox: command.box },
-    additionalTargets: [{ ...original, frame: 0, ...background, bbox: command.box }],
+    type: "output",
+    id: original.version_id,
+    region: expect.objectContaining({
+      coordinateSpace: "source_pixels",
+      mediaTimeMs: 0,
+      sourceSize: { width: 320, height: 160 },
+      sourceRect: { x: 80, y: 40, width: 160, height: 80 },
+      normalizedRect: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+    }),
   })])
 })
 
-it("drops a late hit after changing the mounted version and content digest", async () => {
+it("toggles playback when clicking the canvas outside annotate mode and resets annotation on version change", async () => {
   const app = mount()
   const firstFrame = app.frame()
   const old = runtime(firstFrame, original)
   await old.send({ type: "ready" })
-  await clickPoint(surface("point"), 210, 220)
-  const [request] = old.requests("hit_test")
+  const overlay = surface()
+  await act(async () => { fireEvent.click(overlay) })
+  expect(audio.play).toHaveBeenCalledWith(0)
+
+  await enterAnnotate()
+  expect(audio.pause).toHaveBeenCalled()
   app.revise()
   expect(app.frame()).not.toBe(firstFrame)
   const current = runtime(app.frame(), revision)
   await current.send({ type: "ready" })
-  await old.send({ type: "hit_result", request_id: request.request_id, hit: object })
-  expect(app.onCite).not.toHaveBeenCalled()
-  await clickPoint(surface("point"), 210, 220)
-  const [newRequest] = current.requests("hit_test")
-  await current.send({ type: "hit_result", request_id: newRequest.request_id, hit: object })
+  await enterAnnotate()
+  await tapPoint(surface(), 210, 220)
   expect(app.onCite).toHaveBeenCalledOnce()
-  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { ...revision, frame: 0, ...object } }])
+  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
+    type: "output",
+    id: revision.version_id,
+    region: expect.objectContaining({ mediaTimeMs: 0, sourceSize: { width: 320, height: 160 } }),
+  }])
+  expect(current.requests("hit_test")).toHaveLength(0)
+  expect(current.requests("hit_test_box")).toHaveLength(0)
 })
 
 function frameClock() {
@@ -204,7 +248,7 @@ function frameClock() {
   }
 }
 
-it("selects the parked title frame and starts playback from zero", async () => {
+it("pins the parked title frame and starts playback from zero", async () => {
   frameClock()
   const app = mount(12)
   const transport = runtime(app.frame(), original)
@@ -212,10 +256,14 @@ it("selects the parked title frame and starts playback from zero", async () => {
   const [poster] = transport.requests("seek")
   expect(poster.frame).toBe(12)
   await transport.send({ type: "seeked", request_id: poster.request_id, frame: 12 })
-  await clickPoint(surface("point"), 90, 170)
-  const [hit] = transport.requests("hit_test")
-  await transport.send({ type: "hit_result", request_id: hit.request_id, hit: object })
-  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { frame: 12 } }])
+  await enterAnnotate()
+  await tapPoint(surface(), 90, 170)
+  expect(transport.requests("hit_test")).toHaveLength(0)
+  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
+    type: "output",
+    id: original.version_id,
+    region: expect.objectContaining({ mediaTimeMs: 400 }),
+  }])
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Play draft" })) })
   const [, start] = transport.requests("seek")
   expect(start.frame).toBe(0)
@@ -257,13 +305,17 @@ it("advances playback through acknowledged, serial seeks and stops the clock on 
   await transport.send({ type: "seeked", request_id: scrub.request_id, frame: 45 })
   expect(slider.value).toBe("45")
   expect(audio.seek).toHaveBeenCalledWith(1.5)
-  await clickPoint(surface("point"), 210, 220)
-  const [lookup] = transport.requests("hit_test")
-  await transport.send({ type: "hit_result", request_id: lookup.request_id, hit: object })
-  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { ...original, frame: 45, ...object } }])
+  await enterAnnotate()
+  await tapPoint(surface(), 210, 220)
+  expect(transport.requests("hit_test")).toHaveLength(0)
+  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
+    type: "output",
+    id: original.version_id,
+    region: expect.objectContaining({ mediaTimeMs: 1500 }),
+  }])
 })
 
-it("keeps the visual draft selectable when audio preparation fails", async () => {
+it("keeps the visual draft annotatable when audio preparation fails", async () => {
   audio.prepare.mockRejectedValueOnce(new Error("Audio source cannot be decoded"))
   const app = mount()
   const frame = app.frame()
@@ -276,14 +328,20 @@ it("keeps the visual draft selectable when audio preparation fails", async () =>
   expect(transport.requests("play")).toHaveLength(0)
   expect(screen.getByRole("alert").textContent).toBe(english.t("workbench.player.live.audioError"))
   expect(app.frame()).toBe(frame)
-  await clickPoint(surface("point"), 210, 220)
-  const [lookup] = transport.requests("hit_test")
-  expect(lookup.point).toEqual({ x: 0.5, y: 0.5 })
-  await transport.send({ type: "hit_result", request_id: lookup.request_id, hit: object })
-  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { ...original, frame: 0, ...object } }])
+  await enterAnnotate()
+  await tapPoint(surface(), 210, 220)
+  expect(transport.requests("hit_test")).toHaveLength(0)
+  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
+    type: "output",
+    id: original.version_id,
+    region: expect.objectContaining({
+      mediaTimeMs: 0,
+      sourceRect: { x: 158, y: 78, width: 4, height: 4 },
+    }),
+  }])
 })
 
-it("stops the playing clock and waits for an in-flight seek before querying the selected frame", async () => {
+it("stops the playing clock and waits for an in-flight seek before citing the selected frame", async () => {
   const advance = frameClock()
   const app = mount()
   const transport = runtime(app.frame(), original)
@@ -292,15 +350,20 @@ it("stops the playing clock and waits for an in-flight seek before querying the 
   await advance(100)
   const [seek] = transport.requests("seek")
   expect(seek.frame).toBe(3)
-  await clickPoint(surface("point"), 210, 220)
+  await enterAnnotate()
+  await tapPoint(surface(), 210, 220)
   expect(audio.pause).toHaveBeenCalled()
-  expect(transport.requests("hit_test")).toHaveLength(0)
+  expect(app.onCite).not.toHaveBeenCalled()
   await advance(500)
   expect(transport.requests("seek")).toHaveLength(1)
   await transport.send({ type: "seeked", request_id: seek.request_id, frame: seek.frame })
-  const [lookup] = transport.requests("hit_test")
-  await transport.send({ type: "hit_result", request_id: lookup.request_id, hit: object })
-  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { ...original, frame: 3, ...object } }])
+  expect(transport.requests("hit_test")).toHaveLength(0)
+  expect(transport.requests("hit_test_box")).toHaveLength(0)
+  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
+    type: "output",
+    id: original.version_id,
+    region: expect.objectContaining({ mediaTimeMs: 100 }),
+  }])
   await advance(500)
   expect(transport.requests("seek")).toHaveLength(1)
   expect(audio.play).toHaveBeenCalledOnce()

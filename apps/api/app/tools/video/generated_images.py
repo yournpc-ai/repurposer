@@ -13,7 +13,7 @@ from uuid import UUID
 from PIL import Image
 
 from app.models.schemas import canonical_json_hash
-from app.metering import record_media_usage
+from app.metering import record_media_cost_usd, record_media_usage
 from app.providers import storage
 from app.providers.llm.minimax import minimax_client
 from app.tools.video.preparation import store_source_bytes
@@ -36,10 +36,12 @@ def _request(
     *,
     aspect_ratio: str = "16:9",
     subject_reference_digest: str | None = None,
+    provider: str = "minimax",
+    model: str = "image-01",
 ) -> dict[str, Any]:
     req: dict[str, Any] = {
-        "provider": "minimax",
-        "model": "image-01",
+        "provider": provider,
+        "model": model,
         "prompt": prompt,
         "aspect_ratio": aspect_ratio,
     }
@@ -54,10 +56,18 @@ def _manifest_key(
     *,
     aspect_ratio: str = "16:9",
     subject_reference_digest: str | None = None,
+    provider: str = "minimax",
+    model: str = "image-01",
 ) -> str:
     prefix = storage.get_project_output_dir(scope[1], scope[0])
     digest = canonical_json_hash(
-        _request(prompt, aspect_ratio=aspect_ratio, subject_reference_digest=subject_reference_digest)
+        _request(
+            prompt,
+            aspect_ratio=aspect_ratio,
+            subject_reference_digest=subject_reference_digest,
+            provider=provider,
+            model=model,
+        )
     )
     return f"{prefix}/{_MANIFEST_PREFIX}/{digest}.json"
 
@@ -68,8 +78,16 @@ def _validate_manifest(
     *,
     aspect_ratio: str = "16:9",
     subject_reference_digest: str | None = None,
+    provider: str = "minimax",
+    model: str = "image-01",
 ) -> dict[str, Any]:
-    expected = _request(prompt, aspect_ratio=aspect_ratio, subject_reference_digest=subject_reference_digest)
+    expected = _request(
+        prompt,
+        aspect_ratio=aspect_ratio,
+        subject_reference_digest=subject_reference_digest,
+        provider=provider,
+        model=model,
+    )
     if not isinstance(value, dict) or value.get("request_digest") != canonical_json_hash(expected):
         raise GeneratedImageError("fixed image manifest does not match the requested source")
     if value.get("request") != expected:
@@ -91,6 +109,8 @@ async def _cached_manifest(
     *,
     aspect_ratio: str = "16:9",
     subject_reference_digest: str | None = None,
+    provider: str = "minimax",
+    model: str = "image-01",
 ) -> dict[str, Any] | None:
     if not await storage.exists(key):
         return None
@@ -99,7 +119,12 @@ async def _cached_manifest(
     except ValueError as exc:
         raise GeneratedImageError(f"fixed image manifest is unreadable: {exc}") from exc
     manifest = _validate_manifest(
-        value, prompt, aspect_ratio=aspect_ratio, subject_reference_digest=subject_reference_digest
+        value,
+        prompt,
+        aspect_ratio=aspect_ratio,
+        subject_reference_digest=subject_reference_digest,
+        provider=provider,
+        model=model,
     )
     media = manifest["media"]
     data = await storage.read(media["storage_key"])
@@ -114,14 +139,23 @@ async def find_fixed_generated_image(
     scope: tuple[UUID, UUID],
     aspect_ratio: str = "16:9",
     subject_reference_digest: str | None = None,
+    provider: str = "minimax",
+    model: str = "image-01",
 ) -> dict[str, Any] | None:
     return await _cached_manifest(
         prompt,
         _manifest_key(
-            prompt, scope, aspect_ratio=aspect_ratio, subject_reference_digest=subject_reference_digest
+            prompt,
+            scope,
+            aspect_ratio=aspect_ratio,
+            subject_reference_digest=subject_reference_digest,
+            provider=provider,
+            model=model,
         ),
         aspect_ratio=aspect_ratio,
         subject_reference_digest=subject_reference_digest,
+        provider=provider,
+        model=model,
     )
 
 
@@ -179,6 +213,8 @@ async def ensure_generated_image(
     aspect_ratio: str = "16:9",
     subject_reference_key: str | None = None,
     subject_reference_digest: str | None = None,
+    provider: str = "minimax",
+    model: str = "image-01",
     on_reuse: Callable[[bool], None] | None = None,
 ) -> dict[str, Any]:
     """Return exact fixed image facts, generating only on an authorized miss."""
@@ -186,6 +222,8 @@ async def ensure_generated_image(
         prompt,
         aspect_ratio=aspect_ratio,
         subject_reference_digest=subject_reference_digest,
+        provider=provider,
+        model=model,
     )
     req_digest = canonical_json_hash(req)
     key = _manifest_key(
@@ -193,12 +231,16 @@ async def ensure_generated_image(
         scope,
         aspect_ratio=aspect_ratio,
         subject_reference_digest=subject_reference_digest,
+        provider=provider,
+        model=model,
     )
     cached = await _cached_manifest(
         prompt,
         key,
         aspect_ratio=aspect_ratio,
         subject_reference_digest=subject_reference_digest,
+        provider=provider,
+        model=model,
     )
     if cached is not None:
         if on_reuse is not None:
@@ -206,7 +248,7 @@ async def ensure_generated_image(
         return cached
 
     subject_reference_image: str | None = None
-    if subject_reference_key or subject_reference_digest:
+    if provider == "minimax" and (subject_reference_key or subject_reference_digest):
         if not subject_reference_key or not subject_reference_digest:
             raise GeneratedImageError("Subject reference requires both storage key and digest")
         subject_reference_image = await _load_subject_reference_data_uri(
@@ -230,37 +272,68 @@ async def ensure_generated_image(
             key,
             aspect_ratio=aspect_ratio,
             subject_reference_digest=subject_reference_digest,
+            provider=provider,
+            model=model,
         )
         if fixed is None:
             raise GeneratedImageOutcomeUnknown("The prior image submission could not be verified.")
         if on_reuse is not None:
             on_reuse(True)
         return fixed
-    images = await minimax_client.generate_image(
-        prompt=prompt,
-        aspect_ratio=aspect_ratio,
-        response_format="base64",
-        subject_reference_image=subject_reference_image,
-    )
-    if not images:
-        raise GeneratedImageError("MiniMax image-01 returned no image")
-    await record_media_usage({"images": float(len(images))})
-    if len(images) != 1:
-        raise GeneratedImageError("MiniMax image-01 returned more than the requested single image")
-    data, width, height, suffix, mime_type = _decode_image(images[0])
-    media_key, media_digest = await store_source_bytes(data, suffix, mime_type, directory=storage.snapshot_dir(*scope))
-    manifest = {
-        "schema_version": 1,
-        "request_digest": req_digest,
-        "request": req,
-        "provider_request": {
+    if provider == "bai":
+        from app.providers import bai
+
+        result = await bai.generate_image(
+            prompt=prompt,
+            aspect_ratio=aspect_ratio,
+            model=model,
+        )
+        cost_usd = float(result["cost_usd"])
+        await record_media_cost_usd(cost_usd, units={model: 1.0})
+        data, width, height, suffix, mime_type = _decode_image(result["b64_json"])
+        provider_request = {
+            "provider": "bai",
+            "model": model,
+            "prompt": prompt,
+            "aspect_ratio": aspect_ratio,
+            "size": result["size"],
+            "quality": "high",
+            "output_format": "png",
+            "n": 1,
+        }
+        usage_record: dict[str, Any] = {
+            "cost_usd": cost_usd,
+            model: 1,
+            "provider_usage": result.get("usage") or {},
+        }
+    else:
+        images = await minimax_client.generate_image(
+            prompt=prompt,
+            aspect_ratio=aspect_ratio,
+            response_format="base64",
+            subject_reference_image=subject_reference_image,
+        )
+        if not images:
+            raise GeneratedImageError("MiniMax image-01 returned no image")
+        await record_media_usage({"images": float(len(images))})
+        if len(images) != 1:
+            raise GeneratedImageError("MiniMax image-01 returned more than the requested single image")
+        data, width, height, suffix, mime_type = _decode_image(images[0])
+        provider_request = {
             "model": "image-01",
             "prompt": prompt,
             "aspect_ratio": aspect_ratio,
             "n": 1,
             "response_format": "base64",
             **({"subject_reference_digest": subject_reference_digest} if subject_reference_digest else {}),
-        },
+        }
+        usage_record = {"images": 1}
+    media_key, media_digest = await store_source_bytes(data, suffix, mime_type, directory=storage.snapshot_dir(*scope))
+    manifest = {
+        "schema_version": 1,
+        "request_digest": req_digest,
+        "request": req,
+        "provider_request": provider_request,
         "execution_id": execution_id,
         "media": {
             "kind": "image",
@@ -270,7 +343,7 @@ async def ensure_generated_image(
             "height": height,
             "mime_type": mime_type,
         },
-        "usage": {"images": 1},
+        "usage": usage_record,
     }
     await _save_manifest(key, manifest)
     return manifest

@@ -37,7 +37,10 @@ export interface OptionAudioPreview {
   kind: "music" | "voice"
   id: string
   url: string
+  title?: string | null
   duration_seconds?: number | null
+  start_seconds?: number | null
+  peaks?: number[] | null
 }
 
 export interface UploadQuestionSpec {
@@ -51,7 +54,7 @@ export interface UploadQuestionSpec {
 export interface BriefQuestionItem {
   slot: string
   question: string
-  input_kind?: "choice" | "upload"
+  input_kind?: "choice" | "upload" | "music" | "voice"
   upload?: UploadQuestionSpec | null
   options?: { id: string; label: string; value: string | number | string[]; description?: string; audio?: OptionAudioPreview | null }[]
   recommended_id?: string | null
@@ -189,7 +192,7 @@ export interface QuestionPayload {
   reference_images?: VisualPreviewBlock[]
   kind: "question"
   question: string
-  input_kind?: "choice" | "upload"
+  input_kind?: "choice" | "upload" | "music" | "voice"
   upload?: UploadQuestionSpec | null
   options?: { id: string; label: string; value?: string | null; description?: string; audio?: OptionAudioPreview | null }[]
   allow_freeform?: boolean

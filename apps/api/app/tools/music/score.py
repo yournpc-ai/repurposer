@@ -508,26 +508,60 @@ def _marimba_pluck(freq: float, length: int, sr: int, *, woody: bool = True) -> 
     return sig * env
 
 
-def _warm_pad_chord(midis: list[int], length: int, sr: int) -> tuple[np.ndarray, np.ndarray]:
-    """Lush stereo detuned pad chord with slow swell."""
+def _smooth_lowpass(sig: np.ndarray, sr: int, cutoff_hz: float, *, order: int = 4) -> np.ndarray:
+    """Zero-phase Butterworth low-pass filter using rFFT for clean, ringing-free warmth."""
+    if sig.shape[0] < 8:
+        return sig
+    freqs = np.fft.rfftfreq(sig.shape[0], d=1.0 / sr)
+    ratio = freqs / max(cutoff_hz, 1.0)
+    response = 1.0 / np.sqrt(1.0 + np.power(ratio, 2 * order))
+    if sig.ndim == 2:
+        response = response[:, None]
+    spectrum = np.fft.rfft(sig, axis=0)
+    return np.fft.irfft(spectrum * response, n=sig.shape[0], axis=0)
+
+
+def _smooth_bandpass(
+    sig: np.ndarray, sr: int, low_hz: float, high_hz: float, *, order: int = 2
+) -> np.ndarray:
+    """Zero-phase smooth band-pass filter via cascaded Butterworth HP + LP."""
+    if sig.shape[0] < 8:
+        return sig
+    freqs = np.fft.rfftfreq(sig.shape[0], d=1.0 / sr)
+    hp = np.where(freqs > 0.0, 1.0 / np.sqrt(1.0 + np.power(max(low_hz, 1.0) / np.maximum(freqs, 1e-6), 2 * order)), 0.0)
+    lp = 1.0 / np.sqrt(1.0 + np.power(freqs / max(high_hz, low_hz + 1.0), 2 * order))
+    response = hp * lp
+    if sig.ndim == 2:
+        response = response[:, None]
+    spectrum = np.fft.rfft(sig, axis=0)
+    return np.fft.irfft(spectrum * response, n=sig.shape[0], axis=0)
+
+
+def _felt_pad_chord(
+    midis: list[int], length: int, sr: int, *, warmth_hz: float = 780.0
+) -> tuple[np.ndarray, np.ndarray]:
+    """Warm, gently detuned felt pad chord with slow breathing swell and uncluttered midrange."""
     t = np.arange(length, dtype=np.float64) / sr
     left = np.zeros(length, dtype=np.float64)
     right = np.zeros(length, dtype=np.float64)
-    att = min(length, max(1, int(sr * 0.35)))
-    rel = min(length, max(1, int(sr * 0.45)))
+    att = min(length, max(1, int(sr * 0.55)))
+    rel = min(length, max(1, int(sr * 0.65)))
     env = np.ones(length, dtype=np.float64)
-    env[:att] = 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, att))
-    env[-rel:] *= 0.5 + 0.5 * np.cos(np.linspace(0, np.pi, rel))
+    env[:att] = 0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, att))
+    env[-rel:] *= 0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, rel))
     scale = 1.0 / math.sqrt(max(1, len(midis)))
     for idx, m in enumerate(midis):
         f = _midi_hz(m)
-        det = 1.0 + (0.0022 if idx % 2 == 0 else -0.0022)
-        lfo = 1.0 + 0.08 * np.sin(2.0 * np.pi * (0.25 + 0.07 * idx) * t)
-        l_sig = (0.72 * np.sin(2.0 * np.pi * f * t) + 0.22 * np.sin(2.0 * np.pi * (2.0 * f) * t)) * lfo
-        r_sig = (0.72 * np.sin(2.0 * np.pi * (f * det) * t) + 0.22 * np.sin(2.0 * np.pi * (2.0 * f * det) * t)) * lfo
+        det = 1.0 + (0.0014 if idx % 2 == 0 else -0.0014)
+        lfo = 1.0 + 0.06 * np.sin(2.0 * np.pi * (0.16 + 0.04 * idx) * t)
+        # Pure sine fundamental + whisper of warm second harmonic (triangle character, zero buzz).
+        l_sig = (0.86 * np.sin(2.0 * np.pi * f * t) + 0.14 * np.sin(2.0 * np.pi * (2.0 * f) * t)) * lfo
+        r_sig = (0.86 * np.sin(2.0 * np.pi * (f * det) * t) + 0.14 * np.sin(2.0 * np.pi * (2.0 * f * det) * t)) * lfo
         left += l_sig * scale
         right += r_sig * scale
-    return left * env, right * env
+    stereo = np.stack((left * env, right * env), axis=1)
+    filtered = _smooth_lowpass(stereo, sr, warmth_hz, order=4)
+    return filtered[:, 0], filtered[:, 1]
 
 
 def _encode_stereo_mp3(mix: np.ndarray, sample_rate: int = 48000) -> bytes:
@@ -552,68 +586,113 @@ def _encode_stereo_mp3(mix: np.ndarray, sample_rate: int = 48000) -> bytes:
     return buf.getvalue()
 
 
+def _minimal_sections_for_duration(dur_s: int) -> list[dict[str, Any]]:
+    """Build smooth 4-part structural energy metadata matching the synthesized contour."""
+    specs = (
+        ("intro", "Warm Intro", "铺垫起势", 0.0, 0.18, "calm", True, False),
+        ("groove", "Sub Pulse Groove", "极简主律动", 0.18, 0.56, "medium", True, True),
+        ("lift", "Harmonic Lift", "细腻推进", 0.56, 0.84, "medium", True, False),
+        ("outro", "Resolved Fade", "克制收尾", 0.84, 1.0, "calm", True, False),
+    )
+    sections: list[dict[str, Any]] = []
+    for name, label, label_zh, r0, r1, energy, voice_friendly, recommended in specs:
+        s0 = round(dur_s * r0, 1)
+        s1 = round(dur_s * r1, 1)
+        if s1 > s0:
+            sections.append(
+                {
+                    "name": name,
+                    "label": label,
+                    "label_zh": label_zh,
+                    "start_seconds": s0,
+                    "end_seconds": s1,
+                    "energy": energy,
+                    "voice_friendly": voice_friendly,
+                    "recommended": recommended,
+                }
+            )
+    return sections
+
+
 def synthesize_commercial_underscore_mp3(
     prompt: str,
     *,
     compatible_styles: list[str] | None = None,
     duration_seconds: int = 64,
 ) -> tuple[bytes, int, dict[str, Any]]:
-    """Synthesize a clean, purely instrumental stereo 48 kHz MP3 commercial underscore.
+    """Synthesize a tasteful, minimalist, open-midrange stereo 48 kHz MP3 underscore.
 
-    Used as a resilient fallback when MiniMax ``/music_generation`` is unavailable
-    for the account (e.g. code 2153). Tailors harmony, BPM, and timbre to the
-    prompt / style preset (`institutional_dark`, `swiss_paper`, `vox_editorial`).
+    Local fallback when no paid AI Music API key is active (or account gated).
+    Intentionally avoids cheesy melodic synth leads or bright arpeggios, rendering:
+      1. Deep warm sine/triangle sub-bass pulse (55-110 Hz) with gentle breathing.
+      2. Soft low-pass filtered felt-pad chords (< 900 Hz) leaving 350 Hz-3.2 kHz open.
+      3. Gentle dry muted rim-tick and low-level bandpass shaker air texture.
+      4. Smooth 4-bar / 8-bar structural contour + soft limiting.
     """
     sr = 48000
     styles_l = [str(s).strip().lower() for s in (compatible_styles or [])]
     text = f"{prompt} {' '.join(styles_l)}".lower()
 
-    if "swiss_paper" in styles_l or any(k in text for k in ("marimba", "science", "documentary", "swiss", "curious", "uplifting", "strings")):
-        profile = "editorial_science"
-        bpm = 112
-        # Fmaj7 -> Dm9 -> Bbmaj7 -> C9sus4
-        chords = [
-            [53, 57, 60, 64],
-            [50, 53, 57, 60, 64],
-            [46, 50, 53, 57],
-            [48, 53, 55, 58, 62],
-        ]
-        bass_roots = [41, 38, 34, 36]
-        arp_pattern = [0, 1, 2, 3, 2, 1, 3, 2]
-        woody = True
-    elif "vox_editorial" in styles_l or any(k in text for k in ("vox", "upbeat", "groove", "tech_launch", "kinetic", "punchy")):
-        profile = "vox_tech_groove"
-        bpm = 118
-        # Am7 -> Fmaj7 -> Cmaj7 -> G6
-        chords = [
-            [57, 60, 64, 67],
-            [53, 57, 60, 64],
-            [48, 52, 55, 59],
-            [55, 59, 62, 64],
-        ]
-        bass_roots = [45, 41, 36, 43]
-        arp_pattern = [0, 2, 1, 3, 0, 2, 3, 1]
-        woody = False
-    else:
-        profile = "institutional_pulse"
+    if "swiss_paper" in styles_l or any(
+        k in text for k in ("marimba", "science", "documentary", "swiss", "curious", "uplifting", "strings")
+    ):
+        profile = "minimal_doc_pulse"
+        texture_family = "curious_pluck"
         bpm = 108
-        # Dm9 -> Bbmaj7 -> Gm9 -> A7sus4
+        pad_cutoff_hz = 800.0
+        # Warm low-mid voicings (Fmaj9 -> Dm11 -> Bbmaj9 -> C6sus4), kept below vocal presence band.
         chords = [
-            [50, 53, 57, 60, 64],
+            [41, 48, 52, 55, 57],
+            [38, 45, 48, 52, 55],
+            [46, 50, 53, 57, 60],
+            [48, 53, 55, 57, 60],
+        ]
+        # Sub-bass roots strictly in 55-110 Hz range (A1=55 Hz .. A2=110 Hz).
+        bass_roots_hz = [87.31, 73.42, 58.27, 65.41]  # F2, D2, Bb1, C2
+        pulse_pattern = [(0.0, 1.9, 0.36), (2.0, 1.5, 0.28)]
+        rim_steps = (2, 6)
+    elif "vox_editorial" in styles_l or any(
+        k in text for k in ("vox", "upbeat", "groove", "tech_launch", "kinetic", "punchy")
+    ):
+        profile = "editorial_sub_groove"
+        texture_family = "minimal_pulse"
+        bpm = 114
+        pad_cutoff_hz = 820.0
+        # Am9 -> Fmaj9 -> Cmaj9 -> G6sus4
+        chords = [
+            [45, 52, 55, 59],
+            [41, 48, 52, 55],
+            [48, 52, 55, 59],
+            [43, 48, 50, 55],
+        ]
+        bass_roots_hz = [55.00, 87.31, 65.41, 98.00]  # A1, F2, C2, G2
+        pulse_pattern = [(0.0, 1.2, 0.38), (1.5, 0.9, 0.24), (2.0, 1.2, 0.34), (3.0, 0.9, 0.26)]
+        rim_steps = (2, 6, 7)
+    else:
+        profile = "minimal_institutional_bed"
+        texture_family = "minimal_pulse"
+        bpm = 108
+        pad_cutoff_hz = 720.0
+        # Dm9 -> Bbmaj9 -> Gm11 -> A7sus4
+        chords = [
+            [38, 45, 48, 52, 53],
             [46, 50, 53, 57],
-            [43, 46, 50, 53, 57],
+            [43, 46, 50, 53, 55],
             [45, 50, 52, 55],
         ]
-        bass_roots = [38, 34, 43, 45]
-        arp_pattern = [0, 2, 1, 3, 2, 0, 3, 1]
-        woody = False
+        bass_roots_hz = [73.42, 58.27, 98.00, 55.00]  # D2, Bb1, G2, A1
+        pulse_pattern = [(0.0, 2.2, 0.40), (2.0, 1.7, 0.30)]
+        rim_steps = (4,)
 
     dur_s = max(16, min(int(duration_seconds), 90))
     total_samples = dur_s * sr
-    mix = np.zeros((total_samples, 2), dtype=np.float64)
+    pad_bus = np.zeros((total_samples, 2), dtype=np.float64)
+    sub_bus = np.zeros((total_samples, 2), dtype=np.float64)
+    perc_bus = np.zeros((total_samples, 2), dtype=np.float64)
+
     sec_per_beat = 60.0 / bpm
     bar_samples = int(round(4.0 * sec_per_beat * sr))
-    step_samples = int(round(0.5 * sec_per_beat * sr))  # eighth note
+    step_samples = int(round(0.5 * sec_per_beat * sr))
     rng = np.random.default_rng(abs(hash((profile, prompt[:64]))) % (2**31))
 
     n_bars = max(1, int(math.ceil(total_samples / bar_samples)))
@@ -621,119 +700,121 @@ def synthesize_commercial_underscore_mp3(
         bar_start = bar * bar_samples
         if bar_start >= total_samples:
             break
-        chord = chords[bar % len(chords)]
-        bass_midi = bass_roots[bar % len(bass_roots)]
         bar_len = min(bar_samples, total_samples - bar_start)
+        progress = bar / max(1, n_bars - 1) if n_bars > 1 else 0.5
+        # Structural energy contour: calm intro -> steady groove -> subtle lift -> clean resolve.
+        if progress < 0.18:
+            energy = 0.55 + 0.45 * (progress / 0.18)
+            in_groove = False
+        elif progress < 0.56:
+            energy = 0.92 + 0.08 * math.sin(math.pi * (progress - 0.18) / 0.38)
+            in_groove = True
+        elif progress < 0.84:
+            energy = 1.00 + 0.12 * math.sin(math.pi * (progress - 0.56) / 0.28)
+            in_groove = True
+        else:
+            energy = max(0.35, 1.00 - 0.65 * ((progress - 0.84) / 0.16))
+            in_groove = False
 
-        # 1. Warm stereo pad bed
-        pl, pr = _warm_pad_chord(chord, bar_len, sr)
-        pad_gain = 0.20 if profile == "institutional_pulse" else 0.16
-        mix[bar_start : bar_start + bar_len, 0] += pl * pad_gain
-        mix[bar_start : bar_start + bar_len, 1] += pr * pad_gain
+        chord = chords[bar % len(chords)]
+        bass_hz = bass_roots_hz[bar % len(bass_roots_hz)]
 
-        # 2. Rhodes chord hits on beat 1 (and beat 3.5 syncopation for vox)
-        chord_hits = [(0.0, 0.24)]
-        if profile == "vox_tech_groove":
-            chord_hits.append((2.5, 0.16))
-        elif profile == "institutional_pulse":
-            chord_hits.append((2.0, 0.14))
-        for beat_off, gain in chord_hits:
-            s0 = bar_start + int(round(beat_off * sec_per_beat * sr))
-            if s0 >= total_samples:
-                continue
-            hit_len = min(int(round(1.9 * sec_per_beat * sr)), total_samples - s0)
-            for idx, m in enumerate(chord):
-                tone = _rhodes_voice(_midi_hz(m), hit_len, sr) * (gain / math.sqrt(len(chord)))
-                pan = -0.25 + 0.5 * (idx / max(1, len(chord) - 1))
-                mix[s0 : s0 + hit_len, 0] += tone * math.sqrt((1.0 - pan) * 0.5)
-                mix[s0 : s0 + hit_len, 1] += tone * math.sqrt((1.0 + pan) * 0.5)
+        # 1. Warm filtered felt-pad bed (< 900 Hz, gentle 4-bar harmonic breathing).
+        pl, pr = _felt_pad_chord(chord, bar_len, sr, warmth_hz=pad_cutoff_hz)
+        phrase_swell = 0.88 + 0.12 * math.sin(2.0 * np.pi * (bar % 4) / 4.0)
+        pad_gain = 0.30 * energy * phrase_swell
+        pad_bus[bar_start : bar_start + bar_len, 0] += pl * pad_gain
+        pad_bus[bar_start : bar_start + bar_len, 1] += pr * pad_gain
 
-        # 3. Deep rounded sub-bass
-        bass_hits = (
-            [(0.0, 1.8, 0.30), (2.0, 1.5, 0.24)]
-            if profile != "vox_tech_groove"
-            else [(0.0, 0.85, 0.32), (1.5, 0.85, 0.26), (2.0, 0.85, 0.30), (3.0, 0.85, 0.25)]
-        )
-        for beat_off, beat_dur, gain in bass_hits:
+        # 2. Deep warm sine/triangle sub-bass pulse (55-110 Hz) with subtle breathing.
+        for beat_off, beat_dur, gain in pulse_pattern:
             s0 = bar_start + int(round(beat_off * sec_per_beat * sr))
             if s0 >= total_samples:
                 continue
             blen = min(int(round(beat_dur * sec_per_beat * sr)), total_samples - s0)
             t = np.arange(blen, dtype=np.float64) / sr
-            f = _midi_hz(bass_midi)
-            b_env = np.minimum(1.0, t / 0.012) * np.exp(-t * 1.8)
-            b_sig = (0.82 * np.sin(2.0 * np.pi * f * t) + 0.18 * np.sin(2.0 * np.pi * (2.0 * f) * t)) * b_env * gain
-            mix[s0 : s0 + blen, 0] += b_sig
-            mix[s0 : s0 + blen, 1] += b_sig
+            att = np.minimum(1.0, t / 0.045)
+            decay = np.exp(-t * 1.45)
+            rel = min(blen, int(sr * 0.08))
+            env = att * decay
+            if rel > 0:
+                env[-rel:] *= np.linspace(1.0, 0.0, rel)
+            phase = 2.0 * np.pi * bass_hz * t
+            tri = (2.0 / np.pi) * np.arcsin(np.sin(phase))
+            sub = (0.78 * np.sin(phase) + 0.22 * tri) * env * gain * energy
+            sub_bus[s0 : s0 + blen, 0] += sub
+            sub_bus[s0 : s0 + blen, 1] += sub
 
-        # 4. Arpeggiated marimba / pluck motif (evolves gently every 4 bars)
-        if bar >= 1 or profile != "institutional_pulse":
+        # 3. Gentle, dry muted felt heartbeat pulse on downbeat (no booming EDM kick).
+        if in_groove or bar % 2 == 0:
+            klen = min(int(sr * 0.19), total_samples - bar_start)
+            t = np.arange(klen, dtype=np.float64) / sr
+            k_phase = 2.0 * np.pi * (48.0 * t + 32.0 * (1.0 - np.exp(-t * 28.0)) / 28.0)
+            k_env = np.minimum(1.0, t / 0.008) * np.exp(-t * 14.0)
+            heartbeat = np.sin(k_phase) * k_env * (0.20 if in_groove else 0.11) * energy
+            sub_bus[bar_start : bar_start + klen, 0] += heartbeat
+            sub_bus[bar_start : bar_start + klen, 1] += heartbeat
+
+        # 4. Dry muted wooden rim-tick & soft bandpass shaker air texture (active in groove/lift).
+        if in_groove:
+            for step in rim_steps:
+                s0 = bar_start + step * step_samples
+                if s0 >= total_samples:
+                    continue
+                rlen = min(int(sr * 0.032), total_samples - s0)
+                t = np.arange(rlen, dtype=np.float64) / sr
+                rim_noise = rng.standard_normal(rlen) * np.exp(-t * 95.0)
+                rim_body = np.sin(2.0 * np.pi * 410.0 * t) * np.exp(-t * 72.0)
+                rim = (0.55 * rim_body + 0.45 * rim_noise) * (0.048 if step in (2, 6) else 0.028) * energy
+                pan = -0.18 if step % 4 == 0 else 0.18
+                perc_bus[s0 : s0 + rlen, 0] += rim * math.sqrt((1.0 - pan) * 0.5)
+                perc_bus[s0 : s0 + rlen, 1] += rim * math.sqrt((1.0 + pan) * 0.5)
+
             for step in range(8):
-                if profile == "institutional_pulse" and step in (3, 7):
+                if step % 2 == 0 and profile == "minimal_institutional_bed":
                     continue
                 s0 = bar_start + step * step_samples
                 if s0 >= total_samples:
                     continue
-                note_midi = chord[arp_pattern[step] % len(chord)] + 12
-                plen = min(int(round(0.75 * sec_per_beat * sr)), total_samples - s0)
-                vel = 0.20 if (step % 2 == 0) else 0.13
-                if profile == "editorial_science":
-                    vel *= 1.25
-                pluck = _marimba_pluck(_midi_hz(note_midi), plen, sr, woody=woody) * vel
-                pan = -0.35 if (step % 2 == 0) else 0.35
-                mix[s0 : s0 + plen, 0] += pluck * math.sqrt((1.0 - pan) * 0.5)
-                mix[s0 : s0 + plen, 1] += pluck * math.sqrt((1.0 + pan) * 0.5)
+                slen = min(int(sr * 0.055), total_samples - s0)
+                t = np.arange(slen, dtype=np.float64) / sr
+                s_env = np.minimum(1.0, t / 0.009) * np.exp(-t * 42.0)
+                shaker = rng.standard_normal(slen) * s_env * (0.020 if step % 2 == 1 else 0.011) * energy
+                pan = 0.24 if (step % 2 == 1) else -0.24
+                perc_bus[s0 : s0 + slen, 0] += shaker * math.sqrt((1.0 - pan) * 0.5)
+                perc_bus[s0 : s0 + slen, 1] += shaker * math.sqrt((1.0 + pan) * 0.5)
 
-        # 5. Restrained studio percussion (soft kick + gentle filtered shaker)
-        kick_beats = [0.0, 2.0] if profile != "vox_tech_groove" else [0.0, 1.0, 2.0, 3.0]
-        for kb in kick_beats:
-            s0 = bar_start + int(round(kb * sec_per_beat * sr))
-            if s0 >= total_samples:
-                continue
-            klen = min(int(sr * 0.16), total_samples - s0)
-            t = np.arange(klen, dtype=np.float64) / sr
-            phase = 2.0 * np.pi * (46.0 * t + 54.0 * (1.0 - np.exp(-t * 36.0)) / 36.0)
-            kgain = 0.18 if profile == "institutional_pulse" else (0.16 if profile == "editorial_science" else 0.25)
-            kick = np.sin(phase) * np.exp(-t * 16.0) * kgain
-            mix[s0 : s0 + klen, 0] += kick
-            mix[s0 : s0 + klen, 1] += kick
+    # Master bus filtering: keep pad < 900 Hz, sub < 180 Hz, perc strictly gentle bandpass (550-2400 Hz).
+    pad_bus = _smooth_lowpass(pad_bus, sr, pad_cutoff_hz, order=4)
+    sub_bus = _smooth_lowpass(sub_bus, sr, 180.0, order=3)
+    perc_bus = _smooth_bandpass(perc_bus, sr, 550.0, 2400.0, order=2)
 
-        for step in range(8):
-            if step % 2 == 0 and profile == "institutional_pulse":
-                continue
-            s0 = bar_start + step * step_samples
-            if s0 >= total_samples:
-                continue
-            hlen = min(int(sr * 0.045), total_samples - s0)
-            t = np.arange(hlen, dtype=np.float64) / sr
-            noise = rng.standard_normal(hlen)
-            hp = np.concatenate((np.zeros(1), np.diff(noise)))
-            shaker = hp * np.exp(-t * 58.0) * (0.032 if step % 2 == 1 else 0.018)
-            pan = 0.22 if (step % 2 == 1) else -0.22
-            mix[s0 : s0 + hlen, 0] += shaker * math.sqrt((1.0 - pan) * 0.5)
-            mix[s0 : s0 + hlen, 1] += shaker * math.sqrt((1.0 + pan) * 0.5)
+    mix = pad_bus + sub_bus + perc_bus
 
-    # Subtle stereo tape delay warmth (1/4 dotted-eighth slap)
+    # Subtle warm stereo air reflection (short gentle tap, zero metallic combiness).
     delay_l = int(round(0.375 * sec_per_beat * sr))
     delay_r = int(round(0.500 * sec_per_beat * sr))
     wet = np.zeros_like(mix)
     if delay_l < total_samples:
-        wet[delay_l:, 0] = mix[:-delay_l, 1] * 0.18
+        wet[delay_l:, 0] = pad_bus[:-delay_l, 1] * 0.14
     if delay_r < total_samples:
-        wet[delay_r:, 1] = mix[:-delay_r, 0] * 0.16
+        wet[delay_r:, 1] = pad_bus[:-delay_r, 0] * 0.12
     mix = mix + wet
 
-    # Smooth intro/outro fades
-    fi = min(total_samples, int(sr * 0.6))
-    fo = min(total_samples, int(sr * 2.2))
-    mix[:fi] *= np.linspace(0.0, 1.0, fi)[:, None]
-    mix[-fo:] *= np.linspace(1.0, 0.0, fo)[:, None]
+    # Smooth cosine intro/outro fades so loops & edits never click.
+    fi = min(total_samples, int(sr * 1.1))
+    fo = min(total_samples, int(sr * 2.8))
+    if fi > 0:
+        mix[:fi] *= (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, fi)))[:, None]
+    if fo > 0:
+        mix[-fo:] *= (0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, fo)))[:, None]
 
-    # Gentle soft-clip mastering + normalize to comfortable ~ -15 LUFS, peak <= -2 dBFS
+    # Gentle soft-saturation limiting + true-peak safe normalization (~ -15.5 LUFS, peak <= -2 dBFS).
     rms = float(np.sqrt(np.mean(mix**2))) if mix.size else 1e-6
     target_rms = 10 ** (-15.5 / 20.0)
     if rms > 1e-8:
         mix *= target_rms / rms
+    mix = np.tanh(mix * 1.12) / 1.12
     peak = float(np.max(np.abs(mix))) if mix.size else 0.0
     max_peak = 10 ** (-2.0 / 20.0)
     if peak > max_peak:
@@ -741,9 +822,13 @@ def synthesize_commercial_underscore_mp3(
 
     mp3_bytes = _encode_stereo_mp3(mix, sample_rate=sr)
     beats_sec = [round(i * sec_per_beat, 4) for i in range(int(dur_s / sec_per_beat))]
+    sections = _minimal_sections_for_duration(dur_s)
     meta = {
         "profile": profile,
         "bpm": bpm,
+        "texture_family": texture_family,
+        "voice_friendly": True,
+        "sections": sections,
         "beats": beats_sec,
         "beat_grid": {
             "origin": "authored",

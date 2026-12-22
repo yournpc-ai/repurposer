@@ -21,7 +21,7 @@ from app.editing.schemas import (
     Transform,
     WiggleParams,
     LayoutBox,
-    ShapeObject,
+    ProgramObject,
     TextObject,
     TimeRange,
     Track,
@@ -40,16 +40,17 @@ VER_ID = "44444444-4444-4444-4444-444444444444"
 
 def compile_sample(*, rich=False):
     content = valid_content()
+    prog_src = 'export function render(){return "<div style=\\"width:100%;height:100%;background:#3366FF\\"></div>"}'
     content.timeline.tracks.append(
         Track(
-            track_id="trk_shape", kind="visual", role="effect", order=2,
+            track_id="trk_prog", kind="visual", role="overlay", order=2,
             clips=[Clip(
-                clip_id="clp_shape", range=TimeRange(start=0, end=360000), scene_id=None,
+                clip_id="clp_prog", range=TimeRange(start=0, end=360000), scene_id=None,
                 source=None,
-                object=ShapeObject(
-                    kind="shape", object_id="obj_shape", shape="rect",
+                object=ProgramObject(
+                    kind="program", object_id="obj_prog",
+                    source=prog_src, sha256="a" * 64,
                     layout=LayoutBox(x=40, y=50, width=320, height=180),
-                    fill="#3366FF", corner_radius=24,
                 ),
                 animations=[],
             )],
@@ -61,11 +62,11 @@ def compile_sample(*, rich=False):
             **title.object.model_dump(), "spans": [{"text": title.object.text, "weight": 900, "font_size_scale": 1.4,
                                                        "color": "#123456", "background": "#FEDCBA"}],
             "fill_gradient": {"colors": ["#FF0000", "#00FFFF"], "angle": 65},
-            "style": {**title.object.style.model_dump(), "background_mode": "slant"},
+            "style": {**title.object.style.model_dump(), "background_mode": "pill"},
             "strokes": [{"width": 2, "color": "#FF0000"}, {"width": 1, "color": "#FFFFFF", "opacity": 0.33}],
             "shadows": [{"color": "#000000", "offset": [1, 2], "blur": 4}],
-            "text_path": "M0 0 Q10 20 30 40", "motion": {"unit": "word", "effect": "spring",
-                                                         "duration_frames": 8, "stagger_frames": 2},
+            "motion": {"unit": "word", "effect": "spring",
+                       "duration_frames": 8, "stagger_frames": 2},
         })
         content.camera = build_camera_track(content, [
             {"at_seconds": 2, "zoom": 1.8, "focus_xy": (0.72, 0.35), "rotate_y": 10, "easing": "spring_smooth"},
@@ -78,12 +79,6 @@ def compile_sample(*, rich=False):
             keyframes=[{"at": 0, "value": 15, "easing": {"kind": "spring", "spring": {"damping": 14}}},
                        {"at": 90000, "value": 0}], wiggle=WiggleParams(frequency=2, amplitude=0.5),
         ))
-        shape = content.timeline.tracks[-1].clips[0]
-        shape.object = ShapeObject.model_validate({
-            **shape.object.model_dump(), "shape": "svg_icon", "corner_radius": 0,
-            "rough": {"seed": 23, "roughness": 1.5, "bowing": 0.25, "stroke_sketch": False},
-            "svg_icon": {"collection": "lucide", "name": "arrow-left"},
-        })
     return compile_video_spec(
         content,
         SNAPSHOT_FACTS,
@@ -147,9 +142,8 @@ def test_spec_shape_and_quantization():
 
     # Text clip: an explicit null source, never an absent key.
     assert clips["clp_title"]["source"] is None
-    assert clips["clp_shape"]["object"]["shape"] == "rect"
-    assert clips["clp_shape"]["object"]["fill"] == "#3366FF"
-    assert clips["clp_shape"]["source"] is None
+    assert clips["clp_prog"]["object"]["kind"] == "program"
+    assert clips["clp_prog"]["source"] is None
 
 
 def test_provenance_is_identity_not_renderer_state():
@@ -203,10 +197,10 @@ def test_spec_round_trips_the_ts_schema(rich):
     spec = compile_sample(rich=rich)
     if rich:
         objects = {c["object"]["kind"]: c["object"] for t in spec["tracks"] for c in t["clips"]}
-        assert {"spans", "strokes", "shadows", "fill_gradient", "text_path", "motion"} <= objects["text"].keys()
+        assert {"spans", "strokes", "shadows", "fill_gradient", "motion"} <= objects["text"].keys()
         assert [layer["opacity"] for layer in objects["text"]["strokes"]] == [1, 0.33]
         assert objects["text"]["shadows"][0]["opacity"] == 0.5
-        assert {"rough", "svg_icon"} <= objects["shape"].keys()
+        assert "program" in objects
         assert any(f["weight"] == 900 for f in spec["fonts"])
         assert objects["text"]["transform"]["perspective"] == 900
         pan = next(a for a in spec["camera"]["animations"] if a["property"] == "camera.pan")
@@ -227,7 +221,7 @@ def test_spec_round_trips_the_ts_schema(rich):
         "for (const [i,t] of spec.tracks.entries()) for (const [j,c] of t.clips.entries()) {"
         "for (const k of ['animations','velocity_blur','parent_clip_id']) assert.deepEqual(r.data.tracks[i].clips[j][k], c[k]);"
         "assert.deepEqual(r.data.tracks[i].clips[j].object.transform, c.object.transform);"
-        "for (const k of ['spans','strokes','shadows','fill_gradient','text_path','motion','rough','svg_icon'])"
+        "for (const k of ['spans','strokes','shadows','fill_gradient','motion'])"
         "assert.deepEqual(r.data.tracks[i].clips[j].object[k], c.object[k]);}"
     )
     proc = subprocess.run(
@@ -289,20 +283,15 @@ def test_both_schemas_reject_unsupported_objects_and_treatments():
         ("text", {"style": {**title.object.style.model_dump(mode="json"), "shadow": None}}),
         ("text", {"spans": [{"text": title.object.text, "font_size_scale": 1.4, "font_size": 40}]}),
         ("text", {"fill_gradient": {"colors": ["#113377"]}}),
-        ("shape", {"svg_icon": {"collection": "lucide", "name": "unlisted-icon"}}),
-        ("shape", {"shape": "path", "svg_icon": None, "path": "M0 0 L1e999 0"}),
     ]
-    shape = next(c["object"] for t in sample["tracks"] for c in t["clips"] if c["object"]["kind"] == "shape")
     for kind, patch in changes:
         with pytest.raises(ValidationError):
             if kind == "image":
                 clip = valid_content().timeline.tracks[0].clips[0].model_dump()
                 clip["object"].update(patch)
                 Clip.model_validate(clip)
-            elif kind == "text":
-                TextObject.model_validate({**title.object.model_dump(), **patch})
             else:
-                ShapeObject.model_validate({**shape, **patch})
+                TextObject.model_validate({**title.object.model_dump(), **patch})
     probe = """
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';

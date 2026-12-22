@@ -40,8 +40,22 @@ _reasoning_effort_var: contextvars.ContextVar[ReasoningEffort | None] = contextv
 )
 
 
-ChatModel = Literal["MiniMax-M4", "DeepSeek-Flash", "MiniMax-M3.1-Flash"]
+ChatModel = Literal[
+    "MiniMax-M4",
+    "DeepSeek-Flash",
+    "MiniMax-M3.1-Flash",
+    "deepseek-v4.1-flash",
+    "claude-sonnet-5.5",
+    "claude-opus-5.5",
+    "gpt-5.2",
+    "gemini-4-neon",
+]
 _chat_model_var: contextvars.ContextVar[ChatModel | None] = contextvars.ContextVar("chat_model", default=None)
+
+MediaModelSelection = dict[str, str]
+_media_models_var: contextvars.ContextVar[MediaModelSelection | None] = contextvars.ContextVar(
+    "media_models", default=None
+)
 
 
 def current_chat_model() -> ChatModel | None:
@@ -55,6 +69,23 @@ def bind_chat_model(model: ChatModel | None):
         yield
     finally:
         _chat_model_var.reset(token)
+
+
+def current_media_models() -> MediaModelSelection | None:
+    return _media_models_var.get()
+
+
+@contextmanager
+def bind_media_models(models: MediaModelSelection | None):
+    if not models:
+        yield
+        return
+    merged = {**(current_media_models() or {}), **{k: str(v) for k, v in models.items() if v}}
+    token = _media_models_var.set(merged)
+    try:
+        yield
+    finally:
+        _media_models_var.reset(token)
 
 
 def current_reasoning_effort() -> ReasoningEffort | None:

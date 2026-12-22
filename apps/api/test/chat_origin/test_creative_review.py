@@ -403,7 +403,7 @@ async def test_style_and_joint_approval(database, monkeypatch, scope, tmp_path):
     }]
     for call in llm.calls:
         offered = {t["function"]["name"] for t in call["tools"]}
-        assert "read_style_frame" in offered and "render_style_frame" not in offered
+        assert "read_style_frame" in offered and "render_style_frames" not in offered
     assert "reference_only" in str(llm.calls[-1]["messages"])
     async with database() as db:
         work = (await db.scalars(select(Composition))).one()

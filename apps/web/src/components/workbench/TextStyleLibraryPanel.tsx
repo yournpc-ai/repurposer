@@ -43,7 +43,6 @@ function TextStylePreview({ id, compact = false }: { id: TextStylePresetId; comp
   const token = resolveTextPresetToken(id, resolved)
   const scale = (compact ? 14 : 16) / 40
   const px = (n: number) => `${n * scale}px`
-  const perLine = token.background_mode === "line"
   const glass = token.background_mode === "pill" && token.background_opacity < 1
   const plate: CSSProperties = {
     backgroundColor: token.background ? hexToRgba(token.background, token.background_opacity) : undefined,
@@ -79,14 +78,14 @@ function TextStylePreview({ id, compact = false }: { id: TextStylePresetId; comp
       <div
         className={`flex flex-col items-center leading-tight ${compact ? "text-sm" : "text-base"}`}
         style={{
-          ...(!perLine && plate),
+          ...plate,
           color: token.color,
           fontWeight: token.weight,
           textTransform: token.text_transform,
         }}
       >
         {lines.map((line, index) => (
-          <div key={index} style={perLine ? plate : undefined}>
+          <div key={index}>
             <span
               className="grid whitespace-nowrap"
               style={index ? { fontSize: `${token.secondary_line_scale}em`, opacity: token.secondary_line_opacity } : undefined}

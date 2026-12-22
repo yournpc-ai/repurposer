@@ -3,7 +3,6 @@
 import base64
 import hashlib
 import io
-from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -43,7 +42,6 @@ class StyleFrameArgs(BaseModel):
             "layout notes or repeat chat prose."
         ),
     )
-    kind: Literal["html", "svg", "canvas2d", "webgl"]
     source: str = Field(
         min_length=1,
         max_length=32768,
@@ -79,6 +77,96 @@ class StyleFrameArgs(BaseModel):
         ):
             raise ValueError("Use each listed image by its exact ID in the drawing.")
         return self
+
+
+class StyleFrameItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    at_seconds: float = Field(
+        ge=0,
+        allow_inf_nan=False,
+        description="Approximate moment in the proposed film (ascending across frames). Pose its frame at localTime=0.",
+    )
+    intent: str = Field(
+        min_length=1,
+        max_length=120,
+        description=(
+            "Short single-line caption in the user's conversation language "
+            "(e.g. '00:05 · Opening hook & live card'). Never write multi-sentence "
+            "layout notes or repeat chat prose."
+        ),
+    )
+    source: str = Field(
+        min_length=1,
+        max_length=32768,
+        description=(
+            "Self-contained insert_program export function render(ctx). Pose at t=0. "
+            "Keep each style frame crisp and concise. "
+            "Use ctx.width, height, root, ctx2d, libs {d3, rough, THREE, RoomEnvironment}, "
+            "ctx.getThreeRenderer(), ctx.createStudioEnv(renderer), assets[id] URL or assetMeta[id].image. "
+            "For HTML styling, prefer offline Tailwind CSS v4 utilities + @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line, font-display, font-sans). "
+            "No network, timers or random."
+        ),
+    )
+    asset_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=24,
+        description=(
+            "List only fixed image snapshot IDs actually referenced verbatim in source. "
+            "Empty for an illustration."
+        ),
+    )
+    style: CompositionStyle | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional per-frame theme/palette override; omit to inherit the batch style.",
+    )
+
+    @model_validator(mode="after")
+    def check_assets(self):
+        if len(set(self.asset_ids)) != len(self.asset_ids) or any(
+            str(s) not in self.source for s in self.asset_ids
+        ):
+            raise ValueError("Use each listed image by its exact ID in the drawing.")
+        return self
+
+
+class RenderStyleFramesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    width: int = Field(ge=320, le=1920)
+    height: int = Field(ge=320, le=1920)
+    style: CompositionStyle | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Shared theme/palette for @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line) "
+            "(e.g. {theme: 'light', canvas_bg: '#F7F1E3', accent_color: '#C84B31'}). "
+            "Omit to inherit the current composition style or dark default."
+        ),
+    )
+    frames: list[StyleFrameItem] = Field(
+        min_length=1,
+        max_length=6,
+        description=(
+            "1 to 6 key moments in chronological ascending at_seconds order "
+            "(typically 5 key moments across the film in one single call; or 1–2 for targeted redraws)."
+        ),
+    )
+
+    def to_single_args(self) -> list["StyleFrameArgs"]:
+        return [
+            StyleFrameArgs(
+                width=self.width,
+                height=self.height,
+                at_seconds=item.at_seconds,
+                intent=item.intent,
+                source=item.source,
+                asset_ids=item.asset_ids,
+                style=item.style if item.style is not None else self.style,
+            )
+            for item in self.frames
+        ]
 
 
 class StoredStyleFrame(StyleFrameArgs):
@@ -136,7 +224,7 @@ def inspect_png(data, args):
 
 async def render_png(args, images, work_id, opening_id, *, style=None):
     audit = await audited_program(
-        ProgramArgs(kind=args.kind, source=args.source, asset_ids=args.asset_ids)
+        ProgramArgs(source=args.source, asset_ids=args.asset_ids)
     )
     effective_style = style if style is not None else args.style
     settings_kwargs = {"width": args.width, "height": args.height}
@@ -168,7 +256,6 @@ async def render_png(args, images, work_id, opening_id, *, style=None):
                                 "object": {
                                     "object_id": "drawing",
                                     "kind": "program",
-                                    "program_kind": args.kind,
                                     "source": args.source,
                                     **audit,
                                     "asset_ids": [str(sid) for sid in images],
@@ -241,7 +328,6 @@ async def render_cover_frame(db, project, composition, version, opening_id, cove
         height=comp_settings.height,
         at_seconds=0.0,
         intent="Cover poster frame",
-        kind=cover_frame.kind,
         source=cover_frame.source,
         asset_ids=cover_frame.asset_ids,
     )

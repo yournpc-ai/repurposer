@@ -58,16 +58,27 @@ const audioEvent = z.object({
   source_in_sample: uint, source_out_sample: uint, gain_db: z.number().finite(),
   fade_in_samples: uint, fade_out_samples: uint, ducking: z.boolean(),
   preserve_pitch: z.boolean().optional(), playback_rate: z.number().finite().positive().optional(),
+  loop: z.boolean().optional(),
+  pan: z.number().finite().min(-1).max(1).optional(),
+  pitch_semitones: z.number().finite().min(-12).max(12).optional(),
+  tone: z.enum(["none", "muffled", "telephone", "warm", "crisp"]).optional(),
+  source_lufs: z.number().finite().optional(),
+  source_active_db: z.number().finite().optional(),
+  source_energy: z.enum(["subtle", "medium", "high", "explosive"]).optional(),
+  is_ambience: z.boolean().optional(),
   source_time_curve: z.array(z.object({
     out_sample: uint, source_sample: uint, easing: speedEasing.optional(),
   }).strict()).min(2).optional(),
   gain_automation: z.array(z.object({
     sample: uint, gain: z.number().finite().nonnegative(), easing: gainEasing,
   }).strict()).min(1).optional(),
+  pan_automation: z.array(z.object({
+    sample: uint, pan: z.number().finite().min(-1).max(1), easing: gainEasing,
+  }).strict()).min(1).optional(),
 }).strict().superRefine((event, ctx) => {
   const issue = (field: string, message: string) => ctx.addIssue({ code: "custom", path: [field], message });
   const curve = event.source_time_curve;
-  if (event.source_out_sample < event.source_in_sample || (!curve && event.source_out_sample === event.source_in_sample))
+  if (event.source_out_sample < event.source_in_sample || ((!curve || event.loop) && event.source_out_sample === event.source_in_sample))
     issue("source_out_sample", "Invalid source window.");
   if (event.fade_in_samples > event.duration_samples || event.fade_out_samples > event.duration_samples)
     issue("duration_samples", "Each fade must fit the event window.");
@@ -81,6 +92,8 @@ const audioEvent = z.object({
   }
   if (event.gain_automation?.some((p, i, a) => i > 0 && p.sample <= a[i - 1].sample))
     issue("gain_automation", "Gain automation samples must strictly increase.");
+  if (event.pan_automation?.some((p, i, a) => i > 0 && p.sample <= a[i - 1].sample))
+    issue("pan_automation", "Pan automation samples must strictly increase.");
 });
 export type AudioEvent = z.infer<typeof audioEvent>;
 export const audioDigestInputSchema = z.object({

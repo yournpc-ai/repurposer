@@ -90,7 +90,18 @@ def cut():
     title = scene_clip("title", 0, 6, "text", text="Private client test",
                        style={"font_size": 12, "color": "#FDF2EA", "weight": 800},
                        animations=[animation("title", "opacity")])
-    shape = scene_clip("ellipse", 0, 6, "shape", shape="ellipse", fill="#D2DCBC")
+    from app.editing.schemas import TimeRange
+    shape = Clip(
+        clip_id="ellipse",
+        range=TimeRange(start=0, end=6 * 15000),
+        object={
+            "kind": "program",
+            "object_id": "obj_ellipse",
+            "source": 'export function render(){return "<svg><ellipse rx=50 ry=50 fill=\\"#D2DCBC\\"/></svg>"}',
+            "sha256": "a" * 64,
+            "layout": {"x": 0, "y": 0, "width": 120, "height": 96},
+        },
+    )
     grid = scene_clip("grid", 8, 18, "video", source=footage, trim=(2, 17), muted=False)
     grid.playback_rate = 1.5
     tracks = [
@@ -410,7 +421,7 @@ def test_authored_template_pins_source_and_checks_every_program_image(licensed_m
     image_id = UUID(int=24)
     fact = facts[image_id]
     source = "export function render({root,frame}) { root.style.opacity = frame % 2; }"
-    program = {"kind":"program", "object_id":"drawing", "program_kind":"html", "layout":CANVAS,
+    program = {"kind":"program", "object_id":"drawing", "layout":CANVAS,
                "sha256":digest(source.encode()), "source":source, "asset_ids":[str(image_id)]}
     spec["tracks"].append({"track_id":"graphics","kind":"visual","role":"overlay","order":70,"clips":[
         {"scene_id":"scene", "clip_id":"graphic", "start_frame":0, "end_frame":8, "source":None,

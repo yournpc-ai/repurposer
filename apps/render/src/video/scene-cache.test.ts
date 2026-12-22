@@ -8,17 +8,17 @@ import type { VideoClip, VideoSpec } from "@rookie/video-spec";
 import { runFfmpeg, runFfprobe } from "../ffmpeg";
 import { renderCachedScenes } from "./scene-cache";
 
-const shape = (id: string, start: number, end: number): VideoClip => ({
+const block = (id: string, start: number, end: number): VideoClip => ({
   scene_id: id, clip_id: id, start_frame: start, end_frame: end, source: null, animations: [],
-  object: { kind: "shape", object_id: id, shape: "rect", layout: { x: 0, y: 0, width: 64, height: 64 },
-    fill: "#00ff00", opacity: 1, stroke: null, stroke_width: 0, corner_radius: 0, path: null,
+  object: { kind: "program", object_id: id, source: 'export function render(){return "<div style=\\"width:100%;height:100%;background:#00ff00\\"></div>"}',
+    sha256: "b".repeat(64), layout: { x: 0, y: 0, width: 64, height: 64 }, opacity: 1,
     transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" } },
 });
 const template: VideoSpec = {
   family: "video", format: 1, width: 64, height: 64, background: "#222222", sample_rate: 48000,
   fps: { num: 30000, den: 1001 }, duration_frames: 29, fonts: [],
   tracks: [{ track_id: "main", kind: "visual", role: "main", order: 1,
-    clips: [shape("intro", 0, 4), shape("detail", 4, 16), shape("ending", 16, 29)] }],
+    clips: [block("intro", 0, 4), block("detail", 4, 16), block("ending", 16, 29)] }],
   provenance: { composition_id: "comp", composition_version_id: "rev", content_digest: "a".repeat(64) },
 };
 
@@ -29,7 +29,7 @@ test("cached scenes depend on the camera and on parents outside the scene window
   middle.parent_clip_id = parent.clip_id;
   const digest = async () => (await htmlScenePlan(spec)).scenes.at(-1)!.scene_digest;
   const original = await digest();
-  assert.ok(parent.object.kind === "shape");
+  assert.ok(parent.object.kind === "program");
   parent.object.transform.rotate_x = 14;
   const tilted = await digest();
   assert.notEqual(original, tilted);
@@ -63,18 +63,18 @@ test("scene cache reuses untouched MP4s, invalidates transition neighbors and co
   await assemble();
   assert.deepEqual(rendered(), []);
   const middle = spec.tracks[0].clips[1];
-  assert.ok(middle.object.kind === "shape");
-  middle.object.fill = "#ffffff";
+  assert.ok(middle.object.kind === "program");
+  middle.object.source = 'export function render(){return "<div style=\\"width:100%;height:100%;background:#ffffff\\"></div>"}';
   await assemble();
   assert.deepEqual(rendered(), [[4, 16]]);
   spec.transitions = [{ kind: "crossfade", transition_id: "cut", start_frame: 13, cut_frame: 16, end_frame: 19,
     from_clip_id: "detail", to_clip_id: "ending" }];
   await assemble();
   assert.deepEqual(rendered(), [[4, 16], [16, 29]]);
-  middle.object.fill = "#eeeeee";
+  middle.object.source = 'export function render(){return "<div style=\\"width:100%;height:100%;background:#eeeeee\\"></div>"}';
   await assemble();
   assert.deepEqual(rendered(), [[4, 16], [16, 29]]);
-  const overlay = shape("overlay", 0, 4);
+  const overlay = block("overlay", 0, 4);
   overlay.scene_id = null;
   spec.tracks.push({ track_id: "overlay", kind: "visual", role: "overlay", order: 0, clips: [overlay] });
   await assemble(); assert.deepEqual(rendered(), [[0, 4]]);

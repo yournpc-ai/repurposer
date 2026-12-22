@@ -186,7 +186,6 @@ def _stored_timeline(version: CompositionVersion) -> dict:
             "clip_id": "prog_" + identity, "scene_id": scene, "range": windows[scene],
             "object": {
                 "kind": "program", "object_id": "obj_" + identity,
-                "program_kind": drawing["module"].removeprefix("authored-"),
                 "source": params["source"], "sha256": drawing["sha256"],
                 "asset_ids": params.get("asset_ids", []),
                 "layout": {"x": 0, "y": 0, "width": version.settings["width"], "height": version.settings["height"]},

@@ -325,12 +325,14 @@ async def test_generate_music_falls_back_to_studio_synth_on_code_2153(monkeypatc
         compatible_styles=["institutional_dark"],
         duration_seconds=16,
     )
-    assert generated.model == "studio-synth-v2"
+    assert generated.model == "minimal-underscore-v3"
     assert generated.ext == "mp3"
     assert generated.size_bytes > 50_000
     assert generated.duration_seconds == 16
     assert generated.extra_meta is not None
     assert generated.extra_meta["fallback_from"] == "minimax_music"
     assert generated.extra_meta["bpm"] == 108
+    assert generated.extra_meta["voice_friendly"] is True
+    assert generated.extra_meta["sections"]
     lufs = measure_audio_lufs(generated.audio_bytes)
     assert lufs is not None and -20.0 <= lufs <= -11.0

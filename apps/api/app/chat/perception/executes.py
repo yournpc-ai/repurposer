@@ -64,6 +64,14 @@ class SearchMusicParams(CatalogFilters):
         default=True,
         description="默认 true（只搜索无人声纯音乐，避免与旁白打架）。",
     )
+    voice_friendly: bool | None = Field(
+        default=None,
+        description="可选：true 仅筛选适合铺在口播/旁白下的清透中频曲目；false 筛选高能量/适合无旁白高燃段的曲目。",
+    )
+    texture_family: str | None = Field(
+        default=None,
+        description="可选音乐质感家族过滤（如 acoustic_organic, electronic_minimal, orchestral_cinematic, ambient_texture, rhythm_groove）。",
+    )
     limit: int = Field(default=10, ge=1, le=50)
 
 
@@ -197,6 +205,71 @@ def speaker_form_lines(assets: list[Asset]) -> list[str]:
     return out
 
 
+async def _recent_project_music_ids(db: AsyncSession, project: Project, *, max_projects: int = 3) -> list[UUID]:
+    """Return music_ids used in the user's most recent other projects for cross-project diversity."""
+    from sqlalchemy import select
+    from app.models.tables import Composition, CompositionVersion, SourceSnapshot
+
+    try:
+        rows = list(
+            await db.execute(
+                select(Composition.origin_project_id, CompositionVersion.sources)
+                .join(CompositionVersion, Composition.current_version_id == CompositionVersion.id)
+                .where(
+                    Composition.owner_id == project.user_id,
+                    Composition.origin_project_id.is_not(None),
+                    Composition.origin_project_id != project.id,
+                )
+                .order_by(CompositionVersion.created_at.desc())
+                .limit(12)
+            )
+        )
+        seen_projects: set[UUID] = set()
+        snapshot_ids: list[UUID] = []
+        for origin_pid, sources in rows:
+            if origin_pid in seen_projects:
+                continue
+            seen_projects.add(origin_pid)
+            for item in sources or []:
+                sid = item.get("snapshot_id") if isinstance(item, dict) else None
+                if not sid:
+                    continue
+                try:
+                    snapshot_ids.append(UUID(str(sid)))
+                except (TypeError, ValueError):
+                    continue
+            if len(seen_projects) >= max_projects:
+                break
+        if not snapshot_ids:
+            return []
+        snap_metas = list(
+            await db.scalars(
+                select(SourceSnapshot.meta).where(
+                    SourceSnapshot.id.in_(snapshot_ids),
+                    SourceSnapshot.kind == "audio",
+                )
+            )
+        )
+        music_ids: list[UUID] = []
+        seen_music: set[UUID] = set()
+        for meta in snap_metas:
+            if not isinstance(meta, dict):
+                continue
+            mid = (meta.get("music") or {}).get("music_id") if isinstance(meta.get("music"), dict) else None
+            if not mid:
+                continue
+            try:
+                parsed = UUID(str(mid))
+            except (TypeError, ValueError):
+                continue
+            if parsed not in seen_music:
+                seen_music.add(parsed)
+                music_ids.append(parsed)
+        return music_ids
+    except Exception:  # noqa: BLE001 — diversity hint must never break search_music
+        return []
+
+
 async def search_music(db: AsyncSession, project: Project, params: SearchMusicParams) -> str:
     """Reuse-first search over the permanent music library (platform + owner's tracks)."""
     from app.pipeline.music import list_music, search_music_library
@@ -205,6 +278,13 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
     mood = (getattr(params, "mood", None) or "").strip() or None
     tags = getattr(params, "tags", None) or None
     instrumental_only = params.instrumental_only and (not params.ids or "instrumental_only" in params.model_fields_set)
+    voice_friendly = getattr(params, "voice_friendly", None)
+    texture_family = (getattr(params, "texture_family", None) or "").strip() or None
+    exclude_recent_ids = (
+        ()
+        if params.ids
+        else await _recent_project_music_ids(db, project, max_projects=3)
+    )
 
     matches = await search_music_library(
         db,
@@ -213,20 +293,23 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         tags=tags,
         query=query or None,
         instrumental_only=instrumental_only, genre=params.genre, energy=params.energy, bpm=params.bpm,
+        voice_friendly=voice_friendly,
+        texture_family=texture_family,
+        exclude_recent_ids=exclude_recent_ids,
         limit=max(int(getattr(params, "limit", 10) or 10), len(params.ids)), queries=params.queries, categories=params.categories, ids=params.ids,
     )
     if not matches:
         catalog = await list_music(db, user_id=project.user_id)
         if not catalog:
-            return "The music library is empty right now — ask the user to attach their own music."
+            return "The music library is empty right now — call generate_music or ask the user to attach their own music."
         moods = ", ".join(sorted({m.mood for m in catalog})[:10])
         return (
             f"No track matches those filters. Available moods include: {moods}. "
-            "Call with no filters to inspect all available tracks, or invite the user to upload their own music."
+            "Call with no filters to inspect all available tracks, call generate_music for a custom cue, or invite the user to upload their own music."
         )
     header = (
         f"Music library — {len(matches)} match(es)"
-        if (query or mood or tags)
+        if (query or mood or tags or texture_family or voice_friendly is not None)
         else f"Music library — {len(matches)} reusable track(s)"
     )
     lines = [header + ":"]
@@ -236,6 +319,9 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         bpm_str = f" · {m.bpm} BPM" if m.bpm else ""
         fmt_str = f" · {meta['format_kind']}" if meta.get("format_kind") else ""
         cat_str = f" · category={meta['category']}" if meta.get("category") else ""
+        fam_str = f" · family={meta['texture_family']}" if meta.get("texture_family") else ""
+        vf_val = meta.get("voice_friendly")
+        vf_str = f" · voice_friendly={'true' if vf_val else 'false'}" if isinstance(vf_val, bool) else ""
         tag_str = f" · tags={','.join(m.tags)}" if m.tags else ""
         style_str = f" · styles={','.join(m.compatible_styles)}" if m.compatible_styles else ""
         lufs_str = f" · {m.lufs:.1f} LUFS" if m.lufs is not None else ""
@@ -252,9 +338,9 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         sec_str = (
             " · sections="
             + ",".join(
-                f"{'*' if s.get('recommended') else ''}{s.get('name')}({s.get('start_seconds'):g}-{s.get('end_seconds'):g}s)"
+                f"{'*' if s.get('recommended') else ''}{s.get('name')}({s.get('start_seconds'):g}-{s.get('end_seconds'):g}s{',no_vo' if s.get('voice_friendly') is False else ''})"
                 for s in sections
-                if isinstance(s, dict) and s.get("name") is not None
+                if isinstance(s, dict) and s.get("name") is not None and s.get("start_seconds") is not None and s.get("end_seconds") is not None
             )
             if sections
             else ""
@@ -262,7 +348,7 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         title = f"{m.title} / {meta['title_zh']}" if meta.get("title_zh") else m.title
         summary = f" · {m.summary}" if m.summary else ""
         lines.append(
-            f"- music_id={m.id} · {title}{summary} — mood: {m.mood} · {duration}{bpm_str}{fmt_str}{cat_str}{tag_str}{style_str}{lufs_str}{rec_str}{sec_str} · genre={m.genre} · energy={m.energy} · use_for={m.use_for} · avoid={m.avoid} · scope={m.scope} · status={m.status} · uses={int(m.use_count or 0)}"
+            f"- music_id={m.id} · {title}{summary} — mood: {m.mood} · {duration}{bpm_str}{fmt_str}{cat_str}{fam_str}{vf_str}{tag_str}{style_str}{lufs_str}{rec_str}{sec_str} · genre={m.genre} · energy={m.energy} · use_for={m.use_for} · avoid={m.avoid} · scope={m.scope} · status={m.status} · uses={int(m.use_count or 0)}"
         )
     return "\n".join(lines)
 

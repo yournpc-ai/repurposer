@@ -17,7 +17,9 @@ from app.providers import storage
 from app.tools.video.preparation import store_source_bytes
 from app.tools.video.style_frames import (
     ReadStyleFrameArgs,
+    RenderStyleFramesArgs,
     StoredStyleFrame,
+    StyleFrameArgs,
     drawing_digest,
     fixed_images,
     inspect_png,
@@ -124,41 +126,42 @@ async def _draw(turn, args):
     project, review = turn.project, turn.creative_review
     if review.status in {"ambiguous", "duplicate"}:
         raise ValueError("Select the current work before drawing.")
-    opening = await turn.db.get(Message, turn.turn_id, populate_existing=True)
-    if (
-        not opening
-        or opening.turn_state != "in_flight"
-        or (opening.intent or {}).get("stop_requested_at")
-        or (opening.intent or {}).get("resume_after_seq") != turn.frame_resume_seq
-    ):
-        raise TurnStopped(str(turn.turn_id))
-    await ensure_current_opening(turn.db, opening)
-    started = now_utc()
-    log.info("style_frame_started", turn_id=str(turn.turn_id), started_at=started.isoformat())
-    await check_base(turn.db, project, review)
-    images = await fixed_images(turn.db, project, args.asset_ids)
-    digest = drawing_digest(args, images)
-    anchor = uuid5(turn.turn_id, digest)
-    cached = await turn.db.scalar(
-        select(SourceSnapshot).where(
-            SourceSnapshot.owner_id == project.user_id,
-            SourceSnapshot.origin_project_id == project.id,
-            SourceSnapshot.meta["proposal_frame"]["opening_id"].astext == str(turn.turn_id),
-            SourceSnapshot.meta["proposal_frame"]["frame"]["input_digest"].astext == digest,
+    async with AsyncSessionLocal() as read_db:
+        opening = await read_db.get(Message, turn.turn_id, populate_existing=True)
+        if (
+            not opening
+            or opening.turn_state != "in_flight"
+            or (opening.intent or {}).get("stop_requested_at")
+            or (opening.intent or {}).get("resume_after_seq") != turn.frame_resume_seq
+        ):
+            raise TurnStopped(str(turn.turn_id))
+        await ensure_current_opening(read_db, opening)
+        started = now_utc()
+        log.info("style_frame_started", turn_id=str(turn.turn_id), started_at=started.isoformat())
+        await check_base(read_db, project, review)
+        images = await fixed_images(read_db, project, args.asset_ids)
+        digest = drawing_digest(args, images)
+        anchor = uuid5(turn.turn_id, digest)
+        cached = await read_db.scalar(
+            select(SourceSnapshot).where(
+                SourceSnapshot.owner_id == project.user_id,
+                SourceSnapshot.origin_project_id == project.id,
+                SourceSnapshot.meta["proposal_frame"]["opening_id"].astext == str(turn.turn_id),
+                SourceSnapshot.meta["proposal_frame"]["frame"]["input_digest"].astext == digest,
+            )
         )
-    )
-    if cached:
-        frame, _ = await check_receipt(turn.db, project, cached)
-        return frame, await asyncio.to_thread(inspect_png, await png_bytes(cached), args)
+        if cached:
+            frame, _ = await check_receipt(read_db, project, cached)
+            return frame, await asyncio.to_thread(inspect_png, await png_bytes(cached), args)
 
-    effective_style = args.style
-    if effective_style is None and review.version_id is not None:
-        from app.editing.store import content_of
-        from app.models.tables import CompositionVersion
+        effective_style = args.style
+        if effective_style is None and review.version_id is not None:
+            from app.editing.store import content_of
+            from app.models.tables import CompositionVersion
 
-        base_version = await turn.db.get(CompositionVersion, review.version_id)
-        if base_version is not None:
-            effective_style = content_of(base_version).settings.style
+            base_version = await read_db.get(CompositionVersion, review.version_id)
+            if base_version is not None:
+                effective_style = content_of(base_version).settings.style
 
     data = await render_png(
         args, images, review.basis.work_id, turn.turn_id, style=effective_style
@@ -251,6 +254,191 @@ async def _draw(turn, args):
     return frame, observation
 
 
+async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
+    """Render 1..6 style frames in parallel with one pre-read and one post-commit DB roundtrip."""
+    from app.chat.service import TurnStopped, _lock_turn_for_transcript_write
+    from app.models.database import AsyncSessionLocal
+
+    if len(args_list) == 1:
+        frame, obs = await _draw(turn, args_list[0])
+        return [(0, frame, obs)], []
+
+    project, review = turn.project, turn.creative_review
+    if review.status in {"ambiguous", "duplicate"}:
+        raise ValueError("Select the current work before drawing.")
+
+    all_asset_ids = list(dict.fromkeys(sid for a in args_list for sid in a.asset_ids))
+    async with AsyncSessionLocal() as read_db:
+        opening = await read_db.get(Message, turn.turn_id, populate_existing=True)
+        if (
+            not opening
+            or opening.turn_state != "in_flight"
+            or (opening.intent or {}).get("stop_requested_at")
+            or (opening.intent or {}).get("resume_after_seq") != turn.frame_resume_seq
+        ):
+            raise TurnStopped(str(turn.turn_id))
+        await ensure_current_opening(read_db, opening)
+        started = now_utc()
+        log.info("style_frame_batch_started", turn_id=str(turn.turn_id), count=len(args_list))
+        await check_base(read_db, project, review)
+        all_images = await fixed_images(read_db, project, all_asset_ids) if all_asset_ids else {}
+
+        base_style = None
+        if review.version_id is not None and any(a.style is None for a in args_list):
+            from app.editing.store import content_of
+            from app.models.tables import CompositionVersion
+
+            base_version = await read_db.get(CompositionVersion, review.version_id)
+            if base_version is not None:
+                base_style = content_of(base_version).settings.style
+
+        per_item = []
+        digests = []
+        for idx, a in enumerate(args_list):
+            imgs = {sid: all_images[sid] for sid in a.asset_ids}
+            dg = drawing_digest(a, imgs)
+            digests.append(dg)
+            per_item.append((idx, a, imgs, dg, uuid5(turn.turn_id, dg)))
+
+        cached_rows = (
+            await read_db.scalars(
+                select(SourceSnapshot).where(
+                    SourceSnapshot.owner_id == project.user_id,
+                    SourceSnapshot.origin_project_id == project.id,
+                    SourceSnapshot.meta["proposal_frame"]["opening_id"].astext == str(turn.turn_id),
+                    SourceSnapshot.meta["proposal_frame"]["frame"]["input_digest"].astext.in_(digests),
+                )
+            )
+        ).all()
+        cached_by_digest = {
+            (r.meta or {}).get("proposal_frame", {}).get("frame", {}).get("input_digest"): r
+            for r in cached_rows
+        }
+        ready: list[tuple[int, ProposalFrame, object]] = []
+        to_render = []
+        for idx, a, imgs, dg, anchor in per_item:
+            cached = cached_by_digest.get(dg)
+            if cached:
+                frame, _ = await check_receipt(read_db, project, cached)
+                obs = await asyncio.to_thread(inspect_png, await png_bytes(cached), a)
+                ready.append((idx, frame, obs))
+            else:
+                to_render.append((idx, a, imgs, dg, anchor))
+
+    if not to_render:
+        ready.sort(key=lambda r: r[0])
+        return ready, []
+
+    async def _render_one(idx, a, imgs, dg, anchor):
+        eff_style = a.style if a.style is not None else base_style
+        data = await render_png(a, imgs, review.basis.work_id, turn.turn_id, style=eff_style)
+        obs = await asyncio.to_thread(inspect_png, data, a)
+        finished = now_utc()
+        directory = storage.snapshot_dir(project.user_id, project.id) + "/proposals/" + uuid4().hex
+        key, sha = await store_source_bytes(data, ".png", "image/png", directory=directory)
+        frame = ProposalFrame(
+            snapshot_id=source_snapshot_id(project.user_id, anchor, "image", sha),
+            digest=sha,
+            input_digest=dg,
+            sources=a.asset_ids,
+            width=a.width,
+            height=a.height,
+            at_seconds=a.at_seconds,
+            intent=a.intent,
+            kind="mockup" if imgs else "illustration",
+        )
+        return (idx, a, imgs, anchor, key, sha, finished, frame, obs)
+
+    results = await asyncio.gather(
+        *(_render_one(*item) for item in to_render), return_exceptions=True
+    )
+    rendered = []
+    failed: list[dict] = []
+    for (idx, a, *_), res in zip(to_render, results, strict=True):
+        if isinstance(res, TurnStopped):
+            raise res
+        if isinstance(res, Exception):
+            failed.append({"index": idx, "intent": a.intent, "error": str(res)})
+        else:
+            rendered.append(res)
+
+    if not rendered:
+        ready.sort(key=lambda r: r[0])
+        return ready, failed
+
+    keys_to_discard = {r[4] for r in rendered}
+    try:
+        async with AsyncSessionLocal() as db:
+            opening = await _lock_turn_for_transcript_write(
+                db, turn.turn_id, require_in_flight=True
+            )
+            if (opening.intent or {}).get("resume_after_seq") != turn.frame_resume_seq:
+                raise TurnStopped(str(turn.turn_id))
+            current = from_message(opening)
+            if (
+                not current
+                or opening.conversation_id != turn.conversation_id
+                or current.basis.work_id != review.basis.work_id
+                or current.version_id != review.version_id
+            ):
+                raise ValueError("The proposal was superseded.")
+            await ensure_current_opening(db, opening)
+            await check_base(db, project, current)
+            if all_asset_ids and all_images != await fixed_images(db, project, all_asset_ids):
+                raise ValueError("A source has changed.")
+            for idx, a, _imgs, anchor, key, sha, finished, frame, obs in rendered:
+                existing = await db.get(SourceSnapshot, frame.snapshot_id)
+                if existing:
+                    await check_receipt(db, project, existing)
+                else:
+                    await register_snapshot(
+                        db,
+                        owner_id=project.user_id,
+                        asset=None,
+                        identity=anchor,
+                        origin_project_id=project.id,
+                        kind="image",
+                        storage_key=key,
+                        digest=sha,
+                        captured_at=finished,
+                        duration_ticks=None,
+                        meta={
+                            "width": a.width,
+                            "height": a.height,
+                            "content_type": "image/png",
+                            "proposal_frame": {
+                                "work_id": str(review.basis.work_id),
+                                "opening_id": str(opening.id),
+                                "base_version_id": str(review.version_id)
+                                if review.version_id
+                                else None,
+                                "frame": frame.model_dump(mode="json"),
+                                "drawing": a.model_dump(mode="json"),
+                                "started_at": started.isoformat(),
+                                "png_at": finished.isoformat(),
+                            },
+                        },
+                    )
+                    keys_to_discard.discard(key)
+                ready.append((idx, frame, obs))
+            await db.commit()
+    finally:
+        for key in keys_to_discard:
+            try:
+                await storage.delete(key)
+            except Exception:
+                log.warning("style_frame_cleanup_failed", turn_id=str(turn.turn_id))
+
+    ready.sort(key=lambda r: r[0])
+    log.info(
+        "style_frame_batch_ready",
+        turn_id=str(turn.turn_id),
+        succeeded=len(ready),
+        failed=len(failed),
+    )
+    return ready, failed
+
+
 async def execute_style_frame(turn, args):
     from app.chat.service import TurnStopped
 
@@ -275,33 +463,104 @@ async def execute_style_frame(turn, args):
                     "Do not copy its HTML/layout shell across acts; compose each scene's stage fresh for its own narrative beat."
                 ),
             }
-        else:
-            frame, image = await _draw(turn, args)
+            image.caption = "Proposed still · " + str(args.snapshot_id)
+            return ToolObservation(
+                json.dumps(payload, ensure_ascii=False), images=(image,), persist=False
+            )
+
+        if isinstance(args, RenderStyleFramesArgs):
+            single_args_list = args.to_single_args()
+            ready, failed = await _draw_batch(turn, single_args_list)
+            if not ready:
+                err_msg = "; ".join(f"frame[{f['index']}] ({f['intent']}): {f['error']}" for f in failed)
+                raise ValueError(err_msg or "Failed to render style frames.")
             turn.frame_failed = False
-            candidates = turn.__dict__.setdefault("frame_candidates", set())
-            candidates.add(frame.snapshot_id)
-            turn.unpublished_frame = frame.snapshot_id
+            candidates = turn.__dict__.setdefault("frame_candidates", [])
+            if isinstance(candidates, set):
+                candidates = list(candidates)
+                turn.__dict__["frame_candidates"] = candidates
+            unpublished = turn.__dict__.setdefault("unpublished_frames", [])
+            frame_times = turn.__dict__.setdefault("unpublished_frame_times", {})
+            frame_entries = []
+            images_out = []
+            for idx, frame, img in ready:
+                if frame.snapshot_id not in candidates:
+                    candidates.append(frame.snapshot_id)
+                at_s = float(getattr(frame, "at_seconds", single_args_list[idx].at_seconds))
+                frame_times[frame.snapshot_id] = at_s
+                if frame.snapshot_id not in unpublished:
+                    unpublished.append(frame.snapshot_id)
+                turn.unpublished_frame = frame.snapshot_id
+                img.caption = f"Proposed still {idx + 1} · {frame.intent} · {frame.snapshot_id}"
+                images_out.append(img)
+                frame_entries.append({
+                    "index": idx,
+                    "frame_id": str(frame.snapshot_id),
+                    "kind": frame.kind,
+                    "at_seconds": at_s,
+                    "intent": frame.intent,
+                    "markdown_embed": f"![{frame.intent}](#workbench:frame/{frame.snapshot_id})",
+                })
+            unpublished.sort(key=lambda sid: frame_times.get(sid, 0.0))
             payload = {
-                "frame_id": str(frame.snapshot_id),
-                "kind": frame.kind,
-                "intent": frame.intent,
-                "markdown_embed": f"![{frame.intent}](#workbench:frame/{frame.snapshot_id})",
+                "frame_ids": [e["frame_id"] for e in frame_entries],
+                "frames": frame_entries,
+                "markdown_embeds": "\n".join(e["markdown_embed"] for e in frame_entries),
                 "delivery": (
-                    "Pass frame_ids in submit_proposal(document, frame_ids, review_scope, awaiting_approval=true). "
-                    "After success, place the markdown_embed right inside your reply where you introduce this visual direction. "
+                    "Pass all kept frame_ids in chronological order to submit_proposal(document, frame_ids, review_scope, awaiting_approval=true). "
+                    "After success, place markdown_embeds consecutively inside your reply so the UI presents them as an interactive 3D CoverFlow storyboard rail. "
                     "For style only, use a brief shot note as document. "
-                    "This frame anchors palette, typography feel, material, and lighting mood only — never copy its layout shell across acts."
+                    "Each frame anchors its moment's palette, typography feel, material, and lighting mood — never copy its layout shell across acts."
                 ),
             }
-            if len(candidates) > 1:
+            if failed:
+                payload["failed"] = failed
+                payload["delivery"] += " Redraw only the failed frame(s) if needed, or proceed with the succeeded frames."
+            elif len(candidates) >= 5:
                 payload["delivery"] += (
-                    " The user is still waiting. Choose the strongest actual still now. "
-                    "Explain minor imperfections briefly. Redraw only if a material error "
-                    "prevents judging the direction."
+                    " You already have a full storyboard set for this turn. "
+                    "Submit these frames in chronological order now; redraw only if a material error prevents judging the direction."
                 )
-        image.caption = "Proposed still · " + str(
-            args.snapshot_id if reading else frame.snapshot_id
-        )
+            return ToolObservation(
+                json.dumps(payload, ensure_ascii=False), images=tuple(images_out), persist=False
+            )
+
+        # Single StyleFrameArgs path (used by internal callers / direct unit tests).
+        frame, image = await _draw(turn, args)
+        turn.frame_failed = False
+        candidates = turn.__dict__.setdefault("frame_candidates", [])
+        if isinstance(candidates, set):
+            candidates = list(candidates)
+            turn.__dict__["frame_candidates"] = candidates
+        if frame.snapshot_id not in candidates:
+            candidates.append(frame.snapshot_id)
+        unpublished = turn.__dict__.setdefault("unpublished_frames", [])
+        frame_times = turn.__dict__.setdefault("unpublished_frame_times", {})
+        frame_times[frame.snapshot_id] = float(getattr(frame, "at_seconds", args.at_seconds))
+        if frame.snapshot_id not in unpublished:
+            unpublished.append(frame.snapshot_id)
+        unpublished.sort(key=lambda sid: frame_times.get(sid, 0.0))
+        turn.unpublished_frame = frame.snapshot_id
+        payload = {
+            "frame_id": str(frame.snapshot_id),
+            "kind": frame.kind,
+            "at_seconds": getattr(frame, "at_seconds", args.at_seconds),
+            "intent": frame.intent,
+            "markdown_embed": f"![{frame.intent}](#workbench:frame/{frame.snapshot_id})",
+            "delivery": (
+                "Pass all kept frame_ids in chronological order to submit_proposal(document, frame_ids, review_scope, awaiting_approval=true). "
+                "After success, place their markdown_embed lines consecutively inside your reply so the UI presents them as an interactive 3D CoverFlow storyboard rail. "
+                "For style only, use a brief shot note as document. "
+                "Each frame anchors its moment's palette, typography feel, material, and lighting mood — never copy its layout shell across acts."
+            ),
+        }
+        if len(candidates) >= 5:
+            payload["delivery"] += (
+                " You already have a full 5-frame storyboard set for this turn. "
+                "Submit these frames in chronological order now; redraw only if a material error "
+                "prevents judging the direction."
+            )
+        image.caption = "Proposed still · " + str(frame.snapshot_id)
         return ToolObservation(
             json.dumps(payload, ensure_ascii=False), images=(image,), persist=False
         )

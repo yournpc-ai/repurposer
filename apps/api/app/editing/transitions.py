@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.editing.schemas import ImageObject, ProgramObject, ShapeObject, TransitionKind, VideoObject
+from app.editing.schemas import ImageObject, ProgramObject, TransitionKind, VideoObject
 from app.editing.timing import SOURCE_TIMEBASE, ticks_to_frames
 
 TRANSITION_CATALOG: dict[TransitionKind, dict[str, Any]] = {
@@ -329,8 +329,8 @@ def transition_windows(content, snapshots):
         used_pairs.add(pair)
         for clip, before, after in ((a, 0, end-cut), (b, cut-start, 0)):
             obj = clip.object
-            if not isinstance(obj, (VideoObject, ImageObject, ProgramObject, ShapeObject)):
-                raise ValueError("transition requires fixed image, video, shape or program media")
+            if not isinstance(obj, (VideoObject, ImageObject, ProgramObject)):
+                raise ValueError("transition requires fixed image, video or program media")
             if obj.opacity <= 0:
                 raise ValueError("transition requires visible media")
             if clip.source and clip.source.source_range:

@@ -38,15 +38,15 @@ import {
   Folder01Icon,
   FolderLibraryIcon,
   FolderOpenIcon,
+  GalleryVerticalEndIcon,
   Globe02Icon,
   GridViewIcon,
   HelpCircleIcon,
-  Home01Icon,
+  Home09Icon,
   Image01Icon,
   InformationCircleIcon,
   Layers01Icon,
   LeftToRightListBulletIcon,
-  LibraryIcon,
   LinkSquare02Icon,
   Linkedin01Icon,
   Loading03Icon,
@@ -161,14 +161,14 @@ export const FolderKanban = createAppIcon(FolderLibraryIcon, "FolderKanban")
 export const FolderOpen = createAppIcon(FolderOpenIcon, "FolderOpen")
 export const Globe = createAppIcon(Globe02Icon, "Globe")
 export const History = createAppIcon(Clock01Icon, "History")
-export const Home = createAppIcon(Home01Icon, "Home")
+export const Home = createAppIcon(Home09Icon, "Home")
 export const Image = createAppIcon(Image01Icon, "Image")
 export const Info = createAppIcon(InformationCircleIcon, "Info")
 export const InfoIcon = createAppIcon(InformationCircleIcon, "InfoIcon")
 export const Languages = createAppIcon(TranslateIcon, "Languages")
 export const Layers = createAppIcon(Layers01Icon, "Layers")
 export const LayoutGrid = createAppIcon(GridViewIcon, "LayoutGrid")
-export const Library = createAppIcon(LibraryIcon, "Library")
+export const Library = createAppIcon(GalleryVerticalEndIcon, "Library")
 export const Linkedin = createAppIcon(Linkedin01Icon, "Linkedin")
 export const List = createAppIcon(LeftToRightListBulletIcon, "List")
 export const Loader2 = createAppIcon(Loading03Icon, "Loader2")

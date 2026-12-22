@@ -1,9 +1,11 @@
 import { useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { videoContentRect, type PixelSize } from "@/lib/mediaRegionSelection"
-import type { RuntimeBox, RuntimeHit, RuntimePoint } from "@/lib/rookieRuntimeBridge"
+import { REGION_DRAG_THRESHOLD_PX, videoContentRect, type PixelSize } from "@/lib/mediaRegionSelection"
+import type { RuntimeBox, RuntimePoint } from "@/lib/rookieRuntimeBridge"
 
-type Mode = "point" | "box"
+export type RuntimeCanvasAnnotation =
+  | { kind: "point"; point: RuntimePoint; label: string }
+  | { kind: "box"; box: RuntimeBox; label: string }
 
 function rectangle(a: RuntimePoint, b: RuntimePoint): RuntimeBox {
   return {
@@ -20,21 +22,28 @@ function boxStyle(box: RuntimeBox): CSSProperties {
 }
 
 export function RuntimeSelectionSurface({
-  size, mode, ready, hits, hintActive = false, onPause, onPoint, onBox, children,
+  size, annotating, ready, annotation, hintActive = false, onPause, onTogglePlay, onPoint, onBox, children,
 }: {
   size: PixelSize
-  mode: Mode
+  annotating: boolean
   ready: boolean
-  hits: {hit: RuntimeHit; label: string}[]
+  annotation: RuntimeCanvasAnnotation | null
   hintActive?: boolean
   onPause: () => void
+  onTogglePlay?: () => void
   onPoint: (point: RuntimePoint) => void
   onBox: (box: RuntimeBox) => void
   children: ReactNode
 }) {
   const { t } = useTranslation()
   const stage = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ id: number; start: RuntimePoint } | null>(null)
+  const drag = useRef<{
+    id: number
+    start: RuntimePoint
+    startClientX: number
+    startClientY: number
+    dragged: boolean
+  } | null>(null)
   const [draft, setDraft] = useState<RuntimeBox | null>(null)
   const [hovered, setHovered] = useState(false)
   const aspect = size.width / size.height
@@ -51,14 +60,29 @@ export function RuntimeSelectionSurface({
   }
 
   function start(event: PointerEvent<HTMLDivElement>) {
+    if (!ready || !annotating || event.button !== 0 || drag.current) return
     const point = pointAt(event.clientX, event.clientY)
-    if (!ready || !point || event.button !== 0 || drag.current) return
+    if (!point) return
     onPause()
-    if (mode === "box") {
-      drag.current = { id: event.pointerId, start: point }
-      event.currentTarget.setPointerCapture(event.pointerId)
-      setDraft(rectangle(point, point))
+    drag.current = {
+      id: event.pointerId,
+      start: point,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      dragged: false,
     }
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    setDraft(null)
+  }
+
+  function move(event: PointerEvent<HTMLDivElement>) {
+    const selection = drag.current
+    if (!selection || selection.id !== event.pointerId) return
+    const distance = Math.hypot(event.clientX - selection.startClientX, event.clientY - selection.startClientY)
+    if (!selection.dragged && distance < REGION_DRAG_THRESHOLD_PX) return
+    selection.dragged = true
+    const point = pointAt(event.clientX, event.clientY, true)
+    if (point) setDraft(rectangle(selection.start, point))
   }
 
   function finish(event: PointerEvent<HTMLDivElement>) {
@@ -66,11 +90,25 @@ export function RuntimeSelectionSurface({
     if (!selection || selection.id !== event.pointerId) return
     drag.current = null
     setDraft(null)
-    const end = pointAt(event.clientX, event.clientY, true)
-    if (end && mode === "box") {
-      const box = rectangle(selection.start, end)
-      if (box.width > 0 && box.height > 0) onBox(box)
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
     }
+    const distance = Math.hypot(event.clientX - selection.startClientX, event.clientY - selection.startClientY)
+    const isDrag = selection.dragged || distance >= REGION_DRAG_THRESHOLD_PX
+    if (isDrag) {
+      const end = pointAt(event.clientX, event.clientY, true)
+      const box = end ? rectangle(selection.start, end) : null
+      if (box && box.width > 0 && box.height > 0) {
+        onBox(box)
+        return
+      }
+    }
+    onPoint(selection.start)
+  }
+
+  function clear() {
+    drag.current = null
+    setDraft(null)
   }
 
   return (
@@ -83,36 +121,53 @@ export function RuntimeSelectionSurface({
     >
       <div className="relative" style={{ width: `min(100cqw, ${100 * aspect}cqh)`, aspectRatio: aspect }}>
         {children}
-        {hits.map(({hit, label}) => (
-          <div key={JSON.stringify([hit.scene_id, hit.clip_id, hit.object_id])}
+        {annotation?.kind === "box" && (
+          <div
+            data-runtime-annotation="box"
             className="pointer-events-none absolute border-2 border-white outline outline-1 outline-black"
-            style={boxStyle(hit.bbox)}>
+            style={boxStyle(annotation.box)}
+          >
             <span className="absolute left-0 top-0 w-max max-w-[90cqw] truncate rounded-sm bg-black/80 px-1 text-[10px] text-white">
-              {label}
+              {annotation.label}
             </span>
           </div>
-        ))}
-        {draft && <div className="pointer-events-none absolute border border-white bg-white/15" style={boxStyle(draft)} />}
+        )}
+        {annotation?.kind === "point" && (
+          <div
+            data-runtime-annotation="point"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+            style={{ left: `${annotation.point.x * 100}%`, top: `${annotation.point.y * 100}%` }}
+          >
+            <span className="flex size-5 items-center justify-center rounded-full border-2 border-white bg-black/40 shadow-sm outline outline-1 outline-black/70">
+              <span className="size-1.5 rounded-full bg-white" />
+            </span>
+            <span className="absolute left-1/2 top-full mt-1 w-max max-w-[90cqw] -translate-x-1/2 truncate rounded-sm bg-black/80 px-1 text-[10px] text-white">
+              {annotation.label}
+            </span>
+          </div>
+        )}
+        {draft && (
+          <div
+            data-runtime-draft
+            className="pointer-events-none absolute border border-white bg-white/15"
+            style={boxStyle(draft)}
+          />
+        )}
       </div>
-      <div className="absolute inset-0 touch-none select-none" style={{ cursor: ready ? "crosshair" : "wait" }}
-        data-runtime-selection={mode}
+      <div
+        className="absolute inset-0 touch-none select-none"
+        style={{ cursor: !ready ? "wait" : annotating ? "crosshair" : "pointer" }}
+        data-runtime-selection={annotating ? "annotate" : "idle"}
         onPointerDown={start}
-        onPointerMove={event => {
-          const selection = drag.current
-          if (selection?.id !== event.pointerId) return
-          const point = pointAt(event.clientX, event.clientY, true)
-          if (selection && point) setDraft(rectangle(selection.start, point))
-        }}
+        onPointerMove={move}
         onPointerUp={finish}
-        onLostPointerCapture={() => { drag.current = null; setDraft(null) }}
-        onPointerCancel={() => { drag.current = null; setDraft(null) }}
-        onClick={event => {
-          if (!ready || mode !== "point") return
-          const point = pointAt(event.clientX, event.clientY)
-          if (point) onPoint(point)
+        onLostPointerCapture={clear}
+        onPointerCancel={clear}
+        onClick={() => {
+          if (ready && !annotating) onTogglePlay?.()
         }}
       />
-      {ready && hintActive ? (
+      {ready && annotating && hintActive ? (
         <div
           aria-live="polite"
           className={`overlay-surface pointer-events-none absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center justify-center rounded-lg px-3 py-1.5 text-center text-[11px] text-foreground transition-all duration-200 ease-out ${
@@ -121,7 +176,7 @@ export function RuntimeSelectionSurface({
               : "translate-y-0 opacity-100"
           }`}
         >
-          {t(mode === "point" ? "chat.outputViewer.pointHint" : "chat.outputViewer.regionHint")}
+          {t("chat.outputViewer.annotateHint")}
         </div>
       ) : null}
     </div>

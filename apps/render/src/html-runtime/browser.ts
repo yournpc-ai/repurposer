@@ -8,6 +8,7 @@ import { type Paint } from "./programs/pen";
 import { gradeLayer } from "./grade";
 import { browserAudio } from "./browser-audio";
 import { createLayer, px, sceneMotion } from "./visuals";
+import { has3DStage } from "./scene-motion";
 import { sameOverrides, visibleLayers } from "./frame-state";
 
 type Scene = RuntimeManifest["scenes"][number];
@@ -22,6 +23,15 @@ const { spec, scenes, audioBuses, version, parentOrigin } = JSON.parse(document.
   spec: VideoSpec; scenes: Scene[]; audioBuses:AudioBusGroup[]; version: RuntimeManifest["provenance"]; parentOrigin?:string;
 };
 const offline = window.__ROOKIE_EXPORT__ === true;
+const clipEntries=spec.tracks
+  .filter(t=>t.kind==="visual")
+  .sort((a,b)=>a.order-b.order)
+  .flatMap(t=>t.clips.filter(c=>c.object.kind!=="audio").map(clip=>({clip,role:t.role})));
+const clips=clipEntries.map(e=>e.clip);
+const clipRole=new Map(clipEntries.map(e=>[e.clip.clip_id,e.role]));
+const is3DStage = has3DStage(spec, clips);
+const stagePerspective = spec.camera?.perspective ?? 1200;
+const hasGlobalPipeline = Boolean(spec.color_grade || spec.post_process);
 const root = document.querySelector("main")!;
 const worldStage = document.createElement("section");
 worldStage.dataset.rookieStage = "world";
@@ -33,12 +43,23 @@ const canvasBg = spec.style?.canvas_bg ?? spec.background;
 Object.assign(root.style,{width:px(spec.width),height:px(spec.height),background:canvasBg});
 Object.assign(worldStage.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",isolation:"isolate"});
 // Keep overflow visible on worldContent so scaled bleed margins survive camera pan/wiggle; worldStage clips the viewport.
-Object.assign(worldContent.style,{transformOrigin:"center center",position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"visible",background:canvasBg});
+Object.assign(worldContent.style,{
+  transformOrigin:"center center",
+  position:"absolute",
+  inset:"0",
+  width:px(spec.width),
+  height:px(spec.height),
+  overflow:"visible",
+  background:is3DStage?"transparent":canvasBg,
+  ...(is3DStage?{transformStyle:"preserve-3d"}:{}),
+});
 Object.assign(hudStage.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",pointerEvents:"none"});
+let backdropEl: HTMLDivElement | undefined;
 const backdropStyle = spec.style?.backdrop_style ?? "clean";
 if (backdropStyle !== "clean") {
   const backdrop = document.createElement("div");
   backdrop.dataset.rookieBackdrop = backdropStyle;
+  backdropEl = backdrop;
   const dark = spec.style?.theme === "dark";
   const accent = spec.style?.accent ?? (dark ? "#38BDF8" : "#2E5CFF");
   const line = dark ? "rgba(255,255,255,0.065)" : "rgba(15,23,42,0.055)";
@@ -81,13 +102,41 @@ if (backdropStyle !== "clean") {
     backdrop.style.backgroundImage =
       `linear-gradient(180deg, ${accentFaint} 0%, transparent 45%, ${line} 100%)`;
   }
-  worldContent.append(backdrop);
+  if (!is3DStage) worldContent.append(backdrop);
 }
-worldStage.append(worldContent);
+let gradeTarget: HTMLElement = worldContent;
+if (is3DStage) {
+  if (hasGlobalPipeline) {
+    // Keep filter off worldContent so CSS preserve-3d is never flattened; project through worldPlane first.
+    const worldPlane = document.createElement("div");
+    worldPlane.dataset.rookieStagePlane = "3d";
+    Object.assign(worldPlane.style, {
+      position: "absolute",
+      inset: "0",
+      width: px(spec.width),
+      height: px(spec.height),
+      overflow: "visible",
+      perspective: px(stagePerspective),
+      perspectiveOrigin: "center center",
+      background: canvasBg,
+    });
+    if (backdropEl) worldPlane.append(backdropEl);
+    worldPlane.append(worldContent);
+    worldStage.append(worldPlane);
+    gradeTarget = worldPlane;
+  } else {
+    worldStage.style.perspective = px(stagePerspective);
+    worldStage.style.perspectiveOrigin = "center center";
+    worldStage.style.background = canvasBg;
+    if (backdropEl) worldStage.append(backdropEl);
+    worldStage.append(worldContent);
+  }
+} else {
+  worldStage.append(worldContent);
+}
 root.append(worldStage, hudStage);
-const hasGlobalPipeline = Boolean(spec.color_grade || spec.post_process);
 const globalGrade = hasGlobalPipeline
-  ? gradeLayer(worldContent, spec.color_grade, {
+  ? gradeLayer(gradeTarget, spec.color_grade, {
       post: spec.post_process,
       overlayParent: worldStage,
       size: { width: spec.width, height: spec.height },
@@ -139,12 +188,6 @@ const fonts = Promise.all(spec.fonts.map(async f => {
   document.fonts.add(await face.load());
 }));
 const sound=browserAudio(spec,audioBuses,offline);
-const clipEntries=spec.tracks
-  .filter(t=>t.kind==="visual")
-  .sort((a,b)=>a.order-b.order)
-  .flatMap(t=>t.clips.filter(c=>c.object.kind!=="audio").map(clip=>({clip,role:t.role})));
-const clips=clipEntries.map(e=>e.clip);
-const clipRole=new Map(clipEntries.map(e=>[e.clip.clip_id,e.role]));
 const isHudClip=(clip:typeof clips[number])=>{
   const obj=clip.object;
   if (obj.kind==="audio" || obj.kind==="adjustment") return false;
@@ -191,7 +234,7 @@ async function paint(frame:number, supplied?:FrameOverrides) {
       const hud=isHudClip(clip);
       layer=createLayer(clip,spec,hud?hudStage:worldContent,offline,motion); layers.set(clip.clip_id,layer);
       layer.root.style.zIndex=String(2*(clips.indexOf(clip)+1));
-      if (hud && clip.object.kind!=="shape") layer.root.style.pointerEvents="auto";
+      if (hud) layer.root.style.pointerEvents="auto";
     }
     let slotOverrides: Record<string, string> | undefined;
     if (offline && clip.object.kind === "program" && clip.object.video_slots?.length) {

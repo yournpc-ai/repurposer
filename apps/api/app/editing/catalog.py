@@ -44,6 +44,7 @@ class SoundTuneArgs(BaseModel):
     punch_pct: float | None = _tune_field("punch_pct")
     variation_pct: float | None = _tune_field("variation_pct")
     volume_db: float | None = _tune_field("volume_db")
+    peak_ratio: float | None = _tune_field("peak_ratio")
 
 
 VOICE_CATALOG: tuple[dict[str, Any], ...] = (
@@ -222,16 +223,16 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
     raw_layers = raw.get("layers")
     if not isinstance(raw_layers, list) or not (1 <= len(raw_layers) <= 8):
         raise ValueError("Custom SoundGraph requires 1 to 8 layers.")
-    duration_ms = _graph_number(raw.get("durationMs"), 25, 8000, "durationMs", 2)
+    duration_ms = _graph_number(raw.get("durationMs"), 25, 60000, "durationMs", 2)
 
     def _norm_env(env: Any) -> dict[str, Any]:
         if not isinstance(env, dict):
             raise ValueError("envelope is required.")
-        out: dict[str, Any] = {"attackMs": _graph_number(env.get("attackMs"), 0.4, 4000, "envelope.attackMs", 2)}
+        out: dict[str, Any] = {"attackMs": _graph_number(env.get("attackMs"), 0.4, 30000, "envelope.attackMs", 2)}
         for k, lo, hi, dec in (
-            ("riseMs", 0, 4000, 2), ("holdMs", 0, 4000, 2), ("decayMs", 0.4, 8000, 2),
+            ("riseMs", 0, 30000, 2), ("holdMs", 0, 60000, 2), ("decayMs", 0.4, 60000, 2),
             ("attackCurve", 0.1, 8, 4), ("riseCurve", 0.1, 8, 4), ("decayCurve", 0.1, 8, 4),
-            ("releaseCurve", 0.1, 8, 4), ("sustain", 0, 1, 4), ("releaseMs", 0.4, 4000, 2),
+            ("releaseCurve", 0.1, 8, 4), ("sustain", 0, 1, 4), ("releaseMs", 0.4, 30000, 2),
             ("bellPower", 0.2, 8, 4), ("risePower", 0.2, 8, 4),
         ):
             if env.get(k) is not None:
@@ -355,7 +356,7 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
             if layer.get("amps") is not None:
                 out["amps"] = [_graph_number(a, 0, 2, f"amps[{k}]") for k, a in enumerate(layer["amps"][: len(norm_ratios)])]
             if layer.get("decaysMs") is not None:
-                out["decaysMs"] = [_graph_number(d, 4, 6000, f"decaysMs[{k}]", 2) for k, d in enumerate(layer["decaysMs"][: len(norm_ratios)])]
+                out["decaysMs"] = [_graph_number(d, 4, 60000, f"decaysMs[{k}]", 2) for k, d in enumerate(layer["decaysMs"][: len(norm_ratios)])]
             if layer.get("strike") is not None:
                 out["strike"] = _graph_number(layer["strike"], 0, 1, "strike")
             return out
@@ -429,7 +430,11 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
     if raw.get("lowpass") is not None:
         graph["lowpass"] = _graph_number(raw["lowpass"], 200, 20000, "lowpass", 2)
     if raw.get("tailFadeMs") is not None:
-        graph["tailFadeMs"] = _graph_number(raw["tailFadeMs"], 1, 2000, "tailFadeMs", 2)
+        graph["tailFadeMs"] = _graph_number(raw["tailFadeMs"], 1, 5000, "tailFadeMs", 2)
+    if raw.get("loopable") is not None:
+        if not isinstance(raw["loopable"], bool):
+            raise ValueError("loopable must be a boolean.")
+        graph["loopable"] = raw["loopable"]
     # No unrecognized or null DSP settings may disappear during normalization.
     def check_fields(source, normalized, path):
         if isinstance(source, dict):

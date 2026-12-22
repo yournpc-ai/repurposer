@@ -20,7 +20,6 @@ import {
 import {
   Check,
   Copy,
-  Crosshair,
   Download,
   FileText,
   Film,
@@ -47,7 +46,7 @@ import { Streamdown, type Components } from "streamdown"
 
 import { MediaRegionSelectionOverlay } from "@/components/results/MediaRegionSelectionOverlay"
 import { Popover } from "@/components/ui/popover-clean"
-import { formatMediaTimeMs, formatTimeRange } from "@/lib/mediaRegionSelection"
+import { formatMediaTimeMs, formatRegionPixelTag, formatTimeRange } from "@/lib/mediaRegionSelection"
 import { TextField } from "@/components/ui/text-field-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
@@ -299,11 +298,6 @@ function normalizeScenes(
       durationSeconds: rawDuration > 0 ? rawDuration : Math.max(0, end - start),
     }
   })
-}
-
-function formatRegionPixelTag(region: MediaRegionSelection): string {
-  const { x, y, width, height } = region.sourceRect
-  return `${Math.round(width)}×${Math.round(height)} (${Math.round(x)},${Math.round(y)})`
 }
 
 function VoiceOrbViz({
@@ -1169,9 +1163,9 @@ function Mp4MovieStage({
   const posterUrl = resolveOutputPosterUrl(output)
   const [corsFallback, setCorsFallback] = useState(false)
   const ensureVideoAudioMeter = useVideoAudioMeter(videoRef, corsFallback, isPlaying, onTimeChange, onAudioLevels)
-  const [selectionMode, setSelectionMode] = useState<"point" | "box" | null>(selectRegion ? "box" : null)
+  const [annotating, setAnnotating] = useState(Boolean(selectRegion))
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
-  const selecting = selectionMode !== null
+  const selecting = annotating
 
   // Source changes resume the playhead. Only a fresh command should replay a previous seek.
   const [initialSeekNonce] = useState(seekNonce)
@@ -1191,14 +1185,14 @@ function Mp4MovieStage({
       onTimeChange(el.currentTime)
     }
     if (selectRegion && !el.paused) el.pause()
-    setSelectionMode(selectRegion ? "box" : null)
+    setAnnotating(Boolean(selectRegion))
     setRegion(null)
   }, [seekSeconds, seekNonce, initialSeekNonce, selectRegion, onTimeChange])
 
-  function handleSelectMode(mode: "point" | "box") {
+  function handleToggleAnnotate() {
     const el = videoRef.current
     if (el && !el.paused) el.pause()
-    setSelectionMode(selectionMode === mode ? null : mode)
+    setAnnotating(current => !current)
     setRegion(null)
   }
 
@@ -1212,7 +1206,7 @@ function Mp4MovieStage({
     })) {
       toast.success(t("workbench.inspector.regionCited"))
       setRegion(null)
-      setSelectionMode(null)
+      setAnnotating(false)
     }
   }
 
@@ -1254,7 +1248,6 @@ function Mp4MovieStage({
         />
         <MediaRegionSelectionOverlay
           mediaRef={videoRef}
-          mode={selectionMode ?? "box"}
           autoCommit
           control={{
             enabled: selecting,
@@ -1263,7 +1256,7 @@ function Mp4MovieStage({
             onReselect: () => setRegion(null),
             onCancel: () => {
               setRegion(null)
-              setSelectionMode(null)
+              setAnnotating(false)
             },
             onDone: handleCite,
           }}
@@ -1278,7 +1271,7 @@ function Mp4MovieStage({
             const el = videoRef.current
             if (!el) return
             if (el.paused) {
-              setSelectionMode(null)
+              setAnnotating(false)
               setRegion(null)
               void el.play().catch(() => {})
             } else {
@@ -1301,16 +1294,10 @@ function Mp4MovieStage({
           className="min-w-0 flex-1 accent-foreground"
         />
         <IconButton
-          label={t("workbench.player.live.point")}
-          icon={<Crosshair />}
-          pressed={selectionMode === "point"}
-          onClick={() => handleSelectMode("point")}
-        />
-        <IconButton
-          label={t("workbench.player.live.box")}
+          label={t("workbench.player.live.annotate")}
           icon={<Scan />}
-          pressed={selectionMode === "box"}
-          onClick={() => handleSelectMode("box")}
+          pressed={annotating}
+          onClick={handleToggleAnnotate}
         />
       </div>
     </div>

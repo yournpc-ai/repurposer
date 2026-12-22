@@ -844,12 +844,77 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(container.querySelector("[data-slot='output-playhead']")).toBeTruthy()
     expect(container.querySelector("[data-slot='output-audio-buses']")).toBeTruthy()
     expect(screen.queryByRole("button", { name: "workbench.player.citeCurrentScene" })).toBeNull()
-    expect(screen.getByRole("button", { name: "workbench.player.live.point" })).toBeTruthy()
-    expect(screen.getByRole("button", { name: "workbench.player.live.box" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "workbench.player.live.point" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "workbench.player.live.box" })).toBeNull()
+    expect(screen.getByRole("button", { name: "workbench.player.live.annotate" })).toBeTruthy()
     expect(screen.getByText("01")).toBeTruthy()
     expect(screen.getByText(/Here are the numbers/)).toBeTruthy()
     expect(screen.getByText("三组关键指标跃升呈现")).toBeTruthy()
     expect(screen.queryByText(/storyboard.sfxCount/)).toBeNull()
+  })
+
+  it("supports unified click-to-pin and drag-to-box annotation on the MP4 stage", async () => {
+    const onCite = vi.fn<(mention: ChatMention) => void>()
+    const workbenchWithOutput: WorkbenchData = {
+      ...sampleWorkbench,
+      outputs: [
+        {
+          id: "out-1",
+          type: "video",
+          status: "completed",
+          composition_id: "comp-1",
+          composition_version_id: "ver-2",
+          files: { video: "https://cdn.example.com/final.mp4" },
+          created_at: "2026-11-27T12:00:00Z",
+        },
+      ],
+    }
+    const { container } = render(
+      <WorkbenchProvider projectId="proj-1" initialData={workbenchWithOutput} defaultOpen onCiteMention={onCite}>
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+
+    const video = container.querySelector("video")!
+    Object.defineProperty(video, "videoWidth", { value: 1920, configurable: true })
+    Object.defineProperty(video, "videoHeight", { value: 1080, configurable: true })
+    Object.defineProperty(video, "currentTime", { value: 2.5, writable: true, configurable: true })
+    video.pause = vi.fn()
+    const overlay = container.querySelector<HTMLElement>("[data-no-viewer-gesture]")!
+    vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 360))
+
+    // Toggle annotate on and click (< 6px drag) to pin a point.
+    fireEvent.click(screen.getByRole("button", { name: "workbench.player.live.annotate" }))
+    fireEvent.resize(window)
+    fireEvent.pointerDown(overlay, { button: 0, pointerType: "mouse", pointerId: 1, clientX: 320, clientY: 180 })
+    fireEvent.pointerUp(overlay, { button: 0, pointerType: "mouse", pointerId: 1, clientX: 322, clientY: 181 })
+    expect(onCite).toHaveBeenCalledTimes(1)
+    expect(onCite).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "output",
+      id: "out-1",
+      region: expect.objectContaining({
+        coordinateSpace: "source_pixels",
+        mediaTimeMs: 2500,
+        sourceSize: { width: 1920, height: 1080 },
+      }),
+    }))
+
+    // Toggle annotate on again and drag (>= 6px) to select a box region.
+    fireEvent.click(screen.getByRole("button", { name: "workbench.player.live.annotate" }))
+    fireEvent.pointerDown(overlay, { button: 0, pointerType: "mouse", pointerId: 2, clientX: 160, clientY: 90 })
+    fireEvent.pointerMove(overlay, { button: 0, pointerType: "mouse", pointerId: 2, clientX: 480, clientY: 270 })
+    fireEvent.pointerUp(overlay, { button: 0, pointerType: "mouse", pointerId: 2, clientX: 480, clientY: 270 })
+    expect(onCite).toHaveBeenCalledTimes(2)
+    expect(onCite).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "output",
+      id: "out-1",
+      region: expect.objectContaining({
+        coordinateSpace: "source_pixels",
+        mediaTimeMs: 2500,
+        sourceSize: { width: 1920, height: 1080 },
+        sourceRect: { x: 480, y: 270, width: 960, height: 540 },
+      }),
+    }))
   })
 })
 

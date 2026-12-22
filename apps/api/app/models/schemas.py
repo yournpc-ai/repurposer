@@ -478,7 +478,10 @@ class OptionAudioPreview(BaseModel):
     kind: Literal["music", "voice"]
     id: str
     url: str
+    title: str | None = None
     duration_seconds: int | None = None
+    start_seconds: float | None = None
+    peaks: list[float] | None = None
 
 
 class Option(BaseModel):
@@ -524,7 +527,10 @@ class Option(BaseModel):
     audio_ref: OptionAudioRef | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
-        description="可选：附带来自 search_music 或 search_voices 的音频试听引用 {kind: 'music'|'voice', id}，前端卡片直接提供内联播放按钮。",
+        description=(
+            "可选：仅允许在独立 input_kind='music'（配合 audio_ref.kind='music'）或 input_kind='voice'（配合 audio_ref.kind='voice'）问题/选项中使用，"
+            "严禁混入普通 'choice' 视觉/叙事题。同一 'music'/'voice' 题内允许同时保留无 audio_ref 的动作选项（如「定制原创配乐」「无配乐」「设计新音色」）。"
+        ),
     )
     audio: SkipJsonSchema[OptionAudioPreview | None] = Field(
         default=None,
@@ -626,9 +632,14 @@ class BriefQuestionItem(BaseModel):
 
     slot: TopicKey
     question: str = Field(min_length=1)
-    input_kind: Literal["choice", "upload"] = Field(
+    input_kind: Literal["choice", "upload", "music", "voice"] = Field(
         default="choice",
-        description="Question widget variant: 'choice' (default option cards + freeform) or 'upload' (inline multi-file Dropzone + optional fallback options).",
+        description=(
+            "Question widget variant: 'choice' (default visual/narrative option cards + freeform; MUST NOT contain audio_ref), "
+            "'upload' (inline multi-file Dropzone + optional fallback options), "
+            "'music' (dedicated music audition list; only audio_ref.kind='music' plus optional non-audio actions like custom score / no music), "
+            "or 'voice' (dedicated voice audition list; only audio_ref.kind='voice' plus optional non-audio actions like designing a new voice)."
+        ),
     )
     upload: UploadQuestionSpec | None = Field(
         default=None,
@@ -722,6 +733,7 @@ class OptionAnswerRequest(BaseModel):
     option_id: str
     reasoning_effort: ReasoningEffortLevel | None = None
     chat_model: ChatModel | None = None
+    media_models: dict[str, str] | None = None
 
 
 class FreeformAnswerRequest(BaseModel):
@@ -733,6 +745,7 @@ class FreeformAnswerRequest(BaseModel):
     text: str
     reasoning_effort: ReasoningEffortLevel | None = None
     chat_model: ChatModel | None = None
+    media_models: dict[str, str] | None = None
 
 
 class UploadAnswerRequest(BaseModel):
@@ -745,6 +758,7 @@ class UploadAnswerRequest(BaseModel):
     text: str | None = Field(default=None, max_length=4000)
     reasoning_effort: ReasoningEffortLevel | None = None
     chat_model: ChatModel | None = None
+    media_models: dict[str, str] | None = None
 
 
 class GroupAnswerRequest(BaseModel):
@@ -757,6 +771,7 @@ class GroupAnswerRequest(BaseModel):
     answers: list[BriefAnswerItem] = Field(min_length=1, max_length=13)
     reasoning_effort: ReasoningEffortLevel | None = None
     chat_model: ChatModel | None = None
+    media_models: dict[str, str] | None = None
 
 
 class BailAnswerRequest(BaseModel):
@@ -775,6 +790,7 @@ class BailAnswerRequest(BaseModel):
     answers: list[BriefAnswerItem] = Field(default_factory=list, max_length=13)
     reasoning_effort: ReasoningEffortLevel | None = None
     chat_model: ChatModel | None = None
+    media_models: dict[str, str] | None = None
 
 
 # Request body for ``POST /chat/messages/{id}/answer`` — discriminated on
@@ -831,7 +847,7 @@ class QuestionProposal(BaseModel):
     # has no silent dock).
     prose: str = ""
     question: str
-    input_kind: Literal["choice", "upload"] = "choice"
+    input_kind: Literal["choice", "upload", "music", "voice"] = "choice"
     upload: UploadQuestionSpec | None = None
     # Options (提问策略 ② mirror): 3 concrete one-word values sourced from the
     # user's persona / project context, TRANSLATED into the interface language
@@ -942,9 +958,14 @@ class PlanAskArgs(BaseModel):
         max_length=1200,
         description="可选：展示在问题卡上方的 1–2 句简短发现与推荐开场白（使用用户语言）。若工具调用同轮正文留空，将展示此字段。",
     )
-    input_kind: Literal["choice", "upload"] = Field(
+    input_kind: Literal["choice", "upload", "music", "voice"] = Field(
         default="choice",
-        description="单题组件形态：'choice'（默认选项卡）或 'upload'（卡片内嵌多文件拖拽上传区，适合补传照片/视频/Logo，同时可附兜底选项如用免费图库补齐）。",
+        description=(
+            "单题组件形态：'choice'（默认视觉/叙事选项卡，严禁混塞 audio_ref）、"
+            "'upload'（卡片内嵌多文件拖拽上传区，适合补传照片/视频/Logo，同时可附兜底选项）、"
+            "'music'（专属配乐试听列表，仅允许 audio_ref.kind='music'，可并列「定制原创配乐」「无配乐」等非音频动作选项）、"
+            "或 'voice'（专属音色试听列表，仅允许 audio_ref.kind='voice'，可并列「设计新音色」等非音频动作选项）。"
+        ),
     )
     upload: UploadQuestionSpec | None = Field(
         default=None,
@@ -954,8 +975,9 @@ class PlanAskArgs(BaseModel):
         default_factory=list,
         description=(
             "根据真实素材和可行的创作方向给出具体选项，使用界面语言。每项在 description 中附一行理由。"
-            "若选项对应 BGM 或音色试听，可附 audio_ref: {kind: 'music'|'voice', id}（来自 search_music / search_voices），"
-            "前端会在卡片内直接提供试听按钮。没有合理选项时可留空供自由回答；有选项时也始终允许自由输入。"
+            "audio_ref（来自 search_music / search_voices）仅允许出现在独立 input_kind='music'（kind='music'）或 input_kind='voice'（kind='voice'）问题/选项中，"
+            "严禁混入普通 'choice' 视觉/叙事题；同一 'music'/'voice' 题内可并列无 audio_ref 的动作选项（如「定制原创配乐」「无配乐」「设计新音色」）。"
+            "没有合理选项时可留空供自由回答；有选项时也始终允许自由输入。"
         ),
     )
     _index_items = field_validator("items", mode="before")(_index_topics)
@@ -1710,7 +1732,11 @@ class SubmitProposalArgs(BaseModel):
         description="独立风格帧只附简短镜头构想。完整编导稿在审阅栏展开，不重复贴进对话正文。",
     )
     review_scope: Literal["script", "style"] = "script"
-    frame_ids: list[UUID] = Field(default_factory=list, max_length=8, description="Current render_style_frame receipts, in display order. Normally one.")
+    frame_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Current render_style_frames receipts, in chronological display order (typically 5 key moments across the film, or fewer for targeted revisions).",
+    )
     evidence_ids: list[UUID] = Field(default_factory=list, max_length=64, description="Fixed source snapshot IDs supporting the proposal.")
     unresolved: list[str] = Field(
         default_factory=list, max_length=12,
@@ -1849,6 +1875,7 @@ class ChatRequest(BaseModel):
     # Optional per-turn thinking depth override chosen in the composer pill.
     reasoning_effort: ReasoningEffortLevel | None = None
     chat_model: ChatModel | None = None
+    media_models: dict[str, str] | None = None
 
 
     @property
@@ -2281,7 +2308,7 @@ class QuestionPayload(BaseModel):
 
     kind: Literal["question"]
     question: str = ""
-    input_kind: Literal["choice", "upload"] = "choice"
+    input_kind: Literal["choice", "upload", "music", "voice"] = "choice"
     upload: UploadQuestionSpec | None = None
     reference_images: list[QuoteReferenceImage] = Field(default_factory=list, max_length=8)
     options: list[Option] = Field(default_factory=list)

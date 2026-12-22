@@ -117,31 +117,30 @@ async def get_font_file(font_id: str):
 @router.get("/composer-models")
 async def composer_models(db: DBDep):
     from app.platform.billing import credits_for_usd
-    from app.providers.llm.minimax import price_tokens
-    from app.pipeline.music import USER_MODEL
-    from app.providers.voice import tts_model
+    from app.providers.llm import price_text_tokens
+    from app.providers.media_registry import (
+        available_chat_models,
+        available_media_options,
+        default_chat_model,
+        default_media_models,
+    )
 
     del db
-    models: tuple[ChatModel, ...] = ("MiniMax-M4", "DeepSeek-Flash")
-    enabled = settings.llm_provider == "minimax"
-    default_model = (
-        settings.minimax_model if settings.minimax_model in models else "DeepSeek-Flash"
-    )
-    usd_per_million = (
-        {model: price_tokens(0, 1_000_000, model=model) for model in models} if enabled else {}
-    )
-    credits_per_million = (
-        {model: credits_for_usd(usd) for model, usd in usd_per_million.items()}
-        if enabled
-        else {}
-    )
+    models = available_chat_models()
+    chosen_default = default_chat_model(models)
+    usd_per_million = {
+        model: price_text_tokens(0, 1_000_000, model=model) for model in models
+    }
+    credits_per_million = {
+        model: credits_for_usd(usd) for model, usd in usd_per_million.items()
+    }
     return {
-        "models": models if enabled else [],
-        "default_model": default_model if enabled else None,
+        "models": models,
+        "default_model": chosen_default,
         "output_usd_per_million": usd_per_million,
         "output_credits_per_million": credits_per_million,
-        "media": {"music": USER_MODEL, "video": settings.minimax_video_model,
-                 "voice": tts_model(), "image": "image-01"},
+        "media": default_media_models(),
+        "media_options": available_media_options(),
     }
 
 

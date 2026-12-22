@@ -48,7 +48,7 @@
     },
     "label_strip": {
       "color": "#FAF9F5", "weight": 700,
-      "background": "#18181B", "background_mode": "line", "background_opacity": 0.95,
+      "background": "#18181B", "background_mode": "box", "background_opacity": 0.95,
       "background_padding": [16, 6], "background_radius": 4, "border": null,
       "strokes": [], "shadows": [],
       "text_transform": "none", "secondary_line_scale": 0.76, "secondary_line_opacity": 0.88

@@ -1,6 +1,5 @@
 import type { VideoClip, VideoSpec } from "@rookie/video-spec";
 import { canvasOf, createMedia, svg } from "./media";
-import { shapeLayer } from "./shapes";
 import { gradeLayer } from "./grade";
 import { authoredDraw, buildProgramTiming, type AuthoredDrawHandle, type Paint, type Surface } from "./programs/pen";
 import type { particleLayer } from "./particles";
@@ -53,21 +52,16 @@ export function createLayer(
   const particle = clip.primitives?.particles;
   const canvas = particle && canvasOf(obj.layout.width, obj.layout.height);
   const cloud = canvas && particles(canvas);
-  const shape = !canvas && obj.kind === "shape" && shapeLayer(obj);
   const isAdjustment = obj.kind === "adjustment";
   let programDraw: AuthoredDrawHandle | undefined;
   let programEl: Surface | undefined;
   if (obj.kind === "program") {
     const paint = obj.asset_path ? (window as unknown as { __ROOKIE_RENDER__?: Record<string, Paint> }).__ROOKIE_RENDER__?.[obj.asset_path] : undefined;
     if (!paint) throw new Error("Missing compiled program render for " + clip.clip_id);
-    programEl = obj.program_kind === "html" ? document.createElement("div") : obj.program_kind === "svg" ? svg("svg") : canvasOf(obj.layout.width, obj.layout.height);
-    programEl.setAttribute("width", String(Math.round(obj.layout.width)));
-    programEl.setAttribute("height", String(Math.round(obj.layout.height)));
-    Object.assign(programEl.style, { position: "absolute", inset: "0", width: "100%", height: "100%" });
-    if (programEl instanceof SVGSVGElement) programEl.setAttribute("viewBox", "0 0 " + obj.layout.width + " " + obj.layout.height);
+    programEl = document.createElement("div");
+    Object.assign(programEl.style, { position: "absolute", inset: "0", width: "100%", height: "100%", overflow: "hidden" });
     programDraw = authoredDraw(
       programEl,
-      obj.program_kind,
       buildProgramTiming(
         spec, obj.layout.width, obj.layout.height,
         obj.scrub?.start ?? clip.start_frame, obj.scrub?.end ?? clip.end_frame,
@@ -79,7 +73,7 @@ export function createLayer(
     );
     const isLocalBox = obj.layout.width * obj.layout.height < spec.width * spec.height * 0.9;
     programEl.style.pointerEvents = "none";
-    if (isLocalBox || programEl instanceof HTMLCanvasElement) {
+    if (isLocalBox) {
       programEl.dataset.programSurface = "";
       programEl.style.pointerEvents = "auto";
     }
@@ -90,10 +84,6 @@ export function createLayer(
   } else if (canvas) root.append(canvas);
   else if (text) root.append(text.element);
   else if (media) root.append(framed?.frameHost ?? media.element);
-  else if (shape) {
-    root.style.pointerEvents = "none";
-    root.append(shape.element);
-  }
   let innerMask: ReturnType<typeof maskLayer>;
   if (combinedMask) {
     const content = document.createElement("div");
@@ -159,7 +149,8 @@ export function createLayer(
         dirBlurEl.setAttribute("stdDeviation", blurX.toFixed(2) + " " + blurY.toFixed(2));
         if (blurX || blurY) transitionFilters.push("url(#" + dirBlurId + ")");
       }
-      const adjBlur = obj.kind === "adjustment" ? (obj.blur_px ?? 0) : 0;
+      const objBlur = "blur_px" in obj ? (obj.blur_px ?? 0) : 0;
+      const clipBlur = numberValue(prop(clip, "filter.blur", local), objBlur);
       const adjBloom = obj.kind === "adjustment" ? (obj.bloom ?? 0) : 0;
       const effIntensity = numberValue(prop(clip, "color_grade.intensity", local), grade?.intensity ?? 1);
       const animBloom = prop(clip, "filter.bloom", local);
@@ -178,12 +169,13 @@ export function createLayer(
         effects.draw(
           frame, effIntensity,
           numberValue(prop(clip, "color_grade.saturation", local), grade?.saturation ?? 0),
-          numberValue(prop(clip, "filter.blur", local), adjBlur),
+          clipBlur > 0.01 ? clipBlur : 0,
           numberValue(prop(clip, "filter.motion_blur", local), 0),
           effBloom, effStreak, fxState,
         );
       } else {
         root.style.filter = "";
+        if (clipBlur > 0.01) transitionFilters.push(`blur(${clipBlur.toFixed(2)}px)`);
       }
       if (transitionFilters.length) {
         root.style.filter = (root.style.filter ? root.style.filter + " " : "") + transitionFilters.join(" ");
@@ -201,13 +193,6 @@ export function createLayer(
         framed?.position();
       }
       if (cloud && particle) cloud.draw(particle, progress);
-      const reveal = prop(clip, "path.reveal", local);
-      if (shape && typeof reveal === "number") {
-        for (const path of shape.paths) {
-          path.style.strokeDasharray = "1";
-          path.style.strokeDashoffset = String(1 - reveal);
-        }
-      }
     },
     dispose() {
       if (media) media.dispose();

@@ -119,21 +119,21 @@ export function normalizeCustomSoundGraph(raw: SoundGraph): SoundGraph {
   if (!Array.isArray(raw.layers) || raw.layers.length < 1 || raw.layers.length > 8) {
     throw new Error("Custom SoundGraph requires 1 to 8 layers");
   }
-  const durationMs = clampFinite(raw.durationMs, 25, 8000, "durationMs", 2);
+  const durationMs = clampFinite(raw.durationMs, 25, 60000, "durationMs", 2);
   const normalizeEnv = (env: Layer["envelope"], idx: number) => {
     if (!env || typeof env !== "object") throw new Error(`layers[${idx}].envelope is required`);
     const out: Layer["envelope"] = {
-      attackMs: clampFinite(env.attackMs, 0.4, 4000, `layers[${idx}].envelope.attackMs`, 2),
+      attackMs: clampFinite(env.attackMs, 0.4, 30000, `layers[${idx}].envelope.attackMs`, 2),
     };
-    if (env.riseMs !== undefined) out.riseMs = clampFinite(env.riseMs, 0, 4000, "riseMs", 2);
-    if (env.holdMs !== undefined) out.holdMs = clampFinite(env.holdMs, 0, 4000, "holdMs", 2);
-    if (env.decayMs !== undefined) out.decayMs = clampFinite(env.decayMs, 0.4, 8000, "decayMs", 2);
+    if (env.riseMs !== undefined) out.riseMs = clampFinite(env.riseMs, 0, 30000, "riseMs", 2);
+    if (env.holdMs !== undefined) out.holdMs = clampFinite(env.holdMs, 0, 60000, "holdMs", 2);
+    if (env.decayMs !== undefined) out.decayMs = clampFinite(env.decayMs, 0.4, 60000, "decayMs", 2);
     if (env.attackCurve !== undefined) out.attackCurve = clampFinite(env.attackCurve, 0.1, 8, "attackCurve");
     if (env.riseCurve !== undefined) out.riseCurve = clampFinite(env.riseCurve, 0.1, 8, "riseCurve");
     if (env.decayCurve !== undefined) out.decayCurve = clampFinite(env.decayCurve, 0.1, 8, "decayCurve");
     if (env.releaseCurve !== undefined) out.releaseCurve = clampFinite(env.releaseCurve, 0.1, 8, "releaseCurve");
     if (env.sustain !== undefined) out.sustain = clampFinite(env.sustain, 0, 1, "sustain");
-    if (env.releaseMs !== undefined) out.releaseMs = clampFinite(env.releaseMs, 0.4, 4000, "releaseMs", 2);
+    if (env.releaseMs !== undefined) out.releaseMs = clampFinite(env.releaseMs, 0.4, 30000, "releaseMs", 2);
     if (env.bellPower !== undefined) out.bellPower = clampFinite(env.bellPower, 0.2, 8, "bellPower");
     if (env.risePower !== undefined) out.risePower = clampFinite(env.risePower, 0.2, 8, "risePower");
     return out;
@@ -247,7 +247,7 @@ export function normalizeCustomSoundGraph(raw: SoundGraph): SoundGraph {
           out.amps = layer.amps.slice(0, out.ratios.length).map((a, k) => clampFinite(a, 0, 2, `amps[${k}]`));
         }
         if (layer.decaysMs !== undefined) {
-          out.decaysMs = layer.decaysMs.slice(0, out.ratios.length).map((d, k) => clampFinite(d, 4, 6000, `decaysMs[${k}]`, 2));
+          out.decaysMs = layer.decaysMs.slice(0, out.ratios.length).map((d, k) => clampFinite(d, 4, 60000, `decaysMs[${k}]`, 2));
         }
         if (layer.strike !== undefined) out.strike = clampFinite(layer.strike, 0, 1, "strike");
         return out;
@@ -299,7 +299,11 @@ export function normalizeCustomSoundGraph(raw: SoundGraph): SoundGraph {
   if (raw.width !== undefined) graph.width = clampFinite(raw.width, 0, 2, "width");
   if (raw.highpass !== undefined) graph.highpass = clampFinite(raw.highpass, 20, 4000, "highpass", 2);
   if (raw.lowpass !== undefined) graph.lowpass = clampFinite(raw.lowpass, 200, 20000, "lowpass", 2);
-  if (raw.tailFadeMs !== undefined) graph.tailFadeMs = clampFinite(raw.tailFadeMs, 1, 2000, "tailFadeMs", 2);
+  if (raw.tailFadeMs !== undefined) graph.tailFadeMs = clampFinite(raw.tailFadeMs, 1, 5000, "tailFadeMs", 2);
+  if (raw.loopable !== undefined) {
+    if (typeof raw.loopable !== "boolean") throw new Error("loopable must be a boolean");
+    graph.loopable = raw.loopable;
+  }
   return graph;
 }
 
