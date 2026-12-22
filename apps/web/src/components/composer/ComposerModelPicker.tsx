@@ -15,7 +15,6 @@ import type { MediaModality, MediaModelOption, useComposerModels } from "@/lib/c
 import { useDesktopShell, type DesktopCliQuotaBucket } from "@/lib/desktop"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { cn } from "@/lib/utils"
-import { ReasoningEffortPill } from "./ReasoningEffortPill"
 
 const MODEL_PROFILES: Record<
   string,
@@ -329,29 +328,33 @@ export function ComposerModelPicker({
     selectMediaModel,
   } = selection
 
-  if (!model || !catalog?.models.length) {
+  const hasCloudModels = Boolean(catalog?.models.length)
+  const hasDesktopLocalModels = isDesktop && localModels.length > 0
+
+  if (!hasCloudModels && !hasDesktopLocalModels) {
     return (
-      <ReasoningEffortPill
-        value={effort}
-        onChange={onEffortChange}
-        disabled={disabled}
-        side={side}
-        data-tour={tour}
+      <span
+        aria-busy="true"
+        aria-label={t("composer.modelPicker.title")}
+        className="inline-flex h-7 w-28 shrink-0 animate-pulse items-center rounded-[6px] bg-foreground/[0.06]"
       />
     )
   }
 
+  const resolvedModel =
+    model ?? (hasDesktopLocalModels ? localModels[0]?.id : catalog?.models[0]) ?? ""
+
   const fmtCredits = (value: number) =>
     new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language).format(Math.round(value))
 
-  const rates = Object.values(catalog.output_usd_per_million).filter(
+  const rates = Object.values(catalog?.output_usd_per_million ?? {}).filter(
     (value) => Number.isFinite(value) && value > 0,
   )
   const maxRate = rates.length ? Math.max(...rates) : 0
 
   const hoverMetaById = new Map<string, HoverCardMeta>()
 
-  const cloudModels: PickerModel[] = catalog.models.map((id) => {
+  const cloudModels: PickerModel[] = (catalog?.models ?? []).map((id) => {
     const profile = MODEL_PROFILES[id] ?? {
       name: id,
       icon: initialGlyph(id),
@@ -359,8 +362,8 @@ export function ComposerModelPicker({
       speed: 3,
       quality: 3,
     }
-    const rate = catalog.output_usd_per_million[id]
-    const creditsRate = catalog.output_credits_per_million?.[id]
+    const rate = catalog?.output_usd_per_million[id]
+    const creditsRate = catalog?.output_credits_per_million?.[id]
     const description = t(profile.descKey)
     const costLabel =
       creditsRate !== undefined
@@ -386,7 +389,7 @@ export function ComposerModelPicker({
       description,
       speed: profile.speed,
       quality: profile.quality,
-      cost: maxRate > 0 && Number.isFinite(rate) ? Math.max(1, Math.round((5 * rate) / maxRate)) : 1,
+      cost: maxRate > 0 && rate !== undefined && Number.isFinite(rate) ? Math.max(1, Math.round((5 * rate) / maxRate)) : 1,
       pricePerM: rate,
       creditsPerM: creditsRate,
     }
@@ -491,7 +494,7 @@ export function ComposerModelPicker({
                 id: "cli",
                 label: t("composer.modelPicker.cliGroup"),
                 aboveTable: true,
-                selectedId: model,
+                selectedId: resolvedModel,
                 onSelect: selectModel,
                 closeOnPick: true,
                 models: cliModels,
@@ -503,26 +506,30 @@ export function ComposerModelPicker({
               {
                 id: "byok",
                 label: t("composer.modelPicker.localGroup"),
-                selectedId: model,
+                selectedId: resolvedModel,
                 onSelect: selectModel,
                 closeOnPick: true,
                 models: byokModels,
               },
             ]
           : []),
-        {
-          id: "cloud",
-          label: t("composer.modelPicker.cloudGroup"),
-          selectedId: model,
-          onSelect: selectModel,
-          closeOnPick: true,
-          models: cloudModels,
-        },
+        ...(cloudModels.length > 0
+          ? [
+              {
+                id: "cloud",
+                label: t("composer.modelPicker.cloudGroup"),
+                selectedId: resolvedModel,
+                onSelect: selectModel,
+                closeOnPick: true,
+                models: cloudModels,
+              },
+            ]
+          : []),
       ]
     : [
         {
           id: "chat",
-          selectedId: model,
+          selectedId: resolvedModel,
           onSelect: selectModel,
           closeOnPick: true,
           models: cloudModels,
@@ -530,9 +537,9 @@ export function ComposerModelPicker({
       ]
 
   const resolveMediaOptions = (kind: MediaModality): MediaModelOption[] => {
-    const options = catalog.media_options?.[kind]
+    const options = catalog?.media_options?.[kind]
     if (options && options.length > 0) return options
-    const fallbackId = mediaModels?.[kind] ?? catalog.media[kind]
+    const fallbackId = mediaModels?.[kind] ?? catalog?.media[kind]
     return fallbackId ? [{ id: fallbackId, label: fallbackId, provider: "" }] : []
   }
 
@@ -587,12 +594,12 @@ export function ComposerModelPicker({
     }
   }
 
-  const activeVideo = mediaModels?.video ?? catalog.media.video
-  const activeImage = mediaModels?.image ?? catalog.media.image
-  const activeMusic = mediaModels?.music ?? catalog.media.music
-  const activeVoice = mediaModels?.voice ?? catalog.media.voice
-  const asrOptions = catalog.media_options?.asr ?? []
-  const activeAsr = catalog.media.asr ?? asrOptions[0]?.id
+  const activeVideo = mediaModels?.video ?? catalog?.media.video
+  const activeImage = mediaModels?.image ?? catalog?.media.image
+  const activeMusic = mediaModels?.music ?? catalog?.media.music
+  const activeVoice = mediaModels?.voice ?? catalog?.media.voice
+  const asrOptions = catalog?.media_options?.asr ?? []
+  const activeAsr = catalog?.media.asr ?? asrOptions[0]?.id
 
   const videoModels = resolveMediaOptions("video").map((o) => toMediaPickerModel(o, "video"))
   const imageModels = resolveMediaOptions("image").map((o) => toMediaPickerModel(o, "image"))
@@ -707,7 +714,7 @@ export function ComposerModelPicker({
 
     const applyEffort = (lvl: ReasoningEffort) => {
       if (lvl !== "low") lastExtended.current = lvl
-      if (meta.id !== model) selectModel(meta.id)
+      if (meta.id !== resolvedModel) selectModel(meta.id)
       onEffortChange(lvl)
     }
 
@@ -870,7 +877,7 @@ export function ComposerModelPicker({
     )
   }
 
-  const selectedMeta = hoverMetaById.get(model)
+  const selectedMeta = hoverMetaById.get(resolvedModel)
   const triggerEffortLabel =
     selectedMeta?.efforts && selectedMeta.efforts.length > 0
       ? t(
@@ -882,7 +889,7 @@ export function ComposerModelPicker({
     <ModelPicker
       models={allChatModels}
       sections={sections}
-      value={model}
+      value={resolvedModel}
       onChange={selectModel}
       thinking={effort !== "low"}
       effort={effort === "low" ? lastExtended.current : effort}

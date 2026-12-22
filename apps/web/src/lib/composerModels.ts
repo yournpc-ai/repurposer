@@ -91,16 +91,40 @@ export function useComposerModels(): ComposerModelSelection {
     window.addEventListener("storage", restore)
     window.addEventListener(modelChangedEvent, restore)
     const controller = new AbortController()
-    apiFetch("/api/v1/catalog/composer-models", { signal: controller.signal, toast: false })
-      .then(async (response) => {
-        if (response.ok) {
-          const result: ComposerModelCatalog = await response.json()
-          if (!controller.signal.aborted) setCatalog(result)
-        }
-      })
-      .catch(() => {
-        /* The composer can still send with the server's default model. */
-      })
+    let retryTimer: number | null = null
+    let loaded = false
+    const loadCatalog = () => {
+      if (controller.signal.aborted) return
+      apiFetch("/api/v1/catalog/composer-models", { signal: controller.signal, toast: false })
+        .then(async (response) => {
+          if (response.ok) {
+            const result: ComposerModelCatalog = await response.json()
+            if (!controller.signal.aborted) {
+              loaded = true
+              setCatalog(result)
+            }
+          } else if (!controller.signal.aborted && retryTimer === null) {
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null
+              loadCatalog()
+            }, 1500)
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted && retryTimer === null) {
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null
+              loadCatalog()
+            }, 1500)
+          }
+        })
+    }
+    const retryIfUnloaded = () => {
+      if (!loaded) loadCatalog()
+    }
+    loadCatalog()
+    window.addEventListener("focus", retryIfUnloaded)
+    window.addEventListener("online", retryIfUnloaded)
 
     const desktopModels = desktopBridge()?.models
     let unsubscribe: (() => void) | undefined
@@ -120,8 +144,11 @@ export function useComposerModels(): ComposerModelSelection {
 
     return () => {
       controller.abort()
+      if (retryTimer !== null) window.clearTimeout(retryTimer)
       window.removeEventListener("storage", restore)
       window.removeEventListener(modelChangedEvent, restore)
+      window.removeEventListener("focus", retryIfUnloaded)
+      window.removeEventListener("online", retryIfUnloaded)
       unsubscribe?.()
     }
   }, [])
@@ -165,7 +192,8 @@ export function useComposerModels(): ComposerModelSelection {
 
   const validCloud = Boolean(preference && catalog?.models.includes(preference))
   const validLocal = Boolean(preference && localModels.some((m) => m.id === preference))
-  const model = validCloud || validLocal ? preference : catalog?.default_model
+  const model =
+    validCloud || validLocal ? preference : (catalog?.default_model ?? localModels[0]?.id ?? null)
   const mediaModels = useMemo(
     () => resolveMediaModels(catalog, mediaPreferences),
     [catalog, mediaPreferences],

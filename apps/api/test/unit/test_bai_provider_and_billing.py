@@ -398,6 +398,7 @@ async def test_composer_models_with_and_without_bai_key(monkeypatch):
     # With BAI_API_KEY
     monkeypatch.setattr(settings, "bai_api_key", "sk-bai-test")
     res_on = await catalog.composer_models(db=None)
+    assert "deepseek-v4.1-flash" not in res_on["models"]
     for model in (
         "MiniMax-M4",
         "DeepSeek-Flash",
@@ -406,7 +407,6 @@ async def test_composer_models_with_and_without_bai_key(monkeypatch):
         "gpt-6.2-sol",
         "claude-opus-5.5",
         "claude-sonnet-5.5",
-        "deepseek-v4.1-flash",
     ):
         assert model in res_on["models"]
         assert model in res_on["output_usd_per_million"]

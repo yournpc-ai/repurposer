@@ -111,7 +111,6 @@ class Settings(BaseSettings):
         "gpt-6.2-sol",
         "claude-opus-5.5",
         "claude-sonnet-5.5",
-        "deepseek-v4.1-flash",
     )
     deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"
