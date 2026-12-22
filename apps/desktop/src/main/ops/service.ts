@@ -671,10 +671,11 @@ export class OpsService {
       }
     }
 
+    const clipboardText = formatClipboardText(pub)
     let copiedToClipboard = false
     if (this.copyText) {
       try {
-        this.copyText(formatClipboardText(pub))
+        this.copyText(clipboardText)
         copiedToClipboard = true
       } catch {
         copiedToClipboard = false
@@ -683,6 +684,10 @@ export class OpsService {
 
     const hasVideo = Boolean(pub.localVideoPath && this.fileExists(pub.localVideoPath))
     const hasCover = Boolean(pub.coverPath && this.fileExists(pub.coverPath))
+    const effectiveUploadUrl =
+      pub.platform === "x" && clipboardText
+        ? `https://x.com/intent/post?text=${encodeURIComponent(clipboardText.slice(0, 1800))}`
+        : spec.uploadUrl
 
     if (this.bridge.isConnected() && this.bridge.openPublishPrefill) {
       const videoMedia =
@@ -697,7 +702,7 @@ export class OpsService {
       try {
         const res = await this.bridge.openPublishPrefill({
           platform: pub.platform,
-          uploadUrl: spec.uploadUrl,
+          uploadUrl: effectiveUploadUrl,
           title: pub.title,
           body: pub.body,
           tags: pub.tags,
@@ -718,7 +723,7 @@ export class OpsService {
             platform: pub.platform,
             via: "extension",
             status: "prefilled",
-            uploadUrl: spec.uploadUrl,
+            uploadUrl: effectiveUploadUrl,
             copiedToClipboard,
             revealedFile: false,
             fileAttached: false,
@@ -732,17 +737,24 @@ export class OpsService {
         if (res.opened) {
           // Compliance: NEVER mark as "published" automatically. User must confirm after manual submit.
           this.store.patchPublication(pub.id, { status: "awaiting_user" })
+          const reportedFields = Array.isArray(res.fieldsFilled) ? res.fieldsFilled : []
+          const effectiveFields =
+            reportedFields.length > 0
+              ? reportedFields
+              : pub.platform === "x" && clipboardText
+                ? ["body"]
+                : []
           return {
             ok: true,
             publicationId: pub.id,
             platform: pub.platform,
             via: "extension",
             status: "awaiting_user",
-            uploadUrl: spec.uploadUrl,
+            uploadUrl: effectiveUploadUrl,
             copiedToClipboard,
             revealedFile: false,
             fileAttached: Boolean(res.fileAttached),
-            fieldsFilled: res.fieldsFilled ?? [],
+            fieldsFilled: effectiveFields,
           }
         }
       } catch {
@@ -750,7 +762,7 @@ export class OpsService {
       }
     }
 
-    this.openExternal?.(spec.uploadUrl)
+    this.openExternal?.(effectiveUploadUrl)
     let revealedFile = false
     if (hasVideo && pub.localVideoPath && this.revealInFinder) {
       this.revealInFinder(pub.localVideoPath)
@@ -765,11 +777,11 @@ export class OpsService {
       platform: pub.platform,
       via: "external",
       status: "prefilled",
-      uploadUrl: spec.uploadUrl,
+      uploadUrl: effectiveUploadUrl,
       copiedToClipboard,
       revealedFile,
       fileAttached: false,
-      fieldsFilled: [],
+      fieldsFilled: pub.platform === "x" && clipboardText ? ["body"] : [],
     }
   }
 

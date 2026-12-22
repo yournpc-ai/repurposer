@@ -148,16 +148,31 @@ export const xDriver = {
     if (composed) {
       // Prioritize the open compose modal dialog over the background timeline composer.
       const box =
+        document.querySelector('[role="dialog"] [data-testid="tweetTextarea_0"] [contenteditable="true"]') ||
         document.querySelector('[role="dialog"] [data-testid="tweetTextarea_0"][contenteditable="true"]') ||
+        document.querySelector('[role="dialog"] [role="textbox"][contenteditable="true"]') ||
         document.querySelector('[role="dialog"] [role="textbox"][data-testid*="tweetTextarea"]') ||
+        document.querySelector('[data-testid="tweetTextarea_0"] [contenteditable="true"]') ||
         document.querySelector('[data-testid="tweetTextarea_0"][contenteditable="true"]') ||
         document.querySelector('[role="textbox"][data-testid*="tweetTextarea"]')
       if (box) {
         const existing = (box.textContent || "").trim()
-        if (existing && existing.includes(composed.slice(0, Math.min(12, composed.length)))) {
+        const probe = composed.slice(0, Math.min(8, composed.length))
+        if (existing && (existing.includes(probe) || existing.length >= Math.min(20, composed.length))) {
           fieldsFilled.push("body")
         } else {
+          box.click()
           box.focus()
+          try {
+            const sel = window.getSelection()
+            const range = document.createRange()
+            range.selectNodeContents(box)
+            range.collapse(false)
+            sel?.removeAllRanges()
+            sel?.addRange(range)
+          } catch {
+            // ignore selection errors
+          }
           let inserted = false
           try {
             const dt = new DataTransfer()
@@ -168,11 +183,23 @@ export const xDriver = {
               clipboardData: dt,
             })
             box.dispatchEvent(pasteEv)
-            inserted = (box.textContent || "").includes(composed.slice(0, Math.min(8, composed.length)))
+            inserted = (box.textContent || "").includes(probe)
           } catch {
             inserted = false
           }
           if (!inserted) {
+            try {
+              box.dispatchEvent(
+                new InputEvent("beforeinput", {
+                  bubbles: true,
+                  cancelable: true,
+                  inputType: "insertText",
+                  data: composed,
+                }),
+              )
+            } catch {
+              // ignore
+            }
             document.execCommand("insertText", false, composed)
             box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: composed }))
           }

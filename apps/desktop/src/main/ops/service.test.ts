@@ -230,6 +230,27 @@ test("launchPublishPrefill handles needsLogin/captchaDetected cleanly without ma
   assert.equal(store.getPublication(pub.id)?.status, "prefilled")
 })
 
+test("launchPublishPrefill uses native X intent URL with prefilled text", async () => {
+  let seenUrl = ""
+  const { service } = createEnv({
+    openPublishPrefill: async (params) => {
+      seenUrl = params.uploadUrl
+      return { opened: true, fileAttached: false, fieldsFilled: [] }
+    },
+  })
+  const pub = service.upsertPublication({
+    platform: "x",
+    title: "Launch Day",
+    body: "Cut a 60s promo in 10 minutes",
+    tags: ["AIvideo"],
+  })
+  const result = await service.launchPublishPrefill(pub.id)
+  assert.equal(result.ok, true)
+  assert.ok(seenUrl.startsWith("https://x.com/intent/post?text="))
+  assert.ok(decodeURIComponent(seenUrl).includes("Cut a 60s promo in 10 minutes"))
+  assert.deepEqual(result.fieldsFilled, ["body"])
+})
+
 test("syncCreatorMetrics matches by URL or title, auto-imports unmatched works, and getOverview builds weeklyDigest", async () => {
   const { service, store } = createEnv({
     readCreatorMetrics: async () => ({

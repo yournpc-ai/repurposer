@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Rookie Browser Companion",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Connects your logged-in Chrome (8 global & CN creator platforms) locally to Rookie Desktop for read-only scouting, creator metrics, and L1 publish prefill handoff. Never auto-clicks publish or send. Cookies never leave Chrome.",
   "permissions": [
     "tabs",
