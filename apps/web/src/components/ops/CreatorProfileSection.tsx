@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
-import { Badge } from "@/components/ui/badge-clean"
 import { StudioSidePanelPortal } from "@/components/StudioSidePanelContext"
+import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
-import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card-clean"
 import { Checkbox } from "@/components/ui/checkbox-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
@@ -16,10 +15,13 @@ import {
   Lock,
   Pencil,
   Plus,
+  Sparkles,
   Trash2,
   TriangleAlert,
+  Type,
   User,
 } from "@/components/ui/icons"
+import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Switch } from "@/components/ui/switch-clean"
 import { TextArea } from "@/components/ui/text-area-clean"
 import { TextField } from "@/components/ui/text-field-clean"
@@ -51,28 +53,41 @@ interface ProfileFormState {
   isDefault: boolean
 }
 
-interface GuardrailFlags {
-  aiDisclosure: boolean
-  lengthLimit: boolean
-  noHype: boolean
+type GuardrailRuleId = "humanPublish" | "aiDisclosure" | "lengthLimit" | "noHype"
+type ToggleableRuleId = Exclude<GuardrailRuleId, "humanPublish">
+type GuardrailMode = "enforce" | "monitor"
+
+interface GuardrailRuleSetting {
+  on: boolean
+  mode: GuardrailMode
 }
+
+type GuardrailSettingsMap = Record<ToggleableRuleId, GuardrailRuleSetting>
 
 interface GuardrailIssue {
   id: string
+  ruleId: ToggleableRuleId
+  mode: GuardrailMode
   severity: "danger" | "warning"
   message: string
+  match?: string
 }
+
+type SelectionState =
+  | { kind: "rule"; id: GuardrailRuleId }
+  | { kind: "profile"; id: string }
 
 const GUARDRAILS_STORAGE_KEY = "rookie.ops.guardrails.v1"
 
-const DEFAULT_GUARDRAILS: GuardrailFlags = {
-  aiDisclosure: true,
-  lengthLimit: true,
-  noHype: true,
+const DEFAULT_GUARDRAILS: GuardrailSettingsMap = {
+  aiDisclosure: { on: true, mode: "enforce" },
+  lengthLimit: { on: true, mode: "enforce" },
+  noHype: { on: true, mode: "enforce" },
 }
 
 const HYPE_PATTERN = /100%|绝对第一|全网最强|guaranteed|best ever|必火/gi
-const AI_DISCLOSURE_PATTERN = /ai[\s-]*(generated|assisted|created|创作|生成|声明|标注)|aigc|人工智能/i
+const AI_DISCLOSURE_PATTERN =
+  /ai[\s-]*(generated|assisted|created|创作|生成|声明|标注)|aigc|人工智能/i
 
 const DEFAULT_FORM: ProfileFormState = {
   name: "",
@@ -85,29 +100,81 @@ const DEFAULT_FORM: ProfileFormState = {
   isDefault: false,
 }
 
-function loadGuardrails(): GuardrailFlags {
+const ROW_DIVIDER_CLASS =
+  "relative rounded-[10px] transition-colors [&:not(:first-child)]:before:pointer-events-none [&:not(:first-child)]:before:absolute [&:not(:first-child)]:before:top-0 [&:not(:first-child)]:before:right-2.5 [&:not(:first-child)]:before:left-2.5 [&:not(:first-child)]:before:h-px [&:not(:first-child)]:before:bg-border/45 [&:not(:first-child)]:before:transition-opacity [&:hover]:before:opacity-0 [&[data-open=true]]:before:opacity-0 [&:hover+*]:before:opacity-0 [&[data-open=true]+*]:before:opacity-0"
+
+const ICON_TILE_CLASS =
+  "grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_1px_1.5px_rgba(0,0,0,0.35)]"
+
+const ICON_TILE_LG_CLASS =
+  "grid size-[26px] shrink-0 place-items-center rounded-[7px] bg-background text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_1px_1.5px_rgba(0,0,0,0.35)]"
+
+function parseStoredRule(
+  raw: unknown,
+  fallback: GuardrailRuleSetting,
+): GuardrailRuleSetting {
+  // Backward compatibility with legacy boolean flags
+  if (typeof raw === "boolean") {
+    return { on: raw, mode: "enforce" }
+  }
+  if (raw && typeof raw === "object") {
+    const obj = raw as { on?: unknown; mode?: unknown }
+    return {
+      on: typeof obj.on === "boolean" ? obj.on : fallback.on,
+      mode: obj.mode === "monitor" || obj.mode === "enforce" ? obj.mode : fallback.mode,
+    }
+  }
+  return fallback
+}
+
+function loadGuardrails(): GuardrailSettingsMap {
   if (typeof window === "undefined") return DEFAULT_GUARDRAILS
   try {
     const raw = window.localStorage.getItem(GUARDRAILS_STORAGE_KEY)
     if (!raw) return DEFAULT_GUARDRAILS
-    const parsed = JSON.parse(raw) as Partial<GuardrailFlags>
+    const parsed = JSON.parse(raw) as Record<string, unknown>
     return {
-      aiDisclosure:
-        typeof parsed.aiDisclosure === "boolean"
-          ? parsed.aiDisclosure
-          : DEFAULT_GUARDRAILS.aiDisclosure,
-      lengthLimit:
-        typeof parsed.lengthLimit === "boolean"
-          ? parsed.lengthLimit
-          : DEFAULT_GUARDRAILS.lengthLimit,
-      noHype:
-        typeof parsed.noHype === "boolean"
-          ? parsed.noHype
-          : DEFAULT_GUARDRAILS.noHype,
+      aiDisclosure: parseStoredRule(parsed.aiDisclosure, DEFAULT_GUARDRAILS.aiDisclosure),
+      lengthLimit: parseStoredRule(parsed.lengthLimit, DEFAULT_GUARDRAILS.lengthLimit),
+      noHype: parseStoredRule(parsed.noHype, DEFAULT_GUARDRAILS.noHype),
     }
   } catch {
     return DEFAULT_GUARDRAILS
   }
+}
+
+function HighlightedMessage({
+  message,
+  match,
+  severity,
+  isMonitor,
+}: {
+  message: string
+  match?: string
+  severity: "danger" | "warning"
+  isMonitor: boolean
+}): ReactNode {
+  if (!match) return message
+  const idx = message.indexOf(match)
+  if (idx < 0) return message
+  return (
+    <>
+      {message.slice(0, idx)}
+      <mark
+        className={cn(
+          "rounded-[3px] px-0.5 font-medium text-inherit",
+          isMonitor
+            ? "bg-foreground/[0.08]"
+            : severity === "danger"
+              ? "bg-red-500/15 text-red-700 dark:text-red-300"
+              : "bg-amber-500/20 text-amber-800 dark:text-amber-200",
+        )}
+      >
+        {match}
+      </mark>
+      {message.slice(idx + match.length)}
+    </>
+  )
 }
 
 export function CreatorProfileSection({
@@ -119,9 +186,12 @@ export function CreatorProfileSection({
   const { t, i18n } = useTranslation()
   const isZh = i18n.language.startsWith("zh")
 
-  const [guardrails, setGuardrails] = useState<GuardrailFlags>(() => loadGuardrails())
+  const [guardrails, setGuardrails] = useState<GuardrailSettingsMap>(() => loadGuardrails())
   const [testCopy, setTestCopy] = useState("")
-  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null)
+  const [selection, setSelection] = useState<SelectionState>({
+    kind: "rule",
+    id: "humanPublish",
+  })
 
   const [modalOpen, setModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -137,21 +207,108 @@ export function CreatorProfileSection({
     }
   }, [guardrails])
 
-  const effectiveSelectedProfileId = useMemo(() => {
-    if (profiles.length === 0) return null
-    if (selectedProfileId && profiles.some((p) => p.id === selectedProfileId)) {
-      return selectedProfileId
+  const selectedProfile = useMemo(() => {
+    if (selection.kind === "profile") {
+      const matched = profiles.find((p) => p.id === selection.id)
+      if (matched) return matched
     }
-    if (activeProfileId && profiles.some((p) => p.id === activeProfileId)) {
-      return activeProfileId
+    if (activeProfileId) {
+      const matched = profiles.find((p) => p.id === activeProfileId)
+      if (matched) return matched
     }
-    return (profiles.find((p) => p.isDefault) ?? profiles[0])!.id
-  }, [activeProfileId, profiles, selectedProfileId])
+    return profiles.find((p) => p.isDefault) ?? profiles[0] ?? null
+  }, [activeProfileId, profiles, selection])
 
-  const selectedProfile = useMemo(
-    () => profiles.find((p) => p.id === effectiveSelectedProfileId) ?? null,
-    [effectiveSelectedProfileId, profiles],
+  const effectiveSelection: SelectionState = useMemo(() => {
+    if (selection.kind === "rule") return selection
+    if (profiles.some((p) => p.id === selection.id)) return selection
+    return { kind: "rule", id: "humanPublish" }
+  }, [profiles, selection])
+
+  const rules = useMemo(
+    () => [
+      {
+        id: "humanPublish" as const,
+        locked: true,
+        on: true,
+        mode: "enforce" as GuardrailMode,
+        name: t("ops.profiles.ruleHumanPublishName"),
+        desc: t("ops.profiles.ruleHumanPublishDesc"),
+        condition: isZh ? "任意平台点击最终发布 / 发送" : "Any final Publish / Send action",
+        action: isZh ? "仅预填充内容，必须由本人点击发布" : "Pre-fill only — hold for manual click",
+        icon: <Lock className="size-3.5 text-emerald-600 dark:text-emerald-400" />,
+      },
+      {
+        id: "aiDisclosure" as const,
+        locked: false,
+        on: guardrails.aiDisclosure.on,
+        mode: guardrails.aiDisclosure.mode,
+        name: t("ops.profiles.ruleAiDisclosureName"),
+        desc: t("ops.profiles.ruleAiDisclosureDesc"),
+        condition: isZh ? "生成发布包且未包含 AI 辅助标注" : "Publish pack lacks AI-assisted label",
+        action: isZh ? "自动启用标注并在检测中提示" : "Enable disclosure label & flag drafts",
+        icon: <Sparkles className="size-3.5" />,
+      },
+      {
+        id: "lengthLimit" as const,
+        locked: false,
+        on: guardrails.lengthLimit.on,
+        mode: guardrails.lengthLimit.mode,
+        name: t("ops.profiles.ruleLengthLimitName"),
+        desc: t("ops.profiles.ruleLengthLimitDesc"),
+        condition: isZh ? "首行标题超过平台字数上限" : "Title or copy exceeds channel cap",
+        action: isZh ? "超出 16 / 20 / 30 / 280 字时提示" : "Flag caps (16 / 20 / 30 / 280 chars)",
+        icon: <Type className="size-3.5" />,
+      },
+      {
+        id: "noHype" as const,
+        locked: false,
+        on: guardrails.noHype.on,
+        mode: guardrails.noHype.mode,
+        name: t("ops.profiles.ruleNoHypeName"),
+        desc: t("ops.profiles.ruleNoHypeDesc"),
+        condition: isZh ? "出现绝对化承诺词（100%、必火等）" : "Matches hype claims (100%, guaranteed…)",
+        action: isZh ? "标记夸张表述供发布前修改" : "Highlight exaggerated claims before publish",
+        icon: (
+          <TriangleAlert
+            className={cn(
+              "size-3.5",
+              guardrails.noHype.on &&
+                guardrails.noHype.mode === "enforce" &&
+                "text-amber-600 dark:text-amber-400",
+            )}
+          />
+        ),
+      },
+    ],
+    [guardrails, isZh, t],
   )
+
+  const selectedRule =
+    effectiveSelection.kind === "rule"
+      ? rules.find((r) => r.id === effectiveSelection.id) ?? rules[0]!
+      : null
+
+  const summary = useMemo(() => {
+    const hardLock = 1
+    let enforced = 0
+    let monitor = 0
+    let off = 0
+    for (const key of ["aiDisclosure", "lengthLimit", "noHype"] as const) {
+      const rule = guardrails[key]
+      if (!rule.on) off += 1
+      else if (rule.mode === "enforce") enforced += 1
+      else monitor += 1
+    }
+    return {
+      total: 4,
+      active: hardLock + enforced + monitor,
+      hardLock,
+      enforced,
+      monitor,
+      off,
+    }
+  }, [guardrails])
 
   const guardrailIssues = useMemo<GuardrailIssue[]>(() => {
     const trimmed = testCopy.trim()
@@ -159,10 +316,13 @@ export function CreatorProfileSection({
     const issues: GuardrailIssue[] = []
     const firstLine = trimmed.split(/\r?\n/)[0]?.trim() ?? ""
 
-    if (guardrails.lengthLimit) {
+    if (guardrails.lengthLimit.on) {
+      const mode = guardrails.lengthLimit.mode
       if (firstLine.length > 16) {
         issues.push({
           id: "len-channels",
+          ruleId: "lengthLimit",
+          mode,
           severity: "warning",
           message: isZh
             ? `首行标题 ${firstLine.length} 字，超出视频号 16 字上限`
@@ -172,6 +332,8 @@ export function CreatorProfileSection({
       if (firstLine.length > 20) {
         issues.push({
           id: "len-xhs",
+          ruleId: "lengthLimit",
+          mode,
           severity: "warning",
           message: isZh
             ? `首行标题 ${firstLine.length} 字，超出小红书 20 字上限`
@@ -181,6 +343,8 @@ export function CreatorProfileSection({
       if (firstLine.length > 30) {
         issues.push({
           id: "len-douyin",
+          ruleId: "lengthLimit",
+          mode,
           severity: "danger",
           message: isZh
             ? `首行标题 ${firstLine.length} 字，超出抖音 30 字上限`
@@ -190,6 +354,8 @@ export function CreatorProfileSection({
       if (trimmed.length > 280) {
         issues.push({
           id: "len-x",
+          ruleId: "lengthLimit",
+          mode,
           severity: "warning",
           message: isZh
             ? `全文 ${trimmed.length} 字，超出 X 280 字符上限`
@@ -198,22 +364,28 @@ export function CreatorProfileSection({
       }
     }
 
-    if (guardrails.noHype) {
+    if (guardrails.noHype.on) {
       const matches = Array.from(new Set(trimmed.match(HYPE_PATTERN) ?? []))
       if (matches.length > 0) {
+        const joined = matches.join(isZh ? "、" : ", ")
         issues.push({
           id: "no-hype",
+          ruleId: "noHype",
+          mode: guardrails.noHype.mode,
           severity: "danger",
+          match: matches[0],
           message: isZh
-            ? `检测到夸张承诺词：${matches.join("、")}`
-            : `Exaggerated claim detected: ${matches.join(", ")}.`,
+            ? `检测到夸张承诺词：${joined}`
+            : `Exaggerated claim detected: ${joined}.`,
         })
       }
     }
 
-    if (guardrails.aiDisclosure && !AI_DISCLOSURE_PATTERN.test(trimmed)) {
+    if (guardrails.aiDisclosure.on && !AI_DISCLOSURE_PATTERN.test(trimmed)) {
       issues.push({
         id: "ai-disclosure",
+        ruleId: "aiDisclosure",
+        mode: guardrails.aiDisclosure.mode,
         severity: "warning",
         message: isZh
           ? "未检测到 AI 辅助创作声明，建议在发布包中保留标注"
@@ -223,6 +395,16 @@ export function CreatorProfileSection({
 
     return issues
   }, [guardrails, isZh, testCopy])
+
+  const enforcedIssues = guardrailIssues.filter((i) => i.mode === "enforce")
+  const hasEnforcedDanger = enforcedIssues.some((i) => i.severity === "danger")
+
+  const updateRule = (id: ToggleableRuleId, patch: Partial<GuardrailRuleSetting>) => {
+    setGuardrails((prev) => ({
+      ...prev,
+      [id]: { ...prev[id], ...patch },
+    }))
+  }
 
   const openCreateModal = () => {
     setForm({ ...DEFAULT_FORM, isDefault: profiles.length === 0 })
@@ -311,125 +493,225 @@ export function CreatorProfileSection({
     }
   }
 
-  const toggleableRules: Array<{
-    key: keyof GuardrailFlags
-    name: string
-    desc: string
-  }> = [
-    {
-      key: "aiDisclosure",
-      name: t("ops.profiles.ruleAiDisclosureName"),
-      desc: t("ops.profiles.ruleAiDisclosureDesc"),
-    },
-    {
-      key: "lengthLimit",
-      name: t("ops.profiles.ruleLengthLimitName"),
-      desc: t("ops.profiles.ruleLengthLimitDesc"),
-    },
-    {
-      key: "noHype",
-      name: t("ops.profiles.ruleNoHypeName"),
-      desc: t("ops.profiles.ruleNoHypeDesc"),
-    },
-  ]
-
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-      {/* Center Pane: Publishing Guardrails + Creator Profiles */}
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-5">
-        {/* 1. Publishing Guardrails (agent-guardrails inspired) */}
-        <section className="flex flex-col gap-3">
-          <div className="min-w-0">
-            <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
-              {t("ops.profiles.guardrailsTitle")}
-            </h2>
-            <p className="mt-0.5 text-[13px] text-muted-foreground">
-              {t("ops.profiles.guardrailsDesc")}
-            </p>
-          </div>
-
-          <Card className="divide-y divide-subtle overflow-hidden p-0">
-            {/* Hard Lock Rule: Human-in-the-loop */}
-            <div className="flex items-start justify-between gap-4 px-4 py-3.5">
-              <div className="flex min-w-0 items-start gap-2.5">
-                <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                  <Lock className="size-3.5" />
+      {/* Center Pane: Flat agent-guardrails screen (zero Card boxes) */}
+      <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto px-5 pt-4 pb-10">
+        {/* 1. Guardrails Summary Bar (.ui-agd-sum) */}
+        <section className="flex flex-col gap-4">
+          <div className="grid gap-2.5 px-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                <h2 className="text-[13px] font-medium leading-5 text-foreground">
+                  {t("ops.profiles.guardrailsTitle")}
+                </h2>
+                <span className="text-[13px] text-muted-foreground tabular-nums">
+                  <strong className="font-medium text-foreground">
+                    {summary.active}
+                  </strong>
+                  {" / "}
+                  {summary.total} {isZh ? "条规则运行中" : "active"}
                 </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[13px] font-semibold text-foreground">
-                      {t("ops.profiles.ruleHumanPublishName")}
-                    </span>
-                    <Badge tone="success" dot>
-                      {t("ops.profiles.guardrailsLocked")}
-                    </Badge>
-                  </div>
-                  <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-                    {t("ops.profiles.ruleHumanPublishDesc")}
-                  </p>
-                </div>
               </div>
-              <Switch
-                size="sm"
-                aria-label={t("ops.profiles.ruleHumanPublishName")}
-                checked={true}
-                disabled
-              />
+              <span className="text-[12px] text-muted-foreground">
+                {t("ops.profiles.guardrailsDesc")}
+              </span>
             </div>
 
-            {/* Toggleable Guardrail Rules */}
-            {toggleableRules.map((rule) => {
-              const enabled = guardrails[rule.key]
-              return (
-                <div
-                  key={rule.key}
-                  className="flex items-start justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-muted/20"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[13px] font-semibold text-foreground">
-                        {rule.name}
-                      </span>
-                      <Badge tone={enabled ? "info" : "neutral"} dot>
-                        {enabled
-                          ? t("ops.profiles.guardrailsEnforced")
-                          : t("ops.profiles.guardrailsMonitor")}
-                      </Badge>
+            <div
+              className="flex h-1.5 gap-[2px] overflow-hidden rounded-[3px] bg-foreground/[0.04]"
+              aria-hidden="true"
+            >
+              <span
+                className="min-w-[2px] rounded-[1.5px] bg-emerald-600/85 transition-all duration-500 dark:bg-emerald-400/85"
+                style={{ flexGrow: summary.hardLock, flexBasis: 0 }}
+              />
+              {summary.enforced > 0 ? (
+                <span
+                  className="min-w-[2px] rounded-[1.5px] bg-foreground/[0.45] transition-all duration-500"
+                  style={{ flexGrow: summary.enforced, flexBasis: 0 }}
+                />
+              ) : null}
+              {summary.monitor > 0 ? (
+                <span
+                  className="min-w-[2px] rounded-[1.5px] bg-foreground/[0.16] transition-all duration-500"
+                  style={{ flexGrow: summary.monitor, flexBasis: 0 }}
+                />
+              ) : null}
+              {summary.off > 0 ? (
+                <span
+                  className="min-w-[2px] rounded-[1.5px] bg-foreground/[0.06] transition-all duration-500"
+                  style={{ flexGrow: summary.off, flexBasis: 0 }}
+                />
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-[2px] bg-emerald-600/85 dark:bg-emerald-400/85"
+                />
+                <span className="text-foreground tabular-nums">{summary.hardLock}</span>
+                <span>{t("ops.profiles.guardrailsLocked")}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-[2px] bg-foreground/[0.45]"
+                />
+                <span className="text-foreground tabular-nums">{summary.enforced}</span>
+                <span>{t("ops.profiles.guardrailsEnforced")}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-[2px] bg-foreground/[0.18]"
+                />
+                <span className="text-foreground tabular-nums">{summary.monitor}</span>
+                <span>{t("ops.profiles.guardrailsMonitor")}</span>
+              </span>
+            </div>
+          </div>
+
+          {/* Flat Guardrails Rule Rows */}
+          <div className="flex flex-col">
+            <div
+              aria-hidden="true"
+              className="grid h-7 grid-cols-[minmax(0,1fr)_96px_92px_48px] items-center gap-3 px-2.5 text-[11.5px] text-muted-foreground/70"
+            >
+              <span>{isZh ? "规则" : "Rule"}</span>
+              <span>{isZh ? "模式" : "Mode"}</span>
+              <span>{isZh ? "状态" : "Status"}</span>
+              <span className="text-right">{isZh ? "启用" : "On"}</span>
+            </div>
+
+            <div className="flex flex-col">
+              {rules.map((rule) => {
+                const isSelected =
+                  effectiveSelection.kind === "rule" && effectiveSelection.id === rule.id
+                return (
+                  <div
+                    key={rule.id}
+                    role="button"
+                    tabIndex={0}
+                    data-open={isSelected || undefined}
+                    aria-pressed={isSelected}
+                    onClick={() => setSelection({ kind: "rule", id: rule.id })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault()
+                        setSelection({ kind: "rule", id: rule.id })
+                      }
+                    }}
+                    className={cn(
+                      ROW_DIVIDER_CLASS,
+                      "grid min-h-[56px] cursor-pointer grid-cols-[minmax(0,1fr)_96px_92px_48px] items-center gap-3 px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
+                      isSelected
+                        ? "bg-foreground/[0.05]"
+                        : "hover:bg-foreground/[0.03]",
+                    )}
+                  >
+                    {/* Col 1: Icon tile + Name + Desc */}
+                    <div
+                      className={cn(
+                        "flex min-w-0 items-center gap-2.5 transition-opacity",
+                        !rule.on && "opacity-45",
+                      )}
+                    >
+                      <span className={ICON_TILE_CLASS}>{rule.icon}</span>
+                      <div className="grid min-w-0 gap-[1px]">
+                        <span className="truncate text-[13px] font-medium leading-[18px] text-foreground">
+                          {rule.name}
+                        </span>
+                        <span className="truncate text-[12px] leading-4 text-muted-foreground">
+                          {rule.desc}
+                        </span>
+                      </div>
                     </div>
-                    <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-                      {rule.desc}
-                    </p>
+
+                    {/* Col 2: Mode pill */}
+                    <div
+                      className={cn(
+                        "flex items-center transition-opacity",
+                        !rule.on && "opacity-45",
+                      )}
+                    >
+                      {rule.locked ? (
+                        <span className="inline-flex h-5 items-center rounded-[6px] bg-emerald-500/12 px-1.5 text-[11.5px] font-medium whitespace-nowrap text-emerald-700 dark:text-emerald-400">
+                          {t("ops.profiles.guardrailsLocked")}
+                        </span>
+                      ) : rule.mode === "enforce" ? (
+                        <span className="inline-flex h-5 items-center rounded-[6px] bg-foreground/[0.06] px-1.5 text-[11.5px] font-medium whitespace-nowrap text-foreground/85">
+                          {t("ops.profiles.guardrailsEnforced")}
+                        </span>
+                      ) : (
+                        <span className="inline-flex h-5 items-center rounded-[6px] px-1.5 text-[11.5px] font-medium whitespace-nowrap text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]">
+                          {t("ops.profiles.guardrailsMonitor")}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Col 3: Status */}
+                    <div
+                      className={cn(
+                        "flex items-center transition-opacity",
+                        !rule.on && "opacity-45",
+                      )}
+                    >
+                      {rule.locked ? (
+                        <Badge tone="success" dot>
+                          {isZh ? "锁定" : "Locked"}
+                        </Badge>
+                      ) : rule.on ? (
+                        <span className="text-[12px] text-foreground/80">
+                          {isZh ? "运行中" : "Active"}
+                        </span>
+                      ) : (
+                        <span className="text-[12px] text-muted-foreground">
+                          {isZh ? "已关闭" : "Off"}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Col 4: Switch */}
+                    <div
+                      className="flex items-center justify-end"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <Switch
+                        size="sm"
+                        aria-label={rule.name}
+                        checked={rule.on}
+                        disabled={rule.locked}
+                        onChange={(e) => {
+                          if (rule.id !== "humanPublish") {
+                            updateRule(rule.id, { on: e.target.checked })
+                          }
+                        }}
+                      />
+                    </div>
                   </div>
-                  <Switch
-                    size="sm"
-                    aria-label={rule.name}
-                    checked={enabled}
-                    onChange={(e) =>
-                      setGuardrails((prev) => ({
-                        ...prev,
-                        [rule.key]: e.target.checked,
-                      }))
-                    }
-                  />
-                </div>
-              )
-            })}
-          </Card>
+                )
+              })}
+            </div>
+          </div>
         </section>
 
-        {/* 2. Creator Profiles */}
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+        {/* 2. Flat Creator Profiles Section */}
+        <section className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-2.5 pb-1">
             <div className="min-w-0">
-              <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
+              <h2 className="text-[13px] font-medium leading-5 text-foreground">
                 {t("ops.profiles.title")}
               </h2>
-              <p className="mt-0.5 text-[13px] text-muted-foreground">
+              <p className="text-[12px] text-muted-foreground">
                 {t("ops.profiles.desc")}
               </p>
             </div>
             <Button
-              variant="primary"
+              variant="secondary"
               size="sm"
               icon={<Plus className="size-3.5" />}
               onClick={openCreateModal}
@@ -440,6 +722,7 @@ export function CreatorProfileSection({
 
           {profiles.length === 0 ? (
             <EmptyState
+              bare
               icon={<User className="size-6" />}
               title={t("ops.profiles.emptyTitle")}
               text={t("ops.profiles.emptyText")}
@@ -455,113 +738,117 @@ export function CreatorProfileSection({
               }
             />
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="flex flex-col">
               {profiles.map((profile) => {
                 const isBuiltin = Boolean(
                   profile.isBuiltin || profile.id === "preset-rookie-growth",
                 )
-                const isSelected = effectiveSelectedProfileId === profile.id
+                const isSelected =
+                  effectiveSelection.kind === "profile" &&
+                  effectiveSelection.id === profile.id
+                const metaLine = [profile.niche, profile.targetAudience]
+                  .filter(Boolean)
+                  .join(" · ")
+
                 return (
-                  <Card
+                  <div
                     key={profile.id}
-                    interactive
-                    selected={isSelected}
-                    className="cursor-pointer"
-                    onClick={() => setSelectedProfileId(profile.id)}
+                    role="button"
+                    tabIndex={0}
+                    data-open={isSelected || undefined}
+                    aria-pressed={isSelected}
+                    onClick={() => setSelection({ kind: "profile", id: profile.id })}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault()
-                        setSelectedProfileId(profile.id)
+                        setSelection({ kind: "profile", id: profile.id })
                       }
                     }}
-                    tabIndex={0}
+                    className={cn(
+                      ROW_DIVIDER_CLASS,
+                      "flex min-h-[56px] cursor-pointer items-center justify-between gap-3 px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
+                      isSelected
+                        ? "bg-foreground/[0.05]"
+                        : "hover:bg-foreground/[0.03]",
+                    )}
                   >
-                    <CardHeader
-                      title={
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span>{profile.name}</span>
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span className={ICON_TILE_CLASS}>
+                        <User className="size-3.5" />
+                      </span>
+                      <div className="grid min-w-0 gap-[1px]">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="truncate text-[13px] font-medium leading-[18px] text-foreground">
+                            {profile.name}
+                          </span>
                           {isBuiltin ? (
-                            <Badge tone="purple">{t("ops.profiles.builtinBadge")}</Badge>
+                            <Badge tone="neutral">{t("ops.profiles.builtinBadge")}</Badge>
                           ) : null}
                           {profile.isDefault ? (
                             <Badge tone="success" dot>
                               {t("ops.profiles.defaultBadge")}
                             </Badge>
                           ) : null}
-                        </span>
-                      }
-                      description={profile.niche || undefined}
-                      action={
-                        <div className="flex items-center gap-1">
-                          <IconButton
-                            variant="ghost"
-                            size="sm"
-                            icon={<Pencil className="size-3.5" />}
-                            label={t("ops.profiles.editProfile")}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              openEditModal(profile)
-                            }}
-                          />
-                          {!isBuiltin ? (
-                            <IconButton
-                              variant="ghost"
-                              size="sm"
-                              disabled={busyId === profile.id}
-                              icon={<Trash2 className="size-3.5" />}
-                              label={t("common.delete")}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                void handleRemove(profile)
-                              }}
-                            />
-                          ) : null}
                         </div>
-                      }
-                    />
-
-                    <CardContent className="flex flex-col gap-2 text-[12px]">
-                      {profile.targetAudience ? (
-                        <p className="line-clamp-1 text-muted-foreground">
-                          <span className="font-medium text-foreground/80">
-                            {t("ops.profiles.audienceMeta")}:{" "}
+                        {metaLine ? (
+                          <span className="truncate text-[12px] leading-4 text-muted-foreground">
+                            {metaLine}
                           </span>
-                          {profile.targetAudience}
-                        </p>
-                      ) : null}
-                      {profile.primaryPlatforms.length > 0 ? (
-                        <div className="flex flex-wrap gap-1.5">
-                          {profile.primaryPlatforms.slice(0, 4).map((pid) => (
-                            <Badge key={pid} tone="info">
-                              {t(`ops.platforms.${pid}`)}
-                            </Badge>
-                          ))}
-                          {profile.primaryPlatforms.length > 4 ? (
-                            <Badge tone="neutral">
-                              {`+${profile.primaryPlatforms.length - 4}`}
-                            </Badge>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </CardContent>
+                        ) : null}
+                      </div>
+                    </div>
 
-                    {!profile.isDefault ? (
-                      <CardFooter className="flex items-center justify-end gap-2">
+                    <div className="hidden shrink-0 items-center gap-1 sm:flex">
+                      {profile.primaryPlatforms.slice(0, 3).map((pid) => (
+                        <span
+                          key={pid}
+                          className="inline-flex h-5 items-center rounded-[6px] bg-foreground/[0.045] px-1.5 text-[11px] text-muted-foreground"
+                        >
+                          {t(`ops.platforms.${pid}`)}
+                        </span>
+                      ))}
+                      {profile.primaryPlatforms.length > 3 ? (
+                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                          {`+${profile.primaryPlatforms.length - 3}`}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div
+                      className="flex shrink-0 items-center gap-1"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      {!profile.isDefault ? (
                         <Button
-                          variant="secondary"
+                          variant="ghost"
                           size="sm"
                           loading={busyId === profile.id}
                           icon={<Check className="size-3.5" />}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void handleSetDefault(profile)
-                          }}
+                          onClick={() => void handleSetDefault(profile)}
                         >
                           {t("ops.profiles.setDefault")}
                         </Button>
-                      </CardFooter>
-                    ) : null}
-                  </Card>
+                      ) : null}
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        icon={<Pencil className="size-3.5" />}
+                        label={t("ops.profiles.editProfile")}
+                        onClick={() => openEditModal(profile)}
+                      />
+                      {!isBuiltin ? (
+                        <IconButton
+                          variant="ghost"
+                          size="sm"
+                          disabled={busyId === profile.id}
+                          icon={<Trash2 className="size-3.5" />}
+                          label={t("common.delete")}
+                          onClick={() => void handleRemove(profile)}
+                        />
+                      ) : null}
+                    </div>
+                  </div>
                 )
               })}
             </div>
@@ -569,143 +856,188 @@ export function CreatorProfileSection({
         </section>
       </div>
 
-      {/* Right Persistent Inspector: Live Copy Guardrail Tester + Profile Inspector */}
+      {/* Right Persistent Flat Sidebar (zero Card boxes) */}
       <StudioSidePanelPortal fallbackClassName="lg:w-[400px] xl:w-[430px]">
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-          {/* 1. Live Copy Guardrail Tester */}
-          <Card className="flex shrink-0 flex-col gap-3">
-            <CardHeader
-              title={t("ops.profiles.testerTitle")}
-              description={t("ops.profiles.testerDesc")}
-            />
-            <CardContent className="flex flex-col gap-3">
-              <TextArea
-                placeholder={t("ops.profiles.testerPlaceholder")}
-                minRows={3}
-                maxRows={8}
-                value={testCopy}
-                onChange={(e) => setTestCopy(e.target.value)}
-              />
-
-              {testCopy.trim() ? (
-                guardrailIssues.length === 0 ? (
-                  <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2">
-                    <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <Badge tone="success" dot>
-                      {t("ops.profiles.testerPass")}
-                    </Badge>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center gap-2">
-                      <TriangleAlert className="size-3.5 text-amber-500" />
-                      <Badge
-                        tone={
-                          guardrailIssues.some((i) => i.severity === "danger")
-                            ? "danger"
-                            : "warning"
-                        }
-                        dot
-                      >
-                        {t("ops.profiles.testerWarnings", {
-                          count: guardrailIssues.length,
-                        })}
-                      </Badge>
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      {guardrailIssues.map((issue) => (
-                        <div
-                          key={issue.id}
-                          className={cn(
-                            "rounded-lg border px-2.5 py-2 text-[12px] leading-snug",
-                            issue.severity === "danger"
-                              ? "border-destructive/30 bg-destructive/[0.05] text-foreground"
-                              : "border-amber-500/30 bg-amber-500/[0.06] text-foreground/90",
-                          )}
-                        >
-                          {issue.message}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )
-              ) : null}
-            </CardContent>
-          </Card>
-
-          {/* 2. Selected Profile Inspector Card */}
-          {selectedProfile ? (
-            <Card className="flex shrink-0 flex-col gap-3">
-              <CardHeader
-                title={selectedProfile.name}
-                description={selectedProfile.niche || undefined}
-                action={
-                  <Button
-                    variant="secondary"
+        <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-5 py-4">
+          {/* Selected Rule Inspector */}
+          {selectedRule ? (
+            <div className="flex flex-col gap-5">
+              <div className="flex items-start gap-2.5">
+                <span className={cn(ICON_TILE_LG_CLASS, "mt-0.5")}>
+                  {selectedRule.icon}
+                </span>
+                <div className="grid min-w-0 flex-1 gap-0.5">
+                  <h2 className="text-[13px] font-medium leading-5 text-foreground">
+                    {selectedRule.name}
+                  </h2>
+                  <p className="text-[12px] leading-4 text-muted-foreground">
+                    {selectedRule.desc}
+                  </p>
+                </div>
+                <div className="shrink-0 pt-0.5">
+                  <Switch
                     size="sm"
-                    icon={<Pencil className="size-3.5" />}
-                    onClick={() => openEditModal(selectedProfile)}
-                  >
-                    {t("ops.profiles.editProfile")}
-                  </Button>
-                }
-              />
-              <CardContent className="flex flex-col gap-3 text-[12.5px]">
-                {selectedProfile.targetAudience ? (
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      {t("ops.profiles.audienceMeta")}
-                    </p>
-                    <p className="mt-1 leading-relaxed text-foreground/90">
-                      {selectedProfile.targetAudience}
-                    </p>
+                    aria-label={selectedRule.name}
+                    checked={selectedRule.on}
+                    disabled={selectedRule.locked}
+                    onChange={(e) => {
+                      if (selectedRule.id !== "humanPublish") {
+                        updateRule(selectedRule.id, { on: e.target.checked })
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+
+              <dl className="grid grid-cols-[76px_minmax(0,1fr)] items-start gap-y-2.5 text-[12.5px] leading-5">
+                <dt className="text-muted-foreground">
+                  {isZh ? "触发条件" : "Condition"}
+                </dt>
+                <dd className="text-foreground">{selectedRule.condition}</dd>
+
+                <dt className="text-muted-foreground">
+                  {isZh ? "执行动作" : "Action"}
+                </dt>
+                <dd className="text-foreground">{selectedRule.action}</dd>
+
+                <dt className="pt-0.5 text-muted-foreground">
+                  {isZh ? "运行模式" : "Mode"}
+                </dt>
+                <dd className="flex flex-col gap-1.5">
+                  {selectedRule.locked ? (
+                    <span className="inline-flex h-5 w-fit items-center rounded-[6px] bg-emerald-500/12 px-1.5 text-[11.5px] font-medium text-emerald-700 dark:text-emerald-400">
+                      {t("ops.profiles.guardrailsLocked")}
+                    </span>
+                  ) : (
+                    <SegmentedControl<GuardrailMode>
+                      size="sm"
+                      variant="tray"
+                      value={selectedRule.mode}
+                      onChange={(nextMode) => {
+                        if (selectedRule.id !== "humanPublish") {
+                          updateRule(selectedRule.id, { mode: nextMode })
+                        }
+                      }}
+                      options={[
+                        {
+                          value: "enforce",
+                          label: t("ops.profiles.guardrailsEnforced"),
+                        },
+                        {
+                          value: "monitor",
+                          label: t("ops.profiles.guardrailsMonitor"),
+                        },
+                      ]}
+                    />
+                  )}
+                </dd>
+              </dl>
+            </div>
+          ) : selectedProfile ? (
+            /* Selected Profile Inspector */
+            <div className="flex flex-col gap-5">
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <span className={cn(ICON_TILE_LG_CLASS, "mt-0.5")}>
+                    <User className="size-3.5" />
+                  </span>
+                  <div className="grid min-w-0 gap-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h2 className="truncate text-[13px] font-medium leading-5 text-foreground">
+                        {selectedProfile.name}
+                      </h2>
+                      {selectedProfile.isDefault ? (
+                        <Badge tone="success" dot>
+                          {t("ops.profiles.defaultBadge")}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    {selectedProfile.niche ? (
+                      <span className="text-[12px] leading-4 text-muted-foreground">
+                        {selectedProfile.niche}
+                      </span>
+                    ) : null}
                   </div>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<Pencil className="size-3.5" />}
+                  onClick={() => openEditModal(selectedProfile)}
+                >
+                  {t("ops.profiles.editProfile")}
+                </Button>
+              </div>
+
+              <dl className="grid grid-cols-[76px_minmax(0,1fr)] items-start gap-y-2.5 text-[12.5px] leading-5">
+                {selectedProfile.targetAudience ? (
+                  <>
+                    <dt className="text-muted-foreground">
+                      {t("ops.profiles.audienceMeta")}
+                    </dt>
+                    <dd className="text-foreground">
+                      {selectedProfile.targetAudience}
+                    </dd>
+                  </>
                 ) : null}
 
                 {selectedProfile.toneRules ? (
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <>
+                    <dt className="text-muted-foreground">
                       {t("ops.profiles.toneMeta")}
-                    </p>
-                    <p className="mt-1 leading-relaxed text-foreground/90">
-                      {selectedProfile.toneRules}
-                    </p>
-                  </div>
+                    </dt>
+                    <dd className="text-foreground">{selectedProfile.toneRules}</dd>
+                  </>
                 ) : null}
 
                 {selectedProfile.ctaGoal ? (
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <>
+                    <dt className="text-muted-foreground">
                       {t("ops.profiles.ctaMeta")}
-                    </p>
-                    <p className="mt-1 leading-relaxed text-foreground/90">
-                      {selectedProfile.ctaGoal}
-                    </p>
-                  </div>
+                    </dt>
+                    <dd className="text-foreground">{selectedProfile.ctaGoal}</dd>
+                  </>
                 ) : null}
 
                 {selectedProfile.keywords.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedProfile.keywords.map((kw) => (
-                      <Badge key={kw} tone="neutral">
-                        {kw}
-                      </Badge>
-                    ))}
-                  </div>
+                  <>
+                    <dt className="pt-0.5 text-muted-foreground">
+                      {isZh ? "关键词" : "Keywords"}
+                    </dt>
+                    <dd className="flex flex-wrap gap-1.5">
+                      {selectedProfile.keywords.map((kw) => (
+                        <span
+                          key={kw}
+                          className="inline-flex h-5 items-center rounded-[6px] bg-foreground/[0.05] px-1.5 text-[11.5px] text-foreground/85"
+                        >
+                          {kw}
+                        </span>
+                      ))}
+                    </dd>
+                  </>
                 ) : null}
 
                 {selectedProfile.primaryPlatforms.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedProfile.primaryPlatforms.map((pid) => (
-                      <Badge key={pid} tone="info">
-                        {t(`ops.platforms.${pid}`)}
-                      </Badge>
-                    ))}
-                  </div>
+                  <>
+                    <dt className="pt-0.5 text-muted-foreground">
+                      {isZh ? "平台" : "Platforms"}
+                    </dt>
+                    <dd className="flex flex-wrap gap-1.5">
+                      {selectedProfile.primaryPlatforms.map((pid) => (
+                        <span
+                          key={pid}
+                          className="inline-flex h-5 items-center rounded-[6px] bg-foreground/[0.05] px-1.5 text-[11.5px] text-foreground/85"
+                        >
+                          {t(`ops.platforms.${pid}`)}
+                        </span>
+                      ))}
+                    </dd>
+                  </>
                 ) : null}
-              </CardContent>
+              </dl>
+
               {!selectedProfile.isDefault ? (
-                <CardFooter className="flex items-center justify-end gap-2">
+                <div className="flex justify-end">
                   <Button
                     variant="secondary"
                     size="sm"
@@ -715,10 +1047,110 @@ export function CreatorProfileSection({
                   >
                     {t("ops.profiles.setDefault")}
                   </Button>
-                </CardFooter>
+                </div>
               ) : null}
-            </Card>
+            </div>
           ) : null}
+
+          {/* Live Copy Guardrail Tester (.ui-agd-test unified flat box) */}
+          <section className="flex flex-col gap-2.5 border-t border-border/45 pt-5">
+            <div className="flex flex-col gap-0.5">
+              <h3 className="text-[12px] font-medium leading-4 text-muted-foreground">
+                {t("ops.profiles.testerTitle")}
+              </h3>
+              <p className="text-[11.5px] leading-4 text-muted-foreground/75">
+                {t("ops.profiles.testerDesc")}
+              </p>
+            </div>
+
+            <div className="overflow-hidden rounded-[10px] bg-background shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),inset_0_0_0_1px_rgba(0,0,0,0.05)] transition-shadow focus-within:shadow-[0_0_0_0.5px_rgba(0,0,0,0.14),inset_0_0_0_1px_rgba(0,0,0,0.2)] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12)] dark:focus-within:shadow-[0_0_0_0.5px_rgba(255,255,255,0.22),inset_0_0_0_1px_rgba(255,255,255,0.2)]">
+              <TextArea
+                placeholder={t("ops.profiles.testerPlaceholder")}
+                minRows={3}
+                maxRows={8}
+                value={testCopy}
+                onChange={(e) => setTestCopy(e.target.value)}
+                className="[&_.ui-tac__box]:rounded-none! [&_.ui-tac__box]:bg-transparent! [&_.ui-tac__box]:shadow-none!"
+              />
+
+              {testCopy.trim() ? (
+                guardrailIssues.length === 0 ? (
+                  <div
+                    role="status"
+                    className="flex items-center gap-2 border-t border-border/50 bg-emerald-500/[0.06] px-3 py-2 text-[12px] text-emerald-700 dark:text-emerald-400"
+                  >
+                    <CheckCircle2 className="size-3.5 shrink-0" />
+                    <span className="font-medium">{t("ops.profiles.testerPass")}</span>
+                  </div>
+                ) : (
+                  <div
+                    role="status"
+                    className={cn(
+                      "flex flex-col gap-2 border-t border-border/50 px-3 py-2.5 text-[12px]",
+                      hasEnforcedDanger
+                        ? "bg-red-500/[0.06]"
+                        : enforcedIssues.length > 0
+                          ? "bg-amber-500/[0.08]"
+                          : "bg-foreground/[0.03]",
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <TriangleAlert
+                        className={cn(
+                          "size-3.5 shrink-0",
+                          hasEnforcedDanger
+                            ? "text-red-600 dark:text-red-400"
+                            : enforcedIssues.length > 0
+                              ? "text-amber-600 dark:text-amber-400"
+                              : "text-muted-foreground",
+                        )}
+                      />
+                      <span
+                        className={cn(
+                          "font-medium",
+                          hasEnforcedDanger
+                            ? "text-red-700 dark:text-red-300"
+                            : enforcedIssues.length > 0
+                              ? "text-amber-800 dark:text-amber-200"
+                              : "text-foreground/85",
+                        )}
+                      >
+                        {t("ops.profiles.testerWarnings", {
+                          count: guardrailIssues.length,
+                        })}
+                      </span>
+                    </div>
+
+                    <ul className="flex flex-col gap-1.5">
+                      {guardrailIssues.map((issue) => {
+                        const isMonitor = issue.mode === "monitor"
+                        return (
+                          <li
+                            key={issue.id}
+                            className="flex items-start justify-between gap-2 text-[12px] leading-snug text-foreground/90"
+                          >
+                            <span className="min-w-0">
+                              <HighlightedMessage
+                                message={issue.message}
+                                match={issue.match}
+                                severity={issue.severity}
+                                isMonitor={isMonitor}
+                              />
+                            </span>
+                            {isMonitor ? (
+                              <span className="shrink-0 text-[10.5px] text-muted-foreground">
+                                {t("ops.profiles.guardrailsMonitor")}
+                              </span>
+                            ) : null}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )
+              ) : null}
+            </div>
+          </section>
         </div>
       </StudioSidePanelPortal>
 
@@ -726,7 +1158,9 @@ export function CreatorProfileSection({
         open={modalOpen}
         onOpenChange={setModalOpen}
         size="lg"
-        title={form.id ? t("ops.profiles.modalEditTitle") : t("ops.profiles.modalCreateTitle")}
+        title={
+          form.id ? t("ops.profiles.modalEditTitle") : t("ops.profiles.modalCreateTitle")
+        }
         description={t("ops.profiles.modalDesc")}
         closeLabel={t("common.close")}
         footer={

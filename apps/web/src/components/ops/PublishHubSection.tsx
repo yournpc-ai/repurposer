@@ -8,7 +8,6 @@ import {
   useOptionalStudioSidePanel,
 } from "@/components/StudioSidePanelContext"
 import { Button } from "@/components/ui/button-clean"
-import { Card } from "@/components/ui/card-clean"
 import { Checkbox } from "@/components/ui/checkbox-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
@@ -114,14 +113,33 @@ function statusBadgeTone(status: DesktopPublicationStatus): BadgeTone {
   switch (status) {
     case "published":
       return "success"
-    case "prefilled":
-      return "info"
     case "awaiting_user":
       return "warning"
     case "failed":
       return "danger"
     default:
       return "neutral"
+  }
+}
+
+function platformMonogram(platform: SocialPlatformId): string {
+  switch (platform) {
+    case "youtube":
+      return "YT"
+    case "x":
+      return "X"
+    case "tiktok":
+      return "TT"
+    case "instagram":
+      return "IG"
+    case "xiaohongshu":
+      return "XH"
+    case "douyin":
+      return "DY"
+    case "bilibili":
+      return "BL"
+    case "channels":
+      return "WX"
   }
 }
 
@@ -807,7 +825,16 @@ export function PublishHubSection({
     )
   }
 
-  const renderBoardCard = (pub: DesktopPublicationRecord) => {
+  const renderPlatformTile = (platform: SocialPlatformId) => (
+    <span
+      aria-hidden="true"
+      className="grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-[9px] font-semibold tracking-tight text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)]"
+    >
+      {platformMonogram(platform)}
+    </span>
+  )
+
+  const renderBoardRow = (pub: DesktopPublicationRecord) => {
     const isSelected = effectiveRightMode === "inspector" && selectedPub?.id === pub.id
     return (
       <div
@@ -823,14 +850,19 @@ export function PublishHubSection({
           }
         }}
         className={cn(
-          "flex cursor-pointer flex-col gap-2 rounded-xl border p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2",
+          "flex cursor-pointer flex-col gap-1.5 rounded-[9px] px-2.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2",
           isSelected
-            ? "border-foreground/35 bg-card shadow-sm ring-1 ring-foreground/10"
-            : "border-subtle bg-card/70 hover:border-foreground/20 hover:bg-card",
+            ? "bg-background shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)]"
+            : "hover:bg-foreground/[0.04]",
         )}
       >
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <Badge tone="info">{t(`ops.platforms.${pub.platform}`)}</Badge>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            {renderPlatformTile(pub.platform)}
+            <span className="truncate text-[12px] font-medium text-muted-foreground">
+              {t(`ops.platforms.${pub.platform}`)}
+            </span>
+          </div>
           {renderCardStatusBadge(pub)}
         </div>
 
@@ -839,27 +871,31 @@ export function PublishHubSection({
         </div>
 
         {pub.body ? (
-          <div className="line-clamp-2 text-[11.5px] leading-relaxed text-muted-foreground">
+          <div className="line-clamp-1 text-[12px] leading-relaxed text-muted-foreground">
             {pub.body}
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground">
-          {pub.localVideoPath ? (
-            <span className="inline-flex max-w-[140px] items-center gap-1 rounded-md border border-subtle bg-muted/40 px-1.5 py-0.5">
-              <Film className="size-3 shrink-0" />
-              <span className="truncate">{fileBasename(pub.localVideoPath)}</span>
-            </span>
-          ) : null}
-          {pub.aiLabeled ? (
-            <Badge tone="purple">{t("ops.publish.aiLabeledBadge")}</Badge>
-          ) : null}
-          {pub.tags.length > 0 ? (
-            <span className="ml-auto font-mono text-[10.5px] text-muted-foreground">
-              #{pub.tags.length}
-            </span>
-          ) : null}
-        </div>
+        {(pub.localVideoPath || pub.aiLabeled || pub.tags.length > 0) ? (
+          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-muted-foreground/75">
+            {pub.localVideoPath ? (
+              <span className="inline-flex max-w-[140px] items-center gap-1">
+                <Film className="size-3 shrink-0" />
+                <span className="truncate">{fileBasename(pub.localVideoPath)}</span>
+              </span>
+            ) : null}
+            {pub.aiLabeled ? (
+              <span className="font-medium text-muted-foreground">
+                {t("ops.publish.aiLabeledBadge")}
+              </span>
+            ) : null}
+            {pub.tags.length > 0 ? (
+              <span className="ml-auto font-mono text-[10.5px] tabular-nums">
+                #{pub.tags.length}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -872,22 +908,24 @@ export function PublishHubSection({
   ) => (
     <div
       key={key}
-      className="flex min-h-[220px] flex-col gap-2.5 rounded-xl border border-subtle bg-muted/20 p-2.5"
+      className="flex min-h-[220px] flex-col gap-1 rounded-xl bg-foreground/[0.02] p-2.5"
     >
-      <div className="flex items-center justify-between px-1 py-0.5">
+      <div className="flex items-center justify-between px-2 pb-1.5 pt-0.5">
         <div className="flex items-center gap-2">
-          <span aria-hidden="true" className={cn("size-2 rounded-full", dotClass)} />
-          <span className="text-xs font-semibold text-foreground">{title}</span>
+          <span aria-hidden="true" className={cn("size-1.5 rounded-full", dotClass)} />
+          <span className="text-[12px] font-medium text-muted-foreground">{title}</span>
         </div>
-        <Badge tone="neutral" count={items.length} />
+        <span className="text-[11.5px] font-medium text-muted-foreground/70 tabular-nums">
+          {items.length}
+        </span>
       </div>
 
       {items.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-subtle/80 px-3 py-8 text-center text-[11.5px] text-muted-foreground">
+        <div className="flex flex-1 items-center justify-center px-3 py-10 text-center text-[12px] text-muted-foreground/60">
           {t("ops.publish.colEmpty")}
         </div>
       ) : (
-        <div className="flex flex-col gap-2">{items.map(renderBoardCard)}</div>
+        <div className="flex flex-col gap-0.5">{items.map(renderBoardRow)}</div>
       )}
     </div>
   )
@@ -911,7 +949,7 @@ export function PublishHubSection({
       {/* Center Column — Board / List Canvas */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* Compact Toolbar */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-subtle px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <SegmentedControl<ViewMode>
               size="sm"
@@ -1010,6 +1048,55 @@ export function PublishHubSection({
           </Button>
         </div>
 
+        {/* Top 6px Segmented Status Bar */}
+        {publications.length > 0 && filteredPublications.length > 0 ? (
+          <div className="shrink-0 px-5 pt-4">
+            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.06]">
+              {needsYouPubs.length > 0 ? (
+                <div
+                  className="h-full bg-amber-500 transition-[width] duration-300"
+                  style={{
+                    width: `${(needsYouPubs.length / filteredPublications.length) * 100}%`,
+                  }}
+                />
+              ) : null}
+              {queuePubs.length > 0 ? (
+                <div
+                  className="h-full bg-foreground/25 transition-[width] duration-300"
+                  style={{
+                    width: `${(queuePubs.length / filteredPublications.length) * 100}%`,
+                  }}
+                />
+              ) : null}
+              {publishedPubs.length > 0 ? (
+                <div
+                  className="h-full bg-emerald-500 transition-[width] duration-300"
+                  style={{
+                    width: `${(publishedPubs.length / filteredPublications.length) * 100}%`,
+                  }}
+                />
+              ) : null}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted-foreground tabular-nums">
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />
+                <span>{t("ops.publish.colNeedsYou")}</span>
+                <span className="font-medium text-foreground">{needsYouPubs.length}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-foreground/30" />
+                <span>{t("ops.publish.colQueue")}</span>
+                <span className="font-medium text-foreground">{queuePubs.length}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+                <span>{t("ops.publish.colPublished")}</span>
+                <span className="font-medium text-foreground">{publishedPubs.length}</span>
+              </span>
+            </div>
+          </div>
+        ) : null}
+
         {/* Canvas Content */}
         {publications.length === 0 ? (
           <div className="flex min-h-0 flex-1 items-center justify-center p-8">
@@ -1028,7 +1115,7 @@ export function PublishHubSection({
             />
           </div>
         ) : viewMode === "board" ? (
-          <div className="grid flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-5 md:grid-cols-3">
+          <div className="grid flex-1 grid-cols-1 items-start gap-4 overflow-y-auto px-5 py-4 md:grid-cols-3">
             {renderBoardColumn(
               "needs-you",
               t("ops.publish.colNeedsYou"),
@@ -1038,7 +1125,7 @@ export function PublishHubSection({
             {renderBoardColumn(
               "queue",
               t("ops.publish.colQueue"),
-              "bg-sky-500",
+              "bg-foreground/30",
               queuePubs,
             )}
             {renderBoardColumn(
@@ -1049,56 +1136,85 @@ export function PublishHubSection({
             )}
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-5">
-            <Card className="divide-y divide-subtle overflow-hidden p-0">
+          <div className="flex-1 overflow-y-auto px-5 py-4">
+            <div className="hidden grid-cols-[minmax(140px,180px)_minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border/45 px-2.5 pb-2 text-[11.5px] font-medium text-muted-foreground/70 sm:grid">
+              <span>{t("ops.publish.filterPlatform")}</span>
+              <span>{t("ops.publish.copyTitleLabel")}</span>
+              <span className="text-right">{t("ops.publish.videoFileLabel")}</span>
+              <span className="text-right">{t("ops.publish.filterStatus")}</span>
+            </div>
+            <div className="flex flex-col">
               {filteredPublications.map((pub) => {
                 const isSelected =
                   effectiveRightMode === "inspector" && selectedPub?.id === pub.id
                 return (
                   <div
                     key={pub.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={isSelected}
-                    onClick={() => selectPublication(pub)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault()
-                        selectPublication(pub)
-                      }
-                    }}
-                    className={cn(
-                      "flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2",
-                      isSelected ? "bg-muted/50" : "hover:bg-muted/25",
-                    )}
+                    className="border-b border-border/45 py-0.5 last:border-b-0"
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <Badge tone="info">{t(`ops.platforms.${pub.platform}`)}</Badge>
-                      {renderCardStatusBadge(pub)}
-                      <span className="truncate text-[13px] font-medium text-foreground">
-                        {pub.title || t("common.untitled")}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
-                      {pub.localVideoPath ? (
-                        <span className="inline-flex max-w-[160px] items-center gap-1 rounded-md border border-subtle bg-muted/40 px-1.5 py-0.5">
-                          <Film className="size-3 shrink-0" />
-                          <span className="truncate">
-                            {fileBasename(pub.localVideoPath)}
-                          </span>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isSelected}
+                      onClick={() => selectPublication(pub)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault()
+                          selectPublication(pub)
+                        }
+                      }}
+                      className={cn(
+                        "grid min-h-[56px] cursor-pointer grid-cols-1 items-center gap-2 rounded-[10px] px-2.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 sm:grid-cols-[minmax(140px,180px)_minmax(0,1fr)_auto_auto] sm:gap-3",
+                        isSelected
+                          ? "bg-foreground/[0.05]"
+                          : "hover:bg-foreground/[0.03]",
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        {renderPlatformTile(pub.platform)}
+                        <span className="truncate text-[13px] font-medium text-foreground">
+                          {t(`ops.platforms.${pub.platform}`)}
                         </span>
-                      ) : null}
-                      {pub.aiLabeled ? (
-                        <Badge tone="purple">{t("ops.publish.aiLabeledBadge")}</Badge>
-                      ) : null}
-                      {pub.tags.length > 0 ? (
-                        <span className="font-mono text-[10.5px]">#{pub.tags.length}</span>
-                      ) : null}
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="truncate text-[13px] font-medium text-foreground">
+                          {pub.title || t("common.untitled")}
+                        </div>
+                        {pub.body ? (
+                          <div className="truncate text-[12px] text-muted-foreground">
+                            {pub.body}
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2 text-[11.5px] text-muted-foreground/80">
+                        {pub.localVideoPath ? (
+                          <span className="inline-flex max-w-[140px] items-center gap-1">
+                            <Film className="size-3 shrink-0" />
+                            <span className="truncate">
+                              {fileBasename(pub.localVideoPath)}
+                            </span>
+                          </span>
+                        ) : null}
+                        {pub.aiLabeled ? (
+                          <span>{t("ops.publish.aiLabeledBadge")}</span>
+                        ) : null}
+                        {pub.tags.length > 0 ? (
+                          <span className="font-mono text-[11px] tabular-nums">
+                            #{pub.tags.length}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex shrink-0 items-center sm:justify-end">
+                        {renderCardStatusBadge(pub)}
+                      </div>
                     </div>
                   </div>
                 )
               })}
-            </Card>
+            </div>
           </div>
         )}
       </div>
@@ -1108,9 +1224,9 @@ export function PublishHubSection({
         {effectiveRightMode === "composer" ? (
           <>
             {/* Composer Sticky Top Bar */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-3">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
               <div className="min-w-0">
-                <h2 className="truncate text-[13.5px] font-semibold text-foreground">
+                <h2 className="truncate text-[13px] font-medium text-foreground">
                   {t("ops.publish.composerTitle")}
                 </h2>
               </div>
@@ -1126,10 +1242,10 @@ export function PublishHubSection({
             </div>
 
             {/* Composer Scrollable Body */}
-            <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+            <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
               {/* MP4 Picker Surface */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-foreground">
+              <div className="flex flex-col gap-2">
+                <span className="text-[11.5px] font-medium text-muted-foreground/70">
                   {t("ops.publish.videoFileLabel")}
                 </span>
                 <div
@@ -1143,30 +1259,30 @@ export function PublishHubSection({
                     }
                   }}
                   className={cn(
-                    "group flex min-h-[58px] cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed px-3 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2",
+                    "group flex min-h-[58px] cursor-pointer items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2",
                     localVideoPath
-                      ? "border-primary/40 bg-primary/[0.04]"
-                      : "border-subtle bg-muted/20 hover:border-foreground/25 hover:bg-muted/35",
+                      ? "bg-foreground/[0.05]"
+                      : "bg-foreground/[0.025] hover:bg-foreground/[0.04]",
                   )}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <div
                       className={cn(
-                        "flex size-8 shrink-0 items-center justify-center rounded-lg border",
+                        "grid size-[28px] shrink-0 place-items-center rounded-[7px] bg-background shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)]",
                         localVideoPath
-                          ? "border-primary/25 bg-primary/10 text-primary"
-                          : "border-subtle bg-background text-muted-foreground group-hover:text-foreground",
+                          ? "text-foreground"
+                          : "text-muted-foreground group-hover:text-foreground",
                       )}
                     >
-                      <Film className="size-4" />
+                      <Film className="size-3.5" />
                     </div>
                     <div className="min-w-0">
-                      <div className="truncate text-[12.5px] font-medium text-foreground">
+                      <div className="truncate text-[13px] font-medium text-foreground">
                         {localVideoPath
                           ? fileBasename(localVideoPath)
                           : t("ops.publish.dropVideoHint")}
                       </div>
-                      <div className="truncate text-[11px] text-muted-foreground">
+                      <div className="truncate text-[11.5px] text-muted-foreground">
                         {localVideoPath
                           ? t("ops.publish.dropVideoAttached")
                           : t("ops.publish.noFileSelected")}
@@ -1216,7 +1332,7 @@ export function PublishHubSection({
                 onChange={(e) => setSourceTitle(e.target.value)}
               />
 
-              <div>
+              <div className="border-t border-border/45 pt-3">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1237,7 +1353,7 @@ export function PublishHubSection({
                 </Button>
 
                 {showOptionalDetails ? (
-                  <div className="mt-2.5 flex flex-col gap-3 rounded-lg border border-subtle bg-muted/15 p-3">
+                  <div className="mt-3 flex flex-col gap-4 rounded-xl bg-foreground/[0.025] p-3.5">
                     <TextArea
                       label={t("ops.publish.sourceSummaryLabel")}
                       placeholder={t("ops.publish.sourceSummaryPlaceholder")}
@@ -1254,11 +1370,11 @@ export function PublishHubSection({
                       normalize={normalizeTag}
                     />
                     <div className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-foreground">
+                      <span className="text-[11.5px] font-medium text-muted-foreground/70">
                         {t("ops.publish.coverFileLabel")}
                       </span>
-                      <div className="flex min-h-[36px] items-center justify-between gap-2 rounded-lg border border-subtle bg-background px-3 py-1.5">
-                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
+                      <div className="flex min-h-[38px] items-center justify-between gap-2 rounded-[9px] bg-background/70 px-3 py-1.5">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[12px] text-muted-foreground">
                           <Image className="size-3.5 shrink-0" />
                           <span className="truncate">
                             {coverPath
@@ -1291,15 +1407,14 @@ export function PublishHubSection({
                 ) : null}
               </div>
 
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-foreground">
+              <div className="flex flex-col gap-2.5 border-t border-border/45 pt-4">
+                <span className="text-[11.5px] font-medium text-muted-foreground/70">
                   {t("ops.publish.targetPlatformsLabel")}
                 </span>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
                   {SOCIAL_PLATFORM_CATALOG.map((platform) => (
                     <Checkbox
                       key={platform.id}
-                      variant="card"
                       label={t(`ops.platforms.${platform.id}`)}
                       description={platform.aspectRatioHint}
                       checked={selectedPlatforms.includes(platform.id)}
@@ -1324,18 +1439,18 @@ export function PublishHubSection({
               ) : null}
 
               {draftCopies.length > 0 && activeDraft && activeDraftMeta ? (
-                <div className="flex flex-col gap-3 rounded-xl border border-subtle bg-background p-3.5">
+                <div className="flex flex-col gap-4 border-t border-border/45 pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-semibold text-foreground">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-medium text-foreground">
                         {t("ops.publish.generatedTitle")}
                       </span>
-                      <Badge tone="info">
+                      <span className="text-[11.5px] text-muted-foreground tabular-nums">
                         {t("ops.publish.reviewStageProgress", {
                           current: activeIdx + 1,
                           total: draftCopies.length,
                         })}
-                      </Badge>
+                      </span>
                     </div>
                     <div className="flex items-center gap-0.5">
                       <IconButton
@@ -1378,7 +1493,7 @@ export function PublishHubSection({
                             <span>{t(`ops.platforms.${copy.platform}`)}</span>
                             <span
                               className={cn(
-                                "font-mono text-[10px]",
+                                "font-mono text-[10px] tabular-nums",
                                 isActive ? "opacity-80" : "text-muted-foreground",
                               )}
                             >
@@ -1390,11 +1505,11 @@ export function PublishHubSection({
                     })}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 border-t border-subtle pt-2.5">
-                    <Badge tone="neutral">{activeDraftMeta.aspectRatioHint}</Badge>
-                    <Badge tone="neutral">
+                  <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-muted-foreground tabular-nums">
+                    <span>{activeDraftMeta.aspectRatioHint}</span>
+                    <span>
                       {t("ops.publish.charCount", { count: activeDraft.body.length })}
-                    </Badge>
+                    </span>
                   </div>
 
                   <TextField
@@ -1433,7 +1548,7 @@ export function PublishHubSection({
                     }
                   />
 
-                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-subtle pt-3">
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/45 pt-3.5">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -1463,7 +1578,7 @@ export function PublishHubSection({
             </div>
 
             {/* Composer Sticky Footer */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-subtle bg-background/80 px-4 py-3">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
               <span className="min-w-0 truncate text-[11px] text-muted-foreground">
                 {canGenerate ? t("ops.publish.inspectorTitle") : t("ops.publish.readyHint")}
               </span>
@@ -1498,10 +1613,15 @@ export function PublishHubSection({
         ) : (
           <>
             {/* Inspector Sticky Top Bar */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <Badge tone="info">{t(`ops.platforms.${selectedPub.platform}`)}</Badge>
-                <Badge tone="neutral">{selectedMeta.aspectRatioHint}</Badge>
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {renderPlatformTile(selectedPub.platform)}
+                <span className="text-[13px] font-medium text-foreground">
+                  {t(`ops.platforms.${selectedPub.platform}`)}
+                </span>
+                <span className="text-[11.5px] text-muted-foreground/70">
+                  {selectedMeta.aspectRatioHint}
+                </span>
                 {renderCardStatusBadge(selectedPub)}
               </div>
 
@@ -1542,15 +1662,15 @@ export function PublishHubSection({
             </div>
 
             {/* Inspector Scrollable Body */}
-            <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+            <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
               {/* Persistent Action-Required Intervention Block */}
               {showIntervention && effectiveBlockerKind ? (
                 <div
                   className={cn(
-                    "flex flex-col gap-3 rounded-xl border p-3.5",
+                    "flex flex-col gap-3 rounded-[10px] p-3.5",
                     isDangerIntervention
-                      ? "border-red-500/35 bg-red-500/[0.06]"
-                      : "border-amber-500/35 bg-amber-500/[0.06]",
+                      ? "bg-red-500/[0.07]"
+                      : "bg-amber-500/[0.08]",
                   )}
                 >
                   <div className="flex items-start gap-2">
@@ -1560,7 +1680,7 @@ export function PublishHubSection({
                       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-500" />
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="text-[13px] font-semibold text-foreground">
+                      <p className="text-[13px] font-medium text-foreground">
                         {effectiveBlockerKind === "needs_login"
                           ? t("ops.publish.interventionTitleLogin", {
                               platform: t(`ops.platforms.${selectedPub.platform}`),
@@ -1582,7 +1702,7 @@ export function PublishHubSection({
                                   })}
                       </p>
                       {activeTrace?.message ? (
-                        <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">
                           {activeTrace.message}
                         </p>
                       ) : null}
@@ -1590,12 +1710,12 @@ export function PublishHubSection({
                   </div>
 
                   {/* 3-Step Trace */}
-                  <div className="flex flex-col gap-1.5 rounded-lg border border-subtle/80 bg-background/70 px-3 py-2 text-[11.5px]">
-                    <div className="flex items-center gap-2 text-foreground/90">
+                  <div className="flex flex-col gap-1.5 pl-6 text-[12px]">
+                    <div className="flex items-center gap-2 text-foreground/85">
                       <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
                       <span>{t("ops.publish.interventionStepCopy")}</span>
                     </div>
-                    <div className="flex items-center gap-2 text-foreground/90">
+                    <div className="flex items-center gap-2 text-foreground/85">
                       <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
                       <span>
                         {activeTrace?.fileAttached || selectedPub.localVideoPath
@@ -1626,7 +1746,7 @@ export function PublishHubSection({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     <Button
                       variant="primary"
                       size="sm"
@@ -1655,7 +1775,7 @@ export function PublishHubSection({
                     {effectiveBlockerKind === "awaiting_publish" &&
                     selectedPub.status !== "published" ? (
                       <Button
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
                         icon={<CheckCircle2 className="size-3.5" />}
                         onClick={() => openMarkPublished(selectedPub)}
@@ -1668,14 +1788,14 @@ export function PublishHubSection({
               ) : null}
 
               {/* Single-Platform Copy Workbench */}
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">
+                  <span className="text-[11.5px] font-medium text-muted-foreground/70">
                     {t("ops.publish.inspectorTitle")}
                   </span>
-                  <Badge tone="neutral">
+                  <span className="text-[11.5px] text-muted-foreground/70 tabular-nums">
                     {t("ops.publish.charCount", { count: inspBody.length })}
-                  </Badge>
+                  </span>
                 </div>
 
                 <TextField
@@ -1698,19 +1818,26 @@ export function PublishHubSection({
                   normalize={normalizeTag}
                 />
 
-                <Switch
-                  placement="end"
-                  size="sm"
-                  label={t("ops.publish.aiDisclosureLabel")}
-                  description={t("ops.publish.aiDisclosureDesc")}
-                  checked={inspAiLabeled}
-                  onChange={(e) => setInspAiLabeled(e.target.checked)}
-                />
+                <div className="border-t border-border/45 pt-4">
+                  <Switch
+                    placement="end"
+                    size="sm"
+                    label={t("ops.publish.aiDisclosureLabel")}
+                    description={t("ops.publish.aiDisclosureDesc")}
+                    checked={inspAiLabeled}
+                    onChange={(e) => setInspAiLabeled(e.target.checked)}
+                  />
+                </div>
 
-                {/* Local MP4 Pill / Attach Action */}
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-subtle bg-muted/20 px-3 py-2">
-                  <span className="inline-flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                    <Film className="size-3.5 shrink-0" />
+                {/* Local MP4 Row */}
+                <div className="flex items-center justify-between gap-2 border-t border-border/45 pt-4">
+                  <span className="inline-flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
+                    <span
+                      aria-hidden="true"
+                      className="grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)]"
+                    >
+                      <Film className="size-3" />
+                    </span>
                     <span className="truncate">
                       {selectedPub.localVideoPath
                         ? fileBasename(selectedPub.localVideoPath)
@@ -1731,7 +1858,7 @@ export function PublishHubSection({
                 </div>
 
                 {isInspectorDirty ? (
-                  <div className="flex justify-end">
+                  <div className="flex justify-end pt-1">
                     <Button
                       variant="primary"
                       size="sm"
@@ -1747,7 +1874,7 @@ export function PublishHubSection({
             </div>
 
             {/* Inspector Sticky Footer */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-subtle bg-background/80 px-4 py-3">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
               <div>
                 {selectedPub.publishedUrl ? (
                   <a

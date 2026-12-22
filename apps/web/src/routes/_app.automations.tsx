@@ -11,7 +11,6 @@ import {
 import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
 import { Badge, type BadgeTone } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
-import { Card, CardContent } from "@/components/ui/card-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import {
@@ -20,6 +19,7 @@ import {
   Clock,
   ExternalLink,
   FolderOpen,
+  Globe,
   History,
   PanelRight,
   Play,
@@ -76,6 +76,15 @@ interface ParsedSchedule {
   weekday: number // 0=Sun..6=Sat
   intervalHours: number
 }
+
+const ROW_DIVIDER_CLASS =
+  "relative rounded-[10px] transition-colors [&:not(:first-child)]:before:pointer-events-none [&:not(:first-child)]:before:absolute [&:not(:first-child)]:before:top-0 [&:not(:first-child)]:before:right-2.5 [&:not(:first-child)]:before:left-2.5 [&:not(:first-child)]:before:h-px [&:not(:first-child)]:before:bg-border/45 [&:not(:first-child)]:before:transition-opacity [&:hover]:before:opacity-0 [&[data-open=true]]:before:opacity-0 [&:hover+*]:before:opacity-0 [&[data-open=true]+*]:before:opacity-0"
+
+const ICON_TILE_CLASS =
+  "grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_1px_1.5px_rgba(0,0,0,0.35)]"
+
+const ICON_TILE_LG_CLASS =
+  "grid size-[26px] shrink-0 place-items-center rounded-[7px] bg-background text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_1px_1.5px_rgba(0,0,0,0.35)]"
 
 function pad2(n: number): string {
   return String(Math.max(0, Math.floor(n))).padStart(2, "0")
@@ -209,7 +218,8 @@ const TIME_OPTIONS: SelectOption[] = Array.from({ length: 48 }, (_, i) => {
 })
 
 function AutomationsPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const isZh = i18n.language.startsWith("zh")
   const { isDesktop } = useDesktopShell()
   const navigate = useNavigate()
   const bridge = desktopBridge()
@@ -400,6 +410,44 @@ function AutomationsPage() {
     return map
   }, [runsByTask])
 
+  const summary = useMemo(() => {
+    let activeScheduled = 0
+    let manual = 0
+    let running = 0
+    let failed = 0
+    let firstFailedTask: DesktopAutomation | null = null
+
+    for (const task of automations) {
+      const isRunning = runningRunByTask.has(task.id)
+      const latest = latestRunByTask.get(task.id)
+      const isFailed =
+        latest != null && (latest.status === "failed" || latest.status === "timed_out")
+
+      if (isFailed && !firstFailedTask) {
+        firstFailedTask = task
+      }
+
+      if (isRunning) {
+        running += 1
+      } else if (isFailed) {
+        failed += 1
+      } else if (task.cronExpr && task.enabled) {
+        activeScheduled += 1
+      } else {
+        manual += 1
+      }
+    }
+
+    return {
+      total: automations.length,
+      activeScheduled,
+      manual,
+      running,
+      failed,
+      firstFailedTask,
+    }
+  }, [automations, latestRunByTask, runningRunByTask])
+
   const filteredRuns = useMemo(() => {
     if (runFilter === "all") return runs
     if (runFilter === "running") return runs.filter((r) => r.status === "running")
@@ -419,7 +467,6 @@ function AutomationsPage() {
     return { all: runs.length, running, succeeded, failed }
   }, [runs])
 
-  // Synchronously resolve the selected task (default to first task when not creating new)
   const effectiveSelectedTask = useMemo(() => {
     if (creatingNew) return null
     if (selectedTaskId) {
@@ -439,7 +486,6 @@ function AutomationsPage() {
     return filteredRuns[0] ?? null
   }, [filteredRuns, runFilter, runs, selectedRunId])
 
-  // Sync inline editor form whenever the selected task changes or updates from main process
   const syncTaskId = effectiveSelectedTask?.id ?? null
   const syncTaskUpdatedAt = effectiveSelectedTask?.updatedAt ?? null
   useEffect(() => {
@@ -804,16 +850,53 @@ function AutomationsPage() {
     ? liveLogs[effectiveSelectedRun.id]?.text || effectiveSelectedRun.outputText || ""
     : ""
 
+  const renderStatusPill = (run: DesktopAutomationRun | undefined) => {
+    if (!run) {
+      return <span className="text-[12px] text-muted-foreground/60 tabular-nums">--</span>
+    }
+    const meta = runStatusMeta(run.status)
+    if (run.status === "running") {
+      return (
+        <span className="inline-flex h-5 items-center gap-1.5 rounded-[6px] bg-sky-500/12 px-1.5 text-[11.5px] font-medium whitespace-nowrap text-sky-700 dark:text-sky-300">
+          <span className="size-1.5 rounded-full bg-sky-500" aria-hidden="true" />
+          <span>{t(meta.labelKey)}</span>
+        </span>
+      )
+    }
+    if (run.status === "failed" || run.status === "timed_out") {
+      return (
+        <span className="inline-flex h-5 items-center rounded-[6px] bg-red-500/10 px-1.5 text-[11.5px] font-medium whitespace-nowrap text-red-700 dark:text-red-400">
+          {t(meta.labelKey)}
+        </span>
+      )
+    }
+    if (run.status === "succeeded") {
+      return (
+        <span className="inline-flex h-5 items-center rounded-[6px] bg-emerald-500/10 px-1.5 text-[11.5px] font-medium whitespace-nowrap text-emerald-700 dark:text-emerald-400">
+          {t(meta.labelKey)}
+        </span>
+      )
+    }
+    return (
+      <span className="inline-flex h-5 items-center rounded-[6px] bg-foreground/[0.055] px-1.5 text-[11.5px] font-medium whitespace-nowrap text-muted-foreground">
+        {t(meta.labelKey)}
+      </span>
+    )
+  }
+
   const renderTaskSidePanel = () => {
     if (!creatingNew && !effectiveSelectedTask) {
       return (
         <div className="flex h-full min-h-0 flex-col">
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-3">
-            <span className="text-[13px] font-semibold text-foreground">
+          <div className="flex shrink-0 items-center gap-2.5 border-b border-border/45 px-5 py-3.5">
+            <span className={ICON_TILE_LG_CLASS}>
+              <Clock className="size-3.5" />
+            </span>
+            <span className="text-[13px] font-medium text-foreground">
               {t("automations.studio.inspectorTitle")}
             </span>
           </div>
-          <div className="flex flex-1 items-center justify-center p-5">
+          <div className="flex flex-1 items-center justify-center px-5 py-8">
             <EmptyState
               bare
               icon={<Clock className="size-5" />}
@@ -841,24 +924,44 @@ function AutomationsPage() {
       (selectedTaskLatestRun.status === "failed" ||
         selectedTaskLatestRun.status === "timed_out")
 
+    const activePlatform = creatingNew
+      ? taskPlatform
+      : effectiveSelectedTask!.platform ?? "web"
+
     return (
       <div className="flex h-full min-h-0 flex-col">
-        {/* Sticky Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-[13px] font-semibold text-foreground">
-              {creatingNew
-                ? t("automations.task.dialogCreateTitle")
-                : effectiveSelectedTask!.name}
+        {/* Sticky flat header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/45 px-5 py-3.5">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className={cn(ICON_TILE_LG_CLASS, "mt-0.5")}>
+              {activePlatform === "web" ? (
+                <Globe className="size-3.5" />
+              ) : (
+                <Clock className="size-3.5" />
+              )}
             </span>
-            {!creatingNew && selectedTaskIsBuiltin ? (
-              <Badge tone="neutral" className="shrink-0">
-                {t("automations.task.builtinBadge")}
-              </Badge>
-            ) : null}
+            <div className="grid min-w-0 gap-0.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="truncate text-[13px] font-medium leading-5 text-foreground">
+                  {creatingNew
+                    ? t("automations.task.dialogCreateTitle")
+                    : effectiveSelectedTask!.name}
+                </h2>
+                {!creatingNew && selectedTaskIsBuiltin ? (
+                  <Badge tone="neutral" className="shrink-0">
+                    {t("automations.task.builtinBadge")}
+                  </Badge>
+                ) : null}
+              </div>
+              <span className="truncate text-[12px] leading-4 text-muted-foreground">
+                {creatingNew
+                  ? `${platformLabel(taskPlatform)} · ${kindLabel(taskKind)}`
+                  : `${platformLabel(effectiveSelectedTask!.platform)} · ${formatHumanSchedule(effectiveSelectedTask!.cronExpr, t)}`}
+              </span>
+            </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
             {creatingNew ? (
               <Button variant="ghost" size="sm" onClick={handleCancelNewTask}>
                 {t("common.cancel")}
@@ -867,7 +970,7 @@ function AutomationsPage() {
               <>
                 {selectedTaskRunning ? (
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="sm"
                     icon={<Square className="size-3" />}
                     onClick={() => void handleCancelRun(selectedTaskRunning.id)}
@@ -876,7 +979,7 @@ function AutomationsPage() {
                   </Button>
                 ) : (
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="sm"
                     icon={<Play className="size-3" />}
                     onClick={() => void handleRunTask(effectiveSelectedTask!)}
@@ -898,16 +1001,16 @@ function AutomationsPage() {
           </div>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+        {/* Scrollable flat body */}
+        <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
           {latestRunFailed && selectedTaskLatestRun ? (
-            <div className="flex flex-col gap-2 rounded-xl border border-red-500/30 bg-red-500/[0.06] p-3.5">
+            <div className="flex flex-col gap-2 rounded-[10px] bg-red-500/[0.07] px-3.5 py-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-300">
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-red-700 dark:text-red-300">
                   <AlertCircle className="size-3.5 shrink-0" />
                   <span>{t("automations.studio.latestRunFailedTitle")}</span>
                 </span>
-                <span className="text-[11px] text-red-700/75 dark:text-red-300/75">
+                <span className="text-[11px] text-red-700/75 tabular-nums dark:text-red-300/75">
                   {formatShortTime(selectedTaskLatestRun.startedAt)}
                 </span>
               </div>
@@ -916,7 +1019,7 @@ function AutomationsPage() {
                   {selectedTaskLatestRun.error}
                 </pre>
               ) : null}
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                 <Button
                   variant="secondary"
                   size="sm"
@@ -944,111 +1047,115 @@ function AutomationsPage() {
             </div>
           ) : null}
 
-          <TextField
-            label={t("automations.task.nameLabel")}
-            value={taskName}
-            onChange={(e) => setTaskName(e.target.value)}
-            placeholder={t("automations.task.namePlaceholder")}
-          />
-
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">
-              {t("automations.task.platformLabel")}
-            </span>
-            <SegmentedControl<DesktopAutomationPlatform>
-              size="sm"
-              variant="tray"
-              value={taskPlatform}
-              onChange={setTaskPlatform}
-              options={[
-                { value: "youtube", label: "YouTube" },
-                { value: "x", label: "X" },
-                { value: "web", label: t("automations.task.platformWeb") },
-              ]}
-            />
-          </div>
-
-          {taskPlatform !== "web" ? (
+          {/* Section 1: Identity & Source */}
+          <div className="flex flex-col gap-3.5">
             <TextField
-              label={t("automations.task.searchQueryLabel")}
-              value={taskSearchQuery}
-              onChange={(e) => setTaskSearchQuery(e.target.value)}
-              placeholder={
-                taskPlatform === "youtube"
-                  ? t("automations.task.searchQueryPlaceholderYoutube")
-                  : t("automations.task.searchQueryPlaceholderX")
-              }
+              label={t("automations.task.nameLabel")}
+              value={taskName}
+              onChange={(e) => setTaskName(e.target.value)}
+              placeholder={t("automations.task.namePlaceholder")}
             />
-          ) : null}
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">
-              {t("automations.task.kindLabel")}
-            </span>
-            <SegmentedControl<DesktopTaskKind>
-              size="sm"
-              variant="tray"
-              value={taskKind}
-              onChange={setTaskKind}
-              options={[
-                { value: "leads", label: t("automations.task.kindLeads") },
-                { value: "general", label: t("automations.task.kindGeneral") },
-              ]}
-            />
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[12px] font-medium text-muted-foreground">
+                {t("automations.task.platformLabel")}
+              </span>
+              <SegmentedControl<DesktopAutomationPlatform>
+                size="sm"
+                variant="tray"
+                value={taskPlatform}
+                onChange={setTaskPlatform}
+                options={[
+                  { value: "youtube", label: "YouTube" },
+                  { value: "x", label: "X" },
+                  { value: "web", label: t("automations.task.platformWeb") },
+                ]}
+              />
+            </div>
+
+            {taskPlatform !== "web" ? (
+              <TextField
+                label={t("automations.task.searchQueryLabel")}
+                value={taskSearchQuery}
+                onChange={(e) => setTaskSearchQuery(e.target.value)}
+                placeholder={
+                  taskPlatform === "youtube"
+                    ? t("automations.task.searchQueryPlaceholderYoutube")
+                    : t("automations.task.searchQueryPlaceholderX")
+                }
+              />
+            ) : null}
+
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[12px] font-medium text-muted-foreground">
+                {t("automations.task.kindLabel")}
+              </span>
+              <SegmentedControl<DesktopTaskKind>
+                size="sm"
+                variant="tray"
+                value={taskKind}
+                onChange={setTaskKind}
+                options={[
+                  { value: "leads", label: t("automations.task.kindLeads") },
+                  { value: "general", label: t("automations.task.kindGeneral") },
+                ]}
+              />
+            </div>
           </div>
 
-          <Select
-            label={t("automations.task.modelLabel")}
-            value={taskModel}
-            options={modelSelectOptions}
-            onChange={(val) => setTaskModel(val)}
-          />
-
-          <Select
-            label={t("automations.task.scheduleLabel")}
-            value={taskFreq}
-            options={frequencySelectOptions}
-            onChange={(val) => setTaskFreq(val as ScheduleFrequency)}
-          />
-
-          {taskFreq === "daily" || taskFreq === "weekdays" ? (
+          {/* Section 2: Model & Schedule */}
+          <div className="flex flex-col gap-3.5 border-t border-border/45 pt-4">
             <Select
-              label={t("automations.task.timeLabel")}
-              value={taskTime}
-              options={TIME_OPTIONS}
-              onChange={(val) => setTaskTime(val)}
+              label={t("automations.task.modelLabel")}
+              value={taskModel}
+              options={modelSelectOptions}
+              onChange={(val) => setTaskModel(val)}
             />
-          ) : null}
 
-          {taskFreq === "weekly" ? (
-            <div className="grid grid-cols-2 gap-3">
-              <Select
-                label={t("automations.task.weekdayLabel")}
-                value={taskWeekday}
-                options={weekdaySelectOptions}
-                onChange={(val) => setTaskWeekday(val)}
-              />
+            <Select
+              label={t("automations.task.scheduleLabel")}
+              value={taskFreq}
+              options={frequencySelectOptions}
+              onChange={(val) => setTaskFreq(val as ScheduleFrequency)}
+            />
+
+            {taskFreq === "daily" || taskFreq === "weekdays" ? (
               <Select
                 label={t("automations.task.timeLabel")}
                 value={taskTime}
                 options={TIME_OPTIONS}
                 onChange={(val) => setTaskTime(val)}
               />
-            </div>
-          ) : null}
+            ) : null}
 
-          {taskFreq === "interval" ? (
-            <Select
-              label={t("automations.task.intervalLabel")}
-              value={taskIntervalHours}
-              options={intervalSelectOptions}
-              onChange={(val) => setTaskIntervalHours(val)}
-            />
-          ) : null}
+            {taskFreq === "weekly" ? (
+              <div className="grid grid-cols-2 gap-3">
+                <Select
+                  label={t("automations.task.weekdayLabel")}
+                  value={taskWeekday}
+                  options={weekdaySelectOptions}
+                  onChange={(val) => setTaskWeekday(val)}
+                />
+                <Select
+                  label={t("automations.task.timeLabel")}
+                  value={taskTime}
+                  options={TIME_OPTIONS}
+                  onChange={(val) => setTaskTime(val)}
+                />
+              </div>
+            ) : null}
 
-          {taskFreq !== "manual" ? (
-            <Card>
-              <CardContent className="flex flex-col gap-3 py-3">
+            {taskFreq === "interval" ? (
+              <Select
+                label={t("automations.task.intervalLabel")}
+                value={taskIntervalHours}
+                options={intervalSelectOptions}
+                onChange={(val) => setTaskIntervalHours(val)}
+              />
+            ) : null}
+
+            {taskFreq !== "manual" ? (
+              <div className="flex flex-col gap-3 pt-1">
                 <Switch
                   size="sm"
                   placement="end"
@@ -1064,76 +1171,70 @@ function AutomationsPage() {
                   checked={taskWakeCatchup}
                   onChange={(e) => setTaskWakeCatchup(e.target.checked)}
                 />
-              </CardContent>
-            </Card>
-          ) : null}
-
-          <TextArea
-            label={t("automations.task.promptLabel")}
-            minRows={4}
-            maxRows={10}
-            value={taskPrompt}
-            onChange={(e) => setTaskPrompt(e.target.value)}
-            placeholder={t("automations.task.promptPlaceholder")}
-          />
-
-          {/* Recent Runs Mini-List */}
-          {!creatingNew && selectedTaskRecentRuns.length > 0 ? (
-            <div className="flex flex-col gap-2 border-t border-subtle pt-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <History className="size-3.5 text-muted-foreground" />
-                  <span>{t("automations.studio.taskRecentRuns")}</span>
-                </span>
               </div>
-              <div className="flex flex-col gap-1.5">
-                {selectedTaskRecentRuns.map((run) => {
-                  const meta = runStatusMeta(run.status)
-                  return (
-                    <div
-                      key={run.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => handleSelectRun(run)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault()
-                          handleSelectRun(run)
-                        }
-                      }}
-                      className="flex cursor-pointer flex-col gap-1 rounded-lg border border-subtle/80 bg-background/60 px-3 py-2 text-left transition-colors hover:border-subtle hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <Badge
-                          tone={meta.tone}
-                          live={run.status === "running"}
-                          dot={run.status !== "running"}
-                        >
-                          {t(meta.labelKey)}
-                        </Badge>
-                        <span className="text-[11px] text-muted-foreground tabular-nums">
-                          {formatShortTime(run.startedAt)}
-                        </span>
-                      </div>
-                      {run.error ? (
-                        <p className="line-clamp-1 text-[11px] text-destructive">
-                          {run.error}
-                        </p>
-                      ) : run.leadCount > 0 ? (
-                        <span className="text-[11px] text-muted-foreground">
-                          {t("automations.task.runLeadsCount", { count: run.leadCount })}
-                        </span>
-                      ) : null}
+            ) : null}
+          </div>
+
+          {/* Section 3: Prompt */}
+          <div className="border-t border-border/45 pt-4">
+            <TextArea
+              label={t("automations.task.promptLabel")}
+              minRows={4}
+              maxRows={10}
+              value={taskPrompt}
+              onChange={(e) => setTaskPrompt(e.target.value)}
+              placeholder={t("automations.task.promptPlaceholder")}
+            />
+          </div>
+
+          {/* Recent Runs for this Task */}
+          {!creatingNew && selectedTaskRecentRuns.length > 0 ? (
+            <div className="flex flex-col gap-2 border-t border-border/45 pt-4">
+              <span className="text-[12px] font-medium text-muted-foreground">
+                {t("automations.studio.taskRecentRuns")}
+              </span>
+              <div className="flex flex-col">
+                {selectedTaskRecentRuns.map((run) => (
+                  <div
+                    key={run.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => handleSelectRun(run)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault()
+                        handleSelectRun(run)
+                      }
+                    }}
+                    className={cn(
+                      ROW_DIVIDER_CLASS,
+                      "flex cursor-pointer flex-col gap-1 px-2.5 py-2 text-left hover:bg-foreground/[0.03] focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      {renderStatusPill(run)}
+                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                        {formatShortTime(run.startedAt)}
+                      </span>
                     </div>
-                  )
-                })}
+                    {run.error ? (
+                      <p className="line-clamp-1 text-[11.5px] text-red-700 dark:text-red-400">
+                        {run.error}
+                      </p>
+                    ) : run.leadCount > 0 ? (
+                      <span className="text-[11.5px] text-muted-foreground tabular-nums">
+                        {t("automations.task.runLeadsCount", { count: run.leadCount })}
+                      </span>
+                    ) : null}
+                  </div>
+                ))}
               </div>
             </div>
           ) : null}
         </div>
 
-        {/* Sticky Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-subtle bg-background/80 px-4 py-3">
+        {/* Sticky flat footer */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
           {creatingNew ? (
             <Button variant="ghost" size="sm" onClick={handleCancelNewTask}>
               {t("common.cancel")}
@@ -1168,193 +1269,202 @@ function AutomationsPage() {
     )
   }
 
-  const renderRunSidePanel = () => {
-    const meta = effectiveSelectedRun ? runStatusMeta(effectiveSelectedRun.status) : null
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        {/* Sticky Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-[13px] font-semibold text-foreground">
-              {t("automations.studio.runInspectorTitle")}
-            </span>
-            {effectiveSelectedRun && meta ? (
-              <Badge
-                tone={meta.tone}
-                live={effectiveSelectedRun.status === "running"}
-                dot={effectiveSelectedRun.status !== "running"}
-                className="shrink-0"
-              >
-                {t(meta.labelKey)}
-              </Badge>
-            ) : null}
-          </div>
-          {effectiveSelectedRun ? (
-            <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-              {formatShortTime(effectiveSelectedRun.startedAt)}
-            </span>
-          ) : null}
-        </div>
-
-        {/* Scrollable Body */}
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-          {!effectiveSelectedRun ? (
-            <div className="flex flex-1 items-center justify-center">
-              <EmptyState
-                bare
-                icon={<History className="size-5" />}
-                title={t("automations.studio.runInspectorTitle")}
-                text={t("automations.studio.selectRunHint")}
-              />
-            </div>
-          ) : (
-            <>
-              <Card>
-                <CardContent className="flex flex-col gap-2.5 py-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[13px] font-semibold text-foreground">
-                      {selectedRunTask?.name ?? effectiveSelectedRun.taskId}
-                    </span>
-                    <Badge tone="neutral" className="shrink-0">
-                      {t(runTriggerLabelKey(effectiveSelectedRun.trigger))}
-                    </Badge>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5 tabular-nums">
-                      <Clock className="size-3.5 shrink-0" />
-                      <span>
-                        {formatShortTime(effectiveSelectedRun.startedAt)}
-                        {effectiveSelectedRun.finishedAt
-                          ? ` → ${formatShortTime(effectiveSelectedRun.finishedAt)}`
-                          : ""}
-                      </span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span>{t("automations.stats.leads")}:</span>
-                      <span className="font-medium text-foreground tabular-nums">
-                        {effectiveSelectedRun.leadCount}
-                      </span>
-                    </span>
-                  </div>
-                </CardContent>
-              </Card>
-
-              {effectiveSelectedRun.error ? (
-                <div className="flex flex-col gap-2 rounded-xl border border-red-500/30 bg-red-500/[0.06] p-3.5">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-300">
-                    <AlertCircle className="size-3.5 shrink-0" />
-                    <span>{t("automations.studio.errorDetails")}</span>
-                  </span>
-                  <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-red-800 dark:text-red-200">
-                    {effectiveSelectedRun.error}
-                  </pre>
-                </div>
-              ) : null}
-
-              {selectedRunLiveText ? (
-                <div className="flex flex-col gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    {t("automations.studio.liveOutput")}
-                  </span>
-                  <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-subtle bg-muted/40 p-3 font-mono text-[11.5px] leading-relaxed text-foreground/85">
-                    {selectedRunLiveText}
-                  </pre>
-                </div>
-              ) : null}
-            </>
-          )}
-        </div>
-
-        {/* Sticky Footer */}
-        {effectiveSelectedRun ? (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-subtle bg-background/80 px-4 py-3">
-            {effectiveSelectedRun.status === "running" ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<Square className="size-3.5" />}
-                onClick={() => void handleCancelRun(effectiveSelectedRun.id)}
-              >
-                {t("automations.actions.stopRun")}
-              </Button>
-            ) : selectedRunTask ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<Play className="size-3.5" />}
-                onClick={() => void handleRunTask(selectedRunTask)}
-              >
-                {t("automations.studio.rerunTask")}
-              </Button>
-            ) : (
-              <span />
+  const renderRunSidePanel = () => (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Sticky flat header */}
+      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/45 px-5 py-3.5">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span
+            className={cn(
+              ICON_TILE_LG_CLASS,
+              "mt-0.5",
+              effectiveSelectedRun &&
+                (effectiveSelectedRun.status === "failed" ||
+                  effectiveSelectedRun.status === "timed_out") &&
+                "text-red-600 dark:text-red-400",
             )}
-            {effectiveSelectedRun.projectId && effectiveSelectedRun.sessionId ? (
-              <Button
-                variant="primary"
-                size="sm"
-                icon={<ExternalLink className="size-3.5" />}
-                onClick={() =>
-                  openRunConversation(
-                    effectiveSelectedRun.projectId!,
-                    effectiveSelectedRun.sessionId!,
-                  )
-                }
-              >
-                {t("automations.community.openConversation")}
-              </Button>
+          >
+            {effectiveSelectedRun &&
+            (effectiveSelectedRun.status === "failed" ||
+              effectiveSelectedRun.status === "timed_out") ? (
+              <AlertCircle className="size-3.5" />
+            ) : (
+              <History className="size-3.5" />
+            )}
+          </span>
+          <div className="grid min-w-0 gap-0.5">
+            <span className="truncate text-[13px] font-medium leading-5 text-foreground">
+              {effectiveSelectedRun
+                ? selectedRunTask?.name ?? effectiveSelectedRun.taskId
+                : t("automations.studio.runInspectorTitle")}
+            </span>
+            {effectiveSelectedRun ? (
+              <span className="text-[12px] text-muted-foreground tabular-nums">
+                {formatShortTime(effectiveSelectedRun.startedAt)}
+              </span>
             ) : null}
           </div>
+        </div>
+        {effectiveSelectedRun ? (
+          <div className="shrink-0 pt-0.5">{renderStatusPill(effectiveSelectedRun)}</div>
         ) : null}
       </div>
-    )
-  }
+
+      {/* Scrollable flat body */}
+      <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
+        {!effectiveSelectedRun ? (
+          <div className="flex flex-1 items-center justify-center py-8">
+            <EmptyState
+              bare
+              icon={<History className="size-5" />}
+              title={t("automations.studio.runInspectorTitle")}
+              text={t("automations.studio.selectRunHint")}
+            />
+          </div>
+        ) : (
+          <>
+            <dl className="grid grid-cols-[76px_minmax(0,1fr)] items-start gap-y-2 text-[12.5px] leading-5">
+              <dt className="text-muted-foreground">{isZh ? "触发" : "Trigger"}</dt>
+              <dd className="text-foreground">
+                {t(runTriggerLabelKey(effectiveSelectedRun.trigger))}
+              </dd>
+
+              <dt className="text-muted-foreground">{isZh ? "时间" : "Window"}</dt>
+              <dd className="text-foreground tabular-nums">
+                {formatShortTime(effectiveSelectedRun.startedAt)}
+                {effectiveSelectedRun.finishedAt
+                  ? ` → ${formatShortTime(effectiveSelectedRun.finishedAt)}`
+                  : ""}
+              </dd>
+
+              <dt className="text-muted-foreground">{t("automations.stats.leads")}</dt>
+              <dd className="font-medium text-foreground tabular-nums">
+                {effectiveSelectedRun.leadCount}
+              </dd>
+            </dl>
+
+            {effectiveSelectedRun.error ? (
+              <div className="flex flex-col gap-2 rounded-[10px] bg-red-500/[0.07] px-3.5 py-3">
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-red-700 dark:text-red-300">
+                  <AlertCircle className="size-3.5 shrink-0" />
+                  <span>{t("automations.studio.errorDetails")}</span>
+                </span>
+                <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-red-800 dark:text-red-200">
+                  {effectiveSelectedRun.error}
+                </pre>
+              </div>
+            ) : null}
+
+            {selectedRunLiveText ? (
+              <div className="flex flex-col gap-2 border-t border-border/45 pt-4">
+                <span className="text-[12px] font-medium text-muted-foreground">
+                  {t("automations.studio.liveOutput")}
+                </span>
+                <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-[10px] bg-foreground/[0.03] px-3.5 py-3 font-mono text-[11.5px] leading-relaxed text-foreground/85">
+                  {selectedRunLiveText}
+                </pre>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+
+      {/* Sticky flat footer */}
+      {effectiveSelectedRun ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
+          {effectiveSelectedRun.status === "running" ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Square className="size-3.5" />}
+              onClick={() => void handleCancelRun(effectiveSelectedRun.id)}
+            >
+              {t("automations.actions.stopRun")}
+            </Button>
+          ) : selectedRunTask ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Play className="size-3.5" />}
+              onClick={() => void handleRunTask(selectedRunTask)}
+            >
+              {t("automations.studio.rerunTask")}
+            </Button>
+          ) : (
+            <span />
+          )}
+          {effectiveSelectedRun.projectId && effectiveSelectedRun.sessionId ? (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<ExternalLink className="size-3.5" />}
+              onClick={() =>
+                openRunConversation(
+                  effectiveSelectedRun.projectId!,
+                  effectiveSelectedRun.sessionId!,
+                )
+              }
+            >
+              {t("automations.community.openConversation")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
 
   const renderFoldersSidePanel = () => (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-3">
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-border/45 px-5 py-3.5">
+        <span className={ICON_TILE_LG_CLASS}>
+          <FolderOpen className="size-3.5" />
+        </span>
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[13px] font-semibold text-foreground">
+          <span className="truncate text-[13px] font-medium text-foreground">
             {t("automations.studio.foldersInspectorTitle")}
           </span>
-          {folders.length > 0 ? <Badge tone="neutral">{folders.length}</Badge> : null}
+          {folders.length > 0 ? (
+            <span className="text-[12px] text-muted-foreground tabular-nums">
+              {folders.length}
+            </span>
+          ) : null}
         </div>
       </div>
-      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <Card>
-          <CardContent className="flex flex-col gap-3 py-3.5">
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t("automations.studio.foldersInspectorDesc")}
-            </p>
-            <div className="flex flex-col gap-1.5">
-              {LOCAL_MEDIA_CAPABILITIES.map((cap) => (
-                <div
-                  key={cap}
-                  className="rounded-lg border border-subtle/80 bg-muted/30 px-2.5 py-1.5 font-mono text-[11.5px] text-foreground/85"
-                >
-                  {cap}
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
 
-        <Button
-          variant="primary"
-          size="sm"
-          icon={<FolderOpen className="size-3.5" />}
-          onClick={() => void handlePickFolder()}
-        >
-          {t("automations.actions.addFolder")}
-        </Button>
+      <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
+        <p className="text-[12.5px] leading-relaxed text-muted-foreground">
+          {t("automations.studio.foldersInspectorDesc")}
+        </p>
+
+        <div className="flex flex-col border-t border-border/45 pt-3">
+          {LOCAL_MEDIA_CAPABILITIES.map((cap) => (
+            <div
+              key={cap}
+              className="flex min-h-[38px] items-center border-b border-border/40 px-1 font-mono text-[11.5px] text-foreground/85 last:border-b-0"
+            >
+              {cap}
+            </div>
+          ))}
+        </div>
+
+        <div>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={<FolderOpen className="size-3.5" />}
+            onClick={() => void handlePickFolder()}
+          >
+            {t("automations.actions.addFolder")}
+          </Button>
+        </div>
       </div>
     </div>
   )
 
   return (
-    <div className="rookie-semantic-badges flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
-      {/* Sleek 52px Top Command Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-subtle px-5 py-2.5">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
+      {/* Top Command Bar */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border/40 px-5">
         <SegmentedControl<AutomationsTab>
           size="sm"
           variant="tray"
@@ -1389,17 +1499,17 @@ function AutomationsPage() {
           ]}
         />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={goToOps}>
+        <div className="flex items-center gap-1.5">
+          <Button variant="ghost" size="sm" onClick={goToOps}>
             <span className="inline-flex items-center gap-1.5">
               <span
                 aria-hidden="true"
                 className={cn(
                   "size-1.5 rounded-full",
-                  extConnected ? "bg-emerald-500" : "bg-muted-foreground/50",
+                  extConnected ? "bg-emerald-500" : "bg-muted-foreground/45",
                 )}
               />
-              <span>
+              <span className="hidden sm:inline">
                 {extConnected
                   ? t("automations.studio.chromeReady")
                   : t("automations.studio.chromeOffline")}
@@ -1425,24 +1535,122 @@ function AutomationsPage() {
             {t("automations.actions.newTask")}
           </Button>
 
-          {sidePanel?.hasContent ? (
+          {sidePanel?.hasContent && !sidePanel.isOpen ? (
             <IconButton
-              variant={sidePanel.isOpen ? "secondary" : "ghost"}
+              variant="ghost"
               size="sm"
               icon={<PanelRight className="size-3.5" />}
               label={t("automations.studio.inspectorTitle")}
-              aria-pressed={sidePanel.isOpen}
-              onClick={() => sidePanel.toggleOpen()}
+              aria-pressed={false}
+              onClick={() => sidePanel.setIsOpen(true)}
             />
           ) : null}
         </div>
       </div>
 
-      {/* Center Main Canvas */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* Live Active Runs Strip */}
+      {/* Center Main Scroll Area */}
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-3.5 pb-10">
+        {/* Top 6px Segmented Summary Bar (agent-guardrails .ui-agd-sum aesthetic) */}
+        <section className="grid gap-2.5 px-2.5">
+          <div className="flex items-center gap-2 text-[13px] leading-5 text-muted-foreground">
+            <span className="min-w-0 truncate">
+              <strong className="font-medium text-foreground tabular-nums">
+                {summary.total}
+              </strong>{" "}
+              {t("automations.studio.tabTasks").toLowerCase()}
+              <span className="mx-1.5 text-muted-foreground/45">·</span>
+              <strong className="font-medium text-foreground tabular-nums">
+                {summary.activeScheduled}
+              </strong>{" "}
+              {isZh ? "启用定时" : "scheduled"}
+              {runCounts.all > 0 ? (
+                <>
+                  <span className="mx-1.5 text-muted-foreground/45">·</span>
+                  <strong className="font-medium text-foreground tabular-nums">
+                    {runCounts.succeeded}
+                  </strong>{" "}
+                  {isZh ? "近期成功" : "succeeded"}
+                </>
+              ) : null}
+            </span>
+
+            {summary.failed > 0 && summary.firstFailedTask ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="ml-auto h-5! shrink-0 rounded-[6px]! bg-red-500/10! px-2! text-[11.5px]! font-medium! text-red-700! hover:bg-red-500/16! dark:text-red-400!"
+                onClick={() => handleSelectTask(summary.firstFailedTask!)}
+              >
+                {t("automations.studio.latestRunFailedTitle")}
+              </Button>
+            ) : null}
+          </div>
+
+          <div
+            className="flex h-1.5 gap-[2px] overflow-hidden rounded-[3px] bg-foreground/[0.04]"
+            aria-hidden="true"
+          >
+            {summary.activeScheduled > 0 ? (
+              <span
+                className="min-w-[2px] rounded-[1.5px] bg-emerald-600/80 transition-all duration-500 dark:bg-emerald-400/85"
+                style={{ flexGrow: summary.activeScheduled, flexBasis: 0 }}
+              />
+            ) : null}
+            {summary.manual > 0 ? (
+              <span
+                className="min-w-[2px] rounded-[1.5px] bg-foreground/[0.13] transition-all duration-500"
+                style={{ flexGrow: summary.manual, flexBasis: 0 }}
+              />
+            ) : null}
+            {summary.running > 0 ? (
+              <span
+                className="min-w-[2px] rounded-[1.5px] bg-sky-500 transition-all duration-500"
+                style={{ flexGrow: summary.running, flexBasis: 0 }}
+              />
+            ) : null}
+            {summary.failed > 0 ? (
+              <span
+                className="min-w-[2px] rounded-[1.5px] bg-red-500 transition-all duration-500"
+                style={{ flexGrow: summary.failed, flexBasis: 0 }}
+              />
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-[2px] bg-emerald-600/80 dark:bg-emerald-400/85"
+              />
+              <span className="text-foreground tabular-nums">
+                {summary.activeScheduled}
+              </span>
+              <span>{isZh ? "定时启用" : "Active scheduled"}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-[2px] bg-foreground/[0.18]"
+              />
+              <span className="text-foreground tabular-nums">{summary.manual}</span>
+              <span>{isZh ? "手动 / 暂停" : "Manual"}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span aria-hidden="true" className="size-1.5 rounded-[2px] bg-sky-500" />
+              <span className="text-foreground tabular-nums">{summary.running}</span>
+              <span>{t("automations.task.statusRunning")}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span aria-hidden="true" className="size-1.5 rounded-[2px] bg-red-500" />
+              <span className="text-foreground tabular-nums">{summary.failed}</span>
+              <span>{isZh ? "最近失败" : "Failed last run"}</span>
+            </span>
+          </div>
+        </section>
+
+        {/* Live Active Runs Strip (flat tinted strip, zero card box) */}
         {activeRuns.length > 0 ? (
-          <div className="flex shrink-0 flex-col gap-2 border-b border-subtle bg-muted/20 px-5 py-2.5">
+          <div className="flex flex-col gap-1.5">
             {activeRuns.map((run) => {
               const task = automations.find((a) => a.id === run.taskId)
               const log = liveLogs[run.id]
@@ -1450,30 +1658,29 @@ function AutomationsPage() {
                 ? t("automations.task.liveToolStep", { tool: log.lastTool })
                 : t("automations.task.liveStreamTitle")
               return (
-                <Card
+                <div
                   key={run.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => handleSelectRun(run)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault()
-                      handleSelectRun(run)
-                    }
-                  }}
-                  className="cursor-pointer flex-row items-center justify-between gap-3 px-3.5 py-2 transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-1"
+                  className="flex items-center justify-between gap-3 rounded-[10px] bg-foreground/[0.03] px-3 py-2 transition-colors hover:bg-foreground/[0.045]"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => handleSelectRun(run)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault()
+                        handleSelectRun(run)
+                      }
+                    }}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-2"
+                  >
                     <ThinkingLoader
                       size="sm"
                       variant="plain"
                       phases={[phaseLabel]}
                       phase={0}
                     />
-                    <Badge tone="info" live className="shrink-0">
-                      {t("automations.task.statusRunning")}
-                    </Badge>
-                    <span className="truncate text-[12.5px] font-semibold text-foreground">
+                    <span className="truncate text-[12.5px] font-medium text-foreground">
                       {task?.name ?? run.taskId}
                     </span>
                     {log?.lastTool ? (
@@ -1482,21 +1689,15 @@ function AutomationsPage() {
                       </span>
                     ) : null}
                   </div>
-                  <div
-                    className="shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.stopPropagation()}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Square className="size-3" />}
+                    onClick={() => void handleCancelRun(run.id)}
                   >
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<Square className="size-3" />}
-                      onClick={() => void handleCancelRun(run.id)}
-                    >
-                      {t("automations.actions.stopRun")}
-                    </Button>
-                  </div>
-                </Card>
+                    {t("automations.actions.stopRun")}
+                  </Button>
+                </div>
               )
             })}
           </div>
@@ -1504,10 +1705,11 @@ function AutomationsPage() {
 
         {/* Tab: Scheduled Tasks */}
         {activeTab === "tasks" ? (
-          <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto p-5">
+          <section className="flex flex-col">
             {!loading && automations.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center py-8">
+              <div className="flex flex-1 items-center justify-center py-12">
                 <EmptyState
+                  bare
                   icon={<Clock className="size-6" />}
                   title={t("automations.task.emptyTitle")}
                   text={t("automations.task.emptyText")}
@@ -1524,64 +1726,88 @@ function AutomationsPage() {
                 />
               </div>
             ) : (
-              automations.map((task) => {
-                const running = runningRunByTask.get(task.id)
-                const latestRun = latestRunByTask.get(task.id)
-                const latestMeta = latestRun ? runStatusMeta(latestRun.status) : null
-                const isBuiltin = BUILTIN_IDS.has(task.id)
-                const isSelected =
-                  !creatingNew && effectiveSelectedTask?.id === task.id
-                const isScheduledEnabled = Boolean(task.cronExpr && task.enabled)
+              <>
+                <div
+                  aria-hidden="true"
+                  className="grid h-7 grid-cols-[minmax(0,1fr)_120px_130px_100px_112px] items-center gap-3 px-2.5 text-[11.5px] text-muted-foreground/70"
+                >
+                  <span>{isZh ? "任务" : "Task"}</span>
+                  <span>{isZh ? "来源与模型" : "Source & Model"}</span>
+                  <span>{isZh ? "计划" : "Schedule"}</span>
+                  <span>{isZh ? "最近运行" : "Latest run"}</span>
+                  <span className="text-right">{isZh ? "操作 / 启用" : "Actions & On"}</span>
+                </div>
 
-                return (
-                  <div
-                    key={task.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={isSelected}
-                    onClick={() => handleSelectTask(task)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault()
-                        handleSelectTask(task)
-                      }
-                    }}
-                    className={cn(
-                      "flex cursor-pointer items-start justify-between gap-4 rounded-xl border px-4 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1",
-                      isSelected
-                        ? "border-foreground/35 bg-card shadow-sm ring-1 ring-foreground/10"
-                        : "border-subtle/80 bg-card/40 hover:border-subtle hover:bg-muted/35",
-                    )}
-                  >
-                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                      {/* Top row */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "size-2 shrink-0 rounded-full",
-                              running
-                                ? "bg-sky-500"
-                                : isScheduledEnabled
-                                  ? "bg-emerald-500"
-                                  : "bg-muted-foreground/40",
+                <div className="flex flex-col">
+                  {automations.map((task) => {
+                    const running = runningRunByTask.get(task.id)
+                    const latestRun = latestRunByTask.get(task.id)
+                    const isBuiltin = BUILTIN_IDS.has(task.id)
+                    const isSelected =
+                      !creatingNew && effectiveSelectedTask?.id === task.id
+                    const isDisabledScheduled = Boolean(task.cronExpr && !task.enabled)
+
+                    return (
+                      <div
+                        key={task.id}
+                        role="button"
+                        tabIndex={0}
+                        data-open={isSelected || undefined}
+                        aria-pressed={isSelected}
+                        onClick={() => handleSelectTask(task)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault()
+                            handleSelectTask(task)
+                          }
+                        }}
+                        className={cn(
+                          ROW_DIVIDER_CLASS,
+                          "grid min-h-[56px] cursor-pointer grid-cols-[minmax(0,1fr)_120px_130px_100px_112px] items-center gap-3 px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
+                          isSelected
+                            ? "bg-foreground/[0.05]"
+                            : "hover:bg-foreground/[0.03]",
+                        )}
+                      >
+                        {/* Col 1: Icon tile + Name + 1-line prompt */}
+                        <div
+                          className={cn(
+                            "flex min-w-0 items-center gap-2.5 transition-opacity",
+                            isDisabledScheduled && "opacity-45",
+                          )}
+                        >
+                          <span className={ICON_TILE_CLASS}>
+                            {task.platform === "web" ? (
+                              <Globe className="size-3.5" />
+                            ) : (
+                              <Clock className="size-3.5" />
                             )}
-                          />
-                          <Clock className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="truncate text-[13.5px] font-semibold text-foreground">
-                            {task.name}
                           </span>
-                        </span>
-                        {isBuiltin ? (
-                          <Badge tone="neutral">
-                            {t("automations.task.builtinBadge")}
-                          </Badge>
-                        ) : null}
-                        <Badge tone="neutral">{platformLabel(task.platform)}</Badge>
-                        <Badge tone="neutral">{kindLabel(task.kind)}</Badge>
-                        <Badge tone="neutral">
-                          <span className="inline-flex items-center gap-1.5">
+                          <div className="grid min-w-0 gap-[1px]">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-[13px] font-medium leading-[18px] text-foreground">
+                                {task.name}
+                              </span>
+                              {isBuiltin ? (
+                                <span className="shrink-0 text-[11px] text-muted-foreground/75">
+                                  · {t("automations.task.builtinBadge")}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="truncate text-[12px] leading-4 text-muted-foreground">
+                              {task.prompt}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Col 2: Source & Model */}
+                        <div
+                          className={cn(
+                            "grid min-w-0 gap-[1px] transition-opacity",
+                            isDisabledScheduled && "opacity-45",
+                          )}
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-foreground/90">
                             <ModelBrandIcon
                               model={
                                 task.model ??
@@ -1594,106 +1820,96 @@ function AutomationsPage() {
                                   ? undefined
                                   : task.providerId
                               }
-                              className="size-3"
+                              className="size-3 shrink-0"
                             />
-                            <span>
+                            <span className="truncate">
                               {shortModelLabel(
                                 task.model,
                                 t("automations.task.modelComposerDefaultBadge"),
                               )}
                             </span>
+                          </div>
+                          <span className="truncate text-[11px] text-muted-foreground">
+                            {platformLabel(task.platform)}
                           </span>
-                        </Badge>
-                        <Badge
-                          tone={isScheduledEnabled ? "info" : "neutral"}
-                          dot={isScheduledEnabled}
+                        </div>
+
+                        {/* Col 3: Human-readable schedule */}
+                        <div
+                          className={cn(
+                            "grid min-w-0 gap-[1px] transition-opacity",
+                            isDisabledScheduled && "opacity-45",
+                          )}
                         >
-                          {formatHumanSchedule(task.cronExpr, t)}
-                        </Badge>
-                      </div>
-
-                      {/* Middle row: 1-line truncated prompt */}
-                      <p className="line-clamp-1 text-xs leading-relaxed text-muted-foreground">
-                        {task.prompt}
-                      </p>
-
-                      {/* Bottom meta row: latest run status + next run */}
-                      {(latestRun && latestMeta) || (task.enabled && task.nextRunAt) ? (
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11.5px] text-muted-foreground">
-                          {latestRun && latestMeta ? (
-                            <span className="inline-flex min-w-0 items-center gap-1.5">
-                              <Badge
-                                tone={latestMeta.tone}
-                                live={latestRun.status === "running"}
-                                dot={latestRun.status !== "running"}
-                              >
-                                {t(latestMeta.labelKey)}
-                              </Badge>
-                              {latestRun.error ? (
-                                <span className="max-w-sm truncate text-destructive">
-                                  {latestRun.error}
-                                </span>
-                              ) : null}
-                            </span>
-                          ) : null}
+                          <span className="truncate text-[12px] text-foreground/90">
+                            {formatHumanSchedule(task.cronExpr, t)}
+                          </span>
                           {task.enabled && task.nextRunAt ? (
-                            <span className="tabular-nums">
-                              {t("automations.task.nextRun", {
-                                time: formatShortTime(task.nextRunAt),
-                              })}
+                            <span className="truncate text-[11px] text-muted-foreground tabular-nums">
+                              {formatShortTime(task.nextRunAt)}
                             </span>
                           ) : null}
                         </div>
-                      ) : null}
-                    </div>
 
-                    {/* Right controls */}
-                    <div
-                      className="flex shrink-0 items-center gap-2 pt-0.5"
-                      onClick={(e) => e.stopPropagation()}
-                      onKeyDown={(e) => e.stopPropagation()}
-                    >
-                      {task.cronExpr ? (
-                        <Switch
-                          size="sm"
-                          checked={task.enabled}
-                          aria-label={t("automations.task.enabledLabel")}
-                          onChange={(e) =>
-                            void handleToggleTaskEnabled(task, e.target.checked)
-                          }
-                        />
-                      ) : null}
-                      {running ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Square className="size-3.5" />}
-                          onClick={() => void handleCancelRun(running.id)}
+                        {/* Col 4: Latest run status */}
+                        <div
+                          className={cn(
+                            "flex min-w-0 items-center transition-opacity",
+                            isDisabledScheduled && "opacity-45",
+                          )}
                         >
-                          {t("automations.actions.stopRun")}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Play className="size-3.5" />}
-                          onClick={() => void handleRunTask(task)}
+                          {renderStatusPill(latestRun)}
+                        </div>
+
+                        {/* Col 5: Actions & Switch */}
+                        <div
+                          className="flex shrink-0 items-center justify-end gap-2"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
                         >
-                          {t("automations.actions.runNow")}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )
-              })
+                          {running ? (
+                            <IconButton
+                              variant="ghost"
+                              size="sm"
+                              icon={<Square className="size-3" />}
+                              label={t("automations.actions.stopRun")}
+                              onClick={() => void handleCancelRun(running.id)}
+                            />
+                          ) : (
+                            <IconButton
+                              variant="ghost"
+                              size="sm"
+                              icon={<Play className="size-3.5" />}
+                              label={t("automations.actions.runNow")}
+                              onClick={() => void handleRunTask(task)}
+                            />
+                          )}
+                          <div className="flex w-[30px] justify-end">
+                            {task.cronExpr ? (
+                              <Switch
+                                size="sm"
+                                checked={task.enabled}
+                                aria-label={t("automations.task.enabledLabel")}
+                                onChange={(e) =>
+                                  void handleToggleTaskEnabled(task, e.target.checked)
+                                }
+                              />
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </>
             )}
-          </div>
+          </section>
         ) : null}
 
         {/* Tab: Run History */}
         {activeTab === "runs" ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-5 py-2.5">
+          <section className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2 px-2.5">
               <SegmentedControl<RunFilter>
                 size="sm"
                 variant="tray"
@@ -1725,25 +1941,38 @@ function AutomationsPage() {
               />
             </div>
 
-            <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-5">
-              {filteredRuns.length === 0 ? (
-                <div className="flex flex-1 items-center justify-center py-8">
-                  <EmptyState
-                    icon={<History className="size-6" />}
-                    title={t("automations.task.noRuns")}
-                    text={t("automations.studio.selectRunHint")}
-                  />
+            {filteredRuns.length === 0 ? (
+              <div className="flex items-center justify-center py-12">
+                <EmptyState
+                  bare
+                  icon={<History className="size-6" />}
+                  title={t("automations.task.noRuns")}
+                  text={t("automations.studio.selectRunHint")}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col">
+                <div
+                  aria-hidden="true"
+                  className="grid h-7 grid-cols-[minmax(0,1fr)_96px_80px_132px] items-center gap-3 px-2.5 text-[11.5px] text-muted-foreground/70"
+                >
+                  <span>{isZh ? "运行" : "Run"}</span>
+                  <span>{isZh ? "状态" : "Status"}</span>
+                  <span className="text-right">{t("automations.stats.leads")}</span>
+                  <span className="text-right">{isZh ? "时间" : "Started"}</span>
                 </div>
-              ) : (
-                filteredRuns.map((run) => {
+
+                {filteredRuns.map((run) => {
                   const task = automations.find((a) => a.id === run.taskId)
-                  const meta = runStatusMeta(run.status)
                   const isSelected = effectiveSelectedRun?.id === run.id
+                  const isFailed =
+                    run.status === "failed" || run.status === "timed_out"
                   return (
                     <div
                       key={run.id}
                       role="button"
                       tabIndex={0}
+                      data-open={isSelected || undefined}
                       aria-pressed={isSelected}
                       onClick={() => handleSelectRun(run)}
                       onKeyDown={(e) => {
@@ -1753,120 +1982,136 @@ function AutomationsPage() {
                         }
                       }}
                       className={cn(
-                        "flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-1",
+                        ROW_DIVIDER_CLASS,
+                        "grid min-h-[56px] cursor-pointer grid-cols-[minmax(0,1fr)_96px_80px_132px] items-center gap-3 px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
                         isSelected
-                          ? "border-foreground/35 bg-card shadow-sm ring-1 ring-foreground/10"
-                          : "border-subtle/80 bg-card/40 hover:border-subtle hover:bg-muted/35",
+                          ? "bg-foreground/[0.05]"
+                          : "hover:bg-foreground/[0.03]",
                       )}
                     >
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                        <Badge
-                          tone={meta.tone}
-                          live={run.status === "running"}
-                          dot={run.status !== "running"}
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={cn(
+                            ICON_TILE_CLASS,
+                            isFailed && "text-red-600 dark:text-red-400",
+                          )}
                         >
-                          {t(meta.labelKey)}
-                        </Badge>
-                        <span className="truncate font-semibold text-foreground">
-                          {task?.name ?? run.taskId}
+                          {isFailed ? (
+                            <AlertCircle className="size-3.5" />
+                          ) : (
+                            <History className="size-3.5" />
+                          )}
                         </span>
-                        <Badge tone="neutral">
-                          {t(runTriggerLabelKey(run.trigger))}
-                        </Badge>
-                        {run.leadCount > 0 ? (
-                          <span className="text-muted-foreground tabular-nums">
-                            {t("automations.task.runLeadsCount", {
-                              count: run.leadCount,
-                            })}
-                          </span>
-                        ) : null}
-                        {run.error ? (
-                          <span className="max-w-md truncate text-destructive">
-                            {run.error}
-                          </span>
-                        ) : null}
+                        <div className="grid min-w-0 gap-[1px]">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-[13px] font-medium text-foreground">
+                              {task?.name ?? run.taskId}
+                            </span>
+                            <span className="shrink-0 text-[11px] text-muted-foreground">
+                              · {t(runTriggerLabelKey(run.trigger))}
+                            </span>
+                          </div>
+                          {run.error ? (
+                            <span className="truncate text-[12px] text-red-700 dark:text-red-400">
+                              {run.error}
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
 
+                      <div className="flex items-center">{renderStatusPill(run)}</div>
+
+                      <span className="text-right text-[12.5px] text-foreground tabular-nums">
+                        {run.leadCount > 0 ? run.leadCount : "--"}
+                      </span>
+
                       <div
-                        className="flex shrink-0 items-center gap-2"
+                        className="flex items-center justify-end gap-1.5"
                         onClick={(e) => e.stopPropagation()}
                         onKeyDown={(e) => e.stopPropagation()}
                       >
+                        <span className="truncate text-[11.5px] text-muted-foreground tabular-nums">
+                          {formatShortTime(run.startedAt)}
+                        </span>
                         {run.projectId && run.sessionId ? (
-                          <Button
+                          <IconButton
                             variant="ghost"
                             size="sm"
-                            icon={<ExternalLink className="size-3" />}
+                            icon={<ExternalLink className="size-3.5" />}
+                            label={t("automations.community.openConversation")}
                             onClick={() =>
                               openRunConversation(run.projectId!, run.sessionId!)
                             }
-                          >
-                            {t("automations.community.openConversation")}
-                          </Button>
+                          />
                         ) : null}
-                        <span className="text-muted-foreground tabular-nums">
-                          {formatShortTime(run.startedAt)}
-                        </span>
                       </div>
                     </div>
                   )
-                })
-              )}
-            </div>
-          </div>
+                })}
+              </div>
+            )}
+          </section>
         ) : null}
 
         {/* Tab: Authorized Local Media Folders */}
         {activeTab === "folders" ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-subtle px-5 py-3">
+          <section className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-3 px-2.5">
               <div className="flex min-w-0 items-center gap-2">
-                <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate text-[13px] font-semibold text-foreground">
+                <span className="text-[13px] font-medium text-foreground">
                   {t("automations.folders.title")}
                 </span>
-                {folders.length > 0 ? (
-                  <Badge tone="neutral">{folders.length}</Badge>
-                ) : null}
+                <span className="text-[12px] text-muted-foreground tabular-nums">
+                  {folders.length}
+                </span>
               </div>
               <Button
-                variant="primary"
+                variant="secondary"
                 size="sm"
-                icon={<FolderOpen className="size-3.5" />}
+                icon={<Plus className="size-3.5" />}
                 onClick={() => void handlePickFolder()}
               >
                 {t("automations.actions.addFolder")}
               </Button>
             </div>
 
-            <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-5">
-              {folders.length === 0 ? (
-                <div className="flex flex-1 items-center justify-center py-8">
-                  <EmptyState
-                    icon={<FolderOpen className="size-6" />}
-                    title={t("automations.folders.title")}
-                    text={t("automations.folders.empty")}
-                    action={
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon={<FolderOpen className="size-3.5" />}
-                        onClick={() => void handlePickFolder()}
-                      >
-                        {t("automations.actions.addFolder")}
-                      </Button>
-                    }
-                  />
-                </div>
-              ) : (
-                folders.map((folder) => (
+            {folders.length === 0 ? (
+              <div className="flex items-center justify-center py-12">
+                <EmptyState
+                  bare
+                  icon={<FolderOpen className="size-6" />}
+                  title={t("automations.folders.title")}
+                  text={t("automations.folders.empty")}
+                  action={
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={<FolderOpen className="size-3.5" />}
+                      onClick={() => void handlePickFolder()}
+                    >
+                      {t("automations.actions.addFolder")}
+                    </Button>
+                  }
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col">
+                {folders.map((folder) => (
                   <div
                     key={folder}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-subtle/80 bg-card/40 px-4 py-2.5 text-xs"
+                    className={cn(
+                      ROW_DIVIDER_CLASS,
+                      "flex min-h-[48px] items-center justify-between gap-3 px-2.5 hover:bg-foreground/[0.03]",
+                    )}
                   >
-                    <span className="truncate font-mono text-foreground/90">
-                      {folder}
-                    </span>
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className={ICON_TILE_CLASS}>
+                        <FolderOpen className="size-3.5" />
+                      </span>
+                      <span className="truncate font-mono text-[12px] text-foreground/90">
+                        {folder}
+                      </span>
+                    </div>
                     <IconButton
                       variant="ghost"
                       size="sm"
@@ -1875,14 +2120,14 @@ function AutomationsPage() {
                       onClick={() => void handleRemoveFolder(folder)}
                     />
                   </div>
-                ))
-              )}
-            </div>
-          </div>
+                ))}
+              </div>
+            )}
+          </section>
         ) : null}
       </div>
 
-      {/* Native Floating Right Sidebar (matches /ops and Chat WorkbenchPane) */}
+      {/* Native Floating Right Sidebar */}
       <StudioSidePanelPortal fallbackClassName="lg:w-[420px] xl:w-[440px]">
         {activeTab === "tasks" || creatingNew
           ? renderTaskSidePanel()

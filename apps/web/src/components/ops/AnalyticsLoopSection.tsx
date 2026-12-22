@@ -5,7 +5,6 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge-clean"
 import { StudioSidePanelPortal } from "@/components/StudioSidePanelContext"
 import { Button } from "@/components/ui/button-clean"
-import { Card, CardContent, CardHeader } from "@/components/ui/card-clean"
 import {
   CompactBreakdown,
   type BreakdownItem,
@@ -372,7 +371,7 @@ export function AnalyticsLoopSection({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
       {/* Center Pane: Visual Dashboard + Published Works Table */}
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-5">
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 py-4">
         {/* Interactive Metric Selector Cards */}
         <div
           role="tablist"
@@ -444,18 +443,22 @@ export function AnalyticsLoopSection({
         </div>
 
         {/* 2-Column Visual Intelligence Row */}
-        <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
-          <Card className="flex flex-col lg:col-span-7">
-            <CardHeader
-              title={t("ops.analytics.trendTitle")}
-              description={t("ops.analytics.trendDesc")}
-              action={
-                <Badge tone="info" size="md">
-                  {activeMetricLabel}
-                </Badge>
-              }
-            />
-            <CardContent className="flex flex-1 flex-col justify-center pt-2">
+        <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
+          <div className="flex flex-col gap-3 rounded-xl bg-foreground/[0.02] p-4 lg:col-span-7">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-[13px] font-medium text-foreground">
+                  {t("ops.analytics.trendTitle")}
+                </h2>
+                <p className="mt-0.5 text-[12px] text-muted-foreground">
+                  {t("ops.analytics.trendDesc")}
+                </p>
+              </div>
+              <Badge tone="neutral" size="md">
+                {activeMetricLabel}
+              </Badge>
+            </div>
+            <div className="flex flex-1 flex-col justify-center pt-1">
               <TrendChart
                 variant="area"
                 height={200}
@@ -466,8 +469,8 @@ export function AnalyticsLoopSection({
                 label={activeMetricLabel}
                 emptyText={t("ops.analytics.trendEmpty")}
               />
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           <div className="lg:col-span-5">
             <CompactBreakdown
@@ -488,12 +491,12 @@ export function AnalyticsLoopSection({
         </div>
 
         {/* Published Works Performance Table */}
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2">
           <div>
-            <h2 className="text-[14px] font-semibold tracking-tight text-foreground">
+            <h2 className="text-[13px] font-medium text-foreground">
               {t("ops.analytics.tableTitle")}
             </h2>
-            <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+            <p className="mt-0.5 text-[12px] text-muted-foreground">
               {t("ops.analytics.tableDesc")}
             </p>
           </div>
@@ -505,120 +508,124 @@ export function AnalyticsLoopSection({
               text={t("ops.analytics.emptyText")}
             />
           ) : (
-            <Card className="overflow-hidden p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[700px] border-collapse text-left text-[12.5px]">
-                  <thead>
-                    <tr className="border-b border-subtle bg-muted/30 text-[11.5px] font-medium text-muted-foreground">
-                      <th className="px-4 py-2.5">{t("ops.analytics.colWork")}</th>
-                      <th className="px-3 py-2.5">{t("ops.analytics.colPlatform")}</th>
-                      <th className="px-3 py-2.5">{t("ops.analytics.colWindow")}</th>
-                      <th className="px-3 py-2.5 text-right">{t("ops.analytics.colViews")}</th>
-                      <th className="px-3 py-2.5 text-right">{t("ops.analytics.colLikes")}</th>
-                      <th className="px-3 py-2.5 text-right">{t("ops.analytics.colBookmarks")}</th>
-                      <th className="px-3 py-2.5 text-right">{t("ops.analytics.colComments")}</th>
-                      <th className="px-3 py-2.5 text-right">{t("ops.analytics.colCompletion")}</th>
-                      <th className="px-4 py-2.5 text-right">{t("ops.analytics.colActions")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {publishedWorks.map((pub) => {
-                      const isSelected = pub.id === effectiveSelectedPubId
-                      const snap =
-                        latestSnapshotByPubId.get(pub.id) ?? pub.latestMetrics ?? null
-                      return (
-                        <tr
-                          key={pub.id}
-                          onClick={() => setSelectedPubId(pub.id)}
-                          className={cn(
-                            "cursor-pointer border-b border-subtle transition-colors last:border-b-0",
-                            isSelected ? "bg-primary/[0.06]" : "hover:bg-muted/25",
+            <div className="overflow-x-auto border-t border-border/50">
+              <table className="w-full min-w-[700px] border-collapse text-left text-[12.5px]">
+                <thead>
+                  <tr className="border-b border-border/45 text-[11.5px] font-medium text-muted-foreground/70">
+                    <th className="px-2.5 py-2.5 font-medium">{t("ops.analytics.colWork")}</th>
+                    <th className="px-2.5 py-2.5 font-medium">{t("ops.analytics.colPlatform")}</th>
+                    <th className="px-2.5 py-2.5 font-medium">{t("ops.analytics.colWindow")}</th>
+                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colViews")}</th>
+                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colLikes")}</th>
+                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colBookmarks")}</th>
+                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colComments")}</th>
+                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colCompletion")}</th>
+                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colActions")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {publishedWorks.map((pub) => {
+                    const isSelected = pub.id === effectiveSelectedPubId
+                    const snap =
+                      latestSnapshotByPubId.get(pub.id) ?? pub.latestMetrics ?? null
+                    return (
+                      <tr
+                        key={pub.id}
+                        onClick={() => setSelectedPubId(pub.id)}
+                        className={cn(
+                          "cursor-pointer border-b border-border/45 transition-colors last:border-b-0",
+                          isSelected
+                            ? "bg-foreground/[0.05]"
+                            : "hover:bg-foreground/[0.03]",
+                        )}
+                      >
+                        <td className="max-w-[220px] px-2.5 py-3">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="truncate text-[13px] font-medium text-foreground">
+                              {pub.title || t("common.untitled")}
+                            </span>
+                            {pub.publishedUrl ? (
+                              <a
+                                href={pub.publishedUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex w-fit items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline"
+                              >
+                                <ExternalLink className="size-3" />
+                                <span>{t("ops.analytics.openPublished")}</span>
+                              </a>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className="px-2.5 py-3 text-[12px] text-muted-foreground">
+                          {t(`ops.platforms.${pub.platform}`)}
+                        </td>
+                        <td className="px-2.5 py-3">
+                          {snap ? (
+                            <Badge tone="neutral">
+                              {t(`ops.analytics.window.${snap.windowTag}`)}
+                            </Badge>
+                          ) : (
+                            <span className="text-[12px] text-muted-foreground/75">
+                              {t("ops.analytics.noSnapshot")}
+                            </span>
                           )}
-                        >
-                          <td className="max-w-[220px] px-4 py-3">
-                            <div className="flex flex-col gap-0.5">
-                              <span className="truncate font-medium text-foreground">
-                                {pub.title || t("common.untitled")}
-                              </span>
-                              {pub.publishedUrl ? (
-                                <a
-                                  href={pub.publishedUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="inline-flex w-fit items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline"
-                                >
-                                  <ExternalLink className="size-3" />
-                                  <span>{t("ops.analytics.openPublished")}</span>
-                                </a>
-                              ) : null}
-                            </div>
-                          </td>
-                          <td className="px-3 py-3">
-                            <Badge tone="info">{t(`ops.platforms.${pub.platform}`)}</Badge>
-                          </td>
-                          <td className="px-3 py-3">
-                            {snap ? (
-                              <Badge tone="neutral">
-                                {t(`ops.analytics.window.${snap.windowTag}`)}
-                              </Badge>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">
-                                {t("ops.analytics.noSnapshot")}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono tabular-nums">
-                            {formatCompactMetric(snap?.views)}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono tabular-nums">
-                            {formatCompactMetric(snap?.likes)}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono tabular-nums">
-                            {formatCompactMetric(snap?.bookmarks)}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono tabular-nums">
-                            {formatCompactMetric(snap?.comments)}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono tabular-nums">
-                            {typeof snap?.completionRate === "number"
-                              ? `${snap.completionRate.toFixed(1)}%`
-                              : "--"}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              icon={<Plus className="size-3.5" />}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                openSnapshotDialog(pub)
-                              }}
-                            >
-                              {t("ops.analytics.recordSnapshot")}
-                            </Button>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
+                        </td>
+                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                          {formatCompactMetric(snap?.views)}
+                        </td>
+                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                          {formatCompactMetric(snap?.likes)}
+                        </td>
+                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                          {formatCompactMetric(snap?.bookmarks)}
+                        </td>
+                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                          {formatCompactMetric(snap?.comments)}
+                        </td>
+                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                          {typeof snap?.completionRate === "number"
+                            ? `${snap.completionRate.toFixed(1)}%`
+                            : "--"}
+                        </td>
+                        <td className="px-2.5 py-3 text-right">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Plus className="size-3.5" />}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              openSnapshotDialog(pub)
+                            }}
+                          >
+                            {t("ops.analytics.recordSnapshot")}
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </div>
 
       {/* Right Persistent Inspector: Sync, Selected Work Snapshots & Digest */}
       <StudioSidePanelPortal fallbackClassName="lg:w-[400px] xl:w-[430px]">
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-          {/* 1. Creator Studio Quick Sync Card */}
-          <Card className="flex shrink-0 flex-col gap-3">
-            <CardHeader
-              title={t("ops.analytics.syncTitle")}
-              description={t("ops.analytics.syncDesc")}
-            />
-            <CardContent className="grid grid-cols-2 gap-1.5">
+        <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-5 py-4">
+          {/* 1. Creator Studio Quick Sync */}
+          <section className="flex shrink-0 flex-col gap-3">
+            <div>
+              <h3 className="text-[13px] font-medium text-foreground">
+                {t("ops.analytics.syncTitle")}
+              </h3>
+              <p className="mt-0.5 text-[12px] text-muted-foreground">
+                {t("ops.analytics.syncDesc")}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
               {SOCIAL_PLATFORM_CATALOG.map((platform) => (
                 <Button
                   key={platform.id}
@@ -636,105 +643,107 @@ export function AnalyticsLoopSection({
                       })}
                 </Button>
               ))}
-            </CardContent>
-          </Card>
+            </div>
+          </section>
 
-          {/* 2. Selected Work Snapshot Panel */}
-          <Card className="flex shrink-0 flex-col gap-3">
-            <CardHeader
-              title={t("ops.analytics.inspectorWorkTitle")}
-              action={
-                selectedPub ? (
-                  <Badge tone="info">{t(`ops.platforms.${selectedPub.platform}`)}</Badge>
-                ) : null
-              }
-            />
-            <CardContent className="flex flex-col gap-3">
-              {!selectedPub ? (
-                <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-                  {t("ops.analytics.inspectorWorkEmpty")}
-                </p>
-              ) : (
-                <>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[13.5px] font-semibold text-foreground">
-                      {selectedPub.title || t("common.untitled")}
-                    </span>
-                    {selectedPub.publishedUrl ? (
-                      <a
-                        href={selectedPub.publishedUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex w-fit items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline"
-                      >
-                        <ExternalLink className="size-3" />
-                        <span>{t("ops.analytics.openPublished")}</span>
-                      </a>
-                    ) : null}
-                  </div>
+          {/* 2. Selected Work Snapshots */}
+          <section className="flex shrink-0 flex-col gap-3 border-t border-border/45 pt-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[13px] font-medium text-foreground">
+                {t("ops.analytics.inspectorWorkTitle")}
+              </h3>
+              {selectedPub ? (
+                <span className="text-[11.5px] text-muted-foreground">
+                  {t(`ops.platforms.${selectedPub.platform}`)}
+                </span>
+              ) : null}
+            </div>
+            {!selectedPub ? (
+              <p className="text-[12px] leading-relaxed text-muted-foreground">
+                {t("ops.analytics.inspectorWorkEmpty")}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[13px] font-medium text-foreground">
+                    {selectedPub.title || t("common.untitled")}
+                  </span>
+                  {selectedPub.publishedUrl ? (
+                    <a
+                      href={selectedPub.publishedUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex w-fit items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      <ExternalLink className="size-3" />
+                      <span>{t("ops.analytics.openPublished")}</span>
+                    </a>
+                  ) : null}
+                </div>
 
-                  {selectedPubLatestSnap ? (
-                    <div className="grid grid-cols-2 gap-2 rounded-lg border border-subtle bg-muted/25 p-2.5 text-[11.5px]">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-muted-foreground">{t("ops.analytics.colViews")}</span>
-                        <span className="font-mono font-semibold tabular-nums text-foreground">
-                          {formatCompactMetric(selectedPubLatestSnap.views)}
-                        </span>
-                      </div>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-muted-foreground">{t("ops.analytics.colLikes")}</span>
-                        <span className="font-mono font-semibold tabular-nums text-foreground">
-                          {formatCompactMetric(selectedPubLatestSnap.likes)}
-                        </span>
-                      </div>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-muted-foreground">{t("ops.analytics.colBookmarks")}</span>
-                        <span className="font-mono font-semibold tabular-nums text-foreground">
-                          {formatCompactMetric(selectedPubLatestSnap.bookmarks)}
-                        </span>
-                      </div>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-muted-foreground">{t("ops.analytics.colComments")}</span>
-                        <span className="font-mono font-semibold tabular-nums text-foreground">
-                          {formatCompactMetric(selectedPubLatestSnap.comments)}
-                        </span>
-                      </div>
-                      {typeof selectedPubLatestSnap.completionRate === "number" ? (
-                        <div className="col-span-2 border-t border-subtle pt-1.5 text-[11.5px] text-muted-foreground tabular-nums">
-                          {`${t("ops.analytics.avgCompletion")}: ${selectedPubLatestSnap.completionRate.toFixed(1)}%`}
-                        </div>
-                      ) : null}
+                {selectedPubLatestSnap ? (
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-[10px] bg-foreground/[0.025] px-3 py-2.5 text-[11.5px]">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{t("ops.analytics.colViews")}</dt>
+                      <dd className="font-mono font-medium tabular-nums text-foreground">
+                        {formatCompactMetric(selectedPubLatestSnap.views)}
+                      </dd>
                     </div>
-                  ) : (
-                    <p className="text-[12px] text-muted-foreground">
-                      {t("ops.analytics.noSnapshot")}
-                    </p>
-                  )}
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{t("ops.analytics.colLikes")}</dt>
+                      <dd className="font-mono font-medium tabular-nums text-foreground">
+                        {formatCompactMetric(selectedPubLatestSnap.likes)}
+                      </dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{t("ops.analytics.colBookmarks")}</dt>
+                      <dd className="font-mono font-medium tabular-nums text-foreground">
+                        {formatCompactMetric(selectedPubLatestSnap.bookmarks)}
+                      </dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{t("ops.analytics.colComments")}</dt>
+                      <dd className="font-mono font-medium tabular-nums text-foreground">
+                        {formatCompactMetric(selectedPubLatestSnap.comments)}
+                      </dd>
+                    </div>
+                    {typeof selectedPubLatestSnap.completionRate === "number" ? (
+                      <div className="col-span-2 border-t border-border/45 pt-1.5 text-[11.5px] text-muted-foreground tabular-nums">
+                        {`${t("ops.analytics.avgCompletion")}: ${selectedPubLatestSnap.completionRate.toFixed(1)}%`}
+                      </div>
+                    ) : null}
+                  </dl>
+                ) : (
+                  <p className="text-[12px] text-muted-foreground">
+                    {t("ops.analytics.noSnapshot")}
+                  </p>
+                )}
 
-                  {selectedPubSnapshots.length > 0 ? (
-                    <div className="flex flex-col gap-1.5">
-                      {selectedPubSnapshots.slice(0, 5).map((snap) => (
-                        <div
-                          key={snap.id}
-                          className="flex items-center justify-between gap-2 rounded-md border border-subtle/80 bg-background px-2.5 py-1.5 text-[11.5px]"
-                        >
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <Badge tone="neutral">
-                              {t(`ops.analytics.window.${snap.windowTag}`)}
-                            </Badge>
-                            <span className="truncate font-mono text-[11px] text-muted-foreground">
-                              {getDateKey(snap.capturedAt)}
-                              {getTimeKey(snap.capturedAt) ? ` ${getTimeKey(snap.capturedAt)}` : ""}
-                            </span>
-                          </div>
-                          <span className="shrink-0 font-mono text-[11px] tabular-nums text-foreground/85">
-                            {`${formatCompactMetric(snap.views)} / ${formatCompactMetric(snap.likes)}`}
+                {selectedPubSnapshots.length > 0 ? (
+                  <div className="flex flex-col">
+                    {selectedPubSnapshots.slice(0, 5).map((snap) => (
+                      <div
+                        key={snap.id}
+                        className="flex items-center justify-between gap-2 border-b border-border/45 py-2 text-[11.5px] last:border-b-0"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Badge tone="neutral">
+                            {t(`ops.analytics.window.${snap.windowTag}`)}
+                          </Badge>
+                          <span className="truncate font-mono text-[11px] text-muted-foreground">
+                            {getDateKey(snap.capturedAt)}
+                            {getTimeKey(snap.capturedAt) ? ` ${getTimeKey(snap.capturedAt)}` : ""}
                           </span>
                         </div>
-                      ))}
-                    </div>
-                  ) : null}
+                        <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-foreground/85">
+                          {`${formatCompactMetric(snap.views)} / ${formatCompactMetric(snap.likes)}`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
 
+                <div>
                   <Button
                     variant="primary"
                     size="sm"
@@ -743,46 +752,48 @@ export function AnalyticsLoopSection({
                   >
                     {t("ops.analytics.recordSnapshot")}
                   </Button>
-                </>
-              )}
-            </CardContent>
-          </Card>
+                </div>
+              </div>
+            )}
+          </section>
 
-          {/* 3. Weekly Feedback Digest Card */}
-          <Card className="flex shrink-0 flex-col gap-3">
-            <CardHeader
-              title={t("ops.analytics.digestTitle")}
-              description={t("ops.analytics.digestDesc")}
-              action={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!weeklyDigest.trim()}
-                  icon={
-                    copiedDigest ? (
-                      <Check className="size-3.5" />
-                    ) : (
-                      <Copy className="size-3.5" />
-                    )
-                  }
-                  onClick={() => void handleCopyDigest()}
-                >
-                  {copiedDigest ? t("common.copied") : t("ops.analytics.copyDigest")}
-                </Button>
-              }
-            />
-            <CardContent>
-              {weeklyDigest.trim() ? (
-                <pre className="whitespace-pre-wrap rounded-lg border border-subtle bg-muted/35 p-3 font-mono text-[11.5px] leading-relaxed text-foreground/90">
-                  {weeklyDigest}
-                </pre>
-              ) : (
-                <p className="text-[12.5px] text-muted-foreground">
-                  {t("ops.analytics.digestEmpty")}
+          {/* 3. Weekly Feedback Digest */}
+          <section className="flex shrink-0 flex-col gap-3 border-t border-border/45 pt-5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-[13px] font-medium text-foreground">
+                  {t("ops.analytics.digestTitle")}
+                </h3>
+                <p className="mt-0.5 text-[12px] text-muted-foreground">
+                  {t("ops.analytics.digestDesc")}
                 </p>
-              )}
-            </CardContent>
-          </Card>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!weeklyDigest.trim()}
+                icon={
+                  copiedDigest ? (
+                    <Check className="size-3.5" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )
+                }
+                onClick={() => void handleCopyDigest()}
+              >
+                {copiedDigest ? t("common.copied") : t("ops.analytics.copyDigest")}
+              </Button>
+            </div>
+            {weeklyDigest.trim() ? (
+              <pre className="whitespace-pre-wrap rounded-[10px] bg-foreground/[0.025] p-3 font-mono text-[11.5px] leading-relaxed text-foreground/90">
+                {weeklyDigest}
+              </pre>
+            ) : (
+              <p className="text-[12px] text-muted-foreground">
+                {t("ops.analytics.digestEmpty")}
+              </p>
+            )}
+          </section>
         </div>
       </StudioSidePanelPortal>
 

@@ -6,7 +6,6 @@ import { toast } from "sonner"
 import { Badge, type BadgeTone } from "@/components/ui/badge-clean"
 import { StudioSidePanelPortal } from "@/components/StudioSidePanelContext"
 import { Button } from "@/components/ui/button-clean"
-import { Card } from "@/components/ui/card-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import {
@@ -63,9 +62,9 @@ function viralStatusTone(status: DesktopViralItemStatus): BadgeTone {
   switch (status) {
     case "filmed":
       return "success"
-    case "saved":
-      return "info"
     case "dismissed":
+      return "neutral"
+    case "saved":
       return "neutral"
     default:
       return "warning"
@@ -74,8 +73,28 @@ function viralStatusTone(status: DesktopViralItemStatus): BadgeTone {
 
 function velocityTone(score: number): BadgeTone {
   if (score >= 3) return "warning"
-  if (score >= 1.5) return "info"
   return "neutral"
+}
+
+function platformMonogram(platform: SocialPlatformId): string {
+  switch (platform) {
+    case "youtube":
+      return "YT"
+    case "x":
+      return "X"
+    case "tiktok":
+      return "TT"
+    case "instagram":
+      return "IG"
+    case "xiaohongshu":
+      return "XH"
+    case "douyin":
+      return "DY"
+    case "bilibili":
+      return "BL"
+    case "channels":
+      return "WX"
+  }
 }
 
 function getVelocityBucket(score: number | null): VelocityBucket {
@@ -384,119 +403,123 @@ export function ViralRadarSection({
       ? velocityTone(selectedItem.velocityScore)
       : null
 
+  const renderPlatformTile = (platform: SocialPlatformId) => (
+    <span
+      aria-hidden="true"
+      className="grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-[9px] font-semibold tracking-tight text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)]"
+    >
+      {platformMonogram(platform)}
+    </span>
+  )
+
   const renderWatchlistTable = (compact: boolean) => (
-    <Card className="overflow-hidden p-0">
-      <div className={cn("overflow-x-auto", compact && "max-h-56 overflow-y-auto")}>
-        <table className="w-full min-w-[660px] border-collapse text-left text-[12.5px]">
-          <thead className={cn(compact && "sticky top-0 z-10")}>
-            <tr className="border-b border-subtle bg-muted/40 text-[11.5px] font-medium text-muted-foreground">
-              <th className="px-3.5 py-2">{t("ops.radar.colAccount")}</th>
-              <th className="px-2.5 py-2">{t("ops.radar.colPlatform")}</th>
-              {!compact ? (
-                <th className="px-2.5 py-2">{t("ops.radar.colCategory")}</th>
-              ) : null}
-              <th className="px-2.5 py-2 text-right">{t("ops.radar.colFollowers")}</th>
-              <th className="px-2.5 py-2">{t("ops.radar.colLastScan")}</th>
-              <th className="px-2.5 py-2 text-center">{t("ops.radar.colActive")}</th>
-              <th className="px-3.5 py-2 text-right">{t("ops.radar.colActions")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {watchlist.map((account) => (
-              <tr
-                key={account.id}
-                className={cn(
-                  "border-b border-subtle transition-colors last:border-b-0 hover:bg-muted/25",
-                  !account.enabled && "opacity-60",
-                )}
-              >
-                <td className="max-w-[220px] px-3.5 py-2">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="truncate font-semibold text-foreground">
+    <div className={cn("overflow-x-auto", compact && "max-h-56 overflow-y-auto")}>
+      <table className="w-full min-w-[660px] border-collapse text-left text-[12.5px]">
+        <thead className={cn(compact && "sticky top-0 z-10 bg-background")}>
+          <tr className="border-b border-border/45 text-[11.5px] font-medium text-muted-foreground/70">
+            <th className="px-2.5 py-2 font-medium">{t("ops.radar.colAccount")}</th>
+            <th className="px-2.5 py-2 font-medium">{t("ops.radar.colPlatform")}</th>
+            {!compact ? (
+              <th className="px-2.5 py-2 font-medium">{t("ops.radar.colCategory")}</th>
+            ) : null}
+            <th className="px-2.5 py-2 text-right font-medium">{t("ops.radar.colFollowers")}</th>
+            <th className="px-2.5 py-2 font-medium">{t("ops.radar.colLastScan")}</th>
+            <th className="px-2.5 py-2 text-center font-medium">{t("ops.radar.colActive")}</th>
+            <th className="px-2.5 py-2 text-right font-medium">{t("ops.radar.colActions")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {watchlist.map((account) => (
+            <tr
+              key={account.id}
+              className={cn(
+                "border-b border-border/45 transition-colors last:border-b-0 hover:bg-foreground/[0.03]",
+                !account.enabled && "opacity-60",
+              )}
+            >
+              <td className="max-w-[220px] px-2.5 py-2.5">
+                <div className="flex items-center gap-2.5">
+                  {renderPlatformTile(account.platform)}
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-[13px] font-medium text-foreground">
                       {account.displayName || account.handle}
                     </span>
                     <a
                       href={account.profileUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex w-fit items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                      className="inline-flex w-fit items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline"
                     >
                       <ExternalLink className="size-3" />
                       <span className="truncate">{account.handle}</span>
                     </a>
                   </div>
+                </div>
+              </td>
+              <td className="px-2.5 py-2.5 text-[12px] text-muted-foreground">
+                {t(`ops.platforms.${account.platform}`)}
+              </td>
+              {!compact ? (
+                <td className="px-2.5 py-2.5 text-[12px] text-muted-foreground">
+                  {account.category || "--"}
                 </td>
-                <td className="px-2.5 py-2">
-                  <Badge tone="info">
-                    {t(`ops.platforms.${account.platform}`)}
-                  </Badge>
-                </td>
-                {!compact ? (
-                  <td className="px-2.5 py-2">
-                    {account.category ? (
-                      <Badge tone="neutral">{account.category}</Badge>
-                    ) : (
-                      <span className="text-muted-foreground">--</span>
-                    )}
-                  </td>
-                ) : null}
-                <td className="px-2.5 py-2 text-right font-mono tabular-nums text-foreground">
-                  {account.followerCount !== null
-                    ? formatCompactMetric(account.followerCount)
-                    : "--"}
-                </td>
-                <td className="px-2.5 py-2 text-[11.5px] text-muted-foreground">
-                  {account.lastScannedAt
-                    ? account.lastScannedAt.slice(0, 16).replace("T", " ")
-                    : t("ops.radar.neverScanned")}
-                </td>
-                <td className="px-2.5 py-2">
-                  <div className="flex justify-center">
-                    <Switch
-                      size="sm"
-                      aria-label={t("ops.radar.enabledLabel")}
-                      checked={account.enabled}
-                      disabled={togglingId === account.id}
-                      onChange={() => void handleToggleEnabled(account)}
-                    />
-                  </div>
-                </td>
-                <td className="px-3.5 py-2">
-                  <div className="flex items-center justify-end gap-1">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      loading={scanningId === account.id}
-                      icon={<Scan className="size-3.5" />}
-                      onClick={() => void handleScanAccount(account)}
-                    >
-                      {scanningId === account.id
-                        ? t("ops.radar.scanning")
-                        : t("ops.radar.scanNow")}
-                    </Button>
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      disabled={removingId === account.id}
-                      icon={<Trash2 className="size-3.5" />}
-                      label={t("common.delete")}
-                      onClick={() => void handleRemoveAccount(account)}
-                    />
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
+              ) : null}
+              <td className="px-2.5 py-2.5 text-right font-mono text-[12px] tabular-nums text-foreground">
+                {account.followerCount !== null
+                  ? formatCompactMetric(account.followerCount)
+                  : "--"}
+              </td>
+              <td className="px-2.5 py-2.5 text-[11.5px] text-muted-foreground">
+                {account.lastScannedAt
+                  ? account.lastScannedAt.slice(0, 16).replace("T", " ")
+                  : t("ops.radar.neverScanned")}
+              </td>
+              <td className="px-2.5 py-2.5">
+                <div className="flex justify-center">
+                  <Switch
+                    size="sm"
+                    aria-label={t("ops.radar.enabledLabel")}
+                    checked={account.enabled}
+                    disabled={togglingId === account.id}
+                    onChange={() => void handleToggleEnabled(account)}
+                  />
+                </div>
+              </td>
+              <td className="px-2.5 py-2.5">
+                <div className="flex items-center justify-end gap-1">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={scanningId === account.id}
+                    icon={<Scan className="size-3.5" />}
+                    onClick={() => void handleScanAccount(account)}
+                  >
+                    {scanningId === account.id
+                      ? t("ops.radar.scanning")
+                      : t("ops.radar.scanNow")}
+                  </Button>
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    disabled={removingId === account.id}
+                    icon={<Trash2 className="size-3.5" />}
+                    label={t("common.delete")}
+                    onClick={() => void handleRemoveAccount(account)}
+                  />
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
       {/* Center Pane: Toolbar + Watchlist / Breakout Feed */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-subtle px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
           <div className="flex flex-wrap items-center gap-3">
             <SegmentedControl<RadarSubView>
               size="sm"
@@ -590,14 +613,14 @@ export function ViralRadarSection({
         </div>
 
         {/* Scrollable Center Body */}
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-5">
+        <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-5 py-4">
           {subView === "watchlist" ? (
             <div className="flex flex-col gap-3">
               <div className="min-w-0">
-                <h2 className="text-[14px] font-semibold tracking-tight text-foreground">
+                <h2 className="text-[13px] font-medium text-foreground">
                   {t("ops.radar.watchlistTitle")}
                 </h2>
-                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                <p className="mt-0.5 text-[12px] text-muted-foreground">
                   {t("ops.radar.watchlistDesc")}
                 </p>
               </div>
@@ -658,7 +681,7 @@ export function ViralRadarSection({
                           setWatchlistOpen((open) => !open)
                         }
                       }}
-                      className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-semibold text-foreground/85 hover:text-foreground"
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground/70 hover:text-foreground"
                     >
                       <ChevronDown
                         className={cn(
@@ -667,7 +690,9 @@ export function ViralRadarSection({
                         )}
                       />
                       <span>{t("ops.radar.watchlistTitle")}</span>
-                      <Badge tone="neutral" count={watchlist.length} />
+                      <span className="tabular-nums text-muted-foreground/60">
+                        {watchlist.length}
+                      </span>
                     </div>
                   </div>
                   {watchlistOpen ? renderWatchlistTable(true) : null}
@@ -676,12 +701,12 @@ export function ViralRadarSection({
 
               {/* Viral Breakout Feed List */}
               <div className="flex flex-col gap-2">
-                <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline justify-between gap-2 border-b border-border/45 pb-2.5">
                   <div>
-                    <h2 className="text-[14px] font-semibold tracking-tight text-foreground">
+                    <h2 className="text-[13px] font-medium text-foreground">
                       {t("ops.radar.feedTitle")}
                     </h2>
-                    <p className="text-[12px] text-muted-foreground">
+                    <p className="mt-0.5 text-[12px] text-muted-foreground">
                       {t("ops.radar.feedDesc")}
                     </p>
                   </div>
@@ -708,7 +733,7 @@ export function ViralRadarSection({
                     }
                   />
                 ) : (
-                  <div className="flex flex-col gap-2">
+                  <div className="flex flex-col">
                     {filteredItems.map((item) => {
                       const isSelected = item.id === effectiveSelectedItemId
                       const vTone =
@@ -718,81 +743,93 @@ export function ViralRadarSection({
                       return (
                         <div
                           key={item.id}
-                          role="button"
-                          tabIndex={0}
-                          aria-pressed={isSelected}
-                          onClick={() => setSelectedItemId(item.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault()
-                              setSelectedItemId(item.id)
-                            }
-                          }}
-                          className={cn(
-                            "flex cursor-pointer flex-col gap-2 rounded-xl border px-3.5 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1",
-                            isSelected
-                              ? "border-primary/40 bg-primary/[0.06]"
-                              : "border-subtle bg-background/70 hover:bg-muted/35",
-                            item.status === "dismissed" && "opacity-65",
-                          )}
+                          className="border-b border-border/45 py-0.5 last:border-b-0"
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge tone="info">
-                                {t(`ops.platforms.${item.platform}`)}
-                              </Badge>
-                              {typeof item.velocityScore === "number" && vTone ? (
-                                <Badge
-                                  tone={vTone}
-                                  icon={
-                                    item.velocityScore >= 3 ? (
-                                      <Zap className="size-3" />
-                                    ) : undefined
-                                  }
-                                >
-                                  {t("ops.radar.velocityBadge", {
-                                    score: item.velocityScore.toFixed(1),
-                                  })}
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            aria-pressed={isSelected}
+                            onClick={() => setSelectedItemId(item.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault()
+                                setSelectedItemId(item.id)
+                              }
+                            }}
+                            className={cn(
+                              "flex min-h-[64px] cursor-pointer items-center gap-3 rounded-[10px] px-2.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1",
+                              isSelected
+                                ? "bg-foreground/[0.05]"
+                                : "hover:bg-foreground/[0.03]",
+                              item.status === "dismissed" && "opacity-65",
+                            )}
+                          >
+                            {renderPlatformTile(item.platform)}
+
+                            <div className="flex min-w-0 flex-1 flex-col gap-1">
+                              <p className="line-clamp-1 text-[13px] font-medium leading-snug text-foreground">
+                                {item.title}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground">
+                                <span>{t(`ops.platforms.${item.platform}`)}</span>
+                                <span aria-hidden="true" className="text-muted-foreground/45">
+                                  ·
+                                </span>
+                                <span>{item.authorName || item.authorHandle}</span>
+                                {typeof item.velocityScore === "number" && vTone ? (
+                                  <Badge
+                                    tone={vTone}
+                                    icon={
+                                      item.velocityScore >= 3 ? (
+                                        <Zap className="size-3" />
+                                      ) : undefined
+                                    }
+                                  >
+                                    {t("ops.radar.velocityBadge", {
+                                      score: item.velocityScore.toFixed(1),
+                                    })}
+                                  </Badge>
+                                ) : null}
+                                <Badge tone={viralStatusTone(item.status)} dot>
+                                  {t(`ops.radar.status.${item.status}`)}
                                 </Badge>
-                              ) : null}
-                              <Badge tone={viralStatusTone(item.status)} dot>
-                                {t(`ops.radar.status.${item.status}`)}
-                              </Badge>
+                              </div>
                             </div>
-                            <span className="text-[11.5px] font-medium text-muted-foreground">
-                              {item.authorName || item.authorHandle}
-                            </span>
-                          </div>
 
-                          <p className="line-clamp-2 text-[13.5px] font-semibold leading-snug tracking-tight text-foreground">
-                            {item.title}
-                          </p>
-
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted-foreground tabular-nums">
-                            <span>
-                              {t("ops.radar.views")}{" "}
-                              <span className="font-mono font-medium text-foreground">
-                                {formatCompactMetric(item.views)}
-                              </span>
-                            </span>
-                            <span>
-                              {t("ops.radar.likes")}{" "}
-                              <span className="font-mono font-medium text-foreground">
-                                {formatCompactMetric(item.likes)}
-                              </span>
-                            </span>
-                            <span>
-                              {t("ops.radar.bookmarks")}{" "}
-                              <span className="font-mono font-medium text-foreground">
-                                {formatCompactMetric(item.bookmarks)}
-                              </span>
-                            </span>
-                            <span>
-                              {t("ops.radar.comments")}{" "}
-                              <span className="font-mono font-medium text-foreground">
-                                {formatCompactMetric(item.comments)}
-                              </span>
-                            </span>
+                            <div className="hidden shrink-0 items-center gap-4 text-right text-[11.5px] tabular-nums sm:flex">
+                              <div className="flex flex-col">
+                                <span className="font-mono text-[12.5px] font-medium text-foreground">
+                                  {formatCompactMetric(item.views)}
+                                </span>
+                                <span className="text-[10.5px] text-muted-foreground/70">
+                                  {t("ops.radar.views")}
+                                </span>
+                              </div>
+                              <div className="flex flex-col">
+                                <span className="font-mono text-[12.5px] font-medium text-foreground">
+                                  {formatCompactMetric(item.likes)}
+                                </span>
+                                <span className="text-[10.5px] text-muted-foreground/70">
+                                  {t("ops.radar.likes")}
+                                </span>
+                              </div>
+                              <div className="hidden flex-col xl:flex">
+                                <span className="font-mono text-[12.5px] font-medium text-foreground">
+                                  {formatCompactMetric(item.bookmarks)}
+                                </span>
+                                <span className="text-[10.5px] text-muted-foreground/70">
+                                  {t("ops.radar.bookmarks")}
+                                </span>
+                              </div>
+                              <div className="hidden flex-col xl:flex">
+                                <span className="font-mono text-[12.5px] font-medium text-foreground">
+                                  {formatCompactMetric(item.comments)}
+                                </span>
+                                <span className="text-[10.5px] text-muted-foreground/70">
+                                  {t("ops.radar.comments")}
+                                </span>
+                              </div>
+                            </div>
                           </div>
                         </div>
                       )
@@ -807,9 +844,9 @@ export function ViralRadarSection({
 
       {/* Right Persistent Inspector: Hook Breakdown & Shoot in Rookie Workbench */}
       <StudioSidePanelPortal fallbackClassName="lg:w-[400px] xl:w-[430px]">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
           <div className="flex min-w-0 items-center gap-2">
-            <h3 className="truncate text-[13px] font-semibold text-foreground">
+            <h3 className="truncate text-[13px] font-medium text-foreground">
               {t("ops.radar.inspectorTitle")}
             </h3>
             {selectedItem && typeof selectedItem.velocityScore === "number" && selectedVelocityTone ? (
@@ -824,20 +861,20 @@ export function ViralRadarSection({
             ) : null}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5">
             {selectedItem ? (
               <a
                 href={selectedItem.sourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={t("ops.radar.openSource")}
-                className="inline-flex size-7 items-center justify-center rounded-md border border-subtle bg-background text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
               >
                 <ExternalLink className="size-3.5" />
               </a>
             ) : null}
             <IconButton
-              variant="secondary"
+              variant="ghost"
               size="sm"
               disabled={selectedIdx <= 0}
               icon={<ChevronLeft className="size-4" />}
@@ -848,7 +885,7 @@ export function ViralRadarSection({
               }}
             />
             <IconButton
-              variant="secondary"
+              variant="ghost"
               size="sm"
               disabled={selectedIdx < 0 || selectedIdx >= filteredItems.length - 1}
               icon={<ChevronRight className="size-4" />}
@@ -871,60 +908,59 @@ export function ViralRadarSection({
           </div>
         ) : (
           <>
-            <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+            <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
               {/* Identity + Badges */}
               <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge tone="info">
+                <div className="flex flex-wrap items-center gap-2">
+                  {renderPlatformTile(selectedItem.platform)}
+                  <span className="text-[12px] font-medium text-muted-foreground">
                     {t(`ops.platforms.${selectedItem.platform}`)}
-                  </Badge>
+                  </span>
                   <Badge tone={viralStatusTone(selectedItem.status)} dot>
                     {t(`ops.radar.status.${selectedItem.status}`)}
                   </Badge>
                 </div>
-                <h4 className="text-[15px] font-semibold leading-snug tracking-tight text-foreground">
+                <h4 className="text-[14.5px] font-medium leading-snug text-foreground">
                   {selectedItem.title}
                 </h4>
                 <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-                  <span className="font-medium text-foreground/85">
-                    {selectedItem.authorName || selectedItem.authorHandle}
-                  </span>
-                  <span className="text-muted-foreground/60">·</span>
+                  <span>{selectedItem.authorName || selectedItem.authorHandle}</span>
+                  <span className="text-muted-foreground/45">·</span>
                   <span>{selectedItem.authorHandle}</span>
                 </div>
               </div>
 
               {/* 4-Column Metric Strip */}
-              <div className="grid grid-cols-2 gap-y-2 rounded-lg border border-subtle bg-background px-2.5 py-2.5 sm:grid-cols-4 sm:gap-y-0 sm:divide-x sm:divide-subtle">
-                <div className="flex flex-col gap-0.5 px-2 sm:first:pl-1">
-                  <span className="text-[11px] text-muted-foreground">
+              <div className="grid grid-cols-2 gap-y-2 rounded-[10px] bg-foreground/[0.025] px-3 py-2.5 sm:grid-cols-4 sm:gap-y-0">
+                <div className="flex flex-col gap-0.5 px-1.5 sm:first:pl-0.5">
+                  <span className="text-[11px] text-muted-foreground/75">
                     {t("ops.radar.views")}
                   </span>
-                  <span className="font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+                  <span className="font-mono text-[13px] font-medium tabular-nums text-foreground">
                     {formatCompactMetric(selectedItem.views)}
                   </span>
                 </div>
-                <div className="flex flex-col gap-0.5 px-2">
-                  <span className="text-[11px] text-muted-foreground">
+                <div className="flex flex-col gap-0.5 px-1.5">
+                  <span className="text-[11px] text-muted-foreground/75">
                     {t("ops.radar.likes")}
                   </span>
-                  <span className="font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+                  <span className="font-mono text-[13px] font-medium tabular-nums text-foreground">
                     {formatCompactMetric(selectedItem.likes)}
                   </span>
                 </div>
-                <div className="flex flex-col gap-0.5 px-2">
-                  <span className="text-[11px] text-muted-foreground">
+                <div className="flex flex-col gap-0.5 px-1.5">
+                  <span className="text-[11px] text-muted-foreground/75">
                     {t("ops.radar.bookmarks")}
                   </span>
-                  <span className="font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+                  <span className="font-mono text-[13px] font-medium tabular-nums text-foreground">
                     {formatCompactMetric(selectedItem.bookmarks)}
                   </span>
                 </div>
-                <div className="flex flex-col gap-0.5 px-2 sm:last:pr-1">
-                  <span className="text-[11px] text-muted-foreground">
+                <div className="flex flex-col gap-0.5 px-1.5 sm:last:pr-0.5">
+                  <span className="text-[11px] text-muted-foreground/75">
                     {t("ops.radar.comments")}
                   </span>
-                  <span className="font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+                  <span className="font-mono text-[13px] font-medium tabular-nums text-foreground">
                     {formatCompactMetric(selectedItem.comments)}
                   </span>
                 </div>
@@ -932,32 +968,32 @@ export function ViralRadarSection({
 
               {/* Structured 3-Part Hook Breakdown */}
               {selectedItem.hookBreakdown ? (
-                <div className="flex flex-col gap-2.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <div className="flex flex-col gap-3 border-t border-border/45 pt-4">
+                  <p className="text-[11.5px] font-medium text-muted-foreground/70">
                     {t("ops.radar.hookTitle")}
                   </p>
-                  <div className="flex flex-col gap-3 rounded-lg border border-subtle bg-background p-3 text-[12.5px]">
-                    <div className="border-l-2 border-primary/60 pl-3">
-                      <p className="text-[11px] font-medium text-muted-foreground">
+                  <div className="flex flex-col gap-3 text-[12px]">
+                    <div className="border-l-2 border-foreground/25 pl-3">
+                      <p className="text-[11px] font-medium text-muted-foreground/75">
                         {t("ops.radar.openingHook")}
                       </p>
-                      <p className="mt-1 leading-relaxed text-foreground">
+                      <p className="mt-0.5 leading-relaxed text-foreground">
                         {selectedItem.hookBreakdown.openingHook}
                       </p>
                     </div>
-                    <div className="border-l-2 border-foreground/20 pl-3">
-                      <p className="text-[11px] font-medium text-muted-foreground">
+                    <div className="border-l-2 border-foreground/15 pl-3">
+                      <p className="text-[11px] font-medium text-muted-foreground/75">
                         {t("ops.radar.pacingStructure")}
                       </p>
-                      <p className="mt-1 leading-relaxed text-foreground/90">
+                      <p className="mt-0.5 leading-relaxed text-foreground/90">
                         {selectedItem.hookBreakdown.pacingStructure}
                       </p>
                     </div>
-                    <div className="border-l-2 border-foreground/20 pl-3">
-                      <p className="text-[11px] font-medium text-muted-foreground">
+                    <div className="border-l-2 border-foreground/15 pl-3">
+                      <p className="text-[11px] font-medium text-muted-foreground/75">
                         {t("ops.radar.takeaway")}
                       </p>
-                      <p className="mt-1 leading-relaxed text-foreground/90">
+                      <p className="mt-0.5 leading-relaxed text-foreground/90">
                         {selectedItem.hookBreakdown.takeaway}
                       </p>
                     </div>
@@ -967,12 +1003,12 @@ export function ViralRadarSection({
 
               {/* Reference Rookie Video Prompt Preview */}
               {selectedItem.composerPrompt ? (
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    <Clapperboard className="size-3.5 text-primary" />
+                <div className="flex flex-col gap-2 border-t border-border/45 pt-4">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground/70">
+                    <Clapperboard className="size-3.5 shrink-0" />
                     <span>{t("ops.leads.videoPitch")}</span>
                   </div>
-                  <div className="rounded-lg border border-subtle bg-muted/35 px-3 py-2.5 text-[12.5px] leading-relaxed text-foreground/90">
+                  <div className="rounded-[10px] bg-foreground/[0.025] p-3 text-[12px] leading-relaxed text-foreground/90">
                     {selectedItem.composerPrompt}
                   </div>
                 </div>
@@ -980,7 +1016,7 @@ export function ViralRadarSection({
             </div>
 
             {/* Sticky Footer */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-subtle bg-card/50 px-4 py-3">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
               <div className="flex items-center gap-1.5">
                 {selectedItem.status !== "saved" ? (
                   <Button

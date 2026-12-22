@@ -276,14 +276,14 @@ function AppLayout() {
                 <WorkbenchPane containerRef={appRef} tabsInHeader />
               </WorkbenchProvider>
             ) : (
-              <>
-                <main className="ui-as-main">
+              <main className="ui-as-main">
+                <div className="flex min-h-0 flex-1 overflow-hidden">
                   <div className="min-h-0 flex-1 overflow-auto">
                     <Outlet />
                   </div>
-                </main>
-                <StudioSidePanelHost containerRef={appRef} />
-              </>
+                  <StudioSidePanelHost containerRef={appRef} />
+                </div>
+              </main>
             )}
           </div>
         </div>

@@ -311,8 +311,8 @@ function OpsPage() {
 
   return (
     <div className="rookie-semantic-badges flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
-      {/* Compact Command Bar (~52px) */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-subtle px-5 py-2.5">
+      {/* Compact Command Bar (exact 48px height aligned with right sidebar hairline) */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border/50 px-5">
         <SegmentedControl<OpsTab>
           size="sm"
           variant="tray"
@@ -452,14 +452,14 @@ function OpsPage() {
             label={t("ops.refresh")}
             onClick={() => void refreshAll(activeProfileId)}
           />
-          {sidePanel?.hasContent ? (
+          {sidePanel?.hasContent && !sidePanel.isOpen ? (
             <IconButton
-              variant={sidePanel.isOpen ? "secondary" : "ghost"}
+              variant="ghost"
               size="sm"
               icon={<PanelRight className="size-3.5" />}
               label={t("ops.publish.inspectorTitle")}
-              aria-pressed={sidePanel.isOpen}
-              onClick={() => sidePanel.toggleOpen()}
+              aria-pressed={false}
+              onClick={() => sidePanel.setIsOpen(true)}
             />
           ) : null}
         </div>

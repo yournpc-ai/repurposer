@@ -383,9 +383,9 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-      {/* Center Pane: Compact Toolbar + Scrollable Lead Queue */}
+      {/* Center Pane: Compact Toolbar + Flat Hairline-Divided Lead Queue */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-subtle px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/45 px-5 py-3">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-1">
               <IconButton
@@ -450,18 +450,18 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
           </div>
         </div>
 
-        <div className="flex flex-1 flex-col gap-1.5 overflow-y-auto p-4">
+        <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
           {/* Queue Header + Compact Daily Tallies */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/45 px-2.5 pb-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-foreground">
+              <span className="text-[11.5px] font-medium text-muted-foreground/70">
                 {t("ops.leads.inboxQueueTitle")}
               </span>
               <Badge tone={counts.pending > 0 ? "warning" : "neutral"}>
                 {t("ops.leads.remainingCount", { count: counts.pending })}
               </Badge>
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-muted-foreground tabular-nums">
+            <div className="flex flex-wrap items-center gap-3.5 text-[11.5px] text-muted-foreground tabular-nums">
               <span>
                 {t("automations.stats.leads")}:{" "}
                 <span className="font-medium text-foreground">{summary.leads}</span>
@@ -513,66 +513,81 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
               />
             </div>
           ) : (
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col">
               {filteredLeads.map((lead) => {
                 const isSelected = lead.id === effectiveSelectedLeadId
                 const snippet =
                   lead.visualAngle || lead.composerPrompt || lead.commentDraft
+                const initials = (lead.platform || lead.productName || "?")
+                  .slice(0, 2)
+                  .toUpperCase()
                 return (
                   <div
                     key={lead.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={isSelected}
-                    onClick={() => setSelectedLeadId(lead.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault()
-                        setSelectedLeadId(lead.id)
-                      }
-                    }}
-                    className={cn(
-                      "flex cursor-pointer flex-col gap-1 rounded-lg border px-3.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1",
-                      isSelected
-                        ? "border-primary/40 bg-primary/[0.06]"
-                        : "border-subtle/70 bg-background/60 hover:border-subtle hover:bg-muted/40",
-                      lead.skipped && "opacity-60",
-                    )}
+                    className="border-b border-border/45 py-0.5 last:border-b-0"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-[13px] font-semibold text-foreground">
-                          {lead.productName}
-                        </span>
-                        {lead.platform ? (
-                          <Badge tone="neutral" className="shrink-0">
-                            {lead.platform}
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {lead.videoCreated ? (
-                          <Badge tone="info" dot>
-                            {t("automations.lead.statusVideo")}
-                          </Badge>
-                        ) : null}
-                        {lead.commented ? (
-                          <Badge tone="success" dot>
-                            {t("automations.lead.statusCommented")}
-                          </Badge>
-                        ) : null}
-                        {lead.skipped ? (
-                          <Badge tone="neutral">
-                            {t("automations.lead.statusSkipped")}
-                          </Badge>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isSelected}
+                      onClick={() => setSelectedLeadId(lead.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault()
+                          setSelectedLeadId(lead.id)
+                        }
+                      }}
+                      className={cn(
+                        "flex min-h-[56px] cursor-pointer items-center gap-3 rounded-[10px] px-2.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1",
+                        isSelected
+                          ? "bg-foreground/[0.05]"
+                          : "hover:bg-foreground/[0.03]",
+                        lead.skipped && "opacity-60",
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-[9px] font-semibold tracking-tight text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)]"
+                      >
+                        {initials}
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate text-[13px] font-medium text-foreground">
+                              {lead.productName}
+                            </span>
+                            {lead.platform ? (
+                              <span className="shrink-0 text-[11.5px] text-muted-foreground/75">
+                                {lead.platform}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {lead.videoCreated ? (
+                              <Badge tone="neutral" dot>
+                                {t("automations.lead.statusVideo")}
+                              </Badge>
+                            ) : null}
+                            {lead.commented ? (
+                              <Badge tone="success" dot>
+                                {t("automations.lead.statusCommented")}
+                              </Badge>
+                            ) : null}
+                            {lead.skipped ? (
+                              <Badge tone="neutral">
+                                {t("automations.lead.statusSkipped")}
+                              </Badge>
+                            ) : null}
+                          </div>
+                        </div>
+                        {snippet ? (
+                          <p className="line-clamp-1 text-[12px] text-muted-foreground">
+                            {snippet}
+                          </p>
                         ) : null}
                       </div>
                     </div>
-                    {snippet ? (
-                      <p className="line-clamp-1 text-[12px] text-muted-foreground">
-                        {snippet}
-                      </p>
-                    ) : null}
                   </div>
                 )
               })}
@@ -598,16 +613,16 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
             )}
           >
             {/* Sticky Inspector Header */}
-            <div className="flex shrink-0 items-start justify-between gap-2 border-b border-subtle px-4 py-3">
+            <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border/45 px-5 py-3.5">
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <h3 className="truncate text-[14px] font-semibold text-foreground">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="truncate text-[13px] font-medium text-foreground">
                     {selectedLead.platform
                       ? `${selectedLead.productName} · ${selectedLead.platform}`
                       : `${selectedLead.productName} · ${t("ops.leads.replyWorkbenchTitle")}`}
                   </h3>
                   {selectedLead.videoCreated ? (
-                    <Badge tone="info" dot>
+                    <Badge tone="neutral" dot>
                       {t("automations.lead.statusVideo")}
                     </Badge>
                   ) : null}
@@ -622,7 +637,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
                     </Badge>
                   ) : null}
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted-foreground">
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted-foreground">
                   <a
                     href={selectedLead.postUrl}
                     target="_blank"
@@ -656,9 +671,9 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-0.5">
                 <IconButton
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   disabled={selectedIdx <= 0}
                   icon={<ChevronLeft className="size-4" />}
@@ -669,7 +684,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
                   }}
                 />
                 <IconButton
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   disabled={selectedIdx >= filteredLeads.length - 1}
                   icon={<ChevronRight className="size-4" />}
@@ -683,31 +698,37 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
             </div>
 
             {/* Scrollable Context & Editor */}
-            <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-              {selectedLead.visualAngle ? (
-                <div className="rounded-lg border border-subtle bg-muted/35 px-3 py-2 text-[12.5px] leading-relaxed text-foreground/90">
-                  <span className="mr-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    {t("ops.leads.sourceContext")}
-                  </span>
-                  {selectedLead.visualAngle}
-                </div>
+            <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
+              {selectedLead.visualAngle || selectedLead.composerPrompt ? (
+                <dl className="flex flex-col gap-3 rounded-[10px] bg-foreground/[0.025] px-3.5 py-3 text-[12px] leading-relaxed">
+                  {selectedLead.visualAngle ? (
+                    <div className="flex flex-col gap-0.5">
+                      <dt className="text-[11.5px] font-medium text-muted-foreground/70">
+                        {t("ops.leads.sourceContext")}
+                      </dt>
+                      <dd className="text-foreground/90">{selectedLead.visualAngle}</dd>
+                    </div>
+                  ) : null}
+                  {selectedLead.composerPrompt ? (
+                    <div
+                      className={cn(
+                        "flex flex-col gap-0.5",
+                        selectedLead.visualAngle && "border-t border-border/45 pt-2.5",
+                      )}
+                    >
+                      <dt className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground/70">
+                        <Clapperboard className="size-3.5 shrink-0" />
+                        <span>{t("ops.leads.videoPitch")}</span>
+                      </dt>
+                      <dd className="text-muted-foreground">{selectedLead.composerPrompt}</dd>
+                    </div>
+                  ) : null}
+                </dl>
               ) : null}
 
-              {selectedLead.composerPrompt ? (
-                <div className="flex items-start gap-2 rounded-lg border border-subtle bg-background/70 px-3 py-2 text-[12.5px] leading-relaxed text-muted-foreground">
-                  <Clapperboard className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                  <div className="min-w-0">
-                    <span className="mr-1.5 text-[11px] font-semibold text-foreground">
-                      {t("ops.leads.videoPitch")}:
-                    </span>
-                    <span>{selectedLead.composerPrompt}</span>
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="flex flex-col gap-2.5 rounded-xl border border-subtle bg-background p-3">
+              <div className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">
+                  <span className="text-[11.5px] font-medium text-muted-foreground/70">
                     {t("ops.leads.replyWorkbenchTitle")}
                   </span>
                   <SegmentedControl<ReplyTone>
@@ -737,7 +758,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
               </div>
 
               {selectedLead.commentUrl || selectedLead.notes ? (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2 border-t border-border/45 pt-3.5 text-[12px] text-muted-foreground">
                   {selectedLead.commentUrl ? (
                     <a
                       href={selectedLead.commentUrl}
@@ -755,7 +776,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
             </div>
 
             {/* Sticky Action Footer */}
-            <div className="flex shrink-0 flex-col gap-2 border-t border-subtle bg-card/50 px-4 py-3">
+            <div className="flex shrink-0 flex-col gap-2 border-t border-border/45 px-5 py-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   variant="primary"

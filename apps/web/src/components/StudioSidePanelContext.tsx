@@ -15,6 +15,8 @@ import { createPortal } from "react-dom"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { useTranslation } from "react-i18next"
 
+import { IconButton } from "@/components/ui/icon-button-clean"
+import { PanelRight } from "@/components/ui/icons"
 import { cn } from "@/lib/utils"
 
 const WIDTH_STORAGE_KEY = "rookie-ops-side-panel-width"
@@ -162,7 +164,7 @@ export function StudioSidePanelHost({
               : { type: "spring", stiffness: 420, damping: 36 }
           }
           style={{ width }}
-          className="rookie-semantic-badges ui-as-panel relative hidden min-h-0 shrink-0 flex-col overflow-hidden lg:flex"
+          className="rookie-semantic-badges relative hidden min-h-0 shrink-0 flex-col overflow-hidden border-l border-border/60 bg-background lg:flex"
         >
           {/* Left-edge drag-resize handle (matches Chat WorkbenchPane) */}
           <div
@@ -175,9 +177,22 @@ export function StudioSidePanelHost({
               resizing ? "bg-foreground/20" : "hover:bg-foreground/15",
             )}
           />
+          {/* Level 48px Right Inspector Bar (matches affectUI AppShell / agent-skills red-box header) */}
+          <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4">
+            <span className="inline-flex h-6 items-center rounded-md bg-foreground/[0.04] px-2 text-[12px] font-medium text-foreground/85">
+              {t("ops.publish.inspectorTitle")}
+            </span>
+            <IconButton
+              variant="ghost"
+              size="sm"
+              icon={<PanelRight className="size-3.5" />}
+              label={t("workbench.close")}
+              onClick={() => ctx.setIsOpen(false)}
+            />
+          </div>
           <div
             ref={setHostEl}
-            className="flex h-full min-h-0 w-full flex-col overflow-hidden"
+            className="flex min-h-0 flex-1 flex-col overflow-hidden"
             style={{ minWidth: MIN_WIDTH }}
           />
         </motion.aside>
