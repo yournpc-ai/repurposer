@@ -297,7 +297,50 @@ async function handleScout({ platform, query, maxResults = 8 }) {
   }
 }
 
-async function handleScoutProfile({ platform, profileUrl, handle, maxItems = 12 }) {
+function parseCompactCount(raw) {
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.round(raw)
+  const s = String(raw || "").replace(/,/g, "").trim()
+  const m = s.match(/([\d.]+)\s*(w|W|万|k|K|m|M|b|B|亿)?/)
+  if (!m) return 0
+  let n = parseFloat(m[1])
+  const u = (m[2] || "").toLowerCase()
+  if (u === "k") n *= 1e3
+  else if (u === "w" || u === "万") n *= 1e4
+  else if (u === "m") n *= 1e6
+  else if (u === "亿") n *= 1e8
+  else if (u === "b") n *= 1e9
+  return Number.isFinite(n) ? Math.round(n) : 0
+}
+
+function normalizeScoutProfileItem(item) {
+  const postUrl = item.postUrl || item.url || ""
+  const metricsText = String(item.metricsText || "")
+  const inferredLikes =
+    typeof item.likes === "number"
+      ? item.likes
+      : /赞|like/i.test(metricsText)
+        ? parseCompactCount(metricsText)
+        : 0
+  const inferredViews =
+    typeof item.views === "number"
+      ? item.views
+      : /view|播放|观看/i.test(metricsText)
+        ? parseCompactCount(metricsText)
+        : 0
+  return {
+    ...item,
+    url: postUrl,
+    postUrl,
+    publishedAt: item.publishedAt || item.publishedText || undefined,
+    views: inferredViews,
+    likes: inferredLikes,
+    bookmarks: typeof item.bookmarks === "number" ? item.bookmarks : 0,
+    comments: typeof item.comments === "number" ? item.comments : 0,
+  }
+}
+
+async function handleScoutProfile({ platform, profileUrl, handle, maxResults, maxItems = 12 }) {
+  const limit = Number(maxResults || maxItems || 12)
   const driver = getDriver(platform)
   if (!driver || !driver.extractProfilePosts) {
     return {
@@ -335,14 +378,18 @@ async function handleScoutProfile({ platform, profileUrl, handle, maxItems = 12 
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: driver.extractProfilePosts,
-      args: [maxItems],
+      args: [limit],
     })
+    const normalizedItems = Array.isArray(result?.items)
+      ? result.items.map(normalizeScoutProfileItem).filter((it) => Boolean(it.postUrl))
+      : []
     return {
       platform: driver.id,
       profileUrl: targetUrl,
-      needsLogin: Boolean(result?.loginGate && (!result.items || result.items.length === 0)),
+      needsLogin: Boolean(result?.loginGate && normalizedItems.length === 0),
       captchaDetected: Boolean(result?.captchaDetected),
-      items: Array.isArray(result?.items) ? result.items : [],
+      followerCount: typeof result?.followerCount === "number" ? result.followerCount : null,
+      items: normalizedItems,
     }
   } finally {
     if (tab?.id) {
@@ -390,45 +437,57 @@ async function handleOpenPublishPrefill(params = {}) {
     }
   }
 
-  const tab = await chrome.tabs.create({ url: driver.uploadUrl, active: true })
+  const tab = await chrome.tabs.create({ url: params.uploadUrl || driver.uploadUrl, active: true })
   if (tab.windowId) {
     await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined)
   }
   await waitForTabComplete(tab.id, 22000)
-  await delay(2200)
+  await delay(2500)
 
   let fileAttached = false
   let fileTooLargeForInline = false
   if (params.mediaUrl) {
     const attachRes = await attachMediaToTab(tab.id, {
       mediaUrl: params.mediaUrl,
-      filename: params.filename,
-      mimeType: params.mimeType,
+      filename: params.mediaFilename || params.filename,
+      mimeType: params.mediaMimeType || params.mimeType,
     })
     fileAttached = Boolean(attachRes.fileAttached)
     fileTooLargeForInline = Boolean(attachRes.fileTooLargeForInline)
     if (fileAttached) {
-      // Allow Studio/Creator upload pages to reveal title & description fields after file attach.
-      await delay(2500)
+      // Allow two-stage upload UIs (YouTube Studio / Xiaohongshu / Douyin) to transition to details form.
+      await delay(3000)
     }
   }
 
   let prefillOut = { fieldsFilled: [], needsLogin: false, captchaDetected: false }
   if (driver.prefillPublish) {
-    const [{ result }] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: driver.prefillPublish,
-      args: [
-        {
-          title: params.title || "",
-          body: params.body || "",
-          tags: Array.isArray(params.tags) ? params.tags : [],
-          visibility: params.visibility || "",
-          extra: params.extra || {},
-        },
-      ],
-    }).catch(() => [{ result: prefillOut }])
-    if (result) prefillOut = result
+    const maxAttempts = fileAttached ? 6 : 3
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: driver.prefillPublish,
+        args: [
+          {
+            title: params.title || "",
+            body: params.body || "",
+            tags: Array.isArray(params.tags) ? params.tags : [],
+            aiLabeled: params.aiLabeled !== false,
+            visibility: params.visibility || "",
+            extra: params.extra || {},
+          },
+        ],
+      }).catch(() => [{ result: prefillOut }])
+      if (result) prefillOut = result
+      if (
+        prefillOut.needsLogin ||
+        prefillOut.captchaDetected ||
+        (Array.isArray(prefillOut.fieldsFilled) && prefillOut.fieldsFilled.length > 0)
+      ) {
+        break
+      }
+      if (attempt < maxAttempts - 1) await delay(1500)
+    }
   }
 
   return {
@@ -477,12 +536,18 @@ async function handleReadCreatorMetrics({ platform, analyticsUrl }) {
       target: { tabId: tab.id },
       func: driver.extractCreatorMetrics,
     })
+    const rawPosts = Array.isArray(result?.posts) ? result.posts : []
+    const normalizedPosts = rawPosts.map((p) => ({
+      ...p,
+      postUrl: p.postUrl || p.url || undefined,
+    }))
     return {
       platform: driver.id,
       needsLogin: Boolean(result?.loginGate),
       captchaDetected: Boolean(result?.captchaDetected),
       metrics: result?.metrics && typeof result.metrics === "object" ? result.metrics : {},
-      posts: Array.isArray(result?.posts) ? result.posts : [],
+      posts: normalizedPosts,
+      items: normalizedPosts,
       extractedAt,
     }
   } finally {

@@ -28,7 +28,7 @@ export const SOCIAL_PLATFORM_CATALOG: readonly SocialPlatformCatalogItem[] = [
     supportsScout: true,
     supportsReply: true,
     aspectRatioHint: "16:9 / 9:16",
-    uploadUrl: "https://studio.youtube.com",
+    uploadUrl: "https://www.youtube.com/upload",
   },
   {
     id: "x",
