@@ -343,8 +343,7 @@ PLAN_TOOLS = [
         presentation=NATIVE_PRESENTATION,
         description=(
             "读完真实素材后、落风格帧和写整稿前，只要用户尚未选定情绪基调、叙事切口、品牌立场或听觉氛围——即使素材齐全或已给画幅、语种、时长等规格——也主动用 2–3 个具体有画面感的方案请用户定调（标 recommended_id 与跳过时的 default_path，完整交还决定用默认 inline=false 收尾）。"
-            "视觉/叙事方向放在普通 input_kind='choice' 题中，严禁混塞 audio_ref；仅当用户已要求配乐/配音、本问题本身在挑选 BGM / 旁白音色，或听觉氛围需要试听决策时，另开独立问题项 input_kind='music'（slot='music'）或 input_kind='voice'（slot='voice_requirements'），先调 search_music / search_voices 查库再附 audio_ref: {kind: \"music\"|\"voice\", id} 供专属波形试听。"
-            "调 search_music 后客观批判地审视默认曲库：若现成曲目未能贴合本片题材与情绪张力，说明差距并在 input_kind='music' 题中将「定制原创配乐（推荐）」（写清 generate_music 方向）设为 recommended_id，可并列 1–2 首最接近现成曲或「无配乐」选项；即使有合适现成曲也建议附「定制原创配乐」或「无配乐」选项（音色题可附「设计新音色」）。"
+            "视觉/叙事方向放在普通 input_kind='choice' 题中，严禁混塞 audio_ref；仅当确需试听配乐或旁白音色时，另开独立问题项 input_kind='music'（slot='music'）或 input_kind='voice'（slot='voice_requirements'），先调 search_music / search_voices 查库再附 audio_ref: {kind: \"music\"|\"voice\", id} 供专属波形试听（可并列无音频动作选项，如无配乐、定制配乐或设计新音色）。"
             "也用于核实关键事实、补料与澄清冲突；仅中途确认、答完继续原轮时传 inline=true。"
             "仅在用户已明说情绪与叙事方向、托付导演全权定调或要求跳过确认时直接呈稿。画幅、镜头拍法与字幕样式用可见可改的默认推荐，不拿参数问卷阻塞用户。"
         ),
