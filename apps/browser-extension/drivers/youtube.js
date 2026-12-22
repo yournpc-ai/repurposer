@@ -247,29 +247,71 @@ export const youtubeDriver = {
     if (/accounts\.google\.com/i.test(location.hostname) || /\/signin/i.test(location.pathname)) {
       return { loginGate: true, captchaDetected: false, metrics: {}, posts: [] }
     }
-    if (document.querySelector('iframe[src*="recaptcha"], #captcha-form')) {
+    if (document.querySelector('iframe[src*="recaptcha"], #captcha-form') || /unusual traffic|not a robot/i.test(bodyText)) {
       return { loginGate: false, captchaDetected: true, metrics: {}, posts: [] }
     }
-    const metrics = {}
+    const queryAllDeep = (selector, rootNode = document) => {
+      const out = []
+      const visit = (root) => {
+        if (!root || !root.querySelectorAll) return
+        try {
+          for (const el of root.querySelectorAll(selector)) out.push(el)
+        } catch {
+          // ignore
+        }
+        for (const n of root.querySelectorAll("*")) {
+          if (n.shadowRoot) visit(n.shadowRoot)
+        }
+      }
+      visit(rootNode)
+      return out
+    }
     const parseNum = (raw) => {
-      const s = (raw || "").replace(/,/g, "").trim()
-      const m = s.match(/([\d.]+)\s*([KMB万亿])?/i)
+      if (typeof raw === "number" && Number.isFinite(raw)) return Math.round(raw)
+      const s = String(raw || "").replace(/,/g, "").replace(/\s+/g, "").trim()
+      if (!s || /^[-—暂无]+$/.test(s) || /\d+:\d+/.test(s) || /^\d{4}[-/年]\d{1,2}/.test(s)) return null
+      const m = s.match(/([\d.]+)([KMBwW万亿])?/i)
       if (!m) return null
       let n = parseFloat(m[1])
-      const u = (m[2] || "").toUpperCase()
-      if (u === "K") n *= 1e3
-      else if (u === "M") n *= 1e6
-      else if (u === "B") n *= 1e9
-      else if (u === "万") n *= 1e4
+      const u = (m[2] || "").toLowerCase()
+      if (u === "k") n *= 1e3
+      else if (u === "w" || u === "万") n *= 1e4
+      else if (u === "m") n *= 1e6
+      else if (u === "b") n *= 1e9
       else if (u === "亿") n *= 1e8
       return Number.isFinite(n) ? Math.round(n) : null
     }
-    const subEl = document.querySelector('#subscriber-count, [id*="subscriber"] .metric-value, .metric-value')
+    const cleanUrl = (raw) => {
+      const href = (raw || "").trim()
+      if (!href || /^javascript:/i.test(href)) return undefined
+      try {
+        const u = href.startsWith("http") ? new URL(href) : new URL(href, "https://studio.youtube.com")
+        if (u.protocol !== "https:" && u.protocol !== "http:") return undefined
+        return u.href.split("#")[0]
+      } catch {
+        return undefined
+      }
+    }
+    const extractLabeled = (text, labelPattern) => {
+      const colonRe = new RegExp(`(?:${labelPattern})\\s*[:：]\\s*([\\d.,]+\\s*(?:[wW万kKmMbB亿])?)(?!\\s*[:：\\d])`, "i")
+      const mc = text.match(colonRe)
+      if (mc) return parseNum(mc[1])
+      const backward = new RegExp(`([\\d.,]+\\s*(?:[wW万kKmMbB亿])?)\\s*(?:${labelPattern})`, "i")
+      const m2 = text.match(backward)
+      if (m2) return parseNum(m2[1])
+      const forward = new RegExp(`(?:${labelPattern})\\s+([\\d.,]+\\s*(?:[wW万kKmMbB亿])?)(?!\\s*[:：\\d])`, "i")
+      const m1 = text.match(forward)
+      if (m1) return parseNum(m1[1])
+      return null
+    }
+
+    const metrics = {}
+    const subEl = queryAllDeep('#subscriber-count, [id*="subscriber"] .metric-value, .metric-value')[0]
     if (subEl?.textContent) {
       const parsed = parseNum(subEl.textContent)
       metrics.subscribers = parsed ?? subEl.textContent.trim()
     }
-    for (const card of document.querySelectorAll("ytcp-metric-card, .metric-card, .summary-card, [class*='metric']")) {
+    for (const card of queryAllDeep("ytcp-metric-card, .metric-card, .summary-card, [class*='metric']")) {
       const label = (card.querySelector(".label, #metric-label, .metric-name")?.textContent || "").trim()
       const val = (card.querySelector(".value, #metric-total, .metric-value")?.textContent || "").trim()
       if (label && val) {
@@ -277,22 +319,85 @@ export const youtubeDriver = {
         metrics[label.slice(0, 60)] = parsed ?? val.slice(0, 40)
       }
     }
+
     const posts = []
-    for (const row of document.querySelectorAll("ytcp-video-row, #video-list ytcp-video-row")) {
-      const title = (row.querySelector("#video-title")?.textContent || "").trim()
-      const link = row.querySelector('a[href*="/video/"]')?.getAttribute("href") || ""
-      const viewsRaw = (row.querySelector(".tablecell-views")?.textContent || "").trim()
-      const commentsRaw = (row.querySelector(".tablecell-comments")?.textContent || "").trim()
-      if (title) {
-        posts.push({
-          title: title.slice(0, 200),
-          url: link ? (link.startsWith("http") ? link : "https://studio.youtube.com" + link) : undefined,
-          views: parseNum(viewsRaw) ?? undefined,
-          comments: parseNum(commentsRaw) ?? undefined,
+    const seenUrls = new Set()
+    const seenTitles = new Set()
+    const pushPost = (entry) => {
+      const title = (entry.title || "").replace(/\s+/g, " ").trim().slice(0, 200)
+      const postUrl = cleanUrl(entry.postUrl || entry.url)
+      if (!title && !postUrl) return
+      const urlKey = postUrl ? postUrl.split("?")[0].toLowerCase() : ""
+      const titleKey = title.toLowerCase()
+      if ((urlKey && seenUrls.has(urlKey)) || (titleKey && seenTitles.has(titleKey))) return
+      if (urlKey) seenUrls.add(urlKey)
+      if (titleKey) seenTitles.add(titleKey)
+      posts.push({
+        title,
+        postUrl,
+        url: postUrl,
+        views: entry.views,
+        likes: entry.likes,
+        bookmarks: entry.bookmarks,
+        comments: entry.comments,
+        shares: entry.shares,
+      })
+    }
+
+    for (const row of queryAllDeep("ytcp-video-row, #video-list ytcp-video-row")) {
+      const titleEl = queryAllDeep("#video-title, #video-title-link, a#video-title", row)[0]
+      const title = (titleEl?.getAttribute("title") || titleEl?.textContent || "").trim()
+      const linkEl = queryAllDeep('a[href*="/video/"], a#video-title-link, a#video-title', row)[0]
+      const link = linkEl?.getAttribute("href") || ""
+      const rowText = (row.innerText || row.textContent || "").trim()
+      const viewsRaw = (queryAllDeep(".tablecell-views", row)[0]?.textContent || "").trim()
+      const commentsRaw = (queryAllDeep(".tablecell-comments", row)[0]?.textContent || "").trim()
+      const likesRaw = (queryAllDeep(".tablecell-likes, [aria-label*='like' i]", row)[0]?.textContent || "").trim()
+      const sharesRaw = (queryAllDeep(".tablecell-shares, [aria-label*='share' i]", row)[0]?.textContent || "").trim()
+      const views = parseNum(viewsRaw) ?? extractLabeled(rowText, "views?|播放[量数]?|观看[量数]?")
+      const comments = parseNum(commentsRaw) ?? extractLabeled(rowText, "comments?|评论[数]?")
+      const likes = parseNum(likesRaw) ?? extractLabeled(rowText, "likes?|点赞[数]?|赞")
+      const shares = parseNum(sharesRaw) ?? extractLabeled(rowText, "shares?|分享[数]?|转发[数]?")
+      if (title || link) {
+        pushPost({
+          title,
+          postUrl: link,
+          views: views ?? undefined,
+          likes: likes ?? undefined,
+          bookmarks: undefined,
+          comments: comments ?? undefined,
+          shares: shares ?? undefined,
         })
       }
-      if (posts.length >= 20) break
+      if (posts.length >= 30) break
     }
+
+    if (posts.length === 0) {
+      for (const card of queryAllDeep("ytcp-video-list-cell-video, [class*='video-card'], table tbody tr")) {
+        const text = (card.innerText || card.textContent || "").trim()
+        if (!text || text.length > 1500) continue
+        const linkEl = queryAllDeep('a[href*="/video/"], a[href*="/watch?v="]', card)[0]
+        const postUrl = linkEl?.getAttribute("href") || ""
+        const titleEl = queryAllDeep("#video-title, [class*='title'], a[href]", card)[0]
+        const title = (titleEl?.getAttribute("title") || titleEl?.textContent || "").trim()
+        if (!title && !postUrl) continue
+        const views = extractLabeled(text, "views?|播放[量数]?|观看[量数]?")
+        const likes = extractLabeled(text, "likes?|点赞[数]?|赞")
+        const comments = extractLabeled(text, "comments?|评论[数]?")
+        const shares = extractLabeled(text, "shares?|分享[数]?|转发[数]?")
+        pushPost({
+          title,
+          postUrl,
+          views: views ?? undefined,
+          likes: likes ?? undefined,
+          bookmarks: undefined,
+          comments: comments ?? undefined,
+          shares: shares ?? undefined,
+        })
+        if (posts.length >= 30) break
+      }
+    }
+
     return { loginGate: false, captchaDetected: false, metrics, posts }
   },
 }

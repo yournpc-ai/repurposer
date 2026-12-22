@@ -852,11 +852,34 @@ export class OpsService {
     }
 
     const snapshots: MetricSnapshot[] = []
+    const defaultProfileId = this.store.getDefaultProfile()?.id ?? null
     for (const item of result.items) {
-      const matched =
-        (item.postUrl ? byUrl.get(normalizeUrlForMatch(item.postUrl)) : undefined) ??
-        (item.title ? byTitle.get(item.title.trim().toLowerCase()) : undefined)
-      if (!matched) continue
+      const rawTitle = (item.title ?? "").trim()
+      const rawUrl = (item.postUrl ?? "").trim()
+      if (!rawTitle && !rawUrl) continue
+
+      const normalizedUrl = normalizeUrlForMatch(rawUrl)
+      const normalizedTitle = rawTitle.toLowerCase()
+      let matched =
+        (normalizedUrl ? byUrl.get(normalizedUrl) : undefined) ??
+        (normalizedTitle ? byTitle.get(normalizedTitle) : undefined)
+
+      if (!matched) {
+        matched = this.store.upsertPublication({
+          profileId: defaultProfileId,
+          platform,
+          title: (rawTitle || rawUrl || "Untitled").slice(0, 300),
+          body: "",
+          status: "published",
+          publishedUrl: rawUrl || null,
+          notes: "Imported from creator studio",
+          deliveryMode: spec.defaultDeliveryMode,
+        })
+        if (normalizedUrl) byUrl.set(normalizedUrl, matched)
+        const importedTitle = matched.title.trim().toLowerCase()
+        if (importedTitle) byTitle.set(importedTitle, matched)
+      }
+
       snapshots.push(
         this.store.recordMetricSnapshot({
           publicationId: matched.id,

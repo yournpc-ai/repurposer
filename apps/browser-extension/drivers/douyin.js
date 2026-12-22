@@ -9,7 +9,7 @@ export const douyinDriver = {
   ],
   loginCookies: new Set(["sessionid", "sessionid_ss", "sid_tt", "uid_tt", "uid_tt_ss", "sid_guard"]),
   uploadUrl: "https://creator.douyin.com/creator-micro/content/upload",
-  analyticsUrl: "https://creator.douyin.com/creator-micro/data/stats/overview",
+  analyticsUrl: "https://creator.douyin.com/creator-micro/content/manage",
   supportsScout: true,
   supportsReply: true,
 
@@ -199,16 +199,60 @@ export const douyinDriver = {
       return { loginGate: false, captchaDetected: true, metrics: {}, posts: [] }
     }
     const parseNum = (raw) => {
-      const s = (raw || "").replace(/,/g, "").trim()
-      const m = s.match(/([\d.]+)\s*(w|W|万|k|K|亿)?/)
+      if (typeof raw === "number" && Number.isFinite(raw)) return Math.round(raw)
+      const s = String(raw || "").replace(/,/g, "").replace(/\s+/g, "").trim()
+      if (!s || /^[-—暂无]+$/.test(s) || /\d+:\d+/.test(s) || /^\d{4}[-/年]\d{1,2}/.test(s)) return null
+      const m = s.match(/([\d.]+)(w|W|万|k|K|m|M|b|B|亿)?/)
       if (!m) return null
       let n = parseFloat(m[1])
       const u = (m[2] || "").toLowerCase()
       if (u === "k") n *= 1e3
       else if (u === "w" || u === "万") n *= 1e4
+      else if (u === "m") n *= 1e6
+      else if (u === "b") n *= 1e9
       else if (u === "亿") n *= 1e8
       return Number.isFinite(n) ? Math.round(n) : null
     }
+    const extractLabeled = (text, labelPattern) => {
+      const colonRe = new RegExp(`(?:${labelPattern})\\s*[:：]\\s*([\\d.,]+\\s*(?:[wW万kKmMbB亿])?)(?!\\s*[:：\\d])`)
+      const mc = text.match(colonRe)
+      if (mc) return parseNum(mc[1])
+      const tightSuffix = new RegExp(`([\\d.,]+[wW万kKmMbB亿]?)(?:${labelPattern})`)
+      const mt = text.match(tightSuffix)
+      if (mt) return parseNum(mt[1])
+      const forward = new RegExp(`(?:${labelPattern})\\s*([\\d.,]+\\s*(?:[wW万kKmMbB亿])?)(?!\\s*[:：\\d])`)
+      const m1 = text.match(forward)
+      if (m1) return parseNum(m1[1])
+      const backward = new RegExp(`([\\d.,]+\\s*(?:[wW万kKmMbB亿])?)\\s*(?:${labelPattern})`)
+      const m2 = text.match(backward)
+      if (m2) return parseNum(m2[1])
+      return null
+    }
+    const cleanUrl = (raw) => {
+      const href = (raw || "").trim()
+      if (!href || /^javascript:/i.test(href)) return undefined
+      try {
+        const u = href.startsWith("//")
+          ? new URL(`https:${href}`)
+          : new URL(href, href.startsWith("/video/") || href.startsWith("/note/") ? "https://www.douyin.com" : location.origin)
+        if (u.protocol !== "https:" && u.protocol !== "http:") return undefined
+        return u.href.split("#")[0]
+      } catch {
+        return undefined
+      }
+    }
+    const isNoiseText = (t) =>
+      !t ||
+      t.length < 2 ||
+      /^[\d.,:\-\/\s]+$/.test(t) ||
+      /^(编辑|删除|置顶|查看数据|分享|权限设置|已发布|审核中|草稿|定时发布|仅自己可见|全部作品|作品管理)$/.test(t)
+
+    const isStandaloneNum = (raw) => {
+      const s = String(raw || "").trim()
+      if (!s || /[:：\-年月日/%]/.test(s)) return false
+      return /^[\d.,]+\s*[wW万kKmMbB亿]?$/.test(s)
+    }
+
     const metrics = {}
     for (const card of document.querySelectorAll('[class*="data-card"], [class*="metric"], [class*="overview-item"], [class*="stat-card"]')) {
       const label = (card.querySelector('[class*="label"], [class*="title"], [class*="name"]')?.textContent || "").trim()
@@ -218,20 +262,127 @@ export const douyinDriver = {
         metrics[label] = parsed ?? val
       }
     }
+
     const posts = []
-    for (const row of document.querySelectorAll("table tbody tr, [class*='video-card'], [class*='content-item']")) {
-      const title = (row.querySelector("[class*='title'], td:first-child")?.textContent || "").trim()
+    const seenUrls = new Set()
+    const seenTitles = new Set()
+    const pushPost = (entry) => {
+      const title = (entry.title || "").replace(/\s+/g, " ").trim().slice(0, 160)
+      const postUrl = cleanUrl(entry.postUrl || entry.url)
+      if (!title && !postUrl) return
+      const hasAnyMetric =
+        entry.views !== undefined ||
+        entry.likes !== undefined ||
+        entry.bookmarks !== undefined ||
+        entry.comments !== undefined ||
+        entry.shares !== undefined
+      if (!hasAnyMetric && !postUrl) return
+      const urlKey = postUrl ? postUrl.split("?")[0].toLowerCase() : ""
+      const titleKey = title.toLowerCase()
+      if ((urlKey && seenUrls.has(urlKey)) || (titleKey && seenTitles.has(titleKey))) return
+      if (urlKey) seenUrls.add(urlKey)
+      if (titleKey) seenTitles.add(titleKey)
+      posts.push({
+        title,
+        postUrl,
+        url: postUrl,
+        views: entry.views,
+        likes: entry.likes,
+        bookmarks: entry.bookmarks,
+        comments: entry.comments,
+        shares: entry.shares,
+      })
+    }
+
+    // Strategy 1: HTML table rows if rendered
+    for (const row of document.querySelectorAll("table tbody tr")) {
+      const titleEl = row.querySelector("[class*='title'], td:first-child a, td:first-child")
+      const title = (titleEl?.textContent || "").trim()
+      const link = row.querySelector('a[href*="/video/"], a[href*="/note/"], a[href]')?.getAttribute("href") || ""
       const cells = Array.from(row.querySelectorAll("td")).map((td) => (td.textContent || "").trim())
-      if (title && cells.length >= 2) {
-        posts.push({
-          title: title.slice(0, 160),
+      if (!isNoiseText(title) && cells.length >= 2) {
+        pushPost({
+          title,
+          postUrl: link,
           views: parseNum(cells[1]) ?? undefined,
           likes: parseNum(cells[2]) ?? undefined,
           comments: parseNum(cells[3]) ?? undefined,
+          bookmarks: parseNum(cells[4]) ?? undefined,
+          shares: parseNum(cells[5]) ?? undefined,
         })
       }
-      if (posts.length >= 20) break
+      if (posts.length >= 30) break
     }
+
+    // Strategy 2: Creator studio card/list containers
+    if (posts.length === 0) {
+      const selectorGroups = [
+        '[class*="video-card"]',
+        '[class*="content-card"]',
+        '[class*="card-container"]',
+        '[class*="item-info"]',
+        '[class*="list-item"]',
+      ]
+      for (const sel of selectorGroups) {
+        const nodes = Array.from(document.querySelectorAll(sel))
+        for (const card of nodes) {
+          const text = (card.innerText || card.textContent || "").trim()
+          if (!text || text.length < 4 || text.length > 1500) continue
+          const linkEl = card.querySelector('a[href*="/video/"], a[href*="/note/"], a[href*="douyin.com"]')
+          const postUrl = linkEl?.getAttribute("href") || ""
+          const titleCandidates = Array.from(
+            card.querySelectorAll('[class*="title"], [class*="desc"], [class*="name"], [class*="caption"], p, h3, h4'),
+          )
+            .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
+            .filter((t) => !isNoiseText(t) && t.length <= 200)
+          const firstLine = text.split("\n").map((l) => l.trim()).find((l) => !isNoiseText(l) && l.length >= 4 && l.length <= 160) || ""
+          const title = titleCandidates[0] || (linkEl?.getAttribute("title") || "").trim() || firstLine
+          if (isNoiseText(title)) continue
+
+          let views = extractLabeled(text, "播放[量数]?|观看[量数]?|浏览[量数]?")
+          let likes = extractLabeled(text, "点赞[数]?|获赞|(?<![\\u4e00-\\u9fff])赞")
+          let bookmarks = extractLabeled(text, "收藏[数]?")
+          let comments = extractLabeled(text, "评论[数]?")
+          let shares = extractLabeled(text, "分享[数]?|转发[数]?")
+
+          if (views === null && likes === null && comments === null && bookmarks === null && shares === null) {
+            const nums = []
+            const spanSelector = '[class*="metric"] span, [class*="stat"] span, [class*="data"] span, [class*="count"] span, [class*="info"] span, [class*="icon"] + span, span'
+            const scope = card.querySelector('[class*="metric"], [class*="stat"], [class*="data"], [class*="counts"], [class*="footer"]') || card
+            for (const el of scope.querySelectorAll(spanSelector)) {
+              if (el.children.length > 0) continue
+              const raw = (el.textContent || "").trim()
+              if (!isStandaloneNum(raw)) continue
+              const n = parseNum(raw)
+              if (n !== null) nums.push(n)
+              if (nums.length >= 5) break
+            }
+            if (nums.length > 0) {
+              views = nums[0] ?? null
+              likes = nums[1] ?? null
+              comments = nums[2] ?? null
+              bookmarks = nums[3] ?? null
+              shares = nums[4] ?? null
+            }
+          }
+
+          if (views !== null || likes !== null || bookmarks !== null || comments !== null || shares !== null || postUrl) {
+            pushPost({
+              title,
+              postUrl,
+              views: views ?? undefined,
+              likes: likes ?? undefined,
+              bookmarks: bookmarks ?? undefined,
+              comments: comments ?? undefined,
+              shares: shares ?? undefined,
+            })
+          }
+          if (posts.length >= 30) break
+        }
+        if (posts.length > 0) break
+      }
+    }
+
     return { loginGate: false, captchaDetected: false, metrics, posts }
   },
 }

@@ -230,13 +230,15 @@ test("launchPublishPrefill handles needsLogin/captchaDetected cleanly without ma
   assert.equal(store.getPublication(pub.id)?.status, "prefilled")
 })
 
-test("syncCreatorMetrics matches by URL or title and getOverview builds weeklyDigest", async () => {
-  const { service } = createEnv({
+test("syncCreatorMetrics matches by URL or title, auto-imports unmatched works, and getOverview builds weeklyDigest", async () => {
+  const { service, store } = createEnv({
     readCreatorMetrics: async () => ({
       items: [
         { postUrl: "https://youtube.com/watch?v=abc123&feature=share", views: 12000, likes: 400, bookmarks: 180, comments: 50 },
         { title: "Secondary Demo", views: 3000, likes: 100, bookmarks: 20, comments: 10 },
-        { title: "Unmatched Video", views: 999 },
+        { title: "Unmatched Video", postUrl: "https://www.youtube.com/watch?v=new777", views: 1000, likes: 40, bookmarks: 15, comments: 5 },
+        { title: "Unmatched Video", postUrl: "https://www.youtube.com/watch?v=new777", views: 1200, likes: 45, bookmarks: 15, comments: 6 },
+        { views: 500 },
       ],
     }),
   })
@@ -258,18 +260,30 @@ test("syncCreatorMetrics matches by URL or title and getOverview builds weeklyDi
 
   const sync = await service.syncCreatorMetrics("youtube")
   assert.equal(sync.ok, true)
-  assert.equal(sync.fetchedCount, 3)
-  assert.equal(sync.matchedCount, 2)
+  assert.equal(sync.fetchedCount, 5)
+  assert.equal(sync.matchedCount, 4)
   assert.equal(sync.snapshots[0]?.publicationId, p1.id)
   assert.equal(sync.snapshots[1]?.publicationId, p2.id)
+  assert.equal(sync.snapshots[2]?.publicationId, sync.snapshots[3]?.publicationId)
+
+  const importedId = sync.snapshots[2]!.publicationId
+  assert.notEqual(importedId, p1.id)
+  assert.notEqual(importedId, p2.id)
+  const imported = store.getPublication(importedId)
+  assert.equal(imported?.title, "Unmatched Video")
+  assert.equal(imported?.status, "published")
+  assert.equal(imported?.publishedUrl, "https://www.youtube.com/watch?v=new777")
+  assert.equal(imported?.notes, "Imported from creator studio")
+  assert.equal(imported?.profileId, "preset-rookie-growth")
+  assert.equal(imported?.deliveryMode, "extension_prefill")
 
   const overview = service.getOverview()
   assert.equal(overview.extensionConnected, true)
   assert.equal(overview.platformStatuses.youtube, true)
   assert.equal(overview.platformStatuses.xiaohongshu, false)
-  assert.equal(overview.counts.published, 2)
-  assert.equal(overview.weeklyDigest.totalViews, 15000)
-  assert.equal(overview.weeklyDigest.totalBookmarks, 200)
+  assert.equal(overview.counts.published, 3)
+  assert.equal(overview.weeklyDigest.totalViews, 16200)
+  assert.equal(overview.weeklyDigest.totalBookmarks, 215)
   assert.equal(overview.weeklyDigest.bestPlatform, "youtube")
   assert.ok(overview.weeklyDigest.tips.length >= 2)
 })

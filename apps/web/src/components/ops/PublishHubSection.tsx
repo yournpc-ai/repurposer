@@ -99,6 +99,8 @@ export function PublishHubSection({
   const [draftCopies, setDraftCopies] = useState<EditableDraftCopy[]>([])
   const [generating, setGenerating] = useState(false)
   const [savingBatch, setSavingBatch] = useState(false)
+  const [savingPrefillPlatform, setSavingPrefillPlatform] =
+    useState<SocialPlatformId | null>(null)
 
   // Ledger filters & actions
   const [platformFilter, setPlatformFilter] = useState<string>("all")
@@ -213,24 +215,60 @@ export function PublishHubSection({
     }
   }
 
+  const launchPrefillAndToast = async (pub: DesktopPublicationRecord) => {
+    const platformLabel = t(`ops.platforms.${pub.platform}`)
+    const res = await ops.launchPublishPrefill(pub.id)
+    if (res.captchaDetected) {
+      toast.error(t("ops.publish.prefillCaptcha", { platform: platformLabel }))
+    } else if (res.needsLogin) {
+      toast.error(t("ops.publish.prefillNeedsLogin", { platform: platformLabel }))
+    } else if (!res.ok && res.error) {
+      toast.error(res.error)
+    } else if (res.via === "clipboard") {
+      toast.success(t("ops.publish.prefillClipboard"))
+    } else if (res.via === "external") {
+      toast.success(t("ops.publish.prefillExternal", { platform: platformLabel }))
+    } else if (res.publication?.localVideoPath ?? pub.localVideoPath) {
+      toast.success(t("ops.publish.prefillStartedWithVideo", { platform: platformLabel }))
+    } else {
+      toast.success(t("ops.publish.prefillStarted", { platform: platformLabel }))
+    }
+  }
+
+  const handleSaveAndPrefillCard = async (copy: EditableDraftCopy) => {
+    setSavingPrefillPlatform(copy.platform)
+    try {
+      const saved = await ops.createPublishBatch({
+        profileId: activeProfileId,
+        localVideoPath,
+        coverPath,
+        copies: [
+          {
+            platform: copy.platform,
+            title: copy.title.trim(),
+            body: copy.body.trim(),
+            tags: parseTagsInput(copy.tagsText),
+            aiLabeled: copy.aiLabeled,
+          },
+        ],
+      })
+      const created = saved[0]
+      if (created) {
+        await launchPrefillAndToast(created)
+      }
+      setDraftCopies((prev) => prev.filter((item) => item.platform !== copy.platform))
+      await onChanged()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    } finally {
+      setSavingPrefillPlatform(null)
+    }
+  }
+
   const handleLaunchPrefill = async (pub: DesktopPublicationRecord) => {
     setPrefillingId(pub.id)
-    const platformLabel = t(`ops.platforms.${pub.platform}`)
     try {
-      const res = await ops.launchPublishPrefill(pub.id)
-      if (res.captchaDetected) {
-        toast.error(t("ops.publish.prefillCaptcha", { platform: platformLabel }))
-      } else if (res.needsLogin) {
-        toast.error(t("ops.publish.prefillNeedsLogin", { platform: platformLabel }))
-      } else if (!res.ok && res.error) {
-        toast.error(res.error)
-      } else if (res.via === "clipboard") {
-        toast.success(t("ops.publish.prefillClipboard"))
-      } else if (res.via === "external") {
-        toast.success(t("ops.publish.prefillExternal", { platform: platformLabel }))
-      } else {
-        toast.success(t("ops.publish.prefillStarted", { platform: platformLabel }))
-      }
+      await launchPrefillAndToast(pub)
       await onChanged()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
@@ -430,7 +468,10 @@ export function PublishHubSection({
           </div>
         </CardContent>
 
-        <CardFooter className="flex items-center justify-end gap-2">
+        <CardFooter className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11.5px] text-muted-foreground">
+            {t("ops.publish.composerPrefillHint")}
+          </span>
           <Button
             variant="primary"
             size="sm"
@@ -518,6 +559,20 @@ export function PublishHubSection({
                       }
                     />
                   </CardContent>
+                  <CardFooter className="flex items-center justify-end gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      loading={savingPrefillPlatform === copy.platform}
+                      disabled={savingBatch}
+                      icon={<Upload className="size-3.5" />}
+                      onClick={() => void handleSaveAndPrefillCard(copy)}
+                    >
+                      {savingPrefillPlatform === copy.platform
+                        ? t("ops.publish.savingAndPrefilling")
+                        : t("ops.publish.saveAndPrefill")}
+                    </Button>
+                  </CardFooter>
                 </Card>
               )
             })}
@@ -628,7 +683,7 @@ export function PublishHubSection({
                   <div className="flex items-center gap-2">
                     <Tooltip content={t("ops.publish.prefillHelper")}>
                       <Button
-                        variant={pub.status === "published" ? "secondary" : "primary"}
+                        variant="primary"
                         size="sm"
                         loading={prefillingId === pub.id}
                         icon={<Upload className="size-3.5" />}

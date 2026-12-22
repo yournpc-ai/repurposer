@@ -25,7 +25,12 @@ function setDot(id, signedIn) {
 function refresh() {
   chrome.runtime.sendMessage({ type: "popup_status" }, (res) => {
     if (!res) return
-    setBadge(document.getElementById("bridge"), Boolean(res.connected), "已连接", "等待桌面端")
+    const connected = Boolean(res.connected)
+    setBadge(document.getElementById("bridge"), connected, "已连接", "等待桌面端")
+    const statusRow = document.getElementById("connected-status")
+    const reconnectBtn = document.getElementById("reconnect")
+    if (statusRow) statusRow.hidden = !connected
+    if (reconnectBtn) reconnectBtn.hidden = connected
     const map = res.status?.platforms || {}
     for (const id of PLATFORM_IDS) {
       const signedIn = Boolean(map[id] ?? res.status?.[id]?.signedIn)

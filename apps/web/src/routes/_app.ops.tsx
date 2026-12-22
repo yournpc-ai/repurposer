@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { useStudioHeader } from "@/components/StudioHeaderContext"
 import { ExtensionInstallDisclosure } from "@/components/automations/ExtensionInstallDisclosure"
 import { AnalyticsLoopSection } from "@/components/ops/AnalyticsLoopSection"
+import { CommunityLeadsSection } from "@/components/ops/CommunityLeadsSection"
 import { CreatorProfileSection } from "@/components/ops/CreatorProfileSection"
 import { PublishHubSection } from "@/components/ops/PublishHubSection"
 import { ViralRadarSection } from "@/components/ops/ViralRadarSection"
@@ -35,11 +36,29 @@ import {
   type SocialPlatformId,
 } from "@/lib/opsTypes"
 
+type OpsTab = "publish" | "leads" | "radar" | "analytics" | "profiles"
+
+const VALID_OPS_TABS = new Set<OpsTab>(["publish", "leads", "radar", "analytics", "profiles"])
+
+interface OpsSearch {
+  tab?: OpsTab
+}
+
 export const Route = createFileRoute("/_app/ops")({
+  validateSearch: (search: Record<string, unknown>): OpsSearch => {
+    const raw = typeof search.tab === "string" ? search.tab : ""
+    return VALID_OPS_TABS.has(raw as OpsTab) ? { tab: raw as OpsTab } : {}
+  },
   component: OpsPage,
 })
 
-type OpsTab = "publish" | "radar" | "analytics" | "profiles"
+function todayKey(): string {
+  const dt = new Date()
+  const y = dt.getFullYear()
+  const m = String(dt.getMonth() + 1).padStart(2, "0")
+  const d = String(dt.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
 
 const GLOBAL_PLATFORMS = SOCIAL_PLATFORM_CATALOG.filter((p) => p.region === "global")
 const CN_PLATFORMS = SOCIAL_PLATFORM_CATALOG.filter((p) => p.region === "cn")
@@ -70,11 +89,19 @@ function readPlatformSession(
 function OpsPage() {
   const { t } = useTranslation()
   const { isDesktop } = useDesktopShell()
+  const search = Route.useSearch()
   const ops = getDesktopOpsBridge()
 
-  const [tab, setTab] = useState<OpsTab>("publish")
+  const [tab, setTab] = useState<OpsTab>(() => search.tab ?? "publish")
   const [loading, setLoading] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
+  const [todayLeadsCount, setTodayLeadsCount] = useState(0)
+
+  useEffect(() => {
+    if (search.tab && VALID_OPS_TABS.has(search.tab)) {
+      setTab(search.tab)
+    }
+  }, [search.tab])
 
   const [browserStatus, setBrowserStatus] =
     useState<DesktopCommunityBrowserStatus | null>(null)
@@ -104,13 +131,17 @@ function OpsPage() {
       if (!ops) return
       setLoading(true)
       try {
-        const [ov, profs, wl, viral, pubs, snaps] = await Promise.all([
+        const leadsBridge = desktopBridge()?.leads
+        const [ov, profs, wl, viral, pubs, snaps, leadsSum] = await Promise.all([
           ops.getOverview(),
           ops.listProfiles(),
           ops.listWatchlist(profileOverride ?? undefined),
           ops.listViralItems({ limit: 100 }),
           ops.listPublications({ limit: 100 }),
           ops.listMetricSnapshots(undefined, 200),
+          leadsBridge
+            ? leadsBridge.summary(todayKey()).catch(() => null)
+            : Promise.resolve(null),
         ])
         setOverview(ov)
         setProfiles(profs)
@@ -118,6 +149,9 @@ function OpsPage() {
         setViralItems(viral)
         setPublications(pubs)
         setSnapshots(snaps)
+        if (leadsSum) {
+          setTodayLeadsCount(leadsSum.leads)
+        }
         if (profileOverride === undefined) {
           const fallbackDefault =
             ov.activeProfileId ??
@@ -377,6 +411,11 @@ function OpsPage() {
             badge: publications.length > 0 ? publications.length : undefined,
           },
           {
+            value: "leads",
+            label: t("ops.tabs.leads"),
+            badge: todayLeadsCount > 0 ? todayLeadsCount : undefined,
+          },
+          {
             value: "radar",
             label: t("ops.tabs.radar"),
             badge: pendingViralCount > 0 ? pendingViralCount : undefined,
@@ -400,6 +439,12 @@ function OpsPage() {
           publications={publications}
           activeProfileId={activeProfileId}
           onChanged={() => refreshAll(activeProfileId)}
+        />
+      ) : null}
+
+      {tab === "leads" ? (
+        <CommunityLeadsSection
+          onSummaryChange={(sum) => setTodayLeadsCount(sum.leads)}
         />
       ) : null}
 

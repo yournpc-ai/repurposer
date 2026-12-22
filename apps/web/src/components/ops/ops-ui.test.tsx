@@ -15,6 +15,7 @@ import {
   type SocialPlatformId,
 } from "@/lib/opsTypes"
 import { AnalyticsLoopSection } from "./AnalyticsLoopSection"
+import { CommunityLeadsSection } from "./CommunityLeadsSection"
 import { CreatorProfileSection } from "./CreatorProfileSection"
 import { PublishHubSection } from "./PublishHubSection"
 import { ViralRadarSection } from "./ViralRadarSection"
@@ -302,6 +303,48 @@ describe("PublishHubSection", () => {
       expect(ops.launchPublishPrefill).toHaveBeenCalledWith("pub-existing")
     })
   })
+
+  it("saves a single generated copy card and immediately triggers Chrome pre-fill", async () => {
+    const ops = createMockOps()
+    const onChanged = vi.fn()
+
+    render(
+      <PublishHubSection
+        ops={ops}
+        publications={[]}
+        activeProfileId="preset-rookie-growth"
+        onChanged={onChanged}
+      />,
+    )
+
+    fireEvent.change(
+      screen.getByPlaceholderText(en.ops.publish.sourceTitlePlaceholder),
+      { target: { value: "Direct prefill test" } },
+    )
+    fireEvent.change(
+      screen.getByPlaceholderText(en.ops.publish.sourceSummaryPlaceholder),
+      { target: { value: "Instant launch flow" } },
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.generateCopies }))
+    expect(await screen.findByText(en.ops.publish.generatedTitle)).toBeTruthy()
+
+    const prefillButtons = screen.getAllByRole("button", {
+      name: en.ops.publish.saveAndPrefill,
+    })
+    expect(prefillButtons.length).toBeGreaterThan(0)
+    fireEvent.click(prefillButtons[0]!)
+
+    await waitFor(() => {
+      expect(ops.createPublishBatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          copies: [expect.objectContaining({ platform: "xiaohongshu" })],
+        }),
+      )
+      expect(ops.launchPublishPrefill).toHaveBeenCalledWith("pub-0")
+      expect(onChanged).toHaveBeenCalled()
+    })
+  })
 })
 
 describe("ViralRadarSection", () => {
@@ -490,5 +533,136 @@ describe("CreatorProfileSection", () => {
     expect(screen.getByText(en.ops.profiles.builtinBadge)).toBeTruthy()
     expect(screen.getByText(en.ops.profiles.defaultBadge)).toBeTruthy()
     expect(screen.queryByRole("button", { name: en.common.delete })).toBeNull()
+  })
+})
+
+describe("CommunityLeadsSection", () => {
+  it("loads leads, opens pre-filled reply in Chrome, starts a Rookie project, and logs comments", async () => {
+    const today = new Date()
+    const dayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
+    const leadRecord = {
+      id: "lead-1",
+      day: dayStr,
+      runId: "run-1",
+      productName: "Acme AI Cut",
+      postUrl: "https://www.youtube.com/watch?v=demo123",
+      platform: "YouTube",
+      websiteUrl: "https://acme.example",
+      commentCount: 12,
+      visualAngle: "Before/after timeline speed comparison",
+      commentDraft: "Love the pacing here — here is a quick demo angle!",
+      composerPrompt: "Create a 45s promo video for Acme AI Cut.",
+      videoCreated: false,
+      commented: false,
+      skipped: false,
+      actualComment: null,
+      commentUrl: null,
+      notes: null,
+      projectId: null,
+      createdAt: "2026-12-22T00:00:00Z",
+      updatedAt: "2026-12-22T00:00:00Z",
+    }
+
+    const listMock = vi.fn(async () => [leadRecord])
+    const summaryMock = vi.fn(async () => ({
+      day: dayStr,
+      leads: 1,
+      videos: 0,
+      comments: 0,
+      skipped: 0,
+    }))
+    const updateMock = vi.fn(async (_id: string, patch: Record<string, unknown>) => ({
+      ...leadRecord,
+      ...patch,
+    }))
+    const openReplyMock = vi.fn(async () => ({ ok: true, via: "extension" as const }))
+    const runNowMock = vi.fn(async () => ({}))
+
+    ;(window as unknown as { rookieDesktop: unknown }).rookieDesktop = {
+      leads: {
+        list: listMock,
+        summary: summaryMock,
+        update: updateMock,
+      },
+      browser: {
+        openReply: openReplyMock,
+      },
+      automations: {
+        list: vi.fn(async () => [
+          {
+            id: "builtin-youtube-scout",
+            name: "YouTube Scout",
+            kind: "leads",
+            platform: "youtube",
+            searchQuery: null,
+            providerId: "rookie",
+            model: null,
+            prompt: "Scout launches",
+            timeoutSec: 300,
+            enabled: true,
+            cronExpr: "0 9 * * *",
+            timezone: "UTC",
+            catchUpOnWake: true,
+            nextRunAt: null,
+            createdAt: "2026-12-22T00:00:00Z",
+            updatedAt: "2026-12-22T00:00:00Z",
+          },
+        ]),
+        runNow: runNowMock,
+        onRunEvent: vi.fn(() => () => {}),
+      },
+    }
+
+    apiFetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ id: "proj-lead-1" }),
+    })
+
+    const onSummaryChange = vi.fn()
+    render(<CommunityLeadsSection onSummaryChange={onSummaryChange} />)
+
+    expect(await screen.findByText("Acme AI Cut")).toBeTruthy()
+    expect(onSummaryChange).toHaveBeenCalledWith(
+      expect.objectContaining({ leads: 1 }),
+    )
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.ops.leads.openAndPrefill }),
+    )
+    await waitFor(() => {
+      expect(openReplyMock).toHaveBeenCalledWith({
+        platform: "youtube",
+        url: leadRecord.postUrl,
+        commentDraft: leadRecord.commentDraft,
+      })
+    })
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.automations.actions.markCommented }),
+    )
+    expect(await screen.findByText(en.automations.lead.commentDialogTitle)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: en.common.save }))
+    await waitFor(() => {
+      expect(updateMock).toHaveBeenCalledWith(
+        "lead-1",
+        expect.objectContaining({ commented: true, skipped: false }),
+      )
+    })
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.automations.actions.startVideo }),
+    )
+    await waitFor(() => {
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        "/api/v1/projects",
+        expect.objectContaining({ method: "POST" }),
+      )
+      expect(navigateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: "/projects/$id",
+          params: { id: "proj-lead-1" },
+        }),
+      )
+    })
   })
 })
