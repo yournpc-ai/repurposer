@@ -166,6 +166,7 @@ test("subtitleLayer uses fit-content frosted glass box for glass preset and hide
     assert.equal(plate.style.width, "fit-content");
     assert.equal(plate.style.borderRadius, "16px");
     assert.ok(plate.style.backdropFilter.includes("blur(14px)"));
+    assert.ok(plate.style.border.includes("0.18"), "frosted subtitle border must stay subtle (0.18 alpha) on dark scenes");
     assert.equal(plate.children.length, 2);
     const zhLine = plate.children[1] as MockNode;
     assert.equal(zhLine.style.marginTop, "6px");

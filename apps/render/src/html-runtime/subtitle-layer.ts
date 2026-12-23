@@ -166,7 +166,9 @@ function applyPlateStyle(plate: HTMLDivElement, style: SubtitleStyle, isMultilin
     padding: `${px(effectivePadding[1])} ${px(effectivePadding[0])}`,
     borderRadius: px(effectiveRadius),
     backgroundColor: style.background ? hexWithOpacity(style.background, style.background_opacity) : "",
-    border: style.border ? `${px(style.border.width)} solid ${style.border.color}` : "",
+    border: style.border
+      ? `${px(style.border.width)} solid ${hexWithOpacity(style.border.color, isFrosted ? 0.18 : 1)}`
+      : "",
     backdropFilter: isFrosted ? "blur(14px) saturate(1.25)" : "",
     webkitBackdropFilter: isFrosted ? "blur(14px) saturate(1.25)" : "",
     boxShadow: isFrosted
