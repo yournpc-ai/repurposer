@@ -184,7 +184,10 @@ class Settings(BaseSettings):
     # ≈46s for a 26s film (local spike, ~1.75× realtime), but the SAME fence
     # covers video production, where longer sources legitimately render for
     # minutes. 1800s includes the shared 12-minute upload retry budget.
-    render_concurrency: int = 2
+    render_concurrency: int = 3
+    export_max_running_per_user: int = 2
+    export_max_queued_per_user: int = 12
+    export_max_queued_global: int = 48
     render_timeout_seconds: int = 1800
 
 

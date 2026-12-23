@@ -105,3 +105,179 @@ def test_summarize_dom_telemetry_preserves_subtitle_canvas_clash():
         "contrast_span": 110,
         "boxed": False,
     }
+
+
+def test_export_concurrency_and_queue_caps_scaled():
+    assert settings.render_concurrency >= 3
+    assert settings.export_max_running_per_user >= 2
+    assert settings.export_max_queued_per_user >= 12
+    assert settings.export_max_queued_global >= 48
+
+
+def test_content_review_answer_accepts_up_to_six_style_comparisons():
+    from app.tools.video.review import ContentReviewAnswer
+
+    comparisons = [
+        {
+            "style_id": f"R0{i}",
+            "frame_id": f"F0{i}",
+            "result": "retained",
+            "match_reason": "Matched scene beat",
+            "observation": "Matches approved palette and framing.",
+        }
+        for i in range(1, 7)
+    ]
+    ans = ContentReviewAnswer.model_validate(
+        {
+            "verdict": "ready",
+            "summary": "All 6 style references verified.",
+            "findings": [],
+            "style_comparisons": comparisons,
+        }
+    )
+    assert len(ans.style_comparisons) == 6
+
+
+@pytest.mark.asyncio
+async def test_set_sequence_60fps_fractional_duration_locks_exact_1x_source_output_ticks():
+    """Regression for #2 (72f2e170): 2.92s at 60fps previously produced 262800 source ticks vs
+    262500 quantized output ticks (300-tick mismatch reject)."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from app.chat.editor import SetSequenceArgs, edit_clip
+    from app.editing.schemas import CompositionContent, VersionSettings
+
+    owner_id = uuid4()
+    project_id = uuid4()
+    comp_id = uuid4()
+    ver_id = uuid4()
+    sid = uuid4()
+    digest = "a" * 64
+    snap = SimpleNamespace(
+        id=sid,
+        owner_id=owner_id,
+        origin_project_id=project_id,
+        kind="video",
+        storage_key="projects/x/src.mp4",
+        digest=digest,
+        duration_ticks=90000 * 65,
+        meta={"words": []},
+    )
+    project = SimpleNamespace(id=project_id, user_id=owner_id, language="zh")
+    comp = SimpleNamespace(id=comp_id, origin_project_id=project_id, owner_id=owner_id, current_version_id=ver_id)
+    content = CompositionContent(
+        settings=VersionSettings(width=1080, height=1920, fps={"num": 60, "den": 1}),
+    )
+    dumped = content.model_dump(mode="json")
+    base_version = SimpleNamespace(
+        id=ver_id,
+        composition_id=comp_id,
+        version=1,
+        schema_version=dumped["schema_version"],
+        settings=dumped["settings"],
+        sources=dumped["sources"],
+        timeline=dumped["timeline"],
+        scenes=dumped["scenes"],
+        content_digest="c" * 64,
+        skill_provenance=None,
+        creative_state=None,
+    )
+
+    async def fake_get(model, obj_id, **_kw):
+        if obj_id == sid:
+            return snap
+        if obj_id == comp_id:
+            return comp
+        return None
+
+    db = SimpleNamespace(get=AsyncMock(side_effect=fake_get), scalar=AsyncMock(return_value=None))
+    captured: dict = {}
+
+    async def fake_apply(db_arg, *, content, **_kw):
+        captured["content"] = content
+        # Validate through CompositionContent round-trip (same 1x tick parity validator as production)
+        saved_dump = content.model_dump(mode="json")
+        CompositionContent.model_validate(saved_dump)
+        saved = SimpleNamespace(
+            id=uuid4(),
+            composition_id=comp_id,
+            version=2,
+            schema_version=saved_dump["schema_version"],
+            settings=saved_dump["settings"],
+            sources=saved_dump["sources"],
+            timeline=saved_dump["timeline"],
+            scenes=saved_dump["scenes"],
+            content_digest="d" * 64,
+            skill_provenance=None,
+            creative_state=None,
+        )
+        return comp, saved, False
+
+    args = SetSequenceArgs(
+        segments=[
+            {"source_id": str(sid), "clip_id": "seg_act1a", "in_s": 0.0, "out_s": 2.92},
+            {"source_id": str(sid), "clip_id": "seg_act1b", "in_s": 3.01, "out_s": 5.49},
+        ],
+        snap_to_valleys=False,
+    )
+    base_ref = {
+        "composition_id": str(comp_id),
+        "composition_version_id": str(ver_id),
+        "content_digest": "c" * 64,
+    }
+    with (
+        patch("app.chat.editor.get_video_version", new=AsyncMock(return_value=(comp, base_version))),
+        patch("app.chat.editor.apply_composition_edits", new=AsyncMock(side_effect=fake_apply)),
+    ):
+        result = await edit_clip(
+            db,
+            name="set_sequence",
+            project=project,
+            opening_id=None,
+            conversation_id=uuid4(),
+            call_id="call_seq_60fps",
+            base=base_ref,
+            args=args,
+        )
+    assert result["sequence"]["clips"]
+    candidate = captured["content"]
+    clips = [c for t in candidate.timeline.tracks for c in t.clips]
+    assert len(clips) == 2
+    for clip in clips:
+        out_span = clip.range.end - clip.range.start
+        src_span = clip.source.source_range.end - clip.source.source_range.start
+        assert out_span == src_span, f"{clip.clip_id}: out={out_span} != src={src_span}"
+
+
+@pytest.mark.asyncio
+async def test_enqueue_export_missing_export_preview_raises_value_error_not_key_error():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from app.pipeline.export_jobs import enqueue_export
+
+    owner = uuid4()
+    pid = uuid4()
+    cid = uuid4()
+    vid = uuid4()
+    project = SimpleNamespace(id=pid, user_id=owner, language="zh")
+    receipt = SimpleNamespace(id=uuid4(), intent={"editor_media": str(uuid4())}, content="")
+    spec = {
+        "provenance": {
+            "composition_id": str(cid),
+            "composition_version_id": str(vid),
+            "content_digest": "b" * 64,
+        }
+    }
+    comp_row = SimpleNamespace(id=cid, current_version_id=vid)
+    first_res = MagicMock()
+    first_res.first.return_value = None
+    db = SimpleNamespace(
+        execute=AsyncMock(return_value=first_res),
+        scalar=AsyncMock(return_value=comp_row),
+    )
+    with patch("app.pipeline.export_jobs.lock_project_for_job", new=AsyncMock()):
+        with pytest.raises(ValueError, match="Export authorization does not match"):
+            await enqueue_export(db, project, receipt, spec, credits=10)
+

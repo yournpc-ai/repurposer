@@ -59,7 +59,7 @@ async def enqueue_export(db, project, receipt, spec, credits):
     await lock_project_for_job(db, project)
     owner = project.user_id
     ref = spec["provenance"]
-    preview = receipt.intent["export_preview"]
+    preview = receipt.intent.get("export_preview") or {}
     requested_cover = receipt.intent.get("export_cover") or {}
     requested_poster_key = requested_cover.get("storage_key")
     prior = (
@@ -130,13 +130,13 @@ async def enqueue_export(db, project, receipt, spec, credits):
     owned = select(Project.id).where(Project.user_id == owner)
     active = select(ExportJob.id).where(ExportJob.status.in_(("queued", "running")))
     if (
-        await db.scalar(select(func.count()).select_from(active.subquery())) >= 32
+        await db.scalar(select(func.count()).select_from(active.subquery())) >= settings.export_max_queued_global
         or await db.scalar(
             select(func.count()).select_from(
                 active.where(ExportJob.project_id.in_(owned)).subquery()
             )
         )
-        >= 4
+        >= settings.export_max_queued_per_user
     ):
         raise ValueError("The export queue is full. Try again after an export finishes.")
     identity = UUID(receipt.intent["editor_media"])
@@ -312,14 +312,18 @@ async def claim_export(db):
         >= settings.render_concurrency
     ):
         return None
-    owners = (
-        select(Project.user_id).join(ExportJob, ExportJob.project_id == Project.id).where(running)
+    saturated_owners = (
+        select(Project.user_id)
+        .join(ExportJob, ExportJob.project_id == Project.id)
+        .where(running)
+        .group_by(Project.user_id)
+        .having(func.count(ExportJob.id) >= max(1, settings.export_max_running_per_user))
     )
     job = await db.scalar(
         select(ExportJob)
         .join(Project, Project.id == ExportJob.project_id)
         .where(
-            Project.user_id.not_in(owners),
+            Project.user_id.not_in(saturated_owners),
             ((ExportJob.status == "queued") & (ExportJob.lease_until.is_(None) | (ExportJob.lease_until <= func.now())))
             | ((ExportJob.status == "running") & (ExportJob.lease_until <= func.now())),
         )

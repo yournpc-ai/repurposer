@@ -146,7 +146,7 @@ class ContentReviewAnswer(BaseModel):
     verdict: Literal["ready", "needs_polish", "blocked"] | None = None
     summary: str | None = Field(default=None, max_length=1000)
     findings: list[ReviewFinding] = Field(default=[], max_length=8)
-    style_comparisons: list[StyleComparison] = Field(default_factory=list, max_length=2)
+    style_comparisons: list[StyleComparison] = Field(default_factory=list, max_length=6)
 
 
 @dataclass

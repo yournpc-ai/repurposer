@@ -4324,7 +4324,28 @@ async def edit_clip(
                         rate, fps_num, fps_den,
                     )
                     src_start_ticks = seconds_to_ticks(in_s)
-                    src_end_ticks = max(src_start_ticks + 1, seconds_to_ticks(out_s))
+                    if abs(float(seg.speed) - 1.0) < 1e-6:
+                        # Lock 1x source_range duration to the exact quantized frame-grid output
+                        # window so 60fps tick rounding never trips the 1x source/output parity check.
+                        expected_src_span = round(out_ticks * SOURCE_TIMEBASE / rate)
+                        if snap.duration_ticks is not None and src_start_ticks + expected_src_span > snap.duration_ticks:
+                            avail_ticks = max(1, snap.duration_ticks - src_start_ticks)
+                            max_frames = max(
+                                1,
+                                ticks_to_frames(
+                                    round(avail_ticks * rate / SOURCE_TIMEBASE),
+                                    rate, fps_num, fps_den,
+                                ),
+                            )
+                            out_ticks = frames_to_ticks(max_frames, rate, fps_num, fps_den)
+                            expected_src_span = round(out_ticks * SOURCE_TIMEBASE / rate)
+                            if src_start_ticks + expected_src_span > snap.duration_ticks and max_frames > 1:
+                                out_ticks = frames_to_ticks(max_frames - 1, rate, fps_num, fps_den)
+                                expected_src_span = round(out_ticks * SOURCE_TIMEBASE / rate)
+                        src_end_ticks = max(src_start_ticks + 1, src_start_ticks + expected_src_span)
+                        out_s = src_end_ticks / SOURCE_TIMEBASE
+                    else:
+                        src_end_ticks = max(src_start_ticks + 1, seconds_to_ticks(out_s))
                     clip_source = ClipSource(
                         snapshot_id=snap.id,
                         snapshot_digest=snap.digest,
