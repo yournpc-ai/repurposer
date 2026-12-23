@@ -660,3 +660,194 @@ test("auditProgram auto-wraps bare render(ctx) body while keeping full security 
     /Export a render\(ctx\) function/,
   );
 });
+
+test("unified HTML stage supports TSL + WebGPURenderer + Bloom, studio env presets, RoundedBox/EffectComposer, and ctx.models .glb loading", async (t) => {
+  // 1. TSL + WebGPURenderer + PostProcessing bloom + obsidian_rim preset passes audit & real-Chrome smoke test
+  const tslSource = `
+    export async function render(ctx) {
+      const THREE = ctx.libs.THREE_WEBGPU;
+      const TSL = ctx.libs.TSL;
+      const { color, float, vec3, mix, pow, dot, max, normalize, positionLocal, normalView, positionViewDirection, mx_noise_float, pass, bloom } = TSL;
+      const canvas = ctx.state.c || document.createElement("canvas");
+      canvas.width = ctx.width; canvas.height = ctx.height;
+      canvas.style.cssText = "display:block;width:100%;height:100%;";
+      ctx.state.c = canvas;
+      ctx.root.appendChild(canvas);
+
+      const renderer = await ctx.getWebGPURenderer(canvas);
+      if (!ctx.state.scene) {
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color("#070B14");
+        scene.environment = ctx.createStudioEnv(renderer, "obsidian_rim");
+        const camera = new THREE.PerspectiveCamera(42, ctx.width / ctx.height, 0.1, 100);
+        camera.position.set(0, 0.6, 4.2);
+        const geo = new THREE.SphereGeometry(1.1, 48, 48);
+        const mat = new THREE.MeshPhysicalNodeMaterial({ roughness: 0.15, metalness: 0.1 });
+        const n = mx_noise_float(positionLocal.mul(2.0));
+        mat.positionNode = positionLocal.add(positionLocal.normalize().mul(n.mul(0.12)));
+        const fresnel = pow(float(1.0).sub(max(dot(normalize(normalView), normalize(positionViewDirection)), 0.0)), 2.5);
+        mat.colorNode = mix(color("#1E6BFF"), color("#9BF0FF"), n.mul(0.5).add(0.5));
+        mat.emissiveNode = color("#3FA9FF").mul(fresnel.mul(1.8).add(0.3));
+        const mesh = new THREE.Mesh(geo, mat);
+        scene.add(mesh);
+        scene.add(new THREE.DirectionalLight("#ffffff", 2.0));
+        const post = new THREE.PostProcessing(renderer);
+        const sp = pass(scene, camera);
+        const spColor = sp.getTextureNode("output");
+        post.outputNode = spColor.add(bloom(spColor, 0.45, 0.4, 0.7));
+        ctx.state.scene = { scene, camera, mesh, post };
+      }
+      ctx.state.scene.mesh.rotation.y = ctx.localProgress * Math.PI;
+      await ctx.state.scene.post.renderAsync();
+    }
+  `;
+  const auditedTsl = auditProgram({ source: tslSource });
+  assert.equal(auditedTsl.heavy3d, true);
+  await smokeTestProgram(auditedTsl);
+
+  // 2. Classic WebGLRenderer + RoundedBoxGeometry + EffectComposer + UnrealBloomPass + ctx.models[id].clone()
+  const modelId = "11111111-2222-3333-4444-555555555555";
+  const glbSource = `
+    export function render(ctx) {
+      const THREE = ctx.libs.THREE;
+      const { RoundedBoxGeometry, EffectComposer, RenderPass, UnrealBloomPass, OutputPass } = ctx.libs;
+      const canvas = ctx.state.c || document.createElement("canvas");
+      canvas.width = ctx.width; canvas.height = ctx.height;
+      canvas.style.cssText = "display:block;width:100%;height:100%;";
+      ctx.state.c = canvas;
+      ctx.root.appendChild(canvas);
+      const renderer = ctx.getThreeRenderer(canvas);
+      if (!ctx.state.rig) {
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color("#EFE9DE");
+        scene.environment = ctx.createStudioEnv(renderer, "warm_gallery");
+        const camera = new THREE.PerspectiveCamera(36, ctx.width / ctx.height, 0.1, 100);
+        camera.position.set(1.5, 1.0, 2.2);
+        camera.lookAt(0, 0.4, 0);
+        const base = new THREE.Mesh(
+          new RoundedBoxGeometry(1.6, 0.14, 1.4, 4, 0.04),
+          new THREE.MeshStandardMaterial({ color: "#D6CBB8", roughness: 0.6 }),
+        );
+        base.position.y = -0.07;
+        scene.add(base);
+        const prop = ctx.models["${modelId}"].clone(1.1);
+        scene.add(prop);
+        const key = new THREE.DirectionalLight("#FFF4E0", 2.2);
+        key.position.set(3, 5, 3);
+        scene.add(key);
+        const composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+        composer.addPass(new UnrealBloomPass(new THREE.Vector2(ctx.width, ctx.height), 0.15, 0.3, 1.1));
+        composer.addPass(new OutputPass());
+        ctx.state.rig = { prop, composer };
+      }
+      ctx.state.rig.prop.rotation.y = ctx.localProgress * 0.8;
+      ctx.state.rig.composer.render();
+    }
+  `;
+  const auditedGlb = auditProgram({ source: glbSource });
+  assert.equal(auditedGlb.heavy3d, true);
+  await smokeTestProgram(auditedGlb);
+
+  // 3. Real GLB binary loaded via program_assets -> compileRuntimeBundle -> createCdpRenderer
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-glb-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Build a minimal valid GLB 2.0 triangle mesh (zero network required)
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0.5, 1, 0]);
+  const binBuf = Buffer.from(positions.buffer);
+  const gltfObj = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorFactor: [0.85, 0.25, 0.15, 1.0], roughnessFactor: 0.4 } }],
+    buffers: [{ byteLength: binBuf.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: binBuf.length, target: 34962 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] }],
+  };
+  let jsonBuf = Buffer.from(JSON.stringify(gltfObj), "utf8");
+  while (jsonBuf.length % 4 !== 0) jsonBuf = Buffer.concat([jsonBuf, Buffer.from(" ")]);
+  const header = Buffer.alloc(12);
+  header.write("glTF", 0, 4, "ascii");
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + jsonBuf.length + 8 + binBuf.length, 8);
+  const jHdr = Buffer.alloc(8);
+  jHdr.writeUInt32LE(jsonBuf.length, 0);
+  jHdr.write("JSON", 4, 4, "ascii");
+  const bHdr = Buffer.alloc(8);
+  bHdr.writeUInt32LE(binBuf.length, 0);
+  bHdr.write("BIN\0", 4, 4, "ascii");
+  const glbBytes = Buffer.concat([header, jHdr, jsonBuf, bHdr, binBuf]);
+  const glbPath = path.join(dir, "tri.glb");
+  await writeFile(glbPath, glbBytes);
+  const glbDigest = createHash("sha256").update(glbBytes).digest("hex");
+
+  const spec = videoSpecSchema.parse({
+    family: "video",
+    format: 1,
+    width: 160,
+    height: 90,
+    duration_frames: 2,
+    background: "#EFE9DE",
+    fonts: [],
+    sample_rate: 48000,
+    fps: { num: 30, den: 1 },
+    program_assets: { [modelId]: { url: "tri.glb", digest: glbDigest } },
+    provenance: {
+      composition_id: "4d32b964-15c4-4698-9cd8-b44105cc4651",
+      composition_version_id: "dfa47897-c356-47e9-a6fb-b0511c29e42a",
+      content_digest: HASH,
+    },
+    tracks: [{
+      track_id: "main",
+      order: 0,
+      role: "main",
+      kind: "visual",
+      clips: [{
+        clip_id: "prog_glb",
+        scene_id: "s1",
+        start_frame: 0,
+        end_frame: 2,
+        source: null,
+        animations: [],
+        object: {
+          kind: "program",
+          object_id: "obj_prog_glb",
+          source: glbSource,
+          sha256: auditedGlb.sha256,
+          asset_ids: [modelId],
+          asset_path: "assets/programs/placeholder.mjs",
+          layout: { x: 0, y: 0, width: 160, height: 90 },
+          transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+          opacity: 1,
+        },
+      }],
+    }],
+  });
+  const bundleDir = path.join(dir, "bundle");
+  const scenes = describeRuntimeScenes(spec).map(({ seed: _seed, ...s }) => ({ ...s, scene_digest: HASH }));
+  assert.equal(scenes[0].heavy_3d, true);
+  const manifest = await compileRuntimeBundle(spec, bundleDir, {
+    mode: "export_offline",
+    scenes,
+    runtime: { contract_version: 1, runtime_digest: HASH, compiler_digest: HASH, renderer_digest: HASH },
+    audioBuses: BUSES,
+    resolveAsset: () => glbPath,
+  });
+  const renderer = await createCdpRenderer(bundleDir, manifest, spec);
+  t.after(() => renderer.close());
+  const shots = new Map<number, Buffer>();
+  await renderer.capture([0], (frame, bytes) => { shots.set(frame, bytes); }, { singlePage: true, frameFormat: "png" });
+  const png = shots.get(0);
+  assert.ok(png && png.length > 500, "GLB scene rendered non-empty PNG");
+  const rgb = await pngToRgb(dir, png);
+  // Verify the red-terracotta triangle pixel appears near center (not uniform background)
+  let nonBgPixels = 0;
+  for (let i = 0; i < rgb.length; i += 3) {
+    if (Math.abs(rgb[i] - 239) > 15 || Math.abs(rgb[i + 1] - 233) > 15 || Math.abs(rgb[i + 2] - 222) > 15) {
+      nonBgPixels++;
+    }
+  }
+  assert.ok(nonBgPixels > 100, `expected rendered 3D model + pedestal pixels, found ${nonBgPixels}`);
+});

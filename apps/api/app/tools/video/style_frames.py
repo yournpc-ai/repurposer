@@ -62,7 +62,7 @@ class StyleFrameSubtitleStyle(BaseModel):
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     highlight_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     weight: Literal[400, 500, 600, 700, 800, 900] | None = None
-    line_height: float | None = Field(default=None, gt=0.8, le=2.2, allow_inf_nan=False)
+    line_height: float | None = Field(default=None, gt=0.8, le=2.5, allow_inf_nan=False)
     secondary_line_scale: float | None = Field(default=None, ge=0.4, le=1.0, allow_inf_nan=False)
     secondary_line_opacity: float | None = Field(default=None, ge=0.2, le=1.0, allow_inf_nan=False)
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
@@ -72,7 +72,13 @@ class StyleFrameSubtitleStyle(BaseModel):
         default=None,
         description="[horizontal_px, vertical_px] padding (NOT CSS [vertical, horizontal] order); omit for preset default (e.g. [26, 12]).",
     )
-    background_radius: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
+    background_radius: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=999.0,
+        allow_inf_nan=False,
+        description="Backplate corner radius in px (matches set_subtitles; up to 999 for full pill).",
+    )
     border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     border_width: float | None = Field(default=None, ge=0.0, le=16.0, allow_inf_nan=False)
 
@@ -102,7 +108,7 @@ class StyleFrameArgs(BaseModel):
         description=(
             "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft and foreground/midground/background depth (no large dead voids). "
             + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
-            "Use ctx.width, height, root, libs {d3, rough, THREE, RoomEnvironment}, assets[id], assetMeta[id].image. "
+            "Use ctx.width, height, root, libs {d3, rough, THREE, THREE_WEBGPU, TSL, RoundedBoxGeometry, EffectComposer, UnrealBloomPass, BokehPass, RoomEnvironment}, assets[id], assetMeta[id].image, models[id].clone(targetSize). "
             "On 9:16 portrait frames that will carry dialogue subtitles, keep the bottom ~22% free of footers or key labels; pass subtitle_lines + subtitle_style instead of hand-coding fake HTML subtitles in source. No network, timers, or Math.random."
         ),
     )
@@ -110,7 +116,7 @@ class StyleFrameArgs(BaseModel):
         default_factory=list,
         max_length=24,
         description=(
-            "List only fixed image snapshot IDs actually referenced verbatim in source. "
+            "List only fixed image or 3D .glb model snapshot IDs actually referenced verbatim in source (via ctx.assets[id] or ctx.models[id]). "
             "Empty for an illustration."
         ),
     )
@@ -172,7 +178,7 @@ class StyleFrameItem(BaseModel):
         description=(
             "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft and foreground/midground/background depth (no large dead voids). "
             + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
-            "Use ctx.width, height, root, libs {d3, rough, THREE, RoomEnvironment}, assets[id], assetMeta[id].image. "
+            "Use ctx.width, height, root, libs {d3, rough, THREE, THREE_WEBGPU, TSL, RoundedBoxGeometry, EffectComposer, UnrealBloomPass, BokehPass, RoomEnvironment}, assets[id], assetMeta[id].image, models[id].clone(targetSize). "
             "On 9:16 portrait frames that will carry dialogue subtitles, keep the bottom ~22% free of footers or key labels; pass subtitle_lines + subtitle_style instead of hand-coding fake HTML subtitles in source. No network, timers, or Math.random."
         ),
     )
@@ -180,7 +186,7 @@ class StyleFrameItem(BaseModel):
         default_factory=list,
         max_length=24,
         description=(
-            "List only fixed image snapshot IDs actually referenced verbatim in source. "
+            "List only fixed image or 3D .glb model snapshot IDs actually referenced verbatim in source (via ctx.assets[id] or ctx.models[id]). "
             "Empty for an illustration."
         ),
     )
@@ -279,12 +285,12 @@ async def fixed_images(db, project, ids):
     for sid in ids:
         row = await db.get(SourceSnapshot, sid, populate_existing=True)
         if not snapshot_accessible_in_project(
-            row, owner_id=project.user_id, project_id=project.id, kind="image"
+            row, owner_id=project.user_id, project_id=project.id, kind=("image", "model_3d")
         ) or (row.meta or {}).get("proposal_frame"):
             raise ValueError(
-                "Use a project or library image. Read proposal drawings separately."
+                "Use a project or library image or 3D model snapshot. Read proposal drawings separately."
             )
-        images[sid] = {"kind": "image", "storage_key": row.storage_key, "digest": row.digest}
+        images[sid] = {"kind": row.kind, "storage_key": row.storage_key, "digest": row.digest}
     return images
 
 
@@ -444,6 +450,16 @@ async def render_png_with_telemetry(args, images, work_id, opening_id, *, style=
             },
             headers=trace_headers(),
         )
+        status_code = getattr(response, "status_code", 200)
+        if isinstance(status_code, int) and status_code >= 400:
+            detail = getattr(response, "text", "").strip()[:400]
+            try:
+                body = response.json()
+                if isinstance(body, dict) and body.get("error"):
+                    detail = str(body["error"])
+            except Exception:
+                pass
+            raise ValueError(f"Style frame render failed ({status_code}): {detail}")
         response.raise_for_status()
     (shot,) = response.json()["frames"]
     if shot["frame"] != 0:

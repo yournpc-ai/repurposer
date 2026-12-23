@@ -129,7 +129,7 @@ export async function createPage(
       if (m.method === "Runtime.exceptionThrown") failure = new Error(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
       if (m.method === "Fetch.requestPaused") {
         const reqUrl = String(m.params.request.url ?? "");
-        const allowed = !enforceOrigin || reqUrl.startsWith("data:") || reqUrl.startsWith(new URL(url).origin + "/");
+        const allowed = !enforceOrigin || reqUrl.startsWith("data:") || reqUrl.startsWith("blob:") || reqUrl.startsWith(new URL(url).origin + "/");
         if (!allowed) failure = new Error("Blocked offline request: " + reqUrl);
         void send(allowed ? "Fetch.continueRequest" : "Fetch.failRequest", {
           requestId: m.params.requestId, ...(allowed ? {} : { errorReason: "BlockedByClient" }),

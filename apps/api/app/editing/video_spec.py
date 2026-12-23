@@ -767,8 +767,8 @@ def compile_video_spec(
             if isinstance(clip.object, ProgramObject):
                 for sid in clip.object.asset_ids:
                     facts = snapshots.get(UUID(sid))
-                    if not facts or facts["kind"] != "image" or bindings.get(sid) != facts["digest"]:
-                        raise CompileError(f"Program clip {clip.clip_id} has an unresolved image snapshot {sid}")
+                    if not facts or facts["kind"] not in {"image", "model_3d"} or bindings.get(sid) != facts["digest"]:
+                        raise CompileError(f"Program clip {clip.clip_id} has an unresolved asset snapshot {sid}")
                     program_assets[sid] = {"url": facts["storage_key"], "digest": facts["digest"]}
     rhythm = _compile_rhythm(content, snapshots, speech_media, total_frames)
     return {

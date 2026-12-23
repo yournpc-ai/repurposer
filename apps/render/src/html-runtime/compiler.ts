@@ -44,8 +44,13 @@ export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"
   return ordered.map(([scene_id, start_frame], i) => {
     const end_frame = ordered[i + 1]?.[1] ?? spec.duration_frames;
     if (end_frame <= start_frame) throw new Error("Ambiguous main-track scene cut");
-    const heavy_3d = spec.tracks.some(t => t.clips.some(c =>
-      ((c.primitives?.particles || (c.object.kind === "program" && programUsesHeavy3D(c.object.source))) && c.start_frame < end_frame && start_frame < c.end_frame)));
+    const heavy_3d = spec.tracks.some(t => t.clips.some(c => {
+      if (!(c.start_frame < end_frame && start_frame < c.end_frame)) return false;
+      if (c.primitives?.particles) return true;
+      if (c.object.kind !== "program") return false;
+      if (programUsesHeavy3D(c.object.source)) return true;
+      return Boolean(c.object.asset_ids?.some(id => /\.gl(?:b|tf)(?:$|\?)/i.test(spec.program_assets?.[id]?.url ?? "")));
+    }));
     return { scene_id, start_frame, end_frame, heavy_3d, seed: 0 };
   });
 }
@@ -131,7 +136,14 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
     assets.set(name, digest);
     source.url = name;
   }
-  for (const asset of Object.values(spec.program_assets ?? {})) await pin(asset);
+  const inlineModels: Array<{ url: string; b64: string }> = [];
+  for (const asset of Object.values(spec.program_assets ?? {})) {
+    await pin(asset);
+    if (/\.gl(?:b|tf)(?:$|\?)/i.test(asset.url)) {
+      const bytes = await fs.readFile(path.join(directory, asset.url));
+      inlineModels.push({ url: asset.url, b64: bytes.toString("base64") });
+    }
+  }
   for (const font of spec.fonts) await pin(font);
   for (const t of spec.tracks) for (const c of t.clips) {
     if (c.source) await pin(c.source);
@@ -196,6 +208,7 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
     '[hidden]{display:none!important}canvas,img,video,svg{display:block}' +
     (tailwindCss ? "\n" + tailwindCss : "") +
     '</style></head><body><main></main>' +
+    inlineModels.map(m => `<script type="application/octet-stream" data-rookie-model="${m.url}">${m.b64}</script>`).join("") +
     '<script type="application/json" id="config">' + json(config) + '</script><script>' + executable + '</script></body></html>';
   await write("index.html", html);
   const manifest = runtimeManifestSchema.parse({

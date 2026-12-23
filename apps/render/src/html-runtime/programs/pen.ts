@@ -3,6 +3,7 @@ import { SOURCE_TICKS_PER_SECOND, type SubtitleCue, type SubtitleStyle, type Vid
 import rough from "roughjs";
 import { canvasOf, checkReadable, mediaEvent } from "../media";
 import { findActiveSubtitleCue, parseInlineHighlight, stripInlineHighlight, type InlineSegment } from "../subtitle-layer";
+import { buildStudioEnv, isModelAssetUrl, normalizeModelGroup, type ProgramModelEntry, type StudioEnvPreset } from "./three-helpers";
 
 declare const ROOKIE_HEAVY: boolean;
 const d3 = require("./d3.js");
@@ -131,13 +132,15 @@ export type ProgramContext = Timing & {
   localDuration: number;
   state: Record<string, unknown>;
   onDispose(fn: () => void): void;
-  createStudioEnv?: (renderer: import("three").WebGLRenderer) => import("three").Texture;
+  createStudioEnv?: (renderer: unknown, preset?: StudioEnvPreset) => import("three").Texture;
   getThreeRenderer?: (canvasOrOpts?: HTMLCanvasElement | Record<string, unknown>, opts?: Record<string, unknown>) => import("three").WebGLRenderer;
+  getWebGPURenderer?: (canvasOrOpts?: HTMLCanvasElement | Record<string, unknown>, opts?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   theme: ProgramTheme;
   safeArea: SafeArea;
   audio: ProgramAudio;
   subtitles: ProgramSubtitles;
   assetMeta: Record<string, AssetMetaEntry>;
+  models: Record<string, ProgramModelEntry>;
   videos: Record<string, ProgramVideoEntry>;
   measureText(text: string, opts?: TextMeasureOptions): TextMetricsBox;
   spring(delaySec?: number, opts?: SpringOptions): number;
@@ -147,7 +150,18 @@ export type ProgramContext = Timing & {
   noise2D(x: number, y: number, seed?: number): number;
   libs: typeof libs & {
     THREE?: typeof import("three");
+    THREE_WEBGPU?: Record<string, unknown>;
+    TSL?: Record<string, unknown>;
     RoomEnvironment?: typeof import("three/examples/jsm/environments/RoomEnvironment.js").RoomEnvironment;
+    RoundedBoxGeometry?: typeof import("three/examples/jsm/geometries/RoundedBoxGeometry.js").RoundedBoxGeometry;
+    GLTFLoader?: typeof import("three/examples/jsm/loaders/GLTFLoader.js").GLTFLoader;
+    EffectComposer?: typeof import("three/examples/jsm/postprocessing/EffectComposer.js").EffectComposer;
+    RenderPass?: typeof import("three/examples/jsm/postprocessing/RenderPass.js").RenderPass;
+    UnrealBloomPass?: typeof import("three/examples/jsm/postprocessing/UnrealBloomPass.js").UnrealBloomPass;
+    BokehPass?: typeof import("three/examples/jsm/postprocessing/BokehPass.js").BokehPass;
+    OutputPass?: typeof import("three/examples/jsm/postprocessing/OutputPass.js").OutputPass;
+    ShaderPass?: typeof import("three/examples/jsm/postprocessing/ShaderPass.js").ShaderPass;
+    mergeGeometries?: typeof import("three/examples/jsm/utils/BufferGeometryUtils.js").mergeGeometries;
   };
 };
 
@@ -408,13 +422,49 @@ export function authoredDraw(
   const heavyLibs = ROOKIE_HEAVY
     ? {
         THREE: require("three") as typeof import("three"),
+        THREE_WEBGPU: require("three/webgpu") as Record<string, unknown>,
+        TSL: {
+          ...(require("three/tsl") as Record<string, unknown>),
+          bloom: (require("three/examples/jsm/tsl/display/BloomNode.js") as Record<string, unknown>).bloom,
+          dof: (require("three/examples/jsm/tsl/display/DepthOfFieldNode.js") as Record<string, unknown>).dof,
+          chromaticAberration: (require("three/examples/jsm/tsl/display/ChromaticAberrationNode.js") as Record<string, unknown>).chromaticAberration,
+          film: (require("three/examples/jsm/tsl/display/FilmNode.js") as Record<string, unknown>).film,
+        },
         RoomEnvironment: (
           require("three/examples/jsm/environments/RoomEnvironment.js") as typeof import("three/examples/jsm/environments/RoomEnvironment.js")
         ).RoomEnvironment,
+        RoundedBoxGeometry: (
+          require("three/examples/jsm/geometries/RoundedBoxGeometry.js") as typeof import("three/examples/jsm/geometries/RoundedBoxGeometry.js")
+        ).RoundedBoxGeometry,
+        GLTFLoader: (
+          require("three/examples/jsm/loaders/GLTFLoader.js") as typeof import("three/examples/jsm/loaders/GLTFLoader.js")
+        ).GLTFLoader,
+        EffectComposer: (
+          require("three/examples/jsm/postprocessing/EffectComposer.js") as typeof import("three/examples/jsm/postprocessing/EffectComposer.js")
+        ).EffectComposer,
+        RenderPass: (
+          require("three/examples/jsm/postprocessing/RenderPass.js") as typeof import("three/examples/jsm/postprocessing/RenderPass.js")
+        ).RenderPass,
+        UnrealBloomPass: (
+          require("three/examples/jsm/postprocessing/UnrealBloomPass.js") as typeof import("three/examples/jsm/postprocessing/UnrealBloomPass.js")
+        ).UnrealBloomPass,
+        BokehPass: (
+          require("three/examples/jsm/postprocessing/BokehPass.js") as typeof import("three/examples/jsm/postprocessing/BokehPass.js")
+        ).BokehPass,
+        OutputPass: (
+          require("three/examples/jsm/postprocessing/OutputPass.js") as typeof import("three/examples/jsm/postprocessing/OutputPass.js")
+        ).OutputPass,
+        ShaderPass: (
+          require("three/examples/jsm/postprocessing/ShaderPass.js") as typeof import("three/examples/jsm/postprocessing/ShaderPass.js")
+        ).ShaderPass,
+        mergeGeometries: (
+          require("three/examples/jsm/utils/BufferGeometryUtils.js") as typeof import("three/examples/jsm/utils/BufferGeometryUtils.js")
+        ).mergeGeometries,
       }
     : undefined;
   const libraries = heavyLibs ? { ...libs, ...heavyLibs } : libs;
   const assetMeta: Record<string, AssetMetaEntry> = {};
+  const models: Record<string, ProgramModelEntry> = {};
   const decodeImage = async (url: string): Promise<HTMLImageElement> => {
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -431,7 +481,43 @@ export function authoredDraw(
     }
     throw lastError;
   };
-  const images = Promise.all(Object.entries(timing.assets).map(async ([id, url]) => {
+  const assetsReady = Promise.all(Object.entries(timing.assets).map(async ([id, url]) => {
+    if (isModelAssetUrl(url)) {
+      if (!heavyLibs) throw new Error("3D model asset requires heavy3d runtime: " + id);
+      const loader = new heavyLibs.GLTFLoader();
+      const inlineEl = typeof document !== "undefined"
+        ? document.querySelector(`script[data-rookie-model="${url.replaceAll('"', '\\"')}"]`)
+        : null;
+      let gltf: import("three/examples/jsm/loaders/GLTFLoader.js").GLTF;
+      if (inlineEl && inlineEl.textContent) {
+        const binStr = atob(inlineEl.textContent.trim());
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+        // Under strict connect-src 'none' CSP, GLTFLoader's default ImageBitmapLoader calls fetch(blob:...)
+        // and silently falls back to untextured clay. Shadowing createImageBitmap makes GLTFLoader use
+        // TextureLoader (<img src="blob:...">), which obeys img-src blob: and loads all PBR textures cleanly.
+        const g = globalThis as unknown as { createImageBitmap?: unknown };
+        const savedCIB = g.createImageBitmap;
+        g.createImageBitmap = undefined;
+        try {
+          gltf = await loader.parseAsync(bytes.buffer, "");
+        } finally {
+          g.createImageBitmap = savedCIB;
+        }
+      } else {
+        gltf = await loader.loadAsync(url);
+      }
+      const rootScene = gltf.scene;
+      const box = new heavyLibs.THREE.Box3().setFromObject(rootScene);
+      const sz = box.getSize(new heavyLibs.THREE.Vector3());
+      models[id] = {
+        url,
+        scene: rootScene,
+        size: { x: sz.x, y: sz.y, z: sz.z },
+        clone: (targetSize = 1.0) => normalizeModelGroup(heavyLibs.THREE, rootScene, targetSize),
+      };
+      return;
+    }
     const image = await decodeImage(url);
     assetMeta[id] = { url, width: image.naturalWidth || 0, height: image.naturalHeight || 0, image };
   }));
@@ -483,14 +569,68 @@ export function authoredDraw(
   const defaultSeed = (sceneStart * 2654435761 + 0x9e3779b9) >>> 0;
 
   const createStudioEnv = heavyLibs
-    ? (renderer: import("three").WebGLRenderer) => {
-        const pmrem = new heavyLibs.THREE.PMREMGenerator(renderer);
-        const room = new heavyLibs.RoomEnvironment();
-        const envTex = pmrem.fromScene(room, 0.04).texture;
-        room.dispose();
-        pmrem.dispose();
+    ? (renderer: unknown, preset: StudioEnvPreset = "studio") => {
+        const isWebGPU = Boolean(renderer && typeof renderer === "object" && (renderer as { isWebGPURenderer?: boolean }).isWebGPURenderer);
+        const threeMod = (isWebGPU ? heavyLibs.THREE_WEBGPU : heavyLibs.THREE) as typeof import("three");
+        const envTex = buildStudioEnv(threeMod, heavyLibs.RoomEnvironment, renderer, preset);
         onDispose(() => envTex.dispose());
         return envTex;
+      }
+    : undefined;
+  const getWebGPURenderer = heavyLibs
+    ? async (canvasOrOpts?: HTMLCanvasElement | Record<string, unknown>, maybeOpts?: Record<string, unknown>) => {
+        const key = "__rookie_webgpu_renderer__";
+        const explicitCanvas = canvasOrOpts instanceof HTMLCanvasElement ? canvasOrOpts : undefined;
+        const opts: Record<string, unknown> | undefined = explicitCanvas
+          ? maybeOpts
+          : (canvasOrOpts && typeof canvasOrOpts === "object" ? (canvasOrOpts as Record<string, unknown>) : maybeOpts);
+        let entry = state[key] as { canvas: HTMLCanvasElement; renderer: Record<string, unknown> } | undefined;
+        let targetCanvas = explicitCanvas ?? entry?.canvas;
+        if (!targetCanvas) {
+          targetCanvas = document.createElement("canvas");
+          targetCanvas.width = Math.max(1, Math.round(timing.width));
+          targetCanvas.height = Math.max(1, Math.round(timing.height));
+          targetCanvas.style.cssText = "display:block;width:100%;height:100%;";
+        }
+        if (entry && explicitCanvas && entry.canvas !== explicitCanvas) {
+          // Reuse the warm WebGPURenderer context instead of calling dispose() (which triggers
+          // WEBGL_lose_context and fails capture). Swap the cached canvas into the new DOM slot.
+          if (explicitCanvas.width > 0) entry.canvas.width = explicitCanvas.width;
+          if (explicitCanvas.height > 0) entry.canvas.height = explicitCanvas.height;
+          if (explicitCanvas.style.cssText) entry.canvas.style.cssText = explicitCanvas.style.cssText;
+          if (explicitCanvas.className) entry.canvas.className = explicitCanvas.className;
+          if (explicitCanvas.parentNode) explicitCanvas.replaceWith(entry.canvas);
+          targetCanvas = entry.canvas;
+        } else if (!entry) {
+          const WebGPURendererCtor = heavyLibs.THREE_WEBGPU.WebGPURenderer as new (p: Record<string, unknown>) => Record<string, unknown>;
+          const renderer = new WebGPURendererCtor({
+            canvas: targetCanvas,
+            alpha: true,
+            antialias: true,
+            forceWebGL: true,
+            ...(opts && typeof opts === "object" ? opts : {}),
+          });
+          renderer.toneMapping = heavyLibs.THREE_WEBGPU.ACESFilmicToneMapping;
+          renderer.toneMappingExposure =
+            typeof opts?.toneMappingExposure === "number" ? opts.toneMappingExposure : 1.0;
+          if (renderer.shadowMap && typeof renderer.shadowMap === "object") {
+            (renderer.shadowMap as { enabled: boolean }).enabled = true;
+          }
+          await (renderer as { init: () => Promise<void> }).init();
+          entry = { canvas: targetCanvas, renderer };
+          state[key] = entry;
+          onDispose(() => {
+            if ((state[key] as typeof entry)?.renderer === renderer) delete state[key];
+            if (typeof (renderer as { dispose?: () => void }).dispose === "function") {
+              (renderer as { dispose: () => void }).dispose();
+            }
+          });
+        }
+        const w = Math.max(1, targetCanvas.width || timing.width);
+        const h = Math.max(1, targetCanvas.height || timing.height);
+        (entry.renderer as { setPixelRatio: (n: number) => void; setSize: (w: number, h: number, u: boolean) => void }).setPixelRatio(1);
+        (entry.renderer as { setSize: (w: number, h: number, u: boolean) => void }).setSize(w, h, false);
+        return entry.renderer;
       }
     : undefined;
   const getThreeRenderer = heavyLibs
@@ -508,10 +648,14 @@ export function authoredDraw(
           targetCanvas.height = Math.max(1, Math.round(timing.height));
           targetCanvas.style.cssText = "display:block;width:100%;height:100%;";
         }
-        if (!entry || entry.canvas !== targetCanvas) {
-          if (entry?.renderer) {
-            try { entry.renderer.dispose(); } catch { /* ignore */ }
-          }
+        if (entry && explicitCanvas && entry.canvas !== explicitCanvas) {
+          if (explicitCanvas.width > 0) entry.canvas.width = explicitCanvas.width;
+          if (explicitCanvas.height > 0) entry.canvas.height = explicitCanvas.height;
+          if (explicitCanvas.style.cssText) entry.canvas.style.cssText = explicitCanvas.style.cssText;
+          if (explicitCanvas.className) entry.canvas.className = explicitCanvas.className;
+          if (explicitCanvas.parentNode) explicitCanvas.replaceWith(entry.canvas);
+          targetCanvas = entry.canvas;
+        } else if (!entry) {
           const renderer = new heavyLibs.THREE.WebGLRenderer({
             canvas: targetCanvas,
             alpha: true,
@@ -544,7 +688,7 @@ export function authoredDraw(
   const subCuesById = new Map(subCues.map((c) => [c.cue_id, c]));
 
   const draw = (async (frame: number, slotOverrides?: Record<string, string>) => {
-    await images;
+    await assetsReady;
     // Use a fresh DOM root so frame-specific attributes, styles and children cannot leak.
     const root = surface.cloneNode(false) as HTMLDivElement;
     root.removeAttribute("data-object-id");
@@ -640,11 +784,13 @@ export function authoredDraw(
       onDispose,
       ...(createStudioEnv ? { createStudioEnv } : {}),
       ...(getThreeRenderer ? { getThreeRenderer } : {}),
+      ...(getWebGPURenderer ? { getWebGPURenderer } : {}),
       theme,
       safeArea,
       audio,
       subtitles,
       assetMeta,
+      models,
       videos,
       measureText: browserMeasureText,
       spring: (delaySec = 0, opts?: SpringOptions) => sampleSpringAt(currentLocalTime, delaySec, opts),

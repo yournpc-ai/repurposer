@@ -36,7 +36,12 @@ class ProgramVideoSlotArg(BaseModel):
 PROGRAM_STAGE_MEDIUM_CONTRACT = (
     "Medium physical strengths & limits (choose or combine freely per shot—no fixed quotas): "
     "(1) HTML + offline Tailwind CSS v4 utilities/@theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, text-accent-secondary, border-line, font-display, font-sans) + inline <svg> (ctx.libs.d3/rough) + <canvas> 2D: excels at crisp typography, cards, UI, diagrams, data charts, and rich 2D/2.5D editorial illustration; avoid hand-coding complex 3D polyhedron isometric projection math (easy back-face flips). "
-    "(2) WebGL Three.js PBR (ctx.libs.THREE, ctx.libs.RoomEnvironment, const renderer = ctx.getThreeRenderer(canvas?, opts?) -> THREE.WebGLRenderer with canvas at renderer.domElement & ACESFilmic/PCFSoftShadowMap preconfigured, scene.environment = ctx.createStudioEnv(renderer) -> THREE.Texture; auto-loaded when referenced): excels at true 3D spatial perspective, hard-surface industrial/architectural geometry, camera fly-throughs, and physical reflections/shadows; primitive geometry cannot convincingly sculpt organic characters or handcrafted photoreal miniatures (use generate_image/generate_video pixel plates plus deterministic typography/overlays for tactile realism)."
+    "(2) WebGL/TSL Three.js 3D Stage (auto-loaded when referenced; supports async render(ctx)): "
+    "(a) Classic WebGLRenderer (`const renderer = ctx.getThreeRenderer(canvas?, opts?) -> THREE.WebGLRenderer`, `ctx.libs.THREE` incl. `THREE.ShaderMaterial`, `RoundedBoxGeometry`, `mergeGeometries`, `EffectComposer`, `RenderPass`, `UnrealBloomPass` [keep threshold >= 1.0 on bright backgrounds so only emissive accents glow], `BokehPass`, `OutputPass`, `ShaderPass`, `GLTFLoader`); "
+    "(b) Modern TSL Node Shaders (`const THREE = ctx.libs.THREE_WEBGPU` — use `THREE_WEBGPU` as your single `THREE` namespace when using TSL, never mix `THREE` + `THREE_WEBGPU`; `const renderer = await ctx.getWebGPURenderer(canvas?, opts?)` pre-initialized with deterministic WebGL2 backend; `MeshPhysicalNodeMaterial`, `MeshStandardNodeMaterial`, `PostProcessing`; `ctx.libs.TSL` [`color`, `float`, `vec3`, `mix`, `pow`, `dot`, `mx_noise_float`, `positionLocal`, `normalView`, `positionViewDirection`, `pass`, `bloom`, `dof`, `chromaticAberration`, `film`]) for bespoke iridescent/translucent/fluid/volumetric shaders and node post-processing without fragile GLSL string bugs; "
+    "(c) Studio lighting presets `scene.environment = ctx.createStudioEnv(renderer, 'studio' | 'warm_gallery' | 'obsidian_rim' | 'daylight_softbox') -> THREE.Texture`; "
+    "(d) Real `.glb` 3D models fetched via `search_3d_models`, passed in `asset_ids`, and instantiated auto-normalized via `const obj = ctx.models[snapshotId].clone(targetSize)` (unit-scaled, centered X/Z, resting on y=0, shadows enabled). "
+    "Excels at sculpted shader/PBR visuals, hard-surface/beveled geometry, real .glb props, dramatic lighting/bloom/DOF, and camera motion; never fake complex real-world objects with naked primitive spheres/cones when a real .glb model (search_3d_models) or photoreal pixel plate (generate_image/generate_video) fits better."
 )
 
 
@@ -76,7 +81,7 @@ class ProgramArgs(BaseModel):
         default=None,
         max_length=24,
         exclude_if=lambda v: v is None,
-        description="Fixed image snapshot IDs available as ctx.assets[id] and ctx.assetMeta[id]. Optional when UUIDs appear in source (auto-bound by L1).",
+        description="Fixed image or 3D .glb model snapshot IDs available as ctx.assets[id] / ctx.assetMeta[id] (images) and ctx.models[id] ({scene, size, clone(targetSize)}) (.glb models from search_3d_models). Optional when UUIDs appear in source (auto-bound by L1).",
     )
     video_slots: list[ProgramVideoSlotArg] | None = Field(
         default=None,
@@ -117,9 +122,9 @@ class ProgramArgs(BaseModel):
         "audio ({bpm, beats, onsets, words, rms(t?), speechActive(t?)}, clip-local); "
         "measureText(text, {font, size, weight, letterSpacing}) -> {width, height, ascent, descent}; "
         "rand(seed?), noise2D(x, y, seed?), spring(delaySec?, {stiffness, damping}?), mixColor(fromHex, toHex, p), keyframes(times, values, {ease}?), libs.motion (no live animate/RAF); "
-        "assets (URL map), assetMeta ({url, width, height, image}), videos (ctx.videos[name] = {url, width, height, source, currentTime}, auto-mounted into <div data-video-slot=\"name\">). "
+        "assets (URL map), assetMeta ({url, width, height, image}), models (ctx.models[id] = {url, scene, size, clone(targetSize)} for .glb snapshots from search_3d_models), videos (ctx.videos[name] = {url, width, height, source, currentTime}, auto-mounted into <div data-video-slot=\"name\">). "
         "Build DOM unconditionally every render(ctx) call (cache heavy WebGL canvases in ctx.state and re-append to ctx.root). "
-        "Real-Chrome smoke-tested on save (rejects blank/pitch-black <canvas>). No Math.random/Date/performance/fetch. Static imports: motion, roughjs (fixed integer seed), d3, three."
+        "Real-Chrome smoke-tested on save (rejects blank/pitch-black <canvas>). No Math.random/Date/performance/fetch. Static imports: motion, roughjs (fixed integer seed), d3, three, three/tsl, three/webgpu, three/addons/*."
     ))
 
 

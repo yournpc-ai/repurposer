@@ -39,23 +39,30 @@ def snapshot_accessible_in_project(
     *,
     owner_id: UUID,
     project_id: UUID,
-    kind: str | None = None,
+    kind: str | tuple[str, ...] | set[str] | frozenset[str] | None = None,
 ) -> bool:
     """Authorize a SourceSnapshot for use in ``project_id``.
 
     Project-scoped media (uploaded assets and project-local derivatives) stay
     strictly isolated to ``origin_project_id == project_id``. Asset-less library
-    music snapshots belong to the owner's reusable catalog, never a single project.
+    music/3D model snapshots belong to the owner's reusable catalog, never a single project.
     """
     if snapshot is None or snapshot.owner_id != owner_id:
         return False
-    if kind is not None and snapshot.kind != kind:
-        return False
+    if kind is not None:
+        if isinstance(kind, str):
+            if snapshot.kind != kind:
+                return False
+        elif snapshot.kind not in kind:
+            return False
     if snapshot.origin_project_id == project_id:
         return True
     return (
         snapshot.asset_id is not None
         and snapshot.storage_key.startswith(f"{owner_id}/library/{snapshot.asset_id}/")
+    ) or (
+        snapshot.kind == "model_3d"
+        and snapshot.storage_key.startswith(f"{owner_id}/library/models3d/")
     ) or is_catalog_music_snapshot(snapshot)
 
 

@@ -17,6 +17,7 @@ const contentTypes: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
   ".svg": "image/svg+xml", ".avif": "image/avif", ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
   ".mp3": "audio/mpeg", ".aac": "audio/aac", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
+  ".glb": "model/gltf-binary", ".gltf": "model/gltf+json",
 };
 
 export function passiveAssetType(file: string) {

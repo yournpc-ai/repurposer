@@ -29,7 +29,7 @@ function unchanged(animations: VideoAnimation[], local: number, fps: VideoSpec["
 }
 
 const DYNAMIC_PROGRAM_JS_RE =
-  /\b(?:localTime|localFrame|localProgress|localDuration|localDurationFrames|durationFrames|time|frame|progress|duration|fps|elapsed|Date|performance|requestAnimationFrame|setInterval|setTimeout|motion|three|THREE|RoomEnvironment|WebGLRenderer|getThreeRenderer|createStudioEnv|d3|roughjs|libs|audio|rms|speechActive|subtitles|assets|assetMeta|videos)\b|\bMath\s*\.\s*random\b/;
+  /\b(?:localTime|localFrame|localProgress|localDuration|localDurationFrames|durationFrames|time|frame|progress|duration|fps|elapsed|Date|performance|requestAnimationFrame|setInterval|setTimeout|motion|three|THREE|THREE_WEBGPU|TSL|RoomEnvironment|WebGLRenderer|WebGPURenderer|getThreeRenderer|getWebGPURenderer|createStudioEnv|EffectComposer|UnrealBloomPass|BokehPass|RoundedBoxGeometry|GLTFLoader|models|d3|roughjs|libs|audio|rms|speechActive|subtitles|assets|assetMeta|videos)\b|\bMath\s*\.\s*random\b/;
 const DYNAMIC_PROGRAM_MARKUP_RE =
   /@keyframes\b|\b(?:animate|animateTransform|animateMotion|animateColor|animation|transition|video|canvas)\b|data-video-slot/i;
 

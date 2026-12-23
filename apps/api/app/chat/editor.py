@@ -944,6 +944,35 @@ class SearchStickersArgs(BaseModel):
         return self
 
 
+class Search3DModelsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        description="Keywords to search real CC0/CC glTF/GLB 3D models (Poly Haven studio-scanned PBR models, plus Poly Pizza / Sketchfab when configured; e.g. 'vintage camera', 'coffee cup', 'desk lamp', 'potted plant', 'marble statue'). Returns a numbered visual contact sheet (#0..#7). Omit when importing a specific model_id.",
+    )
+    category: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=48,
+        description="Optional category filter (e.g. 'electronics', 'props', 'furniture', 'nature', 'architecture', 'industrial', 'decor').",
+    )
+    limit: int = Field(default=8, ge=1, le=8)
+    import_model_id: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=120,
+        description="Exact model_id returned by a previous search_3d_models browse call (e.g. 'polyhaven:Camera_01') to pack and save as a self-contained .glb snapshot in the project asset library (reusable across style frames and main timeline via ctx.models[snapshot_id].clone(targetSize)).",
+    )
+
+    @model_validator(mode="after")
+    def _browse_or_import(self):
+        if not self.query and not self.import_model_id:
+            raise ValueError("Provide either query (to browse 3D models with a contact sheet) or import_model_id (to import a chosen .glb model).")
+        return self
+
+
 class SpeedCurvePointArg(BaseModel):
     model_config = ConfigDict(extra="forbid")
     output_progress: float = Field(ge=0.0, le=1.0, allow_inf_nan=False, description="Normalized clip output timeline progress [0..1].")
@@ -2040,6 +2069,11 @@ EDITOR_TOOLS = (
         "search_stickers",
         "Browse expressive illustrated & hand-drawn doodle stickers (strictly separate from UI icons) with a numbered visual contact sheet, or import a chosen sticker_id (optionally with die-cut outline_px) into the library as a transparent PNG snapshot for insert_visual.",
         SearchStickersArgs, "searchStickers",
+    ),
+    _editor_tool(
+        "search_3d_models",
+        "Browse real CC0/CC studio-scanned PBR 3D models (glTF/GLB from Poly Haven, plus Poly Pizza / Sketchfab when configured) with a numbered visual contact sheet, or import a chosen model_id into the shared project asset library as a self-contained .glb snapshot for render_style_frames and insert_program (load auto-normalized via ctx.models[snapshot_id].clone(targetSize)). Zero credits; usable pre-approval.",
+        Search3DModelsArgs, "search3DModels",
     ),
     _editor_tool(
         "generate_image",
@@ -3737,7 +3771,7 @@ async def edit_clip(
                             snap = await db.get(SourceSnapshot, cand_id)
                             if (
                                 snapshot_accessible_in_project(
-                                    snap, owner_id=project.user_id, project_id=project.id, kind="image"
+                                    snap, owner_id=project.user_id, project_id=project.id, kind=("image", "model_3d")
                                 )
                                 and snap.storage_key
                             ):
@@ -3747,8 +3781,8 @@ async def edit_clip(
                     for sid in effective_asset_ids:
                         snapshot = await db.get(SourceSnapshot, sid)
                         if not snapshot_accessible_in_project(snapshot, owner_id=project.user_id, project_id=project.id,
-                                                              kind="image") or not snapshot.storage_key:
-                            raise ValueError("Select a fixed image snapshot accessible to this project.")
+                                                              kind=("image", "model_3d")) or not snapshot.storage_key:
+                            raise ValueError("Select a fixed image or 3D model snapshot accessible to this project.")
                         if sid not in {binding.snapshot_id for binding in candidate.sources}:
                             apply_op_in_place(candidate, BindSource(op="bind_source", snapshot_id=sid), {sid: snapshot.digest})
                     for slot in item.video_slots or []:
@@ -5035,6 +5069,117 @@ async def execute_editor(turn, name, args, *, statements=()):
                     "style": args.style,
                     "candidates": items,
                     "next_step": "Inspect the attached contact sheet and call search_stickers(import_sticker_id='<chosen>', outline_px=0..16) to save the sticker as a transparent PNG snapshot.",
+                },
+                ensure_ascii=False,
+            ),
+            images=images,
+        )
+    if name == "search_3d_models":
+        from datetime import UTC, datetime
+
+        from app.editing.sources import register_snapshot
+        from app.models.schemas import MediaInput, MediaInputType
+        from app.providers import storage
+        from app.tools.video.models3d import (
+            bytes_sha256,
+            contact_sheet_data_url,
+            download_3d_model_glb,
+            search_3d_model_candidates,
+        )
+
+        if args.import_model_id:
+            if not turn.project:
+                return ToolObservation("A project is required to import a 3D model.", ok=False)
+            try:
+                provider, title, license_name, glb_bytes = await download_3d_model_glb(args.import_model_id)
+            except Exception as exc:  # noqa: BLE001
+                return ToolObservation(f"3D model import failed: {exc}", ok=False)
+            digest = bytes_sha256(glb_bytes)
+            safe_key = re.sub(r"[^a-zA-Z0-9._-]+", "_", args.import_model_id)[:80]
+            key = f"{turn.project.user_id}/library/models3d/{safe_key}/{digest}.glb"
+            try:
+                await storage.save(key, glb_bytes, "model/gltf-binary", create_only=True)
+            except FileExistsError:
+                pass
+            origin = {
+                "kind": "model_3d",
+                "provider": provider,
+                "model_id": args.import_model_id,
+                "license": license_name,
+            }
+            identity = uuid5(turn.project.user_id, f"model_3d:{args.import_model_id}:{digest[:16]}")
+            async with AsyncSessionLocal() as db:
+                snap = await register_snapshot(
+                    db,
+                    owner_id=turn.project.user_id,
+                    asset=None,
+                    kind="model_3d",
+                    storage_key=key,
+                    digest=digest,
+                    duration_ticks=None,
+                    origin_project_id=turn.project.id,
+                    identity=identity,
+                    captured_at=datetime.now(UTC),
+                    meta={
+                        "title": title,
+                        "origin": origin,
+                        "content_sha256": digest,
+                        "size_bytes": len(glb_bytes),
+                        "format": "glb",
+                    },
+                )
+                await db.commit()
+                snap_id = str(snap.id)
+            return ToolObservation(
+                json.dumps(
+                    {
+                        "status": "available",
+                        "role": "model_3d",
+                        "kind": "model_3d",
+                        "model_id": args.import_model_id,
+                        "provider": provider,
+                        "title": title,
+                        "license": license_name,
+                        "snapshot_id": snap_id,
+                        "digest": digest,
+                        "size_bytes": len(glb_bytes),
+                        "usage_hint": (
+                            f"Self-contained .glb saved to the project asset library. "
+                            f"Pass asset_ids=['{snap_id}'] to render_style_frames or insert_program, "
+                            f"then instantiate with `const obj = ctx.models['{snap_id}'].clone(1.4)` "
+                            "(auto-normalized to targetSize units, centered X/Z, resting cleanly on y=0, with shadows enabled)."
+                        ),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        try:
+            items, sheet_jpeg = await search_3d_model_candidates(
+                query=args.query or "",
+                category=args.category,
+                limit=args.limit,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ToolObservation(f"3D model search failed: {exc}", ok=False)
+        images = (
+            (
+                MediaInput(
+                    type=MediaInputType.IMAGE,
+                    mime="image/jpeg",
+                    data_url=contact_sheet_data_url(sheet_jpeg),
+                    caption="3D model candidates (#0..#N) — inspect silhouette, material detail, and style visually, then call search_3d_models(import_model_id='<chosen>') to save as a reusable .glb snapshot.",
+                ),
+            )
+            if sheet_jpeg
+            else ()
+        )
+        return ToolObservation(
+            json.dumps(
+                {
+                    "query": args.query,
+                    "category": args.category,
+                    "candidates": items,
+                    "next_step": "Inspect the attached visual contact sheet and call search_3d_models(import_model_id='<chosen>') to import the .glb model into the project asset library.",
                 },
                 ensure_ascii=False,
             ),

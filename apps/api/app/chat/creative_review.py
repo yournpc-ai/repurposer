@@ -786,7 +786,7 @@ def production_error(turn, name, args):
     review = turn.creative_review
     if name not in EDITOR_NAMES | {"freeze_director_ledger", "review_video"}:
         return
-    if name in {"search_stickers", "inspect_source_frames", "track_motion", "extract_frame"}:
+    if name in {"search_stickers", "search_3d_models", "inspect_source_frames", "track_motion", "extract_frame"}:
         return
     if name == "extract_subject":
         # Local zero-credit still-frame cutouts (at_seconds or static source_id)

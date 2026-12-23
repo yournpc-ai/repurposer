@@ -1,7 +1,10 @@
 import { parse, type AnyNode } from "acorn";
 
 const HEAVY_3D_IDENTIFIERS = new Set([
-  "THREE", "RoomEnvironment", "WebGLRenderer", "getThreeRenderer", "createStudioEnv",
+  "THREE", "THREE_WEBGPU", "TSL", "RoomEnvironment", "WebGLRenderer", "WebGPURenderer",
+  "getThreeRenderer", "getWebGPURenderer", "createStudioEnv",
+  "EffectComposer", "RenderPass", "UnrealBloomPass", "BokehPass", "OutputPass", "ShaderPass",
+  "RoundedBoxGeometry", "GLTFLoader", "mergeGeometries", "models",
 ]);
 const HEAVY_3D_LITERALS = new Set(["webgl", "webgl2"]);
 

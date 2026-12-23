@@ -14,12 +14,13 @@ export const programSubmission = z.object({
 }).strict();
 
 const imports = new Set([
-  "motion", "roughjs", "three",
+  "motion", "roughjs", "three", "three/tsl", "three/webgpu",
   "d3", "d3-array", "d3-axis", "d3-chord", "d3-color", "d3-contour", "d3-delaunay",
   "d3-ease", "d3-force", "d3-format", "d3-geo", "d3-hierarchy", "d3-interpolate",
   "d3-path", "d3-polygon", "d3-quadtree", "d3-scale", "d3-scale-chromatic",
   "d3-selection", "d3-shape", "d3-time", "d3-time-format",
 ]);
+const THREE_SUBPATH_IMPORT = /^three\/(?:addons|examples\/jsm)\/[a-zA-Z0-9/_-]+\.js$/;
 const forbidden = new Set(["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "importScripts",
   "eval", "Function", "require", "setTimeout", "setInterval", "requestAnimationFrame", "Date", "performance",
   "getRandomValues"]);
@@ -49,8 +50,8 @@ export function auditProgram(input: unknown) {
     // Models occasionally emit a bare render(ctx) body containing an early `return;`,
     // which is a SyntaxError at module top-level until wrapped inside `export function render(ctx)`.
     const msg = err instanceof Error ? err.message : "";
-    if (/return.*outside of function/i.test(msg)) {
-      const wrapped = `export function render(ctx) {\n${source}\n}\n`;
+    if (/return.*outside of function|await.*only valid|Unexpected token/i.test(msg)) {
+      const wrapped = `export async function render(ctx) {\n${source}\n}\n`;
       const wrappedAst = parse(wrapped, { ecmaVersion: "latest", sourceType: "module" });
       if (!astReferencesCtx(wrappedAst)) throw err;
       ast = wrappedAst;
@@ -96,7 +97,8 @@ export function auditProgram(input: unknown) {
                 ") or ctx.libs.motion. Sample at ctx.localTime instead of running a live animation.");
           }
         }
-        if (!imports.has(String(node.source.value)))
+        const src = String(node.source.value);
+        if (!imports.has(src) && !THREE_SUBPATH_IMPORT.test(src))
           throw new Error("Unavailable program import: " + node.source.value);
         break;
       case "ExportNamedDeclaration":
@@ -138,7 +140,7 @@ export function compileProgram(program: ReturnType<typeof auditProgram>) {
   const cached = compiled.get(program.sha256);
   if (cached) return cached;
   const compileSource = program.needsBodyWrap
-    ? `export function render(ctx) {\n${program.source}\n}\n`
+    ? `export async function render(ctx) {\n${program.source}\n}\n`
     : program.needsExportShim
       ? `${program.source}\nexport { render };\n`
       : program.source;
@@ -165,8 +167,30 @@ function getAuditLibsBundle(heavy3d: boolean): string {
           import rough from "roughjs";
           import * as d3 from "./d3.js";
           import * as THREE from "three";
+          import * as THREE_WEBGPU from "three/webgpu";
+          import * as TSL_CORE from "three/tsl";
+          import { bloom } from "three/examples/jsm/tsl/display/BloomNode.js";
+          import { dof } from "three/examples/jsm/tsl/display/DepthOfFieldNode.js";
+          import { chromaticAberration } from "three/examples/jsm/tsl/display/ChromaticAberrationNode.js";
+          import { film } from "three/examples/jsm/tsl/display/FilmNode.js";
           import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-          window.__ROOKIE_AUDIT_LIBS__ = { motion, rough, d3, THREE, RoomEnvironment };
+          import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+          import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+          import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+          import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+          import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+          import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
+          import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+          import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+          import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+          import { buildStudioEnv, normalizeModelGroup } from "./three-helpers";
+          const TSL = { ...TSL_CORE, bloom, dof, chromaticAberration, film };
+          window.__ROOKIE_AUDIT_LIBS__ = {
+            motion, rough, d3, THREE, THREE_WEBGPU, TSL, RoomEnvironment,
+            RoundedBoxGeometry, GLTFLoader, EffectComposer, RenderPass,
+            UnrealBloomPass, BokehPass, OutputPass, ShaderPass, mergeGeometries,
+          };
+          window.__ROOKIE_AUDIT_THREE_HELPERS__ = { buildStudioEnv, normalizeModelGroup };
         `
       : `
           import * as motion from "./motion";
@@ -271,15 +295,57 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
 
       const heavy3d = ${JSON.stringify(program.heavy3d)};
       const onDispose = (fn) => { if (typeof fn === "function" && !disposers.includes(fn)) disposers.push(fn); };
-      const createStudioEnv = heavy3d ? (renderer) => {
+      const createStudioEnv = heavy3d ? (renderer, preset = "studio") => {
         const libs = window.__ROOKIE_AUDIT_LIBS__;
-        const pmrem = new libs.THREE.PMREMGenerator(renderer);
-        const room = new libs.RoomEnvironment();
-        const envTex = pmrem.fromScene(room, 0.04).texture;
-        if (typeof room.dispose === "function") room.dispose();
-        pmrem.dispose();
+        const threeMod = (renderer && renderer.isWebGPURenderer) ? libs.THREE_WEBGPU : libs.THREE;
+        const envTex = window.__ROOKIE_AUDIT_THREE_HELPERS__.buildStudioEnv(threeMod, libs.RoomEnvironment, renderer, preset);
         onDispose(() => envTex.dispose());
         return envTex;
+      } : undefined;
+      const getWebGPURenderer = heavy3d ? async (canvasOrOpts, maybeOpts) => {
+        const libs = window.__ROOKIE_AUDIT_LIBS__;
+        const key = "__rookie_webgpu_renderer__";
+        const explicitCanvas = canvasOrOpts instanceof HTMLCanvasElement ? canvasOrOpts : undefined;
+        const opts = explicitCanvas ? maybeOpts : (canvasOrOpts && typeof canvasOrOpts === "object" ? canvasOrOpts : maybeOpts);
+        let entry = smokeState[key];
+        let targetCanvas = explicitCanvas || (entry && entry.canvas);
+        if (!targetCanvas) {
+          targetCanvas = document.createElement("canvas");
+          targetCanvas.width = 1920;
+          targetCanvas.height = 1080;
+          targetCanvas.style.cssText = "display:block;width:100%;height:100%;";
+        }
+        if (entry && explicitCanvas && entry.canvas !== explicitCanvas) {
+          if (explicitCanvas.width > 0) entry.canvas.width = explicitCanvas.width;
+          if (explicitCanvas.height > 0) entry.canvas.height = explicitCanvas.height;
+          if (explicitCanvas.style.cssText) entry.canvas.style.cssText = explicitCanvas.style.cssText;
+          if (explicitCanvas.className) entry.canvas.className = explicitCanvas.className;
+          if (explicitCanvas.parentNode) explicitCanvas.replaceWith(entry.canvas);
+          targetCanvas = entry.canvas;
+        } else if (!entry) {
+          const renderer = new libs.THREE_WEBGPU.WebGPURenderer({
+            canvas: targetCanvas,
+            alpha: true,
+            antialias: true,
+            forceWebGL: true,
+            ...(opts && typeof opts === "object" ? opts : {}),
+          });
+          renderer.toneMapping = libs.THREE_WEBGPU.ACESFilmicToneMapping;
+          renderer.toneMappingExposure = (opts && typeof opts.toneMappingExposure === "number") ? opts.toneMappingExposure : 1.0;
+          if (renderer.shadowMap) renderer.shadowMap.enabled = true;
+          await renderer.init();
+          entry = { canvas: targetCanvas, renderer };
+          smokeState[key] = entry;
+          onDispose(() => {
+            if (smokeState[key] && smokeState[key].renderer === renderer) delete smokeState[key];
+            if (typeof renderer.dispose === "function") renderer.dispose();
+          });
+        }
+        const w = Math.max(1, targetCanvas.width || 1920);
+        const h = Math.max(1, targetCanvas.height || 1080);
+        entry.renderer.setPixelRatio(1);
+        entry.renderer.setSize(w, h, false);
+        return entry.renderer;
       } : undefined;
       const getThreeRenderer = heavy3d ? (canvasOrOpts, maybeOpts) => {
         const libs = window.__ROOKIE_AUDIT_LIBS__;
@@ -294,8 +360,14 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
           targetCanvas.height = 1080;
           targetCanvas.style.cssText = "display:block;width:100%;height:100%;";
         }
-        if (!entry || entry.canvas !== targetCanvas) {
-          if (entry && entry.renderer) { try { entry.renderer.dispose(); } catch {} }
+        if (entry && explicitCanvas && entry.canvas !== explicitCanvas) {
+          if (explicitCanvas.width > 0) entry.canvas.width = explicitCanvas.width;
+          if (explicitCanvas.height > 0) entry.canvas.height = explicitCanvas.height;
+          if (explicitCanvas.style.cssText) entry.canvas.style.cssText = explicitCanvas.style.cssText;
+          if (explicitCanvas.className) entry.canvas.className = explicitCanvas.className;
+          if (explicitCanvas.parentNode) explicitCanvas.replaceWith(entry.canvas);
+          targetCanvas = entry.canvas;
+        } else if (!entry) {
           const renderer = new libs.THREE.WebGLRenderer({
             canvas: targetCanvas,
             alpha: true,
@@ -329,6 +401,29 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
       const assetMetaProxy = new Proxy({}, {
         get: () => ({ url: placeholderUrl, width: 1280, height: 720, image: placeholderImg }),
       });
+      const modelsProxy = heavy3d ? new Proxy({}, {
+        get: (_t, prop) => {
+          if (typeof prop === "symbol") return undefined;
+          const libs = window.__ROOKIE_AUDIT_LIBS__;
+          const makePlaceholder = () => {
+            const g = new libs.THREE.Group();
+            const m = new libs.THREE.Mesh(
+              new libs.RoundedBoxGeometry(0.8, 0.8, 0.8, 4, 0.08),
+              new libs.THREE.MeshStandardMaterial({ color: 0xc8b89a, roughness: 0.35, metalness: 0.25 }),
+            );
+            m.position.y = 0.4;
+            g.add(m);
+            return g;
+          };
+          const scene = makePlaceholder();
+          return {
+            url: "placeholder.glb",
+            scene,
+            size: { x: 0.8, y: 0.8, z: 0.8 },
+            clone: (targetSize = 1.0) => window.__ROOKIE_AUDIT_THREE_HELPERS__.normalizeModelGroup(libs.THREE, scene, targetSize),
+          };
+        },
+      }) : {};
       const videosProxy = new Proxy({}, {
         get: () => ({ url: placeholderUrl, width: 1280, height: 720, source: placeholderImg, currentTime: 0 }),
       });
@@ -349,6 +444,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
           onDispose,
           ...(createStudioEnv ? { createStudioEnv } : {}),
           ...(getThreeRenderer ? { getThreeRenderer } : {}),
+          ...(getWebGPURenderer ? { getWebGPURenderer } : {}),
           theme: {
             background: "#0B0B0D", accent: "#FF3B30", surface: "#16161A",
             text: "#F5F5F7", muted: "#9A9AA4", primaryFont: "Inter", aspect: "16:9",
@@ -392,13 +488,15 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
           el,
           assets: assetsProxy,
           assetMeta: assetMetaProxy,
+          models: modelsProxy,
           videos: videosProxy,
           libs: window.__ROOKIE_AUDIT_LIBS__,
         };
         try {
+          const timeoutMs = heavy3d ? 4500 : 1500;
           const out = await Promise.race([
             Promise.resolve(render(ctx)),
-            new Promise((_, reject) => setTimeout(() => reject(new Error("Program smoke test timed out (>1500ms)")), 1500)),
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Program smoke test timed out (>" + timeoutMs + "ms)")), timeoutMs)),
           ]);
           if (typeof out === "string" && out.trim()) {
             el.innerHTML = out.trim();

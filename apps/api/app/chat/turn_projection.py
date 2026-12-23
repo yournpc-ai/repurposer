@@ -91,6 +91,7 @@ _VERBS = (
     (("extract_frame",), "截取静帧", "Extract frame"),
     (("track_motion",), "运动跟踪", "Track motion"),
     (("search_stickers",), "检索贴纸", "Find stickers"),
+    (("search_3d_models",), "检索 3D 模型", "Find 3D models"),
     (("search_stock_media",), "检索图库", "Find stock media"),
     (("import_stock_media",), "导入图库素材", "Import stock media"),
     (("search_voices",), "检索音色", "Find voices"),
