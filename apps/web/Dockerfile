@@ -19,6 +19,7 @@ COPY packages/html-runtime-contract/package.json packages/html-runtime-contract/
 COPY packages/motion-math/package.json packages/motion-math/package.json
 COPY packages/sound-engine/package.json packages/sound-engine/package.json
 COPY packages/video-spec/package.json packages/video-spec/package.json
+COPY apps/desktop/package.json apps/desktop/package.json
 COPY apps/render/package.json apps/render/package.json
 COPY apps/web/package.json apps/web/package.json
 RUN pnpm install --filter web... --frozen-lockfile
