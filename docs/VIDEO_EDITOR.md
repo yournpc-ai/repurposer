@@ -8,7 +8,7 @@ Agent 组织像素视觉（`VideoObject` / `ImageObject`）、统一全能 HTML 
 
 普通新片按[创作确认协议](CHAT_ARCHITECTURE.md#4-页面与交互)过稿。独立请求按指定操作执行，单次调用可包含用户要求的一批素材。素材报价允许用户改写后重报，同一操作的已有回执优先复用。版本携带[批准稿与工程版本依据](VIDEO_PROJECT.md#批准稿与工程版本)，音效落轨与模板实例化同样遵守。
 
-[风格帧](VIDEO_PROJECT.md#批准稿与工程版本)由同一 Chat 并发试排（`render_style_frames` 支持批级/帧级 `@theme` 色板与可选同源 L1 `SubtitleTrack` 单/双语字幕预览，以及 L1 `dom_telemetry` 暗区/撞字/竖屏底部 22% 侵入检测）。用户直接说改图意见，导演从当前提案读回原图、素材选择和程序。提案预计时点只定位构思，不是工作草稿的精确帧号。改图保留旧消息，开拍时从获批画面展开镜头、动作与声音（连续实拍主干可用 `set_sequence` 一次原子无隙排轨并输出 `source_s → timeline_s` 映射，叠加视觉与程序舞台支持声明式 `enter`/`exit` 揭幕、精确正圆 PiP `pip_circle_*` 与语义 `clip_id` 同轮联调），再在正式预览中复核。
+[风格帧](VIDEO_PROJECT.md#批准稿与工程版本)由同一 Chat 并发试排（`render_style_frames` 支持批级/帧级 `@theme` 色板与可选同源 L1 `SubtitleTrack` 单/双语字幕预览，样式上限与 `set_subtitles` SSOT 对齐 `background_radius <= 999` / `line_height <= 2.5`，以及 L1 `dom_telemetry` 暗区/撞字/竖屏底部 22% 侵入与 Canvas/WebGL `subtitle_canvas_clash` 像素穿帮检测）。用户直接说改图意见，导演从当前提案读回原图、素材选择和程序。提案预计时点只定位构思，不是工作草稿的精确帧号。改图保留旧消息，开拍时从获批画面展开镜头、动作与声音（连续实拍主干可用 `set_sequence` 一次原子无隙排轨并输出 `source_s → timeline_s` 映射，叠加视觉与程序舞台支持声明式 `enter`/`exit` 揭幕、精确正圆 PiP `pip_circle_*` 与语义 `clip_id` 同轮联调），再在正式预览中复核。
 
 在同一 Chat 指认作品、版本、目标对象或时间范围。用户有明确引用时服务端必须钉该目标；定位有实质歧义时先问。修订基于当前版本，检查 owner、来源权限、时间窗、对象与 base_ref，通过唯一内容写口保存新的不可变 CompositionVersion。旧消息与交付继续打开原来钉定的版本；过期编辑请求保留冲突语义。
 

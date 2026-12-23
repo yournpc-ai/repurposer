@@ -672,7 +672,12 @@ class BriefQuestionItem(BaseModel):
         slot = out.get("slot")
         normalized = []
         for index, option in enumerate(options, start=1):
-            if isinstance(option, dict):
+            if isinstance(option, str) and option.strip():
+                label_text = option.strip()
+                entry = {"id": str(index), "label": label_text}
+                entry["value"] = _infer_missing_brief_option_value(slot, entry)
+                normalized.append(entry)
+            elif isinstance(option, dict):
                 entry = {"id": str(index), **option}
                 raw_id = entry.get("id")
                 if isinstance(raw_id, (int, float)) and not isinstance(raw_id, bool):
@@ -1242,7 +1247,7 @@ class PrepareVideoMaterialsArgs(BaseModel):
     )
     material_targets: list[PrepareVideoMaterialTarget] | None = Field(
         default=None,
-        max_length=4,
+        max_length=8,
         description="附上并返回选定的现有快照、视图或元素的确切事实。普通图片或视频快照省略 view_id 和 element_id。",
     )
     video_observation: Literal["representative_frames", "continuous"] = Field(

@@ -312,15 +312,24 @@ async def _ready_web_pages(db, *, project_id, owner_id, asset_ids=None, urls=Non
     ready = [a for a in rows if a.processing_status == AssetStatus.COMPLETED and (a.meta or {}).get("shots")]
     if (asset_ids and len(ready) != len(set(asset_ids))) or (rows and not ready):
         failed = [a for a in rows if a not in ready]
+        def _fail_reason(asset: Asset) -> str:
+            if asset.processing_error:
+                return f" ({asset.processing_error})"
+            warns = (asset.meta or {}).get("capture_warnings") or []
+            if "screenshot_timeout" in warns:
+                return " (heavy page visual capture timed out — not necessarily anti-bot)"
+            if "screenshot_failed" in warns:
+                return " (headless visual capture returned no screenshots)"
+            return ""
+
         details = ", ".join(
-            f"{(a.meta or {}).get('capture_url') or a.title or a.id}"
-            + (f" ({a.processing_error})" if a.processing_error else "")
+            f"{(a.meta or {}).get('capture_url') or a.title or a.id}{_fail_reason(a)}"
             for a in failed[:4]
         )
         detail_suffix = f" ({details})" if details else ""
         raise AgentOutputError(
             f"Webpage capture failed or has no usable frozen views{detail_suffix}. "
-            "Do not retry prepare_video_materials for failed webpages; continue with the already-ready website views or read_web_page text."
+            "Do not retry prepare_video_materials on the same domain/URL; continue with already-ready views or inspect visually via read_web_page(visual=true)."
         )
     return ready
 

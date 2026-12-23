@@ -202,9 +202,9 @@ class Settings(BaseSettings):
     # Capture caps (SSRF browser-level policy): the whole browser session's
     # wall clock, and the policy proxy's per-capture request/byte budgets.
     # ADR-121 B1 re-estimate: the playwright session scroll-preloads (lazy
-    # loads fire) and shoots fold + ≤5 sections — the one-shot CLI's budgets
-    # (25s / 200 conns) choked that (scroll = more connections, more wall).
-    web_capture_timeout_seconds: float = 90.0
+    # loads fire) and shoots fold + ≤5 sections — heavy animated landing pages
+    # (WebGL/video/long scroll) need up to 120s with soft-deadline partial return.
+    web_capture_timeout_seconds: float = 120.0
     web_capture_max_requests: int = 500
     web_capture_max_bytes: int = 60 * 1024 * 1024
     # HTML fetch half's body cap (the grounding manifest's source).

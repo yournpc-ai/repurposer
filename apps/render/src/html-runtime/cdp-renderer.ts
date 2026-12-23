@@ -20,6 +20,7 @@ export type DomTelemetry = {
   clipped_text_nodes: Array<{ text: string; edge: "left" | "right" | "top" | "bottom" }>;
   text_overlap_pairs: Array<{ a: string; b: string; overlap_pct: number }>;
   bottom_zone_text_nodes?: Array<{ text: string; top_pct: number; bottom_pct: number }>;
+  subtitle_canvas_clash?: { edge_ratio: number; contrast_span: number; boxed: boolean };
   foreground_coverage_ratio: number;
 };
 
@@ -199,11 +200,80 @@ function domTelemetryExpression(width: number, height: number): string {
     let occupied = 0;
     for (let i = 0; i < grid.length; i++) occupied += grid[i];
     const coverage = Math.min(1, occupied / (GW * GH) + subCellArea / stageArea);
+    let subCanvasClash = null;
+    try {
+      const subPlate = root.querySelector("[data-rookie-subtitles] [data-subtitle-plate]");
+      if (subPlate && effectiveOpacity(subPlate) > 0.05) {
+        const pr = subPlate.getBoundingClientRect();
+        if (pr.width >= 16 && pr.height >= 12) {
+          const pSt = getComputedStyle(subPlate);
+          const boxed = !isTransparent(pSt.backgroundColor);
+          const canvases = root.querySelectorAll("canvas");
+          let worstEdge = 0;
+          let worstSpan = 0;
+          for (const cv of canvases) {
+            if (effectiveOpacity(cv) <= 0.05 || cv.width <= 0 || cv.height <= 0) continue;
+            const cr = cv.getBoundingClientRect();
+            if (cr.width <= 0 || cr.height <= 0) continue;
+            const il = Math.max(pr.left, cr.left);
+            const it = Math.max(pr.top, cr.top);
+            const ir = Math.min(pr.right, cr.right);
+            const ib = Math.min(pr.bottom, cr.bottom);
+            if (ir - il < 16 || ib - it < 12) continue;
+            const sx = ((il - cr.left) / cr.width) * cv.width;
+            const sy = ((it - cr.top) / cr.height) * cv.height;
+            const sw = ((ir - il) / cr.width) * cv.width;
+            const sh = ((ib - it) / cr.height) * cv.height;
+            if (sw < 2 || sh < 2) continue;
+            const dw = 128, dh = 32;
+            const off = document.createElement("canvas");
+            off.width = dw; off.height = dh;
+            const octx = off.getContext("2d", { willReadFrequently: true });
+            if (!octx) continue;
+            octx.drawImage(cv, sx, sy, sw, sh, 0, 0, dw, dh);
+            const px = octx.getImageData(0, 0, dw, dh).data;
+            const lums = new Uint8Array(dw * dh);
+            let opaqueCount = 0;
+            for (let k = 0; k < dw * dh; k++) {
+              const idx = k * 4;
+              const a = px[idx + 3];
+              if (a > 16) opaqueCount++;
+              lums[k] = Math.round((0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2]) * (a / 255));
+            }
+            if (opaqueCount < dw * dh * 0.05) continue;
+            let edges = 0;
+            const total = (dw - 1) * (dh - 1);
+            for (let yy = 0; yy < dh - 1; yy++) {
+              const rowOff = yy * dw;
+              for (let xx = 0; xx < dw - 1; xx++) {
+                const v = lums[rowOff + xx];
+                const gx = Math.abs(lums[rowOff + xx + 1] - v);
+                const gy = Math.abs(lums[rowOff + dw + xx] - v);
+                if (gx + gy >= 48) edges++;
+              }
+            }
+            const sorted = Array.from(lums).sort((a, b) => a - b);
+            const span = sorted[Math.floor(sorted.length * 0.95)] - sorted[Math.floor(sorted.length * 0.05)];
+            const edgeRatio = edges / total;
+            if (edgeRatio > worstEdge) { worstEdge = edgeRatio; worstSpan = span; }
+          }
+          const hit = boxed ? (worstEdge >= 0.12 && worstSpan >= 65) : (worstEdge >= 0.06 && worstSpan >= 45);
+          if (hit) {
+            subCanvasClash = {
+              edge_ratio: Math.round(worstEdge * 1000) / 1000,
+              contrast_span: Math.round(worstSpan),
+              boxed,
+            };
+          }
+        }
+      }
+    } catch {}
     return {
       tiny_text_nodes: tiny,
       clipped_text_nodes: clipped,
       text_overlap_pairs: overlaps,
       ...(bottomZone.length > 0 ? { bottom_zone_text_nodes: bottomZone } : {}),
+      ...(subCanvasClash ? { subtitle_canvas_clash: subCanvasClash } : {}),
       foreground_coverage_ratio: Math.round(coverage * 10000) / 10000,
     };
   })()`;

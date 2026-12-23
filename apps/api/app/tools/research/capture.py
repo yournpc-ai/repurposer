@@ -2404,35 +2404,29 @@ async def _capture_visuals_with_policy(
                     if isinstance(raw_css, dict) and raw_css.get("canvas_bg"):
                         css_facts = raw_css
                 research = extract_rendered_research(rendered_html, page.url, body_text)
-                page_capture: PageCapture | None = None
-                try:
-                    full_png = await page.screenshot(
-                        type="png",
-                        full_page=True,
-                        animations="disabled",
-                        caret="hide",
-                        scale="device",
-                        timeout=60000,
-                    )
-                    css_size = await page.evaluate(
-                        "() => ({width: document.documentElement.scrollWidth,"
-                        " height: document.documentElement.scrollHeight})"
-                    )
-                    page_capture = PageCapture(
-                        png=full_png,
-                        css_width=int(css_size["width"]),
-                        css_height=int(css_size["height"]),
-                        device_scale_factor=_CAPTURE_DEVICE_SCALE,
-                    )
-                except Exception as exc:  # viewport shots still carry the shot
-                    logger.warning("web_capture_full_page_failed", url=url, error=str(exc))
+                def _remaining_s() -> float:
+                    return deadline - asyncio.get_running_loop().time()
+
                 anchors: list[dict] = []
                 with contextlib.suppress(Exception):
                     anchors = await page.evaluate(_JS_ANCHORS)
                 stops = _choose_stops(anchors, page_height, viewport_height=vp_height)
                 shots: list[ShotCapture] = []
                 element_images: dict[str, bytes] = {}
+                # Capture viewport stops FIRST (starting with y=0 fold) so a slow
+                # full_page=True 2x PNG on heavy animated landing pages can never
+                # starve or discard the above-the-fold and section views.
                 for i, (anchor_y, heading) in enumerate(stops):
+                    rem = _remaining_s()
+                    if i > 0 and rem < 8.0:
+                        logger.info(
+                            "web_capture_stops_budget_reached",
+                            url=url,
+                            captured_stops=len(shots),
+                            total_stops=len(stops),
+                            remaining_s=round(rem, 1),
+                        )
+                        break
                     if anchor_y == 0:
                         y = 0
                         await page.evaluate("(y) => window.scrollTo(0, y)", 0)
@@ -2445,16 +2439,38 @@ async def _capture_visuals_with_policy(
                         await page.evaluate("(y) => window.scrollTo(0, y)", y)
                         await page.wait_for_timeout(1000)
                     await _dismiss_overlays(page)  # timed pop-ups
-                    png = await page.screenshot(
-                        type="png", animations="disabled", caret="hide",
-                        timeout=60000,
-                    )
+                    shot_timeout_ms = int(max(4.0, min(25.0, _remaining_s() - 2.0)) * 1000)
+                    try:
+                        png = await page.screenshot(
+                            type="png", animations="disabled", caret="hide",
+                            timeout=shot_timeout_ms,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "web_capture_stop_failed",
+                            url=url,
+                            stop_index=i,
+                            error=f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__,
+                        )
+                        if i == 0:
+                            raise
+                        break
                     elements: list[dict] = []
                     with contextlib.suppress(Exception):
                         elements = _stamp_elements(
                             await page.evaluate(_JS_ELEMENTS), i
                         )
-                    element_images.update(await _capture_element_images(page, elements))
+                    if elements and _remaining_s() >= 12.0:
+                        try:
+                            async with asyncio.timeout_at(deadline - 8.0):
+                                element_images.update(await _capture_element_images(page, elements))
+                        except Exception as exc:
+                            logger.warning(
+                                "web_capture_elements_incomplete",
+                                url=url,
+                                stop_index=i,
+                                error=f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__,
+                            )
                     shots.append(
                         ShotCapture(
                             y=y,
@@ -2464,31 +2480,67 @@ async def _capture_visuals_with_policy(
                             device_scale_factor=_CAPTURE_DEVICE_SCALE,
                         )
                     )
+                page_capture: PageCapture | None = None
+                if _remaining_s() >= 18.0:
+                    try:
+                        await page.evaluate("() => window.scrollTo(0, 0)")
+                        await page.wait_for_timeout(200)
+                        full_timeout_ms = int(max(5.0, min(30.0, _remaining_s() - 6.0)) * 1000)
+                        full_png = await page.screenshot(
+                            type="png",
+                            full_page=True,
+                            animations="disabled",
+                            caret="hide",
+                            scale="device",
+                            timeout=full_timeout_ms,
+                        )
+                        css_size = await page.evaluate(
+                            "() => ({width: document.documentElement.scrollWidth,"
+                            " height: document.documentElement.scrollHeight})"
+                        )
+                        page_capture = PageCapture(
+                            png=full_png,
+                            css_width=int(css_size["width"]),
+                            css_height=int(css_size["height"]),
+                            device_scale_factor=_CAPTURE_DEVICE_SCALE,
+                        )
+                    except Exception as exc:  # viewport shots still carry the shot
+                        logger.warning(
+                            "web_capture_full_page_failed",
+                            url=url,
+                            error=f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__,
+                        )
                 logger.info(
                     "web_capture_visuals",
                     url=url,
                     shots=len(shots),
                     consent=consent,
                     overlays=overlays,
+                    has_full_page=page_capture is not None,
                 )
                 # B4 子页发现: same session, the page fully settled — one
                 # evaluate, capped at the source (禁递归 is the spawn seat's
                 # law, not the tool's).
                 discovered: list[str] = []
-                with contextlib.suppress(Exception):
-                    discovered = await page.evaluate(
-                        _JS_DISCOVER, [_GOOD_LINK_RE, _BAD_LINK_RE, _DISCOVER_MAX]
-                    )
+                if _remaining_s() >= 4.0:
+                    with contextlib.suppress(Exception):
+                        discovered = await page.evaluate(
+                            _JS_DISCOVER, [_GOOD_LINK_RE, _BAD_LINK_RE, _DISCOVER_MAX]
+                        )
                 if discovered:
                     logger.info("web_capture_discovered", url=url, pages=discovered)
                 recordings: dict[str, bytes] = {}
                 native_media: list[NativeMediaAsset] = []
                 # Optional downloads must never consume the deadline for returning settled shots.
-                try:
-                    async with asyncio.timeout_at(deadline - 2):
-                        await _capture_native_media(page, recordings, native_media)
-                except Exception as exc:
-                    logger.warning("web_native_media_incomplete", error=str(exc))
+                if _remaining_s() >= 6.0:
+                    try:
+                        async with asyncio.timeout_at(deadline - 2):
+                            await _capture_native_media(page, recordings, native_media)
+                    except Exception as exc:
+                        logger.warning(
+                            "web_native_media_incomplete",
+                            error=f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__,
+                        )
                 return BrowserCapture(
                     recordings=dict(sorted(recordings.items())),
                     native_media=native_media,
@@ -3463,10 +3515,12 @@ async def capture_page(
     else:
         try:
             # Chrome navigates the ORIGINAL url: redirect hops are exercised
-            # under the proxy, each policy-checked at connect time.
+            # under the proxy, each policy-checked at connect time. Give the
+            # outer hard guard +8s slack above the internal soft deadline so
+            # partial viewport shots return cleanly instead of being discarded.
             browser_capture = await asyncio.wait_for(
                 _capture_visuals_with_policy(url, chrome, viewport=viewport),
-                timeout=settings.web_capture_timeout_seconds,
+                timeout=settings.web_capture_timeout_seconds + 8.0,
             )
             research = browser_capture.research
             text = render_manifest_text(research)
@@ -3478,9 +3532,12 @@ async def capture_page(
             recordings = browser_capture.recordings
             native_media = browser_capture.native_media
         except Exception as e:  # noqa: BLE001 — the visuals half degrades
-            logger.warning("web_capture_screenshot_failed", url=url, error=str(e))
+            err_label = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            logger.warning("web_capture_screenshot_failed", url=url, error=err_label)
+            if isinstance(e, (TimeoutError, asyncio.TimeoutError)):
+                warnings.append("screenshot_timeout")
             shots, discovered = [], []
-        if not shots:
+        if not shots and "screenshot_timeout" not in warnings:
             warnings.append("screenshot_failed")
     if research.body_truncated:
         warnings.append("rendered_body_truncated")

@@ -1133,16 +1133,51 @@ class InspectSourceFramesArgs(BaseModel):
 
 
 class VisualShot(BaseModel):
+    """Structured six-facet visual brief.
+
+    Keep all 6 fields combined concise (<= ~1400 chars total for image generation,
+    as MiniMax image-01 enforces a strict 1500-char combined prompt limit).
+    """
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    subject: str = Field(min_length=1, max_length=1200, description="Subject, action, setting and any spoken words.")
+    subject: str = Field(min_length=1, max_length=1200, description="Subject, action, setting and any spoken words. Keep all 6 fields combined <= ~1400 chars for generate_image.")
     style: str = Field(min_length=1, max_length=1000, description="Visual style and color/film direction for this shot.")
     framing: str = Field(min_length=1, max_length=1000)
     lighting: str = Field(min_length=1, max_length=1000)
     material: str = Field(min_length=1, max_length=1000)
     camera: str = Field(min_length=1, max_length=1000, description="Camera position, trajectory and end framing.")
 
-    def constructed_prompt(self) -> str:
-        return "\n".join((self.subject, self.style, self.framing, self.lighting, self.material, self.camera))
+    def constructed_prompt(self, *, max_chars: int | None = None) -> str:
+        parts = [" ".join(p.split()) for p in (self.subject, self.style, self.framing, self.lighting, self.material, self.camera)]
+        joined = "\n".join(parts)
+        if max_chars is None or len(joined) <= max_chars:
+            return joined
+        # Proportionally trim the longest facets at word/clause boundaries so every
+        # facet survives while honoring strict provider caps (e.g. MiniMax <1500 chars).
+        budget = max(60, max_chars - (len(parts) - 1))
+        lengths = [len(p) for p in parts]
+        total = sum(lengths)
+        floor = min(80, budget // len(parts))
+        targets = [min(l, max(floor, int(budget * (l / total)))) for l in lengths]
+        # Distribute any spare budget back to uncut facets, or shave excess from longest.
+        while sum(targets) > budget:
+            idx = max(range(len(targets)), key=lambda i: targets[i])
+            if targets[idx] <= 1:
+                break
+            targets[idx] -= 1
+        trimmed: list[str] = []
+        for text, cap in zip(parts, targets):
+            if len(text) <= cap:
+                trimmed.append(text)
+            else:
+                cut = text[:cap]
+                for sep in (". ", "; ", ", ", " "):
+                    pos = cut.rfind(sep)
+                    if pos >= int(cap * 0.65):
+                        cut = cut[:pos].rstrip(" ,;.")
+                        break
+                trimmed.append(cut.strip())
+        return "\n".join(trimmed)[:max_chars]
 
 
 class ImageShot(VisualShot):

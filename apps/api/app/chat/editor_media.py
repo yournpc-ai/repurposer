@@ -235,7 +235,10 @@ async def _visual_requests(db, project, opening, name, shots):
 
     requests = []
     for shot in shots:
-        prompt = shot.constructed_prompt()
+        # MiniMax image-01 hard-rejects prompts >= 1500 chars (code=2013); compact
+        # deterministically while keeping all six directorial facets intact.
+        prompt_cap = 1480 if name == "generate_image" and selected_image_provider == "minimax" else None
+        prompt = shot.constructed_prompt(max_chars=prompt_cap)
         direction = shot.model_dump(mode="json", include={"subject", "style", "framing", "lighting", "material", "camera"})
         if name == "generate_video":
             references = []

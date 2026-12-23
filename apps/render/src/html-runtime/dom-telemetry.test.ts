@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import type { VideoSpec } from "@rookie/video-spec";
 import { captureFrames } from "../video";
 
@@ -220,4 +224,131 @@ test("captureFrames counts full-bleed canvas stages in foreground_coverage_ratio
     t0.foreground_coverage_ratio >= 0.9,
     `expected full-bleed canvas stage coverage >= 0.9, got ${t0.foreground_coverage_ratio}`,
   );
+});
+
+test("captureFrames reports subtitle_canvas_clash when canvas text collides with unboxed subtitle, and stays silent on clean canvas", { timeout: 90_000 }, async () => {
+  const width = 1080;
+  const height = 1920;
+  const clashScene = `
+export function render(ctx) {
+  let canvas = ctx.root.querySelector("canvas");
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.width = ctx.width;
+    canvas.height = ctx.height;
+    canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;";
+    ctx.root.append(canvas);
+  }
+  const c = canvas.getContext("2d");
+  c.fillStyle = "#101216";
+  c.fillRect(0, 0, ctx.width, ctx.height);
+  // Draw high-contrast canvas text directly inside the portrait subtitle band (~74%-79% height)
+  c.fillStyle = "#E6E8EC";
+  c.font = "bold 46px sans-serif";
+  c.textAlign = "center";
+  c.fillText("RENDER & TIMELINE ENGINE MISSING", ctx.width / 2, ctx.height * 0.755);
+  c.fillText("3D STAGE COLLISION TEXT LAYER", ctx.width / 2, ctx.height * 0.785);
+}
+`;
+  const cleanScene = `
+export function render(ctx) {
+  let canvas = ctx.root.querySelector("canvas");
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.width = ctx.width;
+    canvas.height = ctx.height;
+    canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;";
+    ctx.root.append(canvas);
+  }
+  const c = canvas.getContext("2d");
+  c.fillStyle = "#101216";
+  c.fillRect(0, 0, ctx.width, ctx.height);
+}
+`;
+  const fontBytes = await readFile(fileURLToPath(new URL("../../../api/assets/fonts/Inter-Variable.ttf", import.meta.url)));
+  const fontDigest = createHash("sha256").update(fontBytes).digest("hex");
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "font/ttf" });
+    res.end(fontBytes);
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const fontUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/Inter-Variable.ttf`;
+  try {
+  const makeSpec = (source: string): VideoSpec => ({
+    family: "video",
+    format: 1,
+    width,
+    height,
+    background: "#101216",
+    sample_rate: 48000,
+    fps: { num: 30, den: 1 },
+    duration_frames: 2,
+    fonts: [
+      {
+        font_id: "inter",
+        family: "Inter",
+        format: "truetype",
+        weight: 700,
+        url: fontUrl,
+        digest: fontDigest,
+        font_set_digest: fontDigest,
+      },
+    ],
+    subtitles: {
+      render_mode: "builtin",
+      style: {
+        preset: "clean",
+        font: { font_id: "inter", digest: fontDigest },
+        font_size: 48,
+        weight: 700,
+        color: "#FFFFFF",
+        highlight_color: "#F59E0B",
+        position: "bottom",
+        y_offset_px: 0,
+        line_height: 1.25,
+        letter_spacing: 0,
+        text_transform: "none",
+        secondary_line_scale: 0.75,
+        secondary_line_opacity: 0.85,
+        karaoke: false,
+        background: null,
+        background_mode: "box",
+        background_opacity: 0,
+        background_padding: [0, 0],
+        background_radius: 0,
+        border: null,
+        strokes: [],
+        shadows: [],
+      },
+      cues: [
+        { cue_id: "c0", start_s: 0, end_s: 1, text: "不是套千篇一律模板，\n就是音画错拍、叠字穿帮" },
+      ],
+    },
+    tracks: [
+      {
+        track_id: "main",
+        kind: "visual",
+        role: "main",
+        order: 0,
+        clips: [programClip("stage", source, width, height, 0, 2)],
+      },
+    ],
+    provenance: {
+      composition_id: randomUUID(),
+      composition_version_id: randomUUID(),
+      content_digest: "e".repeat(64),
+    },
+  });
+
+  const clashRes = await captureFrames(makeSpec(clashScene), [0], undefined, 640, true);
+  const clashTel = clashRes.frames[0]?.dom_telemetry;
+  assert.ok(clashTel?.subtitle_canvas_clash, `expected subtitle_canvas_clash on colliding canvas text, got ${JSON.stringify(clashTel)}`);
+  assert.equal(clashTel.subtitle_canvas_clash.boxed, false);
+
+  const cleanRes = await captureFrames(makeSpec(cleanScene), [0], undefined, 640, true);
+  const cleanTel = cleanRes.frames[0]?.dom_telemetry;
+  assert.equal(cleanTel?.subtitle_canvas_clash, undefined, `expected no clash on clean canvas, got ${JSON.stringify(cleanTel)}`);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });

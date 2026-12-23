@@ -166,10 +166,11 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
     }
     if outcome.css_facts:
         meta["css_facts"] = outcome.css_facts
+    if outcome.warnings:
+        meta["capture_warnings"] = list(outcome.warnings)
     if plan is not None:
         meta["capture_plan"] = plan.model_dump(mode="json")
         meta["capture_plan_digest"] = capture_plan_digest(plan)
-        meta["capture_warnings"] = outcome.warnings
         meta["capture_issues"] = outcome.capture_issues
         meta["capture_issue_count"] = outcome.capture_issue_count
         meta["capture_issues_truncated"] = outcome.capture_issues_truncated
