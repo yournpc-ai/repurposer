@@ -25,8 +25,7 @@ def editor_lock_key(turn_id):
 EDIT_LABELS = {
     "insert_sfx": ("放置音效", "place sound effects"),
     "configure_timeline": ("设置时间线", "configure timeline"),
-    "insert_text": ("添加文字或字幕", "insert text or captions"),
-    "edit_text": ("编辑文字与字幕", "edit text and captions"),
+    "set_subtitles": ("设置全片字幕", "set film subtitles"),
     "edit_audio_clip": ("调整音频片段", "edit audio clip"),
     "set_transition": ("设置转场", "set transition"),
     "insert_visual": ("插入画中画/视觉层", "insert visual overlay"),

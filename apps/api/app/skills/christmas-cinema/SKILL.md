@@ -17,7 +17,7 @@ Your job is to direct and build a **100% English, commercial 4K-grade Christmas 
 ## Hard Anti-Cheap Visual Redlines (Immediate Rejections)
 1. **ZERO cheap 3D primitives & ZERO template-green bokeh wallpaper on photo albums**: **NEVER** hand-code Three.js `BoxGeometry`/`ConeGeometry`/`SphereGeometry` houses, snowmen, or trees; and on **photo-driven albums / zines**, **NEVER** hijack a warm archival paper or 35mm film palette with a sudden saturated emerald-green bokeh/snowflake e-card ending! Keep the ending emotionally and visually unified with the film's world.
 2. **ZERO empty black voids, Word-cards, or PowerPoint slideshows**: **NEVER** leave 70% of the frame pitch-black with tiny 8px dots; **NEVER** put black text inside a plain white rectangle card; **NEVER** stack static photos with slow crossfades. Every single frame—from `frame=0` to the final hold—must breathe with optical motion and tactile polish.
-3. **100% English & 100% Editable Copy**: Every visible word on screen must be crisp, natural English, and **ALL user-facing copy** (greetings, recipient names, milestones, humorous stats, dates, sign-offs) MUST live in native editable `TextObject` clips—**NEVER** hardcode copy inside `ProgramObject` JS/SVG, and **NEVER** pass double-escaped `\\n` literals into `insert_text` (use a real newline or separate `TextObject` clips).
+3. **100% English & Clean Copy Discipline**: Every visible word on screen must be crisp, natural English. Render all hero titles, greetings, recipient names, milestones, humorous stats, dates, and sign-offs inside unified HTML/CSS `ProgramObject` scenes (`insert_program`), and use `set_subtitles` for any optional story subtitles—**NEVER** pass double-escaped `\\n` literals into copy strings.
 4. **Pure Orchestral Music by Default (Template-Safe)**: Default to **pure European orchestral score + kinetic typography + subtle festive SFX**. Do **NOT** call `generate_voice` unless the user explicitly asks for spoken voiceover—pure curated score keeps the film share-worthy AND ensures `templatize` passes `public_eligible=true`.
 5. **Three-Tier Visual Asset Discipline (Zero Paid-Generator Dependency)**: Prefer **`ProgramObject`** for bespoke graphics/calendars/optics → **`search_stock_media(query=..., media_type="image", orientation="landscape"|"portrait")` + visual contact-sheet selection + `import_stock_media`** for authentic, zero-key CC0/Unsplash real photography & seasonal atmosphere (`templatize`-safe!) → reserve `generate_image` only for bespoke custom subjects unavailable in real photography. Routes 1, 3, and 4 also work 100% deterministically with zero external media.
 
@@ -44,7 +44,7 @@ Immediately inspect any uploaded photos/clips (via `prepare_video_materials`—a
    - `16:9` widescreen (16–18s, family TV / WhatsApp / interactive `/s/` envelope share page) vs `9:16` vertical (15–18s, Reels / Shorts / Stories).
 
 ### Gate 2 — Show Complete English Arrangement & Formally Pause (`submit_proposal(awaiting_approval=true)`)
-After Gate 1 is answered—and **BEFORE** calling `freeze_director_ledger`, `configure_timeline`, `insert_program`, `insert_visual`, `insert_text`, or `insert_audio`—present the **complete, concrete English Act-by-Act Edit Blueprint** via `submit_proposal(awaiting_approval=true, document={title, subtitle, content})`:
+After Gate 1 is answered—and **BEFORE** calling `freeze_director_ledger`, `configure_timeline`, `insert_program`, `insert_visual`, `set_subtitles`, or `insert_audio`—present the **complete, concrete English Act-by-Act Edit Blueprint** via `submit_proposal(awaiting_approval=true, document={title, subtitle, content})`:
 
 | Act | Timing & Beat | Visual & Optical Craft | Exact On-Screen Copy (Editable Native Text) | Music, Transition & SFX |
 | :--- | :--- | :--- | :--- | :--- |
@@ -129,7 +129,7 @@ Build graphic acts as first-class **`ProgramObject`** clips via `insert_program(
 
 ### Route 3 — Champagne Gold Gala & Fireworks *(Luxury 4K Holiday Card · 16s · 3 Acts)*
 **Palette**: Imperial Emerald Velvet (`#1D4F2E → #0D2B17 → #041108`) + Obsidian Gold Velvet (`#3B2306 → #1A0E03 → #070301`) + Bright Champagne Gold (`#FFFFFF / #FFF4CC / #F8D474`).
-- **Act 1 (0.0–5.0s)**: Full-frame Imperial Emerald Velvet filled with **42 large specular-rim creamy gold bokeh orbs**, **24 bold 6-pointed dendritic gold snowflakes** (`r=22..76*S`), 200 diamond stardust motes, a **luminous 3-pass glowing filament Christmas tree** (graceful spiral/ribbon boughs + dazzling 8-point apex star) + **4 swaying suspended filigree baubles** in upper `y=0.02..0.46`, with luminous champagne-gold `TextObject` cleanly below.
+- **Act 1 (0.0–5.0s)**: Full-frame Imperial Emerald Velvet filled with **42 large specular-rim creamy gold bokeh orbs**, **24 bold 6-pointed dendritic gold snowflakes** (`r=22..76*S`), 200 diamond stardust motes, a **luminous 3-pass glowing filament Christmas tree** (graceful spiral/ribbon boughs + dazzling 8-point apex star) + **4 swaying suspended filigree baubles** in upper `y=0.02..0.46`, with luminous champagne-gold editorial typography cleanly below.
 - **Act 2 (5.0–10.5s)**: `luma_fade` into Obsidian Black-Gold with **4–5 giant cascading golden willow fireworks** (`maxRadius=280..430*S`, 64–84 gravity-curved rays rendered as **beaded glittering spark chains + tapered golden trails**, NEVER spider-web lines!), **45 large bokeh orbs**, **28 bold gold snowflakes**, and editable 2-line holiday wish.
 - **Act 3 (10.5–16.0s)**: `dip_to_white` into twin upper-corner giant willow firework cascades, horizontal champagne flare, golden filigree divider, and embossed hero champagne-gold `MERRY CHRISTMAS & HAPPY 2027` + `Caveat` sign-off.
 - **Native Post-Processing**: `set_post_process(preset_id="cinema_anamorphic", bloom=0.30, bloom_threshold=0.74, anamorphic_streak=0.24, anamorphic_tint="#FFE39E", halation=0.22, grain=0.07, vignette=0.18, caption_scope="exempt_captions")` + optional subtle `set_color_grade(scope="composition", s_curve=0.08)`.
@@ -138,7 +138,7 @@ Build graphic acts as first-class **`ProgramObject`** clips via `insert_program(
 
 ### Route 4 — Royal Crimson Velvet & Pine Garland *(Classic European 4K Holiday Card · 16s · 3 Acts)*
 **Palette**: Royal Crimson Velvet (`#C91532 → #82091C → #34020B`) + Winter Sapphire Night (`#1E5B9E → #0D2A52 → #051024`) + Pine Greens (`#0A2412 / #164222 / #266434 / #3E8749`) + Satin Crimson Ribbon (`#E31E3C / #B00D25 / #690514`) + Champagne Gold (`#FCE292`).
-- **Act 1 (0.0–5.0s)**: Ruby-crimson velvet framed along outer 12–14% perimeter by **55+ dense procedural pine boughs** (30+ tapered needles each), glossy crimson holly berry clusters, and **40 twinkling warm fairy lights**, plus **32 specular-rim bokeh orbs** & **22 bold ivory-gold snowflakes** around the opening `TextObject`.
+- **Act 1 (0.0–5.0s)**: Ruby-crimson velvet framed along outer 12–14% perimeter by **55+ dense procedural pine boughs** (30+ tapered needles each), glossy crimson holly berry clusters, and **40 twinkling warm fairy lights**, plus **32 specular-rim bokeh orbs** & **22 bold ivory-gold snowflakes** around the opening headline typography.
 - **Act 2 (5.0–10.5s)**: `luma_fade` into Winter Sapphire Night Sky with glowing full moon, dazzling white-gold anamorphic lens flare, snowy evergreen hills, and a sleek **Santa & 4-reindeer sleigh silhouette** gliding across the moon trailing stardust above the editable English wish.
 - **Act 3 (10.5–16.0s)**: `dip_to_white` back into Royal Crimson Velvet + Pine Garland + twin radiant 8-point starbursts framing an **animated 3D-shaded folded crimson satin ribbon banner** (gold-stitched dashed trim & swallowtail ends) synced precisely to `Caveat` `"Merry"`, crisp white `Playfair Display` `"Christmas"`, tracked gold `"& HAPPY 2027"`, and `Caveat` sign-off.
 - **Native Post-Processing**: `set_post_process(preset_id="cinema_anamorphic", bloom=0.24, bloom_threshold=0.76, anamorphic_streak=0.14, anamorphic_tint="#FCE292", halation=0.20, grain=0.06, vignette=0.16, caption_scope="exempt_captions")` + optional subtle `set_color_grade(scope="composition", s_curve=0.08)`.
@@ -147,16 +147,11 @@ Build graphic acts as first-class **`ProgramObject`** clips via `insert_program(
 
 ## 3. Exact Schema Discipline, Typography & Self-Review
 
-### Strict `insert_text`, `set_color_grade` & `set_post_process` Schema Rules (Zero 422 Retries)
-- **Strict Hex Rule**: `fill_gradient.colors`, `strokes[].color`, `shadows[].color`, `anamorphic_tint` MUST be 6-digit `#RRGGBB` hex (NEVER `rgba(...)`). Control each stroke and shadow with its own `opacity` from 0 to 1 (defaults 1 and 0.5 respectively). Avoid boxed presets (`glass`, `subtitle_box`, `label_strip`) on luxury/editorial titles.
-- **Strict `letter_spacing` Unit**: Always in **`em` units**, valid range **`[-0.2, 0.5]`** (e.g. `0.22` for tracked caps—NEVER pixels like `4.0`!).
-- **Strict Newline Rule**: Never emit literal `\\n` in `insert_text`; use an actual newline or separate stacked `TextObject` clips.
-- **Luminous Champagne Gold Hero Lockup** *(bright-only stops—NEVER dark brown `#8C5410` or thick dark stroke which turn type dark bronze!)*:
-  - `font_id`: `"playfair-display"` (`weight: 800`) or `"bebas-neue"` (bold `2027` numerals).
-  - `fill_gradient`: `{"angle": 175, "colors": ["#FFFFFF", "#FFF5CC", "#FADF84", "#E6B442", "#FFF2BF"]}`
-  - `strokes`: `[{"color": "#F7D47A", "width": 0.6, "opacity": 0.65}]` (or `[]` for no outline)
-  - `shadows`: `[{"color": "#1A0D02", "offset": [0, 4], "blur": 12, "opacity": 0.4}, {"color": "#F5C24C", "offset": [0, 0], "blur": 26, "opacity": 0.22}]`
-  - `motion`: `{"unit": "character", "effect": "clip_rise", "duration_frames": 18, "stagger_frames": 2}`
+### Strict `set_subtitles`, `set_color_grade` & `set_post_process` Schema Rules (Zero 422 Retries)
+- **Strict Hex Rule**: `anamorphic_tint`, `color`, `highlight_color`, `background` MUST be 6-digit `#RRGGBB` hex (NEVER `rgba(...)`). Avoid heavy boxed presets on luxury/editorial titles.
+- **Strict Newline Rule**: Never emit literal `\\n` in subtitle lines or HTML title strings; use real newlines or separate HTML elements.
+- **Luminous Champagne Gold Hero Lockup** *(bright-only CSS stops in `ProgramObject`—NEVER dark brown `#8C5410` or thick dark stroke which turn type dark bronze!)*:
+  - Font: `Playfair Display` (`font-weight: 800`) or `Bebas Neue` (bold `2027` numerals), with linear-gradient `#FFFFFF → #FFF5CC → #FADF84 → #E6B442 → #FFF2BF` (`background-clip: text`), soft dark drop shadow `0 4px 12px rgba(26,13,2,0.4)` + warm golden aura `0 0 26px rgba(245,194,76,0.22)`.
 - **Post-Processing Safety Rule**: On bright archival paper acts (`surface_texture="warm_paper"`), ALWAYS keep `bloom=0.0` so cream paper never washes out; reserve `bloom` (`0.18–0.34`, `bloom_threshold=0.74`) and `anamorphic_streak` (`0.18–0.28`) for dark jewel-tone candlelight/gala acts or 35mm film montages!
 
 ### Audio Pairing & Independent Director Review (`review_video`, 1–2 Passes Max)

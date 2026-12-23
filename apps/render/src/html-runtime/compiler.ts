@@ -96,11 +96,14 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   for (const c of clips) {
     const obj = c.object;
     if (obj.kind === "image" && !c.source) throw new Error("Missing media source for "+c.clip_id);
-    if (obj.kind === "text" && !spec.fonts.some(f => f.font_id === obj.style.font.font_id && f.font_set_digest === obj.style.font.digest))
-      throw new Error("Missing pinned font set for "+c.clip_id);
-    for (const a of c.animations) if (a.target_object_id !== obj.object_id ||
-        a.target_text_part_id !== null && (obj.kind !== "text" || !obj.parts.some(p => p.part_id === a.target_text_part_id)))
-      throw new Error("Animation targets an unknown object or text part: "+a.animation_id);
+    for (const a of c.animations) if (a.target_object_id !== obj.object_id || a.target_text_part_id !== null)
+      throw new Error("Animation targets an unknown object: "+a.animation_id);
+  }
+  if (spec.subtitles) {
+    const sf = spec.subtitles.style.font;
+    if (!spec.fonts.some(f => f.font_id === sf.font_id && f.font_set_digest === sf.digest)) {
+      throw new Error("Missing pinned font set for subtitles");
+    }
   }
   const assets = new Map<string, string>();
   await fs.mkdir(path.join(directory, "assets", "programs"), { recursive: true });

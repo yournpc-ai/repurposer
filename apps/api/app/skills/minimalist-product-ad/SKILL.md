@@ -19,6 +19,6 @@ metadata:
 
 **停帧即海报，一幕一舞台。** 拒绝把整支片子做成同一种「左字右卡」的幻灯片翻页——每一幕按叙事重心自由发明最有张力的舞台构图与动势转场（居中满屏宣言、全画幅动态排印、高能数据/UI 交互舞台、对称 Bento 网格、画中画因果同框、明暗章节翻转或特写推拉皆可）。纯文字主张、大数字与品牌落版自然占据画布重心，不偏缩一侧留出半屏空洞。
 
-**媒介自由，质感至上。** 原生图层（`insert_visual` / `insert_text` / `set_camera` / `set_mask` / `animate_object`）与统一 HTML 舞台 `insert_program`（DOM/CSS/Tailwind v4 `@theme`/SVG/D3/Canvas2D/WebGL Three.js 场景舞台或局部组件，均可原生嵌入 `asset_ids` 真图与 `video_slots` 60fps 帧同步真视频）完全平等、按画面需要自由混排；旁白驱动的产品片可并行加载 `narration-and-evidence-craft` 统一 J/L-Cut、蒙版转场、逐拍揭示、Tailwind v4 `@theme` 舞台与独立封面 PNG。
+**媒介自由，质感至上。** 原生图层（`insert_visual` / `set_subtitles` / `set_camera` / `set_mask` / `animate_object`）与统一 HTML 舞台 `insert_program`（DOM/CSS/Tailwind v4 `@theme`/SVG/D3/Canvas2D/WebGL Three.js 场景舞台、标题排印或局部组件，均可原生嵌入 `asset_ids` 真图与 `video_slots` 60fps 帧同步真视频）完全平等、按画面需要自由混排；旁白驱动的产品片可并行加载 `narration-and-evidence-craft` 统一 J/L-Cut、蒙版转场、逐拍揭示、Tailwind v4 `@theme` 舞台与独立封面 PNG。
 
 **克制声效与锐利画面。** 声音落在关键动作与转折上（留白本身也是力量）；极简白底、SaaS 界面与数据表守住 1px 锐度，不叠浑浊滤镜。

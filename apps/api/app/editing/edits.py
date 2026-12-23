@@ -52,10 +52,9 @@ from app.editing.schemas import (
     Object,
     Scene,
     SourceBinding,
-    SourceCaptionDerivation,
     SourceTimePoint,
     SpeechObject,
-    TextObject,
+    SubtitleTrack,
     TimeRange,
     Track,
     Transition,
@@ -65,10 +64,6 @@ from app.editing.schemas import (
 
 class EditError(ValueError):
     """One op of the batch failed to apply; the whole batch is rejected."""
-
-
-class TextAnimationTargetLost(EditError):
-    """The replacement has too few text parts for the existing animation."""
 
 
 class SetSettings(BaseModel):
@@ -83,6 +78,13 @@ class SetCamera(BaseModel):
 
     op: Literal["set_camera"]
     camera: CameraTrack | None
+
+
+class SetSubtitles(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["set_subtitles"]
+    subtitles: SubtitleTrack | None
 
 
 class BindSource(BaseModel):
@@ -500,6 +502,7 @@ def apply_entity_writes(
 Op = Annotated[
     SetSettings
     | SetCamera
+    | SetSubtitles
     | TemporalEdit
     | BindSource
     | UnbindSource
@@ -533,51 +536,6 @@ def _find_clip(content: CompositionContent, clip_id: str) -> Clip:
             if clip.clip_id == clip_id:
                 return clip
     raise EditError(f"clip {clip_id} does not exist")
-
-
-def replace_text_ops(clip: Clip, text: str) -> list[Op]:
-    """Replace one native Text Clip while preserving its animation targets."""
-    if not isinstance(clip.object, TextObject) or (
-        clip.object.caption is not None
-        and not isinstance(clip.object.caption, SourceCaptionDerivation)
-    ):
-        raise EditError("set_text supports native Text Clips and upload-ASR captions")
-    if clip.object.text == text:
-        return []
-    if clip.object.spans:
-        raise EditError("Replace the text and its rich text spans together in the clip object.")
-    return [
-        UpdateClip(
-            op="update_clip",
-            clip_id=clip.clip_id,
-            object=clip.object.model_copy(update={"text": text}),
-            animations=remap_text_animations(clip.object.text, text, clip.animations),
-        )
-    ]
-
-
-
-def remap_text_animations(original: str, text: str, animations: list[Animation]) -> list[Animation]:
-    from app.editing.animation import derive_text_parts
-
-    animations = copy.deepcopy(animations)
-    for animation in animations:
-        target = animation.text_part
-        if target is None:
-            continue
-        previous = derive_text_parts(original, target.kind)
-        following = derive_text_parts(text, target.kind)
-        positions = {part.part_id: index for index, part in enumerate(previous)}
-        indexes = [positions.get(part_id) for part_id in target.part_ids]
-        if any(index is None or index >= len(following) for index in indexes):
-            raise TextAnimationTargetLost(
-                "the new text no longer contains the animated text parts; "
-                "apply a preset after changing it"
-            )
-        animation.text_part = target.model_copy(
-            update={"part_ids": [following[index].part_id for index in indexes]}
-        )
-    return animations
 
 
 def _find_scene(content: CompositionContent, scene_id: str) -> Scene:
@@ -614,6 +572,8 @@ def apply_op_in_place(content: CompositionContent, op: Op, bound_digests: dict[U
         _apply_temporal_in_place(content, op)
     elif isinstance(op, SetCamera):
         content.camera = copy.deepcopy(op.camera)
+    elif isinstance(op, SetSubtitles):
+        content.timeline.subtitles = copy.deepcopy(op.subtitles)
     elif isinstance(op, SetSettings):
         if content.settings != op.settings:
             for scene in content.scenes:
@@ -685,10 +645,7 @@ def apply_op_in_place(content: CompositionContent, op: Op, bound_digests: dict[U
             t for t in content.timeline.tracks if t.track_id != op.track_id
         ]
     elif isinstance(op, AddClip):
-        is_non_visual_or_caption = isinstance(op.clip.object, (AudioObject, SpeechObject)) or (
-            isinstance(op.clip.object, TextObject) and op.clip.object.caption is not None
-        )
-        if not is_non_visual_or_caption:
+        if not isinstance(op.clip.object, (AudioObject, SpeechObject)):
             _invalidate_visual_description(content, op.clip.scene_id)
         _find_track(content, op.track_id).clips.append(copy.deepcopy(op.clip))
     elif isinstance(op, UpdateClip):
@@ -697,15 +654,7 @@ def apply_op_in_place(content: CompositionContent, op: Op, bound_digests: dict[U
         audio_only = isinstance(clip.object, (AudioObject, SpeechObject)) and (
             op.object is None or isinstance(op.object, (AudioObject, SpeechObject))
         )
-        caption_only = (
-            isinstance(clip.object, TextObject)
-            and clip.object.caption is not None
-            and (
-                op.object is None
-                or (isinstance(op.object, TextObject) and op.object.caption is not None)
-            )
-        )
-        if not audio_only and not caption_only and op.model_fields_set & {"range", "scene_id", "source", "object", "animations", "primitives", "playback_rate", "source_time_curve", "parent_clip_id", "velocity_blur"}:
+        if not audio_only and op.model_fields_set & {"range", "scene_id", "source", "object", "animations", "primitives", "playback_rate", "source_time_curve", "parent_clip_id", "velocity_blur"}:
             _invalidate_visual_description(content, old_scene_id)
         if "range" in op.model_fields_set and op.range is not None:
             clip.range = op.range

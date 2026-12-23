@@ -1,7 +1,7 @@
 # 2027 顶级 AI 剪辑架构演进：退役 `TextObject` → 一等 `SubtitleTrack` 与底座提效（Milestone 1 施工合同）
 
-> **状态**：已拍板待施工（`APPROVED` · 2026-12-23）  
-> **前置基线**：`main @ 658b6c4c+`（已落地按 Step 汇报门控、1M DeepSeek 上下文、按需批量 `load_audio_profiles`、负余额结算与立即中断、独立工具计时、双语逐词对齐首版）  
+> **状态**：Milestone 1 已完成并经真实 Chat 端到端出片验收（`DONE` · 2026-12-23，验收项目 `c583d95f-ee70-476a-8e0f-a3e4186cae9b` / Output `cae21009-96a3-535c-a662-6a306099dab3`，EBUR128 `-16.0 LUFS` / `-1.9 dBFS` True Peak）  
+> **前置基线**：`main @ 2afacccb`（已落地按 Step 汇报门控、1M DeepSeek 上下文、按需批量 `load_audio_profiles`、负余额结算与立即中断、独立工具计时）  
 > **原则**：**不破不立、不背历史草稿兼容包袱、零 Prompt 禁令、正交原语 + 确定性下限 + 无限代码上限**。
 
 ---

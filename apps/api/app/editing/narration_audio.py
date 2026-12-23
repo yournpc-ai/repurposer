@@ -1,28 +1,26 @@
-"""Ordinary dialogue audio and native captions from a fixed narration word axis."""
+"""Dialogue audio placement and unified multi-clip word-axis subtitle alignment."""
 from __future__ import annotations
 
 from difflib import SequenceMatcher
-from fractions import Fraction
 import re
-from typing import Any
+from typing import Any, Sequence
 from uuid import UUID
 
-from app.editing.alignment import NarrationPayload, clip_time_at_source_tick, narration_words, project_word_timings
+from app.editing.alignment import NarrationPayload, clip_time_at_source_tick, project_word_timings
 from app.editing.caption_timing import chunk_timed_words, detect_text_language, format_caption_punctuation
 from app.editing.edits import AddClip, AddTrack, BindSource, Op
 from app.editing.schemas import (
     AudioObject,
-    CaptionDerivation,
     Clip,
     CompositionContent,
     NarrationAlignmentRef,
-    SourceCaptionDerivation,
     SpeechObject,
+    SubtitleCue,
+    SubtitleWord,
     TimeRange,
-    speech_text_digest,
     Track,
 )
-from app.editing.timing import SOURCE_TIMEBASE, output_ticks_to_source_ticks, seconds_to_ticks, source_ticks_to_output_ticks
+from app.editing.timing import SOURCE_TIMEBASE, output_ticks_to_source_ticks, source_ticks_to_output_ticks
 
 _SMALL_NUMBER_WORDS: dict[str, str] = {
     "0": "zero", "1": "one", "2": "two", "3": "three", "4": "four",
@@ -32,163 +30,156 @@ _SMALL_NUMBER_WORDS: dict[str, str] = {
     "18": "eighteen", "19": "nineteen", "20": "twenty",
 }
 _ALIGN_TOKEN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]|[a-z0-9]+|[^\W\d_]+", re.UNICODE)
+_INLINE_HIGHLIGHT_RE = re.compile(r"\*\*([^*]+)\*\*")
+
+
+def strip_inline_highlight(text: str) -> str:
+    """Strip inline **keyword** emphasis markers without changing underlying words."""
+    return _INLINE_HIGHLIGHT_RE.sub(r"\1", text)
 
 
 def _tokenize_for_alignment(text: str) -> list[str]:
-    """Tokenize spoken or caption text into normalized Latin words, CJK chars, and small numbers."""
-    lowered = re.sub(r"(?<=\w)['’](?=\w)", "", text.lower())
+    """Tokenize spoken or subtitle text into normalized Latin words, CJK chars, and small numbers."""
+    plain = strip_inline_highlight(text)
+    lowered = re.sub(r"(?<=\w)['’](?=\w)", "", plain.lower())
     return [_SMALL_NUMBER_WORDS.get(tok, tok) for tok in _ALIGN_TOKEN_RE.findall(lowered)]
 
 
-def _output_tick_to_clamped_source_tick(clip: Clip, output_tick: int, timebase: int) -> int:
-    """Inverse of clip_time_at_source_tick, clamped inside the clip's source_range."""
-    window = clip.source.source_range
-    if isinstance(clip.object, SpeechObject):
-        delta_out = max(0, output_tick - clip.range.start)
-        src = window.start + output_ticks_to_source_ticks(delta_out, timebase)
-    else:
-        delta_out = max(0, output_tick - clip.range.start)
-        src_delta = round(Fraction(delta_out * SOURCE_TIMEBASE, timebase) * Fraction(str(clip.playback_rate)))
-        src = window.start + src_delta
-    return max(window.start, min(window.end, int(src)))
-
-
-def _align_word_timings_to_display(
-    tokens: list[dict[str, Any]],
-    display_text: str,
+def _extract_timeline_words(
+    clip: Clip,
+    ruler: dict[str, Any],
     *,
-    start: int,
     timebase: int,
-    language: str,
 ) -> list[dict[str, Any]]:
-    """Map acoustic word edges onto character offsets in the broadcast-formatted caption."""
-    timings: list[dict[str, Any]] = []
-    cursor = 0
-    length = len(display_text)
-    for word in tokens:
-        cleaned_tok = format_caption_punctuation(word["text"], language=language).strip()
-        if not cleaned_tok:
-            continue
-        while cursor < length and display_text[cursor].isspace():
-            cursor += 1
-        at = display_text.find(cleaned_tok, cursor)
-        if at < 0:
-            lowered_display = display_text.lower()
-            lowered_tok = cleaned_tok.lower()
-            if len(lowered_display) == length and len(lowered_tok) == len(cleaned_tok):
-                at = lowered_display.find(lowered_tok, cursor)
-        if at >= 0:
-            t_start, t_end = at, at + len(cleaned_tok)
-        else:
-            visible = [ch for ch in cleaned_tok if not ch.isspace()]
-            first_pos: int | None = None
-            scan = cursor
-            for ch in visible:
-                pos = display_text.find(ch, scan)
-                if pos < 0:
-                    first_pos = None
-                    break
-                if first_pos is None:
-                    first_pos = pos
-                scan = pos + 1
-            if first_pos is None:
+    """Project a single dialogue clip's ruler sentences into absolute timeline seconds."""
+    clip_start_s = float(clip.range.start) / float(timebase)
+    clip_end_s = float(clip.range.end) / float(timebase)
+    out: list[dict[str, Any]] = []
+    for sentence in ruler.get("sentences") or []:
+        for w in sentence.get("words") or []:
+            txt = str(w.get("text") or "").strip()
+            if not txt:
                 continue
-            t_start, t_end = first_pos, scan
-        cursor = t_end
-        timings.append({
-            "start_s": (seconds_to_ticks(word["start_s"], timebase) - start) / timebase,
-            "end_s": (seconds_to_ticks(word["end_s"], timebase) - start) / timebase,
-            "text_start": t_start,
-            "text_end": t_end,
-        })
-    return timings
-
-
-def aligned_caption_cues(
-    clip: Clip, ruler: dict, *, timebase: int, alignment=None, portrait: bool = False,
-) -> list[dict]:
-    """Create native subtitle cues from the same absolute word edges exposed to the editor."""
-    cues = []
-    chunk_kwargs = (
-        {"max_chars": 24, "max_words": 4, "max_cjk_chars": 11, "verbatim": True}
-        if portrait
-        else {"verbatim": True}
-    )
-    for sentence in ruler["sentences"]:
-        words = sentence["words"]
-        first = 0
-        # Keep long acoustic gaps clear even inside one grammatical sentence.
-        boundaries = [i for i in range(1, len(words)) if words[i]["gap_before_s"] >= 1.0]
-        for boundary in [*boundaries, len(words)]:
-            for phrase in chunk_timed_words(words[first:boundary], **chunk_kwargs):
-                count = len(phrase.word_timings)
-                tokens = words[first:first + count]
-                first += count
-                raw = "".join(w["text"] for w in tokens)
-                leading = len(raw) - len(raw.lstrip())
-                text_start = tokens[0]["text_offset"] + leading
-                start = seconds_to_ticks(tokens[0]["start_s"], timebase)
-                end = seconds_to_ticks(max(w["end_s"] for w in tokens), timebase)
-                lang = detect_text_language(phrase.text)
-                display_text = format_caption_punctuation(phrase.text, language=lang)
-                if end <= start or not display_text:
+            if not isinstance(clip.object, SpeechObject) and clip.source and clip.source.source_range:
+                win = clip.source.source_range
+                src_s = int(w.get("source_start_tick", win.start))
+                src_e = int(w.get("source_end_tick", src_s))
+                if src_e <= win.start or src_s >= win.end:
                     continue
-                common = dict(
-                    alignment=alignment.algorithm if alignment else "faster-whisper-source-v1",
-                    narration_alignment_id=alignment.id if alignment else None,
-                    narration_content_digest=alignment.content_digest if alignment else None,
-                    sentence_id=sentence["sentence_id"],
-                )
-                if isinstance(clip.object, SpeechObject):
-                    whole = phrase.text == clip.object.text and (start, end) == (clip.range.start, clip.range.end)
-                    derivation = CaptionDerivation(
-                        **common, speech_object_id=clip.object.object_id,
-                        source_text_digest=speech_text_digest(clip.object.text),
-                        text_start=None if whole else text_start,
-                        text_end=None if whole else text_start + len(phrase.text),
-                    )
-                else:
-                    derivation = SourceCaptionDerivation(
-                        **common, snapshot_id=clip.source.snapshot_id, snapshot_digest=clip.source.snapshot_digest,
-                        source_range=TimeRange(start=tokens[0]["source_start_tick"],
-                                               end=max(w["source_end_tick"] for w in tokens)),
-                        source_text_digest=speech_text_digest(display_text),
-                    )
-                timings = _align_word_timings_to_display(
-                    tokens, display_text, start=start, timebase=timebase, language=lang,
-                )
-                cues.append({"sentence_id": sentence["sentence_id"], "text": display_text, "output_start": start,
-                             "output_end": end, "caption": derivation, "word_timings": timings})
-    return cues
+                src_s = max(win.start, min(win.end, src_s))
+                src_e = max(src_s, min(win.end, src_e))
+                start_s = float(clip_time_at_source_tick(clip, src_s, timebase)) / float(timebase)
+                end_s = float(clip_time_at_source_tick(clip, src_e, timebase)) / float(timebase)
+            else:
+                start_s = float(w.get("start_s", clip_start_s))
+                end_s = float(w.get("end_s", start_s))
+            start_s = max(clip_start_s, min(clip_end_s, start_s))
+            end_s = max(start_s, min(clip_end_s, end_s))
+            if end_s <= start_s:
+                end_s = min(clip_end_s, start_s + 0.04)
+            if end_s > start_s:
+                out.append({"text": txt, "start_s": round(start_s, 4), "end_s": round(end_s, 4)})
+    return out
 
 
-def align_custom_caption_lines(
-    clip: Clip, ruler: dict, lines: list[Any], *, timebase: int, alignment=None,
-) -> list[dict]:
-    """Align director-segmented or bilingual caption lines monotonically to a clip's measured word axis."""
-    flat_words: list[tuple[str, dict[str, Any]]] = []
+def align_subtitle_cues_across_dialogue(
+    dialogue_rulers: Sequence[tuple[Clip, dict[str, Any]]],
+    *,
+    timebase: int,
+    lines: Sequence[str] | None = None,
+    portrait: bool = False,
+) -> list[SubtitleCue]:
+    """Build strictly monotonic, non-overlapping SubtitleCues aligned across 1..N dialogue clips.
+
+    - When ``lines`` is omitted, automatically chunks the unified word axis into crisp cues.
+    - When ``lines`` is provided (single-line or bilingual ``EN\\n中文`` with optional ``**keyword**``),
+      aligns each line's primary line monotonically against the unified word axis via SequenceMatcher,
+      interpolates any unmatched spans proportionally, preserves ``**keyword**`` in ``cue.text``,
+      and attaches real line-1 ``words`` for optional karaoke highlighting.
+    """
+    ordered = sorted(dialogue_rulers, key=lambda pair: (pair[0].range.start, pair[0].clip_id))
+    unified_words: list[dict[str, Any]] = []
+    for clip, ruler in ordered:
+        unified_words.extend(_extract_timeline_words(clip, ruler, timebase=timebase))
+    unified_words.sort(key=lambda w: (w["start_s"], w["end_s"]))
+
+    if not unified_words:
+        raise ValueError("Dialogue clips have no word timings available for subtitle alignment.")
+
+    global_start_s = unified_words[0]["start_s"]
+    global_end_s = max(w["end_s"] for w in unified_words)
+
+    if lines is None:
+        raw_text = " ".join(w["text"] for w in unified_words)
+        language = detect_text_language(raw_text)
+        phrases = chunk_timed_words(
+            unified_words,
+            language=language,
+            max_chars=28 if portrait else 42,
+            max_words=5 if portrait else 8,
+            max_cjk_chars=11 if portrait else 19,
+        )
+        cues: list[SubtitleCue] = []
+        prev_end = 0.0
+        cursor = 0
+        for idx, phrase in enumerate(phrases):
+            count = len(phrase.word_timings)
+            if count <= 0:
+                continue
+            chunk_words = unified_words[cursor : cursor + count]
+            cursor += count
+            if not chunk_words:
+                continue
+            s_val = max(prev_end, round(float(chunk_words[0]["start_s"]), 4))
+            e_val = round(max(float(w["end_s"]) for w in chunk_words), 4)
+            if e_val <= s_val:
+                e_val = round(s_val + 0.05, 4)
+            raw_chunk = str(phrase.text or "").strip()
+            displayed = (format_caption_punctuation(raw_chunk) or raw_chunk).strip()
+            if not displayed:
+                continue
+            sub_words = [
+                SubtitleWord(
+                    text=(format_caption_punctuation(str(w["text"]).strip()) or str(w["text"]).strip()),
+                    start_s=max(s_val, round(float(w["start_s"]), 4)),
+                    end_s=max(s_val, min(e_val, round(float(w["end_s"]), 4))),
+                )
+                for w in chunk_words
+                if str(w.get("text") or "").strip()
+            ]
+            cues.append(
+                SubtitleCue(
+                    cue_id=f"sub_{idx + 1:03d}",
+                    start_s=s_val,
+                    end_s=e_val,
+                    text=displayed,
+                    words=sub_words or None,
+                )
+            )
+            prev_end = e_val
+        if not cues:
+            raise ValueError("Auto subtitle chunking produced zero cues.")
+        return cues
+
+    cleaned_lines = [line.strip() for line in lines if isinstance(line, str) and line.strip()]
+    if not cleaned_lines:
+        raise ValueError("lines must contain at least one non-empty subtitle line.")
+
     flat_tokens: list[tuple[str, int]] = []
-    for sentence in ruler["sentences"]:
-        sid = sentence["sentence_id"]
-        for word in sentence["words"]:
-            word_idx = len(flat_words)
-            flat_words.append((sid, word))
-            for tok in _tokenize_for_alignment(word["text"]):
-                flat_tokens.append((tok, word_idx))
-    if not flat_words:
-        raise ValueError("Audio clip has no timed words to align custom caption lines.")
+    for wi, w in enumerate(unified_words):
+        for tok in _tokenize_for_alignment(w["text"]):
+            flat_tokens.append((tok, wi))
 
     primary_lines: list[str] = []
     line_tokens: list[tuple[str, int]] = []
-    for line_idx, line in enumerate(lines):
-        raw_text = line.text
-        first_line = raw_text.splitlines()[0].strip() if raw_text else ""
-        primary = first_line or raw_text.strip()
+    for li, raw_line in enumerate(cleaned_lines):
+        first_line = raw_line.splitlines()[0].strip() if raw_line else ""
+        primary = first_line or raw_line.strip()
         primary_lines.append(primary)
         for tok in _tokenize_for_alignment(primary):
-            line_tokens.append((tok, line_idx))
+            line_tokens.append((tok, li))
 
-    matched_word_idxs: list[list[int]] = [[] for _ in lines]
+    matched_word_idxs: list[list[int]] = [[] for _ in cleaned_lines]
     if line_tokens and flat_tokens:
         sm = SequenceMatcher(
             None,
@@ -204,8 +195,7 @@ def align_custom_caption_lines(
                 wi = flat_tokens[bj + offset][1]
                 matched_word_idxs[li].append(wi)
 
-    # Convert matched word sets into strictly monotonic, non-overlapping [start_idx, end_idx] slices.
-    slices: list[tuple[int, int] | None] = [None] * len(lines)
+    slices: list[tuple[int, int] | None] = [None] * len(cleaned_lines)
     prev_end_idx = -1
     for i, idxs in enumerate(matched_word_idxs):
         if not idxs:
@@ -219,163 +209,75 @@ def align_custom_caption_lines(
         slices[i] = (s_idx, e_idx)
         prev_end_idx = e_idx
 
-    # Compute initial [start, end] output tick bounds for matched lines.
-    clip_start = clip.range.start
-    clip_end = clip.range.end
-    starts: list[int | None] = [None] * len(lines)
-    ends: list[int | None] = [None] * len(lines)
+    starts: list[float | None] = [None] * len(cleaned_lines)
+    ends: list[float | None] = [None] * len(cleaned_lines)
     for i, slc in enumerate(slices):
         if slc is None:
             continue
         s_idx, e_idx = slc
-        tokens = [flat_words[k][1] for k in range(s_idx, e_idx + 1)]
-        if not isinstance(clip.object, SpeechObject) and clip.source and clip.source.source_range:
-            win = clip.source.source_range
-            src_s = max(win.start, min(win.end, tokens[0]["source_start_tick"]))
-            src_e = max(src_s, min(win.end, max(w["source_end_tick"] for w in tokens)))
-            out_s = clip_time_at_source_tick(clip, src_s, timebase)
-            out_e = clip_time_at_source_tick(clip, src_e, timebase)
-        else:
-            out_s = max(clip_start, min(clip_end, seconds_to_ticks(tokens[0]["start_s"], timebase)))
-            out_e = max(out_s, min(clip_end, seconds_to_ticks(max(w["end_s"] for w in tokens), timebase)))
+        out_s = unified_words[s_idx]["start_s"]
+        out_e = max(unified_words[k]["end_s"] for k in range(s_idx, e_idx + 1))
         if out_e > out_s:
             starts[i] = out_s
             ends[i] = out_e
         else:
             slices[i] = None
 
-    # Interpolate any unmatched lines proportionally between nearest matched neighbors.
+    # Interpolate unmatched lines proportionally between nearest matched neighbors.
     i = 0
-    while i < len(lines):
+    while i < len(cleaned_lines):
         if starts[i] is not None:
             i += 1
             continue
         run_end = i
-        while run_end + 1 < len(lines) and starts[run_end + 1] is None:
+        while run_end + 1 < len(cleaned_lines) and starts[run_end + 1] is None:
             run_end += 1
-        left = ends[i - 1] if i > 0 and ends[i - 1] is not None else clip_start
-        right = starts[run_end + 1] if run_end + 1 < len(lines) and starts[run_end + 1] is not None else clip_end
+        left = ends[i - 1] if i > 0 and ends[i - 1] is not None else global_start_s
+        right = starts[run_end + 1] if run_end + 1 < len(cleaned_lines) and starts[run_end + 1] is not None else global_end_s
         if right <= left:
-            # Degenerate zero-gap region: ensure a minimal valid sequential window within the clip bounds.
-            count = run_end - i + 1
-            right = min(clip_end, left + count)
-            if right - left < count:
-                left = max(clip_start, right - count)
-        weights = [max(1, len(primary_lines[k])) for k in range(i, run_end + 1)]
+            right = max(global_end_s, left + 0.1 * (run_end - i + 1))
+        weights = [max(1, len(strip_inline_highlight(primary_lines[k]))) for k in range(i, run_end + 1)]
         total_w = sum(weights)
         span = right - left
         cursor = left
-        for offset, w in enumerate(weights):
+        for offset, _w in enumerate(weights):
             idx = i + offset
             is_last = offset == len(weights) - 1
-            seg_end = right if is_last else left + round(span * sum(weights[:offset + 1]) / total_w)
-            seg_end = max(cursor + 1, min(right, seg_end)) if span >= len(weights) else min(clip_end, cursor + 1)
+            seg_end = right if is_last else left + span * (sum(weights[: offset + 1]) / total_w)
+            seg_end = max(cursor + 0.05, min(right, seg_end)) if span >= 0.05 * len(weights) else cursor + 0.05
             starts[idx] = cursor
             ends[idx] = seg_end
             cursor = seg_end
         i = run_end + 1
 
-    # Final pass ensuring strict non-overlapping sequential ranges inside [clip_start, clip_end].
-    prev_out_end = clip_start
-    cues: list[dict] = []
-    for idx, line in enumerate(lines):
-        out_s = int(starts[idx] if starts[idx] is not None else prev_out_end)
-        out_e = int(ends[idx] if ends[idx] is not None else out_s + 1)
-        out_s = max(clip_start, prev_out_end, out_s)
-        out_e = min(clip_end, out_e)
+    cues: list[SubtitleCue] = []
+    prev_out_end = 0.0
+    for idx, raw_line in enumerate(cleaned_lines):
+        out_s = round(max(prev_out_end, starts[idx] if starts[idx] is not None else prev_out_end), 3)
+        out_e = round(ends[idx] if ends[idx] is not None else out_s + 0.2, 3)
         if out_e <= out_s:
-            out_e = min(clip_end, out_s + 1)
-            if out_e <= out_s:
-                out_s = max(clip_start, clip_end - 1)
-                out_e = clip_end
+            out_e = round(out_s + 0.05, 3)
         slc = slices[idx]
+        sub_words: list[SubtitleWord] | None = None
         if slc is not None:
             s_idx, e_idx = slc
-            matched_tokens = [flat_words[k][1] for k in range(s_idx, e_idx + 1)]
-            sentence_id = flat_words[s_idx][0]
-        else:
-            matched_tokens = []
-            sentence_id = flat_words[0][0]
-
-        common = dict(
-            alignment=alignment.algorithm if alignment else "faster-whisper-source-v1",
-            narration_alignment_id=alignment.id if alignment else None,
-            narration_content_digest=alignment.content_digest if alignment else None,
-            sentence_id=sentence_id,
+            sub_words = [
+                SubtitleWord(
+                    text=unified_words[k]["text"],
+                    start_s=max(out_s, round(unified_words[k]["start_s"], 3)),
+                    end_s=max(out_s, min(out_e, round(unified_words[k]["end_s"], 3))),
+                )
+                for k in range(s_idx, e_idx + 1)
+            ]
+        cues.append(
+            SubtitleCue(
+                cue_id=f"sub_{idx + 1:03d}",
+                start_s=out_s,
+                end_s=out_e,
+                text=raw_line,
+                words=sub_words,
+            )
         )
-        primary = primary_lines[idx]
-        if isinstance(clip.object, SpeechObject):
-            raw_joined = "".join(w["text"] for w in matched_tokens)
-            leading = len(raw_joined) - len(raw_joined.lstrip())
-            if matched_tokens:
-                text_start = matched_tokens[0]["text_offset"] + leading
-                text_end = text_start + len(raw_joined.strip())
-                if text_end <= text_start:
-                    text_start = None
-                    text_end = None
-            else:
-                text_start = None
-                text_end = None
-            whole = (
-                primary == clip.object.text
-                and (out_s, out_e) == (clip.range.start, clip.range.end)
-            )
-            exact_match = False
-            if whole:
-                exact_match = True
-            elif text_start is not None and text_end is not None and text_end <= len(clip.object.text):
-                expected_span = clip.object.text[text_start:text_end]
-                first_raw = line.text.split("\n", 1)[0]
-                allowed = {expected_span, format_caption_punctuation(expected_span)}
-                exact_match = line.text in allowed or first_raw in allowed
-            derivation = CaptionDerivation(
-                **common,
-                speech_object_id=clip.object.object_id,
-                source_text_digest=speech_text_digest(clip.object.text),
-                state="derived" if exact_match else "independent",
-                text_start=None if whole else text_start,
-                text_end=None if whole else text_end,
-            )
-        else:
-            win = clip.source.source_range
-            if matched_tokens:
-                src_s = max(win.start, min(win.end, matched_tokens[0]["source_start_tick"]))
-                src_e = max(src_s + 1, min(win.end, max(w["source_end_tick"] for w in matched_tokens)))
-            else:
-                src_s = _output_tick_to_clamped_source_tick(clip, out_s, timebase)
-                src_e = _output_tick_to_clamped_source_tick(clip, out_e, timebase)
-                if src_e <= src_s:
-                    src_e = min(win.end, src_s + 1)
-                    if src_e <= src_s:
-                        src_s = max(win.start, win.end - 1)
-                        src_e = win.end
-            out_s = clip_time_at_source_tick(clip, src_s, timebase)
-            out_e = clip_time_at_source_tick(clip, src_e, timebase)
-            if out_e <= out_s:
-                out_e = min(clip_end, out_s + 1)
-            derivation = SourceCaptionDerivation(
-                **common,
-                snapshot_id=clip.source.snapshot_id,
-                snapshot_digest=clip.source.snapshot_digest,
-                source_range=TimeRange(start=src_s, end=src_e),
-                source_text_digest=speech_text_digest(line.text),
-            )
-        timings = (
-            _align_word_timings_to_display(
-                matched_tokens, primary, start=out_s, timebase=timebase, language=detect_text_language(primary),
-            )
-            if matched_tokens
-            else []
-        )
-        cues.append({
-            "sentence_id": sentence_id,
-            "text": line.text,
-            "output_start": out_s,
-            "output_end": out_e,
-            "caption": derivation,
-            "word_timings": timings,
-            "spans": getattr(line, "spans", None),
-        })
         prev_out_end = out_e
     return cues
 
@@ -386,7 +288,7 @@ def aligned_dialogue_ops(
     gain_db: float = 0, captions: bool = False,
     fade_in_seconds: float | None = None, fade_out_seconds: float | None = None,
 ) -> list[Op]:
-    from app.editing.revisions import build_audio_gain_animation, insert_aligned_captions_ops
+    from app.editing.revisions import build_audio_gain_animation, set_subtitles_ops
 
     if alignment.audio_snapshot_id != snapshot_id or alignment.audio_digest != snapshot_digest:
         raise ValueError("Narration alignment and fixed audio snapshot differ.")
@@ -443,16 +345,12 @@ def aligned_dialogue_ops(
     ops.append(AddClip(op="add_clip", track_id="trk_dialogue", clip=clip))
     if captions:
         ruler = project_word_timings(clip, payload.sentences, timebase=rate)
-        cues = aligned_caption_cues(
-            clip,
-            ruler,
+        cues = align_subtitle_cues_across_dialogue(
+            [(clip, ruler)],
             timebase=rate,
-            alignment=alignment,
             portrait=content.settings.height > content.settings.width,
         )
         if cues:
-            caption_ops, _ = insert_aligned_captions_ops(
-                content, audio_clip=clip, cues=cues, id_prefix=clip_id.removeprefix("clp_"),
-            )
-            ops.extend(caption_ops)
+            sub_ops, _ = set_subtitles_ops(content, cues=cues)
+            ops.extend(sub_ops)
     return ops

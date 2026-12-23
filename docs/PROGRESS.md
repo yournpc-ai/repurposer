@@ -3,18 +3,19 @@
 
 Chat 历史与 SSE 已使用单一 TurnView。工作手记、两类问答、Stop 和刷新验证入口见 [Chat 架构](CHAT_ARCHITECTURE.md)。
 
-> 更新于 2026-12-23 晨，主分支开发基线为 `main`（含 `658b6c4c` 实拍演进与 2027 字幕层重构定案，生产 `sabma` 同步于 `b8af8e8b`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，最新 Milestone 1 施工合同见 [2027 字幕层重构与底座提效合同](tasks/subtitle-track-and-2027-editing-arch.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
+> 更新于 2026-12-23，主分支开发基线为 `main`（已完成 Milestone 1：顶层结构化 `SubtitleTrack` + 退役 `TextObject` + `acoustics.lufs` 校准修复 + 批量 `inspect_clip` + 阶梯式 `update_steps`，生产 `sabma` 同步于 `b8af8e8b`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，Milestone 1 施工与验收合同见 [2027 字幕层重构与底座提效合同](tasks/subtitle-track-and-2027-editing-arch.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
 
 ## 0. 当前里程碑与施工序列
 
-**2026-12-23 晨 · 真机实拍打磨收口（`658b6c4c`+）与 2027 顶级 AI 剪辑架构定案（Milestone 1 待开工）**
-- **已合入实拍修复与体验收口（`658b6c4c` + 本次提交）**：
+**2026-12-23 · Milestone 1 完工与真机端到端验收（`SubtitleTrack` 上线、彻底退役 `TextObject`、`acoustics.lufs` 校准闭环）**
+- **Milestone 1 已全栈交付并跑通 45s 竖屏 E2E 成片（详见 [2027 架构与字幕层重构合同](tasks/subtitle-track-and-2027-editing-arch.md)）**：
+  - **彻底退役 `TextObject` → 一等公民 `Timeline.subtitles`（`SubtitleTrack`）+ `set_subtitles` + `ctx.subtitles`**：全栈移除 `TextObject` / `insert_text` / `edit_text` / `CaptionDerivation` 与旧 `text-layer.ts` / `text-paint.ts`，升维为顶层唯一结构化字幕轨（1 份全局样式物理杜绝字号与位置漂移；`dark.glass` 解耦为圆角毛玻璃矩形 `box`，任意半透明底板正交启用 `backdrop-filter: blur(14px)`；`width: fit-content` 紧贴文字、区间 `[start_s, end_s)` 互斥零空框残留；`set_subtitles` 一次调用自动跨全部多段 dialogue 拼词轴对齐单/双语字幕与 `**关键词**` 高亮，第 2 行高亮自动加粗 `fontWeight=700` 保持全不透明度；`render_mode="program"` 向 `ProgramObject` 注入只读 `ctx.subtitles`；局部预览 `project_video_scrub`、审片词轴 `review_evidence.py` 与 `rhythm.speech_words` 全链路打通）。
+  - **三项同步底座提效与音频根治**：① `inspect_clip` 升级支持批量 `clip_ids[1..24]`；② `update_steps` 触发规则升级为任意 ≥3 阶段跨工序任务（覆盖 0→1 新片与老片重度返工）；③ 在 `preparation.py`（`_snapshot_audio_bytes` / `snapshot_music_track`）与 `music_preparation.py`（`prepare_programmatic_music` / `prepare_minimax_music`）统一实测并落盘 BS.1770-4 `acoustics.lufs`，真实导出 MP4 实测达到 `-16.0 LUFS` / True Peak `-1.9 dBFS`，彻底根治语音掩蔽。
+  - **真机端到端实跑验收**：项目 `c583d95f-ee70-476a-8e0f-a3e4186cae9b`（Output `cae21009-96a3-535c-a662-6a306099dab3`）零禁令一次命中 `set_subtitles`（155ms，跨 6 段旁白对齐 15 条中英双语字幕），重度返工自动触发 `update_steps` 与按步播报，0 失败导出 1080×1920@60fps 45s MP4。后续重点观察：对比同简报前后两版成片（`0233a31c` vs `c583d95f`）的视觉美术与镜头表现力差异，并推进 Milestone 2。
+- **同日早些合入的实拍修复与体验收口（`658b6c4c` + `2afacccb`）**：
   - **上下文容量与按需音频加载**：修正 DeepSeek 1M 上下文窗口容量与前端极简 `xxk/1m` `ContextRing`；`project_context` 音频瘦身并新增批量按需工具 `load_audio_profiles`（与 `load_skill` 同构）；`ensure_font_resources` 进程级缓存 + 风格帧超时延长与并发限流。
   - **余额透支与即刻停机、精确计时与支付展示**：对话 token 允许负余额结算并在余额不足时对 `CreditsInsufficientError` 立即硬中断（不再静默降级继续空跑）；独立单工具流式计时与亚秒级显示（`0.1s..0.9s`），续跑封口防止陈旧时间戳污染计时；Stripe 充值弹窗改为窄符号 `$`；隔离 Worker 不再抢占或误杀 Desktop `cli:`/`local:` 中继会话；真人口播默认优先「纯人声 + 克制拟音（零 BGM）」。
-  - **按 Step 汇报门控与双语字幕首版**：多步 Roadmap 建立后仅在调用 `update_steps` 切阶段时输出过渡旁白（无 Roadmap 轮次 100% 保持原样）；补齐竖屏对称安全区与多行 `pill` 底板圆角/行距修正。
-- **下一批 P0 主线（已拍板 · Milestone 1，详见 [2027 架构与字幕层重构合同](tasks/subtitle-track-and-2027-editing-arch.md)）**：
-  - **彻底退役 `TextObject` → 一等公民 `Timeline.subtitles`（`SubtitleTrack`）+ `set_subtitles` + `ctx.subtitles`**：对照 HyperFrames / Resolve / Premiere / Remotion 与真机 Trace（`0233a31c`）实证拍板——坚守 AE/FCP 级 `Composition` + CDP + 四总线混音底座，移除前端画布文字点选与逐条独立 `TextObject` Clip，升维为全片唯一结构化字幕层（1 份全局样式物理杜绝字号乱跳、几何与半透明磨砂玻璃正交解耦、自动跨全片多段 dialogue 拼词轴对齐、内联 `**关键词**` 高亮、`fit-content` 紧包裹零重影、并注入 `ctx.subtitles` 给 `ProgramObject` 支持 5% 极端创意）。
-  - **三项同步底座提效与音频根治**：① `inspect_clip` 支持批量 `clip_ids: list[str]` 消灭串行空转；② `update_steps` 升级为按任务阶段复杂度（≥3 个跨阶段工序）触发，覆盖 0→1 新片与老片重度返工；③ 补齐 `generate_voice` 与 `generate_music` 实测 `acoustics.lufs` 写入，根治 `0–22s severe_voice_masking` 四总线校准失效问题。
+  - **按 Step 汇报门控**：多步 Roadmap 建立后仅在调用 `update_steps` 切阶段时输出过渡旁白（无 Roadmap 轮次 100% 保持原样）。
 
 **2026-12-22 晚 · 「不破不立」下一代创作引擎全栈升维 + 音频重构 + `b.ai` 多模型网关**
 - **P0 状态机自愈、批处理提速与播放器抛光（Wave A1）**：彻底根治失败/中断轮次后提案消费与断点续跑锁死（`creative_review.py`/`video_turn_seats.py` 放开任意话术续跑、`decide()` 幂等重申、`_turn_decision_committed()` 诚实置位 `decision_committed=True`、答完 `ask_user` 后首拍拦截零工具空头预告）；`insert_audio` 批内自动先落人声/音效再铺底床音乐；`tool_loop` 落地确定性批优先级调度（状态 → `record_creative_decision` → 写轨 → `preview` → `review_video` → 延期 `export_video`）；`review_video` 补帧传 `picture_only=True` 跳过重复混音；`OutputDeliveryCard` 改为 `rounded-lg` + `::after` 顶层微描边彻底修复左缘构图切尖感。

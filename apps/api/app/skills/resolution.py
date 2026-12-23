@@ -23,7 +23,7 @@ from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
 # | ``explicit_only``) directly in ``app/skills/<skill-id>/SKILL.md`` instead of editing
 # this file.
 _BUILTIN_VIDEO_CAPABILITIES = {
-    "kinetic-typography": ("edit_text", "beat_led_typography"),
+    "kinetic-typography": ("set_subtitles", "beat_led_typography"),
     "minimalist-product-ad": ("website_capture", "generate_video"),
     "beat-vlog": ("mixed_real_video", "audio_profile"),
     "reference-recreator": ("probe_reference_video",),
@@ -34,8 +34,8 @@ _BUILTIN_VIDEO_CAPABILITIES = {
         "progressive_skill_package",
     ),
     "data-visualization-craft": ("native_motion_graphics",),
-    "kinetic-typography-craft": ("native_motion_graphics", "edit_text", "beat_led_typography"),
-    "christmas-cinema": ("native_motion_graphics", "edit_text", "beat_led_typography", "audio_profile"),
+    "kinetic-typography-craft": ("native_motion_graphics", "set_subtitles", "beat_led_typography"),
+    "christmas-cinema": ("native_motion_graphics", "set_subtitles", "beat_led_typography", "audio_profile"),
 }
 
 # Managed external CLI packs (like Shotcraft promo-video) are only activated on

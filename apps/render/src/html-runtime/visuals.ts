@@ -3,7 +3,6 @@ import { canvasOf, createMedia, svg } from "./media";
 import { gradeLayer } from "./grade";
 import { authoredDraw, buildProgramTiming, type AuthoredDrawHandle, type Paint, type Surface } from "./programs/pen";
 import type { particleLayer } from "./particles";
-import { textLayer } from "./text-layer";
 import { maskLayer, type LayerHandle } from "./mask-layer";
 import { evaluateTransitions, hasDirectionalBlurTransition } from "./transitions";
 import { numberValue, propertyReader, px, sceneMotion, unit, type SceneMotion } from "./scene-motion";
@@ -44,9 +43,6 @@ export function createLayer(
   const mask = maskLayer(clip, root, spec, offline, motion, createLayer, Boolean(combinedMask));
   if (mask) parent.append(mask.host);
   parent.append(root);
-  const text = obj.kind === "text" && textLayer(obj, clip, spec.fps, spec.fonts
-    .filter(f => f.font_id === obj.style.font.font_id && f.font_set_digest === obj.style.font.digest)
-    .map(f => JSON.stringify(f.family)).join(","));
   const media = (obj.kind === "image" || obj.kind === "video") && createMedia(clip, spec, offline);
   const framed = media && obj.frame ? framedMedia(media, obj.frame, obj.layout) : undefined;
   const particle = clip.primitives?.particles;
@@ -82,7 +78,6 @@ export function createLayer(
   if (isAdjustment) {
     root.style.pointerEvents = "none";
   } else if (canvas) root.append(canvas);
-  else if (text) root.append(text.element);
   else if (media) root.append(framed?.frameHost ?? media.element);
   let innerMask: ReturnType<typeof maskLayer>;
   if (combinedMask) {
@@ -187,7 +182,6 @@ export function createLayer(
         root.style.pointerEvents = "none";
         await programDraw(frame + (obj.scrub?.offset ?? 0), slotOverrides);
       }
-      if (text) text.draw(frame, local, progress);
       if (media) {
         await media.draw(frame, override);
         framed?.position();

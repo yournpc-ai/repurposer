@@ -306,6 +306,16 @@ const textShadowSchema = z
 
 export const textBackgroundModes = ["box", "pill"] as const;
 export const textTransforms = ["none", "uppercase"] as const;
+export const subtitlePresetIds = [
+  "clean",
+  "outline",
+  "yellow_pop",
+  "glass",
+  "subtitle_box",
+  "label_strip",
+] as const;
+export const subtitlePositions = ["bottom", "center", "top"] as const;
+export const subtitleRenderModes = ["builtin", "program"] as const;
 
 const textStyleSchema = z
   .object({
@@ -337,58 +347,82 @@ const textStyleSchema = z
   })
   .strict();
 
-const textRangeSchema = z
+export const subtitleWordSchema = z
   .object({
-    start: z.number().int().nonnegative(),
-    end: z.number().int().nonnegative(),
+    text: z.string().min(1),
+    start_s: z.number().finite().nonnegative(),
+    end_s: z.number().finite().nonnegative(),
   })
   .strict()
-  .superRefine((range, ctx) => {
-    if (range.end < range.start) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "text range is reversed" });
+  .refine((w) => w.end_s >= w.start_s, { message: "subtitle word end_s must be >= start_s" });
+
+export const subtitleCueSchema = z
+  .object({
+    cue_id: z.string().min(1),
+    start_s: z.number().finite().nonnegative(),
+    end_s: z.number().finite().positive(),
+    text: z.string().min(1),
+    words: z.array(subtitleWordSchema).optional(),
+  })
+  .strict()
+  .refine((c) => c.end_s > c.start_s, { message: "subtitle cue end_s must exceed start_s" });
+
+export const subtitleStyleSchema = z
+  .object({
+    preset: z.enum(subtitlePresetIds).default("clean"),
+    font_size: z.number().int().positive().max(240),
+    font: fontRefSchema,
+    position: z.enum(subtitlePositions).default("bottom"),
+    y_offset_px: z.number().finite().min(-600).max(600).default(0),
+    color: hexColor,
+    highlight_color: hexColor,
+    karaoke: z.boolean().default(false),
+    weight: z
+      .union([
+        z.literal(400),
+        z.literal(500),
+        z.literal(600),
+        z.literal(700),
+        z.literal(800),
+        z.literal(900),
+      ])
+      .default(600),
+    line_height: z.number().finite().positive().default(1.22),
+    letter_spacing: z.number().finite().min(-0.2).max(0.5).default(0),
+    text_transform: z.enum(textTransforms).default("none"),
+    secondary_line_scale: z.number().finite().min(0.4).max(1).default(0.76),
+    secondary_line_opacity: z.number().finite().min(0.2).max(1).default(0.88),
+    background: hexColor.nullable().default(null),
+    background_mode: z.enum(textBackgroundModes).default("box"),
+    background_opacity: z.number().finite().min(0).max(1).default(1),
+    background_padding: z
+      .tuple([z.number().finite().min(0).max(120), z.number().finite().min(0).max(120)])
+      .default([0, 0]),
+    background_radius: z.number().finite().min(0).max(999).default(0),
+    border: textBorderSchema.nullable().default(null),
+    strokes: z.array(textStrokeSchema).max(8).default([]),
+    shadows: z.array(textShadowSchema).max(8).default([]),
+  })
+  .strict();
+
+export const subtitleTrackSchema = z
+  .object({
+    style: subtitleStyleSchema,
+    cues: z.array(subtitleCueSchema),
+    render_mode: z.enum(subtitleRenderModes).default("builtin"),
+  })
+  .strict()
+  .superRefine((track, ctx) => {
+    for (let i = 1; i < track.cues.length; i++) {
+      if (track.cues[i].start_s < track.cues[i - 1].end_s - 1e-3) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["cues", i, "start_s"],
+          message: "subtitle cues must be monotonically non-overlapping",
+        });
+      }
     }
   });
-
-const textPartSchema = z
-  .object({
-    part_id: z.string().min(1),
-    kind: z.enum(["line", "word", "grapheme"]),
-    text: z.string(),
-    text_range: textRangeSchema,
-    layout_range: textRangeSchema,
-  })
-  .strict();
-
-const textObjectSchema = z
-  .object({
-    kind: z.literal("text"),
-    object_id: z.string().min(1),
-    text: z.string().min(1),
-    layout: layoutBoxSchema,
-    style: textStyleSchema,
-    transform: transformSchema,
-    opacity: z.number().min(0).max(1),
-    segmentation_version: z.string().min(1),
-    layout_version: z.string().min(1),
-    parts: z.array(textPartSchema),
-    spans: z.array(z.object({
-      text: z.string().min(1), color: hexColor.nullish(), background: hexColor.nullish(),
-      font_size: z.number().positive().max(400).nullish(),
-      font_size_scale: z.number().positive().max(8).nullish(),
-      weight: z.number().int().min(100).max(900).multipleOf(100).nullish(),
-    }).strict().refine(span => span.font_size == null || span.font_size_scale == null, "Choose font_size or font_size_scale")).min(1).max(512).optional(),
-    fill_gradient: z.object({
-      colors: z.array(hexColor).min(2).max(8), angle: z.number().min(-360).max(360).default(90),
-    }).strict().optional(),
-    strokes: z.array(textStrokeSchema).max(8).nullish().transform(layers => layers?.length ? layers : undefined),
-    shadows: z.array(textShadowSchema).max(8).nullish().transform(layers => layers?.length ? layers : undefined),
-    motion: z.object({
-      unit: z.enum(["line", "word", "character"]), effect: z.enum(["spring", "scale", "clip_rise"]),
-      duration_frames: z.number().int().min(1).max(3600), stagger_frames: z.number().int().min(0).max(3600),
-    }).strict().optional(),
-    ...bypassableVisualExtras,
-  })
-  .strict();
 
 const imageObjectSchema = z
   .object({
@@ -504,7 +538,6 @@ const audioObjectSchema = z
   .strict();
 
 const objectSchema = z.discriminatedUnion("kind", [
-  textObjectSchema,
   imageObjectSchema,
   videoObjectSchema,
   adjustmentObjectSchema,
@@ -890,9 +923,6 @@ const clipSchema = z
   })
   .strict()
   .superRefine((clip, ctx) => {
-    if (clip.object.kind === "text" && clip.object.spans &&
-        clip.object.spans.map(span => span.text).join("") !== clip.object.text)
-      ctx.addIssue({ code: "custom", path: ["object", "spans"], message: "spans must reproduce the complete text" });
     if (clip.object.kind === "program" && clip.object.video_slots?.length) {
       const seenSlots = new Set<string>();
       clip.object.video_slots.forEach((slot, idx) => {
@@ -910,7 +940,7 @@ const clipSchema = z
       const { typography, particles, mirror_tile, motion_blur } = clip.primitives;
       const kind = clip.object.kind;
       if (kind === "audio" ||
-          typography && kind !== "text" ||
+          typography ||
           particles && !["program", "adjustment"].includes(kind) ||
           (mirror_tile || motion_blur) && !["image", "video"].includes(kind))
         ctx.addIssue({ code: "custom", path: ["primitives"], message: "Visual primitives must match the target object kind" });
@@ -932,9 +962,6 @@ const clipSchema = z
     }
     if (clip.object.kind === "image" && hasWindow) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "static sources carry no source window" });
-    }
-    if (clip.object.kind === "text" && clip.source) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "native objects take no media source" });
     }
     if (clip.object.kind === "audio" && (clip.parent_clip_id || clip.velocity_blur))
       ctx.addIssue({ code: "custom", message: "Parenting and velocity blur require visual clips" });
@@ -1055,6 +1082,7 @@ export const videoSpecSchema = z
     color_grade: colorGradeSchema.optional(),
     post_process: postProcessSchema.optional(),
     camera: cameraTrackSchema.optional(),
+    subtitles: subtitleTrackSchema.nullable().optional(),
     rhythm: rhythmSchema.optional(),
     sample_rate: z.number().int().positive(),
     duration_frames: z.number().int().positive(),
@@ -1139,6 +1167,11 @@ export type VideoSpec = z.infer<typeof videoSpecSchema>;
 export type VideoClip = VideoSpec["tracks"][number]["clips"][number];
 export type VideoAnimation = VideoClip["animations"][number];
 export type VideoKeyframe = VideoAnimation["keyframes"][number];
-export type VideoTextObject = Extract<VideoClip["object"], { kind: "text" }>;
-export type VideoTextPart = VideoTextObject["parts"][number];
+export type SubtitlePresetId = (typeof subtitlePresetIds)[number];
+export type SubtitlePosition = (typeof subtitlePositions)[number];
+export type SubtitleRenderMode = (typeof subtitleRenderModes)[number];
+export type SubtitleWord = z.infer<typeof subtitleWordSchema>;
+export type SubtitleCue = z.infer<typeof subtitleCueSchema>;
+export type SubtitleStyle = z.infer<typeof subtitleStyleSchema>;
+export type SubtitleTrack = z.infer<typeof subtitleTrackSchema>;
 export type ProgramVideoSlot = z.infer<typeof programVideoSlotSchema>;

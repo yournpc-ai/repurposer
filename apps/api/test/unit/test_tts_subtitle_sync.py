@@ -245,7 +245,8 @@ async def test_insert_captions_slice_the_bound_word_axis_and_keep_local_offsets(
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
-    from app.chat.editor import _resolve_aligned_caption_cues
+    from app.chat.editor import _clip_word_ruler
+    from app.editing.narration_audio import align_subtitle_cues_across_dialogue
     from app.editing.schemas import AudioObject, Clip, CompositionContent, SpeechObject, TimeRange
     from app.tools.video.narration_alignment import align_narration
 
@@ -281,22 +282,16 @@ async def test_insert_captions_slice_the_bound_word_axis_and_keep_local_offsets(
         "snapshot_id": source_id, "snapshot_digest": "a" * 64, "source_range": {"start": 90000, "end": 1080000},
     }, object=obj)
     content = CompositionContent(settings={"width": 1280, "height": 720, "timebase": 1000})
-    cues = await _resolve_aligned_caption_cues(db, project, content, clip)
+    ruler, _ = await _clip_word_ruler(db, project, content, clip)
+    cues = align_subtitle_cues_across_dialogue([(clip, ruler)], timebase=1000)
     assert len(cues) >= 2
-    assert " ".join(c["text"] for c in cues) == " ".join(tokens[1:])
+    assert " ".join(c.text for c in cues) == " ".join(tokens[1:])
+    assert cues[0].start_s == pytest.approx(2.125, abs=1e-3)
     for cue in cues:
-        caption = cue["caption"]
-        if source == "speech":
-            assert script[caption.text_start:caption.text_end] == cue["text"]
-            assert caption.narration_alignment_id == alignment_id
-        else:
-            assert caption.alignment == "faster-whisper-source-v1"
-            assert cue["output_start"] == 2000 + (caption.source_range.start - 90000) // 90
-        timings = cue["word_timings"]
-        assert timings[0]["start_s"] == 0
-        assert [cue["text"][w["text_start"]:w["text_end"]] for w in timings] == cue["text"].split()
-        assert [w["start_s"] for w in timings] == list(range(len(timings)))
-        assert [w["end_s"] for w in timings] == [i + 0.5 for i in range(len(timings))]
+        assert cue.words is not None and len(cue.words) >= 1
+        assert [w.text for w in cue.words] == cue.text.split()
+        assert cue.words[0].start_s == pytest.approx(cue.start_s, abs=1e-3)
+        assert cue.words[-1].end_s == pytest.approx(cue.end_s, abs=1e-3)
 
 
 def test_format_caption_punctuation_zh_and_en_broadcast_rules():

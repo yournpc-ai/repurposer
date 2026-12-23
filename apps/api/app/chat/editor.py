@@ -20,8 +20,7 @@ from app.editing.sources import snapshot_accessible_in_project, video_has_audio_
 from app.editing.catalog import SoundTuneArgs
 from app.editing.color_grades import ColorGradePresetId
 from app.editing.post_process import PostProcessCaptionScope, PostProcessPresetId, SurfaceTextureKind
-from app.editing.edits import apply_op_in_place, AddClip, AddTrack, BindSource, SetCamera, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
-from app.editing.revisions import TextPosition
+from app.editing.edits import apply_op_in_place, AddClip, AddTrack, BindSource, SetCamera, SetSubtitles, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
 from app.editing.schemas import (
     AdjustmentObject,
     Animation,
@@ -38,9 +37,9 @@ from app.editing.schemas import (
     MatteMode,
     ProgramObject,
     ProgramVideoSlot,
-    TextObject,
-    TextSpan,
-    TextTreatment,
+    SubtitleCue,
+    SubtitlePosition,
+    SubtitleRenderMode,
     EditTarget,
     SpeechObject,
     TimeRange,
@@ -1568,315 +1567,134 @@ class ConfigureTimelineArgs(BaseModel):
     )
 
 
-def _repair_text_spans(text, spans):
-    from app.editing.schemas import TextSpan
-
-    joined = "".join(span.text for span in spans)
-    if joined == text:
-        return spans
-    repaired = []
-    cursor = 0
-    for index, span in enumerate(spans):
-        start = text.find(span.text, cursor)
-        gap = text[cursor:start]
-        if start < 0 or (gap and not gap.isspace()):
-            raise ValueError(f"Span {index} at character {cursor}: expected {text!r}, joined {joined!r}")
-        if gap:
-            repaired.append(TextSpan(text=gap))
-        repaired.append(span)
-        cursor = start + len(span.text)
-    tail = text[cursor:]
-    if tail and not tail.isspace():
-        raise ValueError(f"Spans ended at character {cursor}: expected {text!r}, joined {joined!r}")
-    return repaired + ([TextSpan(text=tail)] if tail else [])
-
-
-class _EditorTextTreatment(TextTreatment):
-    preset_id: TextStylePresetId | None = Field(
-        default=None,
-        description=(
-            "Optional curated caption preset (auto-adapts light/dark, freely overridable): "
-            "'clean' (borderless: soft shadow on dark, zero-shadow ink on light), "
-            "'outline' (bold white + crisp dark stroke for busy footage), "
-            "'yellow_pop' (bold yellow + dark stroke for shorts/hooks), "
-            "'glass' (frosted backdrop-blur pill), 'subtitle_box' (classic translucent dark bar), "
-            "'label_strip' (tight per-line editorial/highlighter strip). Omit to hand-style freely."
-        ),
-    )
-    karaoke: bool | None = Field(
-        default=None,
-        description="Enable or disable word-by-word active highlight animation on derived captions, orthogonal to any preset or custom styling.",
-    )
-    highlight_color: str | None = Field(
-        default=None, pattern=r"^#[0-9a-fA-F]{6}$",
-        description="Active word color for karaoke=true. Defaults to the current style accent or #FACC15.",
-    )
-
-    @field_validator("spans", mode="before")
-    @classmethod
-    def _plain_spans(cls, value):
-        if isinstance(value, list):
-            return [{"text": span} if isinstance(span, str) else span for span in value]
-        return value
-
-
-class AlignedCaptionLineArgs(BaseModel):
+class SubtitleCueInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
+    start_s: float = Field(ge=0.0, allow_inf_nan=False, description="Cue start in absolute timeline seconds.")
+    end_s: float = Field(gt=0.0, allow_inf_nan=False, description="Cue exclusive end in absolute timeline seconds.")
     text: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(
         min_length=1,
         max_length=600,
-        description="Caption text for one cue. Use actual line breaks for bilingual subtitles (line 1 = spoken language matching audio, line 2 = translation), never literal backslash-n.",
+        description="Cue text. Use a real newline '\\n' for bilingual subtitles and **keyword** for inline highlight.",
     )
-    spans: list[TextSpan] | None = Field(
+
+    @model_validator(mode="after")
+    def _validate_range(self):
+        if self.end_s <= self.start_s:
+            raise ValueError("Cue end_s must exceed start_s.")
+        return self
+
+
+class SetSubtitlesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    clear: bool = Field(
+        default=False,
+        description="Set true to remove the whole-film subtitle track cleanly.",
+    )
+    lines: list[Annotated[str, StringConstraints(strip_whitespace=False)]] | None = Field(
         default=None,
+        min_length=1,
+        max_length=160,
+        description=(
+            "Optional ordered subtitle lines aligned monotonically across dialogue clips' measured word axes. "
+            "Use a real newline '\\n' for bilingual subtitles (line 1 = spoken language matching audio, line 2 = translation). "
+            "Wrap key words in **double asterisks** to highlight them in highlight_color. "
+            "Omit to auto-chunk from the word axis (or to update style/render_mode in place when subtitles already exist)."
+        ),
+    )
+    cues: list[SubtitleCueInput] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=160,
+        description=(
+            "Optional explicit timed cues [{start_s, end_s, text}] for silent/music-only videos with no dialogue track. "
+            "Mutually exclusive with lines and dialogue_clip_ids."
+        ),
+    )
+    dialogue_clip_ids: list[str] | None = Field(
+        default=None,
+        min_length=1,
         max_length=32,
-        description="Optional inline spans for highlighting keywords (e.g. yellow emphasis on key terms) within this cue.",
-    )
-
-    @field_validator("spans", mode="before")
-    @classmethod
-    def _plain_spans(cls, value):
-        if isinstance(value, list):
-            return [{"text": span} if isinstance(span, str) else span for span in value]
-        return value
-
-    @model_validator(mode="after")
-    def _validate_spans(self):
-        if self.spans:
-            self.spans = _repair_text_spans(self.text, self.spans)
-        return self
-
-
-class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
-        default=None, min_length=1, max_length=600,
         description=(
-            "Direct text content. Use actual line breaks for multi-line titles or bilingual subtitles, "
-            "never literal backslash-n. Mutually exclusive with from_audio_clip_id."
+            "Optional explicit dialogue/voice clip IDs to align against. "
+            "Defaults automatically to ALL dialogue/voice clips on the timeline in chronological order."
         ),
     )
-
-    @field_validator("text", mode="before")
-    @classmethod
-    def _coerce_scalar_text(cls, value: Any) -> Any:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return str(value)
-        return value
-    start_seconds: float | None = Field(
-        default=None, ge=0, allow_inf_nan=False,
-        description="Required in direct text mode: inclusive start time on timeline.",
-    )
-    end_seconds: float | None = Field(
-        default=None, gt=0, allow_inf_nan=False,
-        description="Required in direct text mode: exclusive end time on timeline.",
-    )
-    from_audio_clip_id: str | None = Field(
-        default=None, min_length=1, max_length=64,
-        description="Narration-aligned caption mode: existing audio/speech/video clip_id with READY/ALIGNED narration alignment or ASR words to generate a full derived caption track. Mutually exclusive with text.",
-    )
-    lines: list[AlignedCaptionLineArgs] | None = Field(
-        default=None, min_length=1, max_length=120,
-        description="Optional director-segmented or bilingual caption lines aligned monotonically against from_audio_clip_id's measured word axis. Shares one unified base font_size/preset/box across the film while preserving per-line keyword spans.",
-    )
-    role: Literal["title", "caption"] = Field(
-        default="title",
-        description="Visual track role in direct text mode ('title' or 'caption'). Always 'caption' in from_audio_clip_id mode.",
-    )
-    position: TextPosition | None = Field(
+    render_mode: SubtitleRenderMode | None = Field(
         default=None,
-        description="Safe-area placement ('bottom', 'top', 'center', 'bottom_left', 'top_left', 'bottom_right', 'top_right'). Defaults to 'bottom' for captions and 'center' for titles.",
+        description=(
+            "'builtin' (default: deterministic renderer in symmetric safe zone with fit-content frosted glass/clean box) "
+            "or 'program' (hide built-in renderer and expose ctx.subtitles to ProgramObject HTML/Canvas/WebGL scenes for bespoke kinetic/3D subtitles)."
+        ),
     )
-    box: CanvasBoxArg | None = Field(
+    preset_id: TextStylePresetId | None = Field(
         default=None,
-        description="Canvas px or explicit '%' strings for x, y, width, height. Overrides position.",
-    )
-    rotation: float | None = Field(
-        default=None,
-        ge=-180.0,
-        le=180.0,
-        allow_inf_nan=False,
-        description="Optional static text tilt/rotation in degrees (e.g. -6 for playful handwritten vlog titles).",
+        description=(
+            "Optional curated subtitle preset (auto-adapts light/dark, freely overridable): "
+            "'clean' (borderless soft shadow), 'outline' (bold white + crisp dark stroke for busy footage), "
+            "'yellow_pop' (bold yellow + dark stroke), 'glass' (frosted backdrop-blur box), "
+            "'subtitle_box' (translucent dark bar), 'label_strip' (tight editorial strip)."
+        ),
     )
     font_id: FontId | None = Field(
         default=None,
-        description="Optional independent font family ID (including caveat for Latin handwriting and lxgw-wenkai for Chinese).",
-    )
-    font_size: int | None = Field(default=None, gt=0, le=400, description="Optional font size in canvas pixels.")
-    weight: Literal[400, 500, 600, 700, 800, 900] | None = Field(default=None, description="Optional font weight (400..900).")
-    letter_spacing: _Tracking
-    line_height: float | None = Field(default=None, gt=0.5, le=3.0, allow_inf_nan=False, description="Optional line-height multiplier (e.g. 1.15).")
-    text_transform: Literal["none", "uppercase"] | None = None
-    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional text fill hex color override.")
-    background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional pill/chip background hex color.")
-    background_mode: TextBackgroundMode | None = Field(default=None, description="Backplate shape: box or pill.")
-    background_opacity: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional background opacity in [0, 1].")
-    background_radius: float | None = Field(default=None, ge=0.0, le=999.0, allow_inf_nan=False, description="Optional background corner radius in px.")
-    background_padding: tuple[float, float] | None = Field(default=None, description="Optional [px_x, px_y] background padding.")
-    align: Literal["left", "center", "right"] | None = Field(default=None, description="Optional horizontal text alignment.")
-    secondary_line_scale: float | None = Field(
-        default=None, ge=0.4, le=1.0,
-        description="Optional scale factor for line 2+ in single-clip bilingual subtitles (e.g. 0.72).",
-    )
-    post_process_bypass: bool = Field(
-        default=False,
-        description="Set true ONLY for topmost text overlays on the HUD stage above all world-stage clips (immune to global post-processing; captions are already exempt by default).",
-    )
-    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
-
-    @model_validator(mode="after")
-    def _validate_mode(self):
-        if self.spans and self.text is None:
-            self.text = "".join(span.text for span in self.spans)
-        has_text = self.text is not None
-        has_audio = self.from_audio_clip_id is not None
-        if self.lines is not None and not has_audio:
-            raise ValueError("lines requires from_audio_clip_id.")
-        if self.spans:
-            if not has_text:
-                raise ValueError("Spans require direct text.")
-            self.spans = _repair_text_spans(self.text, self.spans)
-        if has_text == has_audio:
-            raise ValueError("Provide either direct text (with start_seconds/end_seconds) or from_audio_clip_id, not both.")
-        if has_text:
-            if self.end_seconds is not None and self.start_seconds is not None and self.end_seconds <= self.start_seconds:
-                raise ValueError("end_seconds must exceed start_seconds.")
-        else:
-            if self.start_seconds is not None or self.end_seconds is not None:
-                raise ValueError("from_audio_clip_id mode derives cue timings automatically; omit start_seconds/end_seconds.")
-        return self
-
-
-class EditTextArgs(_EditorTextTreatment):
-    parent_clip_id: _EditParent | None = None
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    scope: Literal["clip", "clips", "scenes", "track", "all_derived_captions"] = Field(
-        description="Target scope: 'clip' (single clip_id), 'clips' (batch clip_ids array), 'scenes' (all text/captions in scene_ids array), 'track' (all TextObjects on track_id), or 'all_derived_captions' (all derived captions only)."
-    )
-    clip_id: str | None = Field(
-        default=None, min_length=1, max_length=64,
-        description="Required when scope='clip'. Exact TextObject clip ID.",
-    )
-    clip_ids: list[str] | None = Field(
-        default=None, min_length=1, max_length=64,
-        description="Required when scope='clips'. Batch list of TextObject clip IDs updated atomically in one version.",
-    )
-    scene_ids: list[str] | None = Field(
-        default=None, min_length=1, max_length=32,
-        description="Required when scope='scenes'. Batch list of scene IDs whose captions/text are updated atomically in one version.",
-    )
-    track_id: str | None = Field(
-        default=None, min_length=1, max_length=64,
-        description="Required when scope='track'. Exact visual track ID.",
-    )
-    text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
-        default=None, min_length=1, max_length=600,
-        description=(
-            "Optional updated text content (scope='clip' only). Use actual line breaks for multi-line titles "
-            "or bilingual subtitles, never literal backslash-n. Automatically rebuilds karaoke word animations if active."
-        ),
-    )
-
-    @field_validator("text", mode="before")
-    @classmethod
-    def _coerce_scalar_text(cls, value: Any) -> Any:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return str(value)
-        return value
-    keep_derived: bool = Field(
-        default=False,
-        description="When editing text on a derived caption, set false (default) to promote it to independent (protecting manual edits), or true to keep it derived (e.g. appending a bilingual translation line that still follows style switches).",
-    )
-    font_id: FontId | None = Field(
-        default=None,
-        description="Optional independent font family ID (including caveat for Latin handwriting and lxgw-wenkai for Chinese).",
-    )
-    color: str | None = Field(
-        default=None, pattern=r"^#[0-9a-fA-F]{6}$",
-        description="Optional text fill hex color override.",
+        description="Optional font family ID for the whole subtitle track.",
     )
     font_size: int | None = Field(
-        default=None, gt=0, le=400,
-        description="Optional font size override in canvas pixels.",
+        default=None, gt=0, le=120,
+        description="Uniform whole-film subtitle font size in canvas pixels (all cues share this exact size).",
+    )
+    position: SubtitlePosition | None = Field(
+        default=None,
+        description="Symmetric safe-zone anchor: 'bottom' (default), 'center', or 'top'.",
+    )
+    y_offset_px: float | None = Field(
+        default=None, ge=-400.0, le=400.0, allow_inf_nan=False,
+        description="Optional vertical nudge in canvas pixels (+ down, - up) from the safe-zone anchor.",
+    )
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Primary subtitle fill hex color.")
+    highlight_color: str | None = Field(
+        default=None, pattern=r"^#[0-9a-fA-F]{6}$",
+        description="Highlight hex color for **keyword** inline emphasis and karaoke active words.",
+    )
+    karaoke: bool | None = Field(
+        default=None,
+        description="Enable or disable word-by-word active color highlight on line 1.",
     )
     weight: Literal[400, 500, 600, 700, 800, 900] | None = None
+    line_height: float | None = Field(default=None, gt=0.8, le=2.5, allow_inf_nan=False)
     letter_spacing: _Tracking
-    line_height: float | None = Field(default=None, gt=0.5, le=3.0, allow_inf_nan=False)
     text_transform: Literal["none", "uppercase"] | None = None
-    background: str | None = Field(
-        default=None, pattern=r"^#[0-9a-fA-F]{6}$",
-        description="Optional background pill/chip hex color override.",
-    )
-    clear_background: bool = Field(
-        default=False,
-        description="Set true to clear background fill, padding, radius, and border back to transparent defaults.",
-    )
-    background_mode: TextBackgroundMode | None = Field(
-        default=None,
-        description="Backplate shape: box or pill.",
-    )
-    background_opacity: float | None = Field(
-        default=None, ge=0.0, le=1.0,
-        description="Optional background opacity in [0, 1].",
-    )
-    background_radius: float | None = Field(default=None, ge=0.0, le=999.0, allow_inf_nan=False)
-    background_padding: tuple[float, float] | None = None
-    align: Literal["left", "center", "right"] | None = Field(
-        default=None,
-        description="Optional horizontal text alignment override.",
-    )
     secondary_line_scale: float | None = Field(
-        default=None, ge=0.4, le=1.0,
-        description="Optional scale factor for line 2+ in single-clip bilingual subtitles (e.g. 0.72).",
+        default=None, ge=0.4, le=1.0, allow_inf_nan=False,
+        description="Scale factor for line 2+ in bilingual subtitles (e.g. 0.72).",
     )
-    position: TextPosition | None = Field(
-        default=None,
-        description="Optional safe-area position update ('bottom', 'top', 'center', 'bottom_left', 'top_left', 'bottom_right', 'top_right'); updates LayoutBox and resets static transform x/y to 0.",
+    secondary_line_opacity: float | None = Field(
+        default=None, ge=0.2, le=1.0, allow_inf_nan=False,
+        description="Opacity multiplier for line 2+ in bilingual subtitles (e.g. 0.85).",
     )
-    box: CanvasBoxArg | None = Field(
-        default=None,
-        description="Canvas px or explicit '%' strings for x, y, width, height. Overrides position.",
-    )
-    rotation: float | None = Field(
-        default=None,
-        ge=-180.0,
-        le=180.0,
-        allow_inf_nan=False,
-        description="Optional static text tilt/rotation in degrees.",
-    )
-    rotate_x: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Pitch in degrees. Mutually exclusive with corner_pin.")
-    rotate_y: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Yaw in degrees. Mutually exclusive with corner_pin.")
-    perspective: float | None = Field(default=None, ge=200, le=5000, exclude_if=lambda v: v is None, description="Perspective distance in px.")
-    z: float | None = Field(default=None, ge=-10000.0, le=10000.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Static transform Z depth offset in px (+ closer, - further back in 3D space).")
-    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
-    corner_pin: CornerPinArg | None = Field(
-        default=None,
-        exclude_if=lambda v: v is None,
-        description="Set 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized [-1, 2], '25%', or '320px'. Mutually exclusive with non-zero rotate_x/rotate_y.",
-    )
-    clear_corner_pin: bool = Field(default=False, exclude_if=lambda v: not v)
-    post_process_bypass: bool | None = Field(
-        default=None,
-        description="Toggle HUD-stage post-processing bypass on targeted text clips.",
-    )
+    background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Backplate fill hex color.")
+    clear_background: bool = Field(default=False, description="Set true to remove the subtitle backplate.")
+    background_mode: TextBackgroundMode | None = Field(default=None, description="Backplate shape: 'box' or 'pill'.")
+    background_opacity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    background_padding: tuple[float, float] | None = Field(default=None, description="Optional [pad_x, pad_y] in px.")
+    background_radius: float | None = Field(default=None, ge=0.0, le=999.0, allow_inf_nan=False)
+    border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    border_width: float | None = Field(default=None, ge=0.0, le=8.0, allow_inf_nan=False)
+    clear_border: bool = Field(default=False, description="Set true to remove the backplate hairline border.")
 
     @model_validator(mode="after")
-    def _validate_edit(self):
-        if self.spans and self.scope != "clip":
-            raise ValueError("Spans require one target clip.")
-        if self.text is not None and self.scope != "clip":
-            raise ValueError("Editing text content requires scope='clip'.")
-        if self.spans and self.text is not None:
-            self.spans = _repair_text_spans(self.text, self.spans)
+    def _validate_args(self):
+        if self.clear and (self.lines is not None or self.cues is not None):
+            raise ValueError("Do not pass lines or cues when clear=True.")
+        if self.lines is not None and self.cues is not None:
+            raise ValueError("Provide either lines (aligned to dialogue) or explicit cues, not both.")
+        if self.cues is not None and self.dialogue_clip_ids is not None:
+            raise ValueError("dialogue_clip_ids cannot be combined with explicit cues.")
         if self.clear_background and self.background is not None:
             raise ValueError("Provide either background or clear_background=True, not both.")
-        if self.clear_corner_pin and self.corner_pin is not None:
-            raise ValueError("Provide either corner_pin or clear_corner_pin=True, not both.")
-        if self.corner_pin is not None and ((self.rotate_x or 0) != 0 or (self.rotate_y or 0) != 0):
-            raise ValueError(
-                "corner_pin defines an explicit 3D perspective quad and cannot be combined with rotate_x/rotate_y"
-            )
+        if self.clear_border and (self.border_color is not None or self.border_width is not None):
+            raise ValueError("Provide either border_color/border_width or clear_border=True, not both.")
         return self
 
 
@@ -1891,8 +1709,13 @@ class ClipArgs(BaseModel):
     clip_id: str = Field(min_length=1, max_length=64)
 
 
-class InspectClipArgs(ClipArgs):
-    clip_id: str = Field(min_length=1, max_length=72)
+class InspectClipArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clip_id: str | None = Field(default=None, min_length=1, max_length=72, description="Single clip_id to inspect.")
+    clip_ids: list[str] | None = Field(
+        default=None, min_length=1, max_length=24,
+        description="Batch list of clip_ids to inspect in one tool call (e.g. checking multiple ProgramObjects or audio clips together).",
+    )
     audio_start_s: float | None = Field(default=None, ge=0, allow_inf_nan=False,
         description="Optional inclusive source-second start for lossless measured audio events inside this clip.")
     audio_end_s: float | None = Field(default=None, gt=0, allow_inf_nan=False,
@@ -1901,6 +1724,12 @@ class InspectClipArgs(ClipArgs):
         description="Optional minimum onset strength [0..1] filter when reading audio onsets.")
     include_word_timings: bool = Field(default=False,
         description="Read absolute composition seconds for every audible ASR or aligned narration word, gaps and speaking intervals.")
+
+    @model_validator(mode="after")
+    def _require_clip_target(self):
+        if not self.clip_id and not self.clip_ids:
+            raise ValueError("Specify clip_id or clip_ids.")
+        return self
 
 
 class SplitClipArgs(ClipArgs, OnsetAnchor):
@@ -2175,14 +2004,9 @@ EDITOR_TOOLS = (
         ConfigureTimelineArgs, "configureTimeline",
     ),
     _editor_tool(
-        "insert_text",
-        "Insert timed native text (spans auto-derive text if omitted) or derive captions from aligned audio. Text box uses canvas px or explicit percentages (x=120, y='40%', width='80%', height=200), font_size in px, letter_spacing in em (e.g. -0.02). No layer field.",
-        TrackEdit[InsertTextArgs], "insertText",
-    ),
-    _editor_tool(
-        "edit_text",
-        "Edit native text or styling atomically across a clip, clip list, scenes, track, or all_derived_captions.",
-        TrackEdit[EditTextArgs], "editText",
+        "set_subtitles",
+        "Set, restyle, or clear the whole-film structured SubtitleTrack in one atomic call. Automatically aligns single-language or bilingual ('EN\\n中文') lines across ALL dialogue clips' measured word axes with uniform font_size, symmetric safe-zone framing, fit-content frosted glass/clean backplate, **keyword** inline highlight, and optional karaoke. Set render_mode='program' to expose ctx.subtitles to ProgramObject scenes for custom kinetic/3D subtitles.",
+        SetSubtitlesArgs, "setSubtitles",
     ),
     _editor_tool(
         "set_transition",
@@ -2245,7 +2069,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "inspect_clip",
-        "Inspect one clip, its layout, transform, animations (clip-local ticks/seconds) and same-track neighbors. Bound audio/video clips include measured onsets and quiet intervals.",
+        "Inspect one clip (clip_id) or a batch of clips (clip_ids=[...]) in a single call: layout, transform, animations, ProgramObject source, and same-track neighbors. Bound audio/video clips include measured onsets, quiet intervals, and optional word_timings.",
         InspectClipArgs,
         "inspectClip",
     ),
@@ -2285,7 +2109,7 @@ WRITE_TOOLS = {
     t.name: t
     for t in EDITOR_TOOLS
     if t.name == "remove_clip" or (issubclass(t.params_model, TrackEdit) and t.name != "insert_sfx") or t.params_model in (
-        TrimClipArgs, MoveClipArgs, ConfigureTimelineArgs, SetTransitionArgs, SetCameraArgs, SetPostProcessArgs, InsertBurstMontageArgs,
+        TrimClipArgs, MoveClipArgs, ConfigureTimelineArgs, SetSubtitlesArgs, SetTransitionArgs, SetCameraArgs, SetPostProcessArgs, InsertBurstMontageArgs,
     )
 }
 
@@ -2429,7 +2253,6 @@ async def _inspect_clip_audio(db, project, content, clip, args):
 async def _clip_word_ruler(db, project, content, clip):
     from app.editing.alignment import project_word_timings
     from app.editing.source_selection import source_sentences
-    from app.editing.validators import source_caption_matches_clip
     from app.models.tables import NarrationAlignment, SourceSnapshot
     from app.tools.video.alignment_store import ready_alignment
 
@@ -2446,22 +2269,12 @@ async def _clip_word_ruler(db, project, content, clip):
     digest = ref.content_digest if ref else None
     if isinstance(clip.object, SpeechObject) and ref is None:
         raise ValueError("Speech has no fixed word axis. Call align_recording first.")
-    if not ref and snapshot.kind == "audio":
-        # Old ordinary dialogue clips can already pin a specific word axis through their subtitles.
-        pins = {(c.object.caption.narration_alignment_id, c.object.caption.narration_content_digest)
-                for track in content.timeline.tracks if track.role == "caption" for c in track.clips
-                if source_caption_matches_clip(clip, c, content.settings.timebase)
-                and c.object.caption.narration_alignment_id}
-        if len(pins) > 1:
-            raise ValueError("This recording references multiple word axes. Select a pinned dialogue placement.")
-        if pins:
-            alignment_id, digest = pins.pop()
-        elif not (snapshot.meta or {}).get("words"):
-            alignment_id = await db.scalar(select(NarrationAlignment.id).where(
-                NarrationAlignment.owner_id == project.user_id, NarrationAlignment.audio_snapshot_id == snapshot.id,
-                NarrationAlignment.status.in_(("READY", "ALIGNED")),
-            ).order_by((NarrationAlignment.status == "READY").desc(), NarrationAlignment.created_at.desc(),
-                       NarrationAlignment.id).limit(1))
+    if not ref and snapshot.kind == "audio" and not (snapshot.meta or {}).get("words"):
+        alignment_id = await db.scalar(select(NarrationAlignment.id).where(
+            NarrationAlignment.owner_id == project.user_id, NarrationAlignment.audio_snapshot_id == snapshot.id,
+            NarrationAlignment.status.in_(("READY", "ALIGNED")),
+        ).order_by((NarrationAlignment.status == "READY").desc(), NarrationAlignment.created_at.desc(),
+                   NarrationAlignment.id).limit(1))
     row = None
     if alignment_id:
         row, audio, payload = await ready_alignment(db, owner_id=project.user_id, alignment_id=alignment_id)
@@ -2476,82 +2289,6 @@ async def _clip_word_ruler(db, project, content, clip):
     return project_word_timings(clip, sentences, timebase=content.settings.timebase), row
 
 
-async def _resolve_aligned_caption_cues(
-    db, project, content, audio_clip, *, lines: list[AlignedCaptionLineArgs] | None = None,
-) -> list[dict[str, Any]]:
-    from app.editing.narration_audio import align_custom_caption_lines, aligned_caption_cues
-
-    ruler, row = await _clip_word_ruler(db, project, content, audio_clip)
-    if lines is not None:
-        return align_custom_caption_lines(
-            audio_clip,
-            ruler,
-            lines,
-            timebase=content.settings.timebase,
-            alignment=row,
-        )
-    return aligned_caption_cues(
-        audio_clip,
-        ruler,
-        timebase=content.settings.timebase,
-        alignment=row,
-        portrait=content.settings.height > content.settings.width,
-    )
-
-
-async def _caption_edit_timings(db, project, content, entries, args: EditTextArgs, text: str | None):
-    """Recover measured word edges when enabling karaoke, without storing a second word axis."""
-    from app.editing.validators import source_caption_matches_clip
-    from app.models.tables import SourceSnapshot
-
-    if args.karaoke is False or (not args.karaoke and text is None):
-        return {}
-    sources = [c for _, c in entries if c.source and isinstance(c.object, (SpeechObject, AudioObject, VideoObject))]
-    scenes = [s for s in content.scenes if s.scene_id in (args.scene_ids or [])]
-    by_source = {}
-    timings = {}
-    for track, clip in entries:
-        caption = getattr(clip.object, "caption", None)
-        if not caption or caption.state != "derived":
-            continue
-        if args.scope in ("clip", "clips") and clip.clip_id not in (args.clip_ids or [args.clip_id]):
-            continue
-        if args.scope == "track" and track.track_id != args.track_id:
-            continue
-        if args.scope == "scenes" and not any(
-            s.scene_id == clip.scene_id or s.range.start < clip.range.end and clip.range.start < s.range.end
-            for s in scenes
-        ):
-            continue
-        active = any(a.animation_id.startswith("karaoke_") for a in clip.animations)
-        if active and (text is None or text == clip.object.text):
-            continue
-        if not active and not args.karaoke:
-            continue
-        source = next((c for c in sources if (
-            c.object.object_id == getattr(caption, "speech_object_id", None)
-            or source_caption_matches_clip(c, clip, content.settings.timebase, derived_scenes=True)
-        )), None)
-        if source is None:
-            continue
-        if source.clip_id not in by_source:
-            if not caption.narration_alignment_id:
-                snapshot = await db.get(SourceSnapshot, source.source.snapshot_id)
-                if not snapshot or not (snapshot.meta or {}).get("words"):
-                    by_source[source.clip_id] = {}
-                    continue
-            cues = await _resolve_aligned_caption_cues(db, project, content, source)
-            by_source[source.clip_id] = {
-                (cue["output_start"], cue["output_end"], cue["text"]): cue["word_timings"] for cue in cues
-            }
-        # A translation can change independently. Never reuse stale offsets for rewritten words.
-        primary = (text or clip.object.text).partition("\n")[0]
-        edges = by_source[source.clip_id].get((clip.range.start, clip.range.end, primary))
-        if edges:
-            timings[clip.clip_id] = edges
-    return timings
-
-
 def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any]] | None = None):
     rate = content.settings.timebase
     obj = clip.object
@@ -2564,28 +2301,6 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         if obj.kind == "audio" and clip.source is not None
         else None
     )
-    text_fields: dict[str, Any] = {}
-    if obj.kind == "text":
-        treatment = obj.model_dump(mode="json", include=set(TextTreatment.model_fields), exclude_none=True)
-        text_fields = {
-            "text": obj.text[:400],
-            "treatment": treatment,
-            "style": {
-                "font_size": obj.style.font_size,
-                "color": obj.style.color,
-                "weight": obj.style.weight,
-                "align": obj.style.align,
-                "background": obj.style.background,
-                "background_mode": obj.style.background_mode,
-                "background_opacity": obj.style.background_opacity,
-                "secondary_line_scale": obj.style.secondary_line_scale,
-                "strokes": treatment.get("strokes", []),
-                "shadows": treatment.get("shadows", []),
-                "has_border": obj.style.border is not None and obj.style.border.width > 0,
-            },
-            "caption_state": obj.caption.state if obj.caption is not None else None,
-            "karaoke_active": any(a.animation_id.startswith("karaoke_") for a in clip.animations),
-        }
     return {
         "clip_id": clip.clip_id,
         "object_id": obj.object_id,
@@ -2636,7 +2351,6 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
             else {}
         ),
         **({"sound_recipe": sound_recipe} if sound_recipe else {}),
-        **text_fields,
         **({"text": obj.text, "language": obj.language, "voice_id": obj.voice_id,
             "alignment_id": str(obj.alignment.alignment_id) if obj.alignment else None}
            if obj.kind == "speech" else {}),
@@ -3057,111 +2771,6 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 tone=args.tone, duck_mode=args.duck_mode,
                 playback_rate=args.playback_rate, preserve_pitch=args.preserve_pitch,
             )
-    elif isinstance(args, InsertTextArgs):
-        from app.editing.revisions import insert_aligned_captions_ops, insert_text_ops
-
-        layout = resolve_canvas_box(args.box, content.settings.width, content.settings.height) if args.box else None
-        if args.from_audio_clip_id is not None:
-            audio_target = clips.get(args.from_audio_clip_id)
-            if audio_target is None:
-                raise ValueError(f"Audio clip {args.from_audio_clip_id!r} does not exist in this version.")
-            cues = await _resolve_aligned_caption_cues(db, project, content, audio_target, lines=args.lines)
-            ops, summary = insert_aligned_captions_ops(
-                content,
-                audio_clip=audio_target,
-                cues=cues,
-                id_prefix=identity.hex[:10],
-                treatment=args.treatment_patch(),
-                position=args.position,
-                box=layout,
-                rotation=args.rotation,
-                z=args.z, rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
-                blur_px=args.blur_px,
-                parent_clip_id=args.parent_clip_id,
-                preset_id=args.preset_id,
-                font_id=args.font_id,
-                font_size=args.font_size,
-                weight=args.weight,
-                letter_spacing=args.letter_spacing,
-                line_height=args.line_height,
-                text_transform=args.text_transform,
-                color=args.color,
-                karaoke=args.karaoke,
-                highlight_color=args.highlight_color,
-                background=args.background,
-                background_mode=args.background_mode,
-                background_opacity=args.background_opacity,
-                background_radius=args.background_radius,
-                background_padding=args.background_padding,
-                align=args.align,
-                secondary_line_scale=args.secondary_line_scale,
-                post_process_bypass=args.post_process_bypass,
-            )
-        else:
-            assert args.text is not None and args.start_seconds is not None and args.end_seconds is not None
-            start = _ticks(args.start_seconds, rate)
-            end = _ticks(args.end_seconds, rate)
-            scene = next(
-                (s for s in content.scenes if s.range.start <= start and end <= s.range.end), None
-            )
-            ops, summary = insert_text_ops(
-                content,
-                text=args.text,
-                start=start,
-                end=end,
-                clip_id=f"clp_txt_{identity.hex[:12]}",
-                object_id=f"obj_txt_{identity.hex[:12]}",
-                scene_id=scene.scene_id if scene else None,
-                role=args.role,
-                treatment=args.treatment_patch(),
-                position=args.position,
-                box=layout,
-                rotation=args.rotation,
-                z=args.z, rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
-                blur_px=args.blur_px,
-                parent_clip_id=args.parent_clip_id,
-                preset_id=args.preset_id,
-                font_id=args.font_id,
-                font_size=args.font_size,
-                weight=args.weight,
-                letter_spacing=args.letter_spacing,
-                line_height=args.line_height,
-                text_transform=args.text_transform,
-                color=args.color,
-                karaoke=args.karaoke,
-                highlight_color=args.highlight_color,
-                background=args.background,
-                background_mode=args.background_mode,
-                background_opacity=args.background_opacity,
-                background_radius=args.background_radius,
-                background_padding=args.background_padding,
-                align=args.align,
-                secondary_line_scale=args.secondary_line_scale,
-                post_process_bypass=args.post_process_bypass,
-            )
-        if args.corner_pin is not None:
-            resolved_pin = resolve_corner_pin(args.corner_pin, content.settings.width, content.settings.height)
-            ops = [
-                AddClip(
-                    op="add_clip",
-                    track_id=op.track_id,
-                    clip=op.clip.model_copy(
-                        update={
-                            "object": op.clip.object.model_copy(
-                                update={
-                                    "transform": Transform.model_validate(
-                                        {**op.clip.object.transform.model_dump(), "corner_pin": resolved_pin}
-                                    )
-                                }
-                            )
-                        }
-                    ),
-                )
-                if isinstance(op, AddClip)
-                else op
-                for op in ops
-            ]
-        extra["text_summary"] = summary
     elif isinstance(args, AnimateObjectArgs):
         from app.editing.advanced_ops import build_animate_object_ops
         from app.editing.motion_presets import compile_motion_preset_ops
@@ -3516,178 +3125,6 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             identity=identity.hex,
         )
         extra.update(order_extra)
-    elif isinstance(args, EditTextArgs):
-        from app.editing.revisions import edit_text_ops
-
-        treatment = args.treatment_patch()
-        target = clips.get(args.clip_id)
-        effective_text = args.text
-        if args.spans and args.text is None and target and target.object.kind == "text":
-            joined_spans = "".join(s.text for s in args.spans)
-            # Styling spans can omit separators. Preserve the saved line whenever
-            # it can be reconstructed by filling whitespace alone.
-            try:
-                treatment["spans"] = _repair_text_spans(target.object.text, args.spans)
-            except ValueError:
-                if args.scope != "clip":
-                    raise
-                effective_text = joined_spans
-                treatment["spans"] = args.spans
-        has_3d_patch = any(
-            v is not None for v in (args.z, args.rotate_x, args.rotate_y, args.perspective, args.corner_pin)
-        ) or args.clear_corner_pin
-        has_core_text_patch = (
-            effective_text is not None
-            or bool(treatment)
-            or args.clear_background
-            or any(
-                getattr(args, field) is not None
-                for field in (
-                    "preset_id", "font_id", "color", "karaoke", "highlight_color", "font_size", "weight",
-                    "letter_spacing", "line_height", "text_transform", "background",
-                    "background_mode", "background_opacity", "background_radius",
-                    "background_padding", "align", "secondary_line_scale",
-                    "position", "box", "rotation", "parent_clip_id", "post_process_bypass", "blur_px",
-                )
-            )
-        )
-        if (
-            args.scope == "clip"
-            and target is not None
-            and target.object.kind == "text"
-            and args.text is not None
-            and args.text == target.object.text
-            and not treatment
-            and not has_3d_patch
-            and all(
-                getattr(args, field) is None
-                for field in (
-                    "preset_id", "font_id", "color", "karaoke", "highlight_color", "font_size", "weight",
-                    "letter_spacing", "line_height", "text_transform", "background",
-                    "background_mode", "background_opacity", "background_radius",
-                    "background_padding", "align", "secondary_line_scale",
-                    "position", "box", "rotation",
-                )
-            )
-            and not args.clear_background
-            and args.blur_px is None
-        ):
-            hint = (
-                " Note: JSON tool calls strip leading zeros from bare numbers (e.g. '000' becomes 0 -> '0'); "
-                "use a prefix like 'IDX 000' or draw numeric telemetry inside SVG/Canvas2D."
-                if args.text.isdigit()
-                else ""
-            )
-            raise ValueError(f"Clip {args.clip_id} already has text {args.text!r}; no change applied.{hint}")
-        tf_3d_updates: dict[str, Any] = {
-            k: v
-            for k, v in (
-                ("z", args.z),
-                ("rotate_x", args.rotate_x),
-                ("rotate_y", args.rotate_y),
-                ("perspective", args.perspective),
-            )
-            if v is not None
-        }
-        if args.clear_corner_pin:
-            tf_3d_updates["corner_pin"] = None
-        elif args.corner_pin is not None:
-            tf_3d_updates["corner_pin"] = resolve_corner_pin(
-                args.corner_pin, content.settings.width, content.settings.height
-            )
-        if has_core_text_patch or not has_3d_patch:
-            layout = resolve_canvas_box(args.box, content.settings.width, content.settings.height) if args.box else None
-            ops, summary = edit_text_ops(
-                content,
-                scope=args.scope,
-                clip_id=args.clip_id,
-                clip_ids=args.clip_ids,
-                scene_ids=args.scene_ids,
-                track_id=args.track_id,
-                text=effective_text,
-                keep_derived=args.keep_derived,
-                word_timings_by_clip=await _caption_edit_timings(db, project, content, entries, args, effective_text),
-                treatment=treatment,
-                preset_id=args.preset_id,
-                font_id=args.font_id,
-                color=args.color,
-                karaoke=args.karaoke,
-                highlight_color=args.highlight_color,
-                font_size=args.font_size,
-                weight=args.weight,
-                letter_spacing=args.letter_spacing,
-                line_height=args.line_height,
-                text_transform=args.text_transform,
-                background=args.background,
-                clear_background=args.clear_background,
-                background_mode=args.background_mode,
-                background_opacity=args.background_opacity,
-                background_radius=args.background_radius,
-                background_padding=args.background_padding,
-                align=args.align,
-                secondary_line_scale=args.secondary_line_scale,
-                position=args.position,
-                box=layout,
-                rotation=args.rotation,
-                parent_clip_id=args.parent_clip_id,
-                post_process_bypass=args.post_process_bypass,
-                blur_px=args.blur_px,
-            )
-            if tf_3d_updates:
-                ops = [
-                    op.model_copy(
-                        update={
-                            "object": op.object.model_copy(
-                                update={
-                                    "transform": Transform.model_validate(
-                                        {**op.object.transform.model_dump(), **tf_3d_updates}
-                                    )
-                                }
-                            )
-                        }
-                    )
-                    if isinstance(op, UpdateClip) and isinstance(op.object, TextObject)
-                    else op
-                    for op in ops
-                ]
-        else:
-            effective_scope = "clips" if args.scope == "clip" and not args.clip_id and args.clip_ids else args.scope
-            matched: list[Clip] = []
-            if effective_scope == "clip":
-                if not args.clip_id or args.clip_id not in clips or not isinstance(clips[args.clip_id].object, TextObject):
-                    raise ValueError(f"Text clip {args.clip_id!r} was not found.")
-                matched = [clips[args.clip_id]]
-            elif effective_scope == "clips":
-                for cid in args.clip_ids or []:
-                    if cid not in clips or not isinstance(clips[cid].object, TextObject):
-                        raise ValueError(f"Text clip {cid!r} was not found.")
-                    matched.append(clips[cid])
-            elif effective_scope == "scenes":
-                scene_set = set(args.scene_ids or [])
-                matched = [c for _, c in entries if isinstance(c.object, TextObject) and c.scene_id in scene_set]
-            elif effective_scope == "track":
-                matched = [c for t, c in entries if t.track_id == args.track_id and isinstance(c.object, TextObject)]
-            elif effective_scope == "all_derived_captions":
-                matched = [
-                    c for t, c in entries
-                    if t.role == "caption" and isinstance(c.object, TextObject)
-                    and c.object.caption is not None and c.object.caption.state == "derived"
-                ]
-            if not matched:
-                raise ValueError(f"No matching text clips found for scope={effective_scope!r}.")
-            ops = [
-                UpdateClip(
-                    op="update_clip",
-                    clip_id=c.clip_id,
-                    object=c.object.model_copy(
-                        update={
-                            "transform": Transform.model_validate({**c.object.transform.model_dump(), **tf_3d_updates})
-                        }
-                    ),
-                )
-                for c in matched
-            ]
-            summary = {"scope": effective_scope, "updated_clip_ids": [c.clip_id for c in matched]}
         target = clips.get(args.clip_id)
         extra["text_summary"] = summary
     elif isinstance(args, TrimClipArgs):
@@ -4189,12 +3626,6 @@ async def edit_clip(
     commits = (opening.intent or {}).get("editor_commits", []) if opening is not None else []
     prior = next((c for c in commits if c["request"] == str(identity)), None)
     wire_args = args.model_dump(mode="json")
-    if isinstance(args, EditTextArgs):
-        wire_args.update({key: None for key, value in args.treatment_patch().items() if value is None})
-    if isinstance(args, TrackEditItems):
-        for item, wire in zip(args.items, wire_args["items"], strict=True):
-            if isinstance(item, EditTextArgs):
-                wire.update({key: None for key, value in item.treatment_patch().items() if value is None})
     if isinstance(args, InsertAudioArgs):
         # Preserve fingerprints of inserts committed before music fades were accepted.
         for field in ("fade_in_seconds", "fade_out_seconds", "sfx_slug"):
@@ -4589,13 +4020,103 @@ async def edit_clip(
         if settings != content.settings:
             ops.insert(0, SetSettings(op="set_settings", settings=settings))
         extra["settings"] = settings.model_dump(mode="json")
+    elif isinstance(args, SetSubtitlesArgs):
+        from app.editing.narration_audio import align_subtitle_cues_across_dialogue
+        from app.editing.revisions import set_subtitles_ops
+
+        if args.clear:
+            ops, summary = set_subtitles_ops(content, clear=True)
+        else:
+            aligned_cues: list[SubtitleCue] | None = None
+            if args.cues is not None:
+                aligned_cues = [
+                    SubtitleCue(
+                        cue_id=f"sub_{idx + 1:03d}",
+                        start_s=round(float(item.start_s), 4),
+                        end_s=round(float(item.end_s), 4),
+                        text=item.text,
+                    )
+                    for idx, item in enumerate(args.cues)
+                ]
+            elif (
+                args.lines is not None
+                or args.dialogue_clip_ids is not None
+                or content.timeline.subtitles is None
+            ):
+                if args.dialogue_clip_ids is not None:
+                    dialogue_clips: list[Clip] = []
+                    for cid in args.dialogue_clip_ids:
+                        found = clips.get(cid)
+                        if found is None:
+                            raise ValueError(f"Dialogue clip {cid!r} does not exist in this version.")
+                        dialogue_clips.append(found)
+                else:
+                    dialogue_clips = [
+                        clip
+                        for track, clip in entries
+                        if track.role in {"dialogue", "voice"} or isinstance(clip.object, SpeechObject)
+                    ]
+                    if not dialogue_clips:
+                        dialogue_clips = [
+                            clip
+                            for _, clip in entries
+                            if isinstance(clip.object, VideoObject) and not clip.object.muted and clip.source is not None
+                        ]
+                dialogue_clips.sort(key=lambda c: (c.range.start, c.clip_id))
+                if not dialogue_clips:
+                    raise ValueError(
+                        "No dialogue/voice clips found on the timeline to align subtitles against. "
+                        "Insert dialogue audio first, or pass explicit cues=[{start_s, end_s, text}]."
+                    )
+                dialogue_rulers: list[tuple[Clip, dict[str, Any]]] = []
+                for dclip in dialogue_clips:
+                    ruler, _ = await _clip_word_ruler(db, project, content, dclip)
+                    dialogue_rulers.append((dclip, ruler))
+                aligned_cues = align_subtitle_cues_across_dialogue(
+                    dialogue_rulers,
+                    timebase=content.settings.timebase,
+                    lines=args.lines,
+                    portrait=content.settings.height > content.settings.width,
+                )
+            ops, summary = set_subtitles_ops(
+                content,
+                clear=False,
+                cues=aligned_cues,
+                render_mode=args.render_mode,
+                preset_id=args.preset_id,
+                font_id=args.font_id,
+                font_size=args.font_size,
+                position=args.position,
+                y_offset_px=args.y_offset_px,
+                color=args.color,
+                highlight_color=args.highlight_color,
+                karaoke=args.karaoke,
+                weight=args.weight,
+                line_height=args.line_height,
+                letter_spacing=args.letter_spacing,
+                text_transform=args.text_transform,
+                secondary_line_scale=args.secondary_line_scale,
+                secondary_line_opacity=args.secondary_line_opacity,
+                background=args.background,
+                clear_background=args.clear_background,
+                background_mode=args.background_mode,
+                background_opacity=args.background_opacity,
+                background_padding=args.background_padding,
+                background_radius=args.background_radius,
+                border_color=args.border_color,
+                border_width=args.border_width,
+                clear_border=args.clear_border,
+            )
+            if ops and content.timeline.subtitles == ops[0].subtitles:
+                ops = []
+        extra["subtitles_summary"] = summary
     else:
         raise ValueError(f"Unsupported editor operation {name!r}.")
     attribute_edit = isinstance(args, (
-        EditTextArgs, EditAudioClipArgs, ConfigureTimelineArgs, SetCameraArgs, SetColorGradeArgs, SetPostProcessArgs, SetVisualFxArgs,
+        SetSubtitlesArgs, EditAudioClipArgs, ConfigureTimelineArgs, SetCameraArgs, SetColorGradeArgs, SetPostProcessArgs, SetVisualFxArgs,
     ))
     unchanged_batch = isinstance(args, TrackEdit) and name in {
-        "edit_text", "edit_audio_clip", "set_color_grade", "set_visual_fx",
+        "edit_audio_clip", "set_color_grade", "set_visual_fx",
     } and candidate == content
     if previous:
         provenance, creative_state = previous.skill_provenance, previous.creative_state
@@ -5649,26 +5170,65 @@ async def execute_editor(turn, name, args, *, statements=()):
                     key=lambda pair: (pair[1].range.start, pair[0].order, pair[1].clip_id),
                 )
                 if name == "inspect_clip":
-                    target = next((item for item in clips if item[1].clip_id == args.clip_id), None)
-                    if target is None:
-                        raise ValueError("The selected clip does not exist in this version.")
-                    neighbors = [item for item in clips if item[0].track_id == target[0].track_id]
-                    index = neighbors.index(target)
-                    page = neighbors[max(0, index - 1) : index + 2]
-                    scope = {
-                        "target_clip_id": args.clip_id,
-                        "transform_animations": _transform_animations(target[1].animations),
-                        "object_animations": _object_animations(target[1].animations, content.settings.timebase),
-                        **({"program_source": target[1].object.source} if isinstance(target[1].object, ProgramObject) else {}),
-                    }
-                    profile = await _inspect_clip_audio(db, turn.project, content, target[1], args)
-                    if profile is not None:
-                        scope["audio_profile"] = profile
-                    if getattr(args, "include_word_timings", False):
-                        scope["word_timings"], _ = await _clip_word_ruler(db, turn.project, content, target[1])
+                    requested_ids = list(dict.fromkeys(
+                        ([args.clip_id] if args.clip_id else []) + (args.clip_ids or [])
+                    ))
+                    is_batch = args.clip_ids is not None
+                    if not is_batch:
+                        target_id = requested_ids[0]
+                        target = next((item for item in clips if item[1].clip_id == target_id), None)
+                        if target is None:
+                            raise ValueError("The selected clip does not exist in this version.")
+                        neighbors = [item for item in clips if item[0].track_id == target[0].track_id]
+                        index = neighbors.index(target)
+                        page = neighbors[max(0, index - 1) : index + 2]
+                        scope = {
+                            "target_clip_id": target_id,
+                            "transform_animations": _transform_animations(target[1].animations),
+                            "object_animations": _object_animations(target[1].animations, content.settings.timebase),
+                            **({"program_source": target[1].object.source} if isinstance(target[1].object, ProgramObject) else {}),
+                        }
+                        profile = await _inspect_clip_audio(db, turn.project, content, target[1], args)
+                        if profile is not None:
+                            scope["audio_profile"] = profile
+                        if getattr(args, "include_word_timings", False):
+                            scope["word_timings"], _ = await _clip_word_ruler(db, turn.project, content, target[1])
+                    else:
+                        by_id = {c.clip_id: (tr, c) for tr, c in clips}
+                        missing_ids = [cid for cid in requested_ids if cid not in by_id]
+                        if missing_ids:
+                            raise ValueError(f"Clip(s) not found in this version: {', '.join(missing_ids)}.")
+                        page = [by_id[cid] for cid in requested_ids]
+                        inspected_items = []
+                        for cid in requested_ids:
+                            tr, c = by_id[cid]
+                            neighbors = [item for item in clips if item[0].track_id == tr.track_id]
+                            idx = neighbors.index((tr, c))
+                            item_detail: dict[str, Any] = {
+                                "clip_id": cid,
+                                "neighbor_clip_ids": [
+                                    n[1].clip_id
+                                    for n in neighbors[max(0, idx - 1) : idx + 2]
+                                    if n[1].clip_id != cid
+                                ],
+                                "transform_animations": _transform_animations(c.animations),
+                                "object_animations": _object_animations(c.animations, content.settings.timebase),
+                                **({"program_source": c.object.source} if isinstance(c.object, ProgramObject) else {}),
+                            }
+                            profile = await _inspect_clip_audio(db, turn.project, content, c, args)
+                            if profile is not None:
+                                item_detail["audio_profile"] = profile
+                            if getattr(args, "include_word_timings", False):
+                                item_detail["word_timings"], _ = await _clip_word_ruler(db, turn.project, content, c)
+                            inspected_items.append(item_detail)
+                        scope = {
+                            "target_clip_ids": requested_ids,
+                            "inspected_clips": inspected_items,
+                        }
                 else:
                     page = clips[args.offset : args.offset + 24]
                     next_offset = args.offset + len(page)
+                    sub = content.timeline.subtitles
                     scope = {
                         "settings": content.settings.model_dump(mode="json"),
                         "tracks": [t.model_dump(exclude={"clips"}) for t in content.timeline.tracks],
@@ -5677,6 +5237,16 @@ async def execute_editor(turn, name, args, *, statements=()):
                             "perspective": content.camera.perspective,
                             "animations": _object_animations(content.camera.animations, content.settings.timebase),
                         }} if content.camera else {}),
+                        **({"subtitles": {
+                            "render_mode": sub.render_mode,
+                            "cue_count": len(sub.cues),
+                            "range_seconds": [sub.cues[0].start_s, sub.cues[-1].end_s] if sub.cues else None,
+                            "style": sub.style.model_dump(mode="json", exclude_none=True),
+                            "sample_cues": [
+                                {"cue_id": c.cue_id, "start_s": c.start_s, "end_s": c.end_s, "text": c.text}
+                                for c in sub.cues[:4]
+                            ],
+                        }} if sub is not None else {}),
                         "scenes": [
                             {"scene_id": scene.scene_id, "scene_number": number,
                              "start_seconds": scene.range.start / content.settings.timebase,
@@ -5730,7 +5300,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     valid_for_key=version_key,
                 )
             if name in {"preview", "export_video"} and not any(t.clips for t in content_of(version).timeline.tracks):
-                raise ValueError("The timeline is empty. Insert audio, a visual, a shape or text before preview or export.")
+                raise ValueError("The timeline is empty. Insert audio, a visual, or a program before preview or export.")
             if name == "insert_sfx":
                 from app.chat.editor_media import execute_generate_sfx
 

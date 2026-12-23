@@ -11,7 +11,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.editing.animation import derive_text_parts
 from app.editing.edits import (
     AddClip,
     AddTrack,
@@ -19,13 +18,11 @@ from app.editing.edits import (
     Op,
     RemoveClip,
     SetSettings,
+    SetSubtitles,
     SetTrackOrder,
     SetTransition,
     UpdateClip,
-    TextAnimationTargetLost,
     apply_ops,
-    remap_text_animations,
-    replace_text_ops,
 )
 from app.editing.schemas import (
     Animation,
@@ -41,16 +38,16 @@ from app.editing.schemas import (
     ImageObject,
     Keyframe,
     LayoutBox,
-    SourceCaptionDerivation,
     SpeechObject,
-    TextObject,
-    TextPartTarget,
-    TextStyle,
+    SubtitleCue,
+    SubtitlePosition,
+    SubtitleRenderMode,
+    SubtitleStyle,
+    SubtitleTrack,
     TimeRange,
     Track,
     Transform,
     VideoObject,
-    speech_text_digest,
 )
 from app.editing.styles import (
     BackdropStyle,
@@ -522,50 +519,13 @@ def composition_style_ops(
     title_texts_contrast_adapted = 0
     transitions_updated = 0
 
-    for track in content.timeline.tracks:
-        if track.kind != "visual":
-            # Audio decoupling law: never touch dialogue, music, or effect audio tracks.
-            continue
-        for clip in track.clips:
-            obj = clip.object
-            if isinstance(obj, TextObject):
-                if obj.caption is None:
-                    # Preserve readable or surface-backed titles; adapt only unbacked low-contrast titles.
-                    if (
-                        obj.style.background is None
-                        and contrast_ratio(obj.style.color, tokens["canvas_bg"]) < 3.0
-                        and not any(
-                            layer.width >= 1 and layer.opacity >= 0.5
-                            and contrast_ratio(layer.color, tokens["canvas_bg"]) >= 3.0
-                            for layer in obj.strokes or []
-                        )
-                    ):
-                        adapted_color = (
-                            tokens["ink"]
-                            if (obj.style.weight >= 700 or obj.style.font_size >= 48)
-                            else tokens["secondary_ink"]
-                        )
-                        updates = _text_appearance(obj, color=adapted_color)
-                        updated_obj = TextObject.model_validate({**obj.model_dump(), **updates})
-                        if updated_obj != obj:
-                            ops.append(UpdateClip(
-                                op="update_clip", clip_id=clip.clip_id, object=updated_obj,
-                                animations=_recolor_karaoke(clip, obj.style.color, adapted_color),
-                            ))
-                            title_texts_contrast_adapted += 1
-                    continue
-                if obj.caption.state == "independent":
-                    independent_captions_preserved += 1
-                    continue
-                if update_captions and obj.caption.state == "derived":
-                    updates = _text_appearance(obj, token=tokens["caption_style"])
-                    updated_obj = TextObject.model_validate({**obj.model_dump(), **updates})
-                    if updated_obj != obj:
-                        ops.append(UpdateClip(
-                            op="update_clip", clip_id=clip.clip_id, object=updated_obj,
-                            animations=_recolor_karaoke(clip, obj.style.color, updated_obj.style.color),
-                        ))
-                        captions_updated += 1
+    if update_captions and content.timeline.subtitles is not None:
+        sub_ops, _ = set_subtitles_ops(
+            content.model_copy(update={"settings": new_settings}),
+            preset_id=content.timeline.subtitles.style.preset,
+        )
+        ops.extend(sub_ops)
+        captions_updated = len(content.timeline.subtitles.cues)
 
     if update_transitions:
         target_kind = tokens["default_transition"]
@@ -782,477 +742,8 @@ def _text_token(settings: VersionSettings, preset_id: TextStylePresetId) -> Text
     return resolve_text_preset_token(preset_id, theme)
 
 
-def _text_appearance(
-    obj: TextObject | None,
-    *,
-    token: TextStylePresetToken | None = None,
-    treatment: dict[str, Any] | None = None,
-    clear_background: bool = False,
-    font_id: FontId | None = None,
-    color: str | None = None,
-    background: str | None = None,
-    background_mode: TextBackgroundMode | None = None,
-    background_opacity: float | None = None,
-    background_radius: float | None = None,
-    background_padding: tuple[float, float] | None = None,
-    **typography: Any,
-) -> dict[str, Any]:
-    """Merge the current object, optional preset and explicit CSS in that order."""
-    style = obj.style.model_dump() if obj else {}
-    updates: dict[str, Any] = {}
-    if token is not None:
-        style.update({k: v for k, v in token.items() if k not in ("strokes", "shadows")})
-        updates.update(strokes=token["strokes"], shadows=token["shadows"])
-    updates.update(treatment or {})
-    if font_id is not None:
-        style["font"] = FontRef(**font_ref_for_id(font_id))
-    if color is not None:
-        style["color"] = color.upper()
-        if token is None and "shadows" not in updates and relative_luminance(color) < 0.35:
-            shadows = obj.shadows if obj else None
-            updates["shadows"] = [sh for sh in shadows or [] if relative_luminance(sh.color) >= 0.2]
-    if clear_background:
-        style.update(background=None, background_mode="box", background_opacity=1.0,
-                     background_padding=(0.0, 0.0), background_radius=0.0, border=None)
-    if background is not None:
-        # A plain fill gets a fitted plate. Never rewrite an explicit mode or a preset's plate.
-        if background_mode is None and not style.get("background") and style.get("background_mode", "box") == "box":
-            background_mode = "pill"
-            if background_opacity is None and style.get("background_opacity", 1.0) == 1.0:
-                background_opacity = 0.78
-        style["background"] = background.upper()
-    if background_mode is not None:
-        style["background_mode"] = background_mode
-    if background_opacity is not None:
-        style["background_opacity"] = background_opacity
-    if background_padding is not None:
-        style["background_padding"] = background_padding
-    elif (background or background_mode) and not any(style.get("background_padding", ())):
-        mode = style.get("background_mode", "box")
-        if mode in ("pill", "box"):
-            style["background_padding"] = {"pill": (20, 10), "box": (18, 10)}[mode]
-            if not style.get("background_radius"):
-                style["background_radius"] = {"pill": 10, "box": 0}[mode]
-    if background_radius is not None:
-        style["background_radius"] = background_radius
-    style.update({k: v for k, v in typography.items() if v is not None})
-    updates["style"] = TextStyle.model_validate(style)
-    return updates
 
-
-def _insert_text_appearance(
-    settings: VersionSettings,
-    *,
-    role: Literal["title", "caption"],
-    position: TextPosition,
-    preset_id: TextStylePresetId | None,
-    treatment: dict[str, Any] | None,
-    font_id: FontId | None,
-    font_size: int | None,
-    align: Literal["left", "center", "right"] | None,
-    line_height: float | None,
-    color: str | None,
-    **overrides: Any,
-) -> dict[str, Any]:
-    token = _text_token(settings, preset_id or "clean")
-    if preset_id is None and color is not None and "shadows" not in (treatment or {}) and relative_luminance(color) < 0.35:
-        token["shadows"] = [sh for sh in token["shadows"] if relative_luminance(sh["color"]) >= 0.2]
-    return _text_appearance(
-        None, token=token, treatment=treatment, color=color,
-        font_id=font_id or (settings.caption_font_id if role == "caption" else None),
-        font_size=font_size or _default_font_size(settings.width, role, height=settings.height),
-        align=align or _default_align_for_position(position),
-        line_height=line_height or (1.3 if role == "caption" else 1.25),
-        **overrides,
-    )
-
-
-def _has_cjk(text: str) -> bool:
-    return any(is_cjk_char(ch) for ch in text)
-
-
-def _is_punct_or_space(text: str) -> bool:
-    return bool(text) and all(unicodedata.category(ch)[0] in {"P", "S", "Z"} for ch in text)
-
-
-def _needs_cjk_karaoke_chunks(lexical_words: list[Any]) -> bool:
-    return (
-        (len(lexical_words) == 1 and len(lexical_words[0].text) > 2 and _has_cjk(lexical_words[0].text))
-        or (
-            bool(lexical_words)
-            and any(len(part.text) >= 5 and _has_cjk(part.text) for part in lexical_words)
-        )
-    )
-
-
-def _distribute_karaoke_frames(weights: list[int], total_frames: int) -> list[tuple[int, int]]:
-    """Allocate contiguous [start, end) frame spans proportional to token weights."""
-    total_weight = sum(weights)
-    if total_weight <= 0 or total_frames < 1:
-        return []
-    ranges: list[tuple[int, int]] = []
-    acc_weight = 0
-    prev_end = 0
-    n_tokens = len(weights)
-    for idx, weight in enumerate(weights):
-        if prev_end >= total_frames:
-            break
-        sf = prev_end
-        if idx == n_tokens - 1:
-            ef = total_frames
-        else:
-            acc_weight += weight
-            remaining = n_tokens - 1 - idx
-            target = round(total_frames * acc_weight / total_weight)
-            max_end = max(sf + 1, total_frames - remaining)
-            ef = min(total_frames, max(sf + 1, min(max_end, target)))
-        if sf < ef <= total_frames:
-            ranges.append((sf, ef))
-            prev_end = ef
-    return ranges
-
-
-def _karaoke_line_spans(text: str) -> list[tuple[int, int]]:
-    """Return character [start, end) spans for each non-empty line in text."""
-    spans: list[tuple[int, int]] = []
-    pos = 0
-    for segment in text.splitlines(keepends=True):
-        stripped = segment.rstrip("\r\n")
-        if stripped.strip():
-            spans.append((pos, pos + len(stripped)))
-        pos += len(segment)
-    return spans
-
-
-def _karaoke_line_tokens_for_kind(
-    line_words: list[Any],
-    line_graphemes: list[Any],
-    part_kind: Literal["word", "grapheme"],
-) -> list[tuple[list[str], int]]:
-    """Build karaoke token groups for one line using the clip's unified TextPart kind."""
-    lexical = [p for p in line_words if not _is_punct_or_space(p.text)]
-    if part_kind == "word":
-        chosen = lexical or line_words
-        return [([p.part_id], max(1, len(p.text))) for p in chosen]
-    if _needs_cjk_karaoke_chunks(lexical):
-        chunks: list[tuple[list[str], int]] = []
-        idx = 0
-        while idx < len(line_graphemes):
-            first = line_graphemes[idx]
-            if (
-                idx + 1 < len(line_graphemes)
-                and line_graphemes[idx + 1].layout_range == first.layout_range
-                and _has_cjk(first.text)
-                and _has_cjk(line_graphemes[idx + 1].text)
-            ):
-                pair = [first, line_graphemes[idx + 1]]
-                chunks.append(([p.part_id for p in pair], 2))
-                idx += 2
-            else:
-                chunks.append(([first.part_id], 1))
-                idx += 1
-        return chunks
-    # Keep non-CJK lines (e.g. English paired with Chinese) highlighting whole words atomically.
-    word_groups: list[tuple[list[str], int]] = []
-    for word in lexical or line_words:
-        ids = [
-            g.part_id for g in line_graphemes
-            if g.text_range.start >= word.text_range.start and g.text_range.end <= word.text_range.end
-        ]
-        if ids:
-            word_groups.append((ids, len(ids)))
-    return word_groups
-
-
-def _karaoke_tokens(
-    text: str,
-    *,
-    force_words: bool = False,
-) -> tuple[Literal["word", "grapheme"], list[tuple[list[str], int]]]:
-    """Segment text into deterministic (part_ids, char_weight) karaoke groups."""
-    word_parts = derive_text_parts(text, "word")
-    lexical_words = [part for part in word_parts if not _is_punct_or_space(part.text)]
-    use_cjk_chunks = not force_words and _needs_cjk_karaoke_chunks(lexical_words)
-    if use_cjk_chunks:
-        graphemes = [
-            part
-            for part in derive_text_parts(text, "grapheme")
-            if part.text.strip() and not _is_punct_or_space(part.text)
-        ]
-        chunks: list[tuple[list[str], int]] = []
-        idx = 0
-        while idx < len(graphemes):
-            first = graphemes[idx]
-            if (
-                idx + 1 < len(graphemes)
-                and graphemes[idx + 1].layout_range == first.layout_range
-                and _has_cjk(first.text)
-                and _has_cjk(graphemes[idx + 1].text)
-            ):
-                pair = [first, graphemes[idx + 1]]
-                chunks.append(([p.part_id for p in pair], 2))
-                idx += 2
-            else:
-                chunks.append(([first.part_id], 1))
-                idx += 1
-        if chunks:
-            return "grapheme", chunks
-
-    chosen = lexical_words or word_parts
-    return "word", [([part.part_id], max(1, len(part.text))) for part in chosen]
-
-
-def _build_karaoke_animations(
-    content: CompositionContent,
-    clip: Clip,
-    *,
-    base_color: str,
-    highlight_color: str,
-    word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
-) -> list[Animation]:
-    """Generate deterministic word/grapheme TextPart karaoke highlight & pop animations."""
-    obj = clip.object
-    if not isinstance(obj, TextObject):
-        return []
-    settings = content.settings
-    clip_ticks = clip.range.duration
-    timebase = settings.timebase
-    fps_num, fps_den = settings.fps.num, settings.fps.den
-    total_frames = ticks_to_frames(clip_ticks, timebase, fps_num, fps_den)
-    if total_frames < 2:
-        return []
-
-    part_kind: Literal["word", "grapheme"]
-    tokens: list[tuple[list[str], int]] = []
-    frame_ranges: list[tuple[int, int]] = []
-    line_spans = _karaoke_line_spans(obj.text)
-
-    if len(line_spans) >= 2:
-        # Bilingual / multi-line captions represent parallel translations of the same
-        # utterance: animate every line simultaneously across [0, total_frames] instead
-        # of finishing line 1 before starting line 2.
-        all_words = derive_text_parts(obj.text, "word")
-        all_graphemes = [
-            p for p in derive_text_parts(obj.text, "grapheme")
-            if p.text.strip() and not _is_punct_or_space(p.text)
-        ]
-        per_line_words = [
-            [p for p in all_words if p.text_range.start >= ls and p.text_range.end <= le]
-            for ls, le in line_spans
-        ]
-        per_line_graphemes = [
-            [p for p in all_graphemes if p.text_range.start >= ls and p.text_range.end <= le]
-            for ls, le in line_spans
-        ]
-        has_span_timings = bool(
-            word_timings
-            and all(isinstance(item, dict) and "text_start" in item and "text_end" in item for item in word_timings)
-        )
-        any_cjk_chunk = any(
-            _needs_cjk_karaoke_chunks([p for p in lw if not _is_punct_or_space(p.text)])
-            for lw in per_line_words
-        )
-        part_kind = "grapheme" if (any_cjk_chunk or has_span_timings) else "word"
-        for line_idx, ((ls, le), l_words, l_graphemes) in enumerate(
-            zip(line_spans, per_line_words, per_line_graphemes, strict=True)
-        ):
-            line_tokens: list[tuple[list[str], int]] = []
-            line_ranges: list[tuple[int, int]] = []
-            if has_span_timings and word_timings:
-                used_ids: set[str] = set()
-                for item in word_timings:
-                    ts, te = int(item["text_start"]), int(item["text_end"])
-                    if ts < ls or te > le:
-                        continue
-                    ids = [
-                        g.part_id for g in l_graphemes
-                        if g.text_range.start >= ts and g.text_range.end <= te and g.part_id not in used_ids
-                    ]
-                    if not ids:
-                        continue
-                    used_ids.update(ids)
-                    sf = max(0, min(total_frames - 1, round(float(item["start_s"]) * fps_num / fps_den)))
-                    ef = max(sf + 1, min(total_frames, round(float(item["end_s"]) * fps_num / fps_den)))
-                    line_tokens.append((ids, len(ids)))
-                    line_ranges.append((sf, ef))
-            if not line_tokens:
-                line_tokens = _karaoke_line_tokens_for_kind(l_words, l_graphemes, part_kind)
-                if not line_tokens:
-                    continue
-                if line_idx == 0 and word_timings is not None and not has_span_timings and len(word_timings) == len(line_tokens):
-                    for item in word_timings:
-                        s_sec, e_sec = (
-                            (float(item["start_s"]), float(item["end_s"]))
-                            if isinstance(item, dict)
-                            else (float(item[0]), float(item[1]))
-                        )
-                        sf = max(0, min(total_frames - 1, round(s_sec * fps_num / fps_den)))
-                        ef = max(sf + 1, min(total_frames, round(e_sec * fps_num / fps_den)))
-                        line_ranges.append((sf, ef))
-                else:
-                    line_ranges = _distribute_karaoke_frames([w for _, w in line_tokens], total_frames)
-            for tok, rng in zip(line_tokens, line_ranges):
-                tokens.append(tok)
-                frame_ranges.append(rng)
-    else:
-        # When measured word timings include character spans (e.g. from NarrationAlignment),
-        # align directly to exact word or grapheme TextParts even for unspaced CJK text.
-        span_matched = False
-        if word_timings and all(
-            isinstance(item, dict) and "text_start" in item and "text_end" in item
-            for item in word_timings
-        ):
-            word_parts = [p for p in derive_text_parts(obj.text, "word") if not _is_punct_or_space(p.text)]
-            if len(word_parts) == len(word_timings):
-                part_kind = "word"
-                tokens = [([p.part_id], max(1, len(p.text))) for p in word_parts]
-                for item in word_timings:
-                    sf = max(0, min(total_frames - 1, round(float(item["start_s"]) * fps_num / fps_den)))
-                    ef = max(sf + 1, min(total_frames, round(float(item["end_s"]) * fps_num / fps_den)))
-                    frame_ranges.append((sf, ef))
-                span_matched = True
-            else:
-                graphemes = [
-                    p for p in derive_text_parts(obj.text, "grapheme")
-                    if p.text.strip() and not _is_punct_or_space(p.text)
-                ]
-                matched_tokens: list[tuple[list[str], int]] = []
-                matched_ranges: list[tuple[int, int]] = []
-                used_ids: set[str] = set()
-                for item in word_timings:
-                    ts, te = int(item["text_start"]), int(item["text_end"])
-                    ids = [
-                        g.part_id for g in graphemes
-                        if g.text_range.start >= ts and g.text_range.end <= te and g.part_id not in used_ids
-                    ]
-                    if not ids:
-                        continue
-                    used_ids.update(ids)
-                    sf = max(0, min(total_frames - 1, round(float(item["start_s"]) * fps_num / fps_den)))
-                    ef = max(sf + 1, min(total_frames, round(float(item["end_s"]) * fps_num / fps_den)))
-                    matched_tokens.append((ids, len(ids)))
-                    matched_ranges.append((sf, ef))
-                if matched_tokens:
-                    part_kind = "grapheme"
-                    tokens = matched_tokens
-                    frame_ranges = matched_ranges
-                    span_matched = True
-
-        if not span_matched:
-            part_kind, tokens = _karaoke_tokens(obj.text, force_words=False)
-            if not tokens:
-                return []
-            if word_timings is not None and len(word_timings) == len(tokens):
-                for item in word_timings:
-                    if isinstance(item, dict):
-                        s_sec, e_sec = float(item["start_s"]), float(item["end_s"])
-                    else:
-                        s_sec, e_sec = float(item[0]), float(item[1])
-                    sf = max(0, min(total_frames - 1, round(s_sec * fps_num / fps_den)))
-                    ef = max(sf + 1, min(total_frames, round(e_sec * fps_num / fps_den)))
-                    frame_ranges.append((sf, ef))
-            else:
-                # Also try exact lexical word match if word_timings matches lexical words directly
-                word_kind, word_tokens = _karaoke_tokens(obj.text, force_words=True)
-                if word_timings is not None and len(word_timings) == len(word_tokens):
-                    part_kind, tokens = word_kind, word_tokens
-                    for item in word_timings:
-                        if isinstance(item, dict):
-                            s_sec, e_sec = float(item["start_s"]), float(item["end_s"])
-                        else:
-                            s_sec, e_sec = float(item[0]), float(item[1])
-                        sf = max(0, min(total_frames - 1, round(s_sec * fps_num / fps_den)))
-                        ef = max(sf + 1, min(total_frames, round(e_sec * fps_num / fps_den)))
-                        frame_ranges.append((sf, ef))
-                else:
-                    frame_ranges = _distribute_karaoke_frames([w for _, w in tokens], total_frames)
-
-    if not tokens or not frame_ranges:
-        return []
-
-    def frame_to_tick(frame_idx: int) -> int:
-        return min(clip_ticks, max(0, frames_to_ticks(frame_idx, timebase, fps_num, fps_den)))
-
-    clip_hash = hashlib.sha256(clip.clip_id.encode("utf-8")).hexdigest()[:8]
-    animations: list[Animation] = []
-    pop_in = Easing(kind="cubic_bezier", params=(0.16, 1.0, 0.3, 1.0))
-    pop_out = Easing(kind="cubic_bezier", params=(0.4, 0.0, 0.2, 1.0))
-    hold = Easing(kind="hold")
-    linear = Easing(kind="linear")
-
-    def dedup_keyframes(raw: list[tuple[int, Any, Easing]]) -> list[Keyframe]:
-        out: list[Keyframe] = []
-        seen_ticks: set[int] = set()
-        seen_frames: set[int] = set()
-        for f_idx, val, easing in raw:
-            tick = frame_to_tick(f_idx)
-            q_frame = ticks_to_frames(tick, timebase, fps_num, fps_den)
-            if tick in seen_ticks or q_frame in seen_frames:
-                continue
-            seen_ticks.add(tick)
-            seen_frames.add(q_frame)
-            out.append(Keyframe(at=tick, value=val, easing=easing))
-        return out
-
-    for idx, ((part_ids, _), (sf, ef)) in enumerate(zip(tokens, frame_ranges)):
-        target = TextPartTarget(kind=part_kind, part_ids=part_ids, stagger=0)
-
-        # Always close the active interval, even at the clip end. The active
-        # key remains identifiable when the face and highlight share a color.
-        color_raw: list[tuple[int, Any, Easing]] = [(sf, highlight_color, hold), (ef, base_color, hold)]
-        if sf > 0:
-            color_raw.insert(0, (0, base_color, hold))
-        color_kfs = dedup_keyframes(color_raw)
-        if color_kfs:
-            animations.append(
-                Animation(
-                    animation_id=f"karaoke_color_{clip_hash}_{idx}",
-                    target_object_id=obj.object_id,
-                    text_part=target,
-                    property="text.color",
-                    keyframes=color_kfs,
-                )
-            )
-
-        span = ef - sf
-        if span >= 2:
-            peak = sf + (2 if span >= 5 else 1)
-            release = ef - 1 if ef - 1 > peak else peak
-            scale_raw: list[tuple[int, Any, Easing]] = []
-            if sf > 0:
-                scale_raw.append((0, 1.0, hold))
-            scale_raw.append((sf, 1.0, pop_in))
-            if release > peak:
-                scale_raw.append((peak, KARAOKE_ACTIVE_SCALE, hold))
-                scale_raw.append((release, KARAOKE_ACTIVE_SCALE, pop_out))
-            else:
-                scale_raw.append((peak, KARAOKE_ACTIVE_SCALE, pop_out))
-            scale_raw.append((ef, 1.0, linear))
-            scale_kfs = dedup_keyframes(scale_raw)
-            if len(scale_kfs) >= 2:
-                animations.append(
-                    Animation(
-                        animation_id=f"karaoke_scale_{clip_hash}_{idx}",
-                        target_object_id=obj.object_id,
-                        text_part=target,
-                        property="transform.scale",
-                        keyframes=scale_kfs,
-                    )
-                )
-
-    return animations
-
-
-def _extract_karaoke_highlight_color(clip: Clip, base_color: str) -> str | None:
-    for anim in clip.animations:
-        if anim.animation_id.startswith("karaoke_color_") and anim.property == "text.color":
-            for kf in anim.keyframes:
-                if isinstance(kf.value, str) and kf.value.upper() != base_color.upper():
-                    return kf.value.upper()
-    return None
-
-
-def _karaoke_highlight(settings: VersionSettings, color: str | None) -> str:
+def _default_subtitle_highlight(settings: VersionSettings, color: str | None) -> str:
     if color is not None:
         return color.upper()
     if settings.style is not None:
@@ -1260,640 +751,246 @@ def _karaoke_highlight(settings: VersionSettings, color: str | None) -> str:
     return KARAOKE_DEFAULT_HIGHLIGHT_COLOR
 
 
-def _recolor_karaoke(
-    clip: Clip, old_base: str, new_base: str, highlight: str | None = None,
-) -> list[Animation]:
-    """Change paint in place on the time axis, preserving measured word boundaries."""
-    animations = []
-    for anim in clip.animations:
-        if anim.animation_id.startswith("karaoke_color_") and anim.property == "text.color":
-            keys = []
-            same_color = all(key.value == old_base for key in anim.keyframes)
-            for index, key in enumerate(anim.keyframes):
-                active = index == len(anim.keyframes) - 2 if same_color else key.value != old_base
-                keys.append(key.model_copy(update={"value": (highlight or key.value) if active else new_base}))
-            anim = anim.model_copy(update={"keyframes": keys})
-        animations.append(anim)
-    return animations
-
-
-def insert_text_ops(
-    content: CompositionContent,
+def resolve_subtitle_style(
+    settings: VersionSettings,
+    existing: SubtitleStyle | None = None,
     *,
-    text: str,
-    start: int,
-    end: int,
-    clip_id: str,
-    object_id: str,
-    scene_id: str | None = None,
-    role: Literal["title", "caption"] = "title",
-    treatment: dict[str, Any] | None = None,
-    position: TextPosition | None = None,
-    box: LayoutBox | None = None,
-    rotation: float | None = None,
     preset_id: TextStylePresetId | None = None,
     font_id: FontId | None = None,
     font_size: int | None = None,
-    weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
-    letter_spacing: float | None = None,
-    line_height: float | None = None,
-    text_transform: Literal["none", "uppercase"] | None = None,
+    position: SubtitlePosition | None = None,
+    y_offset_px: float | None = None,
     color: str | None = None,
-    karaoke: bool | None = None,
     highlight_color: str | None = None,
-    background: str | None = None,
-    background_mode: TextBackgroundMode | None = None,
-    background_opacity: float | None = None,
-    background_radius: float | None = None,
-    background_padding: tuple[float, float] | None = None,
-    align: Literal["left", "center", "right"] | None = None,
+    karaoke: bool | None = None,
+    weight: int | None = None,
+    line_height: float | None = None,
+    letter_spacing: float | None = None,
+    text_transform: Literal["none", "uppercase"] | None = None,
     secondary_line_scale: float | None = None,
-    word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
-    post_process_bypass: bool = False,
-    parent_clip_id: str | None = None,
-    z: float = 0.0,
-    rotate_x: float = 0.0,
-    rotate_y: float = 0.0,
-    perspective: float = 1200.0,
-    blur_px: float | None = None,
-) -> tuple[list[Op], dict[str, Any]]:
-    """Build atomic edit ops to insert a direct native TextObject clip."""
-    eff_position = position or ("bottom" if role == "caption" else "center")
-    layout = box or text_safe_layout(content.settings.width, content.settings.height, eff_position, role=role)
-    text_kwargs = _insert_text_appearance(
-        content.settings,
-        treatment=treatment,
-        role=role,
-        position=eff_position,
-        preset_id=preset_id,
-        font_id=font_id,
-        font_size=font_size,
-        weight=weight,
-        letter_spacing=letter_spacing,
-        line_height=line_height,
-        text_transform=text_transform,
-        color=color,
-        background=background,
-        background_mode=background_mode,
-        background_opacity=background_opacity,
-        background_radius=background_radius,
-        background_padding=background_padding,
-        align=align,
-        secondary_line_scale=secondary_line_scale,
-    )
-    text_kwargs["transform"] = Transform(rotation=rotation or 0.0, z=z, rotate_x=rotate_x,
-                                         rotate_y=rotate_y, perspective=perspective)
-    if blur_px:
-        text_kwargs["blur_px"] = blur_px
-    if post_process_bypass:
-        text_kwargs["post_process_bypass"] = True
-    clip = Clip(
-        clip_id=clip_id,
-        range=TimeRange(start=start, end=end),
-        scene_id=scene_id,
-        parent_clip_id=parent_clip_id,
-        source=None,
-        object=TextObject(
-            kind="text",
-            object_id=object_id,
-            text=text,
-            layout=layout,
-            **text_kwargs,
-        ),
-        animations=[],
-    )
-    if karaoke:
-        karaoke_anims = _build_karaoke_animations(
-            content,
-            clip,
-            base_color=text_kwargs["style"].color,
-            highlight_color=_karaoke_highlight(content.settings, highlight_color),
-            word_timings=word_timings,
-        )
-        clip = clip.model_copy(update={"animations": karaoke_anims})
-
-    track_id, ops = _pick_or_create_text_track(
-        content, role=role, ranges=[clip.range], preferred_prefix=f"trk_{role}"
-    )
-    ops.append(AddClip(op="add_clip", track_id=track_id, clip=clip))
-    summary: dict[str, Any] = {
-        "mode": "direct",
-        "role": role,
-        "track_id": track_id,
-        "clip_ids": [clip.clip_id],
-        "clips_inserted": 1,
-        "position": eff_position,
-        "preset_id": preset_id,
-        "karaoke_active": bool(clip.animations),
-    }
-    return ops, summary
-
-
-def insert_aligned_captions_ops(
-    content: CompositionContent,
-    *,
-    audio_clip: Clip,
-    cues: list[dict[str, Any]],
-    id_prefix: str,
-    treatment: dict[str, Any] | None = None,
-    position: TextPosition | None = None,
-    box: LayoutBox | None = None,
-    rotation: float | None = None,
-    preset_id: TextStylePresetId | None = None,
-    font_id: FontId | None = None,
-    font_size: int | None = None,
-    weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
-    letter_spacing: float | None = None,
-    line_height: float | None = None,
-    text_transform: Literal["none", "uppercase"] | None = None,
-    color: str | None = None,
-    karaoke: bool | None = None,
-    highlight_color: str | None = None,
-    background: str | None = None,
-    background_mode: TextBackgroundMode | None = None,
-    background_opacity: float | None = None,
-    background_radius: float | None = None,
-    background_padding: tuple[float, float] | None = None,
-    align: Literal["left", "center", "right"] | None = None,
-    secondary_line_scale: float | None = None,
-    post_process_bypass: bool = False,
-    parent_clip_id: str | None = None,
-    z: float = 0.0,
-    rotate_x: float = 0.0,
-    rotate_y: float = 0.0,
-    perspective: float = 1200.0,
-    blur_px: float | None = None,
-) -> tuple[list[Op], dict[str, Any]]:
-    """Build atomic edit ops to insert a full derived caption track from aligned audio/speech cues."""
-    if not cues:
-        raise RevisionInputError(
-            f"Audio clip {audio_clip.clip_id!r} has no caption cues within its timeline window.",
-            loc=["from_audio_clip_id"],
-            kind="target_not_found",
-        )
-    eff_position = position or "bottom"
-    layout = box or text_safe_layout(content.settings.width, content.settings.height, eff_position, role="caption")
-    text_kwargs = _insert_text_appearance(
-        content.settings,
-        treatment=treatment,
-        role="caption",
-        position=eff_position,
-        preset_id=preset_id,
-        font_id=font_id,
-        font_size=font_size,
-        weight=weight,
-        letter_spacing=letter_spacing,
-        line_height=line_height,
-        text_transform=text_transform,
-        color=color,
-        background=background,
-        background_mode=background_mode,
-        background_opacity=background_opacity,
-        background_radius=background_radius,
-        background_padding=background_padding,
-        align=align,
-        secondary_line_scale=secondary_line_scale,
-    )
-    text_kwargs["transform"] = Transform(rotation=rotation or 0.0, z=z, rotate_x=rotate_x,
-                                         rotate_y=rotate_y, perspective=perspective)
-    if blur_px:
-        text_kwargs["blur_px"] = blur_px
-    eff_highlight = _karaoke_highlight(content.settings, highlight_color) if karaoke else None
-
-    clips: list[Clip] = []
-    karaoke_count = 0
-    for idx, cue in enumerate(cues, start=1):
-        clip_id = f"clp_cap_{id_prefix}_{idx}"
-        object_id = f"obj_cap_{id_prefix}_{idx}"
-        clip_range = TimeRange(start=int(cue["output_start"]), end=int(cue["output_end"]))
-        caption_obj = cue["caption"]
-        cue_kwargs = deepcopy(text_kwargs)
-        cue_spans = cue.get("spans")
-        if cue_spans is not None:
-            cue_kwargs["spans"] = [
-                sp.model_copy(deep=True) if hasattr(sp, "model_copy") else deepcopy(sp)
-                for sp in cue_spans
-            ]
-        clip = Clip(
-            clip_id=clip_id,
-            range=clip_range,
-            scene_id=audio_clip.scene_id,
-            parent_clip_id=parent_clip_id,
-            source=None,
-            object=TextObject(
-                kind="text",
-                object_id=object_id,
-                text=str(cue["text"]),
-                layout=layout.model_copy(deep=True),
-                caption=caption_obj,
-                post_process_bypass=post_process_bypass,
-                **cue_kwargs,
-            ),
-            animations=[],
-        )
-        if eff_highlight is not None:
-            anims = _build_karaoke_animations(
-                content,
-                clip,
-                base_color=text_kwargs["style"].color,
-                highlight_color=eff_highlight,
-                word_timings=cue.get("word_timings"),
-            )
-            clip = clip.model_copy(update={"animations": anims})
-            if anims:
-                karaoke_count += 1
-        clips.append(clip)
-
-    track_id, ops = _pick_or_create_text_track(
-        content,
-        role="caption",
-        ranges=[c.range for c in clips],
-        preferred_prefix=f"trk_caption_{id_prefix}",
-    )
-    ops.extend(AddClip(op="add_clip", track_id=track_id, clip=clip) for clip in clips)
-    summary: dict[str, Any] = {
-        "mode": "from_audio_clip",
-        "from_audio_clip_id": audio_clip.clip_id,
-        "role": "caption",
-        "track_id": track_id,
-        "clip_ids": [c.clip_id for c in clips],
-        "clips_inserted": len(clips),
-        "position": eff_position,
-        "preset_id": preset_id,
-        "karaoke_clips": karaoke_count,
-        "cues": [
-            {
-                "clip_id": c.clip_id,
-                "start_seconds": round(c.range.start / content.settings.timebase, 3),
-                "end_seconds": round(c.range.end / content.settings.timebase, 3),
-                "text": c.object.text,
-            }
-            for c in clips
-        ],
-    }
-    return ops, summary
-
-
-def edit_text_ops(
-    content: CompositionContent,
-    *,
-    scope: Literal["clip", "clips", "scenes", "track", "all_derived_captions"],
-    clip_id: str | None = None,
-    clip_ids: list[str] | None = None,
-    scene_ids: list[str] | None = None,
-    track_id: str | None = None,
-    text: str | None = None,
-    keep_derived: bool = False,
-    preset_id: TextStylePresetId | None = None,
-    font_id: FontId | None = None,
-    color: str | None = None,
-    karaoke: bool | None = None,
-    highlight_color: str | None = None,
-    font_size: int | None = None,
-    weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
-    letter_spacing: float | None = None,
-    line_height: float | None = None,
-    text_transform: Literal["none", "uppercase"] | None = None,
+    secondary_line_opacity: float | None = None,
     background: str | None = None,
     clear_background: bool = False,
     background_mode: TextBackgroundMode | None = None,
     background_opacity: float | None = None,
-    background_radius: float | None = None,
     background_padding: tuple[float, float] | None = None,
-    align: Literal["left", "center", "right"] | None = None,
-    secondary_line_scale: float | None = None,
-    treatment: dict[str, Any] | None = None,
-    position: TextPosition | None = None,
-    box: LayoutBox | None = None,
-    rotation: float | None = None,
-    word_timings_by_clip: dict[str, list[dict[str, Any]]] | None = None,
-    post_process_bypass: bool | None = None,
-    parent_clip_id: str | None = None,
-    blur_px: float | None = None,
-) -> tuple[list[Op], dict[str, Any]]:
-    """Build atomic edit ops to update text content, style, preset, or position.
-
-    Guardrails:
-    - Never touches any audio track (``track.kind == "audio"``).
-    - With ``scope="all_derived_captions"``, strictly skips ``independent``
-      captions and non-caption text clips.
-    - ``text`` edits are restricted to ``scope="clip"``; editing text on a
-      ``derived`` caption promotes it to ``independent`` unless ``keep_derived=True``.
-    - Only an explicit karaoke switch toggles word animation. Style changes
-      preserve the timing of active words and text edits rebuild their targets.
-    """
-    effective_scope = scope
-    if effective_scope == "clip" and not clip_id and clip_ids:
-        effective_scope = "clips"
-    if text is not None and effective_scope != "clip":
-        raise RevisionInputError(
-            "Editing text content requires scope='clip'.",
-            loc=["text"],
-            kind="revision_input",
-        )
-    if clear_background and background is not None:
-        raise RevisionInputError(
-            "Provide either background or clear_background=True, not both.",
-            loc=["clear_background"],
-            kind="revision_input",
-        )
-    has_change = any(
-        v is not None
-        for v in (
-            text,
-            preset_id,
-            font_id,
-            color,
-            karaoke,
-            highlight_color,
-            font_size,
-            weight,
-            letter_spacing,
-            line_height,
-            text_transform,
-            background,
-            background_mode,
-            background_opacity,
-            background_radius,
-            background_padding,
-            align,
-            secondary_line_scale,
-            position,
-            box,
-            rotation,
-            parent_clip_id,
-            post_process_bypass,
-            blur_px,
-        )
-    ) or clear_background or bool(treatment)
-    if not has_change:
-        raise RevisionInputError(
-            "Provide text, preset_id, position, clear_background, or at least one style override.",
-            kind="revision_input",
-        )
-
-    targets: list[tuple[Track, Clip]] = []
-    independent_captions_preserved = 0
-    non_caption_text_preserved = 0
-
-    if effective_scope == "clip":
-        if not clip_id:
-            raise RevisionInputError("scope='clip' requires clip_id.", loc=["clip_id"])
-        matches = _clip_locations(content, clip_id)
-        if not matches:
-            raise RevisionInputError(
-                f"clip {clip_id!r} does not exist in the base version",
-                loc=["clip_id"],
-                kind="target_not_found",
-            )
-        track, clip = matches[0]
-        if track.kind != "visual" or not isinstance(clip.object, TextObject):
-            raise RevisionInputError(
-                "edit_text targets visual TextObject clips only.",
-                loc=["clip_id"],
-                kind="unsupported_target",
-            )
-        targets.append((track, clip))
-    elif effective_scope == "clips":
-        ids = [cid.strip() for cid in (clip_ids or []) if isinstance(cid, str) and cid.strip()]
-        if not ids:
-            raise RevisionInputError("scope='clips' requires a non-empty clip_ids list.", loc=["clip_ids"])
-        seen: set[str] = set()
-        for cid in ids:
-            if cid in seen:
-                continue
-            seen.add(cid)
-            matches = _clip_locations(content, cid)
-            if not matches:
-                raise RevisionInputError(
-                    f"clip {cid!r} does not exist in the base version",
-                    loc=["clip_ids"],
-                    kind="target_not_found",
-                )
-            track, clip = matches[0]
-            if track.kind != "visual" or not isinstance(clip.object, TextObject):
-                raise RevisionInputError(
-                    f"clip {cid!r} is not a visual TextObject.",
-                    loc=["clip_ids"],
-                    kind="unsupported_target",
-                )
-            targets.append((track, clip))
-    elif effective_scope == "scenes":
-        sids = [sid.strip() for sid in (scene_ids or []) if isinstance(sid, str) and sid.strip()]
-        if not sids:
-            raise RevisionInputError("scope='scenes' requires a non-empty scene_ids list.", loc=["scene_ids"])
-        scene_map = {s.scene_id: s for s in content.scenes}
-        missing = [sid for sid in sids if sid not in scene_map]
-        if missing:
-            raise RevisionInputError(
-                f"scene {missing[0]!r} does not exist in the base version",
-                loc=["scene_ids"],
-                kind="target_not_found",
-            )
-        selected_scenes = [scene_map[sid] for sid in dict.fromkeys(sids)]
-        selected_ids = set(sids)
-        for track in content.timeline.tracks:
-            if track.kind != "visual":
-                continue
-            for clip in track.clips:
-                if not isinstance(clip.object, TextObject):
-                    continue
-                if clip.scene_id in selected_ids or any(
-                    sc.range.start < clip.range.end and clip.range.start < sc.range.end
-                    for sc in selected_scenes
-                ):
-                    targets.append((track, clip))
-        if not targets:
-            raise RevisionInputError(
-                "No TextObject clips found in the requested scene_ids.",
-                loc=["scene_ids"],
-                kind="target_not_found",
-            )
-    elif effective_scope == "track":
-        if not track_id:
-            raise RevisionInputError("scope='track' requires track_id.", loc=["track_id"])
-        track = next((t for t in content.timeline.tracks if t.track_id == track_id), None)
-        if track is None:
-            raise RevisionInputError(
-                f"track {track_id!r} does not exist in the base version",
-                loc=["track_id"],
-                kind="target_not_found",
-            )
-        if track.kind != "visual":
-            raise RevisionInputError(
-                "edit_text never operates on audio tracks.",
-                loc=["track_id"],
-                kind="unsupported_target",
-            )
-        targets.extend((track, c) for c in track.clips if isinstance(c.object, TextObject))
-        if not targets:
-            raise RevisionInputError(
-                f"track {track_id!r} has no TextObject clips to edit.",
-                loc=["track_id"],
-                kind="target_not_found",
-            )
-    elif effective_scope == "all_derived_captions":
-        for track in content.timeline.tracks:
-            if track.kind != "visual":
-                continue
-            for clip in track.clips:
-                obj = clip.object
-                if not isinstance(obj, TextObject):
-                    continue
-                if obj.caption is None:
-                    non_caption_text_preserved += 1
-                    continue
-                if obj.caption.state == "independent":
-                    independent_captions_preserved += 1
-                    continue
-                if obj.caption.state == "derived":
-                    targets.append((track, clip))
-        if not targets:
-            raise RevisionInputError(
-                "No derived caption clips found to edit.",
-                loc=["scope"],
-                kind="target_not_found",
-            )
+    background_radius: float | None = None,
+    border_color: str | None = None,
+    border_width: float | None = None,
+    clear_border: bool = False,
+) -> SubtitleStyle:
+    """Resolve one unified whole-film SubtitleStyle from preset + incremental overrides."""
+    base_preset: TextStylePresetId = preset_id or (existing.preset if existing else "clean")
+    if existing is None or preset_id is not None:
+        token = _text_token(settings, base_preset)
+        default_font = font_id or settings.caption_font_id
+        data: dict[str, Any] = {
+            "preset": base_preset,
+            "font_size": (
+                existing.font_size
+                if (existing is not None and font_size is None)
+                else (font_size or _default_font_size(settings.width, "caption", height=settings.height))
+            ),
+            "font": FontRef(**font_ref_for_id(default_font)) if default_font else (existing.font if existing else FontRef()),
+            "position": existing.position if (existing is not None and position is None) else (position or "bottom"),
+            "y_offset_px": existing.y_offset_px if (existing is not None and y_offset_px is None) else (y_offset_px or 0.0),
+            "color": token["color"],
+            "highlight_color": (
+                existing.highlight_color
+                if (existing is not None and highlight_color is None)
+                else _default_subtitle_highlight(settings, highlight_color)
+            ),
+            "karaoke": existing.karaoke if (existing is not None and karaoke is None) else bool(karaoke),
+            "weight": token["weight"],
+            "line_height": existing.line_height if (existing is not None and line_height is None) else (line_height or 1.22),
+            "letter_spacing": existing.letter_spacing if (existing is not None and letter_spacing is None) else (letter_spacing or 0.0),
+            "text_transform": token.get("text_transform", "none"),
+            "secondary_line_scale": token.get("secondary_line_scale", 0.76),
+            "secondary_line_opacity": token.get("secondary_line_opacity", 0.88),
+            "background": token.get("background"),
+            "background_mode": token.get("background_mode", "box"),
+            "background_opacity": token.get("background_opacity", 1.0),
+            "background_padding": tuple(token.get("background_padding") or (0.0, 0.0)),
+            "background_radius": token.get("background_radius", 0.0),
+            "border": token.get("border"),
+            "strokes": list(token.get("strokes") or []),
+            "shadows": list(token.get("shadows") or []),
+        }
     else:
-        raise RevisionInputError(f"Unsupported scope {scope!r}.", loc=["scope"])
+        data = existing.model_dump()
 
-    token = _text_token(content.settings, preset_id) if preset_id else None
-    highlight = _karaoke_highlight(content.settings, highlight_color) if karaoke or highlight_color else None
+    if font_id is not None:
+        data["font"] = FontRef(**font_ref_for_id(font_id))
+    if font_size is not None:
+        data["font_size"] = font_size
+    if position is not None:
+        data["position"] = position
+    if y_offset_px is not None:
+        data["y_offset_px"] = y_offset_px
+    if color is not None:
+        data["color"] = color.upper()
+    if highlight_color is not None:
+        data["highlight_color"] = highlight_color.upper()
+    if karaoke is not None:
+        data["karaoke"] = karaoke
+    if weight is not None:
+        data["weight"] = weight
+    if line_height is not None:
+        data["line_height"] = line_height
+    if letter_spacing is not None:
+        data["letter_spacing"] = letter_spacing
+    if text_transform is not None:
+        data["text_transform"] = text_transform
+    if secondary_line_scale is not None:
+        data["secondary_line_scale"] = secondary_line_scale
+    if secondary_line_opacity is not None:
+        data["secondary_line_opacity"] = secondary_line_opacity
 
-    ops: list[Op] = []
-    updated_clip_ids: list[str] = []
-    karaoke_clips_updated = 0
-    karaoke_clips_cleared = 0
-    text_updated = False
-    promoted_independent = 0
-
-    for track, clip in targets:
-        obj = clip.object
-        assert isinstance(obj, TextObject)
-        obj_updates = _text_appearance(
-            obj, token=token, treatment=treatment, clear_background=clear_background,
-            font_id=font_id, font_size=font_size, weight=weight, color=color,
-            letter_spacing=letter_spacing, line_height=line_height, text_transform=text_transform,
-            background=background, background_mode=background_mode, background_opacity=background_opacity,
-            background_radius=background_radius, background_padding=background_padding,
-            align=align, secondary_line_scale=secondary_line_scale,
+    if clear_background:
+        data.update(
+            background=None,
+            background_mode="box",
+            background_opacity=1.0,
+            background_padding=(0.0, 0.0),
+            background_radius=0.0,
+            border=None,
         )
-        new_text = obj.text
-        text_changed = False
+    if background is not None:
+        data["background"] = background.upper()
+        if background_opacity is None and data.get("background_opacity", 1.0) == 1.0 and preset_id is None:
+            data["background_opacity"] = 0.72
+        if not any(data.get("background_padding") or ()):
+            data["background_padding"] = (24.0, 12.0)
+        if background_radius is None and not data.get("background_radius"):
+            data["background_radius"] = 16.0
+    if background_mode is not None:
+        data["background_mode"] = background_mode
+    if background_opacity is not None:
+        data["background_opacity"] = background_opacity
+    if background_padding is not None:
+        data["background_padding"] = background_padding
+    if background_radius is not None:
+        data["background_radius"] = background_radius
+    if clear_border:
+        data["border"] = None
+    elif border_color is not None or border_width is not None:
+        prev_border = data.get("border") or {}
+        b_col = (border_color or (prev_border.get("color") if isinstance(prev_border, dict) else None) or "#FFFFFF").upper()
+        b_w = border_width if border_width is not None else (prev_border.get("width") if isinstance(prev_border, dict) else 1.0)
+        data["border"] = {"color": b_col, "width": b_w}
 
-        if text is not None and text != obj.text:
-            new_text = text
-            text_changed = True
-            obj_updates["text"] = new_text
-            # If caller updates text without supplying matching replacement spans, drop stale spans
-            # rather than failing TextObject._span_text validation against the old spans.
-            if "spans" not in obj_updates and obj.spans is not None:
-                if "".join(s.text for s in obj.spans) != new_text:
-                    obj_updates["spans"] = None
-            if obj.caption is not None:
-                if keep_derived and obj.caption.state == "derived":
-                    if isinstance(obj.caption, SourceCaptionDerivation):
-                        obj_updates["caption"] = obj.caption.model_copy(
-                            update={"source_text_digest": speech_text_digest(new_text)}
-                        )
-                    # CaptionDerivation keeps state="derived" (validated against primary line).
-                elif not keep_derived and obj.caption.state == "derived":
-                    obj_updates["caption"] = obj.caption.model_copy(update={"state": "independent"})
-                    promoted_independent += 1
+    return SubtitleStyle.model_validate(data)
 
-        if box is not None:
-            obj_updates["layout"] = box.model_copy()
-            if obj.transform.x != 0.0 or obj.transform.y != 0.0:
-                obj_updates["transform"] = obj.transform.model_copy(update={"x": 0.0, "y": 0.0})
-        elif position is not None:
-            role_for_layout: Literal["title", "caption"] = (
-                "caption" if track.role == "caption" or obj.caption is not None else "title"
-            )
-            new_layout = text_safe_layout(
-                content.settings.width, content.settings.height, position, role=role_for_layout
-            )
-            obj_updates["layout"] = new_layout
-            if obj.transform.x != 0.0 or obj.transform.y != 0.0:
-                obj_updates["transform"] = obj.transform.model_copy(update={"x": 0.0, "y": 0.0})
-        if rotation is not None:
-            base_tf = obj_updates.get("transform", obj.transform)
-            obj_updates["transform"] = base_tf.model_copy(update={"rotation": rotation})
-        if post_process_bypass is not None:
-            obj_updates["post_process_bypass"] = post_process_bypass
-        if blur_px is not None:
-            obj_updates["blur_px"] = blur_px if blur_px > 0 else None
 
-        updated_obj = TextObject.model_validate({**obj.model_dump(), **obj_updates})
-        had_karaoke = any(a.animation_id.startswith("karaoke_") for a in clip.animations)
-        kept_anims = [a for a in clip.animations if not a.animation_id.startswith("karaoke_")]
-        new_animations = list(clip.animations)
+def set_subtitles_ops(
+    content: CompositionContent,
+    *,
+    clear: bool = False,
+    cues: list[SubtitleCue] | None = None,
+    render_mode: SubtitleRenderMode | None = None,
+    preset_id: TextStylePresetId | None = None,
+    font_id: FontId | None = None,
+    font_size: int | None = None,
+    position: SubtitlePosition | None = None,
+    y_offset_px: float | None = None,
+    color: str | None = None,
+    highlight_color: str | None = None,
+    karaoke: bool | None = None,
+    weight: int | None = None,
+    line_height: float | None = None,
+    letter_spacing: float | None = None,
+    text_transform: Literal["none", "uppercase"] | None = None,
+    secondary_line_scale: float | None = None,
+    secondary_line_opacity: float | None = None,
+    background: str | None = None,
+    clear_background: bool = False,
+    background_mode: TextBackgroundMode | None = None,
+    background_opacity: float | None = None,
+    background_padding: tuple[float, float] | None = None,
+    background_radius: float | None = None,
+    border_color: str | None = None,
+    border_width: float | None = None,
+    clear_border: bool = False,
+) -> tuple[list[Op], dict[str, Any]]:
+    """Build atomic SetSubtitles op replacing or updating the whole-film SubtitleTrack."""
+    if clear:
+        return [SetSubtitles(op="set_subtitles", subtitles=None)], {
+            "cleared": True,
+            "cue_count": 0,
+        }
 
-        if text_changed and any(a.text_part is not None for a in kept_anims):
-            try:
-                kept_anims = remap_text_animations(obj.text, new_text, kept_anims)
-            except TextAnimationTargetLost as exc:
-                raise RevisionInputError(
-                    str(exc), loc=["text"], kind="animation_target_lost"
-                ) from exc
-            new_animations = list(kept_anims)
-
-        if karaoke is False and had_karaoke:
-            new_animations = kept_anims
-            karaoke_clips_cleared += 1
-        elif karaoke or (had_karaoke and karaoke is None):
-            if text_changed or not had_karaoke:
-                new_animations = kept_anims + _build_karaoke_animations(
-                    content,
-                    clip.model_copy(update={"object": updated_obj}),
-                    base_color=updated_obj.style.color,
-                    highlight_color=(
-                        highlight or _extract_karaoke_highlight_color(clip, obj.style.color)
-                        or _karaoke_highlight(content.settings, None)
-                    ),
-                    word_timings=(word_timings_by_clip or {}).get(clip.clip_id),
-                )
-            elif obj.style.color != updated_obj.style.color or highlight is not None:
-                new_animations = _recolor_karaoke(clip, obj.style.color, updated_obj.style.color, highlight)
-            if new_animations != clip.animations:
-                karaoke_clips_updated += 1
-
-        parent = clip.parent_clip_id if parent_clip_id is None else parent_clip_id or None
-        if updated_obj != obj or new_animations != clip.animations or parent != clip.parent_clip_id:
-            ops.append(
-                UpdateClip(
-                    op="update_clip",
-                    clip_id=clip.clip_id,
-                    object=updated_obj,
-                    parent_clip_id=parent,
-                    animations=new_animations,
-                )
-            )
-            updated_clip_ids.append(clip.clip_id)
-            if text_changed:
-                text_updated = True
-
-    summary: dict[str, Any] = {
-        "scope": scope,
-        "preset_id": preset_id,
-        "position": position,
-        "text_updated": text_updated,
-        "clips_updated": len(updated_clip_ids),
-        "updated_clip_ids": updated_clip_ids,
-        "independent_captions_preserved": independent_captions_preserved,
-        "non_caption_text_preserved": non_caption_text_preserved,
-        "promoted_independent": promoted_independent,
-        "karaoke_clips_updated": karaoke_clips_updated,
-        "karaoke_clips_cleared": karaoke_clips_cleared,
+    existing = content.timeline.subtitles
+    final_cues = list(cues) if cues is not None else (list(existing.cues) if existing is not None else [])
+    if not final_cues:
+        raise RevisionInputError(
+            "set_subtitles needs cues (from dialogue word alignment or lines) when no subtitles exist yet.",
+            loc=["lines"],
+            kind="missing_subtitles",
+        )
+    style = resolve_subtitle_style(
+        content.settings,
+        existing.style if existing is not None else None,
+        preset_id=preset_id,
+        font_id=font_id,
+        font_size=font_size,
+        position=position,
+        y_offset_px=y_offset_px,
+        color=color,
+        highlight_color=highlight_color,
+        karaoke=karaoke,
+        weight=weight,
+        line_height=line_height,
+        letter_spacing=letter_spacing,
+        text_transform=text_transform,
+        secondary_line_scale=secondary_line_scale,
+        secondary_line_opacity=secondary_line_opacity,
+        background=background,
+        clear_background=clear_background,
+        background_mode=background_mode,
+        background_opacity=background_opacity,
+        background_padding=background_padding,
+        background_radius=background_radius,
+        border_color=border_color,
+        border_width=border_width,
+        clear_border=clear_border,
+    )
+    mode: SubtitleRenderMode = render_mode or (existing.render_mode if existing is not None else "builtin")
+    track = SubtitleTrack(style=style, cues=final_cues, render_mode=mode)
+    return [SetSubtitles(op="set_subtitles", subtitles=track)], {
+        "cleared": False,
+        "render_mode": mode,
+        "cue_count": len(final_cues),
+        "style": {
+            "preset": style.preset,
+            "font_size": style.font_size,
+            "position": style.position,
+            "y_offset_px": style.y_offset_px,
+            "color": style.color,
+            "highlight_color": style.highlight_color,
+            "karaoke": style.karaoke,
+            "background": style.background,
+            "background_mode": style.background_mode,
+            "background_opacity": style.background_opacity,
+            "background_radius": style.background_radius,
+        },
+        "cues": [
+            {
+                "cue_id": c.cue_id,
+                "start_s": c.start_s,
+                "end_s": c.end_s,
+                "text": c.text,
+                "word_count": len(c.words or []),
+            }
+            for c in final_cues
+        ],
     }
-    return ops, summary
 
 
 __all__ = [
     "RevisionInputError",
     "TextPosition",
-    "edit_text_ops",
-    "insert_aligned_captions_ops",
-    "insert_text_ops",
     "composition_style_ops",
+    "resolve_subtitle_style",
+    "set_subtitles_ops",
     "text_safe_layout",
 ]

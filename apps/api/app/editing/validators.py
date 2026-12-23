@@ -12,10 +12,8 @@ from fractions import Fraction
 import re
 from uuid import UUID
 
-from app.editing.alignment import clip_time_at_source_tick
-from app.editing.animation import derive_text_parts
 from app.editing.sources import video_has_audio_stream
-from app.editing.fonts import LAYOUT_VERSION, SEGMENTATION_VERSION, font_resources
+from app.editing.fonts import font_resources
 from app.editing.schemas import (
     AdjustmentObject,
     Animation,
@@ -24,12 +22,8 @@ from app.editing.schemas import (
     CompositionContent,
     ImageObject,
     ProgramObject,
-    CaptionDerivation,
-    SourceCaptionDerivation,
     SpeechObject,
-    TextObject,
     VideoObject,
-    speech_text_digest,
 )
 from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, quantize_ticks, source_ticks_to_output_ticks, ticks_to_frames
 
@@ -155,7 +149,7 @@ def _validate_clip_source(
 ) -> None:
     obj = clip.object
     src = clip.source
-    if isinstance(obj, (TextObject, AdjustmentObject, ProgramObject)):
+    if isinstance(obj, (AdjustmentObject, ProgramObject)):
         if src is not None:
             _fail(problems, f"clip {clip.clip_id}: {obj.kind} objects take no media source")
         if isinstance(obj, ProgramObject):
@@ -348,8 +342,8 @@ def _validate_animation(
     if anim.property in {
         "text.letter_spacing", "text.color", "text.stroke_color",
         "text.weight", "text.stroke_width",
-    } and not isinstance(obj, TextObject):
-        _fail(problems, f"animation {anim.animation_id}: {anim.property} on a non-text object")
+    }:
+        _fail(problems, f"animation {anim.animation_id}: {anim.property} is retired with TextObject")
     if anim.property not in {"audio.gain", "audio.pan"} and isinstance(obj, (AudioObject, SpeechObject)):
         _fail(problems, f"animation {anim.animation_id}: visual property on an audio object")
     if anim.property.startswith("mask.") and getattr(obj, "mask", None) is None and not (clip.primitives and "mask" in clip.primitives):
@@ -357,27 +351,7 @@ def _validate_animation(
     if anim.property.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject, AdjustmentObject, ProgramObject)):
         _fail(problems, f"animation {anim.animation_id}: {anim.property} requires a video, image, adjustment or program object")
     if anim.narration_anchor is not None:
-        anchor = anim.narration_anchor
-        caption = obj.caption if isinstance(obj, TextObject) else None
-        if (
-            not isinstance(caption, CaptionDerivation)
-            or caption.state != "derived"
-            or caption.narration_alignment_id != anchor.alignment_id
-            or caption.narration_content_digest != anchor.content_digest
-            or caption.speech_object_id != anchor.speech_object_id
-        ):
-            _fail(
-                problems,
-                f"animation {anim.animation_id}: narration anchor provenance does not match its derived caption",
-            )
-        if anim.text_part is None or anim.property not in {
-            "transform.scale", "transform.position", "opacity", "filter.blur",
-            "text.color", "text.stroke_color", "text.weight", "text.stroke_width",
-        }:
-            _fail(
-                problems,
-                f"animation {anim.animation_id}: narration anchors require a supported TextPart animation",
-            )
+        _fail(problems, f"animation {anim.animation_id}: narration anchors are retired with TextObject")
 
     seen_at: set[int] = set()
     for keyframe_index, kf in enumerate(anim.keyframes):
@@ -466,57 +440,14 @@ def _validate_animation(
 
     shifts = [0]
     if anim.text_part is not None:
-        if not isinstance(obj, TextObject):
-            _fail(problems, f"animation {anim.animation_id}: TextPart target on a non-text object")
-            return
-        target = anim.text_part
-        if len(target.part_ids) != len(set(target.part_ids)):
-            _fail(problems, f"animation {anim.animation_id}: duplicate TextPart target")
-        parts = {part.part_id: part for part in derive_text_parts(obj.text, target.kind)}
-        selected = [parts.get(part_id) for part_id in target.part_ids]
-        missing = [part_id for part_id, part in zip(target.part_ids, selected) if part is None]
-        if missing:
-            _fail(
-                problems,
-                f"animation {anim.animation_id}: TextPart target(s) {missing} do not match the "
-                "current text; re-target explicitly instead of remapping by index",
-            )
-            return
-        ordered = sorted(
-            (part for part in selected if part is not None), key=lambda p: p.text_range.start
-        )
-        shifts = [index * target.stagger for index in range(len(ordered))]
-        for shift in shifts:
-            if anim.sample_offset is None and anim.keyframes and max(kf.at for kf in anim.keyframes) + shift > clip_ticks:
-                _fail(
-                    problems,
-                    f"animation {anim.animation_id}: staggered keyframes exceed the clip window",
-                )
+        _fail(problems, f"animation {anim.animation_id}: TextPart target is retired with TextObject")
+        return
     for shift in shifts:
         if _quantized_keys_have_collisions(anim, content, shift):
             _fail(
                 problems,
                 f"animation {anim.animation_id}: distinct keyframes collapse onto one output frame",
             )
-
-
-def source_caption_matches_clip(source: Clip, caption: Clip, timebase: int, *, derived_scenes: bool = False) -> bool:
-    derivation = getattr(caption.object, "caption", None)
-    if not isinstance(derivation, SourceCaptionDerivation) or not isinstance(source.object, (AudioObject, VideoObject)):
-        return False
-    src = source.source
-    if ((not derived_scenes and source.scene_id != caption.scene_id) or src is None or src.source_range is None
-            or src.snapshot_id != derivation.snapshot_id or src.snapshot_digest != derivation.snapshot_digest):
-        return False
-    ref = getattr(source.object, "alignment", None)
-    if ref and (ref.alignment_id != derivation.narration_alignment_id or ref.content_digest != derivation.narration_content_digest):
-        return False
-    window = derivation.source_range
-    return (
-        src.source_range.start <= window.start < window.end <= src.source_range.end
-        and caption.range.start == clip_time_at_source_tick(source, window.start, timebase)
-        and caption.range.end == clip_time_at_source_tick(source, window.end, timebase)
-    )
 
 
 def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> None:
@@ -586,9 +517,6 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
                 _fail(problems, f"clip {clip.clip_id}: audio object on a visual track")
             if isinstance(clip.object, SpeechObject) and track.role not in {"dialogue", "voice"}:
                 _fail(problems, f"clip {clip.clip_id}: speech requires a dialogue track")
-            if isinstance(clip.object, TextObject) and clip.object.caption is not None:
-                if track.kind != "visual" or track.role != "caption":
-                    _fail(problems, f"clip {clip.clip_id}: derived captions require a visual caption track")
             if clip.scene_id is not None and clip.scene_id not in scene_ids:
                 _fail(problems, f"clip {clip.clip_id}: scene {clip.scene_id} does not exist")
             _validate_clip_source(clip, content, snapshots, problems)
@@ -672,79 +600,13 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
                     _fail(problems, f"clip {clip.clip_id}: matte_clip_id {mask.matte_clip_id!r} does not exist")
                 elif isinstance(matte_clip.object, (AudioObject, SpeechObject)):
                     _fail(problems, f"clip {clip.clip_id}: matte_clip_id {mask.matte_clip_id!r} must be a visual clip")
-    for clip in clips_by_id.values():
-        if not isinstance(clip.object, TextObject) or clip.object.caption is None:
-            continue
-        derivation = clip.object.caption
-        if isinstance(derivation, SourceCaptionDerivation):
-            fact = snapshots.get(derivation.snapshot_id) or {}
-            if fact.get("kind") not in {"video", "audio"} or fact.get("digest") != derivation.snapshot_digest:
-                _fail(problems, f"clip {clip.clip_id}: source caption identity is invalid")
-                continue
-            if not any(
-                source_caption_matches_clip(candidate, clip, content.settings.timebase, derived_scenes=any(s.derived for s in content.scenes))
-                for candidate in clips_by_id.values()
-            ):
-                _fail(problems, f"clip {clip.clip_id}: ASR caption has no matching source and output window")
-            if derivation.state == "derived" and derivation.source_text_digest not in {
-                speech_text_digest(clip.object.text), speech_text_digest(clip.object.text.split("\n", 1)[0]),
-            }:
-                _fail(problems, f"clip {clip.clip_id}: derived source caption has stale text identity")
-            if derivation.alignment == "faster-whisper-script-v1" and (
-                derivation.narration_alignment_id is None or derivation.narration_content_digest is None
-            ):
-                _fail(problems, f"clip {clip.clip_id}: narration caption lacks alignment provenance")
-            continue
-        speech_clip = speech_clips.get(derivation.speech_object_id)
-        if speech_clip is None:
-            _fail(problems, f"clip {clip.clip_id}: caption speech source does not exist")
-            continue
-        if clip.scene_id != speech_clip.scene_id and not any(scene.derived for scene in content.scenes):
-            _fail(problems, f"clip {clip.clip_id}: caption and speech must belong to the same scene")
-        if derivation.state == "derived" and derivation.text_start is None and clip.range != speech_clip.range:
-            _fail(problems, f"clip {clip.clip_id}: derived sentence caption must share its speech window")
-        speech = speech_clip.object
-        assert isinstance(speech, SpeechObject)
-        if derivation.alignment == "faster-whisper-script-v1":
-            if (
-                speech.alignment is None
-                or derivation.narration_alignment_id != speech.alignment.alignment_id
-                or derivation.narration_content_digest != speech.alignment.content_digest
-            ):
-                _fail(problems, f"clip {clip.clip_id}: caption and speech alignment provenance differ")
-        elif speech.alignment is not None:
-            _fail(problems, f"clip {clip.clip_id}: source-aligned speech has a TTS caption derivation")
-        if derivation.state == "derived":
-            if derivation.source_text_digest != speech_text_digest(speech.text):
-                _fail(problems, f"clip {clip.clip_id}: derived caption has stale speech text identity")
-            from app.editing.caption_timing import format_caption_punctuation
 
-            if derivation.text_start is None:
-                primary_line = clip.object.text.split("\n", 1)[0]
-                allowed = {speech.text, format_caption_punctuation(speech.text)}
-                if clip.object.text not in allowed and primary_line not in allowed:
-                    _fail(problems, f"clip {clip.clip_id}: derived caption does not match its speech text")
-            else:
-                text_end = derivation.text_end
-                expected_span = (
-                    speech.text[derivation.text_start:text_end]
-                    if text_end is not None and text_end <= len(speech.text)
-                    else None
-                )
-                primary_line = clip.object.text.split("\n", 1)[0]
-                allowed_spans = (
-                    {expected_span, format_caption_punctuation(expected_span)}
-                    if expected_span is not None
-                    else set()
-                )
-                if (
-                    derivation.alignment != "faster-whisper-script-v1"
-                    or expected_span is None
-                    or (clip.object.text not in allowed_spans and primary_line not in allowed_spans)
-                ):
-                    _fail(problems, f"clip {clip.clip_id}: caption phrase does not match its exact speech span")
-                if clip.range.start < speech_clip.range.start or clip.range.end > speech_clip.range.end:
-                    _fail(problems, f"clip {clip.clip_id}: caption phrase escapes its speech window")
+    if content.timeline.subtitles is not None:
+        sf = content.timeline.subtitles.style.font
+        try:
+            font_resources(sf.font_id, sf.digest, {content.timeline.subtitles.style.weight})
+        except ValueError as exc:
+            _fail(problems, f"subtitles font {sf.font_id!r}: {exc}")
 
     for scene in content.scenes:
         if total_ticks and scene.range.end > total_ticks:

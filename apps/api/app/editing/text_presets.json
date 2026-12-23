@@ -33,7 +33,7 @@
     },
     "glass": {
       "color": "#F8FAFC", "weight": 600,
-      "background": "#0C1018", "background_mode": "pill", "background_opacity": 0.68,
+      "background": "#0C1018", "background_mode": "box", "background_opacity": 0.70,
       "background_padding": [26, 12], "background_radius": 16,
       "border": {"color": "#334155", "width": 1},
       "strokes": [], "shadows": [],

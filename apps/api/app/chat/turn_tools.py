@@ -34,7 +34,7 @@ _READ_OBSERVATION_TOTAL_STOP = 6      # stop on 6th unresolved rejection
 _SCHEMA_TRUNCATION_STOP = 3           # stop on 3rd truncated-JSON rejection for the same tool
 _CORE_EDIT_TOOLS = frozenset({
     "instantiate_template",
-    "insert_text", "edit_text", "insert_visual", "update_visual",
+    "set_subtitles", "insert_visual", "update_visual",
     "insert_audio", "edit_audio_clip", "insert_sfx", "insert_program", "insert_adjustment",
     "animate_object", "set_camera", "set_mask", "set_transition", "set_color_grade", "set_post_process", "set_clip_speed",
     "set_layer_order", "trim_clip", "split_clip", "move_clip", "remove_clip",

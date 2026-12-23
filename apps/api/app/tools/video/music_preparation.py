@@ -155,7 +155,10 @@ async def prepare_programmatic_music(
     snapshot_key, snapshot_digest = await store_source_bytes(data, ".wav", "audio/wav", directory=storage.library_dir(project.user_id, music_id))
     if snapshot_digest != digest:
         raise MusicPreparationError("music Snapshot digest differs from synthesized bytes")
+    from app.tools.music.loudness import measure_audio_acoustics
+
     profile = await asyncio.to_thread(analyze_audio_profile, data)
+    acoustics = await asyncio.to_thread(measure_audio_acoustics, data)
     beat_grid = authored_beat_grid(score)
     duration_ticks = quantize_ticks(
         Fraction(
@@ -180,8 +183,10 @@ async def prepare_programmatic_music(
                 generation_id=execution_id,
                 is_public=False,
                 generated_by_user_id=project.user_id,
+                lufs=acoustics["lufs"],
                 meta={
                     "content_sha256": digest,
+                    "acoustics": acoustics,
                     "audio_profile": profile,
                     "origin": "programmatic_score",
                     "score_digest": score.score_digest,
@@ -200,8 +205,11 @@ async def prepare_programmatic_music(
             or (music.meta or {}).get("score_digest") != score.score_digest
         ):
             raise MusicPreparationError("an existing Music row has a conflicting score identity")
-        elif "audio_profile" not in music.meta:
-            music.meta = {**music.meta, "audio_profile": profile}
+        else:
+            if music.lufs is None and acoustics.get("lufs") is not None:
+                music.lufs = acoustics["lufs"]
+            if "audio_profile" not in (music.meta or {}) or "acoustics" not in (music.meta or {}):
+                music.meta = {**(music.meta or {}), "audio_profile": profile, "acoustics": acoustics}
         from app.editing.sources import register_snapshot
 
         snapshot = await register_snapshot(
@@ -216,6 +224,7 @@ async def prepare_programmatic_music(
             duration_ticks=duration_ticks,
             captured_at=datetime.now(UTC),
             meta={
+                "acoustics": acoustics,
                 "audio_profile": profile,
                 "media": {
                     "sample_rate": report.media_facts["sample_rate"],
@@ -226,13 +235,15 @@ async def prepare_programmatic_music(
                     "media_job_id": execution_id,
                     "synth_version": score.synth_version,
                 },
-                "music": {"music_id": str(music_id), "title": name},
+                "music": {"music_id": str(music_id), "title": name, "lufs": acoustics["lufs"]},
                 "score_digest": score.score_digest,
                 "score_spec_ref": score_ref,
                 "beat_grid": beat_grid,
                 "analysis_ref": analysis_ref,
             },
         )
+        if not (snapshot.meta or {}).get("acoustics"):
+            snapshot.meta = {**(snapshot.meta or {}), "acoustics": acoustics}
         await db.commit()
     manifest = {
         "schema_version": 1,
@@ -314,9 +325,14 @@ async def prepare_minimax_music(
             snapshot_id=str(snapshot.id),
             source_digest=snapshot.digest,
         )
+        from app.tools.music.loudness import measure_audio_acoustics
+
+        acoustics = await asyncio.to_thread(measure_audio_acoustics, generated.audio_bytes)
+        if music.lufs is None and acoustics.get("lufs") is not None:
+            music.lufs = acoustics["lufs"]
         analysis_ref = await store_media_analysis(report, directory=storage.library_dir(project.user_id, music.id))
-        snapshot.meta = {**(snapshot.meta or {}), "analysis_ref": analysis_ref}
-        music.meta = {**(music.meta or {}), "analysis_ref": analysis_ref}
+        snapshot.meta = {**(snapshot.meta or {}), "acoustics": acoustics, "analysis_ref": analysis_ref}
+        music.meta = {**(music.meta or {}), "acoustics": acoustics, "analysis_ref": analysis_ref}
         await db.commit()
         await db.refresh(music)
         await db.refresh(snapshot)

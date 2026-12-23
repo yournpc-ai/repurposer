@@ -1,5 +1,5 @@
 import type { FrameOverrides } from "@rookie/html-runtime-contract";
-import { deriveTextParts, evaluateAnimation, type VideoAnimation, type VideoClip, type VideoSpec } from "@rookie/video-spec";
+import { evaluateAnimation, type VideoAnimation, type VideoClip, type VideoSpec } from "@rookie/video-spec";
 import { programUsesHeavy3D } from "./programs/heavy3d";
 
 // The browser and the export planner must agree about which layers participate,
@@ -16,17 +16,6 @@ export const sameOverrides = (a: FrameOverrides, b: FrameOverrides) => a.length 
   a.every(x => b.some(y => x.clip_id === y.clip_id && x.asset_path === y.asset_path)) &&
   new Set(a.map(x => x.clip_id)).size === a.length;
 
-function motionEnd(clip: VideoClip) {
-  const obj = clip.object;
-  if (obj.kind !== "text" || !obj.motion) return -1;
-  const { unit, duration_frames, stagger_frames } = obj.motion;
-  const kind = unit === "character" ? "grapheme" : unit;
-  const count = obj.parts.filter(p => p.kind === kind).length || deriveTextParts(obj.text, kind).length;
-  // The SVG text matte staggers lines, even if the direct layer staggers words.
-  const units = Math.max(1, count, obj.text.split(/\r?\n/).length);
-  return clip.start_frame + duration_frames + (units - 1) * stagger_frames;
-}
-
 function unchanged(animations: VideoAnimation[], local: number, fps: VideoSpec["fps"]) {
   return animations.every(anim => {
     // Noise can cross zero on adjacent samples. Never infer a hold from that coincidence.
@@ -40,7 +29,7 @@ function unchanged(animations: VideoAnimation[], local: number, fps: VideoSpec["
 }
 
 const DYNAMIC_PROGRAM_JS_RE =
-  /\b(?:localTime|localFrame|localProgress|localDuration|localDurationFrames|durationFrames|time|frame|progress|duration|fps|elapsed|Date|performance|requestAnimationFrame|setInterval|setTimeout|motion|three|THREE|RoomEnvironment|WebGLRenderer|getThreeRenderer|createStudioEnv|d3|roughjs|libs|audio|rms|speechActive|assets|assetMeta|videos)\b|\bMath\s*\.\s*random\b/;
+  /\b(?:localTime|localFrame|localProgress|localDuration|localDurationFrames|durationFrames|time|frame|progress|duration|fps|elapsed|Date|performance|requestAnimationFrame|setInterval|setTimeout|motion|three|THREE|RoomEnvironment|WebGLRenderer|getThreeRenderer|createStudioEnv|d3|roughjs|libs|audio|rms|speechActive|subtitles|assets|assetMeta|videos)\b|\bMath\s*\.\s*random\b/;
 const DYNAMIC_PROGRAM_MARKUP_RE =
   /@keyframes\b|\b(?:animate|animateTransform|animateMotion|animateColor|animation|transition|video|canvas)\b|data-video-slot/i;
 
@@ -63,7 +52,6 @@ export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: numbe
   // sceneKey includes each complete visual object (including frame and shape paint).
   // Within a bundle those static properties can only change at clip boundaries.
   const boundaries = new Set(scenes.map(s => s.start_frame));
-  const motionEnds = new Map<string, number>();
   const byId = new Map(clips.map(c => [c.clip_id, c]));
   const transforms = new Map(clips.map(c => [c, c.animations.filter(a =>
     a.target_text_part_id === null && a.property.startsWith("transform."))]));
@@ -77,7 +65,24 @@ export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: numbe
   for (const clip of clips) {
     boundaries.add(clip.start_frame);
     boundaries.add(clip.end_frame);
-    motionEnds.set(clip.clip_id, motionEnd(clip));
+  }
+  if (spec.subtitles && spec.subtitles.render_mode !== "program") {
+    const fps = spec.fps.num / spec.fps.den;
+    const addSec = (s: number) => {
+      const f = Math.floor(s * fps);
+      boundaries.add(f);
+      boundaries.add(f + 1);
+    };
+    for (const cue of spec.subtitles.cues) {
+      addSec(cue.start_s);
+      addSec(cue.end_s);
+      if (spec.subtitles.style.karaoke && cue.words) {
+        for (const w of cue.words) {
+          addSec(w.start_s);
+          addSec(w.end_s);
+        }
+      }
+    }
   }
   return (frame: number) => {
     if (!cameraStill(frame) || boundaries.has(frame) || (spec.post_process ?? spec.color_grade)?.grain) return false;
@@ -94,7 +99,6 @@ export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: numbe
       if (object.kind === "video" && !current.some(row => row.clip_id === clip_id)) return false;
       if (object.kind === "image" && !stillImages.has(clip.source!.digest)) return false;
       if ("color_grade" in object && object.color_grade?.grain) return false;
-      if (object.kind === "text" && frame <= motionEnds.get(clip_id)!) return false;
       // Without an explicit progress animation the primitive uses elapsed clip time.
       if (primitives?.mask && !clip.animations.some(a => a.property === "mask.progress" && a.target_text_part_id === null)) return false;
       if (!unchanged(clip.animations, frame - clip.start_frame, spec.fps)) return false;

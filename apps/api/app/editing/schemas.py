@@ -415,149 +415,106 @@ class TextStyle(BaseModel):
         return value
 
 
-class CaptionDerivation(BaseModel):
-    """字幕与已审阅 SpeechObject 文本的可编辑关联。实际提示点时间来自执行结果，不修改版本。derived 字幕随 Speech 编辑更新，independent 保留用户手改文字，直至显式同步重新建立关联。源音频对齐的字幕还固定 READY 对齐结果及其语义内容摘要。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    speech_object_id: str = _ID
-    source_text_digest: str = Field(min_length=64, max_length=64)
-    alignment: Literal["minimax-t2a-v2-sentence-v1", "faster-whisper-script-v1"]
-    state: Literal["derived", "independent"] = "derived"
-    narration_alignment_id: UUID | None = None
-    narration_content_digest: str | None = Field(default=None, min_length=64, max_length=64)
-    sentence_id: str | None = Field(default=None, min_length=1, max_length=64)
-    text_start: int | None = Field(default=None, ge=0)
-    text_end: int | None = Field(default=None, gt=0)
-
-    @model_validator(mode="after")
-    def _phrase_span(self) -> CaptionDerivation:
-        if (self.text_start is None) != (self.text_end is None):
-            raise ValueError("caption phrase text_start/text_end must arrive together")
-        if self.text_start is not None and (
-            self.sentence_id is None or self.text_end is None or self.text_end <= self.text_start
-        ):
-            raise ValueError("a caption phrase needs its sentence and a non-empty text range")
-        return self
-
-
-class SourceCaptionDerivation(BaseModel):
-    """从固定的 ASR 或旁白对齐结果取得的原生字幕文字和时序。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    snapshot_id: UUID
-    snapshot_digest: str = Field(min_length=64, max_length=64)
-    sentence_id: str = _ID
-    source_range: TimeRange
-    source_text_digest: str = Field(min_length=64, max_length=64)
-    alignment: Literal[
-        "faster-whisper-source-v1",
-        "faster-whisper-script-v1",
-        "minimax-t2a-v2-sentence-v1",
-    ] = "faster-whisper-source-v1"
-    state: Literal["derived", "independent"] = "derived"
-    narration_alignment_id: UUID | None = None
-    narration_content_digest: str | None = Field(default=None, min_length=64, max_length=64)
-
-
 def speech_text_digest(text: str) -> str:
     """Exact reviewed-text identity (whitespace is content, not normalized away)."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-class TextSpan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    text: str = Field(min_length=1)
+SubtitlePresetId = Literal[
+    "clean",
+    "outline",
+    "yellow_pop",
+    "glass",
+    "subtitle_box",
+    "label_strip",
+]
+SubtitlePosition = Literal["bottom", "center", "top"]
+SubtitleRenderMode = Literal["builtin", "program"]
 
-    @field_validator("text", mode="before")
-    @classmethod
-    def _coerce_scalar_text(cls, value: Any) -> Any:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return str(value)
-        return value
-    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
-    background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
-    font_size: float | None = Field(default=None, gt=0, le=400)
-    font_size_scale: float | None = Field(default=None, gt=0, le=8, exclude_if=lambda v: v is None)
-    weight: Literal[100, 200, 300, 400, 500, 600, 700, 800, 900] | None = None
+
+class SubtitleWord(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    text: str = Field(min_length=1)
+    start_s: float = Field(ge=0.0)
+    end_s: float = Field(ge=0.0)
 
     @model_validator(mode="after")
-    def _size_unit(self):
-        if self.font_size is not None and self.font_size_scale is not None:
-            raise ValueError("Choose font_size or font_size_scale.")
+    def _non_reversed(self) -> SubtitleWord:
+        if self.end_s < self.start_s:
+            raise ValueError("subtitle word end_s must be >= start_s")
         return self
 
 
-class TextGradient(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    colors: list[Annotated[str, _HEX_COLOR]] = Field(min_length=2, max_length=8)
-    angle: float = Field(default=90, ge=-360, le=360, description="CSS angle in degrees.")
+class SubtitleCue(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-
-class TextMotion(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    unit: Literal["line", "word", "character"]
-    effect: Literal["spring", "scale", "clip_rise"]
-    duration_frames: int = Field(ge=1, le=3600)
-    stagger_frames: int = Field(ge=0, le=3600)
-
-
-class TextTreatment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    spans: list[TextSpan] | None = Field(default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None)
-    strokes: list[TextStroke] | None = Field(
-        default=None, min_length=0, max_length=8, exclude_if=lambda v: v is None,
-        description="Ordered text strokes. Supply [] to clear all strokes, including preset layers.",
-    )
-    shadows: list[TextShadow] | None = Field(
-        default=None, min_length=0, max_length=8, exclude_if=lambda v: v is None,
-        description="Ordered text shadows. Supply [] to clear all shadows, including preset layers.",
-    )
-    motion: TextMotion | None = Field(default=None, exclude_if=lambda v: v is None)
-    fill_gradient: TextGradient | None = Field(default=None, exclude_if=lambda v: v is None)
-
-    def treatment_patch(self) -> dict[str, Any]:
-        return {key: getattr(self, key) for key in TextTreatment.model_fields.keys() & self.model_fields_set}
-
-
-class TextObject(TextTreatment):
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["text"]
-    object_id: str = _ID
+    cue_id: str = _ID
+    start_s: float = Field(ge=0.0)
+    end_s: float = Field(gt=0.0)
     text: str = Field(min_length=1)
-    layout: LayoutBox
-    style: TextStyle
-    transform: Transform = Transform()
-    opacity: float = _OPACITY
-    segmentation_version: str = SEGMENTATION_VERSION
-    layout_version: str = LAYOUT_VERSION
-    caption: CaptionDerivation | SourceCaptionDerivation | None = None
-    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
-    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
-    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
-    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
-    post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
-
-    @field_validator("strokes", "shadows")
-    @classmethod
-    def _empty_layers(
-        cls, layers: list[TextStroke] | list[TextShadow] | None,
-    ) -> list[TextStroke] | list[TextShadow] | None:
-        return layers or None
+    words: list[SubtitleWord] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
-    def _span_text(self) -> TextObject:
-        if self.spans:
-            joined = "".join(span.text for span in self.spans)
-            if joined != self.text:
-                at = next((i for i, (a, b) in enumerate(zip(self.text, joined)) if a != b),
-                          min(len(self.text), len(joined)))
-                raise ValueError(f"spans must reproduce the complete text, including whitespace. "
-                                 f"At character {at}, text has {self.text[at:at + 12]!r}, "
-                                 f"but joined spans have {joined[at:at + 12]!r}.")
+    def _positive_span(self) -> SubtitleCue:
+        if self.end_s <= self.start_s:
+            raise ValueError("subtitle cue end_s must exceed start_s")
+        return self
+
+
+class SubtitleStyle(BaseModel):
+    """Whole-film unified subtitle styling (orthogonal geometry & frosted glass)."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    preset: SubtitlePresetId = "clean"
+    font_size: int = Field(default=40, gt=0, le=240)
+    font: FontRef = FontRef()
+    position: SubtitlePosition = "bottom"
+    y_offset_px: float = Field(default=0.0, ge=-600.0, le=600.0)
+    color: str = Field(default="#F8FAFC", pattern=r"^#[0-9a-fA-F]{6}$")
+    highlight_color: str = Field(default="#FACC15", pattern=r"^#[0-9a-fA-F]{6}$")
+    karaoke: bool = False
+    weight: Literal[400, 500, 600, 700, 800, 900] = 600
+    line_height: float = Field(default=1.22, gt=0)
+    letter_spacing: float = Field(default=0.0, ge=-0.2, le=0.5)
+    text_transform: Literal["none", "uppercase"] = "none"
+    secondary_line_scale: float = Field(default=0.76, ge=0.4, le=1.0)
+    secondary_line_opacity: float = Field(default=0.88, ge=0.2, le=1.0)
+    background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    background_mode: Literal["box", "pill"] = "box"
+    background_opacity: float = Field(default=1.0, ge=0.0, le=1.0)
+    background_padding: tuple[float, float] = (0.0, 0.0)
+    background_radius: float = Field(default=0.0, ge=0.0, le=999.0)
+    border: TextBorder | None = None
+    strokes: list[TextStroke] = Field(default_factory=list, max_length=8)
+    shadows: list[TextShadow] = Field(default_factory=list, max_length=8)
+
+    @field_validator("weight", mode="before")
+    @classmethod
+    def _weight_wire(cls, value: Any) -> Any:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+            return int(value.strip())
+        return value
+
+
+class SubtitleTrack(BaseModel):
+    """First-class whole-film structured subtitle layer (replaces per-cue TextObject clips)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    style: SubtitleStyle = Field(default_factory=SubtitleStyle)
+    cues: list[SubtitleCue] = Field(default_factory=list)
+    render_mode: SubtitleRenderMode = "builtin"
+
+    @model_validator(mode="after")
+    def _monotonic_non_overlapping(self) -> SubtitleTrack:
+        for i in range(1, len(self.cues)):
+            if self.cues[i].start_s < self.cues[i - 1].end_s - 1e-3:
+                raise ValueError(
+                    f"subtitle cue {i} ({self.cues[i].cue_id}) overlaps previous cue "
+                    f"({self.cues[i].start_s:.3f}s < {self.cues[i - 1].end_s:.3f}s)"
+                )
         return self
 
 
@@ -749,7 +706,7 @@ class SpeechObject(BaseModel):
 
 
 Object = Annotated[
-    TextObject | AdjustmentObject | ProgramObject | ImageObject | VideoObject
+    AdjustmentObject | ProgramObject | ImageObject | VideoObject
     | AudioObject | SpeechObject,
     Field(discriminator="kind"),
 ]
@@ -1228,6 +1185,7 @@ class Timeline(BaseModel):
 
     tracks: list[Track] = []
     transitions: list[Transition] = []
+    subtitles: SubtitleTrack | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("transitions", mode="before")
     @classmethod

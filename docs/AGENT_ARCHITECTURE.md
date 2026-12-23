@@ -1,6 +1,6 @@
 # Agent Editor 执行架构
 
-> **现行法（2026-12-22）** · 本文聚焦 Agent 能力矩阵、五面一体工具架构、单源 Skill 注册表、双主时钟创作管线与系统提示词契约。完整的 **Turn / Chat / Tool Loop 状态机流程图、DB `Message.intent` 数据结构及前端折叠防回归红线** 见 [Chat、Turn 与 Tool Loop 架构](CHAT_ARCHITECTURE.md)。
+> **现行法（2026-12-23）** · 本文聚焦 Agent 能力矩阵、四原语正交工具架构（`Visual` / `Program` / `Audio` / `SubtitleTrack`）、单源 Skill 注册表、双主时钟创作管线与系统提示词契约。完整的 **Turn / Chat / Tool Loop 状态机流程图、DB `Message.intent` 数据结构及前端折叠防回归红线** 见 [Chat、Turn 与 Tool Loop 架构](CHAT_ARCHITECTURE.md)。
 
 用户的当前要求保存在项目会话的 opening 消息。Agent 通过原生工具读取素材与作品、修改时间线、查看预览、生成素材及交付。实际注册与调度见 `app/chat/turn_tools.py`、`app/chat/editor.py`、`app/chat/plan_turn.py` 与 `app/agents/tool_loop.py`。
 
@@ -20,7 +20,8 @@
 | 图片、旁白、音乐 | `MediaJob` 复用媒体领域实现，固定 `SourceSnapshot`，结算已有钱包 | 项目、opening、call、Job、claim_token |
 | 音效合成 | `insert_sfx` 统一调度 `@rookie/sound-engine` v3（85 配方，含 5 条最长 60s 可循环长环境/riser）零积分确定性合成与 36 条自动入库 CC0 实录 Foley，固定为 `SourceSnapshot`；已有作品时传 `at_seconds` + `anchor="auto|onset|peak|end"` 按实测 `sync_cue` 自动对齐起音或峰值原子落轨（已退役旧 `place_at_seconds` / `align_peak_at_seconds`） | owner、project、spec_sha256、wav_digest、可选版本回执 |
 | 工程设置 | `configure_timeline` 经 `apply_composition_edits` 原子保存名称、画幅（含 `16:9` / `9:16` / `1:1` / 原生 `3:4`）、帧率、画布底色、风格与新字幕的默认预设和字体。可选择将配色应用于已有派生字幕 | 原生调用、版本、风格回执。属性已满足时返回 `unchanged` 并沿用当前版本 |
-| 文字与字幕增改 | `insert_text`（精简为纯粹排版原语：仅保留 `box`/`pill` 两种底框模式与 `strokes`/`shadows`/通用 `blur_px`/`transform.z`，退役冗余 `finish` 与 `text_path`，艺术花字与矢量图形统一交给 `insert_program`；传 `spans` 可省 `text`，或由已对齐音频/ASR 派生字幕轨；多行双语显式启用 `karaoke=true` 时按行并行同步高亮）与 `edit_text`（按 `clip`/`clips`/`scenes`/`track`/`all_derived_captions` 原子编辑文案、安全区位置与预设，含 `independent` 字幕保护） | 原生调用、版本、文字回执 |
+| 全片结构化字幕 | `set_subtitles`（唯一全片字幕写口，彻底退役 `TextObject` / `insert_text` / `edit_text`）：一次调用自动跨时间线**全部**对话轨（或指定 `dialogue_clip_ids`）按实测词轴对齐单/双语字幕（`lines=["EN **key**\n中**重点**", ...]`），全片锁定唯一 `font_size` 与对称安全区；`dark.glass` 为圆角毛玻璃矩形 `box`，任意半透明底板正交带 `backdrop-filter: blur(14px)` 与 `width: fit-content` 紧包裹；区间严格 `[start_s, end_s)` 互斥零空框重影；支持 `karaoke=true` 行 1 逐词高亮与 `clear=true` 一键清空；设 `render_mode="program"` 时隐藏内置层并向 `ProgramObject` 注入 `ctx.subtitles` 供 5% 极端创意字幕消费。大标题、章节卡与海报字统一由 `insert_program` 自由设计 | 原生调用、版本、字幕轨摘要 |
+| 时间线与片段检视 | `inspect_timeline`（含精简 `subtitles` 摘要与可选 `version_id`）与 `inspect_clip`（支持单条 `clip_id` 或批量 `clip_ids[1..24]` 一次读取多个片段的布局、动画、`ProgramObject` 源码、音频实测 `audio_profile` 与词轴） | 版本快照、只读观测 |
 | 模板固化与一键套版 | 一等 **`CompositionTemplate`**（`composition_templates` 表 + `/api/v1/templates` + `showcase_demos.template_id` 外键，与 `SkillVersion` 彻底解耦）保存单源脱敏 `template_composition`、审核白名单资产（含 Wave B 公开贴纸留用、`ProgramObject` 内联资产重写与 SHA-256、`AdjustmentObject` 放行）、跨页关联 `source_group`、按画页分组的 `pages` 语义摘要与可选公开示例文案 `sample_text`；项目绑定 `template_id` 后，普通新片仍先过稿。允许开工后，原生写入工具 **`instantiate_template`** 并发拉取母版资产并在一击内克隆时间线、按 `source_group` / `slot_code` 批量换料、改字与可选 `font_family` 覆盖，随后按交付范围预览、审片，正式交付按授权导出（遗留 `POST /api/v1/skills/templatize` 仅作历史 SkillVersion 兼容保留） | CompositionTemplate、资产摘要、CompositionVersion |
 | 正式导出与自动交付 | `export_video(cover_frame? | cover_snapshot_id?)` 锁定版本并默认附带一张经热 Chrome + Tailwind v4 渲染的独立封面 PNG（写入 `Output.files.poster`、`publishing.cover_image_url` 与 MP4 无损 `attached_pic` 封面轨，可独立下载且不影响 `0:00` 开播）。`ExportJob` 认领渲染、上传后经实物探针和全片黑屏空洞（`VIDEO_BLACK_GAP`）核验，通过后提交 Output 并结算，Chat 依回执自动附卡。硬缺陷拦在成功结算前，释放全部预占。已交付成片可用 `review_video(output_id=...)` 定向复审，或重调 `export_video(cover_frame=...)` 仅刷新封面（复用已缓存画面与音轨） | 原 opening、版本、ExportJob、封面快照、实际字节摘要、回执与费用流水 |
 
@@ -39,7 +40,7 @@
   - 无论选哪种视觉风格，高级剪辑成片的底层骨架必须严格服从二选一主时钟：
     1. **旁白驱动型（产品宣传 / 知识讲解 / 口播）**：按认可的原文选用已有录音，确需新录且授权允许时经 `generate_voice` 录制、对齐，再由 `insert_audio` 放置旁白，以实测词轨与自然气口定切点，完整语句可跨镜头连读；
     2. **节拍/音乐驱动型（无旁白快剪 / 悬念预告 / 动态文字）**：从乐句、现场声或动作选择时间锚点，允许静默和留白，不强加配乐或人声。
-  - 导演按节奏轴组织原生视觉（`video`/`image`）、精简文字（`text`）、调整层（`adjustment`）与统一全能 HTML 舞台 `ProgramObject`（`program`，彻底退役 `ShapeObject` 与四分 `program_kind`），统一在确定性 HTML 运行时（含真 3D 时间线 `transform.z`/`camera.z` 与 Three.js `RoomEnvironment` PBR 影棚光影）渲染。人声、音乐、音效与拟音的四总线架构见 [音乐与音效架构](MUSIC_ARCHITECTURE.md)。
+  - 导演按节奏轴组织四大正交原语：原生像素视觉（`video`/`image`）、统一全能 HTML 舞台 `ProgramObject`（`program`，承担全部场景动效、大标题、海报排印与数据可视化，彻底退役 `ShapeObject` 与 `TextObject`）、调整层（`adjustment`）、全片唯一结构化字幕轨 `SubtitleTrack`（`set_subtitles`，并向 `ProgramObject` 注入 `ctx.subtitles`），以及四总线音频（`AudioObject` / `SpeechObject`，`generate_voice` / `generate_music` 落盘即实测 BS.1770-4 `acoustics.lufs`），统一在确定性 HTML 运行时（含真 3D 时间线 `transform.z`/`camera.z` 与 Three.js `RoomEnvironment` PBR 影棚光影）渲染。人声、音乐、音效与拟音的四总线架构见 [音乐与音效架构](MUSIC_ARCHITECTURE.md)。
 
 ---
 
@@ -53,10 +54,10 @@
 - **新片协作**　无论是否加载方法，都要从逐来源证据判断受众、价值、可见变化、版本取舍与开场的兑现方式。只汇报影响拍法的发现。写稿前用具体镜头比较不同讲法。用户的意图或偏好会改变主线、品牌承诺或观众感受时，即使资料完整，也带着推荐用 `ask_user` 商量最关键的一点。已定调或明确委托导演的选择不重问。关键事实和素材也可集中澄清。未给规格由导演推荐，硬要求不擅改。已有明确方向、选模板、有完整口播但无镜头，仍按[共同审稿协议](CHAT_ARCHITECTURE.md#4-页面与交互)停下。
 - **呈稿与制作**　正文讲推荐和一处具体取舍。文档按预估时间和叙事任务，逐句写原文、必要的意译、紧邻的括号画面、声音与视线。原声可跨镜，无旁白可用动作。意译和导演说明不入片。获批前不冻结账本、不录音、生成、铺轨或导出。只在明确委托跳过、可执行的完整声画定稿或已有作品局改时免过稿。开工后按真实节奏调整，核对关键承诺，重大变化须重新商议。普通新片过稿后默认由 `export_video()` 交付成片。明确只要草稿或先别导出时保留网页草稿。扣费确认沿用用户全局偏好。
 - **题材方法与视线**　`minimalist-product-ad` 以操作、结果、品牌细节和不同情绪切口示范取舍，`narration-and-evidence-craft` 提供跨口播/解说/旁白宣传片的 A/B-Roll 交换、J/L-Cut、蒙版转场、伴随 PiP（形态自由 + 圆框几何防呆）、逐拍揭示、Tailwind v4 与独立封面 PNG 通用文法，`talking-head-craft` 专注真人口播声学气口、纯人声零 BGM 与眼神锚点，`feed-performance-ad-craft` 补无真人带货与 Hook A/B/C 测款，`editorial-art-direction-craft` 补跨源视觉统一与编辑部证据包装。方法不另设问卷或批准步骤。`<cinema_motion_taste>` 要求在预览中检查动作前、中、后的视觉主次和阅读时间，允许静止。
-- **五面一体**　风格帧确定构图、色系与气质。实拍、产品图和官网截图用 `insert_visual`，标题、花字和字幕用 `insert_text`，转场用 `set_transition`，调色和光学按需用 `set_color_grade`、`set_post_process`。`ProgramObject` 仅用于定制动态图形和数据动效，保留各层独立点选和编辑能力。优先用真实素材与授权图库，用户要求或关键镜头缺料时再考虑付费生成。
+- **四原语正交编排**　风格帧确定构图、色系与气质。实拍、产品图和官网截图用 `insert_visual`，一切大标题、动态排版、卡片、数据图与 2D/3D 场景舞台统一用全能 HTML `insert_program`，全片口播词轴字幕统一用 `set_subtitles`（极端创意字幕可设 `render_mode="program"` 直读 `ctx.subtitles`），转场用 `set_transition`，调色和光学按需用 `set_color_grade`、`set_post_process`。优先用真实素材与授权图库，用户要求或关键镜头缺料时再考虑付费生成。
   - 工具 Schema 经 `compact_json_schema()` 去冗压缩后直传模型；动态尾部投影 `director_ledger`、`current_roadmap`、限长 12 条的紧凑 `already_saved_this_turn` 等。正文和稿件说明跟随对话语种，作品用语单独处理。对旧失败工具与被覆盖的程序源码做 `observation_tail` 压缩；`tool_loop.py` 在 `soft_landing` 收尾时保留 `export_video`、`status_paired_batch` 遵守 `prose_handled` 防双发正文。
 - 过程说明可选，每条至多 50 字且单行。RoundSpeech 按工具名首包或正文结构确定归属，在输出前保护跨包标识符和工作台链接。
-- 长制作自主决定是否建立 Steps。默认 `ask_user` 收尾交权，支持多态 `input_kind: "choice" | "upload" | "music" | "voice"`（缺料用 `upload` 内嵌上传区；配乐与音色试听必须各自隔离为独立 `music`/`voice` 波形试听项，严禁向普通 `choice` 混塞 `audio_ref`）；inline 问题与付费确认在原轮续行。
+- 凡本轮包含 ≥3 个跨阶段工序（0→1 制作或老片重度返工）即建立 `update_steps` Roadmap，并启用按步播报门控（仅在调用 `update_steps` 切阶段时输出过渡语；1–2 步轻改不建 Steps）。默认 `ask_user` 收尾交权，支持多态 `input_kind: "choice" | "upload" | "music" | "voice"`（缺料用 `upload` 内嵌上传区；配乐与音色试听必须各自隔离为独立 `music`/`voice` 波形试听项，严禁向普通 `choice` 混塞 `audio_ref`）；inline 问题与付费确认在原轮续行。
 - 工具参数通过 `app/agents/arguments.py` 的 Schema 校验与审计。对外参数明细由 `project_tool_detail` 投影。
 - **多会话、上下文压缩与工作台投影**：
   - 同一 `Project` 支持多条独立 `Conversation`（`/projects/$id?c=<conversationId>`），支持 `POST /api/v1/chat/conversations/{id}/compact` 上下文压缩、线性无损回溯（`GET/POST .../turns/{turn_id}/rewind[-preview]`）与 `message_feedback` 评估快照；

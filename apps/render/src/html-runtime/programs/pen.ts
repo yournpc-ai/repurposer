@@ -1,7 +1,8 @@
 import * as motion from "./motion";
-import { SOURCE_TICKS_PER_SECOND, type VideoSpec } from "@rookie/video-spec";
+import { SOURCE_TICKS_PER_SECOND, type SubtitleCue, type SubtitleStyle, type VideoSpec } from "@rookie/video-spec";
 import rough from "roughjs";
 import { canvasOf, checkReadable, mediaEvent } from "../media";
+import { findActiveSubtitleCue, parseInlineHighlight, stripInlineHighlight, type InlineSegment } from "../subtitle-layer";
 
 declare const ROOKIE_HEAVY: boolean;
 const d3 = require("./d3.js");
@@ -71,6 +72,23 @@ export type ProgramVideoSlotSpec = {
   loop: boolean;
 };
 
+export type ProgramSubtitleCue = {
+  cue_id: string;
+  start_s: number;
+  end_s: number;
+  text: string;
+  plainText: string;
+  lines: readonly (readonly InlineSegment[])[];
+  words: readonly ProgramAudioWord[];
+};
+
+export type ProgramSubtitles = {
+  active: ProgramSubtitleCue | null;
+  cues: readonly ProgramSubtitleCue[];
+  style: SubtitleStyle | null;
+  renderMode: "builtin" | "program" | null;
+};
+
 type Timing = {
   width: number;
   height: number;
@@ -83,6 +101,7 @@ type Timing = {
   videoSlots?: readonly ProgramVideoSlotSpec[];
   theme?: ProgramTheme;
   rhythm?: VideoSpec["rhythm"];
+  subtitleTrack?: VideoSpec["subtitles"];
   audioOffset?: number;
 };
 
@@ -117,6 +136,7 @@ export type ProgramContext = Timing & {
   theme: ProgramTheme;
   safeArea: SafeArea;
   audio: ProgramAudio;
+  subtitles: ProgramSubtitles;
   assetMeta: Record<string, AssetMetaEntry>;
   videos: Record<string, ProgramVideoEntry>;
   measureText(text: string, opts?: TextMeasureOptions): TextMetricsBox;
@@ -279,7 +299,21 @@ export function buildProgramTiming(
     ...(videoSlots.length ? { videoSlots } : {}),
     theme: deriveProgramTheme(spec),
     rhythm: spec.rhythm,
+    subtitleTrack: spec.subtitles,
     audioOffset: seconds,
+  };
+}
+
+function toProgramSubtitleCue(cue: SubtitleCue): ProgramSubtitleCue {
+  const rawLines = cue.text.replace(/\r\n?/g, "\n").split("\n").filter((l) => l.length > 0);
+  return {
+    cue_id: cue.cue_id,
+    start_s: cue.start_s,
+    end_s: cue.end_s,
+    text: cue.text,
+    plainText: stripInlineHighlight(cue.text),
+    lines: rawLines.map((line) => parseInlineHighlight(line)),
+    words: (cue.words ?? []).map((w) => ({ text: w.text, start: w.start_s, end: w.end_s })),
   };
 }
 
@@ -578,6 +612,16 @@ export function authoredDraw(
       }));
     }
 
+    const subTrack = timing.subtitleTrack;
+    const subCues = subTrack ? subTrack.cues.map(toProgramSubtitleCue) : [];
+    const activeRawCue = subTrack ? findActiveSubtitleCue(subTrack.cues, time) : null;
+    const subtitles: ProgramSubtitles = {
+      active: activeRawCue ? toProgramSubtitleCue(activeRawCue) : null,
+      cues: subCues,
+      style: subTrack?.style ?? null,
+      renderMode: subTrack?.render_mode ?? null,
+    };
+
     const out = await render({
       ...timing,
       root,
@@ -597,6 +641,7 @@ export function authoredDraw(
       theme,
       safeArea,
       audio,
+      subtitles,
       assetMeta,
       videos,
       measureText: browserMeasureText,

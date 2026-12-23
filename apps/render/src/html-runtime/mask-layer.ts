@@ -43,85 +43,11 @@ export function maskLayer(
   m.setAttribute("maskUnits", "userSpaceOnUse");
   m.setAttribute("width", String(width)); m.setAttribute("height", String(height));
 
-  // AE Cross-Layer Track Matte: use another clip (text, shape, image, video, program) as alpha/luma matte!
+  // AE Cross-Layer Track Matte: use another clip (image, video, program) as alpha/luma matte!
   if (mask?.shape === "matte" && mask.matte_clip_id) {
     const matteClip = spec.tracks.flatMap(t => t.clips).find(c => c.clip_id === mask.matte_clip_id && c.object.kind !== "audio");
     if (matteClip && matteClip.clip_id !== clip.clip_id && matteClip.object.kind !== "audio") {
       const mode = mask.matte_mode ?? "alpha";
-      const mObj = matteClip.object;
-
-      // Pure SVG mask for text mattes: Chromium Blink skips <foreignObject> inside
-      // CSS mask-image: url(#mask), so native SVG <text> guarantees razor-sharp matte cutouts.
-      if (mObj.kind === "text") {
-        m.style.maskType = "luminance";
-        const bgRect = svg("rect");
-        bgRect.setAttribute("width", String(width));
-        bgRect.setAttribute("height", String(height));
-        bgRect.setAttribute("fill", mode === "alpha_inverted" ? "white" : "black");
-        const g = svg("g");
-        const inkFill = mode === "alpha_inverted" ? "black" : mode === "luma" ? mObj.style.color : "white";
-        let textNodes: SVGTextElement[] = [];
-        {
-          const s = mObj.style;
-          const family = spec.fonts
-            .filter(f => f.font_id === s.font.font_id && f.font_set_digest === s.font.digest)
-            .map(f => JSON.stringify(f.family)).join(",");
-          const lines = (s.text_transform === "uppercase" ? mObj.text.toUpperCase() : mObj.text).split(/\r?\n/);
-          const lineStep = s.font_size * s.line_height;
-          const totalH = lines.length * lineStep;
-          const anchor = { left: "start", center: "middle", right: "end" }[s.align];
-          const tx = { left: 0, center: mObj.layout.width / 2, right: mObj.layout.width }[s.align];
-          textNodes = lines.map((lineText, idx) => {
-            const t = svg("text");
-            const sz = idx > 0 ? Math.round(s.font_size * s.secondary_line_scale) : s.font_size;
-            t.textContent = lineText;
-            t.setAttribute("x", String(tx));
-            t.setAttribute("y", String((mObj.layout.height - totalH) / 2 + (idx + 0.5) * lineStep));
-            t.setAttribute("text-anchor", anchor);
-            t.setAttribute("dominant-baseline", "central");
-            t.setAttribute("fill", inkFill);
-            t.style.fontFamily = family;
-            t.style.fontSize = px(sz);
-            t.style.fontWeight = String(s.weight);
-            t.style.fontVariationSettings = `"wght" ${s.weight}`;
-            t.style.letterSpacing = s.letter_spacing + "em";
-            g.append(t);
-            return t;
-          });
-        }
-        m.append(bgRect, g);
-        defs.append(m);
-        host.append(defs);
-        root.style.maskImage = "url(#" + id + ")";
-        (root.style as CSSStyleDeclaration & { webkitMaskImage?: string }).webkitMaskImage = "url(#" + id + ")";
-        return {
-          host,
-          async draw(_local: number, _p: number, frame = clip.start_frame + _local) {
-            const active = frame >= matteClip.start_frame && frame < matteClip.end_frame;
-            if (!active) {
-              g.setAttribute("opacity", "0");
-              return;
-            }
-            const mLocal = frame - matteClip.start_frame;
-            const resolved = motion.at(frame);
-            // The SVG mask lives in the receiving layer's local coordinates.
-            // Both layers can have independent animated parent chains.
-            const relative = projectedPlane(resolved.globalMatrix(clip)).inverse()
-              .multiply(projectedPlane(resolved.globalMatrix(matteClip)));
-            const opacity = numberValue(prop(matteClip, "opacity", mLocal), mObj.opacity);
-            g.setAttribute("opacity", String(Number.isFinite(relative.m11) ? opacity : 0));
-            if (Number.isFinite(relative.m11)) g.style.transform = relative.toString();
-            if (mObj.kind === "text" && mObj.motion?.effect === "clip_rise") {
-              for (let i = 0; i < textNodes.length; i++) {
-                const p = unit((mLocal - i * mObj.motion.stagger_frames) / mObj.motion.duration_frames);
-                const eased = speedGraph(p, .16, 1, .3, 1);
-                textNodes[i].setAttribute("opacity", String(eased > 0.01 ? 1 : 0));
-              }
-            }
-          },
-          dispose() { host.remove(); },
-        };
-      }
 
       m.style.maskType = mode === "luma" ? "luminance" : "alpha";
       const fo = svg("foreignObject");

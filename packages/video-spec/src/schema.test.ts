@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveAudioBus, videoSpecSchema, videoStyleSchema } from "./schema";
+import { resolveAudioBus, subtitleTrackSchema, videoSpecSchema, videoStyleSchema } from "./schema";
 import { resolveStyleTokens, STYLE_PRESETS } from "./styles";
 import { resolveTextPresetToken, TEXT_STYLE_PRESETS } from "./textPresets";
 
@@ -12,7 +12,7 @@ test("all resolved caption presets retain their background mode and ink in the r
   }
 });
 
-function textSpec() {
+function baseSpec() {
   return {
     family: "video",
     format: 1,
@@ -26,7 +26,7 @@ function textSpec() {
     tracks: [{
       track_id: "trk",
       kind: "visual",
-      role: "title",
+      role: "main",
       order: 0,
       clips: [{
         clip_id: "clp",
@@ -35,30 +35,13 @@ function textSpec() {
         scene_id: "scn",
         source: null,
         object: {
-          kind: "text",
+          kind: "program",
           object_id: "obj",
-          text: "One two",
-          layout: { x: 0, y: 0, width: 800, height: 200 },
-          style: {
-            font_size: 170,
-            color: "#000000",
-            background: null,
-            weight: 400,
-            align: "left",
-            line_height: 1,
-            font: { font_id: "font", digest: "f".repeat(64) },
-          },
+          source: "export function render(ctx) { ctx.root.textContent = 'One two'; }",
+          sha256: "b".repeat(64),
+          layout: { x: 0, y: 0, width: 1920, height: 1080 },
           transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
           opacity: 1,
-          segmentation_version: "scalar-grapheme-v1",
-          layout_version: "explicit-line-inline-v1",
-          parts: [{
-            part_id: "line:0:7:test",
-            kind: "line",
-            text: "One two",
-            text_range: { start: 0, end: 7 },
-            layout_range: { start: 0, end: 7 },
-          }],
         },
         animations: [
           {
@@ -67,13 +50,6 @@ function textSpec() {
             target_text_part_id: null,
             property: "filter.blur",
             keyframes: [{ at: 0, value: 18, easing: { kind: "linear" } }],
-          },
-          {
-            animation_id: "tracking",
-            target_object_id: "obj",
-            target_text_part_id: null,
-            property: "text.letter_spacing",
-            keyframes: [{ at: 0, value: -0.025, easing: { kind: "linear" } }],
           },
         ],
       }],
@@ -86,23 +62,91 @@ function textSpec() {
   };
 }
 
-test("video-spec accepts the blur-slide text properties", () => {
-  const parsed = videoSpecSchema.parse(textSpec());
+test("video-spec accepts blur animation and first-class SubtitleTrack", () => {
+  const parsed = videoSpecSchema.parse({
+    ...baseSpec(),
+    subtitles: {
+      style: {
+        preset: "glass",
+        font_size: 40,
+        font: { font_id: "noto-sans-sc", digest: "f".repeat(64) },
+        position: "bottom",
+        color: "#F8FAFC",
+        highlight_color: "#F6C15E",
+        karaoke: true,
+        background: "#0C1018",
+        background_mode: "box",
+        background_opacity: 0.7,
+        background_padding: [26, 12],
+        background_radius: 16,
+        border: { color: "#334155", width: 1 },
+      },
+      cues: [
+        {
+          cue_id: "sub_01",
+          start_s: 0.2,
+          end_s: 1.8,
+          text: "plan a **three-day trip**.\n策划一趟**三日游**。",
+          words: [
+            { text: "plan", start_s: 0.2, end_s: 0.5 },
+            { text: "trip", start_s: 1.2, end_s: 1.75 },
+          ],
+        },
+        {
+          cue_id: "sub_02",
+          start_s: 1.8,
+          end_s: 3.1,
+          text: "**Error.**\n**报错了。**",
+        },
+      ],
+      render_mode: "builtin",
+    },
+  });
   assert.deepEqual(
     parsed.tracks[0].clips[0].animations.map((animation) => animation.property),
-    ["filter.blur", "text.letter_spacing"],
+    ["filter.blur"],
   );
+  assert.equal(parsed.subtitles?.style.preset, "glass");
+  assert.equal(parsed.subtitles?.style.background_mode, "box");
+  assert.equal(parsed.subtitles?.style.y_offset_px, 0);
+  assert.equal(parsed.subtitles?.cues.length, 2);
+  assert.equal(parsed.subtitles?.render_mode, "builtin");
 });
 
-test("text styles default to zero letter spacing", () => {
-  const parsed = videoSpecSchema.parse(textSpec());
-  const object = parsed.tracks[0].clips[0].object;
-  assert.equal(object.kind, "text");
-  if (object.kind === "text") assert.equal(object.style.letter_spacing, 0);
+test("SubtitleTrack rejects overlapping cues and accepts program render_mode", () => {
+  const style = {
+    preset: "clean" as const,
+    font_size: 38,
+    font: { font_id: "inter", digest: "f".repeat(64) },
+    position: "bottom" as const,
+    color: "#FFFFFF",
+    highlight_color: "#FACC15",
+    karaoke: false,
+  };
+  const ok = subtitleTrackSchema.parse({
+    style,
+    cues: [
+      { cue_id: "c1", start_s: 0.0, end_s: 1.5, text: "Hello" },
+      { cue_id: "c2", start_s: 1.5, end_s: 3.0, text: "World" },
+    ],
+    render_mode: "program",
+  });
+  assert.equal(ok.render_mode, "program");
+  assert.equal(ok.style.secondary_line_scale, 0.76);
+  assert.equal(ok.style.secondary_line_opacity, 0.88);
+  assert.throws(() => subtitleTrackSchema.parse({
+    style,
+    cues: [
+      { cue_id: "c1", start_s: 0.0, end_s: 1.8, text: "Hello" },
+      { cue_id: "c2", start_s: 1.5, end_s: 3.0, text: "Overlap" },
+    ],
+  }));
 });
 
 test("caption paint is theme-aware, isolated and unaffected by unrelated presets", () => {
   assert.deepEqual(Object.keys(TEXT_STYLE_PRESETS), ["clean", "outline", "yellow_pop", "glass", "subtitle_box", "label_strip"]);
+  assert.equal(TEXT_STYLE_PRESETS.glass.background_mode, "box");
+  assert.equal(TEXT_STYLE_PRESETS.glass.background_radius, 16);
   const light = resolveTextPresetToken("clean", "light");
   assert.equal(light.color, "#18181B");
   assert.deepEqual([light.strokes, light.shadows], [[], []]);
@@ -116,36 +160,10 @@ test("caption paint is theme-aware, isolated and unaffected by unrelated presets
   assert.equal(resolveStyleTokens({preset_id: "kinetic_anime", canvas_bg: "#FFFFFF"}).caption_style.color, "#FFFFFF");
 });
 
-test("text layers default opacity independently and reject out-of-range paint", () => {
-  const stroke = {color: "#ABCDEF", width: 64};
-  const shadow = {color: "#000000", offset: [-1.5, 2], blur: 100};
-  function parse(fields: Record<string, unknown>) {
-    const spec = textSpec();
-    Object.assign(spec.tracks[0].clips[0].object, fields);
-    const object = videoSpecSchema.parse(spec).tracks[0].clips[0].object;
-    assert.equal(object.kind, "text");
-    return object;
-  }
-  const cleared = parse({strokes: [], shadows: []});
-  assert.equal(cleared.strokes, undefined);
-  assert.equal(cleared.shadows, undefined);
-  const obj = parse({strokes: [stroke, {...stroke, opacity: 0}], shadows: [shadow, {...shadow, opacity: 1}]});
-  assert.deepEqual(obj.strokes?.map(layer => layer.opacity), [1, 0]);
-  assert.deepEqual(obj.shadows?.map(layer => layer.opacity), [0.5, 1]);
-  for (const opacity of [-0.01, 1.01, Infinity, NaN]) {
-    assert.throws(() => parse({strokes: [{...stroke, opacity}]}));
-    assert.throws(() => parse({shadows: [{...shadow, opacity}]}));
-  }
-  assert.throws(() => parse({strokes: [{...stroke, width: 65}]}));
-  assert.throws(() => parse({shadows: [{...shadow, blur: 101}]}));
-  assert.throws(() => parse({style: {...textSpec().tracks[0].clips[0].object.style, stroke}}));
-  assert.throws(() => parse({style: {...textSpec().tracks[0].clips[0].object.style, shadow}}));
-});
-
 test("centered transitions preserve cinematic kinds and default to crossfade", () => {
   const transition = { transition_id: "cut", from_clip_id: "a", to_clip_id: "b", start_frame: 24, cut_frame: 30, end_frame: 36 };
   function parse(fields: Record<string, unknown>) {
-    return videoSpecSchema.parse({ ...textSpec(), transitions: [{ ...transition, ...fields }] }).transitions?.[0];
+    return videoSpecSchema.parse({ ...baseSpec(), transitions: [{ ...transition, ...fields }] }).transitions?.[0];
   }
   assert.equal(parse({})?.kind, "crossfade");
   for (const kind of [
@@ -170,11 +188,11 @@ test("centered transitions preserve cinematic kinds and default to crossfade", (
 });
 
 test("video-spec accepts optional closed style tokens", () => {
-  const defaults = videoSpecSchema.parse(textSpec());
+  const defaults = videoSpecSchema.parse(baseSpec());
   assert.equal(defaults.style, undefined);
 
   const styled = videoSpecSchema.parse({
-    ...textSpec(),
+    ...baseSpec(),
     style: {
       preset_id: "vox_editorial",
       theme: "light",
@@ -200,59 +218,16 @@ test("video-spec accepts optional closed style tokens", () => {
 
   assert.throws(() =>
     videoSpecSchema.parse({
-      ...textSpec(),
+      ...baseSpec(),
       style: { ...styled.style, extra_css: "color: red" },
     }),
   );
 });
 
-test("text styles supply defaults and validate pill, line and bilingual fields", () => {
-  const defaults = videoSpecSchema.parse(textSpec());
-  const defaultObject = defaults.tracks[0].clips[0].object;
-  assert.equal(defaultObject.kind, "text");
-  if (defaultObject.kind === "text") {
-    assert.equal(defaultObject.style.background_mode, "box");
-    assert.equal(defaultObject.style.background_opacity, 1);
-    assert.deepEqual(defaultObject.style.background_padding, [0, 0]);
-    assert.equal(defaultObject.style.background_radius, 0);
-    assert.equal(defaultObject.style.border, null);
-    assert.equal(defaultObject.style.text_transform, "none");
-    assert.equal(defaultObject.style.secondary_line_scale, 1);
-    assert.equal(defaultObject.style.secondary_line_opacity, 1);
-  }
-
-  const rich = textSpec();
-  Object.assign(rich.tracks[0].clips[0].object.style, {
-    background: "#0B1016",
-    background_mode: "pill",
-    background_opacity: 0.72,
-    background_padding: [26, 10],
-    background_radius: 12,
-    border: { color: "#14B8A6", width: 2 },
-    text_transform: "uppercase",
-    secondary_line_scale: 0.72,
-    secondary_line_opacity: 0.86,
-  });
-  const parsedRich = videoSpecSchema.parse(rich);
-  const richObj = parsedRich.tracks[0].clips[0].object;
-  assert.equal(richObj.kind, "text");
-  if (richObj.kind === "text") {
-    assert.equal(richObj.style.background_mode, "pill");
-    assert.equal(richObj.style.background_opacity, 0.72);
-    assert.deepEqual(richObj.style.background_padding, [26, 10]);
-    assert.equal(richObj.style.border?.width, 2);
-    assert.equal(richObj.style.secondary_line_scale, 0.72);
-  }
-
-  const badMode = textSpec();
-  Object.assign(badMode.tracks[0].clips[0].object.style, { background_mode: "floating" });
-  assert.throws(() => videoSpecSchema.parse(badMode));
-});
-
 test("audio tracks resolve to four buses including dialogue, effect, and ambience tracks", () => {
   for (const [role, bus] of [["voice", "voice"], ["dialogue", "voice"], ["music", "music"],
     ["sfx", "sfx"], ["effect", "sfx"], ["foley", "foley"], ["ambience", "foley"]] as const) {
-    const spec = textSpec();
+    const spec = baseSpec();
     const parsed = videoSpecSchema.parse({ ...spec, tracks: [{ ...spec.tracks[0], kind: "audio", role, clips: [] }] });
     assert.equal(parsed.tracks[0].role, role);
     assert.equal(resolveAudioBus(role), bus);
@@ -260,7 +235,7 @@ test("audio tracks resolve to four buses including dialogue, effect, and ambienc
 });
 
 test("audio objects support golden orthogonal properties, source acoustics, and audio.pan animation", () => {
-  const base = textSpec();
+  const base = baseSpec();
   const clip = base.tracks[0].clips[0];
   const makeAudio = (objectPatch: Record<string, unknown> = {}, sourcePatch: Record<string, unknown> = {}, animations: unknown[] = []) => ({
     ...base,
@@ -340,7 +315,7 @@ test("audio objects support golden orthogonal properties, source acoustics, and 
 });
 
 test("source-time curves cover both output boundaries and quantize to the declared source trims", () => {
-  const spec = textSpec();
+  const spec = baseSpec();
   const original = spec.tracks[0].clips[0];
   const clip = {
     ...original, start_frame: 10, end_frame: 100, object: { kind: "audio", object_id: "voice", gain_db: 0 },
@@ -367,7 +342,7 @@ test("source-time curves cover both output boundaries and quantize to the declar
 });
 
 test("camera and numeric motion have closed, disjoint targets and bounded parameters", () => {
-  const spec = textSpec();
+  const spec = baseSpec();
   const clip = spec.tracks[0].clips[0];
   const axis = {...clip.animations[0], property: "transform.rotate_x",
     keyframes: [{at: 0, value: -30, easing: {kind: "spring", spring: {}}}]};
@@ -400,8 +375,8 @@ test("camera and numeric motion have closed, disjoint targets and bounded parame
     clips: [follower, {...clip, parent_clip_id: "other"}]}]}).success, false);
 });
 
-test("device frames are optional, bounded and closed; retired shape objects and text finishes are rejected", () => {
-  const base = textSpec(), track = base.tracks[0], clip = track.clips[0];
+test("device frames are optional, bounded and closed; retired shape and text objects are rejected", () => {
+  const base = baseSpec(), track = base.tracks[0], clip = track.clips[0];
   const {object_id, layout, transform, opacity} = clip.object;
   const visual = {object_id, layout, transform, opacity};
   const parse = (object: object) => videoSpecSchema.safeParse({...base, tracks: [{...track, clips: [
@@ -414,15 +389,12 @@ test("device frames are optional, bounded and closed; retired shape objects and 
   const shape = {...visual, kind: "shape", shape: "rect", fill: "#FFFFFF", stroke: "#334455",
     stroke_width: 2, corner_radius: 16, path: null};
   assert.equal(parse(shape).success, false);
-  assert.equal(parse({...clip.object, text_path: "M0 0 L100 100"}).success, false);
-  assert.equal(parse({...clip.object, style: {...clip.object.style, finish: "neon"}}).success, false);
-  for (const mode of ["line", "tape", "slant", "brush"]) {
-    assert.equal(parse({...clip.object, style: {...clip.object.style, background_mode: mode}}).success, false);
-  }
+  const retiredText = {...visual, kind: "text", text: "Hello", parts: []};
+  assert.equal(parse(retiredText).success, false);
 });
 
 test("visual_fx.gradient_map, fx.gradient_map_mix, and program asset_ids up to 24 validate cleanly", () => {
-  const base = textSpec(), track = base.tracks[0], clip = track.clips[0];
+  const base = baseSpec(), track = base.tracks[0], clip = track.clips[0];
   const withGmap = videoSpecSchema.safeParse({
     ...base,
     tracks: [{
@@ -503,7 +475,7 @@ test("visual_fx.gradient_map, fx.gradient_map_mix, and program asset_ids up to 2
 });
 
 test("universal blur_px, transform.z, and camera.z validate bounds across visual kinds", () => {
-  const base = textSpec(), track = base.tracks[0], clip = track.clips[0];
+  const base = baseSpec(), track = base.tracks[0], clip = track.clips[0];
   // Text with blur_px and transform.z
   const textOk = videoSpecSchema.safeParse({
     ...base,

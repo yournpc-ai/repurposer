@@ -175,7 +175,27 @@ async def execution_map(db, owner_id, version, spec):
     if not words and not missing:
         for w in rhythm.get("speech_words") or []:
             words.append([w["text"], w["start_s"], w["end_s"], None, "compiled"])
+    subtitles_spec = spec.get("subtitles")
+    if not words and isinstance(subtitles_spec, dict):
+        for cue in subtitles_spec.get("cues") or []:
+            for w in cue.get("words") or []:
+                words.append([w["text"], round(float(w["start_s"]), 4), round(float(w["end_s"]), 4), cue.get("cue_id"), "subtitle"])
     words.sort(key=lambda w: w[1])
+    subtitles_summary = None
+    if isinstance(subtitles_spec, dict):
+        sub_cues = subtitles_spec.get("cues") or []
+        sub_style = subtitles_spec.get("style") or {}
+        subtitles_summary = {
+            "render_mode": subtitles_spec.get("render_mode", "builtin"),
+            "preset_id": sub_style.get("preset_id"),
+            "font_size": sub_style.get("font_size"),
+            "position": sub_style.get("position"),
+            "cue_count": len(sub_cues),
+            "cues": [
+                [round(float(c["start_s"]), 3), round(float(c["end_s"]), 3), str(c.get("text", ""))[:160]]
+                for c in sub_cues[:40]
+            ],
+        }
     return {
         "executed_clips": rows[:100],
         "omitted_clips": max(0, len(rows) - 100),
@@ -184,6 +204,7 @@ async def execution_map(db, owner_id, version, spec):
         "omitted_words": max(0, len(words) - 240),
         "excluded_word_tracks": missing[:32],
         "beats_s": (rhythm.get("beats_s") or [])[:80],
+        **({"subtitles": subtitles_summary} if subtitles_summary is not None else {}),
         "transitions": [
             {k: tr.get(k) for k in ("kind", "start_frame", "cut_frame", "end_frame")}
             for tr in (spec.get("transitions") or [])[:32]

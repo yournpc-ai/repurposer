@@ -32,7 +32,6 @@ from app.editing.schemas import (
     CompositionContent,
     ImageObject,
     ProgramObject,
-    TextObject,
     VersionSettings,
     VideoObject,
 )
@@ -616,10 +615,10 @@ def _strings(value, path=""):
 def audit_template(spec, slots, files, facts):
     """Check every retained byte reference against frozen server evidence, never a name prefix alone."""
     root_fields = {"family", "format", "width", "height", "fps", "background", "color_grade", "post_process", "style", "sample_rate",
-                   "duration_frames", "tracks", "fonts", "transitions", "scene_cuts", "program_assets", "provenance", "rhythm"}
+                   "duration_frames", "tracks", "fonts", "transitions", "scene_cuts", "program_assets", "provenance", "rhythm", "subtitles"}
     clip_fields = {"clip_id", "scene_id", "start_frame", "end_frame", "source", "object", "animations", "primitives",
                    "playback_rate", "preserve_pitch", "source_time_curve", "audio_override"}
-    native = {k: model for k, model in (("text", TextObject), ("video", VideoObject), ("image", ImageObject),
+    native = {k: model for k, model in (("video", VideoObject), ("image", ImageObject),
                                         ("audio", AudioObject),
                                         ("adjustment", AdjustmentObject), ("program", ProgramObject))}
     by_media = {(f["storage_key"], f["digest"]): f for f in facts.values()}

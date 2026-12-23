@@ -120,7 +120,7 @@ _APPROVAL_INVITE_RE = re.compile(
     re.IGNORECASE,
 )
 _PRE_APPROVAL_PRODUCTION_TOOLS = frozenset(
-    {"insert_visual", "insert_program", "insert_text", "export_video"}
+    {"insert_visual", "insert_program", "set_subtitles", "export_video"}
 )
 
 

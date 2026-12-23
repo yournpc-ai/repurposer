@@ -42,7 +42,7 @@
 | 文字问 / 选项问 | question | options 或 items 给出可选择的答案，普通文字问题允许自由回答 | 分组使用同一问题 ID |
 | 回答 | answer | messages.answer 记录 option、freeform、group 或 bail | 原问题行可在刷新后读取 |
 | 派生来源 | `derived_from_output_id` | 派生行 `source_ref` 内的溯源指针（住 JSONB） | 不新建表列 |
-| 字幕样式目录 | `TEXT_STYLE_PRESETS` | 由 API 和 video-spec 共享的六套字幕样式，按明暗解析 | `insert_text` 与 `edit_text` 可用显式样式覆盖 |
+| 字幕样式目录 | `TEXT_STYLE_PRESETS` | 由 API 和 video-spec 共享的六套字幕样式（含圆角毛玻璃 `glass`），按明暗解析 | `set_subtitles` 可用显式样式覆盖；`insert_text` / `edit_text` 已退役 |
 | 布局 / 进场 / 词级高亮 | `layout` / `entrance` / `wordHighlight` | 字幕样式三原语：single\|stack × none\|fade-in\|pop-in\|slide-up × bool | — |
 | 堆叠 | `stacking` | catalog 成员：新行淡入、旧行驻留、超 maxLines 滑动窗口 | — |
 | 工作室 | `studio` | 登录后的应用区域 | 产品角色见 Agent |
@@ -104,7 +104,7 @@
 | 音效 | SFX | 固定音频来源，经 Audio Clip 参与作品 | 与配乐、旁白共用编辑和预览 |
 | 波形播放器 | `WaveformPlayer` | SFX 候选与音频 Inspector 共用的真实播放/seek/进度组件；bars 是绑定稳定音频身份的确定性视觉表达 | 不是 VoiceRecorder、随机波形、真实音频分析、候选写口或第二作品编辑器 |
 | 动画 | `Animation` | 所属 Clip 内针对 Object/TextPart 属性的关键帧序列与分段 easing | 不是 Clip 间 Transition，不是 Text 专属能力 |
-| 文字部件 | `TextPart` | 由 TextObject 派生的 line/word/grapheme/span 可寻址对象 | 默认不是独立 Clip，不按数组下标静默重指 |
+| 全片字幕轨 | `SubtitleTrack`（`Timeline.subtitles`） | 全片唯一的结构化词轴字幕层（全局唯一样式 + 严格互斥 `SubtitleCue[]` + `render_mode: "builtin" \| "program"` + `ctx.subtitles` 注入），由 `set_subtitles` 原子读写 | 不是逐条 `TextObject` Clip（`TextObject` 已退役）；不是画布可点选对象 |
 | 素材快照 | `SourceSnapshot` | 素材某次内容的不可变 digest、manifest/transcript/views 与存储引用 | 不是 refresh 会覆盖的“最新 Asset”或 page_readings 缓存别名 |
 | 旁白对齐 | `NarrationAlignment` | 最终音频与讲稿的句/词源时间、文本范围、锚定/插值来源及 Agent 语义标注的不可变事实；准备完成后供 CompositionVersion 引用 | 不是 ASR 原文副本、可独立编辑的 timestamps 文件、置信度分数或第二作品根 |
 | 旁白锚点 | `NarrationAnchor` | Animation 从特定 NarrationAlignment 的 sentence/word/text_range 解算输出帧时保留的来源引用 | 不是浮点秒、渲染器输入或跨文本版本静默重指 |

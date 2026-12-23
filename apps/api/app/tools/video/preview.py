@@ -23,11 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.editing.schemas import (
     AdjustmentObject,
-    CaptionDerivation,
     Clip,
     CompositionContent,
     SpeechObject,
-    TextObject,
+    SubtitleCue,
+    SubtitleTrack,
+    SubtitleWord,
     TimeRange,
     Timeline,
     Track,
@@ -239,9 +240,45 @@ def project_video_scrub(
         if parent.parent_clip_id:
             required.append(parent.parent_clip_id)
 
+    projected_subtitles: SubtitleTrack | None = None
+    if not isolated and content.timeline.subtitles is not None:
+        rate = content.settings.timebase
+        win_start_s = window.start / rate
+        win_end_s = window.end / rate
+        win_dur_s = max(0.0, win_end_s - win_start_s)
+        projected_cues: list[SubtitleCue] = []
+        for cue in content.timeline.subtitles.cues:
+            if cue.end_s <= win_start_s or cue.start_s >= win_end_s:
+                continue
+            cs = round(max(0.0, cue.start_s - win_start_s), 4)
+            ce = round(min(win_dur_s, cue.end_s - win_start_s), 4)
+            if ce <= cs:
+                continue
+            p_words: list[SubtitleWord] | None = None
+            if cue.words:
+                kept_words = []
+                for w in cue.words:
+                    ws = round(max(cs, w.start_s - win_start_s), 4)
+                    we = round(min(ce, w.end_s - win_start_s), 4)
+                    if we > ws:
+                        kept_words.append(SubtitleWord(text=w.text, start_s=ws, end_s=we))
+                p_words = kept_words or None
+            projected_cues.append(
+                SubtitleCue(
+                    cue_id=cue.cue_id,
+                    start_s=cs,
+                    end_s=ce,
+                    text=cue.text,
+                    words=p_words,
+                )
+            )
+        projected_subtitles = content.timeline.subtitles.model_copy(
+            update={"cues": projected_cues}, deep=True
+        )
+
     projected = content.model_copy(update={
         "scenes": scenes,
-        "timeline": Timeline(tracks=tracks, transitions=transitions),
+        "timeline": Timeline(tracks=tracks, transitions=transitions, subtitles=projected_subtitles),
     }, deep=True)
     if projected.camera and window.start:
         for anim in projected.camera.animations:
@@ -281,14 +318,6 @@ def compile_video_scrub(
         obj = clip.object
         if isinstance(obj, SpeechObject) and obj.alignment is None:
             pending.append({"clip_id": clip.clip_id, "object_id": obj.object_id, "kind": "speech"})
-        elif (
-            isinstance(obj, TextObject)
-            and obj.caption is not None
-            and isinstance(obj.caption, CaptionDerivation)
-            and obj.caption.state == "derived"
-            and obj.caption.alignment != "faster-whisper-script-v1"
-        ):
-            pending.append({"clip_id": clip.clip_id, "object_id": obj.object_id, "kind": "derived-caption"})
     if pending:
         return {"status": "pending_media", "pending": pending, "scope": scope}
 

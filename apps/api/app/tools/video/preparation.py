@@ -745,7 +745,14 @@ async def _snapshot_audio_bytes(
     finally:
         container.close()
 
-    meta: dict[str, Any] = {"media": media, "audio_profile": await _source_audio_profile(db, asset, data, digest)}
+    from app.tools.music.loudness import measure_audio_acoustics
+
+    acoustics = await asyncio.to_thread(measure_audio_acoustics, data)
+    meta: dict[str, Any] = {
+        "media": media,
+        "acoustics": acoustics,
+        "audio_profile": await _source_audio_profile(db, asset, data, digest),
+    }
     if asset is not None:
         # Include only source evidence in the immutable identity, never user edits.
         speech = {}
@@ -783,7 +790,7 @@ async def _snapshot_audio_bytes(
             "channels": report.media_facts["channels"],
         }
         meta["media"] = media
-    return await register_snapshot(
+    snapshot = await register_snapshot(
         db,
         owner_id=owner_id,
         asset=asset,
@@ -795,6 +802,9 @@ async def _snapshot_audio_bytes(
         meta=meta,
         captured_at=captured_at,
     )
+    if not (snapshot.meta or {}).get("acoustics"):
+        snapshot.meta = {**(snapshot.meta or {}), "acoustics": acoustics}
+    return snapshot
 
 
 async def snapshot_image_asset(
@@ -1115,6 +1125,16 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
 
     profile = await _source_audio_profile(db, track, data, digest)
     track_meta = track.meta or {}
+    acoustics = track_meta.get("acoustics") if isinstance(track_meta.get("acoustics"), dict) else None
+    if track.lufs is None or not acoustics or acoustics.get("lufs") is None:
+        from app.tools.music.loudness import measure_audio_acoustics
+
+        measured = await asyncio.to_thread(measure_audio_acoustics, data)
+        acoustics = measured
+        if track.lufs is None and measured.get("lufs") is not None:
+            track.lufs = measured["lufs"]
+            track.meta = {**track_meta, "acoustics": measured}
+            track_meta = track.meta
     beat_grid = track_meta.get("beat_grid")
     if beat_grid is None and track_meta.get("beats"):
         beat_grid = {
@@ -1134,7 +1154,7 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
             "texture_family": track_meta.get("texture_family"),
             "voice_friendly": track_meta.get("voice_friendly"),
         },
-        "acoustics": {"lufs": track.lufs},
+        "acoustics": acoustics if acoustics else {"lufs": track.lufs},
         "audio_profile": profile,
         "beat_grid": beat_grid,
     }

@@ -13,18 +13,15 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Literal
 from uuid import NAMESPACE_URL, uuid5
 
-from app.editing.animation import derive_text_parts
 from app.editing.edits import EditError
 from app.editing.schemas import (
     AudioObject,
-    CaptionDerivation,
     Clip,
     CompositionContent,
     Easing,
     EditTarget,
     Keyframe,
     SpeechObject,
-    TextObject,
     TimeRange,
     VideoObject,
 )
@@ -126,19 +123,11 @@ def slice_clip(content: CompositionContent, clip: Clip, kept: TimeRange, *, exte
             result.animations.append(anim)
             continue
         parts = [None]
-        if animation.text_part:
-            assert isinstance(clip.object, TextObject)
-            parts = [part.part_id for part in derive_text_parts(clip.object.text, animation.text_part.kind)
-                     if part.part_id in animation.text_part.part_ids]
         for index, part_id in enumerate(parts):
             anim = copy.deepcopy(animation)
-            shift = index * animation.text_part.stagger if animation.text_part else 0
+            shift = 0
             keys = [(frame(k.at + shift), k) for k in sorted(animation.keyframes, key=lambda k: k.at)]
-            if part_id:
-                anim.animation_id = uuid5(NAMESPACE_URL, f"slice:{animation.animation_id}:{part_id}").hex
-                anim.text_part.part_ids = [part_id]
-                anim.text_part.stagger = 0
-            easing_kind = "hold" if animation.property == "text.color" else "linear"
+            easing_kind = "linear"
             anim.keyframes = [Keyframe(
                 at=frames_to_ticks(i, settings.timebase, settings.fps.num, settings.fps.den),
                 value=_value(keys, offset+i), easing=Easing(kind=easing_kind),
@@ -254,34 +243,6 @@ def resolve_temporal_target(
         if groups:
             additions.update(
                 clip.clip_id for clip in clips.values() if clip.linked_group_id in groups
-            )
-        speech_object_ids = {
-            clip.object.object_id for clip in selected_clips if isinstance(clip.object, SpeechObject)
-        }
-        if speech_object_ids:
-            additions.update(
-                clip.clip_id
-                for clip in clips.values()
-                if isinstance(clip.object, TextObject)
-                and clip.object.caption is not None
-                and isinstance(clip.object.caption, CaptionDerivation)
-                and clip.object.caption.state == "derived"
-                and clip.object.caption.speech_object_id in speech_object_ids
-            )
-        if action != "delete":
-            captioned_speech_ids = {
-                clip.object.caption.speech_object_id
-                for clip in selected_clips
-                if isinstance(clip.object, TextObject)
-                and clip.object.caption is not None
-                and isinstance(clip.object.caption, CaptionDerivation)
-                and clip.object.caption.state == "derived"
-            }
-            additions.update(
-                clip.clip_id
-                for clip in clips.values()
-                if isinstance(clip.object, SpeechObject)
-                and clip.object.object_id in captioned_speech_ids
             )
         additions -= selected_clip_ids
         if not additions:
@@ -675,25 +636,6 @@ def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> Comp
             raise TemporalEditError(f"linked_group {group_id!r} would lose only part of its media")
         if after and any(clip.range != after[0].range for clip in after[1:]):
             raise TemporalEditError(f"linked_group {group_id!r} would lose synchronized output windows")
-
-    for clip in final_clips.values():
-        if not isinstance(clip.object, TextObject) or clip.object.caption is None:
-            continue
-        if not isinstance(clip.object.caption, CaptionDerivation) or clip.object.caption.state != "derived":
-            continue
-        speech = next(
-            (
-                candidate_clip for candidate_clip in final_clips.values()
-                if isinstance(candidate_clip.object, SpeechObject)
-                and candidate_clip.object.object_id == clip.object.caption.speech_object_id
-            ),
-            None,
-        )
-        if (speech is None or _intersection(speech.range, clip.range) != clip.range
-                or (clip.object.caption.text_start is None and speech.range != clip.range)):
-            raise TemporalEditError(
-                f"derived caption {clip.clip_id!r} would lose its Speech window"
-            )
 
     for clip in final_clips.values():
         if clip.scene_id is None:

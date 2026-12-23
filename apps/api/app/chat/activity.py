@@ -117,7 +117,7 @@ _SNAKE_TOOL_RE = re.compile(
     r"insert_visual|update_visual|set_layer_order|animate_object|set_camera|"
     r"set_mask|set_clip_speed|set_color_grade|set_post_process|insert_adjustment|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
     r"search_transitions|search_motion_presets|search_sfx_library|"
-    r"insert_text|edit_text|generate_image|generate_video|insert_sfx|edit_audio_clip|set_transition|"
+    r"set_subtitles|generate_image|generate_video|insert_sfx|edit_audio_clip|set_transition|"
     r"preview|preview_range|inspect_timeline|inspect_clip)\b"
 )
 
@@ -344,62 +344,24 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
 
 
 
-    if tool_name == "insert_text":
-        from_audio = getattr(params, "from_audio_clip_id", None)
-        preset = getattr(params, "preset_id", None)
-        if from_audio:
-            detail = {"kind": "text_caption_from_audio"}
-            if isinstance(preset, str) and preset:
-                detail["preset"] = preset
-            return detail
-        raw_text = getattr(params, "text", None)
-        if isinstance(raw_text, str) and raw_text.strip():
-            detail = {"kind": "text_insert"}
-            if isinstance(preset, str) and preset:
-                detail["preset"] = preset
-            position = getattr(params, "position", None)
-            if isinstance(position, str) and position:
-                detail["position"] = position
-            role = getattr(params, "role", None)
-            if isinstance(role, str) and role:
-                detail["role"] = role
-            if "\n" in raw_text.strip():
-                detail["bilingual"] = True
-            window = _format_window(
-                getattr(params, "start_seconds", None),
-                getattr(params, "end_seconds", None),
-            )
-            if window:
-                detail["window"] = window
-            snippet = sanitize_snippet(raw_text)
-            if snippet:
-                detail["snippet"] = snippet
-            return detail
-        return None
-
-    if tool_name == "edit_text":
-        detail = {"kind": "text_edit"}
-        scope = getattr(params, "scope", None)
-        if isinstance(scope, str) and scope:
-            detail["scope"] = scope
+    if tool_name == "set_subtitles":
+        if getattr(params, "clear", False):
+            return {"kind": "subtitle_clear"}
+        detail: dict[str, Any] = {"kind": "subtitle_set"}
         preset = getattr(params, "preset_id", None)
         if isinstance(preset, str) and preset:
             detail["preset"] = preset
+        render_mode = getattr(params, "render_mode", None)
+        if isinstance(render_mode, str) and render_mode:
+            detail["render_mode"] = render_mode
         position = getattr(params, "position", None)
         if isinstance(position, str) and position:
             detail["position"] = position
-        snippet = sanitize_snippet(getattr(params, "text", None))
-        if snippet:
-            detail["snippet"] = snippet
-        aspects: list[str] = []
-        style_changes = {"spans", "strokes", "shadows", "fill_gradient", "motion",
-                         "background_mode", "color", "highlight_color", "background"}
-        if style_changes.intersection(getattr(params, "model_fields_set", ())) or getattr(params, "clear_background", False):
-            aspects.append("style")
-        if getattr(params, "font_size", None) is not None or getattr(params, "align", None):
-            aspects.append("layout")
-        if aspects:
-            detail["aspects"] = aspects
+        lines = getattr(params, "lines", None)
+        if isinstance(lines, list) and lines:
+            detail["cue_count"] = len(lines)
+            if any("\n" in line for line in lines if isinstance(line, str)):
+                detail["bilingual"] = True
         return detail
 
     if tool_name == "insert_sfx":

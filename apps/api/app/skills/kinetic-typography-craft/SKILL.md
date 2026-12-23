@@ -46,7 +46,7 @@ c.font = '600 ' + fitted + 'px Inter'
 - **适用**：全片最高潮的无缝空间转场、品牌破题。
 - **原语思路**：
   - **穿字入镜（Scale-Through）**：锁定含封闭孔洞的巨型字母（如 `O / A / D / R / 0 / 口`），将其缩放锚点精确对准孔洞中心，用陡峭指数曲线从 `1×` 飙升至 `18×–32×` 直到孔洞铺满全屏，直接无缝切入反转色下一幕；
-  - **原生文字轨道镂空（Track Matte）**：用原生 `TextObject`（保持可改字）作为遮罩源，对底层流动 `ProgramObject`（高速文字流/流场/实拍）施加 `set_mask(shape="matte", matte_clip_id=文字clip_id, matte_mode="alpha")`，边缘纯 SVG 矢量刀锋锐利。
+  - **文字轨道镂空（Track Matte）**：用一个高反差 HTML `ProgramObject`（纯白巨字透明底）作为遮罩源，对底层流动 `ProgramObject`（高速文字流/流场/实拍）施加 `set_mask(shape="matte", matte_clip_id=遮罩clip_id, matte_mode="alpha")`，边缘矢量级锐利。
 
 ### 5. 90° 轴向翻折 & 空间追字（Axis-Pivot 90° / Split-Flap / Virtual Camera）
 - **适用**：建筑感瑞士排版、叙事长句推进、双语结构切换。
@@ -60,19 +60,16 @@ c.font = '600 ' + fitted + 'px Inter'
 - **适用**：需要表现体积、材质或空间关系时。
 - **原语思路**：把排版好的高反差文字画进离屏 2D `<canvas>`（高分辨率如 `2048×512`），生成 `new THREE.CanvasTexture(c)`（`RepeatWrapping`），直接贴到 `CylinderGeometry`、`TorusGeometry` 或波浪起伏的 `PlaneGeometry` 上——**让文字本身成为 3D 雕塑与隧道**，绝不是在无字 3D 几何体底下贴一行静态平面字幕。
 
-### 8. 锋利基线切字与诗意留白（原生 `TextObject` `clip_rise` + 极简呼应）
-- **适用**：任何需要用户后期轻松改字的宣言标题、品牌落版，以及克制留白的东方/杂志编辑片。
-- **原语思路**：原生 `TextObject` 用 `motion: { unit: "line", effect: "clip_rise", duration_frames: 12, stagger_frames: 4 }` 实现零糊边的基线切片升字；配合 `spans` 做同句异色点睛；若需静谧几何呼应，可用极细网格线呼应构图。
+### 8. 锋利基线切字与诗意留白（`overflow: hidden` 基线升字 + 极简呼应）
+- **适用**：宣言标题、品牌落版，以及克制留白的杂志编辑片。
+- **原语思路**：在 HTML `ProgramObject` 中对每行包一层 `overflow: hidden` 裁切框，让内层文字沿 Y 轴用弹性曲线从 `105%` 升至 `0%`（行间错峰 `4–6 帧`），实现零糊边的基线切片升字；关键词用独立 `<span>` 做同句异色点睛；若需静谧几何呼应，可用极细网格线呼应构图。
 
 ---
 
-## 四、原生 `TextObject` vs `ProgramObject` 分工与避坑底线
+## 四、舞台排印与结构化字幕分工与避坑底线
 
-- **能留原生 `TextObject` 就留原生**（品牌落版、单句主标、镂空遮罩源 `matte`），方便用户直接改字；曲线路径字、霓虹/铬金等花字艺术排印统一交由 `insert_program`（HTML/CSS/SVG）；
-- **强动力学文字编排**（高频词际撞击、逐字可变字重波浪、老虎机滚轮、穿字母中空放大、90° 追字大画布、多行交错描边文字墙、3D 文字雕塑）用全屏一等 `ProgramObject(html / svg / canvas2d / webgl)` 精细逐帧渲染；
+- **标题与视觉排版全交 `insert_program`，全片口播字幕走 `set_subtitles`**：品牌落版、单句主标、曲线路径字、霓虹/铬金花字、逐字可变字重波浪、老虎机滚轮、穿字母中空放大、90° 追字大画布、多行交错描边文字墙、3D 文字雕塑全部在统一 `ProgramObject`（HTML/CSS/SVG/Canvas2D/WebGL）内精细逐帧渲染；若口播字幕本身也要与动态排版共舞，设 `set_subtitles(render_mode="program")` 即可在 `ProgramObject` 内通过 `ctx.subtitles` 直接读取精准词轴。
 - **工程提示**：
-  1. 原生 `TextObject` 多行等大堆叠巨字（如 `MAKE\nTHINGS\nMOVE.`）**必须显式传 `secondary_line_scale: 1.0`**，否则预设默认 `0.72` 会把第 2/3 行缩成小副标题；
-  2. HTML `ProgramObject` 防空与像素间距：`kind="html"` 中每帧可直接赋 `ctx.root.innerHTML = ...`（或先判 `if (!ctx.root.firstElementChild)` 再挂载 DOM，**严禁对空 `ctx.root` 直接 `querySelector(...).style`**），即可稳用真可变字体轴 `font-variation-settings`、单轴 3D 翻折与空心描边文字墙；大字（`>100px`）并排间距一律用 `px`（如 `gap: 36px`）而非 `em`；衬底空心描边字/跑马灯不透明度保持 `0.18–0.38` 以免在 H.264 压缩后隐形；
-  3. 纯数字或带前导零的编号/时间码（如 `000`、`01/15`）可在 `ProgramObject` 内绘制，避免单调用 `insert_text(text="000")` 触发 JSON 前导零丢失；
-  4. 声音强调有意义的动作。可读 `ctx.audio.beats` / `onsets` 对齐画面，按需批量放置默认音效预设，保留安静的段落。
-  5. **导出前必审关键帧**：不只看静停帧，**必须用 `preview()` 通看动态流，并按需用 `preview(inspect_seconds=[...])` 或 1–4s 原帧率 `ranges` 精查高速撞击/换词/穿字/波峰帧及 `av_sync_deltas`**，确认文字清晰可读、零叠压穿模、无灰底脏过渡后再导出。
+  1. HTML `ProgramObject` 防空与像素间距：每帧可直接赋 `ctx.root.innerHTML = ...`（或先判 `if (!ctx.root.firstElementChild)` 再挂载 DOM，**严禁对空 `ctx.root` 直接 `querySelector(...).style`**），即可稳用真可变字体轴 `font-variation-settings`、单轴 3D 翻折与空心描边文字墙；大字（`>100px`）并排间距一律用 `px`（如 `gap: 36px`）而非 `em`；衬底空心描边字/跑马灯不透明度保持 `0.18–0.38` 以免在 H.264 压缩后隐形；
+  2. 声音强调有意义的动作。可读 `ctx.audio.beats` / `onsets` 对齐画面，按需批量放置默认音效预设，保留安静的段落。
+  3. **导出前必审关键帧**：不只看静停帧，**必须用 `preview()` 通看动态流，并按需用 `preview(inspect_seconds=[...])` 或 1–4s 原帧率 `ranges` 精查高速撞击/换词/穿字/波峰帧及 `av_sync_deltas`**，确认文字清晰可读、零叠压穿模、无灰底脏过渡后再导出。

@@ -43,7 +43,7 @@ function TextStylePreview({ id, compact = false }: { id: TextStylePresetId; comp
   const token = resolveTextPresetToken(id, resolved)
   const scale = (compact ? 14 : 16) / 40
   const px = (n: number) => `${n * scale}px`
-  const glass = token.background_mode === "pill" && token.background_opacity < 1
+  const glass = Boolean(token.background) && token.background_opacity > 0 && token.background_opacity < 1
   const plate: CSSProperties = {
     backgroundColor: token.background ? hexToRgba(token.background, token.background_opacity) : undefined,
     padding: `${px(token.background_padding[1])} ${px(token.background_padding[0])}`,

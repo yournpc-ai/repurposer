@@ -7,8 +7,8 @@ from uuid import uuid4
 import pytest
 
 from app.chat.editor import ExtractSubjectArgs
-from app.editing.narration_audio import aligned_caption_cues
-from app.editing.revisions import _default_font_size, text_safe_layout
+from app.editing.narration_audio import align_subtitle_cues_across_dialogue
+from app.editing.revisions import _default_font_size, set_subtitles_ops, text_safe_layout
 from app.editing.schemas import AudioObject, Clip, ClipSource, TimeRange
 from app.editing.text_presets import KARAOKE_ACTIVE_SCALE, TEXT_STYLE_PRESETS
 from app.skills import SKILL_REGISTRY
@@ -70,11 +70,11 @@ def test_portrait_aligned_caption_cues_wrap_tighter_than_landscape():
     ]
     ruler = {"sentences": [{"sentence_id": "s1", "words": zh_words}]}
 
-    portrait_cues = aligned_caption_cues(clip, ruler, timebase=30000, portrait=True)
-    landscape_cues = aligned_caption_cues(clip, ruler, timebase=30000, portrait=False)
+    portrait_cues = align_subtitle_cues_across_dialogue([(clip, ruler)], timebase=30000, portrait=True)
+    landscape_cues = align_subtitle_cues_across_dialogue([(clip, ruler)], timebase=30000, portrait=False)
 
     assert len(portrait_cues) > len(landscape_cues)
-    assert all(len(c["text"]) <= 11 for c in portrait_cues)
+    assert all(len(c.text) <= 11 for c in portrait_cues)
 
 
 def test_preview_layout_checks_flag_portrait_platform_ui_collisions():
@@ -212,7 +212,6 @@ def test_preview_layout_checks_flag_fullscreen_hole_mask_but_allow_shrunk_pip():
 
 def test_aligned_caption_cues_strip_broadcast_punctuation_and_preserve_karaoke_alignment():
     from app.editing.edits import apply_op_in_place
-    from app.editing.revisions import insert_aligned_captions_ops
     from app.editing.schemas import CompositionContent, SourceBinding, Track
     from app.editing.validators import validate_content
 
@@ -249,96 +248,43 @@ def test_aligned_caption_cues_strip_broadcast_punctuation_and_preserve_karaoke_a
 
     # English: strip trailing . , ; : while keeping apostrophes, 25,000, and ?
     en_ruler = _build_ruler(["I", " didn't", " spiral,", " grew", " past", " 25,000.", " Ready", " now?"])
-    en_cues = aligned_caption_cues(clip, en_ruler, timebase=30000, portrait=True)
+    en_cues = align_subtitle_cues_across_dialogue([(clip, en_ruler)], timebase=30000, portrait=True)
     assert en_cues
     for cue in en_cues:
-        assert not cue["text"].endswith((".", ",", ";", ":"))
-        for wt in cue["word_timings"]:
-            piece = cue["text"][wt["text_start"]:wt["text_end"]]
-            assert piece and not piece[0].isspace() and not piece[-1].isspace()
-    joined_en = " ".join(c["text"] for c in en_cues)
+        assert not cue.text.endswith((".", ",", ";", ":"))
+        assert cue.words
+        for wt in cue.words:
+            assert wt.text and not wt.text[0].isspace() and not wt.text[-1].isspace()
+    joined_en = " ".join(c.text for c in en_cues)
     assert "didn't" in joined_en
     assert "25,000" in joined_en
     assert "Ready now?" in joined_en
 
     # Chinese: strip 。，、；： (internal pause -> space, trailing stripped), keep ？
     zh_ruler = _build_ruler(["其实", "很", "简单，", "你要", "坚持。", "真的", "吗？"])
-    zh_cues = aligned_caption_cues(clip, zh_ruler, timebase=30000, portrait=True)
+    zh_cues = align_subtitle_cues_across_dialogue([(clip, zh_ruler)], timebase=30000, portrait=True)
     assert zh_cues
-    joined_zh = " ".join(c["text"] for c in zh_cues)
+    joined_zh = " ".join(c.text for c in zh_cues)
     for forbidden in ("。", "，", "、", "；", "："):
         assert forbidden not in joined_zh
     assert "？" in joined_zh
 
-    # Full pipeline check: insert_aligned_captions_ops with karaoke + validate_content
+    # Full pipeline check: set_subtitles_ops with karaoke + validate_content
     content = CompositionContent(
         settings={"width": 1080, "height": 1920, "timebase": 30000},
         sources=[SourceBinding(snapshot_id=snap_id, snapshot_digest=digest)],
         timeline={"tracks": [Track(track_id="trk_audio", kind="audio", role="dialogue", order=0, clips=[clip])]},
     )
-    ops, summary = insert_aligned_captions_ops(
+    ops, summary = set_subtitles_ops(
         content,
-        audio_clip=clip,
         cues=en_cues,
-        id_prefix="en_clean",
-        preset_id="outline", karaoke=True,
+        preset_id="outline",
+        karaoke=True,
     )
-    assert summary["karaoke_clips"] == len(en_cues)
+    assert summary["cue_count"] == len(en_cues)
     for op in ops:
         apply_op_in_place(content, op, {})
     validate_content(content, {snap_id: {"kind": "audio", "digest": digest, "duration_ticks": 720000}})
-
-    # Also verify aligned SpeechObject (CaptionDerivation) passes validation after punctuation cleanup.
-    from types import SimpleNamespace
-    from app.editing.schemas import NarrationAlignmentRef, SpeechObject
-
-    align_id = uuid4()
-    align_digest = "c" * 64
-    script = "I didn't spiral, grew past 25,000. Ready now?"
-    speech_clip = Clip(
-        clip_id="clp_sp",
-        range=TimeRange(start=0, end=240000),
-        source=ClipSource(
-            snapshot_id=snap_id,
-            snapshot_digest=digest,
-            source_range=TimeRange(start=0, end=720000),
-        ),
-        object=SpeechObject(
-            kind="speech",
-            object_id="obj_sp",
-            text=script,
-            provider=None,
-            model=None,
-            alignment=NarrationAlignmentRef(
-                alignment_id=align_id,
-                content_digest=align_digest,
-                audio_snapshot_id=snap_id,
-                audio_digest=digest,
-            ),
-        ),
-    )
-    fake_align = SimpleNamespace(
-        id=align_id,
-        algorithm="faster-whisper-script-v1",
-        content_digest=align_digest,
-    )
-    sp_cues = aligned_caption_cues(speech_clip, en_ruler, timebase=30000, alignment=fake_align, portrait=True)
-    assert sp_cues and all(not c["text"].endswith((".", ",", ";", ":")) for c in sp_cues)
-    sp_content = CompositionContent(
-        settings={"width": 1080, "height": 1920, "timebase": 30000},
-        sources=[SourceBinding(snapshot_id=snap_id, snapshot_digest=digest)],
-        timeline={"tracks": [Track(track_id="trk_sp", kind="audio", role="dialogue", order=0, clips=[speech_clip])]},
-    )
-    sp_ops, _ = insert_aligned_captions_ops(
-        sp_content,
-        audio_clip=speech_clip,
-        cues=sp_cues,
-        id_prefix="sp_clean",
-        preset_id="outline",
-    )
-    for op in sp_ops:
-        apply_op_in_place(sp_content, op, {})
-    validate_content(sp_content, {snap_id: {"kind": "audio", "digest": digest, "duration_ticks": 720000}})
 
 
 def test_viral_storytelling_craft_registered_and_projected_to_reviewer():

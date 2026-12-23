@@ -16,22 +16,17 @@ from itertools import groupby
 from typing import Any
 from uuid import UUID
 
-from app.editing.animation import derive_text_part_families, derive_text_parts
 from app.editing.fonts import DISPLAY_DIGESTS, DISPLAY_FONTS, font_resources
 from app.editing.schemas import (
     AdjustmentObject,
     Animation,
     AudioObject,
-    CaptionDerivation,
     Clip,
     CompositionContent,
     Easing,
     ImageObject,
     ProgramObject,
     SpeechObject,
-    TextObject,
-    TextSpan,
-    TextTreatment,
     VideoObject,
     speech_text_digest,
 )
@@ -104,38 +99,9 @@ def _compile_animation(
 def _compile_animations(clip: Clip, content: CompositionContent) -> list[dict[str, Any]]:
     compiled: list[dict[str, Any]] = []
     for anim in clip.animations:
-        if anim.narration_anchor is not None:
-            caption = clip.object.caption if isinstance(clip.object, TextObject) else None
-            anchor = anim.narration_anchor
-            if (
-                not isinstance(caption, CaptionDerivation)
-                or caption.state != "derived"
-                or caption.narration_alignment_id != anchor.alignment_id
-                or caption.narration_content_digest != anchor.content_digest
-                or caption.speech_object_id != anchor.speech_object_id
-            ):
-                raise CompileError(
-                    f"animation {anim.animation_id}: narration anchor provenance is stale"
-                )
-        if anim.text_part is None:
-            compiled.append(_compile_animation(anim, content))
-            continue
-        if not isinstance(clip.object, TextObject):
-            raise CompileError(f"animation {anim.animation_id}: TextPart target on non-text object")
-        parts = {
-            part.part_id: part for part in derive_text_parts(clip.object.text, anim.text_part.kind)
-        }
-        selected = [parts[part_id] for part_id in anim.text_part.part_ids]
-        selected.sort(key=lambda part: part.text_range.start)
-        for index, part in enumerate(selected):
-            compiled.append(
-                _compile_animation(
-                    anim,
-                    content,
-                    text_part_id=part.part_id,
-                    shift=index * anim.text_part.stagger,
-                )
-            )
+        if anim.narration_anchor is not None or anim.text_part is not None:
+            raise CompileError(f"animation {anim.animation_id}: TextPart/narration animations are retired with TextObject")
+        compiled.append(_compile_animation(anim, content))
     return compiled
 
 
@@ -231,6 +197,7 @@ def _compile_audio_object(obj: AudioObject) -> dict[str, Any]:
 def _compile_source_acoustics(facts: dict[str, Any]) -> dict[str, Any] | None:
     meta = facts.get("meta") if isinstance(facts.get("meta"), dict) else {}
     origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
+    profile = meta.get("audio_profile") if isinstance(meta.get("audio_profile"), dict) else {}
     raw = (
         meta.get("acoustics")
         or origin.get("acoustics")
@@ -239,12 +206,23 @@ def _compile_source_acoustics(facts: dict[str, Any]) -> dict[str, Any] | None:
         or {}
     )
     if not isinstance(raw, dict):
-        return None
+        raw = {}
     out: dict[str, Any] = {}
     for key in ("lufs", "active_db_35ms"):
         val = raw.get(key)
         if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
             out[key] = float(val)
+    if "lufs" not in out:
+        for candidate in (
+            profile.get("integrated_lufs"),
+            profile.get("lufs"),
+            meta.get("integrated_lufs"),
+            meta.get("lufs"),
+            origin.get("lufs"),
+        ):
+            if isinstance(candidate, (int, float)) and not isinstance(candidate, bool) and math.isfinite(candidate):
+                out["lufs"] = float(candidate)
+                break
     peak = raw.get("peak_offset_ms")
     if isinstance(peak, (int, float)) and not isinstance(peak, bool) and math.isfinite(peak) and peak >= 0:
         out["peak_offset_ms"] = float(peak)
@@ -260,24 +238,6 @@ def _compile_object(
     snapshots: dict[UUID, dict] | None = None,
 ) -> dict[str, Any]:
     obj = clip.object
-    if isinstance(obj, TextObject):
-        kinds = {anim.text_part.kind for anim in clip.animations if anim.text_part is not None}
-        return {
-            "kind": "text",
-            "object_id": obj.object_id,
-            "text": obj.text,
-            "layout": obj.layout.model_dump(mode="json"),
-            "style": obj.style.model_dump(mode="json"),
-            "transform": obj.transform.model_dump(mode="json"),
-            "opacity": obj.opacity,
-            "segmentation_version": obj.segmentation_version,
-            "layout_version": obj.layout_version,
-            **obj.model_dump(mode="json", include=set(TextTreatment.model_fields), exclude_none=True),
-            "parts": [
-                part.model_dump(mode="json") for part in derive_text_part_families(obj.text, kinds)
-            ],
-            **_visual_extras(obj),
-        }
     if isinstance(obj, ImageObject):
         return {
             "kind": "image",
@@ -425,17 +385,21 @@ def _compile_aligned_speech_clip(
         content.settings.fps.num,
         content.settings.fps.den,
     )
+    acoustics = _compile_source_acoustics(facts)
+    source_dict: dict[str, Any] = {
+        "url": facts["storage_key"],
+        "digest": facts["digest"],
+        "start_frame": source_start,
+        "end_frame": source_start + end - start,
+    }
+    if acoustics is not None:
+        source_dict["acoustics"] = acoustics
     return {
         "clip_id": clip.clip_id,
         "start_frame": start,
         "end_frame": end,
         "scene_id": clip.scene_id,
-        "source": {
-            "url": facts["storage_key"],
-            "digest": facts["digest"],
-            "start_frame": source_start,
-            "end_frame": source_start + end - start,
-        },
+        "source": source_dict,
         "object": {
             "kind": "audio",
             "object_id": speech.object_id,
@@ -443,147 +407,6 @@ def _compile_aligned_speech_clip(
         },
         "animations": _compile_animations(clip, content),
     }
-
-
-def _reviewed_cues(normalized_text: str, cues: list[dict], reviewed_text: str) -> list[dict]:
-    from app.editing.caption_timing import strip_pause_tags
-
-    normalized_text = strip_pause_tags(normalized_text)
-    reviewed_text = strip_pause_tags(reviewed_text)
-    if normalized_text == reviewed_text:
-        return [dict(cue) for cue in cues]
-    positions: list[int] = []
-    for match in re.finditer(r"\S+", reviewed_text):
-        if positions:
-            positions.append(match.start() - 1)
-        positions.extend(range(match.start(), match.end()))
-    if " ".join(reviewed_text.split()) != normalized_text or len(positions) != len(normalized_text):
-        raise CompileError("speech whitespace mapping does not match its synthesis identity")
-    mapped = []
-    for cue in cues:
-        begin, end = cue["text_begin"], cue["text_end"]
-        original_begin = positions[begin]
-        original_end = positions[end - 1] + 1
-        text = reviewed_text[original_begin:original_end]
-        if " ".join(text.split()) != " ".join(cue["text"].split()):
-            raise CompileError("speech cue differs from the reviewed narration")
-        mapped.append({**cue, "text": text, "text_begin": original_begin, "text_end": original_end})
-    return mapped
-
-
-def _phrase_span_indices(raw: str, displayed: str, source: Iterator[tuple[str, int]], span_at: list[int]) -> list[int]:
-    """Consume this phrase once, including punctuation removed for display."""
-    positions = []
-    for char in raw:
-        if char.isspace():
-            continue
-        item = next(source, None)
-        if item is None or item[0] != char:
-            raise CompileError("Caption phrase differs from the styled source text")
-        positions.append((char, span_at[item[1]]))
-    cursor = 0
-    indices = []
-    for char in displayed:
-        if char.isspace():
-            indices.append(indices[-1] if indices else positions[0][1])
-            continue
-        while cursor < len(positions) and positions[cursor][0] != char:
-            cursor += 1
-        if cursor == len(positions):
-            raise CompileError("Formatted caption differs from its source phrase")
-        indices.append(positions[cursor][1])
-        cursor += 1
-    return indices
-
-
-def _compile_derived_caption(
-    clip: Clip, content: CompositionContent, speech_media: dict[str, dict]
-) -> list[dict[str, Any]]:
-    obj = clip.object
-    assert isinstance(obj, TextObject) and isinstance(obj.caption, CaptionDerivation)
-    if clip.animations:
-        raise CompileError(f"clip {clip.clip_id}: derived cue timing cannot carry old text animations")
-    prepared = speech_media.get(obj.caption.speech_object_id)
-    if prepared is None:
-        raise CompileError(f"clip {clip.clip_id}: linked speech is not prepared")
-    request = prepared.get("request") or {}
-    if request.get("speech_object_id") != obj.caption.speech_object_id or request.get(
-        "text_digest"
-    ) != obj.caption.source_text_digest:
-        raise CompileError(f"clip {clip.clip_id}: caption and prepared speech versions differ")
-    from app.editing.caption_timing import (
-        align_translations_to_phrases,
-        caption_source_positions,
-        format_caption_punctuation,
-        split_cue_into_timed_phrases,
-    )
-
-    primary = obj.text
-    translation = ""
-    if " ".join(primary.split()) != prepared["normalized_text"]:
-        primary, _, translation = obj.text.partition("\n")
-    cues = _reviewed_cues(prepared["normalized_text"], prepared["cues"], primary)
-    phrases = [
-        phrase for cue in cues
-        for phrase in split_cue_into_timed_phrases(cue["text"], cue["time_begin"], cue["time_end"])
-    ]
-    translations = align_translations_to_phrases([translation], phrases)
-    span_at = [i for i, span in enumerate(obj.spans or []) for _ in span.text]
-    primary_source = caption_source_positions(primary)
-    secondary_source = caption_source_positions(translation, len(primary) + 1)
-    settings = content.settings
-    clip_start = _quantize_frames(clip.range.start, content)
-    clip_end = _quantize_frames(clip.range.end, content)
-    compiled = []
-    previous_end = clip_start
-    for index, (phrase, secondary) in enumerate(zip(phrases, translations, strict=True)):
-        start_time = Fraction(str(phrase.time_begin_ms)) * settings.fps.num / (1000 * settings.fps.den)
-        end_time = Fraction(str(phrase.time_end_ms)) * settings.fps.num / (1000 * settings.fps.den)
-        start = clip_start + math.floor(start_time)
-        end = clip_start + math.ceil(end_time)
-        start = max(start, previous_end)
-        if end <= start:
-            end = start + 1
-        if start < clip_start or end > clip_end:
-            raise CompileError(f"clip {clip.clip_id}: a derived caption escapes its fixed window")
-        raw_cue_text = f"{phrase.text}\n{secondary}" if secondary else phrase.text
-        displayed = format_caption_punctuation(raw_cue_text) or raw_cue_text
-        cue_spans: list[TextSpan] | None = None
-        if obj.spans:
-            # Format line by line so each translation follows its own source offsets.
-            primary_display = format_caption_punctuation(phrase.text)
-            secondary_display = format_caption_punctuation(secondary)
-            if not primary_display and not secondary_display:
-                primary_display, secondary_display = phrase.text, secondary
-            indices = _phrase_span_indices(phrase.text, primary_display, primary_source, span_at)
-            if primary_display and secondary_display:
-                indices.append(span_at[len(primary)])
-            indices.extend(_phrase_span_indices(secondary, secondary_display, secondary_source, span_at))
-            cue_spans = []
-            for span_index, group in groupby(zip(indices, displayed, strict=True), key=lambda pair: pair[0]):
-                cue_spans.append(obj.spans[span_index].model_copy(update={"text": "".join(char for _, char in group)}))
-        cue_object = obj.model_copy(
-            update={
-                "object_id": f"{obj.object_id}:cue:{index}",
-                "text": displayed,
-                "spans": cue_spans,
-                "caption": None,
-            }
-        )
-        compiled.append({
-            "clip_id": f"{clip.clip_id}:cue:{index}",
-            "start_frame": start,
-            "end_frame": end,
-            "scene_id": clip.scene_id,
-            "source": None,
-            "object": _compile_object(clip.model_copy(update={"object": cue_object})),
-            "animations": [],
-            **clip.model_dump(mode="json", include={"primitives", "parent_clip_id", "velocity_blur"}),
-        })
-        previous_end = end
-    if not compiled:
-        raise CompileError(f"clip {clip.clip_id}: prepared speech has no caption cues")
-    return compiled
 
 
 def _compile_clip(
@@ -680,26 +503,16 @@ def _compile_clip(
 
 def _compile_fonts(content: CompositionContent) -> list[dict[str, Any]]:
     resources: dict[tuple[str, str, str, int], dict[str, Any]] = {}
-    for track in content.timeline.tracks:
-        for clip in track.clips:
-            if not isinstance(clip.object, TextObject):
-                continue
-            font = clip.object.style.font
-            weights = {clip.object.style.weight}
-            weights.update(span.weight for span in clip.object.spans or [] if span.weight is not None)
-            weights.update(
-                int(keyframe.value)
-                for animation in clip.animations
-                if animation.property == "text.weight"
-                for keyframe in animation.keyframes
-                if isinstance(keyframe.value, (int, float))
+    if content.timeline.subtitles is not None:
+        sub_style = content.timeline.subtitles.style
+        font = sub_style.font
+        weights = {sub_style.weight, 400, 700}
+        for resource in font_resources(font.font_id, font.digest, weights):
+            key = (
+                resource["font_id"], resource["font_set_digest"],
+                resource["family"], resource["weight"],
             )
-            for resource in font_resources(font.font_id, font.digest, weights):
-                key = (
-                    resource["font_id"], resource["font_set_digest"],
-                    resource["family"], resource["weight"],
-                )
-                resources[key] = resource
+            resources[key] = resource
     program_sources: list[str] = []
     for track in content.timeline.tracks:
         for clip in track.clips:
@@ -843,6 +656,17 @@ def _compile_rhythm(
                             "end_s": round(min(total_s, max(os_t, oe_t)), 4),
                         })
 
+    if not speech_words and content.timeline.subtitles is not None:
+        for cue in content.timeline.subtitles.cues:
+            for w in cue.words or []:
+                txt = str(w.text).strip()
+                if txt and w.end_s > w.start_s:
+                    speech_words.append({
+                        "text": txt,
+                        "start_s": round(max(0.0, float(w.start_s)), 4),
+                        "end_s": round(min(total_s, max(float(w.start_s), float(w.end_s))), 4),
+                    })
+
     if bpm is None and not beats_set and not onsets_set and not speech_words:
         return None
     rhythm: dict[str, Any] = {
@@ -889,24 +713,11 @@ def compile_video_spec(
             f"the timeline has {total_frames}. Shorten the work before production."
         )
     tracks = []
-    cue_parents: dict[str, str] = {}
     for track in content.timeline.tracks:
-        clips = []
-        for clip in sorted(track.clips, key=lambda item: item.range.start):
-            if (
-                isinstance(clip.object, TextObject)
-                and clip.object.caption is not None
-                and isinstance(clip.object.caption, CaptionDerivation)
-                and clip.object.caption.state == "derived"
-                and clip.object.caption.alignment != "faster-whisper-script-v1"
-            ):
-                cues = _compile_derived_caption(clip, content, speech_media)
-                # Every cue shares the same static layout and transform. The original
-                # clip ID no longer exists on the wire, so bind followers to one cue.
-                cue_parents[clip.clip_id] = cues[0]["clip_id"]
-                clips.extend(cues)
-            else:
-                clips.append(_compile_clip(clip, content, snapshots, speech_media))
+        clips = [
+            _compile_clip(clip, content, snapshots, speech_media)
+            for clip in sorted(track.clips, key=lambda item: item.range.start)
+        ]
         tracks.append(
             {
                 "track_id": track.track_id,
@@ -919,10 +730,6 @@ def compile_video_spec(
     from app.editing.transitions import transition_windows
     transitions = transition_windows(content, snapshots)
     by_id = {clip["clip_id"]: clip for track in tracks for clip in track["clips"]}
-    if cue_parents:
-        for compiled in by_id.values():
-            if compiled.get("parent_clip_id") in cue_parents:
-                compiled["parent_clip_id"] = cue_parents[compiled["parent_clip_id"]]
     clip_by_id_raw = {c.clip_id: c for track in content.timeline.tracks for c in track.clips}
     for transition in transitions:
         cut = transition["cut_frame"]
@@ -978,6 +785,7 @@ def compile_video_spec(
             "perspective": content.camera.perspective,
             "animations": [_compile_animation(a, content) for a in content.camera.animations],
         }} if content.camera else {}),
+        **({"subtitles": content.timeline.subtitles.model_dump(mode="json")} if content.timeline.subtitles is not None else {}),
         **({"rhythm": rhythm} if rhythm is not None else {}),
         "sample_rate": settings.sample_rate,
         "duration_frames": total_frames,

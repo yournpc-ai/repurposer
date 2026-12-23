@@ -8,6 +8,7 @@ import { type Paint } from "./programs/pen";
 import { gradeLayer } from "./grade";
 import { browserAudio } from "./browser-audio";
 import { createLayer, px, sceneMotion } from "./visuals";
+import { subtitleLayer } from "./subtitle-layer";
 import { has3DStage } from "./scene-motion";
 import { sameOverrides, visibleLayers } from "./frame-state";
 
@@ -195,6 +196,7 @@ const isHudClip=(clip:typeof clips[number])=>{
   return Boolean((spec.camera || (hasGlobalPipeline && exemptCaptions)) && clipRole.get(clip.clip_id)==="caption");
 };
 const motion = sceneMotion(spec, clips, isHudClip);
+const subtitles = subtitleLayer(spec, (spec.camera || (hasGlobalPipeline && exemptCaptions)) ? hudStage : worldContent);
 const layers=new Map<string,ReturnType<typeof createLayer>>();
 let mounted: Scene | undefined;
 function mount(scene:Scene) {
@@ -247,6 +249,7 @@ async function paint(frame:number, supplied?:FrameOverrides) {
     work.push(layer.draw(frame,overrides.get(clip.clip_id),slotOverrides));
   }
   globalGrade?.draw(frame);
+  subtitles?.draw(frame);
   await Promise.all(work);
   await document.fonts.ready;
   root.getBoundingClientRect();

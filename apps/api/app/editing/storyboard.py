@@ -29,7 +29,6 @@ from app.editing.schemas import (
     ImageObject,
     ProgramObject,
     SpeechObject,
-    TextObject,
     VideoObject,
 )
 from app.editing.caption_timing import is_cjk_char
@@ -114,19 +113,7 @@ def _clip_summary(
                 "start": clip.source.source_range.start / SOURCE_TIMEBASE,
                 "end": clip.source.source_range.end / SOURCE_TIMEBASE,
             }
-    if isinstance(obj, TextObject):
-        summary["text"] = obj.text
-        summary["style"] = {
-            "font_size": obj.style.font_size,
-            "color": obj.style.color,
-            "background": obj.style.background,
-            "weight": obj.style.weight,
-            "align": obj.style.align,
-        }
-        summary["layout"] = obj.layout.model_dump(mode="json")
-        if obj.caption is not None:
-            summary["caption"] = obj.caption.model_dump(mode="json")
-    elif isinstance(obj, ImageObject):
+    if isinstance(obj, ImageObject):
         summary["layout"] = obj.layout.model_dump(mode="json")
     elif isinstance(obj, VideoObject):
         summary["layout"] = obj.layout.model_dump(mode="json")
@@ -260,24 +247,18 @@ def storyboard_payload(
         ]
         if speech:
             narration = "\n".join(obj.text for obj in speech)
+        elif content.timeline.subtitles and content.timeline.subtitles.cues:
+            s0 = scene.range.start / timebase
+            s1 = scene.range.end / timebase
+            sub_lines = [
+                cue.text.replace("**", "").split("\n", 1)[0]
+                for cue in content.timeline.subtitles.cues
+                if cue.start_s < s1 and cue.end_s > s0
+            ]
+            narration = _join_caption_lines(sub_lines)
         else:
-            caption_clips = sorted(
-                (
-                    c
-                    for c in scene_clips
-                    if isinstance(c.object, TextObject) and c.object.caption is not None
-                ),
-                key=lambda c: c.range.start,
-            )
-            narration = _join_caption_lines(
-                [c.object.text.split("\n", 1)[0] for c in caption_clips]
-            )
+            narration = ""
         on_screen_text: list[str] = []
-        for clip in sorted(body_clips, key=lambda c: c.range.start):
-            if isinstance(clip.object, TextObject) and clip.object.caption is None:
-                line = _clean_str(clip.object.text).replace("\n", " · ")
-                if line and line not in on_screen_text:
-                    on_screen_text.append(line)
         program_label = next(
             (
                 _clean_str(c.object.label)
