@@ -96,11 +96,19 @@ export type Frame = {
 
 export type ThreadAction =
   | { type: "history"; turns: Turn[] }
+  | { type: "optimistic"; turn: Turn }
+  | { type: "drop_optimistic"; id: string }
   | { type: "frame"; frame: Frame }
   | { type: "stop"; id: string; text: string; at: number }
   | { type: "feedback"; messageId: string; feedback: MessageFeedbackSummary | null }
 export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
   if (action.type === "history") return action.turns
+  if (action.type === "optimistic") {
+    return turns.some((t) => t.turn_id === action.turn.turn_id) ? turns : [...turns, action.turn]
+  }
+  if (action.type === "drop_optimistic") {
+    return turns.filter((t) => t.turn_id !== action.id)
+  }
   if (action.type === "feedback") {
     return turns.map((turn) =>
       turn.final_reply?.message_id === action.messageId
@@ -152,7 +160,14 @@ export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
     ...patch
   } = action.frame
   const index = turns.findIndex((t) => t.turn_id === turn_id)
-  if (index < 0) return turn ? [...turns, turn] : turns
+  if (index < 0) {
+    if (!turn) return turns
+    const optIdx = turns.findIndex((t) => t.turn_id.startsWith("optimistic:"))
+    if (optIdx >= 0) {
+      return turns.map((t, i) => (i === optIdx ? turn : t))
+    }
+    return [...turns, turn]
+  }
   const previous = turns[index]
   if (seq < previous.seq) return turns
   if (seq === previous.seq) {

@@ -113,3 +113,36 @@ it("keeps the committed text through late same-revision packets and a missing pr
   const done: Turn = { ...active, status: "completed" }
   expect(threadReducer([done], { type: "frame", frame: { turn: active, seq: 4, turn_id: "t" } })[0]).toBe(done)
 })
+
+it("appends an optimistic turn immediately, replaces it seamlessly on server turn.started, and drops it on pre-ack failure", () => {
+  const optimistic: Turn = {
+    turn_id: "optimistic:req-1",
+    run_id: "optimistic:req-1",
+    seq: -1,
+    status: "working",
+    user: { text: "可以", at: 2000 },
+    work: { collapsed: false, started_at_ms: 2000, elapsed_ms: 0, items: [] },
+  }
+  const withOpt = threadReducer([opening], { type: "optimistic", turn: optimistic })
+  expect(withOpt.map((t) => t.turn_id)).toEqual(["t", "optimistic:req-1"])
+  expect(withOpt[1].user.text).toBe("可以")
+
+  // Real server frame replaces the optimistic placeholder in-place without duplicating the bubble.
+  const serverTurn: Turn = {
+    turn_id: "server-turn-2",
+    run_id: "server-turn-2",
+    seq: 10,
+    status: "working",
+    user: { text: "可以", at: 2050 },
+    work: { collapsed: false, started_at_ms: 2050, elapsed_ms: 0, items: [] },
+  }
+  const replaced = threadReducer(withOpt, {
+    type: "frame",
+    frame: { turn_id: "server-turn-2", seq: 10, turn: serverTurn },
+  })
+  expect(replaced.map((t) => t.turn_id)).toEqual(["t", "server-turn-2"])
+
+  // Pre-ack failure removes the optimistic turn cleanly.
+  const dropped = threadReducer(withOpt, { type: "drop_optimistic", id: "optimistic:req-1" })
+  expect(dropped.map((t) => t.turn_id)).toEqual(["t"])
+})

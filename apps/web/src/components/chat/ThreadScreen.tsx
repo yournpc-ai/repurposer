@@ -478,8 +478,11 @@ export function ThreadScreen({
     return () => controller.abort()
   }, [projectId, outputIds])
 
-  async function execute(path: string, body: object) {
-    if (live.current) return false
+  async function execute(path: string, body: object, optimisticId?: string) {
+    if (live.current) {
+      if (optimisticId) dispatch({ type: "drop_optimistic", id: optimisticId })
+      return false
+    }
     refreshing.current?.abort()
     const controller = new AbortController()
     stopping.current = null
@@ -494,9 +497,15 @@ export function ThreadScreen({
         if (frame.turn) acknowledged = true
         receive(frame)
       })
+      if (!acknowledged && optimisticId) {
+        dispatch({ type: "drop_optimistic", id: optimisticId })
+      }
       syncProject()
       return true
     } catch (error) {
+      if (!acknowledged && optimisticId) {
+        dispatch({ type: "drop_optimistic", id: optimisticId })
+      }
       if (controller.signal.aborted) {
         return true
       }
@@ -562,11 +571,37 @@ export function ThreadScreen({
     const objects = draft.mentions?.flatMap(m =>
       m.type === "runtime_object" ? [m.target, ...(m.additionalTargets ?? [])] : [])
     const targetModel = draft.chatModel ?? selection.model ?? undefined
+    const clientRequestId = crypto.randomUUID()
+    const optimisticId = `optimistic:${clientRequestId}`
+    const nowMs = Date.now()
+    if (!live.current) {
+      dispatch({
+        type: "optimistic",
+        turn: {
+          turn_id: optimisticId,
+          run_id: optimisticId,
+          seq: -1,
+          status: "working",
+          user: {
+            text: draft.text,
+            assets: draft.attachments,
+            skill: draft.skill,
+            at: nowMs,
+          },
+          work: {
+            collapsed: false,
+            started_at_ms: nowMs,
+            elapsed_ms: 0,
+            items: [],
+          },
+        },
+      })
+    }
     return execute("/api/v1/chat", {
       project_id: projectId,
       conversation_id: isLocalSessionId(cid) ? null : cid,
       first_message: opening,
-      client_request_id: crypto.randomUUID(),
+      client_request_id: clientRequestId,
       message: objects?.length ? draft.text + "\n\n" + JSON.stringify({ runtime_objects: objects }) : draft.text,
       mentions: draft.mentions?.filter((m) => m.type !== "runtime_object"),
       attachments: draft.attachments,
@@ -577,7 +612,7 @@ export function ThreadScreen({
       reasoning_effort: draft.reasoningEffort ?? reasoningEffort,
       chat_model: targetModel,
       media_models: draft.mediaModels ?? selection.mediaModels ?? undefined,
-    })
+    }, optimisticId)
   }
   useEffect(() => {
     if (loading || failed || firstSent.current || turns.length || !firstMessage) return
@@ -694,7 +729,7 @@ export function ThreadScreen({
           chatOutputs={chatOutputs}
           handleStop={() => {
             setStopRequested(true)
-            if (active && latest) void stopTurn(latest)
+            if (active && latest && !latest.turn_id.startsWith("optimistic:")) void stopTurn(latest)
             else pendingStop.current = true
           }}
           send={send}

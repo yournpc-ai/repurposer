@@ -23,6 +23,11 @@ engine = create_async_engine(
     # evidenced in this deployment — a guessed value would churn healthy
     # connections without addressing the observed failure mode.
     pool_pre_ping=True,
+    # Support 4-6+ concurrent long-lived chat turns + MCP tool callbacks + sidebar refreshes
+    # without stalling on SQLAlchemy's default 5+10 connection ceiling.
+    pool_size=20,
+    max_overflow=30,
+    pool_timeout=30,
 )
 
 AsyncSessionLocal = async_sessionmaker(
