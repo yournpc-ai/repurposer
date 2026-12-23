@@ -139,18 +139,38 @@ function buildStrokeCss(style: SubtitleStyle): { width: string; color: string } 
   };
 }
 
-function applyPlateStyle(plate: HTMLDivElement, style: SubtitleStyle, isMultiline: boolean) {
+function applyPlateStyle(plate: HTMLDivElement, style: SubtitleStyle, isMultiline: boolean): [number, number] {
   const compact = Boolean(style.background || style.border);
-  const padX = style.background_padding[0];
-  const padY = style.background_padding[1];
-  const effectivePadding: [number, number] = compact && isMultiline
-    ? [Math.max(padX, 24), Math.max(padY, 12)]
-    : [padX, padY];
+  let padX = style.background_padding[0];
+  let padY = style.background_padding[1];
+  // Guard against CSS shorthand [vertical, horizontal] inversion (e.g. [10, 26] instead of [26, 10]).
+  if (compact && padY > padX && padY > 18) {
+    [padX, padY] = [padY, padX];
+  }
   const effectiveRadius = style.background_mode === "pill"
     ? (isMultiline
         ? Math.min(24, style.background_radius > 0 && style.background_radius < 100 ? style.background_radius : 16)
         : 999)
     : style.background_radius;
+
+  let effPadX = compact && isMultiline ? Math.max(padX, 24) : padX;
+  let effPadY = compact && isMultiline ? Math.max(padY, 12) : padY;
+  if (compact) {
+    const lineH = Math.round(style.font_size * (style.line_height || 1.22));
+    // Clamp excessive vertical padding so subtitle plates never bloat vertically.
+    effPadY = Math.min(effPadY, Math.max(16, Math.round(style.font_size * 0.44)));
+    if (!isMultiline) {
+      const halfHeight = Math.round((lineH + effPadY * 2) / 2);
+      const isFullRadiusPill = style.background_mode === "pill" || effectiveRadius >= halfHeight * 0.9;
+      if (isFullRadiusPill) {
+        // Semicircular pill caps need horizontal padding >= cap radius so edge glyphs never clip into the curve.
+        effPadX = Math.max(effPadX, Math.round(halfHeight * 0.95), Math.round(style.font_size * 0.85));
+      } else if (effPadX <= 0) {
+        effPadX = Math.round(style.font_size * 0.55);
+      }
+    }
+  }
+  const effectivePadding: [number, number] = [effPadX, effPadY];
 
   // Orthogonal frosted glass: any translucent backplate (box OR pill) with 0 < opacity < 1 receives crisp blur + hairline depth.
   const isFrosted = Boolean(style.background && style.background_opacity > 0 && style.background_opacity < 1);
@@ -175,6 +195,7 @@ function applyPlateStyle(plate: HTMLDivElement, style: SubtitleStyle, isMultilin
       ? "0 12px 30px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.10)"
       : "",
   });
+  return effectivePadding;
 }
 
 function normalizeWordToken(s: string): string {
@@ -318,16 +339,18 @@ export function subtitleLayer(
 
       const rawLines = cue.text.replace(/\r\n?/g, "\n").split("\n").filter((l) => l.length > 0);
       const isMultiline = rawLines.length > 1;
-      applyPlateStyle(plate, style, isMultiline);
+      const effectivePadding = applyPlateStyle(plate, style, isMultiline);
       plate.dataset.cueId = cue.cue_id;
       plate.replaceChildren();
 
+      const minSecondaryPx = Math.max(12, Math.round(Math.min(spec.width, spec.height) * 0.025));
+      const lineEls: HTMLDivElement[] = [];
       rawLines.forEach((lineText, lineIdx) => {
         const lineEl = document.createElement("div");
         lineEl.dataset.subtitleLine = String(lineIdx);
         const isSecondary = lineIdx > 0;
         const lineSize = isSecondary
-          ? Math.max(12, Math.round(style.font_size * style.secondary_line_scale))
+          ? Math.max(minSecondaryPx, Math.round(style.font_size * style.secondary_line_scale))
           : style.font_size;
         const baseColor = isSecondary
           ? hexWithOpacity(style.color, style.secondary_line_opacity)
@@ -372,7 +395,47 @@ export function subtitleLayer(
           }
         }
         plate.append(lineEl);
+        lineEls.push(lineEl);
       });
+
+      // Shrink-wrap compact plate after text-wrap: balance breaks lines; Chromium otherwise
+      // keeps fit-content pinned at full maxWidth, leaving wide empty side bars.
+      // Group inline client rects by visual row so multi-span lines (highlights/karaoke) measure full row width.
+      const compact = Boolean(style.background || style.border);
+      if (compact && typeof document.createRange === "function" && typeof plate.getBoundingClientRect === "function") {
+        const plateRect = plate.getBoundingClientRect();
+        let maxLineW = 0;
+        for (const el of lineEls) {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const rects = typeof range.getClientRects === "function"
+            ? Array.from(range.getClientRects())
+            : [range.getBoundingClientRect()];
+          const rows: Array<{ top: number; bottom: number; minLeft: number; maxRight: number }> = [];
+          for (const r of rects) {
+            if (r.width <= 0 || r.height <= 0) continue;
+            const midY = r.top + r.height / 2;
+            const match = rows.find((row) => midY >= row.top - 2 && midY <= row.bottom + 2);
+            if (match) {
+              match.top = Math.min(match.top, r.top);
+              match.bottom = Math.max(match.bottom, r.bottom);
+              match.minLeft = Math.min(match.minLeft, r.left);
+              match.maxRight = Math.max(match.maxRight, r.right);
+            } else {
+              rows.push({ top: r.top, bottom: r.bottom, minLeft: r.left, maxRight: r.right });
+            }
+          }
+          for (const row of rows) {
+            const w = row.maxRight - row.minLeft;
+            if (w > maxLineW) maxLineW = w;
+          }
+        }
+        const borderW = style.border ? style.border.width : 0;
+        const targetW = Math.min(box.width, Math.ceil(maxLineW + effectivePadding[0] * 2 + borderW * 2 + 2));
+        if (maxLineW > 0 && plateRect.width > targetW + 8) {
+          plate.style.width = px(targetW);
+        }
+      }
     },
     dispose() {
       root.remove();

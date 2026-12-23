@@ -280,3 +280,118 @@ test("subtitleLayer skips frosted backdrop when background_opacity is 0 and toke
     assert.notEqual(spans[1].style.color, "#F6C15E");
   });
 });
+
+test("subtitleLayer guards swapped [v,h] padding, pill horizontal cap clearance, 1080p secondary floor, and row-merged shrink-wrap", () => {
+  withMockDocument(() => {
+    // 1. Single-line pill with CSS-swapped [14, 28] and cramped horizontal padding
+    const parent1 = createMockElement("div");
+    const pillSpec = makeSpec({
+      style: {
+        preset: "glass",
+        font_size: 40,
+        font: { font_id: "noto-sans-sc", digest: "f".repeat(64) },
+        position: "bottom",
+        y_offset_px: 0,
+        color: "#FFFFFF",
+        highlight_color: "#F6C15E",
+        karaoke: false,
+        weight: 600,
+        line_height: 1.22,
+        letter_spacing: 0,
+        text_transform: "none",
+        secondary_line_scale: 0.8,
+        secondary_line_opacity: 0.88,
+        background: "#1A1A1A",
+        background_mode: "pill",
+        background_opacity: 0.85,
+        background_padding: [14, 28],
+        background_radius: 999,
+        border: null,
+        strokes: [],
+        shadows: [],
+      },
+      cues: [{ cue_id: "p1", start_s: 0, end_s: 2, text: "往往 **80%** 的视觉部分，都是留白" }],
+      render_mode: "builtin",
+    });
+    const pillLayer = subtitleLayer(pillSpec, parent1 as unknown as HTMLElement);
+    assert.ok(pillLayer);
+    const pillPlate = (pillLayer.root as unknown as MockNode).children[0] as MockNode;
+    pillLayer.draw(15);
+    assert.equal(pillPlate.style.borderRadius, "999px");
+    const [padTopStr, padRightStr] = pillPlate.style.padding.split(" ");
+    const padY = parseFloat(padTopStr);
+    const padX = parseFloat(padRightStr);
+    assert.ok(padY <= 18, `expected vertical padding clamped, got ${padY}`);
+    assert.ok(padX >= 34, `expected pill horizontal clearance >= 34px, got ${padX}`);
+
+    // 2. Bilingual 1080p subtitle with small font_size (28) + swapped [10, 26] padding
+    const parent2 = createMockElement("div");
+    const biSpec = makeSpec({
+      style: {
+        preset: "glass",
+        font_size: 28,
+        font: { font_id: "noto-sans-sc", digest: "f".repeat(64) },
+        position: "bottom",
+        y_offset_px: 0,
+        color: "#FFFFFF",
+        highlight_color: "#F6C15E",
+        karaoke: false,
+        weight: 600,
+        line_height: 1.22,
+        letter_spacing: 0,
+        text_transform: "none",
+        secondary_line_scale: 0.8,
+        secondary_line_opacity: 0.88,
+        background: "#1A1A1A",
+        background_mode: "box",
+        background_opacity: 0.85,
+        background_padding: [10, 26],
+        background_radius: 12,
+        border: null,
+        strokes: [],
+        shadows: [],
+      },
+      cues: [{ cue_id: "b1", start_s: 0, end_s: 2, text: "Buried at document ten.\n埋在第十份时骤降。" }],
+      render_mode: "builtin",
+    });
+    const biLayer = subtitleLayer(biSpec, parent2 as unknown as HTMLElement);
+    assert.ok(biLayer);
+    const biPlate = (biLayer.root as unknown as MockNode).children[0] as MockNode;
+    biLayer.draw(15);
+    const [biPadYStr, biPadXStr] = biPlate.style.padding.split(" ");
+    assert.equal(parseFloat(biPadYStr), 12);
+    assert.equal(parseFloat(biPadXStr), 26);
+    const zhLine = biPlate.children[1] as MockNode;
+    assert.ok(parseFloat(zhLine.style.fontSize) >= 27, `expected 1080p secondary floor >= 27px, got ${zhLine.style.fontSize}`);
+
+    // 3. Multi-span Range shrink-wrap merges spans on the same visual row without over-shrinking
+    const doc = globalThis.document as unknown as Record<string, unknown>;
+    let callIdx = 0;
+    doc.createRange = () => ({
+      selectNodeContents() {},
+      getClientRects() {
+        callIdx++;
+        if (callIdx === 1) {
+          // Line 1 wrapped into 2 rows; row 2 has 3 spans ("jump " + "6.4x" + " output") spanning x=100..540 (width 440)
+          return [
+            { top: 10, bottom: 40, left: 120, right: 520, width: 400, height: 30 },
+            { top: 48, bottom: 78, left: 100, right: 200, width: 100, height: 30 },
+            { top: 48, bottom: 78, left: 200, right: 270, width: 70, height: 30 },
+            { top: 48, bottom: 78, left: 270, right: 540, width: 270, height: 30 },
+          ];
+        }
+        return [{ top: 88, bottom: 112, left: 150, right: 470, width: 320, height: 24 }];
+      },
+    });
+    const parent3 = createMockElement("div");
+    const shrinkLayer = subtitleLayer(biSpec, parent3 as unknown as HTMLElement);
+    assert.ok(shrinkLayer);
+    const shrinkPlate = (shrinkLayer.root as unknown as MockNode).children[0] as MockNode & {
+      getBoundingClientRect?: () => { width: number };
+    };
+    shrinkPlate.getBoundingClientRect = () => ({ width: 778 });
+    shrinkLayer.draw(15);
+    // Max merged row width = 440 + padX(26)*2 + 2 = 494px (NOT 270px single span, NOT 778px pinned box)
+    assert.equal(shrinkPlate.style.width, "494px");
+  });
+});

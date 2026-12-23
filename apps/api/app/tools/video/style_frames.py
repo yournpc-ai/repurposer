@@ -45,9 +45,20 @@ class StyleFrameSubtitleStyle(BaseModel):
         description="Subtitle preset matching set_subtitles ('clean', 'outline', 'yellow_pop', 'glass', 'subtitle_box', 'label_strip').",
     )
     font_id: FontId | None = Field(default=None, description="Optional subtitle font family ID.")
-    font_size: int | None = Field(default=None, gt=0, le=120, description="Subtitle font size in canvas px.")
-    position: SubtitlePosition | None = Field(default=None, description="'bottom' (default), 'center', or 'top'.")
-    y_offset_px: float | None = Field(default=None, ge=-400.0, le=400.0, allow_inf_nan=False)
+    font_size: int | None = Field(
+        default=None,
+        gt=0,
+        le=120,
+        description="Optional subtitle font size in canvas px; omit to auto-size cleanly for the canvas (~38–42px at 16:9 1080p, ~42–46px at 9:16).",
+    )
+    position: SubtitlePosition | None = Field(default=None, description="'bottom' (default, auto-clears portrait bottom-22% safe zone), 'center', or 'top'.")
+    y_offset_px: float | None = Field(
+        default=None,
+        ge=-400.0,
+        le=400.0,
+        allow_inf_nan=False,
+        description="Optional vertical nudge in px from the safe-zone anchor; omit or keep 0 unless nudging intentionally.",
+    )
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     highlight_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     weight: Literal[400, 500, 600, 700, 800, 900] | None = None
@@ -57,7 +68,10 @@ class StyleFrameSubtitleStyle(BaseModel):
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     background_mode: TextBackgroundMode | None = None
     background_opacity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
-    background_padding: tuple[float, float] | None = None
+    background_padding: tuple[float, float] | None = Field(
+        default=None,
+        description="[horizontal_px, vertical_px] padding (NOT CSS [vertical, horizontal] order); omit for preset default (e.g. [26, 12]).",
+    )
     background_radius: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
     border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     border_width: float | None = Field(default=None, ge=0.0, le=16.0, allow_inf_nan=False)

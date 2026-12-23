@@ -109,3 +109,58 @@ test("a failed single-scene generation can retry and a later assembly cannot con
   assert.equal(renders, 1);
   assert.equal((await fs.readdir(cache)).filter(p => p.endsWith(".mp4")).length, 1);
 });
+
+test("scene cache invalidates only scenes whose subtitle cues or active subtitle style changed", async () => {
+  const spec = structuredClone(template);
+  spec.fps = { num: 10, den: 1 };
+  spec.duration_frames = 30;
+  spec.tracks[0].clips = [block("s1", 0, 10), block("s2", 10, 20), block("s3", 20, 30)];
+  spec.subtitles = {
+    render_mode: "builtin",
+    style: {
+      preset: "glass",
+      font_size: 40,
+      font: { font_id: "noto-sans-sc", digest: "f".repeat(64) },
+      position: "bottom",
+      y_offset_px: 0,
+      color: "#FFFFFF",
+      highlight_color: "#FACC15",
+      karaoke: false,
+      weight: 600,
+      line_height: 1.22,
+      letter_spacing: 0,
+      text_transform: "none",
+      secondary_line_scale: 0.78,
+      secondary_line_opacity: 0.88,
+      background: "#10141C",
+      background_mode: "box",
+      background_opacity: 0.8,
+      background_padding: [26, 12],
+      background_radius: 16,
+      border: null,
+      strokes: [],
+      shadows: [],
+    },
+    cues: [
+      { cue_id: "c1", start_s: 0.2, end_s: 0.9, text: "First scene line" },
+      { cue_id: "c2", start_s: 1.2, end_s: 1.9, text: "Second scene line" },
+    ],
+  };
+
+  const digests = async () => (await htmlScenePlan(spec)).scenes.map(s => s.scene_digest);
+  const base = await digests();
+
+  // Edit cue in scene 2 only -> only scene 2 digest changes; scene 1 & scene 3 stay cached
+  spec.subtitles.cues[1].text = "Second scene edited";
+  const afterCueEdit = await digests();
+  assert.equal(afterCueEdit[0], base[0]);
+  assert.notEqual(afterCueEdit[1], base[1]);
+  assert.equal(afterCueEdit[2], base[2]);
+
+  // Edit subtitle style -> scenes with cues (s1, s2) invalidate; cueless scene 3 stays cached
+  spec.subtitles.style.background_opacity = 0.6;
+  const afterStyleEdit = await digests();
+  assert.notEqual(afterStyleEdit[0], afterCueEdit[0]);
+  assert.notEqual(afterStyleEdit[1], afterCueEdit[1]);
+  assert.equal(afterStyleEdit[2], afterCueEdit[2]);
+});
