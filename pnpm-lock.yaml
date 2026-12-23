@@ -135,6 +135,9 @@ importers:
       '@rookie/video-spec':
         specifier: workspace:*
         version: link:../../packages/video-spec
+      '@streamdown/cjk':
+        specifier: ^1.0.8
+        version: 1.0.8(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2)(micromark@4.0.2)(react@19.2.7)(unified@11.0.5)
       '@streamdown/mermaid':
         specifier: ^1.0.6
         version: 1.0.6(react@19.2.7)
@@ -146,19 +149,19 @@ importers:
         version: 0.10.17(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(csstype@3.2.3)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@tanstack/react-router':
         specifier: latest
-        version: 1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+        version: 1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@tanstack/react-router-devtools':
         specifier: latest
-        version: 1.167.5(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(@tanstack/router-core@1.172.0)(csstype@3.2.3)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+        version: 1.167.6(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(@tanstack/router-core@1.173.0)(csstype@3.2.3)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@tanstack/react-router-ssr-query':
         specifier: latest
-        version: 1.167.3(@tanstack/query-core@5.101.1)(@tanstack/react-query@5.101.1(react@19.2.7))(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(@tanstack/router-core@1.172.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+        version: 1.167.3(@tanstack/query-core@5.101.1)(@tanstack/react-query@5.101.1(react@19.2.7))(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(@tanstack/router-core@1.173.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@tanstack/react-start':
         specifier: latest
-        version: 1.170.1(esbuild@0.28.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
+        version: 1.170.2(esbuild@0.28.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
       '@tanstack/router-plugin':
         specifier: ^1.132.0
-        version: 1.168.18(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
+        version: 1.168.18(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -174,6 +177,9 @@ importers:
       lenis:
         specifier: ^1.3.25
         version: 1.3.25(react@19.2.7)
+      mdast-util-to-markdown:
+        specifier: ^2.2.6
+        version: 2.2.6
       motion:
         specifier: ^12.42.0
         version: 12.42.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -1117,6 +1123,11 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
+  '@streamdown/cjk@1.0.8':
+    resolution: {integrity: sha512-V6KoO+3ctmtDtbYXQKI34AN2f2zqU9MeCSt7mr8Hhgaev9FlGOvrnO3LVf+d8qusYpgEueo/W++dU+w+D7YLyQ==}
+    peerDependencies:
+      react: ^18.0.0 || ^19.0.0
+
   '@streamdown/mermaid@1.0.6':
     resolution: {integrity: sha512-PIie0hQkzKvBPw7Anh7zYKuPZxYFTXx7DU7cdnK4SNBtXuRPq3YUKUJa1Lo8HucJZ2Hjt8noQ7G9nJu2JO7fIw==}
     peerDependencies:
@@ -1270,12 +1281,12 @@ packages:
     peerDependencies:
       react: ^18 || ^19
 
-  '@tanstack/react-router-devtools@1.167.5':
-    resolution: {integrity: sha512-holkDVY2mdkxHFFTQZnQFi5qwN17RRZWX0806N1lzLzF7k/IYM+GtIQeIjQZlqpm+s3+nf4HxVfs89M5tr5yoQ==}
+  '@tanstack/react-router-devtools@1.167.6':
+    resolution: {integrity: sha512-RAS/l5O5BtdZoUvf9A7PaLEIKNIu8OhNFTecr42herJl/Lp0v9G6Ud7u8dv/346htrUfrhfb4nN/hhJSSOwVhQ==}
     engines: {node: '>=20.19'}
     peerDependencies:
-      '@tanstack/react-router': ^1.171.0
-      '@tanstack/router-core': ^1.172.0
+      '@tanstack/react-router': ^1.172.0
+      '@tanstack/router-core': ^1.173.0
       react: '>=18.0.0 || >=19.0.0'
       react-dom: '>=18.0.0 || >=19.0.0'
     peerDependenciesMeta:
@@ -1292,22 +1303,22 @@ packages:
       react: '>=18.0.0 || >=19.0.0'
       react-dom: '>=18.0.0 || >=19.0.0'
 
-  '@tanstack/react-router@1.171.0':
-    resolution: {integrity: sha512-CkJnK1pIOis7IPka5CL5YwaLTQTf5Tcgw1yJq0xUBNIOrd2zLY9G/SV8X72yQmuT8MzhensCroGPxDyKTjkc8g==}
+  '@tanstack/react-router@1.172.0':
+    resolution: {integrity: sha512-Rv2tPVF/SLrdteVh5JPQ8Ws+3XEYOsSLc5Y/oIKoAov3ivltW+tfIbZM8BFOF896XWX5jwvW2epQpW4K81PYAg==}
     engines: {node: '>=20.19'}
     peerDependencies:
       react: '>=18.0.0 || >=19.0.0'
       react-dom: '>=18.0.0 || >=19.0.0'
 
-  '@tanstack/react-start-client@1.168.46':
-    resolution: {integrity: sha512-SJ+NyFHi8PqH1OwVwLO6cyCi4TGbzETb5vsxx5+3axWEm771GF+8Kfqz7UN9Nwv6GhZfptvI5hPUx23KSYd8VQ==}
+  '@tanstack/react-start-client@1.168.47':
+    resolution: {integrity: sha512-MZRS7udLHtzw9cAIpfaXh1/3c8RGU0kOfHuWEUipZxuCb2pxnm8Jz5wXENyj1TVWRkxCd7f2uSPlOfYeOCsTGg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       react: '>=18.0.0 || >=19.0.0'
       react-dom: '>=18.0.0 || >=19.0.0'
 
-  '@tanstack/react-start-rsc@0.1.70':
-    resolution: {integrity: sha512-8oMomd2ttM/R3ncYeRRtgZaWe76RIKovtkx+2LjrgGLslz9WBVavS+4c6ONzmxQinQegsqwRqhMaBOky0h2eKw==}
+  '@tanstack/react-start-rsc@0.1.71':
+    resolution: {integrity: sha512-pJST6NvXwyePLRiB7fcrOrzGaPsX4FATzvioR/PPEh6y1LkV7KeuDHIBYM8xBOC2tDS68N2IAiWVNH5hYjda9Q==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@rspack/core': '>=2.0.0-0'
@@ -1323,15 +1334,15 @@ packages:
       react-server-dom-rspack:
         optional: true
 
-  '@tanstack/react-start-server@1.167.53':
-    resolution: {integrity: sha512-5CGoFde2xLFmPwPH0X65S0suxKbboAD9Q3KoWBPL8f9ZChijhMOqKsBaWR1ePr8YkPc6KCr/n4/KvRhlQAkWVw==}
+  '@tanstack/react-start-server@1.167.54':
+    resolution: {integrity: sha512-tkklDVyRspEy0dIni0x/qdEmAHwH8qKIa5iOV3K24H5uYPA2v7Ev8ECHGFfW65yhTCExWouhU3TvDANhEyUDuw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       react: '>=18.0.0 || >=19.0.0'
       react-dom: '>=18.0.0 || >=19.0.0'
 
-  '@tanstack/react-start@1.170.1':
-    resolution: {integrity: sha512-fYIRiEydPIgAaardSOrRddWcCkOsXuCCHePi5k7mYPYpD/ikZr1Xr+4uNAy2Fao7synSqRmbPxoljUYBQO+aFg==}
+  '@tanstack/react-start@1.170.2':
+    resolution: {integrity: sha512-DOZ802/FSa9gnYbPxqMYh5wo30pwYusFcJn77/rsgohgLOOUjIEFinGGteD4+lHHpbjpvq5No3ZpZSbEuQ4lbA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@rsbuild/core': ^2.0.5
@@ -1362,15 +1373,15 @@ packages:
     resolution: {integrity: sha512-+NOwEj1kO/6IGmpHRIZHasYxYWpyBQGNIZAST9aNrk9Q3YlU9SgqVnl1pbLa9qAKfeNdXQIRve0RQb/0kyDeDA==}
     engines: {node: '>=20.19'}
 
-  '@tanstack/router-core@1.172.0':
-    resolution: {integrity: sha512-FtYbpkQYB3EK2TMe2gu/4vz5FM1YCSWmLj8f41+sx6I3RGk/KelZ2ZfmXrTtqkRvz5GG+/gQerAMe2CdzAD0Cg==}
+  '@tanstack/router-core@1.173.0':
+    resolution: {integrity: sha512-Io3eBA4tkA3NM4BczGSTGOIioOE340UCxhyY7BDGrLQBvAKSymw+jOAX8lW54K0QEHu65gwlyrXzhxWVX1dXTQ==}
     engines: {node: '>=20.19'}
 
-  '@tanstack/router-devtools-core@1.168.5':
-    resolution: {integrity: sha512-EfWRt1AQy5Xo3iol96UICKsno7DWa+X22zODnIe8ilPJWALWRKQuXlHA2UIGUyJG4qhmOsGlQp9SkIcKRlzI1Q==}
+  '@tanstack/router-devtools-core@1.168.6':
+    resolution: {integrity: sha512-az6tLTeDUlSrauk0fLwSfDdVAD/z0U1XstmK0j7N7RfIvAWoqX5nh6U+aYv+iwb0wovsO3g1aMLvsq3bV+p7/w==}
     engines: {node: '>=20.19'}
     peerDependencies:
-      '@tanstack/router-core': ^1.172.0
+      '@tanstack/router-core': ^1.173.0
       csstype: ^3.0.10
     peerDependenciesMeta:
       csstype:
@@ -1380,8 +1391,8 @@ packages:
     resolution: {integrity: sha512-xtB9tB2Ws0tWR6Pi7nc3Qk9IYgoh1mQCKWjHqIl9tf6BNUpKoqniJoPAQ4+LGrK8FeZYU0o0p/qlZEyj9FAulA==}
     engines: {node: '>=20.19'}
 
-  '@tanstack/router-generator@1.169.1':
-    resolution: {integrity: sha512-g7yGT4Ml7CkjQ08+Ve430xgTzwYJne1dZI/B7L1lXyrniGNeYP8XANebX1SYBh68P4uYEJH/FNPULPxwkURxQQ==}
+  '@tanstack/router-generator@1.169.2':
+    resolution: {integrity: sha512-/sDC8jz328y6w3fMqhn9tOlkrvgP8mkt1e2C2pM2TcVxGobw2f5mDi1YkqaJWfntDtkk9SAUB9KXV9Zg/igV9g==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
   '@tanstack/router-plugin@1.168.18':
@@ -1405,12 +1416,12 @@ packages:
       webpack:
         optional: true
 
-  '@tanstack/router-plugin@1.170.1':
-    resolution: {integrity: sha512-4NXfe8XVgpYaKf68nxDkTDZS0xP2/TkjwGdkA+Y9tb4n55JBi2P/aA2cNwFinmNiykH1Qt3PrP2WcJPDaSdbww==}
+  '@tanstack/router-plugin@1.170.2':
+    resolution: {integrity: sha512-BOjD8j18Y4bIDX+vP7LXsWi0pP7VpvgecHnSzCKkc6qhhCknlcx/4K2dft4wrmir8le036/7Q1aYD3Ocbk+AcQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@rsbuild/core': '>=1.0.2 || ^2.0.0'
-      '@tanstack/react-router': ^1.171.0
+      '@tanstack/react-router': ^1.172.0
       vite: '>=6.0.0'
       vite-plugin-solid: ^2.11.10 || ^3.0.0-0
       webpack: '>=5.92.0'
@@ -1441,16 +1452,16 @@ packages:
     resolution: {integrity: sha512-OMeFv8aRwk9Xtf3JhRmQrjtMxCj7qqfnsueASuL8xUgItoblIL9eCIyt4Zv0hk3LBp/s7NqviZgQhiAfDhJb/A==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
-  '@tanstack/start-client-core@1.170.40':
-    resolution: {integrity: sha512-cbVMVelTW03dy7xRXywksvTVsXUHQYK2JSNSvqKvC+bJOM7eQnsJyQplV4j4+9lSjfKOdAF2+tGoxThMkHIYSQ==}
+  '@tanstack/start-client-core@1.170.41':
+    resolution: {integrity: sha512-JwDASQLKgNrmjJWZDyKem6tI1R3MmY4iTLpqA/rX9ORJkkTEIZa/Z1hfaUtq2Orb4Uja6gGE84SirpMsg3/ggw==}
     engines: {node: '>=22.12.0'}
 
   '@tanstack/start-fn-stubs@1.162.0':
     resolution: {integrity: sha512-QWfUZ3Yo923tdQn38LyKMU8rcTw69zc+T4dAvgTWV4O56SqFRsGfS0lSWIMhJRwXIx/bvdi7nTUBDdZtTHtpTQ==}
     engines: {node: '>=22.12.0'}
 
-  '@tanstack/start-plugin-core@1.173.1':
-    resolution: {integrity: sha512-MHS75MsufWwYOh/5qVZVyKK9+7XkZr0HiThJ0kUYK136rwiZfSC3O3uuZ/IaXRKSMteCI5Cp6sip3/NqE5t9Rw==}
+  '@tanstack/start-plugin-core@1.173.2':
+    resolution: {integrity: sha512-zmqu/Rz0Pm08rJq31+RBiOgejYx6ZEXfIViEDIzzN85xe/sTs/0j+01W3eM+Wvefz+t6OyaQ40nZzE2IcmOyiA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@rsbuild/core': ^2.0.5
@@ -1461,12 +1472,12 @@ packages:
       vite:
         optional: true
 
-  '@tanstack/start-server-core@1.169.46':
-    resolution: {integrity: sha512-Fyqzw6zCMTR113QTUPI8DaLUFlFXkXZlG2unYibtRXXxJ8lkfho4P5t6ahM4IYMRoV7DkmbySfGZu+f9k8An5A==}
+  '@tanstack/start-server-core@1.170.0':
+    resolution: {integrity: sha512-0sk0rA/jQW14w8R5oV0YzrHJENhzRKpoGdCyVHvoCTWmvBiCD/ULEblrGRwT9die3H8Kbcb7vle190UljBU3JQ==}
     engines: {node: '>=22.12.0'}
 
-  '@tanstack/start-storage-context@1.167.42':
-    resolution: {integrity: sha512-GhIj5Ynq/svMCEtKkHtrW/z3HlzJvGfm8ZHPRg3l6aXZ7vjFbRNCvS5o/LhuZdK9TvbtLs70e1A6fuSH5uu2Zg==}
+  '@tanstack/start-storage-context@1.167.43':
+    resolution: {integrity: sha512-bq6N+hrxLVB6kQDtS8wtGCAo28RSJLJOEu3OnB8trexHX/8BcLS/My78WyeDhIye6M6KsZLYYPkV0AN7PkUfqA==}
     engines: {node: '>=22.12.0'}
 
   '@tanstack/store@0.11.2':
@@ -1624,6 +1635,9 @@ packages:
   '@types/estree-jsx@1.0.5':
     resolution: {integrity: sha512-52CcUVNFyfb1A2ALocQw/Dd1BQFNmSdkuC3BkZ6iqhdMfQz7JWOFRuJFloOzjk+6WijU56m9oKXFAXc7o3Towg==}
 
+  '@types/estree@1.0.11':
+    resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
+
   '@types/estree@1.0.9':
     resolution: {integrity: sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg==}
 
@@ -1653,6 +1667,9 @@ packages:
 
   '@types/node@22.20.0':
     resolution: {integrity: sha512-QWlFW2wf3nTjC13/DqRnBpR4ZO36VJH/JVBkA/vcnmbTBNQIlnObqyqZE1tUR7+Ni23Lda8R1BxMfbXRpCUx5g==}
+
+  '@types/node@22.20.8':
+    resolution: {integrity: sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==}
 
   '@types/node@24.19.5':
     resolution: {integrity: sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==}
@@ -1905,6 +1922,11 @@ packages:
     engines: {node: '>=6.0.0'}
     hasBin: true
 
+  baseline-browser-mapping@2.11.46:
+    resolution: {integrity: sha512-Jk24mGVzPSBapc3c6BQYCfVl0utM/TSF2m45rv7N751py9N6Xyfu+gDyAXEUxxREstjLmpCgHq4ucYuQaP9BQQ==}
+    engines: {node: '>=6.0.0'}
+    hasBin: true
+
   bidi-js@1.0.3:
     resolution: {integrity: sha512-RKshQI1R3YQ+n9YJz2QQ147P66ELpa1FQEg20Dk8oW9t2KgLbpDLLp9aGZ7y8WHSshDknG0bknqGw5/tyCs5tw==}
 
@@ -1922,6 +1944,11 @@ packages:
 
   browserslist@4.28.4:
     resolution: {integrity: sha512-MTc8i/x9jBQd1iMw2CFGS+rwMa07eYjLR0CCTLDACl9xhxy+nIs3KeML/biicXtk9JrZ6dnnTatmc7ErPXIxqw==}
+    engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
+    hasBin: true
+
+  browserslist@4.30.0:
+    resolution: {integrity: sha512-t4ozzUM4hG9tl8A7aKwCVFmXBSbKDkYeduivsnuYQ50ZremInN4uYkxAq4AnwqLxOp03cC4cMf3Dl2VkCxOUEQ==}
     engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
     hasBin: true
 
@@ -1953,6 +1980,9 @@ packages:
 
   caniuse-lite@1.0.30001799:
     resolution: {integrity: sha512-hG1bReV+OUU+MOqK4t/ZWI0tZOyz3rqS9XuhOUz1cIcbwBKjOyJEJuw9ER5JuNyqxNk8u/JUVbGibBOL1yrjFw==}
+
+  caniuse-lite@1.0.30001835:
+    resolution: {integrity: sha512-IG9v1v4TDMba/t3JZ1D1z1N+t2WIkFg3OnHbYwKR0tgbFbDK86BjYKUF1tPV4AzSESzvrSEDCPHvNs6oL5oyww==}
 
   ccount@2.0.1:
     resolution: {integrity: sha512-eyrF0jiFpY+3drT6383f1qhkbGsLSifNAjA61IUjZjmLCWjItY6LB9ft9YhoDgwfmclB2zhu51Lc7+95b8NRAg==}
@@ -2473,6 +2503,9 @@ packages:
   electron-to-chromium@1.5.379:
     resolution: {integrity: sha512-v/qV5aV5EUA2pGilzUCq5/eyOloZAqDZBu9UMBIzgPpLlprjSR6zswsWBTv0KpqxLGUAZEwhO95ZCt7srymNVA==}
 
+  electron-to-chromium@1.5.514:
+    resolution: {integrity: sha512-RXFaN3odEsS5dAlmZ2k3HJ506RnVpTNBDobgViNgEQ5oz2OFAgOvB1DNgbdz/uff65MD5ngGKF8s3m3anj9uSw==}
+
   electron@45.8.2:
     resolution: {integrity: sha512-m8Nk0X0bvjDBzMiFaOAW55ZuL/Bd8E76RpWfKCLDnQSNck+pVjAVybLfSAd5ju6boPpZsetOKpTs/7/RND9mTQ==}
     engines: {node: '>= 22.12.0'}
@@ -2492,8 +2525,8 @@ packages:
     resolution: {integrity: sha512-aNnGCvbJ/RIyWo1IuhNdVjnNF+EjH9wpzpNHt+ci/m9He9LJvUN8wrCcXjp9cWsGNAuvSpVFTx/vraAFQ8qGjQ==}
     engines: {node: '>=10.13.0'}
 
-  enhanced-resolve@5.27.0:
-    resolution: {integrity: sha512-Do6BB2xzlcc/odFg+XEYyneAx4T/WfywO71yw9ePS2tVfRsf7JVR4mUeELadIeHzixkzbG5DpluiEFPi2WGfYQ==}
+  enhanced-resolve@5.27.3:
+    resolution: {integrity: sha512-2NjfiEb9rnQdwYRribMsOKy+XV7pCs4tMw3Irqmdfw6re4dHxGdTkrbdXH54kdkOy2SOPN191ORPDpWN4K9zQQ==}
     engines: {node: '>=10.13.0'}
 
   enquirer@2.4.1:
@@ -2529,6 +2562,9 @@ packages:
 
   es-module-lexer@2.1.0:
     resolution: {integrity: sha512-n27zTYMjYu1aj4MjCWzSP7G9r75utsaoc8m61weK+W8JMBGGQybd43GstCXZ3WNmSFtGT9wi59qQTW6mhTR5LQ==}
+
+  es-module-lexer@2.3.2:
+    resolution: {integrity: sha512-poHGpORABojJJucnV9KbOavETW8lBVnphkW77ER5/BQ5Fz7oXSoCNek7IH3vR5nRjdsEz926ibFYX8KtLQmdyw==}
 
   es-object-atoms@1.1.2:
     resolution: {integrity: sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==}
@@ -2720,6 +2756,10 @@ packages:
     resolution: {integrity: sha512-QRbvDIbx6YklUe6RxeTeleMR0yv3cYH6PsPZHcnVn7xv7zO1BHN8r0XETu8n6Ye3Q+ahtSarc3WgtNWmehIBfA==}
     engines: {node: '>=18'}
 
+  get-east-asian-width@1.7.0:
+    resolution: {integrity: sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q==}
+    engines: {node: '>=18'}
+
   get-intrinsic@1.3.0:
     resolution: {integrity: sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==}
     engines: {node: '>= 0.4'}
@@ -2758,6 +2798,9 @@ packages:
 
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
+
+  graceful-fs@4.2.12:
+    resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
 
   gsap@3.15.0:
     resolution: {integrity: sha512-dMW4CWBTUK1AEEDeZc1g4xpPGIrSf9fJF960qbTZmN/QwZIWY5wgliS6JWl9/25fpTGJrMRtSjGtOmPnfjZB+A==}
@@ -3299,11 +3342,17 @@ packages:
   mdast-util-gfm-autolink-literal@2.0.1:
     resolution: {integrity: sha512-5HVP2MKaP6L+G6YaxPNjuL0BPrq9orG3TsrZ9YXbA3vDw/ACI4MEsnoDpn6ZNm7GnZgtAcONJyPhOP8tNJQavQ==}
 
+  mdast-util-gfm-autolink-literal@2.1.2:
+    resolution: {integrity: sha512-rAlbZBGZfv2YRr6lSFGHTN305KkNawOYRRlbldFyPHnTlHJZwlGdzVwyIDvr3fxbhRbmJOSZc06c8H5Fgfu8Ng==}
+
   mdast-util-gfm-footnote@2.1.0:
     resolution: {integrity: sha512-sqpDWlsHn7Ac9GNZQMeUzPQSMzR6Wv0WKRNvQRg0KqHh02fpTz69Qc1QSseNX29bhz1ROIyNyxExfawVKTm1GQ==}
 
   mdast-util-gfm-strikethrough@2.0.0:
     resolution: {integrity: sha512-mKKb915TF+OC5ptj5bJ7WFRPdYtuHv0yTRxK2tJvi+BDqbkiG7h7u/9SI89nRAYcmap2xHQL9D+QG/6wSrTtXg==}
+
+  mdast-util-gfm-strikethrough@2.0.1:
+    resolution: {integrity: sha512-OuJHqvr455pwu2OaOrir7dbzqs4jlWKOtlu9L6GjcIjjQwNyw02VntQsr/Ek6/A13vgnXfUhBekWRUP1OkNivw==}
 
   mdast-util-gfm-table@2.0.0:
     resolution: {integrity: sha512-78UEvebzz/rJIxLvE7ZtDd/vIQ0RHv+3Mh5DR96p7cS7HsBhYIICDBCu8csTNWNO6tBWfqXPWekRuj2FNOGOZg==}
@@ -3329,8 +3378,28 @@ packages:
   mdast-util-to-hast@13.2.1:
     resolution: {integrity: sha512-cctsq2wp5vTsLIcaymblUriiTcZd0CwWtCbLvrOzYCDZoWyMNV8sZ7krj09FSnsiJi3WVsHLM4k6Dq/yaPyCXA==}
 
-  mdast-util-to-markdown@2.1.2:
-    resolution: {integrity: sha512-xj68wMTvGXVOKonmog6LwyJKrYXZPvlwabaryTjLh9LuvovB/KAH+kvi8Gjj+7rJjsFi23nkUxRQv1KqSroMqA==}
+  mdast-util-to-markdown-cjk-friendly-gfm-strikethrough@1.0.3:
+    resolution: {integrity: sha512-HBG4zdoDdcdMSsY5T063XqfvE/PidO2kKBHlAhkfuuA9FEu9Na8+aBkgtIOJxXS3KZKp7uSpDfuoLVBroch5QA==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      '@types/mdast': '*'
+      mdast-util-to-markdown: ^2.1.3
+    peerDependenciesMeta:
+      '@types/mdast':
+        optional: true
+
+  mdast-util-to-markdown-cjk-friendly@1.0.3:
+    resolution: {integrity: sha512-JhbrOlo0DN+j2K2xvk1VsuyySPqGa62EGsOmFLKhl5DtBZPwelYJxJ+B8D+B4fpW0U/Jw2HzoU21zfgsN2ap0g==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      '@types/mdast': '*'
+      mdast-util-to-markdown: ^2.1.3
+    peerDependenciesMeta:
+      '@types/mdast':
+        optional: true
+
+  mdast-util-to-markdown@2.2.6:
+    resolution: {integrity: sha512-GDbyC4afP2aT/HEji0xCZw2EC3rx38tYMXPPM9nMPEVd9VF1876GjqxxIgne6IwrmywDRbMv4p1+uBNrmmAROA==}
 
   mdast-util-to-string@4.0.0:
     resolution: {integrity: sha512-0H44vDimn51F0YwvxSJSm0eCDOJTRlmN0R1yBh4HLj9wiV1Dn0QoXGbvFAWj2hSItVTlCmBF1hqKlIyUBVFLPg==}
@@ -3364,6 +3433,35 @@ packages:
 
   micromark-core-commonmark@2.0.3:
     resolution: {integrity: sha512-RDBrHEMSxVFLg6xvnXmb1Ayr2WzLAWjeSATAoxwKYJV94TeNavgoIdA0a9ytzDSVzBy2YKFK+emCPOEibLeCrg==}
+
+  micromark-extension-cjk-friendly-gfm-strikethrough@2.0.2:
+    resolution: {integrity: sha512-F4uNQ1c4JIiDRGB7vm9UYPHq7+UOBk7lkPn/LY3iuDXpSWduJ7ipp41CSLNHB7k/BXLifrYPLv132P+vN7H6dA==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      micromark: ^4.0.0
+      micromark-util-types: ^2.0.0
+    peerDependenciesMeta:
+      micromark-util-types:
+        optional: true
+
+  micromark-extension-cjk-friendly-util@3.0.2:
+    resolution: {integrity: sha512-GF0JkMC+C4xptOjA9Gat+Aoik7tfPU6uUnqWEnXzyrEJh8jg9meo+hcerMe7Q10zIU29YHzopIs4Q0MgpeUgPg==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      micromark-util-types: '*'
+    peerDependenciesMeta:
+      micromark-util-types:
+        optional: true
+
+  micromark-extension-cjk-friendly@2.0.3:
+    resolution: {integrity: sha512-64SPguCdfZhb88EYmrCvUj6zocSO7Q5/5TG8vKVxgNbag3XN8fUjES4LCs351+T/sBvJc+my+Ko1kwRHEGLreg==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      micromark: ^4.0.0
+      micromark-util-types: ^2.0.0
+    peerDependenciesMeta:
+      micromark-util-types:
+        optional: true
 
   micromark-extension-gfm-autolink-literal@2.1.0:
     resolution: {integrity: sha512-oOg7knzhicgQ3t4QCjCWgTmfNhvQbDDnJeVu9v81r7NltNCVmhPy1fJRX27pISafdjL+SVc4d3l48Gb6pbRypw==}
@@ -3522,6 +3620,10 @@ packages:
 
   node-releases@2.0.50:
     resolution: {integrity: sha512-J6l92tKHX6w8Jy5nO1Vuc01NoIiRGi/d6qBKVxh+IQ8Cr3b6HbVNfKiF8ZpFKufTwpwxMmce2W3iQZ861ZRyTg==}
+    engines: {node: '>=18'}
+
+  node-releases@2.0.70:
+    resolution: {integrity: sha512-y/7KPRPlbPTIQqq+nXYiP3FPcnKP/9jGrMDENgjy72T2S6XhtnSjry0wbQhi7h/CR5BuR5Q4gN7zURnq9BEWIA==}
     engines: {node: '>=18'}
 
   npm-run-path@4.0.1:
@@ -3794,6 +3896,26 @@ packages:
   rehype-sanitize@6.0.0:
     resolution: {integrity: sha512-CsnhKNsyI8Tub6L4sm5ZFsme4puGfc6pYylvXo1AeqaGbjOYyzNv3qZPwvs0oMJ39eryyeOdmxwUIo94IpEhqg==}
 
+  remark-cjk-friendly-gfm-strikethrough@2.3.4:
+    resolution: {integrity: sha512-UfTUVJ1Egst7kp8iEcTuuG1Q1lulu5L9KGx8Ie1ed/KjLDr+fdwGfu7EJ1meLJoCcn9J8hlweTseCUpf7QlA6g==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      '@types/mdast': ^4.0.0
+      unified: ^11.0.0
+    peerDependenciesMeta:
+      '@types/mdast':
+        optional: true
+
+  remark-cjk-friendly@2.3.5:
+    resolution: {integrity: sha512-zMBu2aYK5/DZ8Z7aCqtCKxf1lI1hYqDo+54CmgxHm9JgpaSjgODNOuOCZhKVzZgz3ZzIYDYH4ceoYBRN3HF9Fg==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      '@types/mdast': ^4.0.0
+      unified: ^11.0.0
+    peerDependenciesMeta:
+      '@types/mdast':
+        optional: true
+
   remark-gfm@4.0.1:
     resolution: {integrity: sha512-1quofZ2RQ9EWdeN34S79+KExV1764+wCUGop5CPL1WGdD0ocPpu91lzPGbwWMECpEpd42kJGQwzRfyov9j4yNg==}
 
@@ -3867,9 +3989,15 @@ packages:
   scheduler@0.27.0:
     resolution: {integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==}
 
-  schema-utils@4.3.3:
-    resolution: {integrity: sha512-eflK8wEtyOE6+hsaRVPxvUKYCpRgzLqDTb8krvAsRIwOGlHoSgYLgBXoubGgLd2fT41/OUYdb48v4k4WWHQurA==}
+  schema-utils@4.8.7:
+    resolution: {integrity: sha512-TL0+BLZQMYoG5cSl7jn7SnQKYXMZPrffVBvvQHI47awo/mYo708xdEepGvK6LZ+Y1in9lo7EfcrO7R//OQifZQ==}
     engines: {node: '>= 10.13.0'}
+    hasBin: true
+    peerDependencies:
+      webpack: ^5.0.0
+    peerDependenciesMeta:
+      webpack:
+        optional: true
 
   semver@6.3.1:
     resolution: {integrity: sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==}
@@ -3900,8 +4028,8 @@ packages:
     resolution: {integrity: sha512-46uFvgrXTVxZcUorgSSRZ4y+ieqLLQRMlG4bnCZKW3qI6BZm7Rg4ntMW4p1mILEEBZWrFlcpp0AyIIlM6jD9iw==}
     engines: {node: '>=10'}
 
-  seroval@1.8.1:
-    resolution: {integrity: sha512-7z9x1flFYfZBz+LfDkXNfm5UIhZJ/97ASaV8Q1wctoVkeqVfv+tLPsWebeMXBNw6XprvwxDE5wC5Ylqmr+iSrA==}
+  seroval@1.9.5:
+    resolution: {integrity: sha512-oNr6ehlrUNc3AaxwYEiqWxolMnAXj4GZmQ6IlNrgfUmkMzJ6Bg2+RWcIPIfldhpYVOwkI61TJBujemAPfMsc7A==}
     engines: {node: '>=20'}
 
   serve-static@2.2.1:
@@ -4085,6 +4213,10 @@ packages:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
     engines: {node: '>=6'}
 
+  tapable@2.3.6:
+    resolution: {integrity: sha512-PLvwBVHOkT+I3o03s88ZTNf9xid1+7kS5qGKxIXUsC8iEfpmvRYCzptLiajDcpbS8tVmMUlAFQk9NdgF1UUQWA==}
+    engines: {node: '>=6'}
+
   terser-webpack-plugin@5.6.1:
     resolution: {integrity: sha512-201R5j+sJpK8nFWwKVyNfZot8FaJbLZDq5evriVzbV1wDtSXDjRUDRfJzHpAaxFDMEhsZL1QkeqM61wgsS3KaQ==}
     engines: {node: '>= 10.13.0'}
@@ -4252,8 +4384,14 @@ packages:
   unist-util-visit-parents@6.0.2:
     resolution: {integrity: sha512-goh1s1TBrqSqukSc8wrjwWhL0hiJxgA8m4kFxGlQ+8FYQ3C/m11FcTs4YYem7V664AhHVvgoQLk890Ssdsr2IQ==}
 
+  unist-util-visit-parents@6.1.0:
+    resolution: {integrity: sha512-vKXxz6O38sKDj1mtx/k2cWvkkFBuYGx6uGrlzBkVeWCRF/F8sdI0j3Wbkz/5rVNRRuVc8UrgRdbCxNhmYXgP3w==}
+
   unist-util-visit@5.1.0:
     resolution: {integrity: sha512-m+vIdyeCOpdr/QeQCu2EzxX/ohgS8KbnPDgFni4dQsfSCtpz8UqDyY5GjRru8PDKuYn7Fq19j1CQ+nJSsGKOzg==}
+
+  unist-util-visit@5.2.0:
+    resolution: {integrity: sha512-fpsYs/VVoZxfGY9/j3FQpZmN8wdLJaV1Pt38AaJNZu9uKIHcFU3halCdBveEq1HGKO1OEfJY65w1zvoFV1b3qQ==}
 
   universalify@2.0.1:
     resolution: {integrity: sha512-gptHNQghINnc/vTGIk0SOFGFNXw7JVrlRUtConJRlvaw6DuX0wO5Jeko9sWrMBhh+PsYAZ7oXAiOnf/UKogyiw==}
@@ -4334,6 +4472,12 @@ packages:
 
   update-browserslist-db@1.2.3:
     resolution: {integrity: sha512-Js0m9cx+qOgDxo0eMiFGEueWztz+d4+M3rGlmKPT+T4IS/jP4ylw3Nwpu6cpTTP8R1MAC1kF4VbdLt3ARf209w==}
+    hasBin: true
+    peerDependencies:
+      browserslist: '>= 4.21.0'
+
+  update-browserslist-db@1.4.0:
+    resolution: {integrity: sha512-WPJuOnjI9FWDct4fB+ej4Mz8opLaw5CDcZ2t44tFZ0vIQVYWzBhWR3mkixuUj/A7+vY4V9+ApOZ2YYLwdgq46w==}
     hasBin: true
     peerDependencies:
       browserslist: '>= 4.21.0'
@@ -4467,8 +4611,8 @@ packages:
     resolution: {integrity: sha512-o8qghlI8NZHU1lLPrpi2+Uq7abh4GGPpYANlalzWxyWteJOCsr/P+oPBA49TOLu5FTZO4d3F9MnWJfiMo4BkmA==}
     engines: {node: '>=18'}
 
-  watchpack@2.5.2:
-    resolution: {integrity: sha512-6i/00NBjP4yGPs+caKSyRfpTF/8Torsu0MOW3mMzIbhgISFder8i7xbqgHlLMwJrdiN8ndBV3UA1/AfzPSr+jg==}
+  watchpack@2.8.1:
+    resolution: {integrity: sha512-mZ6sbis7A4vftGDR/uoFvAveEMnang//rKk2WB0B34GtXt+p6yMS7lx23s7BozLpFRPlvHoLhjgI6CXns7w5Pg==}
     engines: {node: '>=10.13.0'}
 
   web-namespaces@2.0.1:
@@ -4478,8 +4622,8 @@ packages:
     resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
     engines: {node: '>=20'}
 
-  webpack-sources@3.5.0:
-    resolution: {integrity: sha512-HPuy+uuoTCaaoEoI1LQ3JN9+vrPBvEesnnX1jADHy728cHSMlq4wUc4afYqahq2B1mhQVZxCXOkNTnXltr+2vQ==}
+  webpack-sources@3.8.1:
+    resolution: {integrity: sha512-OjcooOB+EABwfODAWGMN+SU8RLET9q1maeasrRq1gHprkMwRV0N6xwEOrZsHyZPuNFBaY6StBn9TZUIOgXPHig==}
     engines: {node: '>=10.13.0'}
 
   webpack-virtual-modules@0.6.2:
@@ -5322,6 +5466,21 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
+  '@streamdown/cjk@1.0.8(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2)(micromark@4.0.2)(react@19.2.7)(unified@11.0.5)':
+    dependencies:
+      mdast-util-gfm-autolink-literal: 2.1.2
+      react: 19.2.7
+      remark-cjk-friendly: 2.3.5(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2)(micromark@4.0.2)(unified@11.0.5)
+      remark-cjk-friendly-gfm-strikethrough: 2.3.4(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2)(micromark@4.0.2)(unified@11.0.5)
+      unist-util-visit: 5.2.0
+    transitivePeerDependencies:
+      - '@types/mdast'
+      - mdast-util-to-markdown
+      - micromark
+      - micromark-util-types
+      - supports-color
+      - unified
+
   '@streamdown/mermaid@1.0.6(react@19.2.7)':
     dependencies:
       mermaid: 11.17.2
@@ -5476,54 +5635,53 @@ snapshots:
       '@tanstack/query-core': 5.101.1
       react: 19.2.7
 
-  '@tanstack/react-router-devtools@1.167.5(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(@tanstack/router-core@1.172.0)(csstype@3.2.3)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
+  '@tanstack/react-router-devtools@1.167.6(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(@tanstack/router-core@1.173.0)(csstype@3.2.3)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
-      '@tanstack/react-router': 1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/router-devtools-core': 1.168.5(@tanstack/router-core@1.172.0)(csstype@3.2.3)
+      '@tanstack/react-router': 1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/router-devtools-core': 1.168.6(@tanstack/router-core@1.173.0)(csstype@3.2.3)
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
     optionalDependencies:
-      '@tanstack/router-core': 1.172.0
+      '@tanstack/router-core': 1.173.0
     transitivePeerDependencies:
       - csstype
 
-  '@tanstack/react-router-ssr-query@1.167.3(@tanstack/query-core@5.101.1)(@tanstack/react-query@5.101.1(react@19.2.7))(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(@tanstack/router-core@1.172.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
+  '@tanstack/react-router-ssr-query@1.167.3(@tanstack/query-core@5.101.1)(@tanstack/react-query@5.101.1(react@19.2.7))(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(@tanstack/router-core@1.173.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
       '@tanstack/query-core': 5.101.1
       '@tanstack/react-query': 5.101.1(react@19.2.7)
-      '@tanstack/react-router': 1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/router-ssr-query-core': 1.169.3(@tanstack/query-core@5.101.1)(@tanstack/router-core@1.172.0)
+      '@tanstack/react-router': 1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/router-ssr-query-core': 1.169.3(@tanstack/query-core@5.101.1)(@tanstack/router-core@1.173.0)
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
     transitivePeerDependencies:
       - '@tanstack/router-core'
 
-  '@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
+  '@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
       '@tanstack/history': 1.162.5
       '@tanstack/react-store': 0.11.2(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/router-core': 1.172.0
-      isbot: 5.1.44
+      '@tanstack/router-core': 1.173.0
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
 
-  '@tanstack/react-start-client@1.168.46(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
+  '@tanstack/react-start-client@1.168.47(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
-      '@tanstack/react-router': 1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/router-core': 1.172.0
-      '@tanstack/start-client-core': 1.170.40
+      '@tanstack/react-router': 1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/router-core': 1.173.0
+      '@tanstack/start-client-core': 1.170.41
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
 
-  '@tanstack/react-start-rsc@0.1.70(esbuild@0.28.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
+  '@tanstack/react-start-rsc@0.1.71(esbuild@0.28.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
     dependencies:
-      '@tanstack/react-router': 1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/router-core': 1.172.0
+      '@tanstack/react-router': 1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/router-core': 1.173.0
       '@tanstack/router-utils': 1.163.0
-      '@tanstack/start-client-core': 1.170.40
+      '@tanstack/start-client-core': 1.170.41
       '@tanstack/start-fn-stubs': 1.162.0
-      '@tanstack/start-plugin-core': 1.173.1(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
-      '@tanstack/start-storage-context': 1.167.42
+      '@tanstack/start-plugin-core': 1.173.2(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
+      '@tanstack/start-storage-context': 1.167.43
       pathe: 2.0.3
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
@@ -5540,24 +5698,24 @@ snapshots:
       - vite-plugin-solid
       - webpack
 
-  '@tanstack/react-start-server@1.167.53(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
+  '@tanstack/react-start-server@1.167.54(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
-      '@tanstack/react-router': 1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/router-core': 1.172.0
-      '@tanstack/start-server-core': 1.169.46
+      '@tanstack/react-router': 1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/router-core': 1.173.0
+      '@tanstack/start-server-core': 1.170.0
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
 
-  '@tanstack/react-start@1.170.1(esbuild@0.28.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
+  '@tanstack/react-start@1.170.2(esbuild@0.28.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
     dependencies:
-      '@tanstack/react-router': 1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/react-start-client': 1.168.46(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/react-start-rsc': 0.1.70(esbuild@0.28.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
-      '@tanstack/react-start-server': 1.167.53(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/react-router': 1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/react-start-client': 1.168.47(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/react-start-rsc': 0.1.71(esbuild@0.28.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
+      '@tanstack/react-start-server': 1.167.54(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@tanstack/router-utils': 1.163.0
-      '@tanstack/start-client-core': 1.170.40
-      '@tanstack/start-plugin-core': 1.173.1(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
-      '@tanstack/start-server-core': 1.169.46
+      '@tanstack/start-client-core': 1.170.41
+      '@tanstack/start-plugin-core': 1.173.2(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
+      '@tanstack/start-server-core': 1.170.0
       pathe: 2.0.3
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
@@ -5598,16 +5756,17 @@ snapshots:
       seroval: 1.5.4
       seroval-plugins: 1.5.4(seroval@1.5.4)
 
-  '@tanstack/router-core@1.172.0':
+  '@tanstack/router-core@1.173.0':
     dependencies:
       '@tanstack/history': 1.162.5
       cookie-es: 3.1.1
-      seroval: 1.8.1
-      seroval-plugins: 1.8.0(seroval@1.8.1)
+      isbot: 5.1.44
+      seroval: 1.9.5
+      seroval-plugins: 1.8.0(seroval@1.9.5)
 
-  '@tanstack/router-devtools-core@1.168.5(@tanstack/router-core@1.172.0)(csstype@3.2.3)':
+  '@tanstack/router-devtools-core@1.168.6(@tanstack/router-core@1.173.0)(csstype@3.2.3)':
     dependencies:
-      '@tanstack/router-core': 1.172.0
+      '@tanstack/router-core': 1.173.0
     optionalDependencies:
       csstype: 3.2.3
 
@@ -5624,10 +5783,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@tanstack/router-generator@1.169.1':
+  '@tanstack/router-generator@1.169.2':
     dependencies:
       '@babel/types': 7.29.11
-      '@tanstack/router-core': 1.172.0
+      '@tanstack/router-core': 1.173.0
       '@tanstack/router-utils': 1.163.0
       '@tanstack/virtual-file-routes': 1.162.0
       jiti: 2.7.0
@@ -5637,7 +5796,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@tanstack/router-plugin@1.168.18(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
+  '@tanstack/router-plugin@1.168.18(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/template': 7.29.7
@@ -5649,7 +5808,7 @@ snapshots:
       unplugin: 3.2.0(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
       zod: 4.4.3
     optionalDependencies:
-      '@tanstack/react-router': 1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/react-router': 1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       vite: 8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4)
       webpack: 5.105.0(esbuild@0.28.1)
     transitivePeerDependencies:
@@ -5662,19 +5821,19 @@ snapshots:
       - supports-color
       - unloader
 
-  '@tanstack/router-plugin@1.170.1(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
+  '@tanstack/router-plugin@1.170.2(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/template': 7.29.7
       '@babel/types': 7.29.11
-      '@tanstack/router-core': 1.172.0
-      '@tanstack/router-generator': 1.169.1
+      '@tanstack/router-core': 1.173.0
+      '@tanstack/router-generator': 1.169.2
       '@tanstack/router-utils': 1.163.0
       chokidar: 5.0.0
       unplugin: 3.7.0(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
       zod: 4.6.7
     optionalDependencies:
-      '@tanstack/react-router': 1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/react-router': 1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       vite: 8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4)
       webpack: 5.105.0(esbuild@0.28.1)
     transitivePeerDependencies:
@@ -5687,10 +5846,10 @@ snapshots:
       - supports-color
       - unloader
 
-  '@tanstack/router-ssr-query-core@1.169.3(@tanstack/query-core@5.101.1)(@tanstack/router-core@1.172.0)':
+  '@tanstack/router-ssr-query-core@1.169.3(@tanstack/query-core@5.101.1)(@tanstack/router-core@1.173.0)':
     dependencies:
       '@tanstack/query-core': 5.101.1
-      '@tanstack/router-core': 1.172.0
+      '@tanstack/router-core': 1.173.0
 
   '@tanstack/router-utils@1.162.2':
     dependencies:
@@ -5718,31 +5877,31 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@tanstack/start-client-core@1.170.40':
+  '@tanstack/start-client-core@1.170.41':
     dependencies:
-      '@tanstack/router-core': 1.172.0
+      '@tanstack/router-core': 1.173.0
       '@tanstack/start-fn-stubs': 1.162.0
-      '@tanstack/start-storage-context': 1.167.42
-      seroval: 1.8.1
+      '@tanstack/start-storage-context': 1.167.43
+      seroval: 1.9.5
 
   '@tanstack/start-fn-stubs@1.162.0': {}
 
-  '@tanstack/start-plugin-core@1.173.1(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
+  '@tanstack/start-plugin-core@1.173.2(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))':
     dependencies:
       '@babel/code-frame': 7.29.7
       '@babel/core': 7.29.7
       '@babel/types': 7.29.11
       '@jridgewell/remapping': 2.3.5
-      '@tanstack/router-core': 1.172.0
-      '@tanstack/router-generator': 1.169.1
-      '@tanstack/router-plugin': 1.170.1(@tanstack/react-router@1.171.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
+      '@tanstack/router-core': 1.173.0
+      '@tanstack/router-generator': 1.169.2
+      '@tanstack/router-plugin': 1.170.2(@tanstack/react-router@1.172.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(esbuild@0.28.1)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4))(webpack@5.105.0(esbuild@0.28.1))
       '@tanstack/router-utils': 1.163.0
-      '@tanstack/start-server-core': 1.169.46
+      '@tanstack/start-server-core': 1.170.0
       exsolve: 1.2.0
       lightningcss: 1.33.0
       pathe: 2.0.3
       picomatch: 4.0.7
-      seroval: 1.8.1
+      seroval: 1.9.5
       source-map: 0.7.6
       srvx: 1.0.8
       tinyglobby: 0.2.17
@@ -5765,19 +5924,19 @@ snapshots:
       - vite-plugin-solid
       - webpack
 
-  '@tanstack/start-server-core@1.169.46':
+  '@tanstack/start-server-core@1.170.0':
     dependencies:
       '@tanstack/history': 1.162.5
-      '@tanstack/router-core': 1.172.0
-      '@tanstack/start-client-core': 1.170.40
-      '@tanstack/start-storage-context': 1.167.42
+      '@tanstack/router-core': 1.173.0
+      '@tanstack/start-client-core': 1.170.41
+      '@tanstack/start-storage-context': 1.167.43
       cookie-es: 3.1.1
       fetchdts: 0.2.0
-      seroval: 1.8.1
+      seroval: 1.9.5
 
-  '@tanstack/start-storage-context@1.167.42':
+  '@tanstack/start-storage-context@1.167.43':
     dependencies:
-      '@tanstack/router-core': 1.172.0
+      '@tanstack/router-core': 1.173.0
 
   '@tanstack/store@0.11.2': {}
 
@@ -5959,18 +6118,21 @@ snapshots:
   '@types/eslint-scope@3.7.7':
     dependencies:
       '@types/eslint': 9.6.1
-      '@types/estree': 1.0.9
+      '@types/estree': 1.0.11
     optional: true
 
   '@types/eslint@9.6.1':
     dependencies:
-      '@types/estree': 1.0.9
+      '@types/estree': 1.0.11
       '@types/json-schema': 7.0.15
     optional: true
 
   '@types/estree-jsx@1.0.5':
     dependencies:
       '@types/estree': 1.0.9
+
+  '@types/estree@1.0.11':
+    optional: true
 
   '@types/estree@1.0.9': {}
 
@@ -6007,6 +6169,11 @@ snapshots:
   '@types/node@22.20.0':
     dependencies:
       undici-types: 6.21.0
+
+  '@types/node@22.20.8':
+    dependencies:
+      undici-types: 6.21.0
+    optional: true
 
   '@types/node@24.19.5':
     dependencies:
@@ -6289,6 +6456,9 @@ snapshots:
 
   baseline-browser-mapping@2.10.40: {}
 
+  baseline-browser-mapping@2.11.46:
+    optional: true
+
   bidi-js@1.0.3:
     dependencies:
       require-from-string: 2.0.2
@@ -6323,6 +6493,15 @@ snapshots:
       node-releases: 2.0.50
       update-browserslist-db: 1.2.3(browserslist@4.28.4)
 
+  browserslist@4.30.0:
+    dependencies:
+      baseline-browser-mapping: 2.11.46
+      caniuse-lite: 1.0.30001835
+      electron-to-chromium: 1.5.514
+      node-releases: 2.0.70
+      update-browserslist-db: 1.4.0(browserslist@4.30.0)
+    optional: true
+
   buffer-from@1.1.2:
     optional: true
 
@@ -6350,6 +6529,9 @@ snapshots:
   callsites@3.1.0: {}
 
   caniuse-lite@1.0.30001799: {}
+
+  caniuse-lite@1.0.30001835:
+    optional: true
 
   ccount@2.0.1: {}
 
@@ -6875,6 +7057,9 @@ snapshots:
 
   electron-to-chromium@1.5.379: {}
 
+  electron-to-chromium@1.5.514:
+    optional: true
+
   electron@45.8.2:
     dependencies:
       '@electron-internal/extract-zip': 1.0.11
@@ -6894,10 +7079,10 @@ snapshots:
       graceful-fs: 4.2.11
       tapable: 2.3.3
 
-  enhanced-resolve@5.27.0:
+  enhanced-resolve@5.27.3:
     dependencies:
-      graceful-fs: 4.2.11
-      tapable: 2.3.3
+      graceful-fs: 4.2.12
+      tapable: 2.3.6
     optional: true
 
   enquirer@2.4.1:
@@ -6922,6 +7107,9 @@ snapshots:
   es-errors@1.3.0: {}
 
   es-module-lexer@2.1.0: {}
+
+  es-module-lexer@2.3.2:
+    optional: true
 
   es-object-atoms@1.1.2:
     dependencies:
@@ -7154,6 +7342,8 @@ snapshots:
 
   get-east-asian-width@1.6.0: {}
 
+  get-east-asian-width@1.7.0: {}
+
   get-intrinsic@1.3.0:
     dependencies:
       call-bind-apply-helpers: 1.0.2
@@ -7195,6 +7385,9 @@ snapshots:
   gopd@1.2.0: {}
 
   graceful-fs@4.2.11: {}
+
+  graceful-fs@4.2.12:
+    optional: true
 
   gsap@3.15.0: {}
 
@@ -7445,7 +7638,7 @@ snapshots:
 
   jest-worker@27.5.1:
     dependencies:
-      '@types/node': 22.20.0
+      '@types/node': 22.20.8
       merge-stream: 2.0.0
       supports-color: 8.1.1
     optional: true
@@ -7697,12 +7890,20 @@ snapshots:
       mdast-util-find-and-replace: 3.0.2
       micromark-util-character: 2.1.1
 
+  mdast-util-gfm-autolink-literal@2.1.2:
+    dependencies:
+      '@types/mdast': 4.0.4
+      ccount: 2.0.1
+      devlop: 1.1.0
+      mdast-util-find-and-replace: 3.0.2
+      micromark-util-character: 2.1.1
+
   mdast-util-gfm-footnote@2.1.0:
     dependencies:
       '@types/mdast': 4.0.4
       devlop: 1.1.0
       mdast-util-from-markdown: 2.0.3
-      mdast-util-to-markdown: 2.1.2
+      mdast-util-to-markdown: 2.2.6
       micromark-util-normalize-identifier: 2.0.1
     transitivePeerDependencies:
       - supports-color
@@ -7711,7 +7912,15 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
       mdast-util-from-markdown: 2.0.3
-      mdast-util-to-markdown: 2.1.2
+      mdast-util-to-markdown: 2.2.6
+    transitivePeerDependencies:
+      - supports-color
+
+  mdast-util-gfm-strikethrough@2.0.1:
+    dependencies:
+      '@types/mdast': 4.0.4
+      mdast-util-from-markdown: 2.0.3
+      mdast-util-to-markdown: 2.2.6
     transitivePeerDependencies:
       - supports-color
 
@@ -7721,7 +7930,7 @@ snapshots:
       devlop: 1.1.0
       markdown-table: 3.0.4
       mdast-util-from-markdown: 2.0.3
-      mdast-util-to-markdown: 2.1.2
+      mdast-util-to-markdown: 2.2.6
     transitivePeerDependencies:
       - supports-color
 
@@ -7730,7 +7939,7 @@ snapshots:
       '@types/mdast': 4.0.4
       devlop: 1.1.0
       mdast-util-from-markdown: 2.0.3
-      mdast-util-to-markdown: 2.1.2
+      mdast-util-to-markdown: 2.2.6
     transitivePeerDependencies:
       - supports-color
 
@@ -7742,7 +7951,7 @@ snapshots:
       mdast-util-gfm-strikethrough: 2.0.0
       mdast-util-gfm-table: 2.0.0
       mdast-util-gfm-task-list-item: 2.0.0
-      mdast-util-to-markdown: 2.1.2
+      mdast-util-to-markdown: 2.2.6
     transitivePeerDependencies:
       - supports-color
 
@@ -7753,7 +7962,7 @@ snapshots:
       '@types/mdast': 4.0.4
       devlop: 1.1.0
       mdast-util-from-markdown: 2.0.3
-      mdast-util-to-markdown: 2.1.2
+      mdast-util-to-markdown: 2.2.6
     transitivePeerDependencies:
       - supports-color
 
@@ -7766,7 +7975,7 @@ snapshots:
       ccount: 2.0.1
       devlop: 1.1.0
       mdast-util-from-markdown: 2.0.3
-      mdast-util-to-markdown: 2.1.2
+      mdast-util-to-markdown: 2.2.6
       parse-entities: 4.0.2
       stringify-entities: 4.0.4
       unist-util-stringify-position: 4.0.0
@@ -7781,7 +7990,7 @@ snapshots:
       '@types/mdast': 4.0.4
       devlop: 1.1.0
       mdast-util-from-markdown: 2.0.3
-      mdast-util-to-markdown: 2.1.2
+      mdast-util-to-markdown: 2.2.6
     transitivePeerDependencies:
       - supports-color
 
@@ -7802,16 +8011,41 @@ snapshots:
       unist-util-visit: 5.1.0
       vfile: 6.0.3
 
-  mdast-util-to-markdown@2.1.2:
+  mdast-util-to-markdown-cjk-friendly-gfm-strikethrough@1.0.3(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2):
+    dependencies:
+      mdast-util-gfm-strikethrough: 2.0.1
+      mdast-util-to-markdown: 2.2.6
+      mdast-util-to-markdown-cjk-friendly: 1.0.3(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2)
+    optionalDependencies:
+      '@types/mdast': 4.0.4
+    transitivePeerDependencies:
+      - micromark-util-types
+      - supports-color
+
+  mdast-util-to-markdown-cjk-friendly@1.0.3(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2):
+    dependencies:
+      mdast-util-to-markdown: 2.2.6
+      micromark-extension-cjk-friendly-util: 3.0.2(micromark-util-types@2.0.2)
+      micromark-util-character: 2.1.1
+      micromark-util-classify-character: 2.0.1
+      micromark-util-html-tag-name: 2.0.1
+    optionalDependencies:
+      '@types/mdast': 4.0.4
+    transitivePeerDependencies:
+      - micromark-util-types
+
+  mdast-util-to-markdown@2.2.6:
     dependencies:
       '@types/mdast': 4.0.4
       '@types/unist': 3.0.3
       longest-streak: 3.1.0
       mdast-util-phrasing: 4.1.0
       mdast-util-to-string: 4.0.0
+      micromark-util-character: 2.1.1
       micromark-util-classify-character: 2.0.1
       micromark-util-decode-string: 2.0.1
-      unist-util-visit: 5.1.0
+      micromark-util-html-tag-name: 2.0.1
+      unist-util-visit: 5.2.0
       zwitch: 2.0.4
 
   mdast-util-to-string@4.0.0:
@@ -7896,6 +8130,38 @@ snapshots:
       micromark-util-resolve-all: 2.0.1
       micromark-util-subtokenize: 2.1.0
       micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.2
+
+  micromark-extension-cjk-friendly-gfm-strikethrough@2.0.2(micromark-util-types@2.0.2)(micromark@4.0.2):
+    dependencies:
+      devlop: 1.1.0
+      get-east-asian-width: 1.7.0
+      micromark: 4.0.2
+      micromark-extension-cjk-friendly-util: 3.0.2(micromark-util-types@2.0.2)
+      micromark-util-character: 2.1.1
+      micromark-util-chunked: 2.0.1
+      micromark-util-resolve-all: 2.0.1
+      micromark-util-symbol: 2.0.1
+    optionalDependencies:
+      micromark-util-types: 2.0.2
+
+  micromark-extension-cjk-friendly-util@3.0.2(micromark-util-types@2.0.2):
+    dependencies:
+      get-east-asian-width: 1.7.0
+      micromark-util-character: 2.1.1
+      micromark-util-symbol: 2.0.1
+    optionalDependencies:
+      micromark-util-types: 2.0.2
+
+  micromark-extension-cjk-friendly@2.0.3(micromark-util-types@2.0.2)(micromark@4.0.2):
+    dependencies:
+      devlop: 1.1.0
+      micromark: 4.0.2
+      micromark-extension-cjk-friendly-util: 3.0.2(micromark-util-types@2.0.2)
+      micromark-util-chunked: 2.0.1
+      micromark-util-resolve-all: 2.0.1
+      micromark-util-symbol: 2.0.1
+    optionalDependencies:
       micromark-util-types: 2.0.2
 
   micromark-extension-gfm-autolink-literal@2.1.0:
@@ -8125,6 +8391,9 @@ snapshots:
     optional: true
 
   node-releases@2.0.50: {}
+
+  node-releases@2.0.70:
+    optional: true
 
   npm-run-path@4.0.1:
     dependencies:
@@ -8409,6 +8678,31 @@ snapshots:
       '@types/hast': 3.0.5
       hast-util-sanitize: 5.0.2
 
+  remark-cjk-friendly-gfm-strikethrough@2.3.4(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2)(micromark@4.0.2)(unified@11.0.5):
+    dependencies:
+      mdast-util-to-markdown-cjk-friendly-gfm-strikethrough: 1.0.3(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2)
+      micromark-extension-cjk-friendly-gfm-strikethrough: 2.0.2(micromark-util-types@2.0.2)(micromark@4.0.2)
+      unified: 11.0.5
+    optionalDependencies:
+      '@types/mdast': 4.0.4
+    transitivePeerDependencies:
+      - mdast-util-to-markdown
+      - micromark
+      - micromark-util-types
+      - supports-color
+
+  remark-cjk-friendly@2.3.5(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2)(micromark@4.0.2)(unified@11.0.5):
+    dependencies:
+      mdast-util-to-markdown-cjk-friendly: 1.0.3(@types/mdast@4.0.4)(mdast-util-to-markdown@2.2.6)(micromark-util-types@2.0.2)
+      micromark-extension-cjk-friendly: 2.0.3(micromark-util-types@2.0.2)(micromark@4.0.2)
+      unified: 11.0.5
+    optionalDependencies:
+      '@types/mdast': 4.0.4
+    transitivePeerDependencies:
+      - mdast-util-to-markdown
+      - micromark
+      - micromark-util-types
+
   remark-gfm@4.0.1:
     dependencies:
       '@types/mdast': 4.0.4
@@ -8440,7 +8734,7 @@ snapshots:
   remark-stringify@11.0.0:
     dependencies:
       '@types/mdast': 4.0.4
-      mdast-util-to-markdown: 2.1.2
+      mdast-util-to-markdown: 2.2.6
       unified: 11.0.5
 
   remend@1.3.0: {}
@@ -8516,12 +8810,14 @@ snapshots:
 
   scheduler@0.27.0: {}
 
-  schema-utils@4.3.3:
+  schema-utils@4.8.7(webpack@5.105.0(esbuild@0.28.1)):
     dependencies:
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
-      ajv-formats: 2.1.1(ajv@8.20.0)
+      ajv-formats: 3.0.1(ajv@8.20.0)
       ajv-keywords: 5.1.0(ajv@8.20.0)
+    optionalDependencies:
+      webpack: 5.105.0(esbuild@0.28.1)
     optional: true
 
   semver@6.3.1: {}
@@ -8548,13 +8844,13 @@ snapshots:
     dependencies:
       seroval: 1.5.4
 
-  seroval-plugins@1.8.0(seroval@1.8.1):
+  seroval-plugins@1.8.0(seroval@1.9.5):
     dependencies:
-      seroval: 1.8.1
+      seroval: 1.9.5
 
   seroval@1.5.4: {}
 
-  seroval@1.8.1: {}
+  seroval@1.9.5: {}
 
   serve-static@2.2.1:
     dependencies:
@@ -8777,11 +9073,14 @@ snapshots:
 
   tapable@2.3.3: {}
 
+  tapable@2.3.6:
+    optional: true
+
   terser-webpack-plugin@5.6.1(esbuild@0.28.1)(webpack@5.105.0(esbuild@0.28.1)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       jest-worker: 27.5.1
-      schema-utils: 4.3.3
+      schema-utils: 4.8.7(webpack@5.105.0(esbuild@0.28.1))
       terser: 5.48.0
       webpack: 5.105.0(esbuild@0.28.1)
     optionalDependencies:
@@ -8905,11 +9204,22 @@ snapshots:
       '@types/unist': 3.0.3
       unist-util-is: 6.0.1
 
+  unist-util-visit-parents@6.1.0:
+    dependencies:
+      '@types/unist': 3.0.3
+      unist-util-is: 6.0.1
+
   unist-util-visit@5.1.0:
     dependencies:
       '@types/unist': 3.0.3
       unist-util-is: 6.0.1
       unist-util-visit-parents: 6.0.2
+
+  unist-util-visit@5.2.0:
+    dependencies:
+      '@types/unist': 3.0.3
+      unist-util-is: 6.0.1
+      unist-util-visit-parents: 6.1.0
 
   universalify@2.0.1: {}
 
@@ -8943,6 +9253,13 @@ snapshots:
       browserslist: 4.28.4
       escalade: 3.2.0
       picocolors: 1.1.1
+
+  update-browserslist-db@1.4.0(browserslist@4.30.0):
+    dependencies:
+      browserslist: 4.30.0
+      escalade: 3.2.0
+      picocolors: 1.1.1
+    optional: true
 
   use-sync-external-store@1.6.0(react@19.2.7):
     dependencies:
@@ -9024,16 +9341,16 @@ snapshots:
     dependencies:
       xml-name-validator: 5.0.0
 
-  watchpack@2.5.2:
+  watchpack@2.8.1:
     dependencies:
-      graceful-fs: 4.2.11
+      graceful-fs: 4.2.12
     optional: true
 
   web-namespaces@2.0.1: {}
 
   webidl-conversions@8.0.1: {}
 
-  webpack-sources@3.5.0:
+  webpack-sources@3.8.1:
     optional: true
 
   webpack-virtual-modules@0.6.2: {}
@@ -9041,30 +9358,30 @@ snapshots:
   webpack@5.105.0(esbuild@0.28.1):
     dependencies:
       '@types/eslint-scope': 3.7.7
-      '@types/estree': 1.0.9
+      '@types/estree': 1.0.11
       '@types/json-schema': 7.0.15
       '@webassemblyjs/ast': 1.14.1
       '@webassemblyjs/wasm-edit': 1.14.1
       '@webassemblyjs/wasm-parser': 1.14.1
       acorn: 8.17.0
       acorn-import-phases: 1.0.4(acorn@8.17.0)
-      browserslist: 4.28.4
+      browserslist: 4.30.0
       chrome-trace-event: 1.0.4
-      enhanced-resolve: 5.27.0
-      es-module-lexer: 2.1.0
+      enhanced-resolve: 5.27.3
+      es-module-lexer: 2.3.2
       eslint-scope: 5.1.1
       events: 3.3.0
       glob-to-regexp: 0.4.1
-      graceful-fs: 4.2.11
+      graceful-fs: 4.2.12
       json-parse-even-better-errors: 2.3.1
       loader-runner: 4.3.2
       mime-types: 2.1.35
       neo-async: 2.6.2
-      schema-utils: 4.3.3
-      tapable: 2.3.3
+      schema-utils: 4.8.7(webpack@5.105.0(esbuild@0.28.1))
+      tapable: 2.3.6
       terser-webpack-plugin: 5.6.1(esbuild@0.28.1)(webpack@5.105.0(esbuild@0.28.1))
-      watchpack: 2.5.2
-      webpack-sources: 3.5.0
+      watchpack: 2.8.1
+      webpack-sources: 3.8.1
     transitivePeerDependencies:
       - '@minify-html/node'
       - '@swc/core'

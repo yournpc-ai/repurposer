@@ -49,6 +49,7 @@ export function framedMedia(
   const screen = document.createElement("div");
   Object.assign(screen.style, {
     position: "relative", width: "100%", height: "100%", overflow: "hidden", borderRadius: "inherit",
+    isolation: "isolate",
   });
   frameHost.append(screen);
   screen.append(media.element);
@@ -118,6 +119,12 @@ export function framedMedia(
       } else if (browser) {
         const barHeight = Math.max(24, Math.round(width * 0.028));
         frameHost.style.setProperty("--bar-height", px(barHeight));
+      } else if (frame.corner_radius > 0) {
+        const minSide = Math.min(width, height);
+        const isCircle = Math.abs(width - height) <= 1 && frame.corner_radius >= minSide / 2;
+        screen.style.clipPath = isCircle
+          ? "circle(50% at 50% 50%)"
+          : "inset(0 round " + px(Math.min(frame.corner_radius, minSide / 2)) + ")";
       }
       if (media.isCanvas) Object.assign(media.element.style, { left: px(-left), top: px(-top) });
     },

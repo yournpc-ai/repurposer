@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
+  __resetComposerModelsCacheForTests,
   resolveMediaModels,
   useComposerModels,
   type ComposerModelCatalog,
@@ -47,6 +48,8 @@ const CATALOG: ComposerModelCatalog = {
 }
 
 beforeEach(() => {
+  __resetComposerModelsCacheForTests()
+  delete (window as unknown as { rookieDesktop?: unknown }).rookieDesktop
   localStorage.clear()
   apiFetch.mockReset()
   apiFetch.mockResolvedValue({
@@ -56,6 +59,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  __resetComposerModelsCacheForTests()
+  delete (window as unknown as { rookieDesktop?: unknown }).rookieDesktop
   localStorage.clear()
 })
 
@@ -129,5 +134,95 @@ describe("useComposerModels", () => {
       voice: "speech-2.6-hd",
       image: "image-01",
     })
+  })
+
+  it("resolves and persists search model selection when exposed in catalog", async () => {
+    const withSearch: ComposerModelCatalog = {
+      ...CATALOG,
+      media: { ...CATALOG.media, search: "minimax-search" },
+      media_options: {
+        ...CATALOG.media_options,
+        search: [
+          { id: "minimax-search", label: "MiniMax Search", provider: "minimax" },
+          { id: "deepseek-search", label: "DeepSeek Search", provider: "deepseek" },
+        ],
+      },
+    }
+    apiFetch.mockResolvedValue({ ok: true, json: async () => withSearch })
+    const { result } = renderHook(() => useComposerModels())
+
+    await waitFor(() => expect(result.current.catalog).not.toBeNull())
+    expect(result.current.mediaModels?.search).toBe("minimax-search")
+
+    act(() => {
+      result.current.selectMediaModel("search", "deepseek-search")
+    })
+    expect(result.current.mediaModels?.search).toBe("deepseek-search")
+    expect(JSON.parse(localStorage.getItem("repurposer:media_models") ?? "{}")).toEqual({
+      search: "deepseek-search",
+    })
+  })
+
+  it("never flashes a persisted Desktop CLI model to cloud default while IPC/quotas load or on remount", async () => {
+    localStorage.setItem("repurposer:chat_model", "cli:agy:gemini-4-neon-high")
+    let resolveEnabled!: (list: unknown[]) => void
+    const enabledPromise = new Promise<unknown[]>((resolve) => {
+      resolveEnabled = resolve
+    })
+    // Simulate a slow `agy usage` quota probe that stays pending for seconds.
+    const slowProvidersPromise = new Promise<unknown[]>(() => {})
+    const syncDefaultModel = vi.fn().mockResolvedValue(undefined)
+
+    ;(window as unknown as { rookieDesktop?: unknown }).rookieDesktop = {
+      isDesktop: true,
+      models: {
+        listEnabled: vi.fn(() => enabledPromise),
+        listCliProviders: vi.fn(() => slowProvidersPromise),
+        onChanged: vi.fn(() => () => undefined),
+      },
+      automations: {
+        syncDefaultModel,
+      },
+    }
+
+    const observedModels: Array<string | null | undefined> = []
+    const { result, unmount } = renderHook(() => {
+      const sel = useComposerModels()
+      observedModels.push(sel.model)
+      return sel
+    })
+
+    // Cloud catalog arrives FIRST while `listEnabled()` is still pending.
+    await waitFor(() => expect(result.current.catalog).not.toBeNull())
+    expect(result.current.model).toBe("cli:agy:gemini-4-neon-high")
+    expect(result.current.localModelsLoading).toBe(true)
+    expect(observedModels).not.toContain("claude-sonnet-5.5")
+    expect(syncDefaultModel).not.toHaveBeenCalledWith("claude-sonnet-5.5")
+
+    // Fast `listEnabled()` resolves while slow `listCliProviders()` is STILL pending.
+    await act(async () => {
+      resolveEnabled([
+        {
+          id: "cli:agy:gemini-4-neon-high",
+          kind: "cli",
+          provider: "agy",
+          providerLabel: "Antigravity",
+          model: "gemini-4-neon-high",
+          label: "Gemini Neon",
+        },
+      ])
+      await enabledPromise
+    })
+
+    expect(result.current.localModelsLoading).toBe(false)
+    expect(result.current.model).toBe("cli:agy:gemini-4-neon-high")
+    expect(syncDefaultModel).toHaveBeenCalledWith("cli:agy:gemini-4-neon-high")
+
+    // Switching back to another thread remounts the hook — warm cache prevents any flash at t=0.
+    unmount()
+    const remount = renderHook(() => useComposerModels())
+    expect(remount.result.current.localModelsLoading).toBe(false)
+    expect(remount.result.current.model).toBe("cli:agy:gemini-4-neon-high")
+    expect(remount.result.current.localModels).toHaveLength(1)
   })
 })

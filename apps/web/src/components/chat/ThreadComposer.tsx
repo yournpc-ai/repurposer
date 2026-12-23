@@ -19,7 +19,6 @@ import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { ContextRing } from "@/components/composer/ContextRing"
 import { ThreadComposerBody } from "@/components/composer/ThreadComposerBody"
 import { ComposerSnowOverlay } from "@/components/composer/ComposerSnowOverlay"
-import { useDesktopShell } from "@/lib/desktop"
 import { ComposerModelPicker } from "@/components/composer/ComposerModelPicker"
 import type { useComposerModels } from "@/lib/composerModels"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
@@ -343,13 +342,12 @@ export function ThreadComposer({
     </ThreadComposerBody>
   )
 
-  const { isDesktop } = useDesktopShell()
   return (
     <ComposerFrame
       className={fileDragging ? "outline-2 outline-dashed outline-ring" : undefined}
       {...fileDropProps}
     >
-      {!isDesktop ? <ComposerSnowOverlay /> : null}
+      <ComposerSnowOverlay />
       {fileDragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
           <div className="overlay-surface flex items-center gap-2.5 rounded-2xl px-5 py-3 border border-subtle">

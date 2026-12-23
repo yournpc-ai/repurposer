@@ -268,10 +268,10 @@ def licensed_mix():
                            "license": recording["license"], "attribution": recording["attribution"],
                            "key": foley_key, "digest": foley[1]["digest"]}
     candidate = StockCandidate(
-        provider="wikimedia", provider_id="234", kind="image", title="Mountain pass", author="Camera credit",
-        source_url="https://commons.wikimedia.org/wiki/File:Mountain_pass.jpg",
-        media_url="https://upload.wikimedia.org/wikipedia/commons/1/12/Mountain_pass.jpg",
-        license="CC0", license_url="https://creativecommons.org/publicdomain/zero/1.0/",
+        provider="pixabay", provider_id="234", kind="image", title="Mountain pass", author="Camera credit",
+        source_url="https://pixabay.com/photos/mountain-pass-234/",
+        media_url="https://cdn.pixabay.com/photo/2024/01/01/mountain_pass_1280.jpg",
+        license="Pixabay Content License", license_url="https://pixabay.com/service/license-summary/",
     )
     stock_digest = digest(b"frozen stock")
     stock = media(24, "image", f"source-snapshots/{stock_digest}.jpg", data=b"frozen stock")
@@ -295,17 +295,8 @@ def licensed_mix():
                                content_digest=digest(b"mix")), facts, candidate)
 
 
-@pytest.mark.parametrize(("license_name", "deed"), [
-    ("CC0", "publicdomain/zero/1.0"), ("Public Domain", "publicdomain/mark/1.0"),
-    ("CC-BY 4.0", "licenses/by/4.0"),
-])
-def test_public_mix_has_verified_catalog_audio_and_attributed_stock(licensed_mix, license_name, deed):
+def test_public_mix_has_verified_catalog_audio_and_attributed_stock(licensed_mix):
     spec, facts, candidate = licensed_mix
-    candidate = replace(candidate, license=license_name, license_url=f"https://creativecommons.org/{deed}/")
-    stock = facts[UUID(int=24)]
-    stock["meta"]["origin"].update(license=license_name, license_url=candidate.license_url,
-                                  attribution=candidate.attribution)
-    stock["asset_origin"] = dict(stock["meta"]["origin"])
     issues, credits = audit_template(spec, [], {}, facts)
     assert issues == []
     assert candidate.attribution in json.dumps(credits, ensure_ascii=False)

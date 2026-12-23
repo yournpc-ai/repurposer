@@ -13,7 +13,7 @@ export interface FirstMessageHandoff {
   skillOption?: SkillOption
   personaId?: string
   chatModel?: string
-  mediaModels?: Record<MediaModality, string>
+  mediaModels?: Partial<Record<MediaModality, string>>
   reasoningEffort?: ReasoningEffort
   templateId?: string
   templateVersionId?: string

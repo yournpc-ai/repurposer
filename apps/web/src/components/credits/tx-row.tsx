@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Check, Copy, Film, Plus, Zap } from "@/components/ui/icons"
+import { Check, Copy, Film, Gem, Plus } from "@/components/ui/icons"
 
 import { cn } from "@/lib/utils"
 import { formatMoney } from "@/lib/payments"
@@ -132,7 +132,7 @@ function TransactionIcon({ item }: { item: WalletTransaction }) {
       ) : isExport ? (
         <Film className="size-3.5" />
       ) : (
-        <Zap className="size-3.5" />
+        <Gem className="size-3.5" />
       )}
     </span>
   )

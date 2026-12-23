@@ -251,6 +251,17 @@ def resolve_visual_layout_box(
         half = round(canvas_h / 2, 2)
         return LayoutBox(x=0.0, y=half, width=float(canvas_w), height=float(canvas_h) - half)
 
+    if layout_preset in {"pip_circle_tr", "pip_circle_tl", "pip_circle_br", "pip_circle_bl"}:
+        ratio = width_ratio if width_ratio != 0.25 else 0.28
+        side = max(48.0, round(min(canvas_w, canvas_h) * ratio, 2))
+        is_portrait = canvas_h > canvas_w
+        mx = round(canvas_w * (0.055 if is_portrait else 0.04), 2)
+        top_my = round(canvas_h * (0.115 if is_portrait else 0.055), 2)
+        bot_my = round(canvas_h * (0.24 if is_portrait else 0.065), 2)
+        x = mx if layout_preset.endswith(("tl", "bl")) else round(canvas_w - side - mx, 2)
+        y = top_my if layout_preset.endswith(("tr", "tl")) else round(canvas_h - side - bot_my, 2)
+        return LayoutBox(x=x, y=y, width=side, height=side)
+
     corner = position
     if layout_preset and layout_preset.startswith("pip_"):
         corner = layout_preset[4:]
@@ -394,6 +405,7 @@ def build_insert_visual_ops(
     playback_rate: float = 1.0,
     preserve_pitch: bool = True,
     post_process_bypass: bool = False,
+    clip_id: str | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     settings = content.settings
     rate = settings.timebase
@@ -460,6 +472,18 @@ def build_insert_visual_ops(
         media_width=source_meta.get("width"),
         media_height=source_meta.get("height"),
     )
+    origin_val = source_meta.get("origin")
+    origin_kind = origin_val.get("kind") if isinstance(origin_val, dict) else origin_val
+    is_cutout = isinstance(origin_kind, str) and origin_kind == "extract_subject"
+    is_pip_circle = isinstance(layout_preset, str) and layout_preset.startswith("pip_circle_")
+    if is_pip_circle:
+        if corner_radius is None:
+            corner_radius = 500.0
+        if border_color is None and border_width is None:
+            border_color = "#FFFFFF"
+            border_width = 4.0
+        if shadow is None:
+            shadow = "elevated"
     frame_obj: VisualFrame | None = None
     if device_frame not in (None, "none") or any(
         v is not None for v in (corner_radius, border_color, border_width, shadow, glow_color, glow_px)
@@ -473,21 +497,23 @@ def build_insert_visual_ops(
             glow_color=glow_color,
             glow_px=glow_px or 0.0,
         )
+    media_w = source_meta.get("width") or (source_meta.get("media") or {}).get("width")
+    media_h = source_meta.get("height") or (source_meta.get("media") or {}).get("height")
+    if is_pip_circle and crop is None and media_w and media_h and float(media_h) > float(media_w):
+        crop = {"x": 0.0, "y": 0.0, "width": 1.0, "height": 0.68}
     crop_obj = CropBox(**crop) if crop is not None else None
     pin_tuple = resolve_corner_pin(corner_pin, settings.width, settings.height) if corner_pin is not None else None
     transform = Transform(flip_x=flip_x, flip_y=flip_y, corner_pin=pin_tuple, z=z,
                           rotation=rotation, rotate_x=rotate_x, rotate_y=rotate_y, perspective=perspective)
-    origin_val = source_meta.get("origin")
-    origin_kind = origin_val.get("kind") if isinstance(origin_val, dict) else origin_val
     is_web_image = not is_video and bool(
         source_meta.get("web_snapshot_id")
         or source_meta.get("view_id")
         or (isinstance(origin_kind, str) and origin_kind in {"web_view", "web_capture"})
     )
-    media_w = source_meta.get("width") or (source_meta.get("media") or {}).get("width")
-    media_h = source_meta.get("height") or (source_meta.get("media") or {}).get("height")
     crop_warning: str | None = None
-    if is_web_image and fit is None and crop_obj is None and layout_preset != "fullscreen":
+    if is_cutout and fit is None:
+        resolved_fit = "contain"
+    elif is_web_image and fit is None and crop_obj is None and layout_preset != "fullscreen":
         resolved_fit = "contain"
         # Shrink/center framed card box to match screenshot natural aspect ratio so rounded border & shadow hug the UI cleanly.
         if frame_obj is not None and media_w and media_h and media_h > 0 and layout.height > 0:
@@ -522,9 +548,10 @@ def build_insert_visual_ops(
                     f"box AR={box_ar:.2f} (mismatch {mismatch:.2f}x); top/bottom or side UI headers may be cropped. "
                     "Prefer omitting fit or using fit='contain'."
                 )
-    clip_id = f"visual_{identity[:12]}"
+    clip_id = (clip_id or "").strip() or f"visual_{identity[:12]}"
     object_id = f"obj_{identity[:12]}"
     scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+    effective_muted = True if (is_cutout and is_video) else muted
 
     if not is_video and (audio_lead_seconds > 0 or audio_trail_seconds > 0):
         raise ValueError("audio_lead_seconds / audio_trail_seconds (J-Cut / L-Cut) apply only to video clips.")
@@ -537,7 +564,7 @@ def build_insert_visual_ops(
             transform=transform,
             opacity=opacity,
             gain_db=gain_db,
-            muted=muted,
+            muted=effective_muted,
             audio_lead_seconds=audio_lead_seconds,
             audio_trail_seconds=audio_trail_seconds,
             crop=crop_obj,
@@ -561,7 +588,8 @@ def build_insert_visual_ops(
             post_process_bypass=post_process_bypass,
         )
 
-    resolved_layer = "main" if layout_preset == "fullscreen" and layer == "below_captions" else layer
+    normalized_layer = "below_captions" if layer == "overlay" else layer
+    resolved_layer = "main" if layout_preset == "fullscreen" and normalized_layer == "below_captions" else normalized_layer
     # Magnetic main track: absorb +/- 2-frame rounding overlaps against existing main-track neighbors
     # instead of silently spawning a second main_2 track that breaks set_transition.
     if resolved_layer == "main":
@@ -1711,3 +1739,129 @@ async def extract_source_frames(
             for i in range(count)
         ]
     return await asyncio.to_thread(_extract_source_frames_sync, video_path, targets)
+
+
+_REVEAL_MASK_SPECS: dict[str, dict[str, Any]] = {
+    "wipe_diagonal": {"shape": "diagonal_wipe", "angle_deg": -35.0},
+    "wipe_left": {"shape": "linear_wipe", "angle_deg": 0.0},
+    "wipe_right": {"shape": "linear_wipe", "angle_deg": 180.0},
+    "iris_open": {"shape": "iris_circle", "center": (0.5, 0.5)},
+    "blinds": {"shape": "stepped_blinds", "bands": 8, "stagger": 0.35},
+}
+
+
+def apply_stage_reveal(
+    content: CompositionContent,
+    clip: Clip,
+    *,
+    enter: dict[str, Any] | None = None,
+    exit_spec: dict[str, Any] | None = None,
+) -> Clip:
+    """Compile declarative enter/exit stage transitions onto any visual or ProgramObject clip."""
+    if not enter and not exit_spec:
+        return clip
+
+    settings = content.settings
+    rate = settings.timebase
+    dur_ticks = max(1, clip.range.duration)
+    dur_s = dur_ticks / rate
+
+    def _clamped_ticks(sec: float) -> int:
+        capped = min(max(0.05, float(sec)), max(0.05, dur_s * 0.45))
+        return max(1, snap_local_ticks(capped, content, dur_ticks))
+
+    # 1. Mask-based wipe / iris / blinds reveals
+    enter_kind = enter.get("kind") if enter else None
+    exit_kind = exit_spec.get("kind") if exit_spec else None
+    mask_spec = _REVEAL_MASK_SPECS.get(enter_kind or "") or _REVEAL_MASK_SPECS.get(exit_kind or "")
+    if mask_spec is not None:
+        wipe_in_s = float(enter.get("duration_seconds", 0.35)) if enter_kind in _REVEAL_MASK_SPECS else None
+        wipe_out_s = float(exit_spec.get("duration_seconds", 0.30)) if exit_kind in _REVEAL_MASK_SPECS else None
+        angle_override = (
+            enter.get("angle_deg") if (enter and enter.get("angle_deg") is not None)
+            else (exit_spec.get("angle_deg") if exit_spec else None)
+        )
+        mask_ops, _ = build_set_mask_ops(
+            content,
+            clip,
+            shape=mask_spec["shape"],
+            center=mask_spec.get("center"),
+            angle_deg=angle_override if angle_override is not None else mask_spec.get("angle_deg"),
+            bands=mask_spec.get("bands"),
+            stagger=mask_spec.get("stagger"),
+            wipe_in_seconds=wipe_in_s,
+            wipe_out_seconds=wipe_out_s,
+        )
+        if mask_ops and isinstance(mask_ops[0], UpdateClip):
+            upd = mask_ops[0]
+            updates: dict[str, Any] = {}
+            if upd.object is not None:
+                updates["object"] = upd.object
+            if upd.animations is not None:
+                updates["animations"] = upd.animations
+            if upd.primitives is not None:
+                updates["primitives"] = upd.primitives
+            if updates:
+                clip = clip.model_copy(update=updates)
+
+    # 2. Opacity / slide_up reveals
+    op_kfs: list[Keyframe] = []
+    pos_kfs: list[Keyframe] = []
+    base_op = float(getattr(clip.object, "opacity", 1.0))
+    ease_out = EASING_PRESETS["ease_out"]
+    ease_in = EASING_PRESETS["ease_in"]
+    spring_smooth = EASING_PRESETS["spring_smooth"]
+
+    if enter_kind in {"fade", "slide_up"}:
+        in_ticks = _clamped_ticks(enter.get("duration_seconds", 0.35))
+        op_kfs.extend([
+            Keyframe(at=0, value=0.0, easing=ease_out),
+            Keyframe(at=in_ticks, value=base_op, easing=EASING_PRESETS["linear"]),
+        ])
+        if enter_kind == "slide_up":
+            pos_kfs.extend([
+                Keyframe(at=0, value=(0.0, 64.0), easing=spring_smooth),
+                Keyframe(at=in_ticks, value=(0.0, 0.0), easing=EASING_PRESETS["linear"]),
+            ])
+
+    if exit_kind in {"fade", "slide_up"}:
+        out_ticks = _clamped_ticks(exit_spec.get("duration_seconds", 0.30))
+        out_start = max(0, dur_ticks - out_ticks)
+        if not op_kfs:
+            op_kfs.append(Keyframe(at=0, value=base_op, easing=EASING_PRESETS["linear"]))
+        if op_kfs[-1].at < out_start:
+            op_kfs.append(Keyframe(at=out_start, value=base_op, easing=ease_in))
+        else:
+            op_kfs[-1] = Keyframe(at=op_kfs[-1].at, value=base_op, easing=ease_in)
+        op_kfs.append(Keyframe(at=dur_ticks, value=0.0, easing=EASING_PRESETS["linear"]))
+        if exit_kind == "slide_up":
+            if not pos_kfs:
+                pos_kfs.append(Keyframe(at=0, value=(0.0, 0.0), easing=EASING_PRESETS["linear"]))
+            if pos_kfs[-1].at < out_start:
+                pos_kfs.append(Keyframe(at=out_start, value=(0.0, 0.0), easing=ease_in))
+            pos_kfs.append(Keyframe(at=dur_ticks, value=(0.0, -48.0), easing=EASING_PRESETS["linear"]))
+
+    new_anims = list(clip.animations)
+    if op_kfs:
+        new_anims = [a for a in new_anims if a.property != "opacity"]
+        new_anims.append(
+            Animation(
+                animation_id=f"anim_rev_op_{clip.clip_id[:16]}",
+                target_object_id=clip.object.object_id,
+                property="opacity",
+                keyframes=op_kfs,
+            )
+        )
+    if pos_kfs:
+        new_anims = [a for a in new_anims if a.property != "transform.position"]
+        new_anims.append(
+            Animation(
+                animation_id=f"anim_rev_pos_{clip.clip_id[:16]}",
+                target_object_id=clip.object.object_id,
+                property="transform.position",
+                keyframes=pos_kfs,
+            )
+        )
+    if len(new_anims) != len(clip.animations) or op_kfs or pos_kfs:
+        clip = clip.model_copy(update={"animations": new_anims})
+    return clip

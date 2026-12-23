@@ -950,3 +950,54 @@ def test_intermediate_generated_visuals_hidden_below_export_but_standalone_kept(
         feedback={},
     )
     assert [b["block"]["kind"] for b in blocked["delivery"]["blocks"]] == ["image_preview"]
+
+
+def test_all_editor_tools_have_specific_labels_and_batch_image_folding():
+    import pathlib
+    import re
+    from uuid import UUID
+    from app.chat.editor import EDITOR_TOOLS
+    from app.chat.turn_projection import action_label, media_receipt
+
+    # Zero visible tools across EDITOR_TOOLS and turn_tools.py may fall back to "编辑作品".
+    internal_control = {"ask_user", "update_focus", "update_steps", "resolve_pending_question"}
+    turn_tools_src = (pathlib.Path(__file__).resolve().parents[2] / "app/chat/turn_tools.py").read_text()
+    all_tool_names = sorted((set(t.name for t in EDITOR_TOOLS) | set(re.findall(r'name="([a-z0-9_]+)"', turn_tools_src))) - internal_control)
+    for name in all_tool_names:
+        lbl = action_label(name, True)
+        assert lbl != "编辑作品", f"Tool {name} fell back to generic label"
+
+    assert action_label("search_web", True) == "搜索网页"
+    assert action_label("generate_image", True) == "生成画面"
+    assert action_label("generate_video", True) == "生成视频镜头"
+    assert action_label("insert_sfx", True) == "添加音效"
+    assert action_label("set_camera", True) == "调整镜头"
+
+    # provider_unknown receipts must project as failed (never grey completed).
+    rec = media_receipt({
+        "tool": "generate_image",
+        "media_result": {"status": "provider_unknown", "error": "The provider result needs reconciliation.", "reserved_credits": 24},
+    })
+    assert rec["status"] == "failed"
+
+    # Batched generate_image sibling receipts fold into one single aggregated row.
+    opening = message(1, 0, {}, "做个科普片", role="user", turn_state="settled")
+    act = message(2, 1, {"type": "activity", "frame": {
+        "tool_name": "generate_image", "call_id": "call_img_1", "key": "chat.activity.visualAssets", "status": "failed",
+    }})
+    r2 = message(4, 3, {
+        "editor_media": "j2", "media_job": "j2", "tool": "generate_image", "native_call_id": "call_img_1.2",
+        "media_result": {"status": "provider_unknown", "error": "The provider result needs reconciliation.", "reserved_credits": 24},
+    }, "")
+    r1 = message(3, 2, {
+        "editor_media": "j1", "media_job": "j1", "tool": "generate_image", "native_call_id": "call_img_1",
+        "sibling_receipts": [str(r2.id)],
+        "media_result": {"status": "provider_unknown", "error": "The provider result needs reconciliation.", "reserved_credits": 24},
+    }, "")
+    projected = project_turn(opening, [opening, act, r1, r2], latest=True, outputs={}, jobs={}, feedback={})
+    calls = projected["work"]["items"][0]["calls"]
+    assert len(calls) == 1
+    assert calls[0]["label"] == "批量生成画面（2 项）"
+    assert calls[0]["status"] == "failed"
+    assert calls[0]["receipt"]["reserved_credits"] == 48
+    assert calls[0]["receipt"]["failed_count"] == 2

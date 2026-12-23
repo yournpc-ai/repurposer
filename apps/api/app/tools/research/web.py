@@ -10,11 +10,21 @@ result as "this trail ran dry", not as an exception.
 precedent) must apply to these calls.
 """
 
+import asyncio
+import io
 import re
 from html.parser import HTMLParser
+from typing import Literal
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+from PIL import Image
+import structlog
+
+from app.config import settings
+from app.providers.llm.base import current_media_models
+
+logger = structlog.get_logger(__name__)
 
 DDG_HTML_URL = "https://html.duckduckgo.com/html/"
 
@@ -102,12 +112,77 @@ def _unwrap_ddg_redirect(href: str) -> str:
     return (query.get("uddg") or [href])[0]
 
 
-async def web_search(query: str, *, max_results: int = 5) -> list[dict[str, str]]:
-    """One DDG HTML search → [{title, url, snippet}]; empty on any failure.
+async def _search_minimax(query: str, *, max_results: int) -> list[dict[str, str]]:
+    if not settings.minimax_api_key:
+        return []
+    url = settings.minimax_base_url.rstrip("/") + "/coding_plan/search"
+    try:
+        async with httpx.AsyncClient(timeout=15.0, trust_env=True) as client:
+            resp = await client.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {settings.minimax_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={"q": query},
+            )
+        if resp.status_code != 200:
+            logger.warning("minimax_search_http_error", status=resp.status_code)
+            return []
+        data = resp.json()
+        organic = data.get("organic") or []
+        results: list[dict[str, str]] = []
+        for item in organic:
+            link = str(item.get("link") or item.get("url") or "").strip()
+            title = str(item.get("title") or "").strip()
+            snippet = str(item.get("snippet") or "").strip()
+            if not link.startswith("http") or _host_blocked(link):
+                continue
+            results.append({"title": title or link, "url": link, "snippet": snippet})
+            if len(results) >= max_results:
+                break
+        return results
+    except Exception as exc:
+        logger.warning("minimax_search_failed", error=type(exc).__name__)
+        return []
 
-    Ads share the result__a class (inside result--ad containers) and ride
-    duckduckgo.com/y.js redirect URLs — filtered out so the agent sees
-    organic hits only."""
+
+async def _search_deepseek(query: str, *, max_results: int) -> list[dict[str, str]]:
+    if not settings.deepseek_api_key:
+        return []
+    url = settings.deepseek_base_url.rstrip("/") + "/v1/tools/search"
+    try:
+        async with httpx.AsyncClient(timeout=15.0, trust_env=True) as client:
+            resp = await client.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {settings.deepseek_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={"query": query},
+            )
+        if resp.status_code != 200:
+            logger.warning("deepseek_search_http_error", status=resp.status_code)
+            return []
+        data = resp.json()
+        rows = data.get("results") or []
+        results: list[dict[str, str]] = []
+        for item in rows:
+            link = str(item.get("url") or item.get("link") or "").strip()
+            title = str(item.get("title") or "").strip()
+            snippet = str(item.get("summary") or item.get("snippet") or item.get("content") or "").strip()
+            if not link.startswith("http") or _host_blocked(link):
+                continue
+            results.append({"title": title or link, "url": link, "snippet": snippet})
+            if len(results) >= max_results:
+                break
+        return results
+    except Exception as exc:
+        logger.warning("deepseek_search_failed", error=type(exc).__name__)
+        return []
+
+
+async def _search_ddg(query: str, *, max_results: int) -> list[dict[str, str]]:
     try:
         async with httpx.AsyncClient(timeout=15.0, trust_env=True) as client:
             resp = await client.get(DDG_HTML_URL, params={"q": query}, headers=_HEADERS)
@@ -122,6 +197,34 @@ async def web_search(query: str, *, max_results: int = 5) -> list[dict[str, str]
         ][:max_results]
     except httpx.HTTPError:
         return []
+
+
+def _search_order(preferred: str | None = None) -> list[str]:
+    selected = preferred or (current_media_models() or {}).get("search") or ""
+    order: list[str] = []
+    if selected == "deepseek-search":
+        order.extend(["deepseek-search", "minimax-search", "duckduckgo"])
+    elif selected == "duckduckgo":
+        order.extend(["duckduckgo", "minimax-search", "deepseek-search"])
+    else:
+        order.extend(["minimax-search", "deepseek-search", "duckduckgo"])
+    return order
+
+
+async def web_search(
+    query: str, *, max_results: int = 8, provider: str | None = None
+) -> list[dict[str, str]]:
+    """Search the web via the selected search model (MiniMax / DeepSeek) with automatic fallback."""
+    runners = {
+        "minimax-search": _search_minimax,
+        "deepseek-search": _search_deepseek,
+        "duckduckgo": _search_ddg,
+    }
+    for name in _search_order(provider):
+        hits = await runners[name](query, max_results=max_results)
+        if hits:
+            return hits
+    return []
 
 
 class _TextExtractor(HTMLParser):
@@ -155,14 +258,39 @@ class _TextExtractor(HTMLParser):
         return "\n".join(line for line in lines if line)
 
 
+async def _fetch_deepseek(url: str, *, max_chars: int) -> str:
+    if not settings.deepseek_api_key:
+        return ""
+    endpoint = settings.deepseek_base_url.rstrip("/") + "/v1/tools/fetch"
+    try:
+        async with httpx.AsyncClient(timeout=20.0, trust_env=True) as client:
+            resp = await client.post(
+                endpoint,
+                headers={
+                    "Authorization": f"Bearer {settings.deepseek_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={"url": url},
+            )
+        if resp.status_code != 200:
+            return ""
+        data = resp.json()
+        content = str(data.get("content") or "").strip()
+        return content[:max_chars] if content else ""
+    except Exception:
+        return ""
+
+
 async def fetch_text(url: str, *, max_chars: int = FETCH_TEXT_CAP) -> str:
     """One page → its readable text (capped); empty on any failure.
 
-    Internal hosts refuse outright (empty) — the agent's URL picks are
-    untrusted input, and following redirects stays on (a public URL
-    redirecting inward dies at the response's final host check below)."""
+    Uses DeepSeek's clean Markdown Fetch API when configured, falling back to
+    direct HTTPS fetch + HTML stripping. Internal hosts refuse outright."""
     if _host_blocked(url):
         return ""
+    fetched = await _fetch_deepseek(url, max_chars=max_chars)
+    if fetched:
+        return fetched
     try:
         try:
             async with httpx.AsyncClient(
@@ -196,3 +324,85 @@ async def fetch_text(url: str, *, max_chars: int = FETCH_TEXT_CAP) -> str:
         return extractor.text()[:max_chars]
     except httpx.HTTPError:
         return ""
+
+
+async def screenshot_web_page(
+    url: str,
+    *,
+    viewport: Literal["desktop", "mobile"] = "desktop",
+    timeout_seconds: float = 12.0,
+) -> bytes | None:
+    """Capture one lightweight read-only viewport JPEG for visual reference.
+
+    Strictly ephemeral: never writes to DB/storage or creates a SourceSnapshot.
+    Refuses internal/private hosts via _host_blocked and routes Playwright
+    through capture._PolicyProxy. Returns None on any timeout or error.
+    """
+    if _host_blocked(url):
+        return None
+    from app.tools.research.capture import _PolicyProxy, resolve_chrome_path
+
+    chrome = resolve_chrome_path()
+    if not chrome:
+        return None
+
+    vp = (430, 932) if viewport == "mobile" else (1280, 800)
+    proxy = _PolicyProxy(
+        max_requests=min(80, settings.web_capture_max_requests),
+        max_bytes=min(12 * 1024 * 1024, settings.web_capture_max_bytes),
+    )
+    await proxy.start()
+    try:
+        from playwright.async_api import async_playwright
+
+        async with asyncio.timeout(timeout_seconds):
+            async with async_playwright() as pw:
+                args = ["--disable-gpu", "--hide-scrollbars", "--mute-audio"]
+                if settings.chrome_no_sandbox:
+                    args.append("--no-sandbox")
+                browser = await pw.chromium.launch(
+                    executable_path=chrome,
+                    headless=True,
+                    args=args,
+                    proxy={"server": f"http://127.0.0.1:{proxy.port}"},
+                )
+                try:
+                    page = await browser.new_page(
+                        viewport={"width": vp[0], "height": vp[1]},
+                        device_scale_factor=1,
+                    )
+                    await page.goto(
+                        url,
+                        wait_until="domcontentloaded",
+                        timeout=int(max(4.0, timeout_seconds - 3.0) * 1000),
+                    )
+                    await asyncio.sleep(0.8)
+                    if _host_blocked(page.url):
+                        return None
+                    raw = await page.screenshot(
+                        type="jpeg",
+                        quality=82,
+                        full_page=False,
+                        animations="disabled",
+                        caret="hide",
+                        timeout=4000,
+                    )
+                finally:
+                    await browser.close()
+        if not raw:
+            return None
+        # Bound dimensions to keep multimodal context crisp and light.
+        def _normalize_jpeg(data: bytes) -> bytes:
+            with Image.open(io.BytesIO(data)) as img:
+                rgb = img.convert("RGB")
+                rgb.thumbnail((1280, 1280))
+                buf = io.BytesIO()
+                rgb.save(buf, format="JPEG", quality=82)
+                return buf.getvalue()
+
+        return await asyncio.to_thread(_normalize_jpeg, raw)
+    except Exception as exc:
+        logger.debug("read_web_page_screenshot_failed", url=url[:160], error=type(exc).__name__)
+        return None
+    finally:
+        await proxy.stop()

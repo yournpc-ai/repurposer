@@ -216,3 +216,66 @@ test("subtitleLayer returns null when render_mode is program", () => {
     assert.equal(findActiveSubtitleCue(spec.subtitles!.cues, 1.0)?.cue_id, "c1");
   });
 });
+
+test("subtitleLayer skips frosted backdrop when background_opacity is 0 and tokenizes CJK karaoke per character", () => {
+  withMockDocument(() => {
+    const parent = createMockElement("div");
+    const spec = makeSpec({
+      style: {
+        preset: "glass",
+        font_size: 40,
+        font: { font_id: "noto-sans-sc", digest: "f".repeat(64) },
+        position: "bottom",
+        y_offset_px: 0,
+        color: "#F8FAFC",
+        highlight_color: "#F6C15E",
+        karaoke: true,
+        weight: 600,
+        line_height: 1.22,
+        letter_spacing: 0,
+        text_transform: "none",
+        secondary_line_scale: 0.76,
+        secondary_line_opacity: 0.88,
+        background: "#0C1018",
+        background_mode: "box",
+        background_opacity: 0,
+        background_padding: [26, 12],
+        background_radius: 16,
+        border: null,
+        strokes: [],
+        shadows: [],
+      },
+      cues: [
+        {
+          cue_id: "cjk1",
+          start_s: 0,
+          end_s: 2,
+          text: "你好世界",
+          words: [
+            { text: "你", start_s: 0.0, end_s: 0.5 },
+            { text: "好", start_s: 0.5, end_s: 1.0 },
+            { text: "世", start_s: 1.0, end_s: 1.5 },
+            { text: "界", start_s: 1.5, end_s: 2.0 },
+          ],
+        },
+      ],
+      render_mode: "builtin",
+    });
+
+    const layer = subtitleLayer(spec, parent as unknown as HTMLElement);
+    assert.ok(layer);
+    const root = layer.root as unknown as MockNode;
+    const plate = root.children[0] as MockNode;
+    assert.equal(plate.style.backdropFilter, undefined);
+    assert.equal(plate.style.boxShadow, undefined);
+
+    layer.draw(15); // 0.25s -> only first CJK character "你" is highlighted
+    const line1 = plate.children[0] as MockNode;
+    assert.equal(line1.children.length, 4);
+    const spans = line1.children as MockNode[];
+    assert.equal(spans[0].textContent, "你");
+    assert.equal(spans[0].style.color, "#F6C15E");
+    assert.equal(spans[1].textContent, "好");
+    assert.notEqual(spans[1].style.color, "#F6C15E");
+  });
+});

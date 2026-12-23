@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { handoffConversationBusy, notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion } from "@/lib/workbench"
+import { handoffConversationBusy, notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, transferConversationBusy } from "@/lib/workbench"
 import en from "@/lib/i18n/locales/en"
 import { ThinkingState } from "./thinking-state-clean"
 import { ProjectConversationsTree, useSidebarProjects } from "@/components/project/ProjectConversationsTree"
@@ -67,7 +67,7 @@ const FORBIDDEN_BLUE_GREEN_PATTERNS = [
 ]
 
 function TestProjectTree({ activeConversationId, projectId = "proj-1", collapsed = false }: {
-  activeConversationId: string
+  activeConversationId?: string
   projectId?: string
   collapsed?: boolean
 }) {
@@ -339,6 +339,25 @@ describe("Studio monochrome UI contract", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("keeps a brand-new running conversation pinned under Running across temporary-to-assigned id transfer before server list lands", async () => {
+    listConversationsMock.mockResolvedValueOnce([])
+    const view = render(<TestProjectTree activeConversationId={undefined} />)
+    await waitFor(() => expect(listConversationsMock).toHaveBeenCalledTimes(1))
+
+    // 1. Opening POST starts under temporary `${projectId}:__active__` key -> Running, not Idle.
+    act(() => setConversationBusy("proj-1", undefined, true))
+    expect(view.getByRole("heading", { name: "conversations.running" })).toBeTruthy()
+    expect(view.queryByRole("heading", { name: "conversations.idle" })).toBeNull()
+
+    // 2. Server assigns real conversation ID while `/conversations` refresh is still in flight -> stays Running!
+    act(() => transferConversationBusy("proj-1", undefined, "conv-new-1"))
+    expect(view.getByRole("heading", { name: "conversations.running" })).toBeTruthy()
+    expect(view.queryByRole("heading", { name: "conversations.idle" })).toBeNull()
+
+    // Cleanup local state so subsequent tests stay isolated.
+    act(() => setConversationBusy("proj-1", "conv-new-1", false, { markCompleted: false }))
   })
 
   it("defines strictly monochrome global AffectUI tokens in styles.css", () => {

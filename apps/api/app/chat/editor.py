@@ -8,6 +8,7 @@ from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID, uuid5
 
 from pydantic import AliasChoices, StringConstraints, BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import to_jsonable_python
 from sqlalchemy import func, select
 
@@ -143,12 +144,6 @@ class OnsetWindow(OnsetAnchor):
 
     @model_validator(mode="after")
     def validate_window(self):
-        if getattr(self, "lines", None) is not None and not getattr(self, "from_audio_clip_id", None):
-            raise ValueError("lines requires from_audio_clip_id.")
-        if getattr(self, "from_audio_clip_id", None):
-            if self.audio_clip_id:
-                raise ValueError("Derived captions use their recording's word times.")
-            return self
         if isinstance(self, InsertAudioArgs) and self.start_seconds is None and self.start_onset_index is None:
             if self.role == "music" or self.music_id is not None:
                 self.start_seconds = 0.0
@@ -185,12 +180,11 @@ class InsertAudioArgs(OnsetWindow):
         exclude_if=lambda value: value is None,
         description="Audio bus role ('music', 'dialogue', 'ambience', 'foley', or 'sfx'). 'music' and 'ambience' default to seamless looping and automatic ducking.",
     )
-    sfx_slug: str | None = Field(default=None, min_length=1, max_length=120, description="Permanent sample slug from search_sfx_library.")
+    sfx_slug: SkipJsonSchema[str | None] = Field(default=None, min_length=1, max_length=120)
 
     narration_alignment_id: UUID | None = Field(default=None, validation_alias=AliasChoices("narration_alignment_id", "alignment_id"), exclude_if=lambda value: value is None,
-        description="Pin this fixed READY/ALIGNED word axis and place its recording on the global dialogue track.")
-    captions: bool = Field(default=False, exclude_if=lambda value: not value,
-        description="Add word-synced captions for this aligned dialogue placement.")
+        description="Pin READY/ALIGNED word axis on global dialogue track.")
+    captions: SkipJsonSchema[bool] = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def one_audio_source(self):
@@ -210,74 +204,21 @@ class InsertAudioArgs(OnsetWindow):
             raise ValueError("Specify at most one of source_start_seconds (non-zero), start_section, or align_section_at.")
         return self
 
-    start_seconds: float | None = Field(None, ge=0, allow_inf_nan=False, description="Start on the composition timeline.")
-    source_start_seconds: float = Field(
-        default=0.0,
-        ge=0,
-        allow_inf_nan=False,
-        description="Offset inside the audio recording (seconds) to start playback from (e.g. jump directly to a BGM track's recommended groove/highlight section).",
-    )
-    start_section: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=64,
-        exclude_if=lambda v: v is None,
-        description="Jump directly to this named section from Music.meta['sections'] (returned by search_music).",
-    )
-    align_section_at: AlignSectionAtArgs | None = Field(
-        default=None,
-        exclude_if=lambda v: v is None,
-        description="Align a named BGM section onto a specific composition timeline second (server back-calculates source_start_seconds and snaps to nearest beat within 0.35s).",
-    )
-    duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False,
-                                           description="With role='music' or 'ambience' the default covers the rest of the composition, looping seamlessly as a single clip. Other roles default to the remaining recording.")
-    gain_db: float = Field(
-        default=0.0,
-        ge=-60,
-        le=12,
-        description="Relative creative trim in dB around the auto-calibrated bus baseline (default 0.0 dB is already balanced for voice/music/ambience/sfx; use ±3..6 dB only for intentional emphasis).",
-    )
-    loop: bool | None = Field(
-        default=None,
-        exclude_if=lambda v: v is None,
-        description="Seamless single-clip looping (defaults to true for music and ambience, false otherwise).",
-    )
-    pan: float = Field(
-        default=0.0,
-        ge=-1.0,
-        le=1.0,
-        allow_inf_nan=False,
-        description="Stereo pan in [-1.0 (left), 1.0 (right)], default 0.0 (center).",
-    )
-    pitch_semitones: float = Field(
-        default=0.0,
-        ge=-12.0,
-        le=12.0,
-        allow_inf_nan=False,
-        description="Pitch shift in semitones [-12, 12], default 0.0.",
-    )
-    tone: AudioTone = Field(
-        default="none",
-        description="One-knob tonal filter preset ('none', 'muffled', 'telephone', 'warm', 'crisp').",
-    )
-    duck_mode: AudioDuckMode | None = Field(
-        default=None,
-        exclude_if=lambda v: v is None,
-        description="Auto-ducking mode ('auto' or 'none'); defaults to automatic for music/ambience via four-bus-v2.",
-    )
-    playback_rate: float = Field(
-        default=1.0,
-        ge=0.25,
-        le=4.0,
-        allow_inf_nan=False,
-        description="Playback rate multiplier [0.25, 4.0], default 1.0.",
-    )
-    preserve_pitch: bool = Field(
-        default=True,
-        description="Preserve original pitch when playback_rate != 1.0 (default true).",
-    )
-    fade_in_seconds: float | None = Field(default=None, ge=0, le=10, description="Audio fade-in duration in seconds, including aligned dialogue.")
-    fade_out_seconds: float | None = Field(default=None, ge=0, le=10, description="Audio fade-out duration in seconds, including aligned dialogue.")
+    start_seconds: float | None = Field(None, ge=0, allow_inf_nan=False, description="Timeline start (s).")
+    source_start_seconds: float = Field(default=0.0, ge=0, allow_inf_nan=False, description="Source in-point (s).")
+    start_section: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda v: v is None, description="Named music section from search_music.")
+    align_section_at: AlignSectionAtArgs | None = Field(default=None, exclude_if=lambda v: v is None, description="Land a named BGM section on a timeline second (auto beat-snapped).")
+    duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False, description="Defaults to rest of composition for music/ambience (looping), else remaining recording.")
+    gain_db: float = Field(default=0.0, ge=-60, le=12, description="Creative trim in dB around four-bus auto-calibrated 0.0 dB baseline.")
+    loop: bool | None = Field(default=None, exclude_if=lambda v: v is None, description="Seamless loop (defaults true for music/ambience).")
+    pan: float = Field(default=0.0, ge=-1.0, le=1.0, allow_inf_nan=False, description="Stereo pan [-1 left, 1 right].")
+    pitch_semitones: float = Field(default=0.0, ge=-12.0, le=12.0, allow_inf_nan=False)
+    tone: AudioTone = Field(default="none", description="Tonal preset: none, muffled, telephone, warm, crisp.")
+    duck_mode: AudioDuckMode | None = Field(default=None, exclude_if=lambda v: v is None, description="'auto' (default for music/ambience) or 'none'.")
+    playback_rate: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False)
+    preserve_pitch: bool = Field(default=True)
+    fade_in_seconds: float | None = Field(default=None, ge=0, le=10)
+    fade_out_seconds: float | None = Field(default=None, ge=0, le=10)
 
 
 class CropBoxArg(BaseModel):
@@ -296,12 +237,67 @@ VisualLayoutPreset = Literal[
     "pip_top_left",
     "pip_bottom_right",
     "pip_bottom_left",
+    "pip_circle_tr",
+    "pip_circle_tl",
+    "pip_circle_br",
+    "pip_circle_bl",
     "split_left",
     "split_right",
     "split_top",
     "split_bottom",
     "custom",
 ]
+
+
+class StageRevealArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["wipe_diagonal", "wipe_left", "wipe_right", "iris_open", "blinds", "fade", "slide_up"] = Field(
+        description="Declarative entrance/exit transition compiled deterministically onto this visual or program clip."
+    )
+    duration_seconds: float = Field(default=0.35, gt=0.05, le=3.0, allow_inf_nan=False)
+    angle_deg: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False)
+
+
+class SequenceTransitionArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: TransitionKind = "crossfade"
+    duration_s: float = Field(default=0.35, gt=0.05, le=2.0, allow_inf_nan=False)
+
+
+class SequenceSegmentArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clip_id: str | None = Field(
+        default=None, min_length=1, max_length=64, exclude_if=lambda v: v is None,
+        description="Optional semantic clip_id (usable in the same turn by set_mask/set_transition/animate_object).",
+    )
+    source_id: UUID = Field(description="Fixed project video or image snapshot ID.")
+    in_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False, description="Source in-point in seconds (video).")
+    out_s: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Source out-point in seconds (video).")
+    duration_s: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Explicit clip duration in seconds (for still images).")
+    scale: float = Field(default=1.0, ge=0.5, le=3.0, allow_inf_nan=False, description="Same-camera punch-in scale (e.g. 1.0 / 1.10 / 1.22); L1 auto-compensates eye-line Y.")
+    speed: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False, description="Playback speed multiplier.")
+    muted: bool = Field(default=False, description="Keep original speech/audio by default (false).")
+    gain_db: float = Field(default=0.0, ge=-60.0, le=12.0, allow_inf_nan=False)
+    j_cut_s: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="J-Cut: start this segment's audio up to 5s before the visual cut.")
+    l_cut_s: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="L-Cut: trail this segment's audio up to 5s past the visual cut.")
+    transition_in: SequenceTransitionArg | None = Field(default=None, description="Optional centered transition from the preceding segment.")
+
+    @model_validator(mode="after")
+    def _valid_window(self):
+        if self.out_s is not None and self.out_s <= self.in_s:
+            raise ValueError("out_s must exceed in_s.")
+        return self
+
+
+class SetSequenceArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    segments: list[SequenceSegmentArg] = Field(min_length=1, max_length=64, description="Ordered kept footage segments packed gaplessly onto the main visual track.")
+    snap_to_valleys: bool = Field(
+        default=False,
+        description="When true, guard video in_s/out_s against mid-word cuts using measured ASR word boundaries (45ms head / 70ms tail buffer).",
+    )
+    start_seconds: float = Field(default=0.0, ge=0.0, allow_inf_nan=False, description="Timeline start offset in seconds (default 0.0).")
+    replace_main: bool = Field(default=True, description="Replace existing main-track clips idempotently while keeping overlays, music, SFX, and subtitles.")
 
 
 class _ParentLayer(BaseModel):
@@ -335,7 +331,7 @@ _BlurAmount = Annotated[float, Field(ge=0, le=1, description="Velocity blur duri
 
 class InsertProgramArgs(ProgramArgs):
     z: float | None = Field(default=None, ge=-10000.0, le=10000.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional 3D stage depth offset in px (+ closer to camera, - further back; enables true preserve-3d parallax).")
-    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional 2D Gaussian blur in px (0..60) over this entire layer (animatable via filter.blur). Blurs every pixel in the layer—including any subject still in the frame—with no background inpainting.")
     rotate_x: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Pitch in degrees. Mutually exclusive with corner_pin.")
     rotate_y: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Yaw in degrees. Mutually exclusive with corner_pin.")
     perspective: float | None = Field(default=None, ge=200, le=5000, exclude_if=lambda v: v is None, description="Perspective distance in px.")
@@ -345,6 +341,8 @@ class InsertProgramArgs(ProgramArgs):
         description="Optional 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized [-1, 2], '25%', or '320px'. Mutually exclusive with non-zero rotate_x/rotate_y.",
     )
     clear_corner_pin: bool = Field(default=False, exclude_if=lambda v: not v)
+    enter: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative entrance reveal (wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
+    exit: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative exit reveal (wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
 
     @model_validator(mode="after")
     def _check_program_3d(self):
@@ -358,6 +356,7 @@ class InsertProgramArgs(ProgramArgs):
 
 
 class InlineMaskArg(BaseModel):
+    """Inline mask spec (same fields as set_mask)."""
     model_config = ConfigDict(extra="forbid")
     shape: Literal[
         "rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "matte",
@@ -371,13 +370,13 @@ class InlineMaskArg(BaseModel):
     feather_px: float | None = Field(default=None, ge=0.0, le=400.0, allow_inf_nan=False)
     invert: bool | None = None
     points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32)
-    to_points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32, description="Optional target polygon vertices for smooth vertex-to-vertex morphing driven by mask.progress.")
-    bands: int | None = Field(default=None, ge=1, le=256, description="Band count for shape='stepped_blinds'.")
-    stagger: float | None = Field(default=None, ge=0.0, lt=1.0, allow_inf_nan=False, description="Per-band stagger [0..1) for shape='stepped_blinds'.")
-    from_path: str | None = Field(default=None, min_length=1, max_length=16384, description="Start SVG path in clip pixels for shape='svg_path_morph'.")
-    to_path: str | None = Field(default=None, min_length=1, max_length=16384, description="End SVG path in clip pixels for shape='svg_path_morph'.")
-    matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Required when shape='matte': visual clip_id used as AE Track Matte source (auto-hidden from direct stage).")
-    matte_mode: MatteMode | None = Field(default=None, description="Matte channel when shape='matte': 'alpha', 'luma', or 'alpha_inverted'.")
+    to_points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32)
+    bands: int | None = Field(default=None, ge=1, le=256)
+    stagger: float | None = Field(default=None, ge=0.0, lt=1.0, allow_inf_nan=False)
+    from_path: str | None = Field(default=None, min_length=1, max_length=16384)
+    to_path: str | None = Field(default=None, min_length=1, max_length=16384)
+    matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Track matte source clip_id (shape='matte').")
+    matte_mode: MatteMode | None = None
     wipe_in_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
     wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
 
@@ -395,6 +394,10 @@ _Tracking = Annotated[float | None, Field(
 class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     velocity_blur: _BlurAmount | None = None
     model_config = ConfigDict(extra="forbid")
+    clip_id: str | None = Field(
+        default=None, min_length=1, max_length=64, exclude_if=lambda v: v is None,
+        description="Optional semantic clip_id when creating (usable in the same turn by set_mask/set_transition/animate_object/parent_clip_id).",
+    )
     source_id: UUID | None = Field(default=None, description="An owned project or library visual snapshot.")
     asset_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None, description="An owned library or project image/video asset.")
 
@@ -404,14 +407,13 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
             raise ValueError("Select exactly one asset_id or source_id.")
         return self
 
-    start_seconds: float | None = Field(None, ge=0, allow_inf_nan=False, description="Inclusive composition time.")
+    start_seconds: float | None = Field(None, ge=0, allow_inf_nan=False, description="Inclusive composition time. Offset 0.2–0.4s across speech boundaries on overlays for J/L-cut overlaps.")
     end_seconds: float | None = Field(None, gt=0, allow_inf_nan=False, description="Exclusive composition time (for videos, derived from source window / playback_rate if omitted or matched).")
-    position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
-    width_ratio: float = Field(default=0.25, gt=0.05, le=1, allow_inf_nan=False,
-                               description="PiP width as a fraction of canvas width when box is omitted. Preserves media proportions.")
+    position: SkipJsonSchema[Literal["top_left", "top_right", "bottom_left", "bottom_right"]] = "top_right"
+    width_ratio: SkipJsonSchema[float] = Field(default=0.25, gt=0.05, le=1, allow_inf_nan=False)
     layout_preset: VisualLayoutPreset | None = Field(
         default=None,
-        description="Layout preset: fullscreen, pip_top_right/left, pip_bottom_right/left, split_left/right/top/bottom, or custom.",
+        description="Layout preset: fullscreen, pip_circle_tr/tl/br/bl (exact pixel square circle with head-shoulder crop & subtle ring), pip_top_right/left, pip_bottom_right/left, split_left/right/top/bottom, or custom.",
     )
     box: CanvasBoxArg | None = Field(default=None, description="Canvas px or explicit '%' strings. Overrides layout_preset.")
     fit: Literal["cover", "contain"] | None = None
@@ -439,18 +441,20 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     flip_x: bool = False
     flip_y: bool = False
     rotation: float = Field(default=0.0, ge=-360.0, le=360.0, allow_inf_nan=False, description="Static transform rotation in degrees.")
-    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional 2D Gaussian blur in px (0..60) over this entire layer (animatable via filter.blur). Blurs every pixel in the layer—including any subject still in the frame—with no background inpainting.")
     opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
-    layer: Literal["above_main", "below_captions", "top"] = "below_captions"
-    source_start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Video source in-point in seconds. Defaults to zero with end_onset_index.")
+    layer: Literal["main", "overlay", "above_main", "below_captions", "top"] = "below_captions"
+    source_start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Video source in-point in seconds. Auto-defaults to 0.0 on extract_subject cutouts.")
     source_end_seconds: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Video source out-point in seconds. Omit when end_onset_index determines the source duration.")
-    muted: bool = Field(default=True, description="For video overlays: mute embedded audio by default.")
+    muted: bool = Field(default=True, description="For video overlays: mute embedded audio by default (always muted on extract_subject cutouts).")
     gain_db: float = Field(default=0.0, ge=-60.0, le=12.0, allow_inf_nan=False)
-    audio_lead_seconds: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="J-Cut: start this video clip's audio up to 5s before the visual cut.")
-    audio_trail_seconds: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="L-Cut: trail this video clip's audio up to 5s past the visual cut.")
+    audio_lead_seconds: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="J-Cut on synced-audio video cuts: start this clip's audio up to 5s before the visual cut.")
+    audio_trail_seconds: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="L-Cut on synced-audio video cuts: trail this clip's audio up to 5s past the visual cut.")
     playback_rate: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False)
     preserve_pitch: bool = True
-    mask: InlineMaskArg | None = Field(default=None, description="Optional inline geometric mask applied on insert.")
+    enter: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative entrance reveal (wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
+    exit: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative exit reveal (wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
+    mask: SkipJsonSchema[InlineMaskArg | None] = Field(default=None)
     motion_preset: MotionPresetId | None = Field(default=None, description=MOTION_PRESET_DESCRIPTION)
     motion_intensity: float = Field(default=1.0, ge=0.2, le=2.0, allow_inf_nan=False)
     color_grade: ColorGradePresetId | None = Field(default=None, description="Optional inline color grade preset applied on insert.")
@@ -497,7 +501,7 @@ class UpdateVisualArgs(BaseModel):
     x: float | None = Field(default=None, allow_inf_nan=False, description="Static transform X offset in canvas px.")
     y: float | None = Field(default=None, allow_inf_nan=False, description="Static transform Y offset in canvas px.")
     z: float | None = Field(default=None, ge=-10000.0, le=10000.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Static transform Z depth offset in px (+ closer, - further back in 3D space).")
-    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional Gaussian focus blur in px (0..60); animatable via animate_object(property='filter.blur') for cinematic rack-focus.")
+    blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional 2D Gaussian blur in px (0..60) over this entire layer (animatable via filter.blur). Blurs every pixel in the layer—including any subject still in the frame—with no background inpainting.")
     scale: float | None = Field(default=None, gt=0.0, le=20.0, allow_inf_nan=False, description="Static transform scale multiplier (1.0 = original).")
     rotation: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False, description="Static transform rotation in degrees.")
     flip_x: bool | None = None
@@ -619,8 +623,30 @@ class SetCameraArgs(BaseModel):
         return self
 
 
+_RETIRED_ANIMATABLE_PROPS = frozenset({
+    "text.color",
+    "text.stroke_color",
+    "text.font_size",
+    "text.letter_spacing",
+    "path.reveal",
+})
+
+
+def _prune_retired_animatable_props(schema: dict[str, Any]) -> None:
+    """Exclude retired TextObject/ShapeObject animatable properties from LLM tool schemas."""
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return
+    prop_schema = props.get("property")
+    if not isinstance(prop_schema, dict):
+        return
+    for branch in [prop_schema, *(prop_schema.get("anyOf") or [])]:
+        if isinstance(branch, dict) and isinstance(branch.get("enum"), list):
+            branch["enum"] = [v for v in branch["enum"] if v not in _RETIRED_ANIMATABLE_PROPS]
+
+
 class AnimateObjectArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_prune_retired_animatable_props)
     clip_id: str | None = Field(default=None, min_length=1, max_length=64)
     clip_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(
         default=None, min_length=2, max_length=32, description="Ordered visual or audio targets instead of clip_id.")
@@ -679,27 +705,27 @@ class SetMaskArgs(BaseModel):
         "rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "matte",
         "stepped_blinds", "diagonal_wipe", "iris_circle", "inset_pill", "svg_path_morph", "none",
     ] = Field(description=(
-        "Spotlight a detail with iris_circle, inset_pill, circle, ellipse, rect or pill. "
-        "Reveal motion cleanly (instead of plain opacity fades) with diagonal_wipe, linear_wipe, iris_circle or stepped_blinds + wipe_in_seconds (auto-generates mask.progress keyframes). "
-        "Cut through another layer with a text or object matte. Morph with polygon or svg_path_morph. Clear with none."
+        "Geometric spotlight (iris_circle, inset_pill, circle, ellipse, rect, pill), animated reveal "
+        "(diagonal_wipe, linear_wipe, iris_circle, stepped_blinds + wipe_in_seconds), cross-layer Track Matte "
+        "(matte + matte_clip_id), morph (polygon+to_points, svg_path_morph), or clear (none)."
     ))
-    center: tuple[float, float] | None = Field(default=None, description="Normalized [x, y] center inside this clip's own layout box (0.5, 0.5 = box center).")
-    size: tuple[float, float] | None = Field(default=None, description="Normalized [w, h] mask size relative to this clip's own layout box in [0.0, 2.0]. For circular portrait PiP, shrink the clip box first and use corner_radius=500 or center=[0.5,0.5], size=[1.0,1.0]—never punch a small circle hole in a fullscreen video.")
+    center: tuple[float, float] | None = Field(default=None, description="Normalized [x, y] inside clip box (0.5, 0.5 = center).")
+    size: tuple[float, float] | None = Field(default=None, description="Normalized [w, h] in [0..2] relative to clip box. For circular PiP, shrink box first and use corner_radius=500 or size=[1,1].")
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
     angle_deg: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False)
     progress: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     feather_px: float | None = Field(default=None, ge=0.0, le=400.0, allow_inf_nan=False)
     invert: bool | None = None
     points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32)
-    to_points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32, description="Optional target polygon vertices for smooth vertex-to-vertex morphing driven by mask.progress (or wipe_in_seconds).")
-    bands: int | None = Field(default=None, ge=1, le=256, description="Number of venetian strips for shape='stepped_blinds'.")
-    stagger: float | None = Field(default=None, ge=0.0, lt=1.0, allow_inf_nan=False, description="Per-band stagger [0..1) for shape='stepped_blinds'.")
-    from_path: str | None = Field(default=None, min_length=1, max_length=16384, description="Start SVG path in clip pixels for shape='svg_path_morph'.")
-    to_path: str | None = Field(default=None, min_length=1, max_length=16384, description="End SVG path in clip pixels for shape='svg_path_morph'.")
-    matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Required when shape='matte': another visual clip_id (e.g. bold title text or shape) used as an AE Track Matte.")
-    matte_mode: MatteMode | None = Field(default=None, description="Matte channel when shape='matte': 'alpha', 'luma', or 'alpha_inverted'.")
-    wipe_in_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False, description="Auto-compile mask.progress 0->1 wipe-in keyframes.")
-    wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False, description="Auto-compile mask.progress 1->0 wipe-out keyframes.")
+    to_points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32, description="Target polygon vertices for mask.progress morph.")
+    bands: int | None = Field(default=None, ge=1, le=256)
+    stagger: float | None = Field(default=None, ge=0.0, lt=1.0, allow_inf_nan=False)
+    from_path: str | None = Field(default=None, min_length=1, max_length=16384, description="Start SVG path in clip px (svg_path_morph).")
+    to_path: str | None = Field(default=None, min_length=1, max_length=16384, description="End SVG path in clip px (svg_path_morph).")
+    matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Required for shape='matte': visual/ProgramObject clip_id used as Track Matte (auto-hidden).")
+    matte_mode: MatteMode | None = Field(default=None, description="'alpha', 'luma', or 'alpha_inverted'.")
+    wipe_in_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False, description="Auto-compile mask.progress 0->1.")
+    wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False, description="Auto-compile mask.progress 1->0.")
 
 
 class ChromaKeyArg(BaseModel):
@@ -828,12 +854,20 @@ class ExtractFrameArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_id: UUID | None = Field(default=None, description="Fixed video snapshot ID.")
     clip_id: str | None = Field(default=None, min_length=1, max_length=128, description="Video clip ID whose underlying source to sample.")
-    at_seconds: float = Field(ge=0.0, allow_inf_nan=False, description="Exact source timestamp in seconds to freeze into a reusable PNG snapshot.")
+    at_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Single source timestamp in seconds to freeze into a reusable PNG snapshot.")
+    timestamps_seconds: list[Annotated[float, Field(ge=0.0, allow_inf_nan=False)]] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=8,
+        description="Batch mode: 1–8 source timestamps in seconds to freeze concurrently in one call (mutually exclusive with at_seconds). Prefer this over multiple extract_frame calls.",
+    )
 
     @model_validator(mode="after")
     def _one_source(self):
         if (self.source_id is None) == (self.clip_id is None):
             raise ValueError("Specify exactly one source_id or clip_id.")
+        if (self.at_seconds is None) == (self.timestamps_seconds is None):
+            raise ValueError("Specify either at_seconds or timestamps_seconds, not both.")
         return self
 
 
@@ -1164,43 +1198,18 @@ class ExtractSubjectArgs(BaseModel):
         default=None,
         min_length=1,
         max_length=MAX_EXTRACT_SUBJECT_BATCH,
-        description=f"Optional batch of 1..{MAX_EXTRACT_SUBJECT_BATCH} foreground extraction requests to run locally for zero credits. When provided, omit top-level source_id/clip_id.",
+        description=f"Batch of 1..{MAX_EXTRACT_SUBJECT_BATCH} extractions (omit top-level fields when using items).",
     )
-    source_id: UUID | None = Field(default=None, description="Fixed image or video snapshot (single-item mode).")
-    clip_id: str | None = Field(default=None, min_length=1, max_length=128,
-                                description="Visual clip whose underlying source to extract (single-item mode).")
-    at_seconds: float | None = Field(
-        default=None, ge=0.0, allow_inf_nan=False,
-        description="Optional single timestamp (video only) to extract one crisp still-frame transparent PNG or silhouette without processing the full video.",
-    )
-    start_seconds: float | None = Field(
-        default=None, ge=0.0, allow_inf_nan=False,
-        description="Optional source start second for extracting only a short window (video only).",
-    )
-    end_seconds: float | None = Field(
-        default=None, gt=0.0, allow_inf_nan=False,
-        description="Optional exclusive source end second for window extraction (video only).",
-    )
-    subject_mode: Literal["auto", "portrait", "object"] = Field(
-        default="auto",
-        description="'auto' (default): tries portrait matting first and automatically falls back to general salient object segmentation for non-human items; 'portrait': strictly isolate human portraits/hair; 'object': isolate any salient object (products, hardware, cups, vehicles, buildings, animals, collage props).",
-    )
-    output_style: Literal["alpha", "silhouette"] = Field(
-        default="alpha",
-        description="'alpha': transparent foreground cutout; 'silhouette': solid color subject silhouette (ideal for freeze-frame teasers).",
-    )
-    silhouette_color: str = Field(
-        default="#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$",
-        description="Fill color for output_style='silhouette' (or outline color when outline_px > 0).",
-    )
-    outline_px: int = Field(
-        default=0, ge=0, le=32,
-        description="Optional crisp sticker/cutout outline thickness in pixels.",
-    )
-    tight_crop: bool = Field(
-        default=False,
-        description="For still PNG cutouts or silhouettes, tightly crop the output to the isolated subject's alpha bounding box (+margin) so small or off-center subjects center and scale cleanly on canvas.",
-    )
+    source_id: UUID | None = Field(default=None, description="Single-item mode: see ExtractSubjectItem.")
+    clip_id: str | None = Field(default=None, min_length=1, max_length=128)
+    at_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    end_seconds: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+    subject_mode: Literal["auto", "portrait", "object"] = "auto"
+    output_style: Literal["alpha", "silhouette"] = "alpha"
+    silhouette_color: str = Field(default="#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
+    outline_px: int = Field(default=0, ge=0, le=32)
+    tight_crop: bool = False
 
     @model_validator(mode="after")
     def validate_single_or_batch(self):
@@ -1481,22 +1490,16 @@ _TRANSITION_DESCRIPTION = (
 
 class TransitionPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    from_clip_id: str = Field(min_length=1, max_length=64, description="Outgoing clip_id on the visual track.")
-    to_clip_id: str = Field(min_length=1, max_length=64, description="Adjacent incoming clip_id on the same visual track.")
-    kind: TransitionKind = Field(
-        default="crossfade",
-        description=_TRANSITION_DESCRIPTION,
-    )
-    duration_seconds: float = Field(
-        default=0.4, ge=0.1, le=2.0, allow_inf_nan=False,
-        description="Centered transition overlap duration in seconds (typically 0.35-0.5s).",
-    )
+    from_clip_id: str = Field(min_length=1, max_length=64, description="Outgoing visual clip_id.")
+    to_clip_id: str = Field(min_length=1, max_length=64, description="Incoming visual clip_id meeting from_clip_id at the cut (same or cross visual track).")
+    kind: TransitionKind = Field(default="crossfade", description="Transition kind.")
+    duration_seconds: float = Field(default=0.4, ge=0.1, le=2.0, allow_inf_nan=False)
 
 
 class SetTransitionArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    from_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Outgoing visual clip_id (may be on a different visual track from to_clip_id as long as they meet at the cut).")
-    to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Adjacent incoming visual clip_id meeting from_clip_id at the cut.")
+    from_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Outgoing visual clip_id (same or cross visual track as long as clips meet at the cut).")
+    to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Incoming visual clip_id meeting from_clip_id at the cut.")
     kind: TransitionKind = Field(
         default="crossfade",
         description=_TRANSITION_DESCRIPTION,
@@ -1525,8 +1528,8 @@ class PreviewArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ranges: list[PreviewWindow] | None = Field(default=None, min_length=1,
         description="Omit to watch the entire saved film (recommended before export). Supply a 1–4s window to inspect fast motion at native full frame rate (1280px), or when the user asks to play an excerpt in Chat.")
-    inspect_seconds: list[float] | None = Field(default=None, min_length=1, max_length=4,
-        description="Exact timeline timestamps (1–4 seconds) to capture as crisp 1280px individual microscope frames without re-encoding full MP4 (ideal for checking rigid collisions, typography edges, or dense charts).")
+    inspect_seconds: list[float] | None = Field(default=None, min_length=1, max_length=6,
+        description="Exact timeline timestamps (1–6 seconds) to capture as crisp 1280px individual microscope frames without re-encoding full MP4 (ideal for checking rigid collisions, typography edges, or dense charts).")
     emit_clip: bool = Field(default=False, description="Publish playable MP4 in Chat when the user asks for inline playback.")
 
 
@@ -1909,13 +1912,18 @@ EDITOR_TOOLS = (
         ExportVideoArgs, "exportVideo",
     ),
     _editor_tool(
+        "set_sequence",
+        "Assemble a continuous primary footage storyline (talking-head cuts, interviews, Vlogs, documentary A-roll) onto the main visual track in one atomic call. Compiles kept source segments gaplessly with optional word-boundary breath guard (snap_to_valleys), automatic eye-line Y compensation on same-camera scale punch-ins, native J/L-cut overlaps (j_cut_s/l_cut_s), and cut transitions, returning an exact source_s -> timeline_s map for zero-math overlay alignment. Skip for pure 2D/3D/motion-graphics films without a continuous footage spine; layer evidence stages via insert_program, circular PiP/B-roll/cutouts via insert_visual, and captions via set_subtitles.",
+        SetSequenceArgs, "setSequence",
+    ),
+    _editor_tool(
         "insert_program",
-        "Create or replace a unified HTML stage clip (DOM/CSS/CSS 3D/Tailwind v4 @theme/inline <svg>/d3/rough/<canvas> 2D/WebGL Three.js with ctx.libs.THREE, ctx.libs.RoomEnvironment, ctx.getThreeRenderer, ctx.createStudioEnv) in place — either a full-canvas scene stage (omit layout) or a clickable local component (layout in canvas px or '%', optional parent_clip_id). Supports asset_ids and frame-synced video_slots / <div data-video-slot>. Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update in place.",
+        "Create or replace a unified HTML/2D/3D stage clip in place — full-canvas scene stage or clickable local component (layout in px or '%', optional parent_clip_id, optional enter/exit declarative reveal). Supports auto-bound asset_ids and frame-synced video_slots / <div data-video-slot>. Pass a semantic clip_id to enable same-turn set_mask/set_transition/animate_object, or pass an existing clip_id / matching layer+window (±2f) to update in place. Offset start/end 0.2–0.4s across speech cuts for J/L-cut overlaps.",
         TrackEdit[InsertProgramArgs], "insertProgram",
     ),
     _editor_tool(
         "insert_visual",
-        "Place a fixed project image OR video snapshot for a timeline window (PiP/split/fullscreen/custom box, crop, rounded corners/border/shadow/device_frame/glow_color+glow_px, blend_mode, flip, 3D rotate_x/rotate_y or corner_pin, playback_rate, post_process_bypass, plus optional inline mask, motion_preset, color_grade).",
+        "Place a fixed project image or video snapshot on main/overlay/top layers (fullscreen, pip_circle_tr/tl/br/bl, pip/split/custom box, crop, borders/device_frame/glow, 3D rotate/corner_pin, optional enter/exit reveal, inline mask, motion_preset, color_grade, and J/L-cut audio_lead/trail_seconds on synced-audio video). Auto-defaults fit='contain', muted=true, and source_start=0.0 on extract_subject cutouts. Pass a semantic clip_id for same-turn set_mask/set_transition/animate_object.",
         TrackEdit[InsertVisualArgs], "insertVisual",
     ),
     _editor_tool(
@@ -1980,7 +1988,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_audio",
-        "Place audio from a fixed audio/video snapshot, library music_id, or sfx_slug. role='music' and role='ambience' default to seamless single-clip looping with automatic ducking. Supports declarative start_section / align_section_at for BGM choreography, plus pan, pitch_semitones, tone, duck_mode, playback_rate, and preserve_pitch.",
+        "Place continuous audio tracks (role='dialogue', 'music', or 'ambience') from a fixed snapshot or library music_id. 'music' and 'ambience' default to seamless looping and automatic four-bus ducking (gain_db=0 baseline), with start_section / align_section_at choreography. Use insert_sfx for discrete SFX/Foley cues.",
         TrackEdit[InsertAudioArgs], "insertAudio",
     ),
     _editor_tool(
@@ -2010,17 +2018,17 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_transition",
-        "Add or update centered transitions (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice) between adjacent clips on the same visual track.",
+        "Add or update centered transitions (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice) between two clips meeting at a cut (same or cross visual track). For overlay stage entrances/exits without an outgoing clip, use enter/exit on insert_program or insert_visual.",
         SetTransitionArgs, "setTransition",
     ),
     _editor_tool(
         "extract_frame",
-        "Freeze one exact timestamp from a video snapshot or clip into a reusable, zero-credit PNG snapshot in the library (for freeze-frame teasers, still plates, silhouettes, or WebGL programs).",
+        "Freeze one timestamp (at_seconds) or a batch of 1–8 timestamps (timestamps_seconds=[...]) from a video snapshot or clip into reusable, zero-credit PNG snapshots in the project asset library (for style frames, freeze-frame teasers, still plates, or WebGL programs).",
         ExtractFrameArgs, "extractFrame",
     ),
     _editor_tool(
         "extract_subject",
-        "Extract foreground portraits OR general objects (products, hardware, cups, props, animals, vehicles) locally for zero credits and report normalized subject_bbox (supports single flat args or batch items[1..16]). Use subject_mode='auto' (default), 'portrait', or 'object'; pass at_seconds on video for a single crisp still PNG, start_seconds/end_seconds for a video window, tight_crop=true on still PNGs to trim empty margins, or output_style='silhouette' (+ silhouette_color / outline_px) for solid teasers or die-cut sticker outlines. Extracted video WebMs always start at their own 0.0s (pass source_start_seconds=0.0 in insert_visual), use fit='contain', and omit border_width/corner_radius.",
+        "Zero-credit local foreground cutout (MODNet portrait / IS-Net salient object, single or batch items[1..16]) returning alpha PNG (at_seconds, ideal for break-frame style frames or freeze callouts) or silent WebM starting at 0.0s (start_seconds/end_seconds, auto-handled as 0.0s/muted/contain by insert_visual), plus subject_bbox. Supports tight_crop=true and output_style='silhouette' (+ silhouette_color/outline_px). Physical boundary: no background inpainting; soft hair/glasses retain slight original-bg spill, so composite over matching-exposure footage or graphic stages.",
         ExtractSubjectArgs, "extractSubject",
     ),
     _editor_tool(
@@ -2035,12 +2043,22 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "generate_image",
-        f"Generate up to {MAX_SHOTS_PER_BATCH} still images in one batch. Saves reusable image assets and fixed sources.",
+        (
+            f"Generate up to {MAX_SHOTS_PER_BATCH} still pixel plates in one batch. "
+            "Excels at photoreal photography, tactile handcrafted/macro textures, organic characters, and atmospheric environments where code primitives look synthetic; "
+            "keep exact text/numbers on deterministic insert_program or set_subtitles layers rather than baking text into generated pixels. "
+            "Saves reusable image assets and fixed sources."
+        ),
         GenerateImageArgs, "visualAssets",
     ),
     _editor_tool(
         "generate_video",
-        f"Generate up to {MAX_SHOTS_PER_BATCH} 5–6 second video shots in one batch with optional first and last frames. Returns reusable library sources.",
+        (
+            f"Generate up to {MAX_SHOTS_PER_BATCH} 5–6 second video plates in one batch with optional first and last frames. "
+            "Post-approval production only (not available during pre-approval style-frame prep — use generate_image for pre-approval still plates). "
+            "Excels at organic motion, cinematic live-action/macro lighting, and physical world shots; overlay exact copy/UI via deterministic insert_program or set_subtitles. "
+            "Returns reusable library sources."
+        ),
         GenerateVideoArgs, "generateVideo",
     ),
     _editor_tool(
@@ -2109,7 +2127,7 @@ WRITE_TOOLS = {
     t.name: t
     for t in EDITOR_TOOLS
     if t.name == "remove_clip" or (issubclass(t.params_model, TrackEdit) and t.name != "insert_sfx") or t.params_model in (
-        TrimClipArgs, MoveClipArgs, ConfigureTimelineArgs, SetSubtitlesArgs, SetTransitionArgs, SetCameraArgs, SetPostProcessArgs, InsertBurstMontageArgs,
+        TrimClipArgs, MoveClipArgs, ConfigureTimelineArgs, SetSequenceArgs, SetSubtitlesArgs, SetTransitionArgs, SetCameraArgs, SetPostProcessArgs, InsertBurstMontageArgs,
     )
 }
 
@@ -2483,8 +2501,12 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         from app.editing.revisions import fixed_visual_ops
 
         source = await _track_insert_source(db, project, args, sources)
+        src_origin = (source.meta or {}).get("origin")
+        is_cutout_source = (src_origin.get("kind") if isinstance(src_origin, dict) else src_origin) == "extract_subject"
         has_advanced = any([
             source.kind == "video",
+            is_cutout_source,
+            args.clip_id is not None,
             args.layout_preset is not None,
             args.box is not None,
             args.fit is not None,
@@ -2506,6 +2528,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             args.layer != "below_captions",
             args.source_start_seconds is not None,
             args.source_end_seconds is not None,
+            args.enter is not None,
+            args.exit is not None,
             args.mask is not None,
             args.motion_preset is not None,
             args.color_grade is not None,
@@ -2526,6 +2550,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             if source.kind == "video":
                 clip_need = max(1.0 / 60.0, (args.end_seconds - args.start_seconds) * args.playback_rate)
                 video_dur = (source.duration_ticks / SOURCE_TIMEBASE) if source.duration_ticks else None
+                if is_cutout_source and source_in is None:
+                    source_in = 0.0
                 if source_in is None and source_out is None:
                     source_in = 0.0
                     source_out = round(min(video_dur, clip_need), 4) if video_dur else round(clip_need, 4)
@@ -2573,16 +2599,26 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 playback_rate=args.playback_rate,
                 preserve_pitch=args.preserve_pitch,
                 post_process_bypass=args.post_process_bypass,
+                clip_id=args.clip_id,
             )
             if args.end_onset_index is not None and ops[-1].clip.range.end != _ticks(args.end_seconds, rate):
                 raise ValueError("The video source window must fit the indexed end frame.")
-            if ops and isinstance(ops[-1], AddClip) and (args.color_grade or args.mask or args.motion_preset):
+            if ops and isinstance(ops[-1], AddClip) and (args.color_grade or args.mask or args.motion_preset or args.enter or args.exit):
                 new_clip = ops[-1].clip
                 if args.color_grade is not None:
                     from app.editing.color_grades import color_grade_from_preset
 
                     new_clip = new_clip.model_copy(
                         update={"object": new_clip.object.model_copy(update={"color_grade": color_grade_from_preset(args.color_grade)})}
+                    )
+                if args.enter or args.exit:
+                    from app.editing.advanced_ops import apply_stage_reveal
+
+                    new_clip = apply_stage_reveal(
+                        content,
+                        new_clip,
+                        enter=args.enter.model_dump() if args.enter else None,
+                        exit_spec=args.exit.model_dump() if args.exit else None,
                     )
                 if args.mask is not None:
                     from app.editing.advanced_ops import build_set_mask_ops
@@ -3125,8 +3161,6 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             identity=identity.hex,
         )
         extra.update(order_extra)
-        target = clips.get(args.clip_id)
-        extra["text_summary"] = summary
     elif isinstance(args, TrimClipArgs):
         target = clips.get(args.clip_id)
         if target is None:
@@ -3365,6 +3399,7 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
     settings = content.settings
     snap_tol = frames_to_ticks(2, rate, settings.fps.num, settings.fps.den)
     existing_clip = None
+    explicit_new_clip_id: str | None = None
     if item.clip_id is not None:
         existing_clip = next(
             (
@@ -3377,7 +3412,19 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             None,
         )
         if existing_clip is None and not replay:
-            raise ValueError(f"Program clip {item.clip_id!r} was not found.")
+            if item.start_seconds is not None and item.end_seconds is not None:
+                # Creating a brand-new ProgramObject with a caller-declared semantic clip_id
+                # (enabling same-turn set_mask / set_transition / animate_object / parent_clip_id).
+                existing_any = any(
+                    c.clip_id == item.clip_id
+                    for t in content.timeline.tracks
+                    for c in t.clips
+                )
+                if existing_any:
+                    raise ValueError(f"clip_id {item.clip_id!r} already belongs to another clip.")
+                explicit_new_clip_id = item.clip_id
+            else:
+                raise ValueError(f"Program clip {item.clip_id!r} was not found.")
     if (item.start_seconds is None) != (item.end_seconds is None):
         raise ValueError("Specify both start_seconds and end_seconds to set a program clip window.")
     if item.start_seconds is not None and item.end_seconds is not None:
@@ -3403,7 +3450,8 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
     if end <= start:
         raise ValueError("end_seconds must exceed start_seconds.")
 
-    resolved_layer = item.layer or "main"
+    raw_layer = item.layer or "main"
+    resolved_layer = "below_captions" if raw_layer == "overlay" else raw_layer
 
     layout = resolve_canvas_box(item.layout, settings.width, settings.height) if item.layout is not None else None
     full_canvas = LayoutBox(x=0, y=0, width=settings.width, height=settings.height)
@@ -3482,6 +3530,18 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             if item.start_seconds is not None and item.end_seconds is not None:
                 if abs(existing_clip.range.start - start) > snap_tol or abs(existing_clip.range.end - end) > snap_tol:
                     existing_clip.range = TimeRange(start=start, end=end)
+            if getattr(item, "enter", None) or getattr(item, "exit", None):
+                from app.editing.advanced_ops import apply_stage_reveal
+
+                revealed = apply_stage_reveal(
+                    content,
+                    existing_clip,
+                    enter=item.enter.model_dump() if item.enter else None,
+                    exit_spec=item.exit.model_dump() if item.exit else None,
+                )
+                existing_clip.object = revealed.object
+                existing_clip.primitives = revealed.primitives
+                existing_clip.animations = revealed.animations
             derive_scenes(content)
         return {
             "clip_id": clip_id,
@@ -3491,7 +3551,7 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             "window_seconds": [existing_clip.range.start / rate, existing_clip.range.end / rate],
         }
 
-    clip_id = f"prog_{identity.hex[:12]}"
+    clip_id = explicit_new_clip_id or f"prog_{identity.hex[:12]}"
     object_id = f"obj_prog_{identity.hex[:12]}"
     if not replay:
         program = await audited_program(item)
@@ -3542,18 +3602,28 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             blend_mode=item.blend_mode or "normal",
             post_process_bypass=bool(item.post_process_bypass),
         )
+        new_prog_clip = Clip(
+            clip_id=clip_id,
+            range=TimeRange(start=start, end=end),
+            scene_id=scene.scene_id if scene else None,
+            parent_clip_id=item.parent_clip_id,
+            object=obj,
+        )
+        if getattr(item, "enter", None) or getattr(item, "exit", None):
+            from app.editing.advanced_ops import apply_stage_reveal
+
+            new_prog_clip = apply_stage_reveal(
+                content,
+                new_prog_clip,
+                enter=item.enter.model_dump() if item.enter else None,
+                exit_spec=item.exit.model_dump() if item.exit else None,
+            )
         apply_op_in_place(
             content,
             AddClip(
                 op="add_clip",
                 track_id=track_id,
-                clip=Clip(
-                    clip_id=clip_id,
-                    range=TimeRange(start=start, end=end),
-                    scene_id=scene.scene_id if scene else None,
-                    parent_clip_id=item.parent_clip_id,
-                    object=obj,
-                ),
+                clip=new_prog_clip,
             ),
             {},
         )
@@ -3649,7 +3719,32 @@ async def edit_clip(
                 if not previous:
                     from app.models.tables import SourceSnapshot
 
-                    for sid in item.asset_ids or []:
+                    effective_asset_ids = list(item.asset_ids) if item.asset_ids is not None else []
+                    if item.asset_ids is None and item.source:
+                        # Auto-bind any accessible project image SourceSnapshot UUIDs referenced in source.
+                        seen_auto: set[UUID] = set()
+                        for raw_uuid in re.findall(
+                            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+                            item.source,
+                        ):
+                            try:
+                                cand_id = UUID(raw_uuid)
+                            except ValueError:
+                                continue
+                            if cand_id in seen_auto:
+                                continue
+                            seen_auto.add(cand_id)
+                            snap = await db.get(SourceSnapshot, cand_id)
+                            if (
+                                snapshot_accessible_in_project(
+                                    snap, owner_id=project.user_id, project_id=project.id, kind="image"
+                                )
+                                and snap.storage_key
+                            ):
+                                effective_asset_ids.append(cand_id)
+                        if effective_asset_ids:
+                            item = item.model_copy(update={"asset_ids": effective_asset_ids})
+                    for sid in effective_asset_ids:
                         snapshot = await db.get(SourceSnapshot, sid)
                         if not snapshot_accessible_in_project(snapshot, owner_id=project.user_id, project_id=project.id,
                                                               kind="image") or not snapshot.storage_key:
@@ -3776,7 +3871,20 @@ async def edit_clip(
             })
             ops.append(SetTransition(op="set_transition", transition=transition))
         if not ops:
-            raise ValueError("This transition already has these settings.")
+            return {
+                "composition_id": str(composition.id),
+                "base_version_id": str(version.id),
+                "version_id": str(version.id),
+                "version": version.version,
+                "content_digest": version.content_digest,
+                "target_before_seconds": None,
+                "unchanged": True,
+                "note": "Transition(s) already matched these settings.",
+                "replayed": True,
+                "changed_clips": [],
+                "clip_count": sum(len(t.clips) for t in content.timeline.tracks),
+                "added_clips": [],
+            }
         if len(applied_transitions) == 1:
             extra["transition"] = applied_transitions[0]
         else:
@@ -4020,12 +4128,236 @@ async def edit_clip(
         if settings != content.settings:
             ops.insert(0, SetSettings(op="set_settings", settings=settings))
         extra["settings"] = settings.model_dump(mode="json")
+    elif isinstance(args, SetSequenceArgs):
+        if previous:
+            candidate = content_of(previous)
+            extra["sequence"] = {"replayed": True}
+        else:
+            from app.editing.advanced_ops import choose_visual_track_and_order
+            from app.editing.scenes import derive_scenes
+            from app.editing.source_selection import source_sentences
+            from app.models.tables import SourceSnapshot
+
+            candidate = content.model_copy(deep=True)
+            settings = candidate.settings
+            fps_num, fps_den = settings.fps.num, settings.fps.den
+            # 1. Idempotently clear existing main visual track(s) and their transitions if replace_main=True.
+            if args.replace_main:
+                removed_ids: set[str] = set()
+                for tr in candidate.timeline.tracks:
+                    if tr.kind == "visual" and tr.role == "main":
+                        removed_ids.update(c.clip_id for c in tr.clips)
+                        tr.clips = []
+                if removed_ids:
+                    candidate.timeline.transitions = [
+                        t
+                        for t in candidate.timeline.transitions
+                        if t.from_clip_id not in removed_ids and t.to_clip_id not in removed_ids
+                    ]
+
+            # 2. Load and validate all referenced snapshots.
+            snap_cache: dict[UUID, SourceSnapshot] = {}
+            word_spans_cache: dict[UUID, list[tuple[float, float]]] = {}
+            for idx, seg in enumerate(args.segments):
+                if seg.source_id not in snap_cache:
+                    snap = await db.get(SourceSnapshot, seg.source_id)
+                    if (
+                        not snapshot_accessible_in_project(
+                            snap, owner_id=project.user_id, project_id=project.id
+                        )
+                        or snap.kind not in {"video", "image"}
+                        or not snap.storage_key
+                    ):
+                        raise ValueError(
+                            f"segments[{idx}]: source_id must be a fixed project video or image snapshot."
+                        )
+                    snap_cache[seg.source_id] = snap
+                    if seg.source_id not in {b.snapshot_id for b in candidate.sources}:
+                        apply_op_in_place(
+                            candidate,
+                            BindSource(op="bind_source", snapshot_id=seg.source_id),
+                            {seg.source_id: snap.digest},
+                        )
+                    raw_words = (snap.meta or {}).get("words") if snap.kind == "video" else None
+                    if args.snap_to_valleys and raw_words and snap.duration_ticks:
+                        try:
+                            sents = source_sentences(raw_words, duration_ticks=snap.duration_ticks)
+                            word_spans_cache[seg.source_id] = [
+                                (float(w.start_s), float(w.end_s))
+                                for sent in sents
+                                for w in sent.words
+                                if getattr(w, "end_s", 0) > getattr(w, "start_s", 0)
+                            ]
+                        except Exception:
+                            word_spans_cache[seg.source_id] = []
+
+            # 3. Pack segments gaplessly onto the main visual track.
+            main_track = next(
+                (t for t in candidate.timeline.tracks if t.kind == "visual" and t.role == "main"),
+                None,
+            )
+            if main_track is None:
+                main_track_id, track_ops = choose_visual_track_and_order(
+                    candidate, start=0, end=max(1, rate), layer="main", identity=identity.hex
+                )
+                for top in track_ops:
+                    apply_op_in_place(candidate, top, {})
+            else:
+                main_track_id = main_track.track_id
+
+            existing_clip_ids = {c.clip_id for t in candidate.timeline.tracks for c in t.clips}
+            cursor = frames_to_ticks(
+                ticks_to_frames(_ticks(args.start_seconds, rate), rate, fps_num, fps_den),
+                rate, fps_num, fps_den,
+            )
+            full_canvas = LayoutBox(x=0.0, y=0.0, width=float(settings.width), height=float(settings.height))
+            seq_clips_summary: list[dict[str, Any]] = []
+            prev_clip_id: str | None = None
+            transitions_added = 0
+
+            for idx, seg in enumerate(args.segments):
+                snap = snap_cache[seg.source_id]
+                seg_ident = uuid5(identity, f"seq:{idx}").hex
+                cid = (seg.clip_id or "").strip() or f"seq_{seg_ident[:12]}"
+                if cid in existing_clip_ids:
+                    raise ValueError(f"segments[{idx}]: duplicate clip_id {cid!r}.")
+                existing_clip_ids.add(cid)
+                oid = f"obj_seq_{seg_ident[:12]}"
+
+                if snap.kind == "video":
+                    src_dur_s = (snap.duration_ticks / SOURCE_TIMEBASE) if snap.duration_ticks else None
+                    in_s = float(seg.in_s)
+                    if seg.out_s is not None:
+                        out_s = float(seg.out_s)
+                    elif seg.duration_s is not None:
+                        out_s = in_s + float(seg.duration_s) * float(seg.speed)
+                    elif src_dur_s is not None:
+                        out_s = src_dur_s
+                    else:
+                        raise ValueError(f"segments[{idx}]: specify out_s for video source.")
+                    if src_dur_s is not None:
+                        out_s = min(out_s, src_dur_s)
+                    if args.snap_to_valleys and word_spans_cache.get(seg.source_id):
+                        spans = word_spans_cache[seg.source_id]
+                        for ws, we in spans:
+                            if ws < in_s < we:
+                                in_s = max(0.0, ws - 0.045)
+                                break
+                        for ws, we in spans:
+                            if ws < out_s < we:
+                                out_s = min(src_dur_s if src_dur_s is not None else we + 0.07, we + 0.07)
+                                break
+                    if out_s <= in_s:
+                        raise ValueError(f"segments[{idx}]: out_s ({out_s:.3f}) must exceed in_s ({in_s:.3f}).")
+                    out_dur_s = (out_s - in_s) / float(seg.speed)
+                    out_ticks = frames_to_ticks(
+                        max(1, ticks_to_frames(_ticks(out_dur_s, rate), rate, fps_num, fps_den)),
+                        rate, fps_num, fps_den,
+                    )
+                    src_start_ticks = seconds_to_ticks(in_s)
+                    src_end_ticks = max(src_start_ticks + 1, seconds_to_ticks(out_s))
+                    clip_source = ClipSource(
+                        snapshot_id=snap.id,
+                        snapshot_digest=snap.digest,
+                        source_range=TimeRange(start=src_start_ticks, end=src_end_ticks),
+                    )
+                else:
+                    if seg.duration_s is not None:
+                        out_dur_s = float(seg.duration_s)
+                    elif seg.out_s is not None:
+                        out_dur_s = float(seg.out_s) - float(seg.in_s)
+                    else:
+                        out_dur_s = 3.0
+                    in_s, out_s = 0.0, out_dur_s
+                    out_ticks = frames_to_ticks(
+                        max(1, ticks_to_frames(_ticks(out_dur_s, rate), rate, fps_num, fps_den)),
+                        rate, fps_num, fps_den,
+                    )
+                    clip_source = ClipSource(snapshot_id=snap.id, snapshot_digest=snap.digest)
+
+                # Automatic upper-third eye-line Y compensation when punching in on same camera.
+                eye_y = round(settings.height * 0.16 * (float(seg.scale) - 1.0), 2) if seg.scale > 1.0 else 0.0
+                tf = Transform(scale=float(seg.scale), y=eye_y)
+                if snap.kind == "video":
+                    obj: VideoObject | ImageObject = VideoObject(
+                        kind="video",
+                        object_id=oid,
+                        layout=full_canvas,
+                        fit="cover",
+                        transform=tf,
+                        muted=bool(seg.muted),
+                        gain_db=float(seg.gain_db),
+                        audio_lead_seconds=float(seg.j_cut_s),
+                        audio_trail_seconds=float(seg.l_cut_s),
+                    )
+                else:
+                    obj = ImageObject(
+                        kind="image",
+                        object_id=oid,
+                        layout=full_canvas,
+                        fit="cover",
+                        transform=tf,
+                    )
+                seg_start = cursor
+                seg_end = cursor + out_ticks
+                apply_op_in_place(
+                    candidate,
+                    AddClip(
+                        op="add_clip",
+                        track_id=main_track_id,
+                        clip=Clip(
+                            clip_id=cid,
+                            range=TimeRange(start=seg_start, end=seg_end),
+                            source=clip_source,
+                            object=obj,
+                            playback_rate=float(seg.speed) if snap.kind == "video" else 1.0,
+                        ),
+                    ),
+                    {snap.id: snap.digest},
+                )
+                if seg.transition_in is not None and prev_clip_id is not None:
+                    tr_ticks = frames_to_ticks(
+                        max(1, ticks_to_frames(_ticks(seg.transition_in.duration_s, rate), rate, fps_num, fps_den)),
+                        rate, fps_num, fps_den,
+                    )
+                    candidate.timeline.transitions.append(
+                        Transition(
+                            transition_id=f"tr_{seg_ident[:12]}",
+                            from_clip_id=prev_clip_id,
+                            to_clip_id=cid,
+                            kind=seg.transition_in.kind,
+                            duration=tr_ticks,
+                        )
+                    )
+                    transitions_added += 1
+                seq_clips_summary.append(
+                    {
+                        "clip_id": cid,
+                        "src": [round(in_s, 3), round(out_s, 3)],
+                        "tl": [round(seg_start / rate, 3), round(seg_end / rate, 3)],
+                        "scale": float(seg.scale),
+                        **({"j_cut_s": float(seg.j_cut_s)} if seg.j_cut_s > 0 else {}),
+                        **({"l_cut_s": float(seg.l_cut_s)} if seg.l_cut_s > 0 else {}),
+                    }
+                )
+                prev_clip_id = cid
+                cursor = seg_end
+
+            derive_scenes(candidate)
+            extra["sequence"] = {
+                "total_duration_s": round(cursor / rate, 3),
+                "segment_count": len(seq_clips_summary),
+                "transitions_added": transitions_added,
+                "clips": seq_clips_summary,
+            }
     elif isinstance(args, SetSubtitlesArgs):
         from app.editing.narration_audio import align_subtitle_cues_across_dialogue
         from app.editing.revisions import set_subtitles_ops
 
         if args.clear:
             ops, summary = set_subtitles_ops(content, clear=True)
+            if content.timeline.subtitles is None:
+                ops = []
         else:
             aligned_cues: list[SubtitleCue] | None = None
             if args.cues is not None:
@@ -4420,17 +4752,23 @@ async def execute_editor(turn, name, args, *, statements=()):
             ):
                 return _missing_video_snapshot(turn)
             parent_id, parent_key, parent_digest, parent_meta = parent.id, parent.storage_key, parent.digest, dict(parent.meta or {})
+        batch_mode = args.timestamps_seconds is not None
+        requested_ts = [float(t) for t in args.timestamps_seconds] if batch_mode else [float(args.at_seconds)]
         local_path = None
+        extracted: list[tuple[float, bytes, str, int, int]] = []
         try:
             local_path = await storage.download_to_temp(parent_key)
             if local_path is None:
                 raise ValueError("Video source bytes could not be downloaded.")
-            rgb = await asyncio.to_thread(extract_video_frame_rgb, local_path, float(args.at_seconds))
-            buf = io.BytesIO()
-            Image.fromarray(rgb).save(buf, format="PNG")
-            png_bytes = buf.getvalue()
-            digest = hashlib.sha256(png_bytes).hexdigest()
-            width, height = int(rgb.shape[1]), int(rgb.shape[0])
+
+            def _decode_one(ts_val: float) -> tuple[float, bytes, str, int, int]:
+                rgb = extract_video_frame_rgb(local_path, ts_val)
+                buf = io.BytesIO()
+                Image.fromarray(rgb).save(buf, format="PNG")
+                raw_png = buf.getvalue()
+                return ts_val, raw_png, hashlib.sha256(raw_png).hexdigest(), int(rgb.shape[1]), int(rgb.shape[0])
+
+            extracted = list(await asyncio.gather(*(asyncio.to_thread(_decode_one, ts_val) for ts_val in requested_ts)))
         except Exception as exc:
             return ToolObservation(f"Could not extract frame: {exc}", ok=False)
         finally:
@@ -4439,63 +4777,75 @@ async def execute_editor(turn, name, args, *, statements=()):
                     local_path.unlink(missing_ok=True)
                 except OSError:
                     pass
-        asset_id = uuid5(parent_id, f"extract_frame:{parent_digest}:{float(args.at_seconds):.6f}")
-        key = storage.library_key(turn.project.user_id, asset_id, f"{digest}.png")
-        try:
-            await storage.save(key, io.BytesIO(png_bytes), "image/png", create_only=True)
-        except FileExistsError:
-            pass
         zh = (turn.project.language or "").startswith("zh")
         base_title = parent_meta.get("title") or ("视频" if zh else "Video")
-        title = f"{base_title[:220]} · {float(args.at_seconds):.2f}s"
-        origin = {"kind": "extract_frame", "parent_snapshot_id": str(parent_id), "at_seconds": float(args.at_seconds)}
-        media = {"width": width, "height": height, "has_audio": False, "has_alpha": False}
+        frame_records: list[dict[str, Any]] = []
         async with AsyncSessionLocal() as db:
-            asset = await db.get(Asset, asset_id)
-            if asset is None:
-                asset = Asset(
-                    id=asset_id,
-                    user_id=turn.project.user_id,
-                    type=AssetType.IMAGE,
-                    title=title,
-                    file_url=key,
-                    processing_status=AssetStatus.COMPLETED,
-                    meta={"origin": origin, "content_sha256": digest, **media},
+            for ts_val, png_bytes, digest, width, height in extracted:
+                asset_id = uuid5(parent_id, f"extract_frame:{parent_digest}:{ts_val:.6f}")
+                key = storage.library_key(turn.project.user_id, asset_id, f"{digest}.png")
+                try:
+                    await storage.save(key, io.BytesIO(png_bytes), "image/png", create_only=True)
+                except FileExistsError:
+                    pass
+                title = f"{base_title[:220]} · {ts_val:.2f}s"
+                origin = {"kind": "extract_frame", "parent_snapshot_id": str(parent_id), "at_seconds": ts_val}
+                media = {"width": width, "height": height, "has_audio": False, "has_alpha": False}
+                asset = await db.get(Asset, asset_id)
+                if asset is None:
+                    asset = Asset(
+                        id=asset_id,
+                        user_id=turn.project.user_id,
+                        type=AssetType.IMAGE,
+                        title=title,
+                        file_url=key,
+                        processing_status=AssetStatus.COMPLETED,
+                        meta={"origin": origin, "content_sha256": digest, **media},
+                    )
+                    db.add(asset)
+                    await db.flush()
+                snap = await register_snapshot(
+                    db,
+                    owner_id=turn.project.user_id,
+                    asset=asset,
+                    kind="image",
+                    storage_key=key,
+                    digest=digest,
+                    duration_ticks=None,
+                    origin_project_id=turn.project.id,
+                    identity=uuid5(asset_id, "still_frame"),
+                    captured_at=asset.created_at,
+                    meta={"title": title, "origin": origin, **media},
                 )
-                db.add(asset)
-                await db.flush()
-            snap = await register_snapshot(
-                db,
-                owner_id=turn.project.user_id,
-                asset=asset,
-                kind="image",
-                storage_key=key,
-                digest=digest,
-                duration_ticks=None,
-                origin_project_id=turn.project.id,
-                identity=uuid5(asset_id, "still_frame"),
-                captured_at=asset.created_at,
-                meta={"title": title, "origin": origin, **media},
-            )
+                frame_records.append(
+                    {
+                        "status": "available",
+                        "role": "still_frame",
+                        "kind": "image",
+                        "asset_id": str(asset_id),
+                        "snapshot_id": str(snap.id),
+                        "digest": digest,
+                        "parent_snapshot_id": str(parent_id),
+                        "at_seconds": ts_val,
+                        "dimensions": [width, height],
+                        "note": "Frozen still PNG saved to library; pass snapshot_id to render_style_frames, insert_visual, extract_subject, or insert_program.",
+                    }
+                )
             await db.commit()
-            snap_id = str(snap.id)
-        return ToolObservation(
-            json.dumps(
-                {
-                    "status": "available",
-                    "role": "still_frame",
-                    "kind": "image",
-                    "asset_id": str(asset_id),
-                    "snapshot_id": snap_id,
-                    "digest": digest,
-                    "parent_snapshot_id": str(parent_id),
-                    "at_seconds": float(args.at_seconds),
-                    "dimensions": [width, height],
-                    "note": "Frozen still PNG saved to library; pass snapshot_id to insert_visual, extract_subject, or insert_program.",
-                },
-                ensure_ascii=False,
+        if batch_mode:
+            return ToolObservation(
+                json.dumps(
+                    {
+                        "status": "available",
+                        "role": "still_frame",
+                        "count": len(frame_records),
+                        "parent_snapshot_id": str(parent_id),
+                        "frames": frame_records,
+                    },
+                    ensure_ascii=False,
+                )
             )
-        )
+        return ToolObservation(json.dumps(frame_records[0], ensure_ascii=False))
     if name == "track_motion":
         import asyncio
         from app.models.tables import SourceSnapshot
@@ -5112,7 +5462,20 @@ async def execute_editor(turn, name, args, *, statements=()):
                     "content_digest": result["content_digest"],
                 }
                 if group:
-                    new_ids = set(result["added_clips"])
+                    explicit_ids: set[str] = set()
+                    if isinstance(args, SetSequenceArgs):
+                        explicit_ids.update(
+                            seg.clip_id.strip() for seg in args.segments if getattr(seg, "clip_id", None)
+                        )
+                    else:
+                        for item in items:
+                            cid_val = getattr(item, "clip_id", None)
+                            if isinstance(cid_val, str) and cid_val.strip():
+                                explicit_ids.add(cid_val.strip())
+                    # Only guard auto-generated IDs (e.g. split_clip) against blind same-turn guessing;
+                    # allow same-turn chaining (set_mask/set_transition/animate_object/parent_clip_id)
+                    # on caller-declared semantic clip_ids!
+                    new_ids = {cid for cid in result["added_clips"] if cid not in explicit_ids}
                     new_ids.update(c["object_id"] for c in result["changed_clips"] if c["clip_id"] in new_ids)
                     if previous_write and previous_write[0] == group:
                         new_ids.update(previous_write[2])

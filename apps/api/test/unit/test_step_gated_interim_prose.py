@@ -122,6 +122,7 @@ async def _run_turn(
     streaming: bool,
     context: str = "make a promo video",
     on_interim_prose: bool = True,
+    execute_fn=None,
 ):
     tools = _make_tools()
     notes: list[str] = []
@@ -129,6 +130,8 @@ async def _run_turn(
     agent_name = f"test_step_gate_{uuid4().hex[:8]}"
 
     async def execute(name, params, speech):
+        if execute_fn is not None:
+            return await execute_fn(name, params, speech)
         return ToolObservation(f"{name} ok")
 
     try:
@@ -360,3 +363,104 @@ async def test_suppressed_prose_does_not_leak_when_on_interim_prose_is_none():
     assert notes == []
     assert "Suppressed chatter" not in result.prose
     assert result.prose == "Final answer."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_recovery_retry_suppresses_interim_prose_and_preserves_subsequent_notes(streaming: bool):
+    turns = [
+        (
+            "Opening note before style frames.",
+            [ToolCall(id="c1", name="insert_program", arguments={"code": "bad"})],
+        ),
+        (
+            "First render failed, retrying with a safer init.",
+            [ToolCall(id="c2", name="insert_program", arguments={"code": "fixed"})],
+        ),
+        (
+            "Three frames landed well; polishing two frames next.",
+            [ToolCall(id="c3", name="preview", arguments={"version": "v1"})],
+        ),
+        ("All frames ready.", []),
+    ]
+
+    async def execute(name, params, speech):
+        if name == "insert_program" and params.code == "bad":
+            return ToolObservation("Program runtime error: setPixelRatio", ok=False)
+        return ToolObservation(f"{name} ok", ok=True)
+
+    result, notes, _ = await _run_turn(turns, streaming=streaming, execute_fn=execute)
+
+    assert notes == [
+        "Opening note before style frames.",
+        "Three frames landed well; polishing two frames next.",
+    ]
+    assert "First render failed" not in result.prose
+    assert result.prose == "All frames ready."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_recovery_retry_bare_final_reply_still_reaches_user(streaming: bool):
+    turns = [
+        (
+            "Trying render.",
+            [ToolCall(id="c1", name="insert_program", arguments={"code": "bad"})],
+        ),
+        ("Could not render after error.", []),
+    ]
+
+    async def execute(name, params, speech):
+        return ToolObservation("fatal error", ok=False)
+
+    result, notes, deltas = await _run_turn(turns, streaming=streaming, execute_fn=execute)
+
+    assert notes == ["Trying render."]
+    assert result.prose == "Could not render after error."
+    if streaming:
+        assert "".join(deltas) == "Could not render after error."
+
+
+def test_action_run_stays_single_row_and_shows_new_tool_after_failure():
+    from app.chat.turn_projection import append_call
+
+    items: list[dict] = []
+    append_call(
+        items,
+        "m1",
+        {"tool_name": "render_style_frames", "status": "failed", "duration_ms": 500},
+        1000,
+        zh=True,
+        run_id="run:1",
+    )
+    assert len(items) == 1
+    assert items[0]["status"] == "thinking"
+
+    append_call(
+        items,
+        "m2",
+        {"tool_name": "render_style_frames", "status": "active"},
+        2000,
+        zh=True,
+        run_id="run:1",
+    )
+    assert len(items) == 1
+    assert items[0]["status"] == "running"
+    assert items[0]["active_label"] == "正在绘制风格帧…"
+    assert [c["status"] for c in items[0]["calls"]] == ["failed", "active"]
+
+    append_call(
+        items,
+        "m3",
+        {"tool_name": "submit_proposal", "status": "active"},
+        3000,
+        zh=True,
+        run_id="run:1",
+    )
+    assert len(items) == 1
+    assert items[0]["active_label"] == "正在整理编导方案…"
+    assert [c["tool_name"] for c in items[0]["calls"]] == [
+        "render_style_frames",
+        "render_style_frames",
+        "submit_proposal",
+    ]

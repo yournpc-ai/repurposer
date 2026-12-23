@@ -61,6 +61,7 @@ _ACTIVE_LABELS = {
     "preview": ("正在渲染预览…", "Rendering preview…"),
     "review_video": ("正在独立审片…", "Reviewing the cut…"),
     "export_video": ("正在导出成片…", "Exporting final video…"),
+    "set_sequence": ("正在编排主线精剪…", "Assembling primary sequence…"),
     "configure_timeline": ("正在设置时间线…", "Configuring timeline…"),
     "prepare_video_materials": ("正在整理素材…", "Preparing materials…"),
     "load_audio_profiles": ("正在读取音频节拍与气口…", "Loading audio profiles…"),
@@ -72,7 +73,8 @@ _VERBS = (
     (("align_recording",), "核对录音词轴", "Check recording timing"),
     (("inspect_source_frames",), "查看原片画面", "Inspect source frames"),
     (("design_voice",), "设计音色", "Design a voice"),
-    (("get_web_page",), "读取网页文案", "Read page copy"),
+    (("search_web",), "搜索网页", "Search the web"),
+    (("read_web_page", "get_web_page"), "浏览网页", "Read web page"),
     (("capture_web",), "定点采集网页", "Capture webpage state"),
     (("analyze_brand",), "分析品牌", "Analyze the brand"),
     (("render_style_frames", "render_style_frame"), "绘制风格帧", "Compose a style frame"),
@@ -81,17 +83,31 @@ _VERBS = (
     (("record_creative_decision",), "核对创作要求", "Check creative instructions"),
     (("freeze_director_ledger",), "确定导演方案", "Save the directing plan"),
     (("instantiate_template",), "载入模板", "Apply template"),
+    (("set_sequence",), "编排主线精剪", "Assemble primary sequence"),
     (("configure_timeline",), "设置时间线", "Configure the timeline"),
     (("load_skill",), "查阅制作方法", "Read the editing guide"),
     (("load_audio_profiles",), "读取音频节拍与气口", "Load audio profiles"),
     (("extract_subject",), "主体抠像", "Cut out subject"),
+    (("extract_frame",), "截取静帧", "Extract frame"),
     (("track_motion",), "运动跟踪", "Track motion"),
     (("search_stickers",), "检索贴纸", "Find stickers"),
     (("search_stock_media",), "检索图库", "Find stock media"),
     (("import_stock_media",), "导入图库素材", "Import stock media"),
     (("search_voices",), "检索音色", "Find voices"),
     (("search_sfx",), "检索音效", "Find sound effects"),
+    (("generate_image",), "生成画面", "Generate imagery"),
+    (("generate_video",), "生成视频镜头", "Generate video"),
     (("insert_program",), "制作动效", "Build motion scene"),
+    (("insert_visual",), "加入画面图层", "Add visual layer"),
+    (("insert_audio",), "加入音频轨", "Add audio track"),
+    (("insert_adjustment",), "添加调色层", "Add adjustment layer"),
+    (("insert_burst_montage",), "制作高频连闪", "Build burst montage"),
+    (("insert_sfx",), "添加音效", "Add sound effect"),
+    (("update_visual",), "调整画面外观", "Adjust visuals"),
+    (("set_camera",), "调整镜头", "Adjust camera"),
+    (("set_visual_fx",), "画面特效与键控", "Apply visual FX"),
+    (("remove_clip",), "移除片段", "Remove clip"),
+    (("move_clip",), "移动片段", "Move clip"),
     (("color_grade",), "画面调色", "Color grade"),
     (("post_process",), "光学与介质后处理", "Post-processing"),
     (("text", "subtitle", "caption"), "调整字幕", "Edit text"),
@@ -169,9 +185,19 @@ def append_call(items, row_id, frame, start, zh, *, run_id=None):
         else:
             call.pop("key", None)
             label = "核对审片条件" if zh else "Check review request"
-    if frame.get("tool_name") == "extract_subject" and (batch_count := frame.get("batch_count")):
+    if (batch_count := frame.get("batch_count")) and frame.get("tool_name") in {
+        "extract_subject",
+        "generate_image",
+        "generate_video",
+    }:
         call.pop("key", None)
-        label = f"批量主体抠像（{batch_count} 项）" if zh else f"Batch subject cutout ({batch_count} items)"
+        batch_labels = {
+            "extract_subject": (f"批量主体抠像（{batch_count} 项）", f"Batch subject cutout ({batch_count} items)"),
+            "generate_image": (f"批量生成画面（{batch_count} 项）", f"Batch generate imagery ({batch_count} items)"),
+            "generate_video": (f"批量生成视频（{batch_count} 项）", f"Batch generate video ({batch_count} items)"),
+        }
+        zh_lbl, en_lbl = batch_labels[frame["tool_name"]]
+        label = zh_lbl if zh else en_lbl
     if frame.get("tool_name") == "export_video" and "receipt" not in frame:
         call.pop("key", None)
         label = "核对导出请求" if zh else "Check export request"
@@ -250,7 +276,12 @@ def seal(items, status="done"):
 def media_receipt(intent):
     result = intent.get("media_result") or {}
     state = result.get("status")
-    status = {"cancelled": "cancelled", "failed": "failed", "quality_blocked": "failed"}.get(
+    status = {
+        "cancelled": "cancelled",
+        "failed": "failed",
+        "quality_blocked": "failed",
+        "provider_unknown": "failed",
+    }.get(
         state, "completed" if result else "active"
     )
     keys = ("status", "role", "reserved_credits", "charged_credits", "delivered_to_chat", "error")
@@ -298,21 +329,25 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
     represented = set()
     retry_keys = {}
     rows_by_id = {str(r.id): r for r in rows}
-    folded_extract_siblings: set[str] = set()
+    folded_batch_siblings: set[str] = set()
     for row in rows:
         intent = row.intent or {}
         if intent.get("editor_media") and (intent.get("media_job") or intent.get("export_job")):
             sibling_ids = intent.get("sibling_receipts") or []
-            if intent.get("tool") == "extract_subject" and sibling_ids:
+            tool_name = intent.get("tool")
+            if tool_name in {"extract_subject", "generate_image", "generate_video"} and sibling_ids:
                 group = [row]
                 for sid in sibling_ids:
                     if sib := rows_by_id.get(str(sid)):
                         group.append(sib)
-                        folded_extract_siblings.add(str(sid))
+                        folded_batch_siblings.add(str(sid))
                 total = len(group)
                 results = [(r.intent or {}).get("media_result") or {} for r in group]
                 succeeded = sum(1 for res in results if res.get("status") == "available")
-                failed = sum(1 for res in results if res.get("status") in {"failed", "quality_blocked"})
+                failed = sum(
+                    1 for res in results
+                    if res.get("status") in {"failed", "quality_blocked", "provider_unknown"}
+                )
                 cancelled = sum(1 for res in results if res.get("status") == "cancelled")
                 settled_count = succeeded + failed + cancelled
                 if settled_count < total:
@@ -324,24 +359,40 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 else:
                     agg_status = "failed"
                 first_error = next((res["error"] for res in results if res.get("error")), None)
+                reserved_total = sum(int(res.get("reserved_credits") or 0) for res in results)
+                charged_values = [res.get("charged_credits") for res in results if res.get("charged_credits") is not None]
+                charged_total = sum(int(v) for v in charged_values) if charged_values else (0 if tool_name == "extract_subject" else None)
+                if succeeded > 0:
+                    agg_result_status = "available"
+                elif cancelled == total:
+                    agg_result_status = "cancelled"
+                elif all(res.get("status") == "provider_unknown" for res in results if res):
+                    agg_result_status = "provider_unknown"
+                else:
+                    agg_result_status = "failed"
+                default_role = {
+                    "extract_subject": "foreground",
+                    "generate_image": "image",
+                    "generate_video": "video",
+                }[tool_name]
                 agg_receipt = {
-                    "status": "available" if succeeded > 0 else ("cancelled" if cancelled == total else "failed"),
-                    "role": "foreground",
+                    "status": agg_result_status,
+                    "role": next((res.get("role") for res in results if res.get("role")), default_role),
                     "batch_count": total,
                     "succeeded_count": succeeded,
                     "failed_count": failed,
-                    "charged_credits": 0,
-                    "reserved_credits": 0,
+                    "reserved_credits": reserved_total,
+                    **({"charged_credits": charged_total} if charged_total is not None else {}),
                     **({"error": first_error} if first_error and succeeded == 0 else {}),
                 }
-                media[(intent.get("tool"), intent.get("native_call_id"))] = {
-                    "tool_name": "extract_subject",
+                media[(tool_name, intent.get("native_call_id"))] = {
+                    "tool_name": tool_name,
                     "status": agg_status,
                     "batch_count": total,
                     "receipt": agg_receipt,
                 }
             else:
-                media[(intent.get("tool"), intent.get("native_call_id"))] = media_receipt(intent)
+                media[(tool_name, intent.get("native_call_id"))] = media_receipt(intent)
     has_film_delivery = any(
         (r.intent or {}).get("tool") == "export_video"
         or bool((r.intent or {}).get("output_refs"))
@@ -498,7 +549,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 }
                 end = at
         elif intent.get("editor_media") and (intent.get("media_job") or intent.get("export_job")):
-            if mid in folded_extract_siblings:
+            if mid in folded_batch_siblings:
                 continue
             key = (intent.get("tool"), intent.get("native_call_id"))
             if key not in represented:
@@ -579,6 +630,11 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             and items
             and items[-1]["kind"] == "action_run"
             and items[-1]["status"] in ("running", "thinking")
+            and not (
+                items[-1]["status"] == "thinking"
+                and items[-1]["calls"]
+                and items[-1]["calls"][-1].get("status") == "failed"
+            )
             and not any(
                 c["status"] == "active" and c.get("tool_name") in {"export_video", "review_video"}
                 for c in items[-1]["calls"]

@@ -13,7 +13,7 @@ import { asCreditsInsufficient } from "@/lib/credits"
 import { streamTurns, TurnRequestError } from "@/lib/chat-stream"
 import { useComposerModels } from "@/lib/composerModels"
 import { useReasoningEffort } from "@/lib/reasoningEffort"
-import { handoffConversationBusy, notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, type MessageFeedbackSummary } from "@/lib/workbench"
+import { handoffConversationBusy, notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, transferConversationBusy, type MessageFeedbackSummary } from "@/lib/workbench"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { Button } from "@/components/ui/button-clean"
@@ -420,20 +420,44 @@ export function ThreadScreen({
   // If the user switches away while a known conversation is still running,
   // hand off to the sidebar's server-backed `working` refresh so it stays
   // continuously under Running instead of dropping into Idle.
-  useEffect(() => () => {
-    if (cid && isBusyRef.current) {
-      handoffConversationBusy(projectId, cid)
-      return
-    }
-    setConversationBusy(projectId, cid, false, { markCompleted: false })
-    if (!cid && isBusyRef.current) {
-      notifyConversationsChanged(projectId)
-    }
-  }, [projectId, cid])
+  const prevBusyRef = useRef<{ projectId: string; cid: string | null | undefined; wasBusy: boolean }>({
+    projectId,
+    cid,
+    wasBusy: false,
+  })
+
   useEffect(() => {
-    setConversationBusy(projectId, cid, busy || active)
+    const prev = prevBusyRef.current
+    const currentBusy = busy || active
+    if (prev.projectId === projectId && !prev.cid && cid && prev.wasBusy) {
+      transferConversationBusy(projectId, undefined, cid)
+      notifyConversationsChanged(projectId)
+    } else if (prev.projectId !== projectId || prev.cid !== cid) {
+      if (prev.cid && prev.wasBusy) {
+        handoffConversationBusy(prev.projectId, prev.cid)
+      } else {
+        setConversationBusy(prev.projectId, prev.cid, false, { markCompleted: false })
+        if (!prev.cid && prev.wasBusy) {
+          notifyConversationsChanged(prev.projectId)
+        }
+      }
+    }
+    prevBusyRef.current = { projectId, cid, wasBusy: currentBusy }
+    setConversationBusy(projectId, cid, currentBusy)
     setConversationPendingQuestion(projectId, cid, !!dock)
   }, [projectId, cid, busy, active, dock])
+
+  useEffect(() => () => {
+    const { projectId: lastProjectId, cid: lastCid, wasBusy } = prevBusyRef.current
+    if (lastCid && (wasBusy || isBusyRef.current)) {
+      handoffConversationBusy(lastProjectId, lastCid)
+      return
+    }
+    setConversationBusy(lastProjectId, lastCid, false, { markCompleted: false })
+    if (!lastCid && (wasBusy || isBusyRef.current)) {
+      notifyConversationsChanged(lastProjectId)
+    }
+  }, [])
   const draftKey = dock && `${dock.id}:${dock.question.group_digest ?? ""}`
   useEffect(() => {
     setAnswers(draftKey ? (loadQuestionGroupDrafts(projectId)[draftKey] ?? []) : [])

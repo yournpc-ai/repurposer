@@ -19,6 +19,7 @@ export type DomTelemetry = {
   tiny_text_nodes: Array<{ text: string; font_size_1080p: number }>;
   clipped_text_nodes: Array<{ text: string; edge: "left" | "right" | "top" | "bottom" }>;
   text_overlap_pairs: Array<{ a: string; b: string; overlap_pct: number }>;
+  bottom_zone_text_nodes?: Array<{ text: string; top_pct: number; bottom_pct: number }>;
   foreground_coverage_ratio: number;
 };
 
@@ -65,6 +66,8 @@ function domTelemetryExpression(width: number, height: number): string {
     const skipTextParent = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TITLE", "DESC", "TEMPLATE"]);
     const tiny = [];
     const clipped = [];
+    const bottomZone = [];
+    const portrait = H > W;
     const textBoxes = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
@@ -94,6 +97,13 @@ function domTelemetryExpression(width: number, height: number): string {
         else if (r.top < -3) edge = "top";
         else if (r.bottom > H + 3) edge = "bottom";
         if (edge) clipped.push({ text: text.slice(0, 40), edge });
+      }
+      if (portrait && bottomZone.length < 6 && vis.bottom > H * 0.78 && !el.closest("[data-rookie-subtitles]")) {
+        bottomZone.push({
+          text: text.slice(0, 40),
+          top_pct: Math.round((vis.top / H) * 1000) / 10,
+          bottom_pct: Math.round((vis.bottom / H) * 1000) / 10,
+        });
       }
       if (textBoxes.length < 80) {
         textBoxes.push({
@@ -146,7 +156,7 @@ function domTelemetryExpression(width: number, height: number): string {
       const rw = ri - l, rh = b - t;
       if (rw <= 0 || rh <= 0) continue;
       const area = rw * rh;
-      const isMedia = tag === "IMG" || tag === "VIDEO";
+      const isMedia = tag === "IMG" || tag === "VIDEO" || tag === "CANVAS";
       if (!isMedia && area >= stageArea * 0.9) continue;
       const st = getComputedStyle(el);
       const isSvgShape = svgShapes.has(tag) && el.namespaceURI === "http://www.w3.org/2000/svg";
@@ -193,6 +203,7 @@ function domTelemetryExpression(width: number, height: number): string {
       tiny_text_nodes: tiny,
       clipped_text_nodes: clipped,
       text_overlap_pairs: overlaps,
+      ...(bottomZone.length > 0 ? { bottom_zone_text_nodes: bottomZone } : {}),
       foreground_coverage_ratio: Math.round(coverage * 10000) / 10000,
     };
   })()`;

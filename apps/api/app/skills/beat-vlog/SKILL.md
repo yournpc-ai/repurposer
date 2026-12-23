@@ -13,7 +13,7 @@ metadata:
 音乐把零散的地点与瞬间连成旅程，现场声让观众相信自己身临其境。先感受音乐的能量段落与局部密度，再结合用户素材的动作方向、色彩、景别和空间关系决定节奏张力。
 
 ## 风格光谱（按用户意图与素材自由取舍或混搭）
-- **胶片旅拍 / 呼吸感叙事**：快慢反差为主，适度局部慢放（`set_clip_speed`）、画中画并置、富士/柯达影调（`set_color_grade`）与克制光学质感（`set_post_process`），在风景揭晓处留足长镜与现场声（J/L-Cut `audio_lead_seconds`/`audio_trail_seconds`）。
+- **胶片旅拍 / 呼吸感叙事**：快慢反差为主，适度局部慢放（`set_clip_speed`）、画中画并置、温暖/清冷胶片影调（`set_color_grade`）与克制光学质感（`set_post_process`），在风景揭晓处留足长镜与现场声（J/L-Cut `audio_lead_seconds`/`audio_trail_seconds`）。
 - **高能卡点拼贴蒙太奇**：善用高密度视觉锚点在短时间内塞满信息量——前景人物抠像锚定（`extract_subject`）+ 底层/框内 `insert_burst_montage` 高频换景（2–4 帧步进或子拍细分）、切点前几帧纯白剪影预告（`output_style="silhouette"`）、红边斜切多宫格拼贴（`set_mask` `polygon`/`stepped_blinds` + `insert_program`）、1–2 帧 `set_visual_fx`（`invert`/`thermal`/`fisheye`/`posterize`）脉冲与同位置匹配连切。
 - **创意空间转场与穿梭**：用动势衔接（甩镜、转身、门洞/窗框镂空穿镜）、倒放回弹（`set_clip_speed(reverse=True)` 或自定义曲线）、色键/亮度键透明叠层（`chroma_key`/`luma_key`）与首尾呼应把不同空间缝成连续流动的旅程。
 

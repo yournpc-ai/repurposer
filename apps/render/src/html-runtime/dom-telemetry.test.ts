@@ -114,3 +114,110 @@ test("captureFrames returns dom_telemetry catching tiny text, overlap, clipping,
     `expected near-blank dot-only frame coverage < 0.01, got ${t2.foreground_coverage_ratio}`,
   );
 });
+
+test("captureFrames reports portrait bottom_zone_text_nodes inside bottom 22% caption zone", { timeout: 90_000 }, async () => {
+  const width = 1080;
+  const height = 1920;
+  const portraitScene = `export function render({ root }) {
+    root.innerHTML = \`
+      <div style="position:relative;width:100%;height:100%;background:#181412;">
+        <div style="position:absolute;left:80px;top:160px;font-size:64px;color:#ffffff;">Safe Headline</div>
+        <div style="position:absolute;left:80px;top:1720px;font-size:36px;color:#f5d0a9;">Footer Inside Caption Zone</div>
+      </div>
+    \`;
+  }`;
+
+  const spec: VideoSpec = {
+    family: "video",
+    format: 1,
+    width,
+    height,
+    background: "#181412",
+    sample_rate: 48000,
+    fps: { num: 30, den: 1 },
+    duration_frames: 2,
+    fonts: [],
+    tracks: [
+      {
+        track_id: "main",
+        kind: "visual",
+        role: "main",
+        order: 0,
+        clips: [programClip("portrait-footer", portraitScene, width, height, 0, 2)],
+      },
+    ],
+    provenance: {
+      composition_id: randomUUID(),
+      composition_version_id: randomUUID(),
+      content_digest: "c".repeat(64),
+    },
+  };
+
+  const result = await captureFrames(spec, [0], undefined, 640, true);
+  const t0 = result.frames[0]?.dom_telemetry;
+  assert.ok(t0, "portrait frame must include dom_telemetry");
+  assert.ok(
+    (t0.bottom_zone_text_nodes ?? []).some(n => n.text.includes("Footer Inside Caption Zone") && n.bottom_pct > 78),
+    `expected bottom_zone_text_nodes to report footer, got ${JSON.stringify(t0.bottom_zone_text_nodes)}`,
+  );
+  assert.ok(
+    !(t0.bottom_zone_text_nodes ?? []).some(n => n.text.includes("Safe Headline")),
+    "headline in upper safe region must not be flagged as bottom-zone text",
+  );
+});
+
+test("captureFrames counts full-bleed canvas stages in foreground_coverage_ratio", { timeout: 90_000 }, async () => {
+  const width = 1280;
+  const height = 720;
+  const canvasScene = `export function render({ root, width, height }) {
+    root.innerHTML = "";
+    const cv = document.createElement("canvas");
+    cv.width = width;
+    cv.height = height;
+    cv.style.cssText = "position:absolute;inset:0;width:100%;height:100%;";
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#181a1f";
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = "#e6d8c3";
+    ctx.fillRect(240, 140, 320, 440);
+    root.appendChild(cv);
+    const label = document.createElement("div");
+    label.style.cssText = "position:absolute;left:48px;top:40px;font-size:20px;color:#fff;";
+    label.textContent = "TWO MACHINES";
+    root.appendChild(label);
+  }`;
+
+  const spec: VideoSpec = {
+    family: "video",
+    format: 1,
+    width,
+    height,
+    background: "#121316",
+    sample_rate: 48000,
+    fps: { num: 30, den: 1 },
+    duration_frames: 2,
+    fonts: [],
+    tracks: [
+      {
+        track_id: "main",
+        kind: "visual",
+        role: "main",
+        order: 0,
+        clips: [programClip("canvas-stage", canvasScene, width, height, 0, 2)],
+      },
+    ],
+    provenance: {
+      composition_id: randomUUID(),
+      composition_version_id: randomUUID(),
+      content_digest: "d".repeat(64),
+    },
+  };
+
+  const result = await captureFrames(spec, [0], undefined, 640, true);
+  const t0 = result.frames[0]?.dom_telemetry;
+  assert.ok(t0, "canvas stage must include dom_telemetry");
+  assert.ok(
+    t0.foreground_coverage_ratio >= 0.9,
+    `expected full-bleed canvas stage coverage >= 0.9, got ${t0.foreground_coverage_ratio}`,
+  );
+});

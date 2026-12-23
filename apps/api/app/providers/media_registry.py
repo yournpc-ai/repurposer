@@ -13,7 +13,7 @@ from app.config import settings
 from app.providers import bai
 from app.providers.llm.base import ProviderCapabilities
 
-Modality = Literal["chat", "image", "video", "voice", "music"]
+Modality = Literal["chat", "image", "video", "voice", "music", "search"]
 
 MINIMAX_CHAT_MODELS: tuple[str, ...] = ("MiniMax-M4", "DeepSeek-Flash")
 
@@ -98,6 +98,21 @@ def _active_asr_model() -> tuple[str, str]:
     return f"faster-whisper-{model_name}", f"Faster Whisper ({model_name})"
 
 
+def available_search_options() -> list[dict[str, str]]:
+    options: list[dict[str, str]] = []
+    if settings.minimax_api_key:
+        options.append({"id": "minimax-search", "label": "MiniMax Search", "provider": "minimax"})
+    if settings.deepseek_api_key:
+        options.append({"id": "deepseek-search", "label": "DeepSeek Search", "provider": "deepseek"})
+    if not options:
+        options.append({"id": "duckduckgo", "label": "DuckDuckGo", "provider": "rookie"})
+    return options
+
+
+def default_search_model() -> str:
+    return available_search_options()[0]["id"]
+
+
 def default_media_models() -> dict[str, str]:
     from app.providers.voice import DEFAULT_TTS_MODEL
 
@@ -107,8 +122,9 @@ def default_media_models() -> dict[str, str]:
         "music": music_id,
         "video": settings.bai_video_model if settings.bai_api_key else settings.minimax_video_model,
         "voice": DEFAULT_TTS_MODEL,
-        "image": settings.bai_image_model if settings.bai_api_key else "image-01",
+        "image": "image-01",
         "asr": asr_id,
+        "search": default_search_model(),
     }
 
 
@@ -118,6 +134,9 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
 
     music_id, music_provider = _active_music_model()
     asr_id, asr_label = _active_asr_model()
+    image_options: list[dict[str, str]] = [
+        {"id": "image-01", "label": "MiniMax-Image-01", "provider": "minimax"},
+    ]
     if settings.bai_api_key:
         video_options = [
             {
@@ -128,7 +147,7 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
             for model_id in settings.bai_video_models
             if bai.is_bai_video_model(model_id)
         ]
-        image_options = [
+        image_options.extend(
             {
                 "id": model_id,
                 "label": _MEDIA_DISPLAY_LABELS.get(model_id, model_id),
@@ -136,7 +155,7 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
             }
             for model_id in settings.bai_image_models
             if bai.is_bai_image_model(model_id)
-        ]
+        )
     else:
         video_options = [
             {
@@ -144,9 +163,6 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
                 "label": settings.minimax_video_model,
                 "provider": "minimax",
             }
-        ]
-        image_options = [
-            {"id": "image-01", "label": "image-01", "provider": "minimax"},
         ]
     return {
         "music": [{"id": music_id, "label": music_id, "provider": music_provider}],
@@ -157,6 +173,7 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
         ],
         "image": image_options,
         "asr": [{"id": asr_id, "label": asr_label, "provider": "rookie"}],
+        "search": available_search_options(),
     }
 
 

@@ -280,54 +280,62 @@ async def ensure_generated_image(
         if on_reuse is not None:
             on_reuse(True)
         return fixed
-    if provider == "bai":
-        from app.providers import bai
+    from app.providers.llm.minimax import MediaGenerationRejected
 
-        result = await bai.generate_image(
-            prompt=prompt,
-            aspect_ratio=aspect_ratio,
-            model=model,
-        )
-        cost_usd = float(result["cost_usd"])
-        await record_media_cost_usd(cost_usd, units={model: 1.0})
-        data, width, height, suffix, mime_type = _decode_image(result["b64_json"])
-        provider_request = {
-            "provider": "bai",
-            "model": model,
-            "prompt": prompt,
-            "aspect_ratio": aspect_ratio,
-            "size": result["size"],
-            "quality": "high",
-            "output_format": "png",
-            "n": 1,
-        }
-        usage_record: dict[str, Any] = {
-            "cost_usd": cost_usd,
-            model: 1,
-            "provider_usage": result.get("usage") or {},
-        }
-    else:
-        images = await minimax_client.generate_image(
-            prompt=prompt,
-            aspect_ratio=aspect_ratio,
-            response_format="base64",
-            subject_reference_image=subject_reference_image,
-        )
-        if not images:
-            raise GeneratedImageError("MiniMax image-01 returned no image")
-        await record_media_usage({"images": float(len(images))})
-        if len(images) != 1:
-            raise GeneratedImageError("MiniMax image-01 returned more than the requested single image")
-        data, width, height, suffix, mime_type = _decode_image(images[0])
-        provider_request = {
-            "model": "image-01",
-            "prompt": prompt,
-            "aspect_ratio": aspect_ratio,
-            "n": 1,
-            "response_format": "base64",
-            **({"subject_reference_digest": subject_reference_digest} if subject_reference_digest else {}),
-        }
-        usage_record = {"images": 1}
+    try:
+        if provider == "bai":
+            from app.providers import bai
+
+            result = await bai.generate_image(
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                model=model,
+            )
+            cost_usd = float(result["cost_usd"])
+            await record_media_cost_usd(cost_usd, units={model: 1.0})
+            data, width, height, suffix, mime_type = _decode_image(result["b64_json"])
+            provider_request = {
+                "provider": "bai",
+                "model": model,
+                "prompt": prompt,
+                "aspect_ratio": aspect_ratio,
+                "size": result["size"],
+                "quality": "high",
+                "output_format": "png",
+                "n": 1,
+            }
+            usage_record: dict[str, Any] = {
+                "cost_usd": cost_usd,
+                model: 1,
+                "provider_usage": result.get("usage") or {},
+            }
+        else:
+            images = await minimax_client.generate_image(
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                response_format="base64",
+                subject_reference_image=subject_reference_image,
+            )
+            if not images:
+                raise GeneratedImageError("MiniMax image-01 returned no image")
+            await record_media_usage({"images": float(len(images))})
+            if len(images) != 1:
+                raise GeneratedImageError("MiniMax image-01 returned more than the requested single image")
+            data, width, height, suffix, mime_type = _decode_image(images[0])
+            provider_request = {
+                "model": "image-01",
+                "prompt": prompt,
+                "aspect_ratio": aspect_ratio,
+                "n": 1,
+                "response_format": "base64",
+                **({"subject_reference_digest": subject_reference_digest} if subject_reference_digest else {}),
+            }
+            usage_record = {"images": 1}
+    except MediaGenerationRejected:
+        # Provider explicitly rejected the request without creating an image;
+        # clear the submitted marker so future retries are not permanently locked.
+        await storage.delete(key)
+        raise
     media_key, media_digest = await store_source_bytes(data, suffix, mime_type, directory=storage.snapshot_dir(*scope))
     manifest = {
         "schema_version": 1,

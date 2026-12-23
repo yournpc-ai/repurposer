@@ -82,8 +82,8 @@ _BASE_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "get_web_page",
-            "description": "Fetch and read the clean readable text of a public HTTP(S) webpage.",
+            "name": "read_web_page",
+            "description": "Fetch and read the clean readable Markdown text of a public HTTP(S) webpage.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -200,13 +200,13 @@ def _system_prompt(kind: AutomationKind, day: str) -> str:
     if kind == "leads":
         return (
             f"You are Rookie's autonomous growth-scouting agent. Today is {day}.\n"
-            "Use `search_web` and `get_web_page` to find fresh, real founder product launches and "
+            "Use `search_web` and `read_web_page` to find fresh, real founder product launches and "
             "verify each post URL and product website before including it.\n"
             "Never fabricate URLs or metrics. When ready, call `emit_leads` with the verified structured leads."
         )
     return (
         f"You are Rookie's scheduled automation agent. Today is {day}.\n"
-        "Use the available Rookie tools (`search_web`, `get_web_page`, `list_user_projects`, `list_user_outputs`, "
+        "Use the available Rookie tools (`search_web`, `read_web_page`, `list_user_projects`, `list_user_outputs`, "
         "`list_rookie_skills`, `search_stock_media`) to thoroughly complete the scheduled task and produce a "
         "clear, structured summary with verified links and next steps."
     )
@@ -222,7 +222,7 @@ async def _exec_tool(user_id: UUID, name: str, args: dict[str, Any]) -> str:
             hits = await web_search(query, max_results=max(1, min(12, limit)))
             return json.dumps({"query": query, "results": hits}, ensure_ascii=False)
 
-        if name == "get_web_page":
+        if name in {"read_web_page", "get_web_page"}:
             url = str(args.get("url") or "").strip()
             if not url.startswith(("http://", "https://")):
                 return json.dumps({"error": "valid http(s) url is required"})

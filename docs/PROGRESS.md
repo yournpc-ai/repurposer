@@ -3,9 +3,15 @@
 
 Chat 历史与 SSE 已使用单一 TurnView。工作手记、两类问答、Stop 和刷新验证入口见 [Chat 架构](CHAT_ARCHITECTURE.md)。
 
-> 更新于 2026-12-23，主分支开发基线为 `main`（已完成 Milestone 1：顶层结构化 `SubtitleTrack` + 退役 `TextObject` + `acoustics.lufs` 校准修复 + 批量 `inspect_clip` + 阶梯式 `update_steps`，生产 `sabma` 同步于 `b8af8e8b`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，Milestone 1 施工与验收合同见 [2027 字幕层重构与底座提效合同](tasks/subtitle-track-and-2027-editing-arch.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
+> 更新于 2026-12-24，主分支开发基线为 `main`（已完成 Milestone 1 + **Milestone 2：三载体平权 SSOT × 项目共享资产层 × `set_sequence` 实拍主干原语 × 风格帧同源真 `SubtitleTrack` 预览 × Desktop 30m MCP 导出链路闭环**，生产 `sabma` 同步于 `b8af8e8b`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，Milestone 1 施工与验收合同见 [2027 字幕层重构与底座提效合同](tasks/subtitle-track-and-2027-editing-arch.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
 
 ## 0. 当前里程碑与施工序列
+
+**2026-12-24 · Milestone 2 架构减法 × 实拍口播/跨题材原语升维 × 3 支 60fps 真实 MP4 验收闭环**
+- **L1 确定性传感器 + L2 物理诚实 SSOT 契约 + 过时门禁拆除**：
+  - **三载体平权 SSOT 与双轨感知**：`programs.py` 抽取唯一 `PROGRAM_STAGE_MEDIUM_CONTRACT`（精确标注 `ctx.getThreeRenderer(canvas?, opts?) -> THREE.WebGLRenderer`），清除 L3/L4 全部题材→技术栈绑定与数量配额；接入实时 `search_web` + 只读 `read_web_page(visual=True)`，退役 `analyze_brand`（CSS `brand_palette_facts` 下沉至 `prepare_video_materials`）；`creative_review` 解绑过稿前项目级共享备料，根治 `media_guards` 语音否定正则误杀与 `unresolved` 批准死锁；`tool_loop.py` 失败重试静默 `interim_prose` + 前端会话原子交接根治侧栏闪跳。
+  - **`set_sequence` 实拍主干原子原语 + 舞台平权 + 风格帧同源真字幕预览**：新增 `set_sequence`（已接入 `WRITE_TOOLS` 与 Desktop/API MCP `rookie_set_sequence`）一次原子排轨连续实拍片段（可选 `snap_to_valleys` 词轴气口防吃字、推近自动眼线 Y 补偿、原生 `j_cut_s`/`l_cut_s`、切点转场与 `source_s → timeline_s` 映射）；`insert_visual` / `insert_program` 对等支持 `layer="main"|"overlay"`、语义 `clip_id` 同轮联调、声明式 `enter`/`exit` 揭幕过渡与精确正圆 `pip_circle_tr/tl/br/bl`（`framed-media.ts` 补矢量 `clip-path` + `isolation: isolate` 彻底消除圆窗边角杂影）；`mask-layer.ts` 修复 5 组基础蒙版 `feather_px` 与静态 `progress`；`render_style_frames` 接入可选同源 L1 `SubtitleTrack` 预览（`subtitle_style` + `subtitle_lines`）与 `dom_telemetry` 竖屏底部 22% 侵入检测；`extract_frame` 支持 `timestamps_seconds[1..8]` 批量抽帧，`word_window` 扩至 600 词、`load_audio_profiles` 扩至 180s，`PlanAskArgs` 自动派生顶层 `question`；`DirectorLedger` 放宽至 640 字、`set_transition` 相同配置幂等放行；Desktop `LocalMcpBridge` 转发超时从 Node 默认 5 分钟升至 30 分钟，彻底根治长视频 `export_video` 客户端假超时空转。
+  - **真机端到端实测与回归验证**：在 Desktop `cli:agy:gemini-4-neon-high` 连续跑通 3 支 1080p@60fps 真实导出 MP4——`0a078e5f`（75.2s 口播《为什么刷手机越刷越累》）、`ef2d77ee`（76.5s 科普双语字幕《Diffusion vs. Text-Based Models》）、`7c3ac33f`（75.5s 科普《How AI Reads Context》），FFmpeg EBU R128 实测 **3/3 精准命中 `-16.0 LUFS` / True Peak `-2.0 dBFS`**；后端定向 82 项、Desktop 92 项、Render 8 项与 Web `tsc` 全绿，`video_editor.j2` 两处 SHA-256 红线完好。
 
 **2026-12-23 · Milestone 1 完工与真机端到端验收（`SubtitleTrack` 上线、彻底退役 `TextObject`、`acoustics.lufs` 校准闭环）**
 - **Milestone 1 已全栈交付并跑通 45s 竖屏 E2E 成片（详见 [2027 架构与字幕层重构合同](tasks/subtitle-track-and-2027-editing-arch.md)）**：

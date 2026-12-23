@@ -39,6 +39,7 @@ import {
   FolderLibraryIcon,
   FolderOpenIcon,
   GalleryVerticalEndIcon,
+  GemIcon,
   Globe02Icon,
   GridViewIcon,
   HelpCircleIcon,
@@ -161,6 +162,7 @@ export const Fingerprint = createAppIcon(FingerPrintIcon, "Fingerprint")
 export const Folder = createAppIcon(Folder01Icon, "Folder")
 export const FolderKanban = createAppIcon(FolderLibraryIcon, "FolderKanban")
 export const FolderOpen = createAppIcon(FolderOpenIcon, "FolderOpen")
+export const Gem = createAppIcon(GemIcon, "Gem")
 export const Globe = createAppIcon(Globe02Icon, "Globe")
 export const History = createAppIcon(Clock01Icon, "History")
 export const Home = createAppIcon(Home09Icon, "Home")

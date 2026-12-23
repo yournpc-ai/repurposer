@@ -269,6 +269,8 @@ async def _audio_profile_processor(asset: Asset, prior: ProcessResult) -> Proces
 
 async def _asr_processor(asset: Asset, prior: ProcessResult) -> ProcessResult:
     """Transcribe a video/audio asset to text + word-level timestamps."""
+    if prior.meta.get("has_audio") is False or (asset.meta or {}).get("has_audio") is False:
+        return ProcessResult()
     path = prior.local_path
     own_copy = False
     if path is None:
@@ -561,7 +563,7 @@ async def _process_asset(asset_id: UUID, token: UUID) -> None:
                 asset.extracted_text = result.extracted_text
                 # 页面读本写回 (world-seat 律): a web_page capture's text
                 # lands in the project's readings seat too — the chat read
-                # tool (get_web_page) consults it before ever re-fetching
+                # tool (read_web_page) consults it before ever re-fetching
                 # the same URL.
                 if asset.type == AssetType.WEB_PAGE and asset.project_id is not None:
                     capture_url = (result.meta or {}).get("capture_url")
@@ -610,7 +612,7 @@ async def _process_asset(asset_id: UUID, token: UUID) -> None:
             # re-checks set completeness). Fire-and-forget so the tick moves
             # on; persona-bound assets (project_id=None) and WEB_PAGE assets
             # never trigger warm_understanding (chat reads web pages directly
-            # via prepare_video_materials / get_web_page).
+            # via prepare_video_materials / read_web_page).
             if asset.project_id is not None and asset.type != AssetType.WEB_PAGE:
                 from app.pipeline.understanding import (
                     warm_understanding,  # deferred: runtime-only edge

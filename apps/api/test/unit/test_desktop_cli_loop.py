@@ -804,3 +804,68 @@ async def test_continue_media_turn_skips_desktop_cli_when_relay_offline():
     assert res is None
     assert opening.turn_state == "in_flight"
     assert "media_resume_attempts" not in opening.intent
+
+
+@pytest.mark.asyncio
+async def test_desktop_cli_usage_preserves_live_context_watermark_and_normalizes_final_totals():
+    """Streaming `usage_update` drives ContextRing occupancy; final ACP turn totals must never
+    overwrite that live watermark and must normalize uncached+cached into total prompt_tokens."""
+    from app.metering import bind_conversation_turn
+
+    hub = DesktopRelayHub()
+    uid = uuid4()
+    conv_id = uuid4()
+    turn_id = uuid4()
+    proj_id = uuid4()
+    ws = _FakeWebSocket()
+    conn = hub.register(uid, ws)  # type: ignore[arg-type]
+
+    loop_events: list[object] = []
+
+    async def on_send(msg: dict) -> None:
+        if msg.get("type") != "cli_turn_start":
+            return
+        req_id = msg["requestId"]
+        # Live context-window occupancy grows across internal steps.
+        conn.handle_message({"type": "cli_usage", "requestId": req_id, "contextTokens": 124_000, "inputTokens": 124_000, "capacity": 1_000_000})
+        conn.handle_message({"type": "cli_usage", "requestId": req_id, "contextTokens": 182_500, "inputTokens": 182_500, "capacity": 1_000_000})
+        # Final ACP billing summary (even in legacy uncached-only wire format!) must NOT overwrite ContextRing.
+        conn.handle_message({
+            "type": "cli_usage",
+            "requestId": req_id,
+            "inputTokens": 67_256,
+            "cachedTokens": 884_346,
+            "outputTokens": 77_136,
+            "capacity": 1_000_000,
+            "final": True,
+        })
+        conn.handle_message({"type": "cli_text_delta", "requestId": req_id, "text": "完成。"})
+        conn.handle_message({"type": "cli_turn_end", "requestId": req_id, "stopReason": "end_turn"})
+
+    ws.on_send = on_send
+
+    binding = LocalLlmBinding(kind="cli", provider="agy", model="gemini-4-neon-high", user_id=uid)
+    with bind_chat_model(binding.full_id, user_id=uid):
+        with bind_conversation_turn(conversation_id=conv_id, turn_id=turn_id, project_id=proj_id) as usage:
+            res = await run_desktop_cli_loop(
+                AsyncMock(),
+                dialogue=[{"role": "user", "content": "继续"}],
+                tools=[],
+                round_assembler=lambda **_kw: RoundAssembly(tools=[], system="SYS", context="CTX"),
+                local_binding=binding,
+                conversation_id=conv_id,
+                project_id=proj_id,
+                relay_hub=hub,
+                on_loop_event=lambda ev: loop_events.append(ev),
+            )
+
+    assert res.context_usage is not None
+    assert res.context_usage.input_tokens == 182_500
+    assert res.context_usage.capacity == 1_000_000
+    # Only the 2 live watermarks emitted ContextUsage events; final summary did not regress it to 67k.
+    ctx_events = [ev for ev in loop_events if isinstance(ev, ContextUsage)]
+    assert [ev.input_tokens for ev in ctx_events] == [124_000, 182_500]
+    # Recorded turn totals normalize uncached + cached into prompt_tokens >= cached_tokens.
+    assert usage.accrued["prompt_tokens"] == 67_256 + 884_346
+    assert usage.accrued["completion_tokens"] == 77_136
+    assert usage.accrued["cached_tokens"] == 884_346

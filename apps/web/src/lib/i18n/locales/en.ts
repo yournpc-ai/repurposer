@@ -509,6 +509,7 @@ const en = {
       voice: "Narration",
       asr: "Transcription",
       image: "Image",
+      search: "Search",
       cloudGroup: "Cloud",
       cliGroup: "Local subscription",
       cliBadge: "CLI",
@@ -537,6 +538,7 @@ const en = {
         video: "Video",
         image: "Image",
         audio: "Audio",
+        search: "Search",
       },
       mediaModels: {
         minimaxH3: {
@@ -586,6 +588,18 @@ const en = {
         speech28Hd: {
           desc: "Studio cadence & fine vocal nuance",
           caption: "HD voice · Best for flagship VO",
+        },
+        minimaxSearch: {
+          desc: "Fast live web search with clean snippets",
+          caption: "Default search · Real-time facts & craft refs",
+        },
+        deepseekSearch: {
+          desc: "Official DeepSeek Search & Markdown Fetch",
+          caption: "Authority-ranked · Deep research & articles",
+        },
+        duckduckgo: {
+          desc: "Zero-key fallback web search",
+          caption: "0 credits · Basic web fallback",
         },
       },
     },
@@ -1753,7 +1767,7 @@ const en = {
       visualAssets: "Preparing storyboard images…",
       checkFixedImages: "Checking existing storyboard images…",
       readFixedImages: "Reading the verified storyboard images…",
-      visualAssetsDone: "Checked visual assets",
+      visualAssetsDone: "Generated imagery",
       readHistory: "Reading conversation history…",
       readHistoryDone: "Read conversation history",
       viewWebPage: "Viewing the webpage…",
@@ -2051,6 +2065,7 @@ const en = {
       select_voice: "Select voice",
       search_sfx_library: "Browse SFX library",
       search_web: "Search the web",
+      read_web_page: "Read web page",
       get_web_page: "Read webpage",
       load_skill: "Load production method",
       show_music_candidates: "Show music candidates",

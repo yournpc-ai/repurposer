@@ -413,7 +413,21 @@ async def _saved_edit_reply(db, opening, reason, edits, zh):
             if not delivered or (intent.get("media_result") or {}).get("output_id") != str(delivered[0]):
                 lines.append(receipt.content)
     lines.append("可以从当前稿接着改。" if zh else "We can keep editing from the current draft.")
-    text = ("" if zh else " ").join(lines)
+    parts: list[str] = []
+    for raw in lines:
+        piece = (raw or "").strip()
+        if not piece:
+            continue
+        if parts:
+            prev = parts[-1]
+            if not zh:
+                parts.append(" ")
+            elif prev[-1].isascii() and prev[-1].isalnum():
+                parts.append(". ")
+            elif prev[-1] not in "。！？.!?…":
+                parts.append("。")
+        parts.append(piece)
+    text = "".join(parts)
     latest = edits[-1][1]
     if any(track.get("clips") for track in latest.timeline.get("tracks", [])):
         text += "\n\n" + draft_link(latest, zh)

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import {
   LogOut,
   LogIn,
-  Zap,
+  Gem,
   RotateCcw,
   Settings,
   Palette,
@@ -127,7 +127,7 @@ export function AccountConsole({ onClose }: { onClose: () => void }) {
           }}
           className={actionRow}
         >
-          <Zap className={rowIcon} />
+          <Gem className={rowIcon} />
           <span>{t("common.credits")}</span>
           <span className="flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
             {balance !== null ? formatCredits(balance, i18n.language) : "—"}

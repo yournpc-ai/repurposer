@@ -12,6 +12,7 @@ import av
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, TypeAdapter, model_validator
 from sqlalchemy import String, cast, func, select
 
+from app.agents.tool_loop import compact_json_schema
 from app.editing.edits import Op
 from app.editing.replace_source import project_version, target_range, version_ref
 from app.editing.schemas import CompositionContent
@@ -122,7 +123,7 @@ TOOLS = [
     dict(
         name=name,
         description=DESCRIPTIONS[name],
-        inputSchema=model.model_json_schema(),
+        inputSchema=compact_json_schema(model.model_json_schema()),
         annotations={
             "readOnlyHint": name in {READ, SCHEMA},
             "idempotentHint": name == WRITE,

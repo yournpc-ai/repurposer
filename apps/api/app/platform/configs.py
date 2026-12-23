@@ -72,6 +72,13 @@ CONFIG_REGISTRY: dict[str, ConfigDef] = {
         desc="Menu price (USD) per output second of a video-spec render. "
         "ProduceVideo estimates and actual render metering use this same line.",
     ),
+    "billing.model_discounts": ConfigDef(
+        default={"deepseek-v4.1-flash": 0.5, "minimax-h3-image": 0.8},
+        type=dict,
+        desc="Active promotional multiplier (0 < mult < 1) per cloud model ID "
+        "(chat & media), applied identically to billing and ComposerModelPicker "
+        "(e.g. 0.5 = 5折, 0.8 = 8折). Set to {} to restore full list prices.",
+    ),
 }
 
 _cache: dict[str, Any] = {}

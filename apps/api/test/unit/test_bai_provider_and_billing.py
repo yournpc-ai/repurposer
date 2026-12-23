@@ -66,15 +66,16 @@ def test_bai_chat_pricing_and_credits_conversion(
     monkeypatch, model, prompt_rate, completion_rate, cache_read_rate
 ):
     monkeypatch.setattr(settings, "credits_cost_multiplier", 1.5)
+    mult = bai.chat_model_discount(model)
 
-    # 1M uncached prompt + 1M completion
+    # 1M uncached prompt + 1M completion (with active promotional multiplier)
     usd = price_text_tokens(1_000_000, 1_000_000, provider="bai", model=model)
-    assert usd == pytest.approx(prompt_rate + completion_rate)
+    assert usd == pytest.approx((prompt_rate + completion_rate) * mult)
     assert credits_for_usd(usd) == _expected_credits(usd)
 
     # Auto-detect provider from model name without explicit provider="bai"
     usd_auto = price_text_tokens(1_000_000, 500_000, cached_tokens=200_000, model=model)
-    expected = (800_000 * prompt_rate + 200_000 * cache_read_rate + 500_000 * completion_rate) / 1_000_000.0
+    expected = ((800_000 * prompt_rate + 200_000 * cache_read_rate + 500_000 * completion_rate) / 1_000_000.0) * mult
     assert usd_auto == pytest.approx(expected)
     assert credits_for_usd(usd_auto) == credits_for_usd(expected)
 
@@ -88,6 +89,35 @@ def test_bai_chat_pricing_and_credits_conversion(
         "fixed_cost": 0.0,
     }
     assert cost_usd(ledger) == pytest.approx(expected)
+
+
+def test_bai_chat_model_discount_syncs_billing_and_catalog_metadata(monkeypatch):
+    from app.platform import configs
+
+    # Default config grants DeepSeek-V4.1-Flash 50% off (0.5) and MiniMax-H3-Image 20% off (0.8).
+    monkeypatch.setitem(
+        configs._cache,
+        "billing.model_discounts",
+        {"deepseek-v4.1-flash": 0.5, "minimax-h3-image": 0.8},
+    )
+    assert bai.model_discount("deepseek-v4.1-flash") == 0.5
+    assert bai.model_discount("minimax-h3-image") == 0.8
+    assert bai.model_discount("claude-sonnet-5.5") == 1.0
+    assert bai.price_tokens(1_000_000, 1_000_000, model="deepseek-v4.1-flash") == pytest.approx(0.375)
+    assert bai.price_tokens(1_000_000, 1_000_000, model="deepseek-v4.1-flash", apply_discount=False) == pytest.approx(0.75)
+    assert bai.image_quote_range_usd("minimax-h3-image") == pytest.approx((0.016, 0.056))
+    assert bai.price_image_response(None, model="minimax-h3-image") == pytest.approx(0.024)
+    assert bai.active_model_discounts(["deepseek-v4.1-flash", "minimax-h3-image", "claude-sonnet-5.5"]) == {
+        "deepseek-v4.1-flash": 0.5,
+        "minimax-h3-image": 0.8,
+    }
+
+    # Clearing the config restores full list prices immediately.
+    monkeypatch.setitem(configs._cache, "billing.model_discounts", {})
+    assert bai.model_discount("deepseek-v4.1-flash") == 1.0
+    assert bai.price_tokens(1_000_000, 1_000_000, model="deepseek-v4.1-flash") == pytest.approx(0.75)
+    assert bai.image_quote_range_usd("minimax-h3-image") == pytest.approx((0.02, 0.07))
+    assert bai.active_model_discounts(["deepseek-v4.1-flash", "minimax-h3-image"]) == {}
 
 
 def test_gemini_4_neon_declares_video_and_audio_capabilities():
@@ -340,7 +370,9 @@ async def test_seedance_3_step_lifecycle_and_billing(monkeypatch):
     # Seedance 2.0 ($7.00/1M) & 2.6 ($11.70/1M) + MiniMax-H3-Image pricing
     assert bai.price_video_response({"usage": {"video_tokens": 100_000}}, duration=6, model="seedance-2.0") == pytest.approx(0.70)
     assert bai.price_video_response({"usage": {"video_tokens": 100_000}}, duration=6, model="seedance-2.6") == pytest.approx(1.17)
-    assert bai.image_quote_range_usd("minimax-h3-image") == (0.02, 0.07)
+    assert bai.image_quote_range_usd("minimax-h3-image") == pytest.approx(
+        (0.02 * bai.model_discount("minimax-h3-image"), 0.07 * bai.model_discount("minimax-h3-image"))
+    )
 
     # Video input discount rate ($2.10/1M)
     assert bai.price_video_response({"usage": {"video_tokens": 100_000}}, duration=6, has_video_input=True) == pytest.approx(0.21)
@@ -398,10 +430,10 @@ async def test_composer_models_with_and_without_bai_key(monkeypatch):
     # With BAI_API_KEY
     monkeypatch.setattr(settings, "bai_api_key", "sk-bai-test")
     res_on = await catalog.composer_models(db=None)
-    assert "deepseek-v4.1-flash" not in res_on["models"]
     for model in (
         "MiniMax-M4",
         "DeepSeek-Flash",
+        "deepseek-v4.1-flash",
         "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
@@ -414,6 +446,12 @@ async def test_composer_models_with_and_without_bai_key(monkeypatch):
             res_on["output_usd_per_million"][model]
         )
 
+    assert res_on["model_discounts"]["deepseek-v4.1-flash"] == 0.5
+    assert res_on["output_usd_per_million"]["deepseek-v4.1-flash"] == pytest.approx(0.3)
+    assert res_on["original_output_usd_per_million"]["deepseek-v4.1-flash"] == pytest.approx(0.6)
+    assert res_on["output_credits_per_million"]["deepseek-v4.1-flash"] == 45
+    assert res_on["original_output_credits_per_million"]["deepseek-v4.1-flash"] == 90
+
     assert res_on["output_usd_per_million"]["claude-opus-5.5"] == pytest.approx(20.0)
     assert res_on["output_credits_per_million"]["claude-opus-5.5"] == 3000
     assert [o["id"] for o in res_on["media_options"]["video"]] == [
@@ -422,12 +460,70 @@ async def test_composer_models_with_and_without_bai_key(monkeypatch):
         "seedance-2.0-mini",
     ]
     assert [o["id"] for o in res_on["media_options"]["image"]] == [
+        "image-01",
         "minimax-h3-image",
         "gpt-image-2",
     ]
     assert res_on["media_options"]["asr"][0]["provider"] == "rookie"
-    assert res_on["media"]["image"] == "minimax-h3-image"
+    assert res_on["media"]["image"] == "image-01"
     assert res_on["media"]["video"] == "seedance-2.0"
+
+
+@pytest.mark.asyncio
+async def test_bai_image_http_error_raises_rejected_and_clears_submitted_marker(monkeypatch, tmp_path):
+    """Explicit HTTP 500/4xx from b.ai raises MediaGenerationRejected (releasing holds)
+    and deletes the 'submitted' manifest marker so retries are never deadlocked."""
+    import json
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+
+    import httpx
+
+    from app.providers import storage
+    from app.providers.llm.minimax import MediaGenerationRejected
+    from app.tools.video.generated_images import _manifest_key, ensure_generated_image
+
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}/objects")
+    monkeypatch.setattr(settings, "bai_api_key", "sk-bai-test")
+
+    def handler(request):
+        return httpx.Response(
+            500,
+            json={
+                "error": {
+                    "message": "external api image persistence failed",
+                    "type": "bad_response_body",
+                    "code": "bad_response_body",
+                }
+            },
+        )
+
+    @asynccontextmanager
+    async def fake_pool():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            yield c
+
+    monkeypatch.setattr(bai, "_pooled_client", fake_pool)
+
+    scope = (uuid4(), uuid4())
+    with pytest.raises(MediaGenerationRejected, match="external api image persistence failed"):
+        await ensure_generated_image(
+            "lighthouse at dusk",
+            execution_id="exec-500",
+            scope=scope,
+            aspect_ratio="16:9",
+            provider="bai",
+            model="gpt-image-2",
+        )
+
+    key = _manifest_key(
+        "lighthouse at dusk",
+        scope,
+        aspect_ratio="16:9",
+        provider="bai",
+        model="gpt-image-2",
+    )
+    assert not await storage.exists(key)
 
 
 # ---- 6. bind_media_models ContextVar propagation ----------------------------
@@ -535,7 +631,9 @@ def test_estimate_usd_range_and_price_text_tokens_work_when_bai_chat_model_is_bo
         )
         assert low == high and low > 0
         # Also prices non-zero text estimates against the bound b.ai model
-        assert price_text_tokens(1_000_000, 1_000_000) == pytest.approx(0.75)
+        assert price_text_tokens(1_000_000, 1_000_000) == pytest.approx(
+            0.75 * bai.chat_model_discount("deepseek-v4.1-flash")
+        )
 
 
 def test_speech_28_turbo_default_and_dual_voice_pricing():
@@ -557,3 +655,118 @@ def test_speech_28_turbo_default_and_dual_voice_pricing():
     assert media_registry.default_media_models()["voice"] == "speech-2.8-turbo"
     voice_ids = [opt["id"] for opt in media_registry.available_media_options()["voice"]]
     assert voice_ids == ["speech-2.8-turbo", "speech-2.8-hd"]
+
+
+def test_bai_deepseek_thinking_omits_low_temperature_and_sets_reasoning_effort(monkeypatch):
+    monkeypatch.setattr(settings, "minimax_reasoning_effort", "high")
+    msgs = [{"role": "user", "content": "create a 45s miniature explainer"}]
+
+    active = bai.BAIChatClient(model="deepseek-v4.1-flash")._payload(
+        msgs, temperature=0.2, stream=True
+    )
+    assert "temperature" not in active
+    assert active["reasoning_effort"] == "high"
+
+    disabled = bai.BAIChatClient(model="deepseek-v4.1-flash")._payload(
+        msgs, temperature=0.2, stream=True, thinking=False
+    )
+    assert disabled["temperature"] == 0.2
+    assert "reasoning_effort" not in disabled
+
+
+@pytest.mark.asyncio
+async def test_search_model_registry_and_web_search_routing(monkeypatch):
+    from app.tools.research import web
+
+    monkeypatch.setattr(settings, "minimax_api_key", "mm-key")
+    monkeypatch.setattr(settings, "deepseek_api_key", "ds-key")
+    assert media_registry.default_media_models()["search"] == "minimax-search"
+    search_ids = [opt["id"] for opt in media_registry.available_media_options()["search"]]
+    assert search_ids == ["minimax-search", "deepseek-search"]
+
+    calls: list[str] = []
+
+    async def fake_mm(query: str, *, max_results: int):
+        calls.append("minimax")
+        return [{"title": "MM", "url": "https://example.com/mm", "snippet": query}]
+
+    async def fake_ds(query: str, *, max_results: int):
+        calls.append("deepseek")
+        return [{"title": "DS", "url": "https://example.com/ds", "snippet": query}]
+
+    async def fake_ddg(query: str, *, max_results: int):
+        calls.append("ddg")
+        return []
+
+    monkeypatch.setattr(web, "_search_minimax", fake_mm)
+    monkeypatch.setattr(web, "_search_deepseek", fake_ds)
+    monkeypatch.setattr(web, "_search_ddg", fake_ddg)
+
+    # Default routes to minimax-search
+    res1 = await web.web_search("miniature workshop")
+    assert res1[0]["title"] == "MM"
+    assert calls == ["minimax"]
+
+    # Switching media_models["search"] to deepseek-search routes to DeepSeek first
+    calls.clear()
+    with bind_media_models({"search": "deepseek-search"}):
+        res2 = await web.web_search("miniature workshop")
+    assert res2[0]["title"] == "DS"
+    assert calls == ["deepseek"]
+
+    # Automatic fallback to minimax-search if deepseek-search returns empty
+    async def empty_ds(query: str, *, max_results: int):
+        calls.append("deepseek")
+        return []
+
+    monkeypatch.setattr(web, "_search_deepseek", empty_ds)
+    calls.clear()
+    with bind_media_models({"search": "deepseek-search"}):
+        res3 = await web.web_search("miniature workshop")
+    assert res3[0]["title"] == "MM"
+    assert calls == ["deepseek", "minimax"]
+
+
+@pytest.mark.asyncio
+async def test_read_web_page_visual_attaches_ephemeral_jpeg_and_brand_palette_facts_extraction(
+    monkeypatch,
+):
+    from app.chat.perception import executes
+    from app.tools.video.design import extract_css_brand_palette_facts
+
+    fake_jpeg = _png_bytes("#223344", (64, 64))
+    monkeypatch.setattr(executes, "page_reading_for_url", AsyncMock(return_value=None))
+    monkeypatch.setattr(executes, "write_page_reading", AsyncMock(return_value=None))
+    monkeypatch.setattr(executes, "fetch_text", AsyncMock(return_value="# Diorama Lighting\nWarm key light."))
+    monkeypatch.setattr(executes, "screenshot_web_page", AsyncMock(return_value=fake_jpeg))
+
+    project = SimpleNamespace(id=uuid4(), user_id=uuid4())
+    obs = await executes.read_web_page(
+        MagicMock(),
+        project,
+        executes.ReadWebPageParams(url="https://example.com/diorama", visual=True, viewport="desktop"),
+    )
+    assert "Diorama Lighting" in obs.text
+    assert len(obs.images) == 1
+    assert obs.images[0].mime == "image/jpeg"
+    assert obs.persist is False
+
+    snap = SimpleNamespace(
+        meta={
+            "css_facts": {
+                "theme_polarity": "dark",
+                "canvas_bg": "#0b1120",
+                "surface_bg": "#111827",
+                "primary_ink": "#f8fafc",
+                "accent_colors": ["#38bdf8", "#f59e0b"],
+                "typography": {
+                    "heading": {"font_family": "Space Grotesk"},
+                    "body": {"font_family": "Inter"},
+                },
+            }
+        }
+    )
+    facts = extract_css_brand_palette_facts([snap])
+    assert facts["website_bg"] == "#0B1120"
+    assert facts["accent_color"] == "#38BDF8"
+    assert facts["heading_font"] == "Space Grotesk"

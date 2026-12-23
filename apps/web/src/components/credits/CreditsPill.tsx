@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { ArrowRight, Plus, Zap } from "@/components/ui/icons"
+import { ArrowRight, Gem, Plus } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { useAuth } from "@/lib/auth-context"
@@ -85,7 +85,7 @@ export function CreditsPill({ refreshKey }: { refreshKey: string }) {
         aria-label={t("common.credits")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        icon={<Zap className="size-4" />}
+        icon={<Gem className="size-4" />}
         onClick={() => setOpen(!open)}
       >
         {wallet ? formatCredits(wallet.balance, i18n.language) : "—"}

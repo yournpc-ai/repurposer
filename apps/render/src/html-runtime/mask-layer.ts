@@ -98,7 +98,11 @@ export function maskLayer(
     host,
     async draw(local: number, p: number) {
       if (geometry) {
-        const progress = unit(numberValue(prop(clip, "mask.progress", local), p));
+        const fallbackProgress = mask?.progress !== undefined ? mask.progress : p;
+        const progress = unit(numberValue(prop(clip, "mask.progress", local), fallbackProgress));
+        const feather = numberValue(prop(clip, "mask.feather", local), mask?.feather_px ?? 0);
+        blur.setAttribute("stdDeviation", String(feather / 2));
+        path.setAttribute("filter", feather > 0 ? "url(#" + filter.id + ")" : "none");
         path.setAttribute("d", morph ? morph(progress) : maskAt(progress, geometry));
         return;
       }

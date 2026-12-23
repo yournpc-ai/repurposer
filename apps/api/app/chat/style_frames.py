@@ -23,8 +23,9 @@ from app.tools.video.style_frames import (
     drawing_digest,
     fixed_images,
     inspect_png,
+    measure_style_frame_telemetry,
     png_bytes,
-    render_png,
+    render_png_with_telemetry,
 )
 
 log = structlog.get_logger()
@@ -163,7 +164,9 @@ async def _draw(turn, args):
         )
         if cached:
             frame, _ = await check_receipt(read_db, project, cached)
-            return frame, await asyncio.to_thread(inspect_png, await png_bytes(cached), args)
+            cached_bytes = await png_bytes(cached)
+            cached_tel = await asyncio.to_thread(measure_style_frame_telemetry, cached_bytes, None)
+            return frame, await asyncio.to_thread(inspect_png, cached_bytes, args), cached_tel
 
         effective_style = args.style
         if effective_style is None and review.version_id is not None:
@@ -174,10 +177,11 @@ async def _draw(turn, args):
             if base_version is not None:
                 effective_style = content_of(base_version).settings.style
 
-    data = await render_png(
+    data, dom_telemetry = await render_png_with_telemetry(
         args, images, review.basis.work_id, turn.turn_id, style=effective_style
     )
     observation = await asyncio.to_thread(inspect_png, data, args)
+    telemetry = await asyncio.to_thread(measure_style_frame_telemetry, data, dom_telemetry)
     finished = now_utc()
     # An opaque path keeps the public-read storage adapter out of the Chat URL contract.
     directory = storage.snapshot_dir(project.user_id, project.id) + "/proposals/" + uuid4().hex
@@ -262,7 +266,7 @@ async def _draw(turn, args):
         png_at=finished.isoformat(),
         media_credits=0,
     )
-    return frame, observation
+    return frame, observation, telemetry
 
 
 async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
@@ -271,8 +275,9 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
     from app.models.database import AsyncSessionLocal
 
     if len(args_list) == 1:
-        frame, obs = await _draw(turn, args_list[0])
-        return [(0, frame, obs)], []
+        drawn = await _draw(turn, args_list[0])
+        frame, obs, tel = (*drawn, None) if len(drawn) == 2 else drawn
+        return [(0, frame, obs, tel)], []
 
     project, review = turn.project, turn.creative_review
     if review.status in {"ambiguous", "duplicate"}:
@@ -325,14 +330,16 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
             (r.meta or {}).get("proposal_frame", {}).get("frame", {}).get("input_digest"): r
             for r in cached_rows
         }
-        ready: list[tuple[int, ProposalFrame, object]] = []
+        ready: list[tuple[int, ProposalFrame, object, dict | None]] = []
         to_render = []
         for idx, a, imgs, dg, anchor in per_item:
             cached = cached_by_digest.get(dg)
             if cached:
                 frame, _ = await check_receipt(read_db, project, cached)
-                obs = await asyncio.to_thread(inspect_png, await png_bytes(cached), a)
-                ready.append((idx, frame, obs))
+                cached_bytes = await png_bytes(cached)
+                obs = await asyncio.to_thread(inspect_png, cached_bytes, a)
+                tel = await asyncio.to_thread(measure_style_frame_telemetry, cached_bytes, None)
+                ready.append((idx, frame, obs, tel))
             else:
                 to_render.append((idx, a, imgs, dg, anchor))
 
@@ -345,8 +352,11 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
     async def _render_one(idx, a, imgs, dg, anchor):
         eff_style = a.style if a.style is not None else base_style
         async with render_sem:
-            data = await render_png(a, imgs, review.basis.work_id, turn.turn_id, style=eff_style)
+            data, dom_telemetry = await render_png_with_telemetry(
+                a, imgs, review.basis.work_id, turn.turn_id, style=eff_style
+            )
         obs = await asyncio.to_thread(inspect_png, data, a)
+        tel = await asyncio.to_thread(measure_style_frame_telemetry, data, dom_telemetry)
         finished = now_utc()
         directory = storage.snapshot_dir(project.user_id, project.id) + "/proposals/" + uuid4().hex
         key, sha = await store_source_bytes(data, ".png", "image/png", directory=directory)
@@ -361,7 +371,7 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
             intent=a.intent,
             kind="mockup" if imgs else "illustration",
         )
-        return (idx, a, imgs, anchor, key, sha, finished, frame, obs)
+        return (idx, a, imgs, anchor, key, sha, finished, frame, obs, tel)
 
     results = await asyncio.gather(
         *(_render_one(*item) for item in to_render), return_exceptions=True
@@ -408,7 +418,7 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
             await check_base(db, project, current)
             if all_asset_ids and all_images != await fixed_images(db, project, all_asset_ids):
                 raise ValueError("A source has changed.")
-            for idx, a, _imgs, anchor, key, sha, finished, frame, obs in rendered:
+            for idx, a, _imgs, anchor, key, sha, finished, frame, obs, tel in rendered:
                 existing = await db.get(SourceSnapshot, frame.snapshot_id)
                 if existing:
                     await check_receipt(db, project, existing)
@@ -442,7 +452,7 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
                         },
                     )
                     keys_to_discard.discard(key)
-                ready.append((idx, frame, obs))
+                ready.append((idx, frame, obs, tel))
             await db.commit()
     finally:
         for key in keys_to_discard:
@@ -467,9 +477,16 @@ async def execute_style_frame(turn, args):
     reading = isinstance(args, ReadStyleFrameArgs)
     try:
         if reading:
-            snap, _, drawing = await presented_frame(
-                turn.db, turn.project, args.snapshot_id, conversation_id=turn.conversation_id
+            in_turn_candidates = set(getattr(turn, "frame_candidates", ()) or ()) | set(
+                getattr(turn, "unpublished_frames", ()) or ()
             )
+            if args.snapshot_id in in_turn_candidates:
+                snap = await turn.db.get(SourceSnapshot, args.snapshot_id)
+                _, drawing = await check_receipt(turn.db, turn.project, snap)
+            else:
+                snap, _, drawing = await presented_frame(
+                    turn.db, turn.project, args.snapshot_id, conversation_id=turn.conversation_id
+                )
             if snap.meta["proposal_frame"]["work_id"] != str(turn.creative_review.basis.work_id):
                 raise ValueError("Select this frame's work first.")
             image = await asyncio.to_thread(inspect_png, await png_bytes(snap), drawing)
@@ -505,7 +522,12 @@ async def execute_style_frame(turn, args):
             frame_times = turn.__dict__.setdefault("unpublished_frame_times", {})
             frame_entries = []
             images_out = []
-            for idx, frame, img in ready:
+            for entry_tuple in ready:
+                if len(entry_tuple) == 3:
+                    idx, frame, img = entry_tuple
+                    tel = None
+                else:
+                    idx, frame, img, tel = entry_tuple
                 if frame.snapshot_id not in candidates:
                     candidates.append(frame.snapshot_id)
                 at_s = float(getattr(frame, "at_seconds", single_args_list[idx].at_seconds))
@@ -515,20 +537,24 @@ async def execute_style_frame(turn, args):
                 turn.unpublished_frame = frame.snapshot_id
                 img.caption = f"Proposed still {idx + 1} · {frame.intent} · {frame.snapshot_id}"
                 images_out.append(img)
-                frame_entries.append({
+                entry = {
                     "index": idx,
                     "frame_id": str(frame.snapshot_id),
                     "kind": frame.kind,
                     "at_seconds": at_s,
                     "intent": frame.intent,
                     "markdown_embed": f"![{frame.intent}](#workbench:frame/{frame.snapshot_id})",
-                })
+                }
+                if tel:
+                    entry["telemetry"] = tel
+                frame_entries.append(entry)
             unpublished.sort(key=lambda sid: frame_times.get(sid, 0.0))
             payload = {
                 "frame_ids": [e["frame_id"] for e in frame_entries],
                 "frames": frame_entries,
                 "markdown_embeds": "\n".join(e["markdown_embed"] for e in frame_entries),
                 "delivery": (
+                    "Inspect the rendered PNGs and any per-frame telemetry findings (overlaps, edge clipping, tiny text, portrait bottom-22% caption-zone text, or dark void ratio) before submitting. "
                     "Pass all kept frame_ids in chronological order to submit_proposal(document, frame_ids, review_scope, awaiting_approval=true). "
                     "After success, place markdown_embeds consecutively inside your reply so the UI presents them as an interactive 3D CoverFlow storyboard rail. "
                     "For style only, use a brief shot note as document. "
@@ -548,7 +574,8 @@ async def execute_style_frame(turn, args):
             )
 
         # Single StyleFrameArgs path (used by internal callers / direct unit tests).
-        frame, image = await _draw(turn, args)
+        drawn = await _draw(turn, args)
+        frame, image, tel = (*drawn, None) if len(drawn) == 2 else drawn
         turn.frame_failed = False
         candidates = turn.__dict__.setdefault("frame_candidates", [])
         if isinstance(candidates, set):
@@ -569,7 +596,9 @@ async def execute_style_frame(turn, args):
             "at_seconds": getattr(frame, "at_seconds", args.at_seconds),
             "intent": frame.intent,
             "markdown_embed": f"![{frame.intent}](#workbench:frame/{frame.snapshot_id})",
+            **({"telemetry": tel} if tel else {}),
             "delivery": (
+                "Inspect the rendered PNG and any telemetry findings before submitting. "
                 "Pass all kept frame_ids in chronological order to submit_proposal(document, frame_ids, review_scope, awaiting_approval=true). "
                 "After success, place their markdown_embed lines consecutively inside your reply so the UI presents them as an interactive 3D CoverFlow storyboard rail. "
                 "For style only, use a brief shot note as document. "

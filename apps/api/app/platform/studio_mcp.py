@@ -14,6 +14,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from app.agents.tool_loop import compact_json_schema
 from app.catalog.audio_search import search_audio
 from app.editing.replace_source import version_ref
 from app.editing.store import PermissionDenied
@@ -58,7 +59,7 @@ class SearchMusicArgs(_Input):
 
 class SearchStickersArgs(_Input):
     query: str = Field(..., min_length=1, max_length=160)
-    style: Literal["any", "doodle", "3d", "flat", "emoji", "badge", "arrow"] = "any"
+    style: Literal["any", "illustrated", "doodle"] = "any"
     limit: int = Field(default=8, ge=1, le=8)
 
 
@@ -117,7 +118,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": name,
         "description": DESCRIPTIONS[name],
-        "inputSchema": model.model_json_schema(),
+        "inputSchema": compact_json_schema(model.model_json_schema()),
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
     }
     for name, model in INPUTS.items()

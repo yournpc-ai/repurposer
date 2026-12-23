@@ -47,9 +47,15 @@ export function calibrationDb(event: AudioEvent, hasVoice: boolean): number {
     return hasLufs ? clamp(-16.0 - lufs, -9, 9) : 0;
   }
   if (event.bus === "music") {
-    if (!hasLufs) return 0;
+    if (!hasLufs && !hasActive) return 0;
+    // Account for high-dynamic tracks whose short-term peaks sit well above integrated LUFS
+    // so transient electronic hits do not punch through spoken dialogue windows.
+    const eff = hasVoice
+      ? Math.max(hasLufs ? lufs : -Infinity, hasActive ? activeDb - 6.0 : -Infinity)
+      : (hasLufs ? lufs : hasActive ? activeDb - 6.0 : -Infinity);
+    if (!Number.isFinite(eff)) return 0;
     const target = hasVoice ? -34.0 : -16.0;
-    return clamp(target - lufs, -24, 12);
+    return clamp(target - eff, -24, 12);
   }
   const eff = Math.max(hasLufs ? lufs : -Infinity, hasActive ? activeDb - 3.0 : -Infinity);
   if (!Number.isFinite(eff)) return 0;

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 
 import { QuotaDonutRing, QuotaWindowRow } from "@/components/composer/DesktopModelPicker"
 import { detectModelBrand, ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
-import { Film, Image, Mic, Music2, RefreshCw } from "@/components/ui/icons"
+import { Film, Globe, Image, Mic, Music2, RefreshCw } from "@/components/ui/icons"
 import {
   ModelPicker,
   type ModelEffort,
@@ -230,6 +230,30 @@ const MEDIA_MODEL_PROFILES: Record<string, MediaProfile> = {
     quality: 4,
     cost: 2,
   },
+  "minimax-search": {
+    icon: "S",
+    descKey: "composer.modelPicker.mediaModels.minimaxSearch.desc",
+    captionKey: "composer.modelPicker.mediaModels.minimaxSearch.caption",
+    speed: 5,
+    quality: 4.5,
+    cost: 0,
+  },
+  "deepseek-search": {
+    icon: "S",
+    descKey: "composer.modelPicker.mediaModels.deepseekSearch.desc",
+    captionKey: "composer.modelPicker.mediaModels.deepseekSearch.caption",
+    speed: 4.5,
+    quality: 4.5,
+    cost: 0.5,
+  },
+  duckduckgo: {
+    icon: "S",
+    descKey: "composer.modelPicker.mediaModels.duckduckgo.desc",
+    captionKey: "composer.modelPicker.mediaModels.duckduckgo.caption",
+    speed: 4,
+    quality: 3,
+    cost: 0,
+  },
 }
 
 const EFFORT_ORDER: readonly ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"]
@@ -288,8 +312,21 @@ interface HoverCardMeta {
   description?: string
   contextLabel?: string
   costLabel?: string
+  originalCostLabel?: string
+  discountBadge?: string
   efforts?: ReasoningEffort[]
   quota?: DesktopCliQuotaBucket
+}
+
+function formatDiscountBadge(multiplier: number | undefined, isZh: boolean): string | undefined {
+  if (typeof multiplier !== "number" || !Number.isFinite(multiplier) || multiplier <= 0 || multiplier >= 1) {
+    return undefined
+  }
+  if (isZh) {
+    const zhe = Number((multiplier * 10).toFixed(1))
+    return `${zhe} 折`
+  }
+  return `${Math.round((1 - multiplier) * 100)}% off`
 }
 
 export function ComposerModelPicker({
@@ -318,6 +355,7 @@ export function ComposerModelPicker({
     model,
     catalog,
     localModels = [],
+    localModelsLoading = false,
     refreshLocalModels,
     selectModel,
     mediaModels,
@@ -326,8 +364,15 @@ export function ComposerModelPicker({
 
   const hasCloudModels = Boolean(catalog?.models.length)
   const hasDesktopLocalModels = isDesktop && localModels.length > 0
+  const waitingForDesktopLocal = Boolean(
+    isDesktop &&
+      localModelsLoading &&
+      model &&
+      (model.startsWith("cli:") || model.startsWith("local:")) &&
+      !localModels.some((item) => item.id === model),
+  )
 
-  if (!hasCloudModels && !hasDesktopLocalModels) {
+  if ((!hasCloudModels && !hasDesktopLocalModels) || waitingForDesktopLocal) {
     return (
       <span
         aria-busy="true"
@@ -342,6 +387,7 @@ export function ComposerModelPicker({
 
   const fmtCredits = (value: number) =>
     new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language).format(Math.round(value))
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").toLowerCase().startsWith("zh")
 
   const rates = Object.values(catalog?.output_usd_per_million ?? {}).filter(
     (value) => Number.isFinite(value) && value > 0,
@@ -360,6 +406,10 @@ export function ComposerModelPicker({
     }
     const rate = catalog?.output_usd_per_million[id]
     const creditsRate = catalog?.output_credits_per_million?.[id]
+    const discountMult = catalog?.model_discounts?.[id]
+    const discountBadge = formatDiscountBadge(discountMult, isZh)
+    const origRate = catalog?.original_output_usd_per_million?.[id]
+    const origCreditsRate = catalog?.original_output_credits_per_million?.[id]
     const description = t(profile.descKey)
     const costLabel =
       creditsRate !== undefined
@@ -367,6 +417,13 @@ export function ComposerModelPicker({
         : rate !== undefined
           ? t("composer.modelPicker.rate", { price: `$${rate}` })
           : t("composer.modelPicker.cloudCreditsMeta")
+    const originalCostLabel = discountBadge
+      ? origCreditsRate !== undefined
+        ? fmtCredits(origCreditsRate)
+        : origRate !== undefined
+          ? `$${origRate}`
+          : undefined
+      : undefined
 
     hoverMetaById.set(id, {
       id,
@@ -375,6 +432,8 @@ export function ComposerModelPicker({
       description,
       contextLabel: contextLabelFor(id),
       costLabel,
+      originalCostLabel,
+      discountBadge,
       efforts: ALL_CLOUD_EFFORTS,
     })
 
@@ -382,6 +441,7 @@ export function ComposerModelPicker({
       id,
       name: profile.name,
       icon: <ModelBrandIcon model={profile.name || id} className="size-3.5" />,
+      badge: discountBadge,
       description,
       speed: profile.speed,
       quality: profile.quality,
@@ -397,8 +457,8 @@ export function ComposerModelPicker({
         .map((item) => {
           const description = cleanLocalDesc(item.description)
           const windows = item.quota?.windows ?? []
-          const primaryWin = windows[0]
-          const weeklyWin = windows[1]
+          const primaryWin = windows.find((w) => /5h/i.test(w.label)) ?? windows[0]
+          const weeklyWin = windows.find((w) => /week|7d/i.test(w.label)) ?? (windows[1] !== primaryWin ? windows[1] : undefined)
           const captionText =
             primaryWin && weeklyWin
               ? t("composer.modelPicker.cliQuotaRate", {
@@ -543,6 +603,7 @@ export function ComposerModelPicker({
     const lower = option.id.toLowerCase()
     const inferredProvider =
       option.provider ||
+      (lower.includes("deepseek") ? "deepseek" : "") ||
       (lower.includes("gpt") ? "openai" : "") ||
       (lower.includes("seedance") ? "seedance" : "") ||
       (lower.includes("minimal-underscore") || lower.includes("whisper") ? "rookie" : "") ||
@@ -560,6 +621,7 @@ export function ComposerModelPicker({
     if (kind === "video") return <Film className="size-3.5 text-foreground/80" />
     if (kind === "image") return <Image className="size-3.5 text-foreground/80" />
     if (kind === "music") return <Music2 className="size-3.5 text-foreground/80" />
+    if (kind === "search") return <Globe className="size-3.5 text-foreground/80" />
     return <Mic className="size-3.5 text-foreground/80" />
   }
 
@@ -568,11 +630,13 @@ export function ComposerModelPicker({
       MEDIA_MODEL_PROFILES[option.id] ??
       (option.id.startsWith("faster-whisper") ? MEDIA_MODEL_PROFILES["faster-whisper"] : undefined)
     const icon = renderMediaIcon(option, kind)
+    const discountBadge = formatDiscountBadge(catalog?.model_discounts?.[option.id], isZh)
     if (profile) {
       return {
         id: option.id,
         name: option.label,
         icon,
+        badge: discountBadge,
         description: t(profile.descKey),
         caption: t(profile.captionKey),
         speed: profile.speed,
@@ -585,6 +649,7 @@ export function ComposerModelPicker({
       id: option.id,
       name: option.label,
       icon,
+      badge: discountBadge,
       description: fallback,
       caption: fallback,
     }
@@ -594,6 +659,7 @@ export function ComposerModelPicker({
   const activeImage = mediaModels?.image ?? catalog?.media.image
   const activeMusic = mediaModels?.music ?? catalog?.media.music
   const activeVoice = mediaModels?.voice ?? catalog?.media.voice
+  const activeSearch = mediaModels?.search ?? catalog?.media.search
   const asrOptions = catalog?.media_options?.asr ?? []
   const activeAsr = catalog?.media.asr ?? asrOptions[0]?.id
 
@@ -601,6 +667,7 @@ export function ComposerModelPicker({
   const imageModels = resolveMediaOptions("image").map((o) => toMediaPickerModel(o, "image"))
   const musicModels = resolveMediaOptions("music").map((o) => toMediaPickerModel(o, "music"))
   const voiceModels = resolveMediaOptions("voice").map((o) => toMediaPickerModel(o, "voice"))
+  const searchModels = resolveMediaOptions("search").map((o) => toMediaPickerModel(o, "search"))
   const asrModels = asrOptions.map((o) => toMediaPickerModel(o, "asr"))
 
   const sections: PickerSection[] = [
@@ -687,6 +754,23 @@ export function ComposerModelPicker({
     })
   }
 
+  if (searchModels.length > 0) {
+    sections.push({
+      id: "search",
+      label: t("composer.modelPicker.tabs.search"),
+      count: searchModels.length,
+      groups: [
+        {
+          id: "search",
+          selectedId: activeSearch,
+          onSelect: (id) => selectMediaModel("search", id),
+          closeOnPick: false,
+          models: searchModels,
+        },
+      ],
+    })
+  }
+
   const handleRefresh = async () => {
     if (!refreshLocalModels || refreshing) return
     setRefreshing(true)
@@ -761,8 +845,21 @@ export function ComposerModelPicker({
             {meta.costLabel ? (
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-muted-foreground">{t("composer.modelPicker.chatCost")}</dt>
-                <dd className="m-0 truncate font-medium tabular-nums text-foreground">
-                  {meta.costLabel}
+                <dd className="m-0 inline-flex min-w-0 items-center gap-1.5 font-medium tabular-nums text-foreground">
+                  {meta.originalCostLabel ? (
+                    <span className="shrink-0 text-muted-foreground/70 line-through">
+                      {meta.originalCostLabel}
+                    </span>
+                  ) : null}
+                  <span className="truncate">{meta.costLabel}</span>
+                  {meta.discountBadge ? (
+                    <span
+                      data-slot="model-discount-badge"
+                      className="shrink-0 rounded-[5px] bg-foreground/[0.08] px-1.5 py-0.5 text-[10px] font-medium text-foreground"
+                    >
+                      {meta.discountBadge}
+                    </span>
+                  ) : null}
                 </dd>
               </div>
             ) : null}

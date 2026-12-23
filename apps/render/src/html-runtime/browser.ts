@@ -196,7 +196,7 @@ const isHudClip=(clip:typeof clips[number])=>{
   return Boolean((spec.camera || (hasGlobalPipeline && exemptCaptions)) && clipRole.get(clip.clip_id)==="caption");
 };
 const motion = sceneMotion(spec, clips, isHudClip);
-const subtitles = subtitleLayer(spec, (spec.camera || (hasGlobalPipeline && exemptCaptions)) ? hudStage : worldContent);
+const subtitles = subtitleLayer(spec, (exemptCaptions || Boolean(spec.camera) || is3DStage) ? hudStage : worldContent);
 const layers=new Map<string,ReturnType<typeof createLayer>>();
 let mounted: Scene | undefined;
 function mount(scene:Scene) {

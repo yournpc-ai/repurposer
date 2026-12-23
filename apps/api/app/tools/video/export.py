@@ -100,8 +100,8 @@ async def fixed_export_spec(db, project, composition, version):
                     {
                         "clip_id": clip.clip_id,
                         "kind": "speech",
-                        "tool": "bind_clip_source" if snapshot else "generate_voice",
-                        "binding_tool": "bind_clip_source",
+                        "tool": "insert_audio" if snapshot else "generate_voice",
+                        "binding_tool": "insert_audio",
                         "cache_available": bool(original),
                         "source_id": str(snapshot) if snapshot else None,
                         "text": obj.text,

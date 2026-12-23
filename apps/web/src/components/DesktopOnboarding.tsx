@@ -597,7 +597,7 @@ export function DesktopOnboarding() {
               {/* Step 3: Default Chat Model (Optional) */}
               {step === "model" ? (
                 <div className="flex flex-col gap-3">
-                  <div className="flex max-h-[320px] flex-col gap-4 overflow-y-auto pr-1">
+                  <div className="flex max-h-[min(460px,54vh)] flex-col gap-4 overflow-y-auto px-0.5 py-1 pr-1.5">
                     {cliList.length > 0 ? (
                       <div>
                         <div className="mb-2 text-[11px] font-medium tracking-wider uppercase text-muted-foreground">
@@ -606,7 +606,14 @@ export function DesktopOnboarding() {
                         <div className="grid gap-2">
                           {cliList.map((m) => {
                             const active = selection.model === m.id
-                            const primaryWin = m.quota?.windows.find((w) => /5h/i.test(w.label)) ?? m.quota?.windows[0]
+                            const fiveHourWin = m.quota?.windows.find((w) => /5h/i.test(w.label)) ?? m.quota?.windows[0]
+                            const weeklyWin = m.quota?.windows.find((w) => /week|7d/i.test(w.label))
+                            const quotaBadge =
+                              fiveHourWin && weeklyWin && weeklyWin !== fiveHourWin
+                                ? `5h ${fiveHourWin.remainingPct}% · ${currentLocale === "zh" ? "周" : "7d"} ${weeklyWin.remainingPct}%`
+                                : fiveHourWin
+                                  ? t("composer.modelPicker.leftPct", { pct: fiveHourWin.remainingPct })
+                                  : null
                             return (
                               <button
                                 key={m.id}
@@ -623,9 +630,9 @@ export function DesktopOnboarding() {
                                   <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                                     <ModelBrandIcon model={m.name || m.model} provider={m.provider} className="size-3.5" />
                                     <span className="truncate">{m.name}</span>
-                                    {primaryWin ? (
+                                    {quotaBadge ? (
                                       <span className="shrink-0 rounded-full border border-subtle bg-foreground/[0.04] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
-                                        {t("composer.modelPicker.leftPct", { pct: primaryWin.remainingPct })}
+                                        {quotaBadge}
                                       </span>
                                     ) : null}
                                   </div>

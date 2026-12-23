@@ -330,7 +330,7 @@ def test_wave7b_tailwind_default_and_talking_head_craft_defaults():
     from app.tools.video.programs import ProgramArgs
 
     src_desc = ProgramArgs.model_fields["source"].description or ""
-    assert "ALWAYS prefer offline Tailwind CSS v4" in src_desc
+    assert "offline Tailwind CSS v4" in src_desc
     assert "bg-bg" in src_desc and "text-accent" in src_desc
 
     th = (_API_ROOT / "app" / "skills" / "talking-head-craft" / "SKILL.md").read_text(encoding="utf-8")
@@ -342,8 +342,8 @@ def test_wave7b_tailwind_default_and_talking_head_craft_defaults():
     )
     assert "A/B-Roll" in ne
     assert "J-Cut" in ne and "L-Cut" in ne
-    assert "set_mask" in ne and "diagonal_wipe" in ne and "iris_circle" in ne
-    assert "corner_radius=500" in ne and "形态由画面气质决定" in ne
+    assert "拉帘揭幕" in ne and "跨层轨道遮罩" in ne
+    assert "正圆" in ne and "形态由画面气质决定" in ne
     assert "逐拍揭示" in ne
     assert "Tailwind CSS v4" in ne
     assert "export_video(cover_frame=" in ne
@@ -456,5 +456,82 @@ async def test_export_video_cover_frame_contract_and_custom_poster_preservation(
     with patch("app.pipeline.output_posters.storage.exists", new=AsyncMock(return_value=True)):
         key = await ensure_output_poster(fake_output, uuid4())
     assert key == "users/u/p/covers/cover-1234.png"
+
+
+def test_orthogonal_visual_medium_ssot_and_layer_hygiene():
+    import hashlib
+    import re
+    from app.tools.video.programs import PROGRAM_STAGE_MEDIUM_CONTRACT, ProgramArgs
+    from app.tools.video.style_frames import StyleFrameArgs, StyleFrameItem
+
+    # 1. SSOT: ProgramArgs, StyleFrameArgs, and StyleFrameItem share the exact medium & runtime contract.
+    for model in (ProgramArgs, StyleFrameArgs, StyleFrameItem):
+        desc = model.model_fields["source"].description or ""
+        assert PROGRAM_STAGE_MEDIUM_CONTRACT in desc
+        assert "ctx.getThreeRenderer(canvas?, opts?) -> THREE.WebGLRenderer" in desc
+
+    # 2. L4 Skill hygiene: zero runtime API signatures and zero numeric 3D quotas across all 13 skills.
+    skills_root = _API_ROOT / "app" / "skills"
+    skill_files = sorted(skills_root.glob("*/SKILL.md"))
+    assert len(skill_files) >= 13
+    forbidden_skill_tokens = (
+        "ctx.getThreeRenderer",
+        "ctx.createStudioEnv",
+        "new THREE.",
+        "1–2 个高价值时刻",
+        "1-2 个高价值时刻",
+    )
+    for sf in skill_files:
+        text = sf.read_text(encoding="utf-8")
+        for token in forbidden_skill_tokens:
+            assert token not in text, f"Forbidden token {token!r} leaked into {sf}"
+
+    # 3. L3 System Prompt hygiene: no genre-to-Three.js hard binding, no copied runtime API calls,
+    # and both SHA-256 locked sections remain byte-for-byte intact.
+    ve = (_API_ROOT / "app" / "prompts" / "chat" / "video_editor.j2").read_text(encoding="utf-8")
+    assert "凡立体微缩" not in ve
+    assert "ctx.getThreeRenderer" not in ve
+    assert "ctx.createStudioEnv" not in ve
+    h1 = hashlib.sha256("".join(ve.splitlines(keepends=True)[:68]).encode("utf-8")).hexdigest()
+    m = re.search(r"<cinema_motion_taste>.*?</cinema_motion_taste>", ve, re.S)
+    assert m is not None
+    h2 = hashlib.sha256(m.group(0).encode("utf-8")).hexdigest()
+    assert h1 == "e79717d609d5a8591eb874c199357e9cb002c300052fc278480728ccc08a44fa"
+    assert h2 == "bec4a10759abce0276e69cbd7ead59860cb4eb20ec20e70d46343b8aee15c809"
+
+
+def test_measure_style_frame_telemetry_merges_dom_and_dark_void_cleanly():
+    import io
+    from PIL import Image
+    from app.tools.video.style_frames import measure_style_frame_telemetry
+
+    def _png(rgb: tuple[int, int, int]) -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), rgb).save(buf, format="PNG")
+        return buf.getvalue()
+
+    # Clean bright frame + empty DOM findings -> None (zero noise).
+    clean_dom = {
+        "tiny_text_nodes": [],
+        "clipped_text_nodes": [],
+        "text_overlap_pairs": [],
+        "foreground_coverage_ratio": 0.45,
+    }
+    assert measure_style_frame_telemetry(_png((220, 210, 195)), clean_dom) is None
+
+    # Dark frame + portrait bottom-zone text + overlap -> surfaces objective findings.
+    defect_dom = {
+        "tiny_text_nodes": [],
+        "clipped_text_nodes": [{"text": "DELIVER", "edge": "right"}],
+        "text_overlap_pairs": [{"a": "DELIVER", "b": "WORK ORDER", "overlap_pct": 42.5}],
+        "bottom_zone_text_nodes": [{"text": "Footer", "top_pct": 85.0, "bottom_pct": 91.0}],
+        "foreground_coverage_ratio": 0.32,
+    }
+    found = measure_style_frame_telemetry(_png((8, 8, 10)), defect_dom)
+    assert found is not None
+    assert found["text_overlap_pairs"][0]["a"] == "DELIVER"
+    assert found["bottom_zone_text_nodes"][0]["text"] == "Footer"
+    assert found["dark_pixel_ratio"] == 1.0
+
 
 

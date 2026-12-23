@@ -187,7 +187,7 @@ async def execution_map(db, owner_id, version, spec):
         sub_style = subtitles_spec.get("style") or {}
         subtitles_summary = {
             "render_mode": subtitles_spec.get("render_mode", "builtin"),
-            "preset_id": sub_style.get("preset_id"),
+            "preset_id": sub_style.get("preset") or sub_style.get("preset_id"),
             "font_size": sub_style.get("font_size"),
             "position": sub_style.get("position"),
             "cue_count": len(sub_cues),

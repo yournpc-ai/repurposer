@@ -11,6 +11,7 @@ from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat
 from sqlalchemy import select
 
+from app.agents.tool_loop import compact_json_schema
 from app.editing.edits import UpdateClip
 from app.editing.replace_source import project_version, target_range, version_ref
 from app.editing.schemas import CompositionContent, ProgramObject
@@ -106,7 +107,7 @@ TOOLS = [
     {
         "name": name,
         "description": _DESCRIPTIONS[name],
-        "inputSchema": model.model_json_schema(),
+        "inputSchema": compact_json_schema(model.model_json_schema()),
         "annotations": {"readOnlyHint": True}
         if name == READ
         else {"destructiveHint": False, "idempotentHint": name in (CREATE, REVISE)},

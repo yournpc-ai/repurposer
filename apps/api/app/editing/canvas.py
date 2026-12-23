@@ -5,7 +5,7 @@ import re
 from collections.abc import Sequence
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, WithJsonSchema, field_validator
 
 from app.editing.schemas import CornerPin, LayoutBox
 
@@ -38,7 +38,20 @@ def _validate_corner_coord(value: float | str) -> float | str:
 
 CornerCoord = Annotated[float | str, AfterValidator(_validate_corner_coord)]
 CornerPointArg = tuple[CornerCoord, CornerCoord]
-CornerPinArg = tuple[CornerPointArg, CornerPointArg, CornerPointArg, CornerPointArg]
+CornerPinArg = Annotated[
+    tuple[CornerPointArg, CornerPointArg, CornerPointArg, CornerPointArg],
+    WithJsonSchema({
+        "type": "array",
+        "minItems": 4,
+        "maxItems": 4,
+        "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"anyOf": [{"type": "number"}, {"type": "string"}]},
+        },
+    }),
+]
 
 
 class CanvasBoxArg(BaseModel):

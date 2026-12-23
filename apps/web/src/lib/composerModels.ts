@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react"
 import { apiFetch } from "@/lib/api"
 import { desktopBridge, type DesktopCliQuotaBucket, type DesktopEnabledLocalModel } from "@/lib/desktop"
 
-export type MediaModality = "music" | "video" | "voice" | "image"
+export type MediaModality = "music" | "video" | "voice" | "image" | "search"
 
 export interface MediaModelOption {
   id: string
@@ -15,12 +15,15 @@ export interface ComposerModelCatalog {
   models: string[]
   output_usd_per_million: Record<string, number>
   output_credits_per_million?: Record<string, number>
+  model_discounts?: Record<string, number>
+  original_output_usd_per_million?: Record<string, number>
+  original_output_credits_per_million?: Record<string, number>
   default_model: string | null
-  media: Record<MediaModality, string> & { asr?: string }
+  media: Record<"music" | "video" | "voice" | "image", string> & { asr?: string; search?: string }
   media_options?: Partial<Record<MediaModality | "asr", MediaModelOption[]>>
 }
 
-export const MEDIA_MODALITIES: readonly MediaModality[] = ["music", "video", "voice", "image"]
+export const MEDIA_MODALITIES: readonly MediaModality[] = ["music", "video", "voice", "image", "search"]
 
 const storageKey = "repurposer:chat_model"
 const modelChangedEvent = "repurposer:chat-model-changed"
@@ -48,14 +51,16 @@ function readMediaPreferences(): MediaPreferences {
 export function resolveMediaModels(
   catalog: ComposerModelCatalog | null,
   preferences: MediaPreferences,
-): Record<MediaModality, string> | null {
+): Partial<Record<MediaModality, string>> | null {
   if (!catalog) return null
-  const resolved = {} as Record<MediaModality, string>
+  const resolved: Partial<Record<MediaModality, string>> = {}
   for (const kind of MEDIA_MODALITIES) {
     const preferred = preferences[kind]
     const options = catalog.media_options?.[kind]
     const valid = preferred && options?.some((option) => option.id === preferred)
-    resolved[kind] = valid ? preferred : catalog.media[kind]
+    const fallback = catalog.media[kind]
+    const value = valid ? preferred : fallback
+    if (value) resolved[kind] = value
   }
   return resolved
 }
@@ -63,25 +68,50 @@ export function resolveMediaModels(
 export interface ComposerModelSelection {
   catalog: ComposerModelCatalog | null
   localModels?: DesktopEnabledLocalModel[]
+  localModelsLoading?: boolean
   cliQuotas?: DesktopCliQuotaBucket[]
   refreshLocalModels?: (force?: boolean) => Promise<void>
   model: string | null | undefined
   selectModel: (id: string) => void
-  mediaModels: Record<MediaModality, string> | null
+  mediaModels: Partial<Record<MediaModality, string>> | null
   selectMediaModel: (kind: MediaModality, id: string) => void
 }
 
+function isDesktopModelId(id: string | null): boolean {
+  return Boolean(id && (id.startsWith("cli:") || id.startsWith("local:")))
+}
+
+// Module-level warm cache (client-only, populated after hydration) so switching
+// conversations or navigating back to Home never flashes the cloud default while
+// re-querying Desktop IPC.
+let cachedCatalog: ComposerModelCatalog | null = null
+let cachedLocalModels: DesktopEnabledLocalModel[] = []
+let cachedCliQuotas: DesktopCliQuotaBucket[] = []
+let cachedLocalLoaded = false
+let cachedPreference: string | null = null
+
+export function __resetComposerModelsCacheForTests() {
+  cachedCatalog = null
+  cachedLocalModels = []
+  cachedCliQuotas = []
+  cachedLocalLoaded = false
+  cachedPreference = null
+}
+
 export function useComposerModels(): ComposerModelSelection {
-  const [catalog, setCatalog] = useState<ComposerModelCatalog | null>(null)
-  const [localModels, setLocalModels] = useState<DesktopEnabledLocalModel[]>([])
-  const [cliQuotas, setCliQuotas] = useState<DesktopCliQuotaBucket[]>([])
-  const [preference, setPreference] = useState<string | null>(null)
+  const [catalog, setCatalog] = useState<ComposerModelCatalog | null>(() => cachedCatalog)
+  const [localModels, setLocalModels] = useState<DesktopEnabledLocalModel[]>(() => cachedLocalModels)
+  const [localLoaded, setLocalLoaded] = useState<boolean>(() => cachedLocalLoaded)
+  const [cliQuotas, setCliQuotas] = useState<DesktopCliQuotaBucket[]>(() => cachedCliQuotas)
+  const [preference, setPreference] = useState<string | null>(() => cachedPreference)
   const [mediaPreferences, setMediaPreferences] = useState<MediaPreferences>({})
 
   useEffect(() => {
     const restore = () => {
       try {
-        setPreference(localStorage.getItem(storageKey))
+        const stored = localStorage.getItem(storageKey)
+        cachedPreference = stored
+        setPreference(stored)
       } catch {
         /* Storage is optional. */
       }
@@ -101,6 +131,7 @@ export function useComposerModels(): ComposerModelSelection {
             const result: ComposerModelCatalog = await response.json()
             if (!controller.signal.aborted) {
               loaded = true
+              cachedCatalog = result
               setCatalog(result)
             }
           } else if (!controller.signal.aborted && retryTimer === null) {
@@ -130,11 +161,30 @@ export function useComposerModels(): ComposerModelSelection {
     let unsubscribe: (() => void) | undefined
     if (desktopModels) {
       const refreshLocal = () => {
-        void Promise.all([desktopModels.listEnabled(), desktopModels.listCliProviders(false)])
-          .then(([list, providers]) => {
+        // Decouple fast local config read (`listEnabled`, <2ms) from slow CLI quota
+        // network probes (`listCliProviders`, 1-3s) so the selected CLI model never
+        // flashes back to the cloud default while quotas refresh.
+        void desktopModels
+          .listEnabled()
+          .then((list) => {
             if (controller.signal.aborted) return
+            cachedLocalModels = list
+            cachedLocalLoaded = true
             setLocalModels(list)
-            setCliQuotas(providers.flatMap((p) => (p.installed && p.quotas ? p.quotas : [])))
+            setLocalLoaded(true)
+          })
+          .catch(() => {
+            if (controller.signal.aborted) return
+            cachedLocalLoaded = true
+            setLocalLoaded(true)
+          })
+        void desktopModels
+          .listCliProviders(false)
+          .then((providers) => {
+            if (controller.signal.aborted) return
+            const quotas = providers.flatMap((p) => (p.installed && p.quotas ? p.quotas : []))
+            cachedCliQuotas = quotas
+            setCliQuotas(quotas)
           })
           .catch(() => undefined)
       }
@@ -156,19 +206,29 @@ export function useComposerModels(): ComposerModelSelection {
   async function refreshLocalModels(force = false) {
     const desktopModels = desktopBridge()?.models
     if (!desktopModels) return
-    try {
-      const [providers, list] = await Promise.all([
-        desktopModels.listCliProviders(force),
-        desktopModels.listEnabled(),
-      ])
-      setLocalModels(list)
-      setCliQuotas(providers.flatMap((p) => (p.installed && p.quotas ? p.quotas : [])))
-    } catch {
-      /* Ignore refresh errors. */
-    }
+    await Promise.all([
+      desktopModels
+        .listEnabled()
+        .then((list) => {
+          cachedLocalModels = list
+          cachedLocalLoaded = true
+          setLocalModels(list)
+          setLocalLoaded(true)
+        })
+        .catch(() => undefined),
+      desktopModels
+        .listCliProviders(force)
+        .then((providers) => {
+          const quotas = providers.flatMap((p) => (p.installed && p.quotas ? p.quotas : []))
+          cachedCliQuotas = quotas
+          setCliQuotas(quotas)
+        })
+        .catch(() => undefined),
+    ])
   }
 
   function selectModel(id: string) {
+    cachedPreference = id
     setPreference(id)
     try {
       localStorage.setItem(storageKey, id)
@@ -190,19 +250,37 @@ export function useComposerModels(): ComposerModelSelection {
     })
   }
 
+  const hasDesktopModels = Boolean(desktopBridge()?.models)
+  const localModelsLoading = hasDesktopModels && !localLoaded
   const validCloud = Boolean(preference && catalog?.models.includes(preference))
   const validLocal = Boolean(preference && localModels.some((m) => m.id === preference))
+  // While Desktop's fast `listEnabled()` is still in flight on cold start, hold onto
+  // a persisted `cli:*` / `local:*` preference rather than flashing to the cloud default.
+  const pendingDesktopLocal = localModelsLoading && isDesktopModelId(preference)
   const model =
-    validCloud || validLocal ? preference : (catalog?.default_model ?? localModels[0]?.id ?? null)
+    validCloud || validLocal || pendingDesktopLocal
+      ? preference
+      : (catalog?.default_model ?? localModels[0]?.id ?? null)
   const mediaModels = useMemo(
     () => resolveMediaModels(catalog, mediaPreferences),
     [catalog, mediaPreferences],
   )
 
   useEffect(() => {
-    if (!model) return
+    if (!model || pendingDesktopLocal) return
+    if (localModelsLoading && !validCloud) return
     void desktopBridge()?.automations?.syncDefaultModel?.(model)?.catch(() => undefined)
-  }, [model])
+  }, [model, pendingDesktopLocal, localModelsLoading, validCloud])
 
-  return { catalog, localModels, cliQuotas, refreshLocalModels, model, selectModel, mediaModels, selectMediaModel }
+  return {
+    catalog,
+    localModels,
+    localModelsLoading,
+    cliQuotas,
+    refreshLocalModels,
+    model,
+    selectModel,
+    mediaModels,
+    selectMediaModel,
+  }
 }

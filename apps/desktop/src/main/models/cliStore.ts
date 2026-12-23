@@ -229,13 +229,21 @@ function normalizeWindowLabel(raw: string): string {
   return trimmed.replace(/\s+remaining$/i, "").trim() || trimmed
 }
 
-/** Parses `agy usage` tab-separated quota output (`<group>\t<window>\t<pct>%\t<isoReset>`). */
+function windowSortRank(label: string): number {
+  if (/5h/i.test(label)) return 0
+  if (/daily/i.test(label)) return 1
+  if (/week|7d/i.test(label)) return 2
+  if (/month/i.test(label)) return 3
+  return 4
+}
+
+/** Parses `agy usage` tab-separated or space-padded quota output (`<group>  <window>  <pct>%  [reset]`). */
 export function parseAgyUsageOutput(stdout: string): CliQuotaBucket[] {
   const byGroup = new Map<string, CliQuotaBucket>()
   for (const rawLine of stdout.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line) continue
-    const cols = line.split(/\t+/)
+    const line = rawLine.replace(/\r/g, "\n").split("\n").pop()?.trim() ?? ""
+    if (!line || line.startsWith("Fetching") || /^Quota:?$/i.test(line)) continue
+    const cols = line.split(/\t+|\s{2,}/)
     if (cols.length < 3) continue
     const group = cols[0]?.trim()
     const windowLabel = normalizeWindowLabel(cols[1] ?? "")
@@ -253,6 +261,9 @@ export function parseAgyUsageOutput(stdout: string): CliQuotaBucket[] {
       bucket.windows.push({ label: windowLabel, remainingPct, resetsAt })
     }
     byGroup.set(group, bucket)
+  }
+  for (const bucket of byGroup.values()) {
+    bucket.windows.sort((a, b) => windowSortRank(a.label) - windowSortRank(b.label))
   }
   return Array.from(byGroup.values())
 }

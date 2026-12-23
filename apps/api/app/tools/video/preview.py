@@ -673,9 +673,10 @@ def summarize_dom_telemetry(entries: list[dict[str, Any]] | None) -> list[dict[s
         tiny = entry.get("tiny_text_nodes") or []
         clipped = entry.get("clipped_text_nodes") or []
         overlaps = entry.get("text_overlap_pairs") or []
+        bottom_zone = entry.get("bottom_zone_text_nodes") or []
         cov = entry.get("foreground_coverage_ratio")
         low_cov = isinstance(cov, (int, float)) and not isinstance(cov, bool) and cov < 0.02
-        if not (tiny or clipped or overlaps or low_cov):
+        if not (tiny or clipped or overlaps or bottom_zone or low_cov):
             continue
         row: dict[str, Any] = {}
         if entry.get("frame") is not None:
@@ -688,6 +689,8 @@ def summarize_dom_telemetry(entries: list[dict[str, Any]] | None) -> list[dict[s
             row["clipped_text_nodes"] = clipped[:6]
         if overlaps:
             row["text_overlap_pairs"] = overlaps[:6]
+        if bottom_zone:
+            row["bottom_zone_text_nodes"] = bottom_zone[:6]
         if low_cov:
             row["foreground_coverage_ratio"] = round(float(cov), 4)
         compact.append(row)

@@ -117,6 +117,7 @@ async def get_font_file(font_id: str):
 @router.get("/composer-models")
 async def composer_models(db: DBDep):
     from app.platform.billing import credits_for_usd
+    from app.providers.bai import active_model_discounts, is_bai_chat_model, price_tokens as bai_price_tokens
     from app.providers.llm import price_text_tokens
     from app.providers.media_registry import (
         available_chat_models,
@@ -134,13 +135,35 @@ async def composer_models(db: DBDep):
     credits_per_million = {
         model: credits_for_usd(usd) for model, usd in usd_per_million.items()
     }
+    media_options = available_media_options()
+    media_ids = [
+        opt["id"]
+        for opts in media_options.values()
+        for opt in opts
+        if isinstance(opt, dict) and isinstance(opt.get("id"), str)
+    ]
+    discounts = active_model_discounts([*models, *media_ids])
+    original_usd_per_million: dict[str, float] = {}
+    original_credits_per_million: dict[str, int] = {}
+    for model, mult in discounts.items():
+        if model not in usd_per_million:
+            continue
+        if is_bai_chat_model(model):
+            orig_usd = bai_price_tokens(0, 1_000_000, model=model, apply_discount=False)
+        else:
+            orig_usd = usd_per_million[model] / mult
+        original_usd_per_million[model] = round(orig_usd, 6)
+        original_credits_per_million[model] = credits_for_usd(orig_usd)
     return {
         "models": models,
         "default_model": chosen_default,
         "output_usd_per_million": usd_per_million,
         "output_credits_per_million": credits_per_million,
+        **({"model_discounts": discounts} if discounts else {}),
+        **({"original_output_usd_per_million": original_usd_per_million} if original_usd_per_million else {}),
+        **({"original_output_credits_per_million": original_credits_per_million} if original_credits_per_million else {}),
         "media": default_media_models(),
-        "media_options": available_media_options(),
+        "media_options": media_options,
     }
 
 

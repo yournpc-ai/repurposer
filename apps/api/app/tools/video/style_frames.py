@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import io
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -10,9 +11,19 @@ from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.config import settings
-from app.editing.schemas import CompositionContent, VersionSettings
+from app.editing.fonts import FontId
+from app.editing.revisions import resolve_subtitle_style
+from app.editing.schemas import (
+    CompositionContent,
+    SubtitleCue,
+    SubtitlePosition,
+    SubtitleTrack,
+    TextBackgroundMode,
+    VersionSettings,
+)
 from app.editing.sources import snapshot_accessible_in_project
 from app.editing.styles import CompositionStyle, resolve_style_tokens
+from app.editing.text_presets import TextStylePresetId
 from app.editing.video_spec import compile_video_spec
 from app.models.schemas import MediaInput, MediaInputType, canonical_json_hash
 from app.models.tables import SourceSnapshot
@@ -20,7 +31,36 @@ from app.observability import trace_headers
 from app.pipeline.rendering import absolutize_video
 from app.providers import storage
 from app.tools.video.preparation import ensure_font_resources
-from app.tools.video.programs import ProgramArgs, audited_program
+from app.tools.video.preview import summarize_dom_telemetry
+from app.tools.video.programs import PROGRAM_STAGE_MEDIUM_CONTRACT, ProgramArgs, audited_program
+
+
+class StyleFrameSubtitleStyle(BaseModel):
+    """Shared WYSIWYG SubtitleTrack preview styling (reuses set_subtitles' exact L1 engine)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    preset_id: TextStylePresetId | None = Field(
+        default=None,
+        description="Subtitle preset matching set_subtitles ('clean', 'outline', 'yellow_pop', 'glass', 'subtitle_box', 'label_strip').",
+    )
+    font_id: FontId | None = Field(default=None, description="Optional subtitle font family ID.")
+    font_size: int | None = Field(default=None, gt=0, le=120, description="Subtitle font size in canvas px.")
+    position: SubtitlePosition | None = Field(default=None, description="'bottom' (default), 'center', or 'top'.")
+    y_offset_px: float | None = Field(default=None, ge=-400.0, le=400.0, allow_inf_nan=False)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    highlight_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    weight: Literal[400, 500, 600, 700, 800, 900] | None = None
+    line_height: float | None = Field(default=None, gt=0.8, le=2.2, allow_inf_nan=False)
+    secondary_line_scale: float | None = Field(default=None, ge=0.4, le=1.0, allow_inf_nan=False)
+    secondary_line_opacity: float | None = Field(default=None, ge=0.2, le=1.0, allow_inf_nan=False)
+    background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    background_mode: TextBackgroundMode | None = None
+    background_opacity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    background_padding: tuple[float, float] | None = None
+    background_radius: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
+    border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    border_width: float | None = Field(default=None, ge=0.0, le=16.0, allow_inf_nan=False)
 
 
 class StyleFrameArgs(BaseModel):
@@ -46,10 +86,10 @@ class StyleFrameArgs(BaseModel):
         min_length=1,
         max_length=32768,
         description=(
-            "Self-contained insert_program export function render(ctx). Pose at t=0. "
-            "Use ctx.width, height, root, ctx2d, libs {d3, rough}, assets[id] URL or assetMeta[id].image. "
-            "For HTML styling, prefer offline Tailwind CSS v4 utilities + @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line, font-display, font-sans; e.g. class=\"relative w-full h-full bg-bg text-ink font-sans p-16 flex flex-col justify-between\") paired with the style field. "
-            "No network, timers or random."
+            "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft and foreground/midground/background depth (no large dead voids). "
+            + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
+            "Use ctx.width, height, root, libs {d3, rough, THREE, RoomEnvironment}, assets[id], assetMeta[id].image. "
+            "On 9:16 portrait frames that will carry dialogue subtitles, keep the bottom ~22% free of footers or key labels; pass subtitle_lines + subtitle_style instead of hand-coding fake HTML subtitles in source. No network, timers, or Math.random."
         ),
     )
     asset_ids: list[UUID] = Field(
@@ -68,6 +108,22 @@ class StyleFrameArgs(BaseModel):
             "when posing a light/warm/branded HTML or SVG style frame (e.g. {theme: 'light', canvas_bg: '#F7F1E3', accent_color: '#C84B31'}). "
             "Omit to inherit the current composition style or dark default."
         ),
+    )
+    subtitle_lines: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=2,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Optional WYSIWYG dialogue/bilingual subtitle preview rendered by the exact same L1 SubtitleTrack engine as set_subtitles "
+            "(1 item for single-language, 2 items for bilingual [primary, translation]; wrap **keywords** to highlight). "
+            "Use on spoken/narrated films so the user reviews real caption styling before production; omit for silent/captionless frames."
+        ),
+    )
+    subtitle_style: StyleFrameSubtitleStyle | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional SubtitleTrack style for subtitle_lines (same parameters as set_subtitles).",
     )
 
     @model_validator(mode="after")
@@ -100,12 +156,10 @@ class StyleFrameItem(BaseModel):
         min_length=1,
         max_length=32768,
         description=(
-            "Self-contained insert_program export function render(ctx). Pose at t=0. "
-            "Keep each style frame crisp and concise. "
-            "Use ctx.width, height, root, ctx2d, libs {d3, rough, THREE, RoomEnvironment}, "
-            "ctx.getThreeRenderer(), ctx.createStudioEnv(renderer), assets[id] URL or assetMeta[id].image. "
-            "For HTML styling, prefer offline Tailwind CSS v4 utilities + @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line, font-display, font-sans). "
-            "No network, timers or random."
+            "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft and foreground/midground/background depth (no large dead voids). "
+            + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
+            "Use ctx.width, height, root, libs {d3, rough, THREE, RoomEnvironment}, assets[id], assetMeta[id].image. "
+            "On 9:16 portrait frames that will carry dialogue subtitles, keep the bottom ~22% free of footers or key labels; pass subtitle_lines + subtitle_style instead of hand-coding fake HTML subtitles in source. No network, timers, or Math.random."
         ),
     )
     asset_ids: list[UUID] = Field(
@@ -120,6 +174,21 @@ class StyleFrameItem(BaseModel):
         default=None,
         exclude_if=lambda v: v is None,
         description="Optional per-frame theme/palette override; omit to inherit the batch style.",
+    )
+    subtitle_lines: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=2,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Optional WYSIWYG dialogue/bilingual subtitle preview rendered by the exact same L1 SubtitleTrack engine as set_subtitles "
+            "(1 line single-language, or 2 lines bilingual [primary, translation]; wrap **keywords** to highlight)."
+        ),
+    )
+    subtitle_style: StyleFrameSubtitleStyle | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional per-frame subtitle style override; omit to inherit batch subtitle_style.",
     )
 
     @model_validator(mode="after")
@@ -145,6 +214,14 @@ class RenderStyleFramesArgs(BaseModel):
             "Omit to inherit the current composition style or dark default."
         ),
     )
+    subtitle_style: StyleFrameSubtitleStyle | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Optional shared WYSIWYG SubtitleTrack style applied to any frame with subtitle_lines "
+            "(uses the exact same L1 renderer and parameters as set_subtitles so approved captions match the final MP4 1:1)."
+        ),
+    )
     frames: list[StyleFrameItem] = Field(
         min_length=1,
         max_length=6,
@@ -164,6 +241,8 @@ class RenderStyleFramesArgs(BaseModel):
                 source=item.source,
                 asset_ids=item.asset_ids,
                 style=item.style if item.style is not None else self.style,
+                subtitle_lines=item.subtitle_lines,
+                subtitle_style=item.subtitle_style if item.subtitle_style is not None else self.subtitle_style,
             )
             for item in self.frames
         ]
@@ -223,7 +302,27 @@ def inspect_png(data, args):
         )
 
 
-async def render_png(args, images, work_id, opening_id, *, style=None):
+def measure_style_frame_telemetry(data: bytes, dom_telemetry: dict | None) -> dict | None:
+    """Merge deterministic L1 DOM telemetry with fast objective pixel coverage facts (non-empty findings only)."""
+    summary: dict = {}
+    if isinstance(dom_telemetry, dict):
+        rows = summarize_dom_telemetry([dom_telemetry])
+        if rows:
+            summary.update(rows[0])
+    try:
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
+            small = image.convert("L").resize((96, 96))
+            pixels = small.tobytes()
+            if pixels:
+                dark_ratio = sum(1 for v in pixels if v < 24) / len(pixels)
+                if dark_ratio >= 0.60:
+                    summary["dark_pixel_ratio"] = round(dark_ratio, 3)
+    except Exception:
+        pass
+    return summary or None
+
+
+async def render_png_with_telemetry(args, images, work_id, opening_id, *, style=None):
     audit = await audited_program(
         ProgramArgs(source=args.source, asset_ids=args.asset_ids)
     )
@@ -233,6 +332,43 @@ async def render_png(args, images, work_id, opening_id, *, style=None):
         settings_kwargs["style"] = effective_style
         settings_kwargs["background"] = resolve_style_tokens(effective_style)["canvas_bg"]
     settings_for_frame = VersionSettings(**settings_kwargs)
+    subtitle_track: SubtitleTrack | None = None
+    cleaned_sub_lines = [line.strip() for line in (args.subtitle_lines or []) if line and line.strip()]
+    if cleaned_sub_lines:
+        sub_cfg = args.subtitle_style
+        resolved_sub_style = resolve_subtitle_style(
+            settings_for_frame,
+            preset_id=sub_cfg.preset_id if sub_cfg else None,
+            font_id=sub_cfg.font_id if sub_cfg else None,
+            font_size=sub_cfg.font_size if sub_cfg else None,
+            position=sub_cfg.position if sub_cfg else None,
+            y_offset_px=sub_cfg.y_offset_px if sub_cfg else None,
+            color=sub_cfg.color if sub_cfg else None,
+            highlight_color=sub_cfg.highlight_color if sub_cfg else None,
+            weight=sub_cfg.weight if sub_cfg else None,
+            line_height=sub_cfg.line_height if sub_cfg else None,
+            secondary_line_scale=sub_cfg.secondary_line_scale if sub_cfg else None,
+            secondary_line_opacity=sub_cfg.secondary_line_opacity if sub_cfg else None,
+            background=sub_cfg.background if sub_cfg else None,
+            background_mode=sub_cfg.background_mode if sub_cfg else None,
+            background_opacity=sub_cfg.background_opacity if sub_cfg else None,
+            background_padding=sub_cfg.background_padding if sub_cfg else None,
+            background_radius=sub_cfg.background_radius if sub_cfg else None,
+            border_color=sub_cfg.border_color if sub_cfg else None,
+            border_width=sub_cfg.border_width if sub_cfg else None,
+        )
+        subtitle_track = SubtitleTrack(
+            style=resolved_sub_style,
+            cues=[
+                SubtitleCue(
+                    cue_id="sf_sub_0",
+                    start_s=0.0,
+                    end_s=1.0,
+                    text="\n".join(cleaned_sub_lines),
+                )
+            ],
+            render_mode="builtin",
+        )
     content = CompositionContent.model_validate(
         {
             "settings": settings_for_frame,
@@ -270,7 +406,8 @@ async def render_png(args, images, work_id, opening_id, *, style=None):
                             }
                         ],
                     }
-                ]
+                ],
+                **({"subtitles": subtitle_track.model_dump(mode="json")} if subtitle_track is not None else {}),
             },
         }
     )
@@ -300,6 +437,11 @@ async def render_png(args, images, work_id, opening_id, *, style=None):
     data = base64.b64decode(shot["png"], validate=True)
     if hashlib.sha256(data).hexdigest() in {v["digest"] for v in images.values()}:
         raise ValueError("Compose the shot instead of copying a source.")
+    return data, shot.get("dom_telemetry")
+
+
+async def render_png(args, images, work_id, opening_id, *, style=None):
+    data, _ = await render_png_with_telemetry(args, images, work_id, opening_id, style=style)
     return data
 
 

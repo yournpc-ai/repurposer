@@ -320,7 +320,7 @@ async def _ready_web_pages(db, *, project_id, owner_id, asset_ids=None, urls=Non
         detail_suffix = f" ({details})" if details else ""
         raise AgentOutputError(
             f"Webpage capture failed or has no usable frozen views{detail_suffix}. "
-            "Do not retry prepare_video_materials for failed webpages; continue with the already-ready website views or get_web_page text."
+            "Do not retry prepare_video_materials for failed webpages; continue with the already-ready website views or read_web_page text."
         )
     return ready
 
@@ -1175,14 +1175,44 @@ async def prepare_video_materials(
                 resource["audio_profile"] = audio_profile_summary(snapshot.meta["audio_profile"], limit=64)
             resources.append(resource)
         _label_web_view_resources(resources, views)
+        brand_palette_facts = extract_css_brand_palette_facts(pages)
         return {
             "resources": resources,
+            **({"brand_palette_facts": brand_palette_facts} if brand_palette_facts else {}),
             **({"reference_documents": reference_documents} if reference_documents else {}),
             **({"failed_web_urls": failed_web_urls} if failed_web_urls else {}),
             "context_keys": [f"snapshot:{snapshot.id}:{snapshot.digest}" for snapshot in snapshots],
             "media_files": len(images),
             "media_omitted": omitted,
         }, images
+
+
+def extract_css_brand_palette_facts(pages: list[SourceSnapshot]) -> dict[str, Any] | None:
+    """Extract deterministic Playwright computed CSS colors & typography from frozen web snapshots."""
+    import re
+
+    for snapshot in pages:
+        raw = (snapshot.meta or {}).get("css_facts") or (snapshot.meta or {}).get("computed_styles")
+        if not isinstance(raw, dict) or not raw.get("canvas_bg"):
+            continue
+        typo = raw.get("typography") if isinstance(raw.get("typography"), dict) else {}
+        accents = [
+            c.strip().upper()
+            for c in (raw.get("accent_colors") or [])
+            if isinstance(c, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", c.strip())
+        ]
+        polarity = "dark" if raw.get("theme_polarity") == "dark" else "light"
+        return {
+            "theme_polarity": polarity,
+            "website_bg": str(raw["canvas_bg"]).strip().upper(),
+            "surface_bg": raw.get("surface_bg"),
+            "primary_ink": raw.get("primary_ink"),
+            "accent_color": accents[0] if accents else None,
+            "accent_colors": accents[:4],
+            "heading_font": (typo.get("heading") or {}).get("font_family") if isinstance(typo.get("heading"), dict) else None,
+            "body_font": (typo.get("body") or {}).get("font_family") if isinstance(typo.get("body"), dict) else None,
+        }
+    return None
 
 
 async def capture_video_web(

@@ -31,7 +31,7 @@ MotionPresetId = Literal[
 MOTION_PRESET_DESCRIPTION = (
     "spring_pop bounces badges into view, float_3d_in lifts tilted UI cards, "
     "slide_blur_in slides headlines to a sharp stop, scale_reveal fades in understated titles, "
-    "curtain_reveal wipes on charts, focus_rack_in brings products into focus, "
+    "curtain_reveal wipes on charts, focus_rack_in runs a uniform 2D Gaussian blur pull (14px -> 0px) across the whole layer (not optical depth bokeh), "
     "ken_burns_in pushes into stills, ken_burns_out reveals a wider scene, "
     "handheld_wiggle adds organic camera drift, beat_punch snaps back on a music hit."
 )

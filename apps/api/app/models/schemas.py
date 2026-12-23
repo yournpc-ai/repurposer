@@ -948,10 +948,23 @@ class PlanAskArgs(BaseModel):
                 cleaned = {**cleaned, "input_kind": "upload"}
             elif cleaned.get("input_kind") == "upload" and cleaned.get("upload") is None:
                 cleaned = {**cleaned, "upload": {}}
+            items = cleaned.get("items")
+            if not str(cleaned.get("question") or "").strip() and isinstance(items, list) and items:
+                first_q = next(
+                    (
+                        str(it.get("question") or "").strip()
+                        for it in items
+                        if isinstance(it, dict) and str(it.get("question") or "").strip()
+                    ),
+                    "",
+                )
+                if first_q:
+                    cleaned = {**cleaned, "question": first_q}
         return cleaned
 
     question: str = Field(
-        description="仅用界面语言写问题或问题组标题，不附引言或默认路径说明。"
+        default="",
+        description="仅用界面语言写问题或问题组标题，不附引言或默认路径说明（传 items 多题时可省略，自动取首题标题）。",
     )
     framing: str | None = Field(
         default=None,
@@ -960,35 +973,22 @@ class PlanAskArgs(BaseModel):
     )
     input_kind: Literal["choice", "upload", "music", "voice"] = Field(
         default="choice",
-        description=(
-            "单题组件形态：'choice'（默认视觉/叙事选项卡，严禁混塞 audio_ref）、"
-            "'upload'（卡片内嵌多文件拖拽上传区，适合补传照片/视频/Logo，同时可附兜底选项）、"
-            "'music'（专属配乐试听列表，仅允许 audio_ref.kind='music'，可并列「定制原创配乐」「无配乐」等非音频动作选项）、"
-            "或 'voice'（专属音色试听列表，仅允许 audio_ref.kind='voice'，可并列「设计新音色」等非音频动作选项）。"
-        ),
+        description="单题组件形态：choice（视觉/叙事选项，不混 audio_ref）、upload（文件上传）、music（配乐试听，仅 audio_ref.kind='music' 或纯动作选项）、voice（音色试听，仅 kind='voice' 或纯动作选项）。",
     )
     upload: UploadQuestionSpec | None = Field(
         default=None,
-        description="当 input_kind='upload' 时的上传配置（accept、max_files、recommended_count、hint）。",
+        description="input_kind='upload' 时的上传配置。",
     )
     options: list[Option] = Field(
         default_factory=list,
-        description=(
-            "根据真实素材和可行的创作方向给出具体选项，使用界面语言。每项在 description 中附一行理由。"
-            "audio_ref（来自 search_music / search_voices）仅允许出现在独立 input_kind='music'（kind='music'）或 input_kind='voice'（kind='voice'）问题/选项中，"
-            "严禁混入普通 'choice' 视觉/叙事题；同一 'music'/'voice' 题内可并列无 audio_ref 的动作选项（如「定制原创配乐」「无配乐」「设计新音色」）。"
-            "没有合理选项时可留空供自由回答；有选项时也始终允许自由输入。"
-        ),
+        description="界面语言的具体选项（每项附一行理由）；audio_ref 仅用于独立 music/voice 题，可并列「定制原创配乐」「无配乐」「设计新音色」等动作项。可留空供自由输入。",
     )
     _index_items = field_validator("items", mode="before")(_index_topics)
 
     items: list[BriefQuestionItem] = Field(
         default_factory=list,
         max_length=13,
-        description=(
-            "需要一次对齐 1–3 个高价值创意决定时（如情绪切入 + BGM/音色试听）合并在 items 中，每项用独立主题键；"
-            "严禁用来堆砌繁琐参数问卷（逐项补齐空字段）。服务端会滤除用户已明确陈述的字段并签发 group_digest。"
-        ),
+        description="一次对齐 1–3 个高价值创意决定时合入 items（每项独立主题键），不堆参数问卷。",
     )
     allow_freeform: bool = True
     recommended_id: str | None = Field(
@@ -1020,6 +1020,12 @@ class PlanAskArgs(BaseModel):
         default="none",
         description="有待回答问题时，'answer' 表示用户回答、讨论选项或将选择交给你，用用户原话结清问题；'skip' 表示明确拒答；'none' 表示明显无关的插话，问题继续待答。",
     )
+
+    @model_validator(mode="after")
+    def _require_question_or_items(self) -> PlanAskArgs:
+        if not self.question.strip():
+            raise ValueError("question is required when items is empty")
+        return self
 
 
 class VideoVersionRef(BaseModel):
@@ -1301,8 +1307,8 @@ class ReviewVideoArgs(BaseModel):
     )
     at_seconds: list[float] | None = Field(
         default=None,
-        max_length=4,
-        description="可选：需要重点复核的具体成片时点（1–4 个时间点）。",
+        max_length=6,
+        description="可选：需要重点复核的具体成片时点（1–6 个时间点）。",
     )
     motion_scene_id: str | None = Field(
         default=None,
@@ -1314,7 +1320,7 @@ class ReviewVideoArgs(BaseModel):
         default=False,
         description="true 表示重新解码并审阅；false 在已有报告时复用此确切 Output 的报告。新 Output 须独立审阅。"
     )
-    pending_disposition: Literal["answer", "skip", "none"] = Field(
+    pending_disposition: SkipJsonSchema[Literal["answer", "skip", "none"]] = Field(
         default="none",
         description="有待回答问题时，'answer' 表示回应原问题，'skip' 表示明确拒答，'none' 表示明显无关的插话。",
     )
@@ -1371,7 +1377,7 @@ class ReviseVideoArgs(BaseModel):
     remove_track_ids: list[str] = Field(default_factory=list, max_length=64)
     remove_clip_ids: list[str] = Field(default_factory=list, max_length=256)
     remove_transition_ids: list[str] = Field(default_factory=list, max_length=64)
-    pending_disposition: Literal["answer", "skip", "none"] = Field(
+    pending_disposition: SkipJsonSchema[Literal["answer", "skip", "none"]] = Field(
         default="none",
         description="有待回答问题时，'answer' 表示回应原问题，'skip' 表示明确拒答，'none' 表示明显无关的插话。",
     )
@@ -1728,7 +1734,12 @@ class DirectorDocument(BaseModel):
         ...,
         min_length=20,
         max_length=32000,
-        description="独立风格帧的短说明或完整 Markdown 编导稿。用日常语言按时间写叙事意图，原句后紧跟括号画面和声音节拍。无旁白可写动作或静默。意译与导演说明不入片。",
+        description=(
+            "独立风格帧的短说明或完整 Markdown 编导蓝图。用观众易懂的导演自然语言（零工具/代码术语）按时间写清："
+            "每幕的视觉舞台与媒介换挡（如满幅实拍、全屏证据舞台+伴随小窗/破框、3D 空间、实拍空镜等按片种自由选配）、"
+            "核心动态演出与画面变化、幕间声画交接与过渡方式（干脆硬切、声音抢拍/拖尾半拍、拉帘揭幕或动势穿镜衔接），"
+            "以及原句与声音呼吸/留白。意译与导演说明不入片。"
+        ),
     )
 
 
@@ -2267,15 +2278,15 @@ class SceneMaterialPlan(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     scene: str = Field(min_length=1, max_length=160, description="Scene and its editorial purpose.")
-    materials: str = Field(min_length=1, max_length=480, description="Role and source of picture and sound.")
-    transition: str | None = Field(default=None, max_length=240, description="Key transition if needed.")
+    materials: str = Field(min_length=1, max_length=480, description="Visual staging/medium (full-frame footage, fullscreen evidence stage + PiP, foreground cutout, 3D stage, B-roll) and sound role.")
+    transition: str | None = Field(default=None, max_length=240, description="Inter-scene audiovisual handoff and transition choreography (e.g. hard cut, J/L-cut audio overlap, mask wipe reveal, kinetic/camera continuity).")
 
 
 class DirectorLedger(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    rhythm_axis: str = Field(min_length=1, max_length=480, description="Emotional arc and sound-picture timing.")
-    style_anchor: str = Field(min_length=1, max_length=480, description="Visual decisions that hold across scenes.")
+    rhythm_axis: str = Field(min_length=1, max_length=640, description="Emotional arc and sound-picture timing.")
+    style_anchor: str = Field(min_length=1, max_length=640, description="Visual decisions that hold across scenes.")
     scene_material_plan: list[SceneMaterialPlan] = Field(min_length=1, max_length=64)
     reference_probe_summary: str | None = Field(default=None, max_length=800,
         description="Observed reference findings, including what needs additional footage. Omit without a probe.")

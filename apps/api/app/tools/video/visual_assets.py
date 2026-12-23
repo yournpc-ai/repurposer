@@ -809,8 +809,11 @@ async def prepare_visual_asset(
             "request_digest": spec.request_digest(),
             "execution_id": execution_id,
         }
+        from app.providers.llm.minimax import MediaGenerationRejected
+
         prior = await _read_manifest(key)
         fixed = None
+        wrote_marker = False
         if require_fixed_image or (prior is not None and prior.get("state") == "submitted"):
             fixed = await _recover_submitted_image(spec, (owner_id, project_id))
         else:
@@ -819,9 +822,15 @@ async def prepare_visual_asset(
                 json.dumps(marker, sort_keys=True, separators=(",", ":")).encode(),
                 "application/json",
             )
-        png, provenance, usage = await _minimax_image(
-            spec, scope=(owner_id, project_id), execution_id=execution_id, fixed=fixed,
-        )
+            wrote_marker = True
+        try:
+            png, provenance, usage = await _minimax_image(
+                spec, scope=(owner_id, project_id), execution_id=execution_id, fixed=fixed,
+            )
+        except MediaGenerationRejected:
+            if wrote_marker:
+                await storage.delete(key)
+            raise
         diagnostics = {"provider_manifest": "generated-images", "submitted_marker": True}
         provider_size = provenance["provider_dimensions"]
         actual_size = (int(provider_size["width"]), int(provider_size["height"]))

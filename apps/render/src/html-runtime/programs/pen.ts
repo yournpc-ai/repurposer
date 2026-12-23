@@ -539,6 +539,10 @@ export function authoredDraw(
       }
     : undefined;
 
+  const subTrack = timing.subtitleTrack;
+  const subCues: readonly ProgramSubtitleCue[] = subTrack ? subTrack.cues.map(toProgramSubtitleCue) : [];
+  const subCuesById = new Map(subCues.map((c) => [c.cue_id, c]));
+
   const draw = (async (frame: number, slotOverrides?: Record<string, string>) => {
     await images;
     // Use a fresh DOM root so frame-specific attributes, styles and children cannot leak.
@@ -612,11 +616,9 @@ export function authoredDraw(
       }));
     }
 
-    const subTrack = timing.subtitleTrack;
-    const subCues = subTrack ? subTrack.cues.map(toProgramSubtitleCue) : [];
     const activeRawCue = subTrack ? findActiveSubtitleCue(subTrack.cues, time) : null;
     const subtitles: ProgramSubtitles = {
-      active: activeRawCue ? toProgramSubtitleCue(activeRawCue) : null,
+      active: activeRawCue ? (subCuesById.get(activeRawCue.cue_id) ?? toProgramSubtitleCue(activeRawCue)) : null,
       cues: subCues,
       style: subTrack?.style ?? null,
       renderMode: subTrack?.render_mode ?? null,

@@ -783,9 +783,17 @@ export function ProjectConversationsTree({
 
   const running: ConversationRow[] = []
   const idleProjects: { proj: SidebarProject; items: ConversationRow[] }[] = []
-  const pendingFirstChat = projectId && !currentItems?.length && activityState.busy.has(`${projectId}:__active__`)
+  const projectBusyKeys = projectId ? activityState.busyByProject.get(projectId) : undefined
+  const hasUnlistedActiveBusy = Boolean(
+    projectId
+    && projectBusyKeys
+    && Array.from(projectBusyKeys).some(
+      (key) => key === `${projectId}:__active__` || !currentItems?.some((c) => c.id === key),
+    ),
+  )
+  const pendingFirstChat = Boolean(projectId && hasUnlistedActiveBusy)
   for (const proj of orderedProjects) {
-    if (pendingFirstChat && proj.id === projectId) continue
+    if (pendingFirstChat && proj.id === projectId && !currentItems?.length) continue
     const conversations = conversationsByProject[proj.id] ?? []
     const items: ConversationRow[] = []
     for (const conv of conversations) {
@@ -969,7 +977,7 @@ export function ProjectConversationsTree({
               className="flex h-8 shrink-0 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-2 pr-2.5 text-foreground"
             >
               <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium">
-                {t("conversations.defaultTitle")}
+                {orderedProjects.find((p) => p.id === projectId)?.title || t("conversations.defaultTitle")}
               </span>
               <ConversationActivityDots />
             </div>

@@ -304,4 +304,36 @@ describe("fourBusWebAudio", () => {
     const imports = [...source.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g)].map(match => match[1])
     expect(imports).toEqual(["@rookie/sound-engine", "@rookie/video-spec"])
   })
+
+  it("applies four-bus LUFS and peak-aware calibrationDb parity in WebAudio playback", async () => {
+    const voiceEv = {
+      ...voice,
+      bus: "voice",
+      gain_db: 0,
+      fade_in_samples: 0,
+      fade_out_samples: 0,
+      source_lufs: -23.4,
+    }
+    const musicEv = {
+      ...voice,
+      bus: "music",
+      gain_db: 0,
+      fade_in_samples: 0,
+      fade_out_samples: 0,
+      ducking: false,
+      source_lufs: -18,
+      source_active_db: -6,
+    }
+    const graph = createFourBusWebAudio(audioBuses(), [voiceEv, musicEv], async () => wav)
+    await graph.prepare()
+    graph.play(0)
+    // First 4 gains are the 4 bus inputs; each clip creates 3 gains (trim, fadeIn, fadeOut).
+    const voiceTrim = ctx.createGain.mock.results[4].value
+    const musicTrim = ctx.createGain.mock.results[7].value
+    // voice: target -16 - (-23.4) = +7.4 dB
+    expect(voiceTrim.gain.value).toBeCloseTo(10 ** (7.4 / 20))
+    // music with voice: eff = max(-18, -6 - 6) = -12, target -34 => -22 dB
+    expect(musicTrim.gain.value).toBeCloseTo(10 ** (-22 / 20))
+    await graph.dispose()
+  })
 })

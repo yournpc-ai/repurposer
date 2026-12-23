@@ -180,4 +180,13 @@ describe("AssistantText inline workbench media embeds", () => {
     expect(container.textContent).toContain("节奏与声音")
     expect(visibleCounts[visibleCounts.length - 1]).toBe(Array.from(burstMd).length)
   })
+
+  it("renders CJK bold emphasis adjacent to full-width corner brackets without literal asterisks", () => {
+    const md = "好，方向定下来了——就按**「杂志编辑部·多巴胺曲线演绎」配「纯人声 + 克制拟音」**来做。"
+    const { container } = render(<AssistantText text={md} hydrated />)
+    const strong = container.querySelector('[data-streamdown="strong"], strong')
+    expect(strong).toBeTruthy()
+    expect(strong?.textContent).toBe("「杂志编辑部·多巴胺曲线演绎」配「纯人声 + 克制拟音」")
+    expect(container.textContent).not.toContain("**")
+  })
 })

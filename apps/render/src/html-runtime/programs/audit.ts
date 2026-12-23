@@ -26,15 +26,57 @@ const forbidden = new Set(["fetch", "XMLHttpRequest", "WebSocket", "EventSource"
 const external = /(?:https?:\/\/|wss?:\/\/|(?:^|[\s"'`(])\/\/[a-z0-9][a-z0-9.-]*\.[a-z]{2,})/i;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
+function astReferencesCtx(node: AnyNode): boolean {
+  if (node.type === "Identifier" && node.name === "ctx") return true;
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "property" && node.type === "MemberExpression" && !(node as { computed?: boolean }).computed) {
+      continue;
+    }
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (child && typeof child.type === "string" && astReferencesCtx(child)) return true;
+    }
+  }
+  return false;
+}
+
 export function auditProgram(input: unknown) {
   const { source } = programSubmission.parse(input);
-  const ast = parse(source, { ecmaVersion: "latest", sourceType: "module" });
+  let ast: ReturnType<typeof parse>;
+  let needsBodyWrap = false;
+  try {
+    ast = parse(source, { ecmaVersion: "latest", sourceType: "module" });
+  } catch (err) {
+    // Models occasionally emit a bare render(ctx) body containing an early `return;`,
+    // which is a SyntaxError at module top-level until wrapped inside `export function render(ctx)`.
+    const msg = err instanceof Error ? err.message : "";
+    if (/return.*outside of function/i.test(msg)) {
+      const wrapped = `export function render(ctx) {\n${source}\n}\n`;
+      const wrappedAst = parse(wrapped, { ecmaVersion: "latest", sourceType: "module" });
+      if (!astReferencesCtx(wrappedAst)) throw err;
+      ast = wrappedAst;
+      needsBodyWrap = true;
+    } else {
+      throw err;
+    }
+  }
   const hasExportedRender = ast.body.some(s => s.type === "ExportNamedDeclaration" && s.declaration?.type === "FunctionDeclaration"
     && s.declaration.id?.name === "render" && !s.declaration.generator);
   const hasTopLevelRender = !hasExportedRender && ast.body.some(s => s.type === "FunctionDeclaration"
     && s.id?.name === "render" && !s.generator);
-  if (!hasExportedRender && !hasTopLevelRender)
-    throw new Error("Export a render(ctx) function");
+  if (!hasExportedRender && !hasTopLevelRender) {
+    const hasModuleDecl = ast.body.some(s =>
+      s.type === "ImportDeclaration"
+      || s.type === "ExportNamedDeclaration"
+      || s.type === "ExportDefaultDeclaration"
+      || s.type === "ExportAllDeclaration",
+    );
+    if (!hasModuleDecl && astReferencesCtx(ast)) {
+      ast = parse(`export function render(ctx) {\n${source}\n}\n`, { ecmaVersion: "latest", sourceType: "module" });
+      needsBodyWrap = true;
+    } else {
+      throw new Error("Export a render(ctx) function");
+    }
+  }
 
   function checkLiteral(value:unknown) {
     // DOM namespace identifiers do not resolve or request a resource, including inline xmlns attributes.
@@ -87,7 +129,7 @@ export function auditProgram(input: unknown) {
     }
   }
   visit(ast);
-  return { source, sha256: hash(source), needsExportShim: hasTopLevelRender, heavy3d: detectHeavy3D(ast) };
+  return { source, sha256: hash(source), needsExportShim: hasTopLevelRender, needsBodyWrap, heavy3d: detectHeavy3D(ast) };
 }
 
 // Scene descriptors and mount validation may resolve the same module many times.
@@ -95,7 +137,11 @@ const compiled = new Map<string, {source:string; sha256:string; asset_path:strin
 export function compileProgram(program: ReturnType<typeof auditProgram>) {
   const cached = compiled.get(program.sha256);
   if (cached) return cached;
-  const compileSource = program.needsExportShim ? `${program.source}\nexport { render };\n` : program.source;
+  const compileSource = program.needsBodyWrap
+    ? `export function render(ctx) {\n${program.source}\n}\n`
+    : program.needsExportShim
+      ? `${program.source}\nexport { render };\n`
+      : program.source;
   const source = buildSync({
     stdin: {contents:compileSource, resolveDir:fileURLToPath(new URL("../../../", import.meta.url)), sourcefile:"scene.mjs"},
     write:false, platform:"browser", target:"chrome120", bundle:true, format:"esm", minify:true,
@@ -206,7 +252,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
       const mCtx = measureCanvas.getContext("2d");
       const measureText = (text, opts = {}) => {
         const size = Math.max(1, Number(opts.size ?? 64));
-        const family = opts.family || "sans-serif";
+        const family = opts.font || opts.family || "sans-serif";
         const weight = opts.weight || 400;
         const ls = Number(opts.letterSpacing ?? 0);
         const s = String(text ?? "");
@@ -315,6 +361,12 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
             words: [],
             rms: () => 0.4,
             speechActive: () => false,
+          },
+          subtitles: {
+            active: null,
+            cues: [],
+            style: null,
+            renderMode: null,
           },
           measureText,
           spring: (delaySec = 0, opts) => {

@@ -381,3 +381,24 @@ test("dynamic multiband vocal-pocket ducking attenuates 1 kHz mid more than 120 
   assert.ok(Math.abs(bassRecDb) < 0.5, `expected bass to recover to ~0 dB, got ${bassRecDb.toFixed(2)} dB`);
   assert.ok(Math.abs(midRecDb) < 0.5, `expected mid to recover to ~0 dB, got ${midRecDb.toFixed(2)} dB`);
 });
+
+test("calibrationDb accounts for high-dynamic music peaks under voice and ignores peaks without voice", () => {
+  const base: AudioEvent = {
+    bus: "music",
+    source_sha256: "a".repeat(64),
+    start_sample: 0,
+    duration_samples: 48000,
+    source_in_sample: 0,
+    source_out_sample: 48000,
+    gain_db: 0,
+    fade_in_samples: 0,
+    fade_out_samples: 0,
+    ducking: true,
+    source_lufs: -18,
+    source_active_db: -6,
+  };
+  // With voice: eff = max(-18, -6 - 6) = -12, target = -34 => -22 dB
+  assert.equal(calibrationDb(base, true), -22);
+  // Without voice: eff = lufs = -18, target = -16 => +2 dB
+  assert.equal(calibrationDb(base, false), 2);
+});

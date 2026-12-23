@@ -55,6 +55,41 @@ const sample = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n)
 const digest = (s: unknown): s is string => typeof s === "string" && /^[a-f0-9]{64}$/.test(s)
 const busName = (s: unknown): s is Bus => buses.includes(s as Bus)
 const dbGain = (db: number) => 10 ** (db / 20)
+const clampNum = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
+
+export function calibrationDb(event: AudioEvent, hasVoice: boolean): number {
+  const lufs = event.source_lufs
+  const activeDb = event.source_active_db
+  const hasLufs = typeof lufs === "number" && Number.isFinite(lufs)
+  const hasActive = typeof activeDb === "number" && Number.isFinite(activeDb)
+  if (!hasLufs && !hasActive) return 0
+  if (event.bus === "voice") {
+    return hasLufs ? clampNum(-16.0 - lufs, -9, 9) : 0
+  }
+  if (event.bus === "music") {
+    const eff = hasVoice
+      ? Math.max(hasLufs ? lufs : -Infinity, hasActive ? activeDb - 6.0 : -Infinity)
+      : (hasLufs ? lufs : hasActive ? activeDb - 6.0 : -Infinity)
+    if (!Number.isFinite(eff)) return 0
+    const target = hasVoice ? -34.0 : -16.0
+    return clampNum(target - eff, -24, 12)
+  }
+  const eff = Math.max(hasLufs ? lufs : -Infinity, hasActive ? activeDb - 3.0 : -Infinity)
+  if (!Number.isFinite(eff)) return 0
+  let target: number
+  if (event.is_ambience) {
+    target = hasVoice ? -34.0 : -22.0
+  } else if (event.bus === "foley") {
+    target = hasVoice ? -32.0 : -22.0
+  } else if (event.source_energy === "subtle") {
+    target = hasVoice ? -34.0 : -24.0
+  } else if (event.source_energy === "high" || event.source_energy === "explosive") {
+    target = hasVoice ? -27.0 : -19.0
+  } else {
+    target = hasVoice ? -30.0 : -21.0
+  }
+  return clampNum(target - eff, -24, 12)
+}
 const assetPath = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/
 
 // Numeric FFmpeg bus controls shared with the offline mixer. Compressor times are ms,
@@ -435,6 +470,7 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
       }
       analysers.forEach(entry => { entry.prevRms = 0 })
       playing = true
+      const hasVoice = timeline.some(item => item.bus === "voice")
       for (const e of timeline) {
         const rate = e.playback_rate ?? 1, at = Math.max(0, position - e.start_sample)
         const buffer = buffers.get(e.source_sha256)!
@@ -458,7 +494,7 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
         }
         const trim = ctx.createGain(), fadeIn = ctx.createGain(), fadeOut = ctx.createGain()
         const nodes: AudioNode[] = [...createToneNodes(ctx, e.tone), trim, fadeIn, fadeOut]
-        trim.gain.value = dbGain(e.gain_db)
+        trim.gain.value = dbGain(e.gain_db + calibrationDb(e, hasVoice))
         fadeIn.gain.setValueAtTime(e.fade_in_samples ? Math.min(1, at / e.fade_in_samples) : 1, when)
         if (at < e.fade_in_samples) fadeIn.gain.linearRampToValueAtTime(1, when + (e.fade_in_samples - at) / SAMPLE_RATE)
         if (e.fade_out_samples) {

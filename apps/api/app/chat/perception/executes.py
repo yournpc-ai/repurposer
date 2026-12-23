@@ -16,21 +16,27 @@ capped (see the per-tool caps) so a read never floods the loop.
 """
 
 
+import asyncio
+import base64
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
+from app.agents.tool_loop import ToolObservation
 from app.catalog.search import CatalogFilters
 from app.models.schemas import (
     GetVideoVersionParams,
     MaterialUnderstanding,
+    MediaInput,
+    MediaInputType,
 )
 from app.models.tables import (
     Asset,
     Project,
 )
-from app.tools.research.web import FETCH_TEXT_CAP, fetch_text, web_search
+from app.tools.research.web import FETCH_TEXT_CAP, fetch_text, screenshot_web_page, web_search
 from app.tools.world import page_reading_for_url, write_page_reading
 
 
@@ -92,19 +98,33 @@ class SearchVoicesParams(CatalogFilters):
     limit: int = Field(default=12, ge=1, le=50)
 
 
-class GetWebPageParams(BaseModel):
+class ReadWebPageParams(BaseModel):
     url: str = Field(
-        description="从本轮或此前对话中逐字复制的完整网页 URL。返回的可读正文有长度上限。空结果表示无法访问、被拒绝或没有可读内容。"
+        description="Any public http(s) URL (from search_web results or user messages). Internal/private hosts are rejected."
+    )
+    visual: bool = Field(
+        default=False,
+        description="Set true to also attach one read-only viewport screenshot (JPEG) so you can inspect layout, palette, typography, charts, or visual craft directly. Never creates project assets.",
+    )
+    viewport: Literal["desktop", "mobile"] = Field(
+        default="desktop",
+        description="Viewport preset when visual=true ('desktop' 1280x800 or 'mobile' 430x932).",
     )
     refresh: bool = Field(
         default=False,
-        description="false 表示有已存的页面读取结果时复用。仅当用户说页面已变更时才设为 true，重新抓取并替换原记录。",
+        description="Set true to bypass any cached text reading for this URL and fetch fresh content.",
     )
 
 
 class SearchWebParams(BaseModel):
     query: str = Field(
-        description="具体且独立完整的网页搜索问题。点明主题，不使用“上面的内容”等指代。"
+        description="Self-contained web search query (supports English, Chinese, and site: filters)."
+    )
+    max_results: int = Field(
+        default=6,
+        ge=1,
+        le=10,
+        description="Number of ranked organic web results to return (1..10, default 6).",
     )
 
 
@@ -409,41 +429,63 @@ async def search_voices(db: AsyncSession, project: Project, params: SearchVoices
     return "\n".join(lines)
 
 
-async def get_web_page(db: AsyncSession, project: Project, params: GetWebPageParams) -> str:
-    """Read one web page's readable text. consult-first (world-seat 律):
-    the project's stored reading (page_readings) answers when present —
-    snapshot semantics, the capture stamp rides the observation; a fresh
-    fetch happens only on a miss or an explicit ``refresh``, and writes
-    back through the seat's own short session (the turn's transaction
-    stays read-only). 「这个网站你看看？」's factual substrate: the link
-    shared for discussion is never material, but it is always readable."""
+async def read_web_page(
+    db: AsyncSession, project: Project, params: ReadWebPageParams
+) -> ToolObservation | str:
+    """Read any public web page as clean Markdown text, optionally with one
+    ephemeral read-only viewport screenshot (never stored as a SourceSnapshot)."""
     url = params.url.strip()
-    if not params.refresh:
-        stored = await page_reading_for_url(db, project.id, url)
-        if stored is not None:
-            when = stored.fetched_at.date().isoformat()
+
+    async def _load_text() -> tuple[str, bool]:
+        if not params.refresh:
+            stored = await page_reading_for_url(db, project.id, url)
+            if stored is not None:
+                when = stored.fetched_at.date().isoformat()
+                return (
+                    f"The project's stored reading of {url} (captured {when} — "
+                    "re-read with refresh=true if the page changed):\n\n"
+                    f"{stored.text}",
+                    True,
+                )
+        text = await fetch_text(url)
+        if not text:
             return (
-                f"The project's stored reading of {url} (captured {when} — "
-                "if the user says the page has changed since, re-read with "
-                f"refresh=true):\n\n{stored.text}"
+                f"Nothing readable came back from {url} — the page was "
+                "unreachable, refused the fetch, or carried no readable text.",
+                False,
             )
-    text = await fetch_text(url)
-    if not text:
-        return (
-            f"Nothing readable came back from {url} — the page was "
-            "unreachable, refused the fetch, or carried no readable text."
+        await write_page_reading(project.id, url, text)
+        return f"Readable text of {url} (capped at {FETCH_TEXT_CAP} chars):\n\n{text}", True
+
+    if not params.visual:
+        body, _ = await _load_text()
+        return body
+
+    (body, _), shot_bytes = await asyncio.gather(
+        _load_text(),
+        screenshot_web_page(url, viewport=params.viewport),
+    )
+    if shot_bytes:
+        media = MediaInput(
+            type=MediaInputType.IMAGE,
+            mime="image/jpeg",
+            data_url="data:image/jpeg;base64," + base64.b64encode(shot_bytes).decode("ascii"),
+            caption=f"Read-only page preview ({params.viewport}) · {url}",
         )
-    await write_page_reading(project.id, url, text)
-    return f"Readable text of {url} (capped at {FETCH_TEXT_CAP} chars):\n\n{text}"
+        return ToolObservation(text=body, images=(media,), persist=False)
+    return ToolObservation(
+        text=body + "\n\n[Note: read-only viewport screenshot was unavailable for this URL.]",
+        persist=False,
+    )
 
 
 _WEB_SNIPPET_CAP = 500
 
 
 async def search_web(db: AsyncSession, project: Project, params: SearchWebParams) -> str:
-    """Search the web (web_search — DDG zero-key, organic hits only)."""
+    """Search the live web via the selected search engine (MiniMax / DeepSeek, fallback DDG)."""
     query = params.query.strip()
-    hits = await web_search(query)
+    hits = await web_search(query, max_results=params.max_results)
     if not hits:
         return f"The web search for \"{query}\" came back empty — the trail ran dry."
     lines = [f"Web results for \"{query}\":"]

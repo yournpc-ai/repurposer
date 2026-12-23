@@ -195,7 +195,7 @@ test("Single-Owner ACP permission broker enforces rookie_capture_web vs browser_
   }
 
   // Allowed
-  assert.equal(evaluateAgyToolPermission({ name: "call_mcp_tool", rawInput: { ServerName: "rookie", ToolName: "rookie_insert_text" } }, ctx), true)
+  assert.equal(evaluateAgyToolPermission({ name: "call_mcp_tool", rawInput: { ServerName: "rookie", ToolName: "rookie_set_subtitles" } }, ctx), true)
   assert.equal(evaluateAgyToolPermission({ name: "rookie_capture_web" }, ctx), true)
   assert.equal(evaluateAgyToolPermission({ name: "desktop_upload_local_file" }, ctx), true)
   assert.equal(evaluateAgyToolPermission({ name: "search_web" }, ctx), true)
@@ -281,7 +281,7 @@ test("LocalMcpBridge merges desktop_* tools, runs desktop_upload_local_file, and
       }
       if (req.method === "tools/list") {
         return new Response(
-          JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { tools: [{ name: "rookie_insert_text" }] } }),
+          JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { tools: [{ name: "rookie_set_subtitles" }] } }),
           { status: 200 },
         )
       }
@@ -312,7 +312,7 @@ test("LocalMcpBridge merges desktop_* tools, runs desktop_upload_local_file, and
           { status: 200 },
         )
       }
-      // Bridged rookie_insert_text returning a fresh version_ref
+      // Bridged rookie_set_subtitles returning a fresh version_ref
       return new Response(
         JSON.stringify({
           jsonrpc: "2.0",
@@ -347,7 +347,7 @@ test("LocalMcpBridge merges desktop_* tools, runs desktop_upload_local_file, and
     // 1. tools/list merges desktop_* tools alongside upstream rookie_* tools
     const listRes = await rpc("tools/list")
     const names = (listRes.result.tools as Array<{ name: string }>).map((t) => t.name)
-    assert.equal(names.includes("rookie_insert_text"), true)
+    assert.equal(names.includes("rookie_set_subtitles"), true)
     assert.equal(names.includes("desktop_scan_folder"), true)
     assert.equal(names.includes("desktop_upload_local_file"), true)
     assert.equal(names.includes("desktop_list_leads"), true)
@@ -368,9 +368,9 @@ test("LocalMcpBridge merges desktop_* tools, runs desktop_upload_local_file, and
     await rpc("tools/call", { name: "desktop_notify", arguments: { title: "Done", body: "Cut ready" } })
     assert.equal(notifications.length, 1)
 
-    // 5. Any rookie_* tool (rookie_insert_text) triggers hot-reload once per distinct composition_version_id
-    await rpc("tools/call", { name: "rookie_insert_text", arguments: {} })
-    await rpc("tools/call", { name: "rookie_insert_text", arguments: {} })
+    // 5. Any rookie_* tool (rookie_set_subtitles) triggers hot-reload once per distinct composition_version_id
+    await rpc("tools/call", { name: "rookie_set_subtitles", arguments: {} })
+    await rpc("tools/call", { name: "rookie_set_subtitles", arguments: {} })
     assert.equal(seenRefs.length, 1)
     assert.equal(seenRefs[0]?.composition_version_id, "cv_text_1")
   } finally {
@@ -491,7 +491,7 @@ test("LocalMcpBridge routes dynamically to turn-scoped upstream without 401 retr
     // Clearing upstream restores default /api/v1/mcp + keyStore path
     return401OnTurn = false
     setUpstream(null, null)
-    const defaultRes = await rpc("tools/call", { name: "rookie_insert_text", arguments: {} })
+    const defaultRes = await rpc("tools/call", { name: "rookie_set_subtitles", arguments: {} })
     assert.equal(defaultRes.status, 200)
     assert.equal(keyStoreCalls, 1)
     assert.deepEqual(seenRequests[seenRequests.length - 1], {

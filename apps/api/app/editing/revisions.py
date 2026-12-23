@@ -519,10 +519,11 @@ def composition_style_ops(
     title_texts_contrast_adapted = 0
     transitions_updated = 0
 
-    if update_captions and content.timeline.subtitles is not None:
+    if update_captions and content.timeline.subtitles is not None and content.timeline.subtitles.cues:
         sub_ops, _ = set_subtitles_ops(
             content.model_copy(update={"settings": new_settings}),
             preset_id=content.timeline.subtitles.style.preset,
+            highlight_color=tokens["accent"],
         )
         ops.extend(sub_ops)
         captions_updated = len(content.timeline.subtitles.cues)

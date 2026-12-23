@@ -496,6 +496,7 @@ const zh: Resources = {
       voice: "旁白",
       asr: "字幕识别",
       image: "图片",
+      search: "搜索",
       cloudGroup: "云端",
       cliGroup: "本机订阅",
       cliBadge: "订阅",
@@ -524,6 +525,7 @@ const zh: Resources = {
         video: "视频",
         image: "图片",
         audio: "音频",
+        search: "搜索",
       },
       mediaModels: {
         minimaxH3: {
@@ -573,6 +575,18 @@ const zh: Resources = {
         speech28Hd: {
           desc: "高清韵律与细节表现",
           caption: "精品人声 · 适合纯口播精修",
+        },
+        minimaxSearch: {
+          desc: "全网实时网页搜索 · 响应快、摘要干净",
+          caption: "默认搜索 · 实时事实与美学调研",
+        },
+        deepseekSearch: {
+          desc: "DeepSeek 官方搜索与 Markdown 网页抓取",
+          caption: "高权威排序 · 深度技术与资料检索",
+        },
+        duckduckgo: {
+          desc: "零 Key 开源网页搜索兜底",
+          caption: "0 积分 · 基础网页检索",
         },
       },
     },
@@ -1689,7 +1703,7 @@ const zh: Resources = {
       visualAssets: "正在准备分镜画面…",
       checkFixedImages: "正在核对已有的分镜画面…",
       readFixedImages: "正在读取已核对的分镜画面…",
-      visualAssetsDone: "已查看画面素材",
+      visualAssetsDone: "已生成画面",
       readHistory: "正在查看对话记录…",
       readHistoryDone: "已查看对话记录",
       viewWebPage: "正在查看网页…",
@@ -1986,6 +2000,7 @@ const zh: Resources = {
       select_voice: "选择音色",
       search_sfx_library: "检索音效库",
       search_web: "联网检索信息",
+      read_web_page: "浏览网页",
       get_web_page: "读取网页内容",
       load_skill: "读取制片方法",
       show_music_candidates: "展示候选配乐",

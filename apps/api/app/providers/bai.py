@@ -305,6 +305,44 @@ def _cache_write_tokens_from_usage(usage: dict[str, Any]) -> tuple[int, int]:
     return 0, 0
 
 
+def model_discount(model: str | None) -> float:
+    """Return active promotional multiplier in (0, 1.0] for any cloud model ID."""
+    if not model:
+        return 1.0
+    try:
+        from app.platform.configs import peek_config
+
+        table = peek_config("billing.model_discounts")
+    except Exception:
+        return 1.0
+    if not isinstance(table, dict):
+        return 1.0
+    raw = table.get(model)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    if 0.0 < val < 1.0:
+        return val
+    return 1.0
+
+
+chat_model_discount = model_discount
+
+
+def active_model_discounts(models: list[str] | tuple[str, ...]) -> dict[str, float]:
+    """Return only models with an active discount multiplier (< 1.0)."""
+    out: dict[str, float] = {}
+    for model in models:
+        mult = model_discount(model)
+        if 0.0 < mult < 1.0:
+            out[model] = round(mult, 4)
+    return out
+
+
+active_chat_model_discounts = active_model_discounts
+
+
 def price_tokens(
     prompt_tokens: int,
     completion_tokens: int,
@@ -313,6 +351,7 @@ def price_tokens(
     cached_tokens: int = 0,
     cache_write_5m_tokens: int = 0,
     cache_write_1h_tokens: int = 0,
+    apply_discount: bool = True,
 ) -> float:
     """Price chat token counts against ``BAI_CHAT_PRICING`` (USD)."""
     key = model or (settings.bai_chat_models[0] if settings.bai_chat_models else "deepseek-v4.1-flash")
@@ -326,13 +365,14 @@ def price_tokens(
     write_1h = max(0, min(int(cache_write_1h_tokens or 0), max(0, remaining - write_5m)))
     uncached = max(0, remaining - write_5m - write_1h)
     completion = max(0, int(completion_tokens or 0))
-    return (
+    base_usd = (
         uncached * line["prompt"]
         + write_5m * (line["prompt"] * 1.25)
         + write_1h * (line["prompt"] * 2.0)
         + cached * line["cache_read"]
         + completion * line["completion"]
     ) / 1_000_000.0
+    return base_usd * (chat_model_discount(key) if apply_discount else 1.0)
 
 
 def price_chat_usage(usage: dict[str, Any], *, model: str) -> float:
@@ -359,20 +399,22 @@ def image_quote_range_usd(model: str = "gpt-image-2") -> tuple[float, float]:
     if spec is None:
         raise ValueError(f"no b.ai image pricing line for model {model!r}")
     low, high = spec["quote_range_usd"]
-    return float(low), float(high)
+    mult = model_discount(model)
+    return round(float(low) * mult, 6), round(float(high) * mult, 6)
 
 
 def price_image_response(body: dict[str, Any] | None, *, model: str = "gpt-image-2") -> float:
-    """Compute exact actual USD for a token-billed ``gpt-image-2`` response."""
+    """Compute exact actual USD for a token-billed b.ai image response."""
     spec = BAI_IMAGE_PRICING.get(model)
     if spec is None:
         raise ValueError(f"no b.ai image pricing line for model {model!r}")
     explicit = _explicit_cost_usd(body)
     if explicit is not None:
         return explicit
+    mult = model_discount(model)
     usage = body.get("usage") if isinstance(body, dict) else None
     if not isinstance(usage, dict) or not usage:
-        return float(spec["fallback_usd"])
+        return round(float(spec["fallback_usd"]) * mult, 6)
 
     details = usage.get("input_tokens_details")
     text_in = 0
@@ -394,15 +436,18 @@ def price_image_response(body: dict[str, Any] | None, *, model: str = "gpt-image
         or 0
     )
     if text_in == 0 and image_in == 0 and output_tokens == 0:
-        return float(spec["fallback_usd"])
+        return round(float(spec["fallback_usd"]) * mult, 6)
 
     return round(
         (
-            text_in * spec["text_input_per_mtoken"]
-            + image_in * spec["image_input_per_mtoken"]
-            + output_tokens * spec["image_output_per_mtoken"]
+            (
+                text_in * spec["text_input_per_mtoken"]
+                + image_in * spec["image_input_per_mtoken"]
+                + output_tokens * spec["image_output_per_mtoken"]
+            )
+            / 1_000_000.0
         )
-        / 1_000_000.0,
+        * mult,
         6,
     )
 
@@ -699,13 +744,20 @@ class BAIChatClient:
         wire_tools = tools
         if self.model.startswith("claude-"):
             wire_messages, wire_tools = _apply_claude_cache_control(wire_messages, wire_tools)
+        effort = current_reasoning_effort() or (
+            settings.minimax_reasoning_effort if self.model.startswith("deepseek-") else None
+        )
+        is_thinking_deepseek = self.model.startswith("deepseek-") and (thinking is not False)
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": wire_messages,
-            "temperature": temperature,
             "stream": stream,
         }
-        effort = current_reasoning_effort()
+        # DeepSeek adaptive thinking models collapse visual creativity when pinned to low
+        # tool-call temperatures (e.g. 0.2); omit temperature while thinking is active to
+        # match the minimax/DeepSeek-Flash baseline.
+        if not is_thinking_deepseek:
+            payload["temperature"] = temperature
         if effort and (thinking is not False):
             payload["reasoning_effort"] = effort
         if stream:
@@ -1077,6 +1129,8 @@ async def generate_image(
                 "moderation": "auto",
             }
         )
+    from app.providers.llm.minimax import MediaGenerationRejected
+
     async with _pooled_client() as client:
         response = await client.post(
             f"{root}/images/generations",
@@ -1084,11 +1138,24 @@ async def generate_image(
             json=payload,
             timeout=180.0,
         )
-        _raise_for_status(response, provider="b.ai")
+        if response.status_code >= 400:
+            detail = response.text[:300]
+            try:
+                err_body = response.json()
+                err_obj = err_body.get("error") if isinstance(err_body, dict) else None
+                if isinstance(err_obj, dict) and err_obj.get("message"):
+                    detail = str(err_obj["message"])[:300]
+                elif isinstance(err_body, dict) and err_body.get("message"):
+                    detail = str(err_body["message"])[:300]
+            except ValueError:
+                pass
+            raise MediaGenerationRejected(
+                f"b.ai image generation failed (HTTP {response.status_code}): {detail}"
+            )
         body = response.json()
         items = body.get("data") or []
         if not items or not isinstance(items[0], dict):
-            raise LLMError("b.ai image generation returned no image data")
+            raise MediaGenerationRejected("b.ai image generation returned no image data")
         first = items[0]
         b64 = first.get("b64_json")
         if b64:
@@ -1099,7 +1166,7 @@ async def generate_image(
             image_bytes = dl.content
             b64 = base64.b64encode(image_bytes).decode("ascii")
         else:
-            raise LLMError("b.ai image generation response lacked both b64_json and url")
+            raise MediaGenerationRejected("b.ai image generation response lacked both b64_json and url")
     cost_usd = price_image_response(body, model=chosen_model)
     return {
         "image_bytes": image_bytes,

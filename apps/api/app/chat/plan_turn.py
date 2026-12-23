@@ -794,6 +794,13 @@ class PlanTurn:
         if name == "update_steps":
             if delivered and self._latest_steps:
                 return ToolObservation("The delivery checklist is complete.", ok=True, persist=False)
+            if getattr(self, "creative_review", None) is not None and not self.creative_review.can_make:
+                return ToolObservation(
+                    "Production is not authorized yet. Do not create a production roadmap before proposal approval; "
+                    "use update_focus for pre-approval progress and submit_proposal for the full script.",
+                    ok=False,
+                    persist=False,
+                )
             if getattr(params, "updates", None):
                 updated = self._apply_step_status(params.updates)
                 if not updated:
@@ -971,9 +978,6 @@ class PlanTurn:
                 name=name,
                 args=params,
             )
-        if name == "analyze_brand":
-            from app.chat.video_turn_seats import analyze_brand_seat
-            return await analyze_brand_seat(project=self.project, args=params, user_text=self.text)
         if name == "prepare_video_materials":
             from app.chat.video_turn_seats import prepare_video_materials_seat
             observation = await prepare_video_materials_seat(
@@ -1602,6 +1606,9 @@ class PlanTurn:
         self.unpublished_frame = None
         self.unpublished_frames = []
         self._missing_document = False
+        # Clear any stale production checklist so a proposal turn never stamps
+        # unfinished in_progress production steps onto the proposal reply.
+        self._latest_steps = None
         project = getattr(self, "project", None)
         await self._persist_live_proposal(
             {
@@ -1679,6 +1686,7 @@ class PlanTurn:
                 from app.chat.service import alloc_message_seq
                 opening_intent["revision_seq"] = await alloc_message_seq(opening.conversation_id, prop_db)
                 opening_intent["live_proposal"] = live_proposal
+                opening_intent.pop("steps", None)
                 opening.intent = opening_intent
                 await prop_db.commit()
             if self.on_row_append:
@@ -2393,7 +2401,7 @@ async def run_plan_turn(
         if turn.pending_q is None:
             hidden_tools.add("resolve_pending_question")
         if (turn._timeline_has_clips or (turn.creative_review and turn.creative_review.can_make)
-                or len(getattr(turn, "frame_candidates", ())) >= 6):
+                or len(getattr(turn, "frame_candidates", ())) >= 15):
             hidden_tools.add("render_style_frames")
         if turn.creative_review and turn.creative_review.status == "edit" and not turn.creative_review.pending:
             hidden_tools.add("record_creative_decision")
@@ -2434,7 +2442,16 @@ async def run_plan_turn(
         return opening_history
 
     available_tools = [*intent_router.tools, *context_tools]
-    selected_tools = tools_for_bound_skill(available_tools, turn.explicit_skill, has_template=bool(template_reference))
+    has_audio_mention = any(
+        getattr(mention, "type", None) == "asset"
+        for mention in (turn.request.mentions or ())
+    )
+    selected_tools = tools_for_bound_skill(
+        available_tools,
+        turn.explicit_skill,
+        has_template=bool(template_reference),
+        has_audio_mention=has_audio_mention,
+    )
 
     if local_binding is not None and local_binding.kind == "cli":
         from app.chat.desktop_cli_loop import run_desktop_cli_loop

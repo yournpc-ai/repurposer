@@ -35,19 +35,17 @@ const TOOL_LABELS: Record<string, string> = {
   rookie_search_stickers: "Searching stickers",
   rookie_search_stock_media: "Searching stock media",
   rookie_list_outputs: "Checking exports",
-  // Bridged 31 high-level EDITOR_TOOLS
+  // Bridged 28 high-level EDITOR_TOOLS
   rookie_inspect_timeline: "Inspecting timeline",
   rookie_inspect_clip: "Inspecting clip",
   rookie_inspect_source_frames: "Sampling source frames",
   rookie_preview: "Rendering preview",
   rookie_configure_timeline: "Configuring canvas",
+  rookie_set_sequence: "Assembling primary sequence",
   rookie_insert_visual: "Placing visual",
   rookie_insert_burst_montage: "Building montage",
   rookie_update_visual: "Adjusting visual",
-  rookie_insert_text: "Adding title / caption",
-  rookie_edit_text: "Styling typography",
-  rookie_insert_shape: "Adding shape",
-  rookie_edit_shape: "Editing shape",
+  rookie_set_subtitles: "Setting subtitles",
   rookie_insert_program: "Adding motion graphic",
   rookie_insert_adjustment: "Adding adjustment layer",
   rookie_insert_audio: "Placing audio",
@@ -528,6 +526,7 @@ export class LocalSessionService {
             }
           }
 
+          let sawUsageUpdate = false
           const res = await this.options.acpClient.prompt(remoteId, blocks, (update) => {
             if (cancelled) return
             const kind = String(update.sessionUpdate || "")
@@ -566,6 +565,7 @@ export class LocalSessionService {
               const used = typeof update.used === "number" ? update.used : 0
               const size = typeof update.size === "number" && update.size > 0 ? update.size : capacityForModel(effectiveModel)
               if (used > 0) {
+                sawUsageUpdate = true
                 this.options.emit({
                   type: "context_usage",
                   sessionId: targetSession.id,
@@ -585,19 +585,22 @@ export class LocalSessionService {
           if (cancelled || res.stopReason === "cancelled") {
             settle("stopped")
           } else {
-            if (res.usage?.inputTokens) {
-              this.options.emit({
-                type: "context_usage",
-                sessionId: targetSession.id,
-                projectId: targetSession.projectId,
-                usage: {
-                  conversation_id: targetSession.id,
-                  input_tokens: res.usage.inputTokens,
-                  capacity: capacityForModel(effectiveModel),
-                  estimated: false,
-                  observed_at: Date.now() / 1000,
-                },
-              })
+            if (!sawUsageUpdate && res.usage) {
+              const fallbackTokens = (res.usage.inputTokens ?? 0) + (res.usage.cachedReadTokens ?? 0)
+              if (fallbackTokens > 0) {
+                this.options.emit({
+                  type: "context_usage",
+                  sessionId: targetSession.id,
+                  projectId: targetSession.projectId,
+                  usage: {
+                    conversation_id: targetSession.id,
+                    input_tokens: fallbackTokens,
+                    capacity: capacityForModel(effectiveModel),
+                    estimated: false,
+                    observed_at: Date.now() / 1000,
+                  },
+                })
+              }
             }
             settle("completed")
           }

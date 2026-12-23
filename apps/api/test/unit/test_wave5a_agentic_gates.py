@@ -25,7 +25,7 @@ from app.models.schemas import (
     PlanAskArgs,
     SubmitProposalArgs,
 )
-from test.support.composition_fixtures import valid_content
+from test.support.composition_fixtures import base_content
 
 
 def test_insert_visual_args_rotation_threads_into_transform():
@@ -38,7 +38,7 @@ def test_insert_visual_args_rotation_threads_into_transform():
     )
     assert args.rotation == -6.0
 
-    content = valid_content()
+    content = base_content()
     ops, _ = build_insert_visual_ops(
         content,
         source_id=source_id,
@@ -236,7 +236,7 @@ async def test_ask_user_does_not_drop_items_with_default_or_inferred_brief_slots
     turn._current_pending = lambda: None
     turn._role_pins = lambda: {}
     turn._absorb = AsyncMock(return_value=brief)
-    turn._hydrate_option_audio = AsyncMock(side_effect=lambda opts: (opts, None))
+    turn._hydrate_option_audio = AsyncMock(side_effect=lambda opts, **_kwargs: (opts, None))
 
     params = PlanAskArgs(
         question="Confirm visual mood and framing",
@@ -307,4 +307,124 @@ async def test_execute_allows_update_focus_and_update_steps_after_proposal_submi
     blocked_obs = await turn.execute("insert_text", SimpleNamespace(), "")
     assert blocked_obs is not None and not blocked_obs.ok
     assert "already submitted" in blocked_obs.text
+
+
+def test_voice_guard_never_misclassifies_no_music_keep_narration_or_ai_option_descriptions():
+    from datetime import UTC, datetime
+    from app.chat.media_guards import voice_generation_forbidden
+    from app.chat.video_turn_seats import guard_statements
+
+    # Exact contrastive phrasing that previously false-triggered across a comma.
+    assert not voice_generation_forbidden("不铺配乐，只留旁白和少量动作音")
+    assert not voice_generation_forbidden("不用配乐，纯英文旁白")
+    assert not voice_generation_forbidden("No music, keep English narration")
+
+    # Genuine user exclusions still hold.
+    assert voice_generation_forbidden("不要旁白，只留画面")
+    assert voice_generation_forbidden("不用配音")
+    assert voice_generation_forbidden("no narration please")
+    assert voice_generation_forbidden("music_only")
+
+    # guard_statements must not feed AI-authored option descriptions into restriction regexes.
+    decision = {
+        "topic_key": "music",
+        "label": "纯人声 + 克制拟音（推荐）",
+        "value": "no_music",
+        "description": "不铺配乐，只留旁白和少量动作音。",
+        "decided_at": "2026-12-23T14:24:57+00:00",
+    }
+    stmts = guard_statements("全英文画面和英文旁白", [decision], datetime(2026, 12, 23, 14, 20, tzinfo=UTC))
+    assert not any("不铺配乐" in s for s in stmts)
+    assert not voice_generation_forbidden("", statements=stmts)
+
+
+def test_production_error_decouples_project_asset_prep_from_pre_approval_timeline_gate():
+    project_id = uuid4()
+    conv_id = uuid4()
+    review = Review(
+        basis=CreativeCommitments(
+            project_id=project_id,
+            work_id=project_id,
+            conversation_id=conv_id,
+            limit="delivery",
+        ),
+        status="discussion",
+    )
+    assert not review.can_make
+
+    turn = SimpleNamespace(
+        text="帮我做一支 45 秒科普，英文旁白。",
+        guard_statements=["帮我做一支 45 秒科普，英文旁白。"],
+        creative_review=review,
+        _video_base_ref=None,
+        _editor_recent=None,
+        _batch_commit=None,
+        _initialized_work=None,
+        pending_q=None,
+    )
+
+    # Project-level reusable asset preparation is allowed pre-approval to serve style frames & asset sharing.
+    for tool_name in ("generate_image", "generate_voice", "design_voice", "generate_music"):
+        assert production_error(turn, tool_name, SimpleNamespace()) is None
+
+    # Timeline mutations, batch video generation, and formal export stay gated pre-approval.
+    for tool_name in ("configure_timeline", "insert_program", "generate_video", "export_video"):
+        assert production_error(turn, tool_name, SimpleNamespace()) is not None
+
+    # Explicit user media restrictions are still enforced even for asset prep.
+    turn.guard_statements = ["不要旁白"]
+    assert production_error(turn, "generate_voice", SimpleNamespace()) == (
+        "The user explicitly disallowed narration generation."
+    )
+
+
+def test_decide_allows_substantive_approval_to_clear_unresolved_while_blocking_bare_assent():
+    from app.chat.creative_review import decide
+    from app.models.schemas import CreativeDecision, ProposalRef
+
+    project_id = uuid4()
+    conv_id = uuid4()
+    ref = ProposalRef(
+        conversation_id=conv_id,
+        message_id=uuid4(),
+        document_id="doc-1",
+        scope="script",
+        base_version_id=None,
+        digest="a" * 64,
+    )
+
+    def _make_review():
+        return Review(
+            basis=CreativeCommitments(
+                project_id=project_id,
+                work_id=project_id,
+                conversation_id=conv_id,
+                limit="delivery",
+            ),
+            pending=ref,
+            unresolved=["请确认是否用 Abvy 音色"],
+            status="pending",
+        )
+
+    # Bare assent still cannot bypass unresolved blockers.
+    bare_opening = SimpleNamespace(id=uuid4(), content="可以", intent={})
+    with pytest.raises(ValueError, match="Resolve outstanding questions"):
+        decide(
+            _make_review(),
+            CreativeDecision(kind="approve", document_id="doc-1", quote="可以"),
+            bare_opening,
+        )
+
+    # Substantive user reply resolving the point and approving proceeds cleanly.
+    resolved_review = _make_review()
+    substantive_opening = SimpleNamespace(id=uuid4(), content="就用 Abvy 音色，直接开工出成片", intent={})
+    decide(
+        resolved_review,
+        CreativeDecision(kind="approve", document_id="doc-1", quote="就用 Abvy 音色，直接开工出成片"),
+        substantive_opening,
+    )
+    assert resolved_review.status == "approved"
+    assert resolved_review.unresolved == []
+    assert resolved_review.can_make
+
 

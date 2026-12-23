@@ -572,7 +572,10 @@ def _source_credit(fact):
             member = StockCandidate(**{k: kind if k == "kind" else origin[k] for k in StockCandidate.__dataclass_fields__})
         except (KeyError, TypeError, StockMediaError):
             return None
-        if (member.license in {"Public Domain", "CC0"} or member.license.startswith("CC-BY ")) and member.attribution == origin.get("attribution"):
+        if (
+            member.license in {"Pixabay Content License", "Public Domain", "CC0"}
+            or member.license.startswith("CC-BY ")
+        ) and member.attribution == origin.get("attribution"):
             return {"category": "stock_media", "license": member.license, "license_url": member.license_url,
                     "attribution": member.attribution, "source_url": member.source_url}
     if (kind == "image" and origin.get("kind") == "sticker"

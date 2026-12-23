@@ -97,15 +97,30 @@ test("parseAgyUsageOutput parses arbitrary quota windows and matchQuotaForModel 
   assert.deepEqual(
     quotas[0]?.windows.map((w) => [w.label, w.remainingPct]),
     [
-      ["Weekly limit", 88],
       ["5h limit", 91],
+      ["Weekly limit", 88],
     ],
   )
   assert.deepEqual(
     quotas[1]?.windows.map((w) => [w.label, w.remainingPct]),
     [
-      ["Weekly limit", 39],
       ["5h limit", 0],
+      ["Weekly limit", 39],
+    ],
+  )
+
+  // Also handles space-padded `agy usage` output with header & spinner carriage returns.
+  const spaced = [
+    "⠋ Fetching usage...\rQuota:",
+    "Gemini Models          Weekly Limit Remaining     49%   2026-12-27 06:01 CST",
+    "Gemini Models          Five Hour Limit Remaining  82%   2026-12-24 03:02 CST",
+  ].join("\n")
+  const spacedQuotas = parseAgyUsageOutput(spaced)
+  assert.deepEqual(
+    spacedQuotas[0]?.windows.map((w) => [w.label, w.remainingPct]),
+    [
+      ["5h limit", 82],
+      ["Weekly limit", 49],
     ],
   )
 

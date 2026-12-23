@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     bai_video_model: str = "seedance-2.0"
     bai_video_models: tuple[str, ...] = ("seedance-2.6", "seedance-2.0", "seedance-2.0-mini")
     bai_chat_models: tuple[str, ...] = (
+        "deepseek-v4.1-flash",
         "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",

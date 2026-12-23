@@ -160,6 +160,7 @@ export const CONVERSATIONS_CHANGED_EVENT = "repurposer:conversations-changed"
 export const CONVERSATION_ACTIVITY_EVENT = "repurposer:conversation-activity"
 
 const busyConversationKeys = new Set<string>()
+const busyProjectByKey = new Map<string, string>()
 const backgroundBusyKeys = new Set<string>()
 const completedConversationKeys = new Set<string>()
 const pendingQuestionKeys = new Map<string, boolean>()
@@ -183,10 +184,12 @@ export function setConversationBusy(
   backgroundBusyKeys.delete(key)
   if (busy) {
     busyConversationKeys.add(key)
+    busyProjectByKey.set(key, projectId)
     completedConversationKeys.delete(key)
     if (!wasBusy) emitConversationActivity(projectId)
   } else {
     busyConversationKeys.delete(key)
+    busyProjectByKey.delete(key)
     if (wasBusy) {
       if (options?.markCompleted !== false) {
         completedConversationKeys.add(key)
@@ -196,6 +199,26 @@ export function setConversationBusy(
   }
 }
 
+/** Atomically transfer a local busy key (e.g. `${projectId}:__active__` -> assigned `conversationId`)
+ * so the sidebar never observes a zero-busy gap between key reassignment and the conversations fetch. */
+export function transferConversationBusy(
+  projectId: string,
+  fromConversationId: string | null | undefined,
+  toConversationId: string | null | undefined,
+) {
+  const fromKey = fromConversationId || `${projectId}:__active__`
+  const toKey = toConversationId || `${projectId}:__active__`
+  if (fromKey === toKey) return
+  if (!busyConversationKeys.has(fromKey)) return
+  busyConversationKeys.add(toKey)
+  busyProjectByKey.set(toKey, projectId)
+  busyConversationKeys.delete(fromKey)
+  busyProjectByKey.delete(fromKey)
+  backgroundBusyKeys.delete(fromKey)
+  completedConversationKeys.delete(toKey)
+  emitConversationActivity(projectId)
+}
+
 /** Keep a running conversation pinned under Running while the sidebar fetches
  * its server-backed `working` state after the user switches chats. */
 export function handoffConversationBusy(
@@ -203,6 +226,7 @@ export function handoffConversationBusy(
   conversationId: string,
 ) {
   busyConversationKeys.add(conversationId)
+  busyProjectByKey.set(conversationId, projectId)
   backgroundBusyKeys.add(conversationId)
   completedConversationKeys.delete(conversationId)
   emitConversationActivity(projectId)
@@ -218,6 +242,7 @@ export function settleBackgroundBusyConversations(
   let changed = false
   for (const id of conversationIds) {
     if (!backgroundBusyKeys.delete(id)) continue
+    busyProjectByKey.delete(id)
     if (busyConversationKeys.delete(id)) changed = true
   }
   if (changed) emitConversationActivity(projectId)
@@ -244,6 +269,7 @@ export function markConversationCompleted(
 ) {
   if (!conversationId) return
   busyConversationKeys.delete(conversationId)
+  busyProjectByKey.delete(conversationId)
   backgroundBusyKeys.delete(conversationId)
   if (!completedConversationKeys.has(conversationId)) {
     completedConversationKeys.add(conversationId)
@@ -272,12 +298,25 @@ export function markConversationSeen(
 
 export function getConversationActivitySnapshot(): {
   busy: ReadonlySet<string>
+  busyByProject: ReadonlyMap<string, ReadonlySet<string>>
   completed: ReadonlySet<string>
   pendingQuestion: ReadonlyMap<string, boolean>
   seenUpdates: ReadonlyMap<string, number>
 } {
+  const busyByProject = new Map<string, Set<string>>()
+  for (const key of busyConversationKeys) {
+    const pid = busyProjectByKey.get(key)
+    if (!pid) continue
+    let set = busyByProject.get(pid)
+    if (!set) {
+      set = new Set<string>()
+      busyByProject.set(pid, set)
+    }
+    set.add(key)
+  }
   return {
     busy: new Set(busyConversationKeys),
+    busyByProject,
     completed: new Set(completedConversationKeys),
     pendingQuestion: new Map(pendingQuestionKeys),
     seenUpdates: new Map(seenConversationUpdates),

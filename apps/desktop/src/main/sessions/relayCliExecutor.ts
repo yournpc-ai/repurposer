@@ -231,6 +231,7 @@ export class RelayCliExecutor {
                   send({
                     type: "cli_usage",
                     requestId: req.requestId,
+                    contextTokens: used,
                     inputTokens: used,
                     ...(outputTokens !== undefined ? { outputTokens } : {}),
                     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
@@ -254,12 +255,21 @@ export class RelayCliExecutor {
         if (
           !cancelled &&
           res.usage &&
-          ((res.usage.inputTokens ?? 0) > 0 || (res.usage.outputTokens ?? 0) > 0)
+          ((res.usage.inputTokens ?? 0) > 0 ||
+            (res.usage.cachedReadTokens ?? 0) > 0 ||
+            (res.usage.outputTokens ?? 0) > 0)
         ) {
+          // Antigravity ACP `session/prompt` usage reports cumulative turn totals where
+          // `inputTokens` is uncached input and `cachedReadTokens` is separate cache hits.
+          // Normalize to total prompt tokens (matching OpenAI/MiniMax/DeepSeek) and omit
+          // `contextTokens` so the API keeps the live `usage_update` window watermark.
+          const uncachedInput = res.usage.inputTokens ?? 0
+          const cachedRead = res.usage.cachedReadTokens ?? 0
+          const totalInput = uncachedInput + cachedRead
           send({
             type: "cli_usage",
             requestId: req.requestId,
-            inputTokens: res.usage.inputTokens ?? 0,
+            inputTokens: totalInput,
             ...(res.usage.outputTokens !== undefined ? { outputTokens: res.usage.outputTokens } : {}),
             ...(res.usage.cachedReadTokens !== undefined ? { cachedTokens: res.usage.cachedReadTokens } : {}),
             capacity: capacityForModel(effectiveModel),

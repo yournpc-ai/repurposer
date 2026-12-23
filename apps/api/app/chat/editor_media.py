@@ -700,7 +700,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             # Pin production inputs' purpose before dispatch, including across a fee confirmation:
             # assets generated for a full film stay on tool receipts & asset library rather than
             # rendering stray standalone PNG/video/audio cards above the final film delivery.
-            if name in {"generate_voice", "generate_music", "generate_image", "generate_video"} and review and review.can_make and not review.single_operation:
+            if name in {"generate_voice", "generate_music", "generate_image", "generate_video"} and review and not review.single_operation:
                 receipt.intent = {**receipt.intent, "silent_chat_receipt": True}
             if name == "extract_subject":
                 if "items" in params:

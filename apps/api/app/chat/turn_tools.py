@@ -12,7 +12,6 @@ from app.tools.video.style_frames import ReadStyleFrameArgs, RenderStyleFramesAr
 from app.chat.editor import EDITOR_TOOLS
 from app.chat.perception import perception_chat_tools
 from app.models.schemas import (
-    AnalyzeBrandArgs,
     DirectorLedger,
     CreativeDecision,
     ImportStockMediaArgs,
@@ -34,7 +33,7 @@ _READ_OBSERVATION_TOTAL_STOP = 6      # stop on 6th unresolved rejection
 _SCHEMA_TRUNCATION_STOP = 3           # stop on 3rd truncated-JSON rejection for the same tool
 _CORE_EDIT_TOOLS = frozenset({
     "instantiate_template",
-    "set_subtitles", "insert_visual", "update_visual",
+    "set_sequence", "set_subtitles", "insert_visual", "update_visual",
     "insert_audio", "edit_audio_clip", "insert_sfx", "insert_program", "insert_adjustment",
     "animate_object", "set_camera", "set_mask", "set_transition", "set_color_grade", "set_post_process", "set_clip_speed",
     "set_layer_order", "trim_clip", "split_clip", "move_clip", "remove_clip",
@@ -119,7 +118,12 @@ _LOAD_AUDIO_PROFILES_TOOL = ChatTool(
 
 
 _ALIGN_RECORDING_TOOL = ChatTool(
-    name="align_recording", description="Align the exact transcript with an explicitly referenced recording.",
+    name="align_recording",
+    description=(
+        "Force-align an exact transcript to an explicitly @mentioned standalone AUDIO recording asset "
+        "that has no word axis. Do NOT call on video assets (uploaded videos already carry ASR word timings "
+        "via prepare_video_materials)."
+    ),
     params_model=AlignRecordingArgs,
     terminal=False,
     presentation=ToolPresentation("read", "chat.activity.narrationRead", "chat.activity.narrationReadDone"),
@@ -201,7 +205,7 @@ def _video_material_tools() -> list[ChatTool]:
         ),
         ChatTool(
             name="search_stock_media", terminal=False, batchable=True, params_model=SearchStockMediaArgs,
-            description="Find license-verified B-roll photography or footage (zero-key Wikimedia + Unsplash-CC0 photography prioritized by aesthetic quality and orientation, plus Pexels when configured). Saves a candidate set and attaches a numbered visual contact sheet (#0, #1, ...) so you inspect quality visually before calling import_stock_media. Prefer this over generate_image for authentic real-world scenes, landscapes, travel, cafés, and atmosphere.",
+            description="Search license-verified royalty-free B-roll photography and footage (Pixabay, when PIXABAY_API_KEY is configured). Saves a candidate set and attaches a numbered visual contact sheet (#0, #1, ...) so you inspect quality visually before calling import_stock_media.",
             presentation=ToolPresentation("read", "chat.activity.stockMediaSearch", "chat.activity.stockMediaSearchDone"),
         ),
         ChatTool(
@@ -213,7 +217,7 @@ def _video_material_tools() -> list[ChatTool]:
             name="prepare_video_materials",
             terminal=False,
             batchable=True,
-            description="准备所选网页，并导入选定素材（图片/视频/音频固定为不可变 SourceSnapshot，PDF/PPT/文稿等参考资料同批返回可读文本）、已交付视频或曲库音乐以供剪辑。等待处理完成后返回。结果含当前所有者范围内的 SourceSnapshot 标识与参考文档文本，可用作工具参数。音视频返回可用转写和词轴信息，独立音频不含试听。写口播落点前按选定录音的 snapshot_id 读取 words，原声时间需换算成片。用 material_reads 按来源展开文本、词轴或 PDF 页图。短视频提供时间联系表、规格和音频特征。长视频或需要放大具体秒数时调用 inspect_source_frames。仅用户明确要求连续检查源视频时用 video_observation=continuous。search_music 返回的 Music ID 传入 material_music_ids，不传 material_asset_ids。只读现有媒体，不合成或渲染。",
+            description="Freeze project assets (images/videos/audio -> immutable SourceSnapshots; PDF/PPT/docs -> readable text), delivered outputs, library music (pass search_music IDs via material_music_ids), or a client's product website (material_urls -> frozen views + native media + measured CSS brand_palette_facts) for editing. Use material_reads to expand document text, word timings, or PDF page images; use inspect_source_frames for long videos or exact seconds. For read-only research on external reference pages without creating project assets, use read_web_page instead.",
             params_model=PrepareVideoMaterialsArgs,
             presentation=ToolPresentation(
                 kind="read", active_key="chat.activity.videoMaterials",
@@ -229,21 +233,10 @@ def _video_material_tools() -> list[ChatTool]:
             ),
         ),
         ChatTool(
-            name="analyze_brand",
-            terminal=False,
-            batchable=True,
-            description="读取当前网站的页面文案与实际画面 PNG，在待处理的 CreativeState 中保存带来源引用的 BrandProfile（不启动付费媒体 Run）。视觉推断保留 inferred 标记；失败时不保存档案。",
-            params_model=AnalyzeBrandArgs,
-            presentation=ToolPresentation(
-                kind="read", active_key="chat.activity.brandAnalyze",
-                done_key="chat.activity.brandAnalyzeDone",
-            ),
-        ),
-        ChatTool(
             name="capture_web",
             terminal=False,
             batchable=True,
-            description="从已保存的网页快照中截取指定页面区域、元素或共享底图。描述状态、单个元素或限定集合以及所需输出，选择器、已填充的基准画面、缩放和来源关系由服务端提供。返回成功资源、真实图片及所有限定问题，部分成功的结果可立即使用。用 record_clips 声明滚动、点击或悬停时间窗，输出可直接入轨的 30/60fps 视频快照。",
+            description="Capture targeted regions, transparent UI cutouts, or 30/60fps interactive recordings (scroll/click/hover via record_clips) from a client website already frozen by prepare_video_materials, producing reusable timeline SourceSnapshots. For quick read-only visual inspection of an external reference page, use read_web_page(visual=true) instead.",
             params_model=CaptureRequest,
             presentation=ToolPresentation(
                 kind="read", active_key="chat.activity.videoCapturePlan",
@@ -253,7 +246,13 @@ def _video_material_tools() -> list[ChatTool]:
     ]
 
 
-def tools_for_bound_skill(tools: list[ChatTool], skill: object | None, *, has_template: bool = False) -> list[ChatTool]:
+def tools_for_bound_skill(
+    tools: list[ChatTool],
+    skill: object | None,
+    *,
+    has_template: bool = False,
+    has_audio_mention: bool = True,
+) -> list[ChatTool]:
     """Build the stable editor surface once for the bound package and deployment."""
     from app.models.schemas import ExternalSkillReference
 
@@ -262,6 +261,8 @@ def tools_for_bound_skill(tools: list[ChatTool], skill: object | None, *, has_te
         excluded.update(tool.name for tool in _skill_authoring_read_tools())
     if not has_template:
         excluded.add("instantiate_template")
+    if not has_audio_mention:
+        excluded.add("align_recording")
     return sorted((tool for tool in tools if tool.name not in excluded), key=lambda tool: tool.name)
 
 
@@ -293,12 +294,9 @@ def _video_project_tools() -> list[ChatTool]:
         ChatTool(
             name="render_style_frames", terminal=False, batchable=True, snapshot_read=True, params_model=RenderStyleFramesArgs,
             description=(
-                "Compose and render 1 to 6 representative style frames (PNG) in one single parallel call before editing. "
-                "Pass shared width, height, optional style, and a chronological frames array (typically 5 key moments across the film: "
-                "opening hook, setup, core mechanism, climax contrast, finale; or 1–2 for targeted redraws). "
-                "Never split 5 frames across 5 separate turns. Never build a material contact sheet here. "
-                "Each frame's source must export function render(ctx). Attach the returned chronological frame_ids with submit_proposal(document, frame_ids, review_scope). "
-                "No timeline, audio or paid generation."
+                "Compose and render 1 to 6 production-craft style frames (PNG + deterministic layout telemetry) in one parallel call before editing "
+                "(typically 5 ascending at_seconds key moments: hook, setup, core mechanism, climax contrast, finale; or 1–2 for targeted redraws). "
+                "Never split 5 frames across separate turns or build a contact sheet. Attach returned chronological frame_ids with submit_proposal. Zero credits."
             ),
             presentation=ToolPresentation(
                 kind="read",
@@ -308,7 +306,7 @@ def _video_project_tools() -> list[ChatTool]:
         ),
         ChatTool(
             name="read_style_frame", terminal=False, batchable=True, params_model=ReadStyleFrameArgs,
-            description="Read the actual image and reusable drawing of a presented style frame when needed. Reading does not approve or reissue it.",
+            description="Inspect the rendered reference PNG and metadata (intent, timestamp, asset_ids) of a previously presented style frame. Visual reference only — does not return raw HTML/JS source.",
             presentation=ToolPresentation(
                 kind="read",
                 active_key="chat.activity.readStyleFrame",
@@ -453,7 +451,7 @@ PLAN_READ_TOOLS = [
     UPDATE_FOCUS_TOOL,
     UPDATE_STEPS_TOOL,
     *perception_chat_tools(
-        "search_music", "search_voices", "get_web_page", "search_web",
+        "search_music", "search_voices", "read_web_page", "search_web",
     ),
     *_video_project_tools(),
 ]

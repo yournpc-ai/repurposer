@@ -166,7 +166,7 @@ def catalog(rows: list[dict]) -> list[dict]:
     return result
 
 
-def word_window(snapshot: SourceSnapshot, offset: int = 0, limit: int = 96) -> dict:
+def word_window(snapshot: SourceSnapshot, offset: int = 0, limit: int = 600) -> dict:
     from app.editing.source_selection import source_sentences
 
     raw = (snapshot.meta or {}).get("words")

@@ -1,3 +1,4 @@
+import { cjk } from "@streamdown/cjk"
 import type { DiagramPlugin, MermaidConfig } from "@streamdown/mermaid"
 import type { PluginConfig } from "streamdown"
 
@@ -50,5 +51,6 @@ export const lazyMermaidPlugin: DiagramPlugin = {
 }
 
 export const streamdownPlugins: PluginConfig = {
+  cjk,
   mermaid: lazyMermaidPlugin,
 }

@@ -23,7 +23,7 @@ export interface LaunchInput {
   mentions: ChatMention[]
   skill?: SkillReference
   chatModel?: string
-  mediaModels?: Record<MediaModality, string>
+  mediaModels?: Partial<Record<MediaModality, string>>
   reasoningEffort?: ReasoningEffort
   referenceDemoSlug?: string
   templateId?: string
@@ -94,7 +94,7 @@ function deriveInitialProjectTitle(prompt: string, fallback: string): string {
   const cleaned = firstLine
     .replace(URL_REGEX, " ")
     .replace(/^(?:请你?|麻烦你?|请?帮我(?:把|给)?|给我|帮我|我想(?:要)?(?:做|剪|生成|制作)?|我要(?:做|剪|制作)?|给|把)\s*/u, "")
-    .replace(/^(?:please\s+|can you\s+|could you\s+|help me\s+)?(?:create|make|generate|build|cut|edit)\s+(?:a|an|me\s+a|me\s+an|the)?\s*/i, "")
+    .replace(/^(?:please\s+|can you\s+|could you\s+|help me\s+)?(?:create|make|generate|build|cut|edit)\s+(?:(?:me\s+an|me\s+a|an|a|the)\s+)?/i, "")
     .replace(/^(?:做(?:一[支条个份部])?|制作(?:一[支条个份部])?|生成(?:一[支条个份部])?|剪(?:一[支条个份部])?)\s*/u, "")
     .replace(/\s+/g, " ")
     .replace(/[\s,，。！？!?：:；;、]+$/, "")

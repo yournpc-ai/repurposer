@@ -21,7 +21,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from app.agents.tool_loop import ToolObservation
+from app.agents.tool_loop import ToolObservation, compact_json_schema
 from app.agents.tool_progress import bind_progress
 from app.catalog.search import SoundArgs
 from app.chat.editor import EDITOR_TOOLS, WRITE_TOOLS, execute_editor
@@ -81,10 +81,8 @@ def _build_editor_catalog() -> tuple[list[dict[str, Any]], dict[str, type[BaseMo
             continue
         mcp_name = f"rookie_{tool.name}"
         is_write = tool.name in WRITE_TOOLS
-        schema = tool.params_model.model_json_schema()
+        schema = compact_json_schema(tool.params_model.model_json_schema())
         desc = (tool.description or "").strip()
-        if len(desc) > 420:
-            desc = desc[:417].rstrip() + "..."
         desc = f"{desc} Zero credits." if desc else f"Rookie editor tool `{tool.name}`. Zero credits."
         tools.append(
             {
@@ -111,7 +109,8 @@ def _build_editor_catalog() -> tuple[list[dict[str, Any]], dict[str, type[BaseMo
         (
             SEARCH_SFX_LIBRARY,
             "Search Rookie's curated sound effects catalog by query, category, mood, energy, or sync cue. "
-            "Pass the returned slug to rookie_insert_audio(sfx_slug=...). Zero credits.",
+            "Pass any returned engine_kind=\"sample\" Foley item's `id` to rookie_insert_audio(sfx_slug=...); "
+            "`dsp_*` procedural synth recipes are synthesized via Chat `insert_sfx`. Zero credits.",
             SoundArgs,
             {"readOnlyHint": True, "destructiveHint": False},
         ),
@@ -143,7 +142,7 @@ def _build_editor_catalog() -> tuple[list[dict[str, Any]], dict[str, type[BaseMo
             {
                 "name": name,
                 "description": desc,
-                "inputSchema": model.model_json_schema(),
+                "inputSchema": compact_json_schema(model.model_json_schema()),
                 "annotations": annotations,
             }
         )

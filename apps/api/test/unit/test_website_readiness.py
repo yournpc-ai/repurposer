@@ -244,7 +244,14 @@ def test_website_creation_requires_real_source_and_leaves_method_to_agent():
     source = {**snapshot(), "canonical_url": None}
     ready = round_assembly(text, assets=[captured], snapshots=[source], material_pending=True)
     assert json.loads(ready.context)["available_sources"][0]["snapshot_id"] == "snapshot-1"
-    assert {"configure_timeline", "ask_user", "analyze_brand"} <= {tool.name for tool in ready.tools}
+    ready_names = {tool.name for tool in ready.tools}
+    assert {"configure_timeline", "ask_user", "prepare_video_materials", "capture_web"} <= ready_names
+    assert "analyze_brand" not in ready_names
+    from app.chat.turn_tools import PLAN_READ_TOOLS
+    plan_read_names = {tool.name for tool in PLAN_READ_TOOLS}
+    assert {"read_web_page", "search_web"} <= plan_read_names
+    assert "get_web_page" not in plan_read_names
+    assert "analyze_brand" not in plan_read_names
     assert "required_next_action" not in ready.context and "bound_skill_method" not in ready.context
 
 

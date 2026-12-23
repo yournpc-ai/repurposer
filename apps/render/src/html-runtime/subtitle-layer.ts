@@ -152,8 +152,8 @@ function applyPlateStyle(plate: HTMLDivElement, style: SubtitleStyle, isMultilin
         : 999)
     : style.background_radius;
 
-  // Orthogonal frosted glass: any translucent backplate (box OR pill) receives crisp blur + hairline depth.
-  const isFrosted = Boolean(style.background && style.background_opacity < 1);
+  // Orthogonal frosted glass: any translucent backplate (box OR pill) with 0 < opacity < 1 receives crisp blur + hairline depth.
+  const isFrosted = Boolean(style.background && style.background_opacity > 0 && style.background_opacity < 1);
   Object.assign(plate.style, {
     display: compact ? "inline-flex" : "flex",
     flexDirection: "column",
@@ -191,8 +191,11 @@ function renderLineWithKaraoke(
   const words = cue.words ?? [];
   let wordCursor = 0;
   for (const seg of segments) {
-    // Split into alternating non-whitespace tokens and whitespace runs so karaoke highlights word-by-word.
-    const tokens = seg.text.match(/\S+|\s+/g) ?? [seg.text];
+    // Split into whitespace runs, individual CJK ideographs/kana/hangul, or non-CJK words so karaoke highlights both Latin and unspaced CJK text accurately.
+    const tokens =
+      seg.text.match(
+        /\s+|[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]|[^\s\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]+/g,
+      ) ?? [seg.text];
     for (const tok of tokens) {
       if (/^\s+$/.test(tok)) {
         lineEl.append(tok);

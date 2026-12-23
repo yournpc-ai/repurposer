@@ -38,18 +38,18 @@ pytestmark = pytest.mark.unit
 def test_read_activity_opens_at_execute_after_the_interim_prose_seat():
     projector = ActivityProjector(_video_material_tools())
 
-    assert projector.name_known("analyze_brand") == []
+    assert projector.name_known("probe_reference_video") == []
     assert projector.open_activity() is None
-    executing = projector.feed_event(ReadExecuting(tool_name="analyze_brand", params=object()))
+    executing = projector.feed_event(ReadExecuting(tool_name="probe_reference_video", params=object()))
     assert projector.open_activity() is not None
     frames = [
         *executing,
-        *projector.feed_event(ReadAccepted(tool_name="analyze_brand", ok=True)),
+        *projector.feed_event(ReadAccepted(tool_name="probe_reference_video", ok=True)),
     ]
 
     assert [(frame.status, frame.key) for frame in frames] == [
-        ("active", "chat.activity.brandAnalyze"),
-        ("completed", "chat.activity.brandAnalyzeDone"),
+        ("active", "chat.activity.referenceProbe"),
+        ("completed", "chat.activity.referenceProbeDone"),
     ]
 
 

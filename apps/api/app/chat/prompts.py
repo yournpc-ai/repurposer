@@ -318,9 +318,11 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "output": exported if exported.get("composition_version_id") == selected["version_id"] else None,
                 "chat_delivery": delivered if delivered.get("composition_version_id") == selected["version_id"] else None,
             }
-    if not wants_delivery and not context["delivery_completed"]:
+    review_for_scope = facts.get("creative_review")
+    can_make_now = review_for_scope is None or bool(review_for_scope.can_make)
+    if not wants_delivery and not context["delivery_completed"] and can_make_now:
         context["delivery_scope"] = "The opening does not explicitly request formal export. Batch the edits and hand the saved draft to Live Workbench for immediate playback. Use emit_clip when the user asks for playback in Chat. When the user later asks to export, call export_video directly (billing/confirmation is handled automatically by user settings)."
-    if draft_only:
+    if draft_only and can_make_now:
         context["delivery_scope"] = "Batch and save the edits for real-time Live Workbench playback. Use emit_clip when the user asks for playback in Chat. Formal export is outside this request."
         context.pop("revised_delivery", None)
     if hint.get("multiple_outputs"):

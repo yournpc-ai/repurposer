@@ -7,6 +7,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, ValidationError
 from sqlalchemy import select
 
+from app.agents.tool_loop import compact_json_schema
 from app.editing.replace_source import (
     project_recordings,
     project_version,
@@ -81,7 +82,7 @@ TOOLS = [
     },
 ]
 for tool in TOOLS:
-    tool["inputSchema"] = _INPUTS[tool["name"]].model_json_schema()
+    tool["inputSchema"] = compact_json_schema(_INPUTS[tool["name"]].model_json_schema())
 
 
 async def inspect_recordings(db, owner, project, args):

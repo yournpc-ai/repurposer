@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import { request as httpsRequest } from "node:https"
 import type { AddressInfo } from "node:net"
 import { join } from "node:path"
 
@@ -60,11 +61,61 @@ export interface LocalMcpBridgeOptions {
  * 4. Spills MCP base64 image blocks (preview frames, sticker sheets) into the session's private `0700`
  *    frames directory while keeping native MCP image blocks intact so every CLI sees full visual evidence.
  */
+const MCP_UPSTREAM_TIMEOUT_MS = 30 * 60 * 1000
+
+function postJsonLongTimeout(url: string, body: string, token: string): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url)
+    const transport = parsed.protocol === "https:" ? httpsRequest : httpRequest
+    const payload = Buffer.from(body, "utf8")
+    const req = transport(
+      parsed,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "Content-Length": String(payload.byteLength),
+        },
+        timeout: MCP_UPSTREAM_TIMEOUT_MS,
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on("data", (chunk: Buffer) => chunks.push(chunk))
+        res.on("end", () => {
+          const headers = new Headers()
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (Array.isArray(v)) {
+              for (const item of v) headers.append(k, item)
+            } else if (typeof v === "string") {
+              headers.set(k, v)
+            }
+          }
+          resolve(
+            new Response(Buffer.concat(chunks), {
+              status: res.statusCode ?? 502,
+              headers,
+            }),
+          )
+        })
+        res.on("error", reject)
+      },
+    )
+    req.on("timeout", () => {
+      req.destroy(new Error(`MCP upstream request timed out after ${MCP_UPSTREAM_TIMEOUT_MS / 1000}s`))
+    })
+    req.on("error", reject)
+    req.write(payload)
+    req.end()
+  })
+}
+
 export class LocalMcpBridge {
   private readonly apiOrigin: string
   private readonly keyStore: ProjectMcpKeyStore
   private readonly desktopTools?: DesktopMcpToolProvider
-  private readonly fetchImpl: typeof fetch
+  private readonly customFetchImpl?: typeof fetch
   private readonly routes = new Map<string, BridgeSessionRoute>()
   private server: Server | null = null
   private port = 0
@@ -74,7 +125,7 @@ export class LocalMcpBridge {
     this.apiOrigin = options.apiOrigin.replace(/\/+$/, "")
     this.keyStore = options.keyStore
     this.desktopTools = options.desktopTools
-    this.fetchImpl = options.fetchImpl ?? fetch
+    this.customFetchImpl = options.fetchImpl
   }
 
   async ensureStarted(): Promise<string> {
@@ -283,15 +334,18 @@ export class LocalMcpBridge {
   }
 
   private forwardTo(url: string, body: string, token: string): Promise<Response> {
-    return this.fetchImpl(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body,
-    })
+    if (this.customFetchImpl) {
+      return this.customFetchImpl(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body,
+      })
+    }
+    return postJsonLongTimeout(url, body, token)
   }
 
   private async callUpstreamTool(

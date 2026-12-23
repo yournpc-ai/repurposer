@@ -173,6 +173,11 @@ function isRoutineUpdate(text: string) {
   return /^(?:我(?:会|来|再|先|接着|继续|正在|用|把|将)|接下来我|I(?:['’]ll| will|['’]m going to| am going to)\s)/i.test(note)
 }
 
+function MidTurnThinking({ label, paused }: { label: string; paused?: boolean }) {
+  const [startedAt] = useState(() => Date.now())
+  return <ThinkingState live headerLabel={label} steps={[]} startedAtMs={paused ? undefined : startedAt} />
+}
+
 export function WorkFold({
   work,
   status,
@@ -240,7 +245,7 @@ export function WorkFold({
         ) : active ? (
           <RunRow run={active} paused={paused} allowLive={status === "working"} liveLabel={work.live_label} />
         ) : !work.collapsed && status === "working" ? (
-          <ThinkingState live headerLabel={work.live_label || t("chat.thinking")} steps={[]} />
+          <MidTurnThinking key={last?.id ?? "mid"} label={work.live_label || t("chat.thinking")} paused={paused} />
         ) : null}
       </div>
     </ToolCallGroup>

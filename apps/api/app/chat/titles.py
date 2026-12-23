@@ -42,7 +42,7 @@ _ZH_FILLER_RE = re.compile(
     r"^(?:请你?|麻烦你?|请?帮我(?:把|给)?|给我|帮我|我想(?:要)?(?:做|剪|生成|制作)?|我要(?:做|剪|制作)?|给|把)\s*"
 )
 _EN_FILLER_RE = re.compile(
-    r"^(?:please\s+|can you\s+|could you\s+|help me\s+)?(?:create|make|generate|build|cut|edit)\s+(?:a|an|me\s+a|me\s+an|the)?\s*",
+    r"^(?:please\s+|can you\s+|could you\s+|help me\s+)?(?:create|make|generate|build|cut|edit)\s+(?:(?:me\s+an|me\s+a|an|a|the)\s+)?",
     re.IGNORECASE,
 )
 _LEADING_VERB_ZH_RE = re.compile(
@@ -330,6 +330,22 @@ def _collect_turn_evidence(
     return "\n".join(lines)[:3200], step_count
 
 
+def _resolve_title_is_zh(evidence_text: str, ui_language: str | None) -> bool:
+    """Detect title language from the user's own messages first, ignoring tool/page noise."""
+    user_lines = [
+        line[5:].strip()
+        for line in (evidence_text or "").splitlines()
+        if line.startswith("User:")
+    ]
+    user_sample = " ".join(user_lines)
+    if user_sample:
+        if _prefers_zh_text(user_sample):
+            return True
+        if re.search(r"[A-Za-z]{2,}", user_sample):
+            return False
+    return (ui_language or "").startswith("zh") or _prefers_zh_text(evidence_text)
+
+
 async def summarize_titles_from_turn(
     evidence_text: str,
     *,
@@ -353,26 +369,37 @@ async def summarize_titles_from_turn(
             logger.warning("title_summary_client_unavailable", error=str(exc))
             return None, None
 
-    is_zh = (ui_language or "").startswith("zh") or _prefers_zh_text(evidence_text)
-    lang = "Chinese" if is_zh else "English"
-    length_guide = "4-12 Chinese characters" if is_zh else "3-6 English words"
+    is_zh = _resolve_title_is_zh(evidence_text, ui_language)
     proj_hint = (
         f'Existing project folder name: "{current_project_title}". '
         "Do NOT repeat the project name inside conversation_title when redundant. "
         if current_project_title and not need_project_title
         else ""
     )
-    system_prompt = (
-        f"You name video-creation projects and chat threads in a clean studio sidebar ({lang}). "
-        f"{proj_hint}"
-        "Based on the user's request, tool/step progress, webpage facts, and assistant direction, "
-        "return strict JSON with keys project_title and conversation_title: "
-        '{"project_title": "short brand or subject folder name (2-10 chars)", '
-        f'"conversation_title": "natural action/task summary ({length_guide})"}}. '
-        "Good Chinese conversation_title examples: 制作官网宣传片, 1126工作日报编写, 30秒科技感宣传片, 产品发布预告片剪辑. "
-        "Avoid bare single nouns like 宣传片 or 视频; capture the action or creative angle concisely. "
-        "Rules: NO raw URLs, NO filler words (like 帮我/给我/please), NO quotes, NO trailing punctuation."
-    )
+    if is_zh:
+        system_prompt = (
+            "You name video-creation projects and chat threads in a clean studio sidebar (strictly in Chinese). "
+            f"{proj_hint}"
+            "Based on the user's request, tool/step progress, webpage facts, and assistant direction, "
+            "return strict JSON with keys project_title and conversation_title: "
+            '{"project_title": "short brand or subject folder name (2-10 Chinese chars)", '
+            '"conversation_title": "natural action/task summary (4-12 Chinese characters)"}. '
+            "Good Chinese conversation_title examples: 制作官网宣传片, 1126工作日报编写, 30秒科技感宣传片, 产品发布预告片剪辑. "
+            "Avoid bare single nouns like 宣传片 or 视频; capture the action or creative angle concisely. "
+            "Rules: NO raw URLs, NO filler words (like 帮我/给我), NO quotes, NO trailing punctuation."
+        )
+    else:
+        system_prompt = (
+            "You name video-creation projects and chat threads in a clean studio sidebar (strictly in English; never output Chinese characters). "
+            f"{proj_hint}"
+            "Based on the user's request, tool/step progress, webpage facts, and assistant direction, "
+            "return strict JSON with keys project_title and conversation_title: "
+            '{"project_title": "short brand or subject folder name (2-4 words)", '
+            '"conversation_title": "concise action/topic summary (3-5 English words, <=24 chars)"}. '
+            "Good English conversation_title examples: Diffusion vs Text Film, 45s Agent Workshop, Product Launch Teaser, Talking-Head Polish. "
+            "Avoid bare generic nouns like Video or Promo; capture the subject or creative angle concisely. "
+            "Rules: Write strictly in English, NO raw URLs, NO filler words (like please/create/make), NO quotes, NO trailing punctuation."
+        )
     try:
         parsed = await asyncio.wait_for(
             llm_client.generate(

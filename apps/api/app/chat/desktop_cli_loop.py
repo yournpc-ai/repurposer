@@ -64,13 +64,14 @@ logger = structlog.get_logger()
 _Hook = Callable[..., Awaitable[None] | None]
 
 _PRIOR_DIALOGUE_CHAR_BUDGET = 8000
-_TURN_END_TIMEOUT_SECONDS = 900.0
+_TURN_END_TIMEOUT_SECONDS = 1800.0
 _REFRESH_AFTER_TOOLS = frozenset(
     {
         "submit_proposal",
         "render_style_frames",
         "record_creative_decision",
         "configure_timeline",
+        "set_sequence",
         "insert_program",
         "insert_visual",
         "update_visual",
@@ -859,6 +860,9 @@ async def run_desktop_cli_loop(
                                 await _invoke(on_delta, safe[len(emitted_prose):])
                                 emitted_prose = safe
                     elif ev_type == "cli_usage":
+                        raw_ctx = event.get("contextTokens")
+                        if not isinstance(raw_ctx, (int, float)):
+                            raw_ctx = event.get("context_tokens")
                         raw_input = event.get("inputTokens")
                         if not isinstance(raw_input, (int, float)):
                             raw_input = event.get("input_tokens") or 0
@@ -870,26 +874,44 @@ async def run_desktop_cli_loop(
                             raw_cached = event.get("cached_tokens")
                         if not isinstance(raw_cached, (int, float)):
                             raw_cached = event.get("cachedReadTokens")
+                        ctx_toks = max(0, int(raw_ctx)) if isinstance(raw_ctx, (int, float)) else None
                         in_toks = max(0, int(raw_input))
                         out_toks = max(0, int(raw_output))
                         cached_toks = max(0, int(raw_cached)) if isinstance(raw_cached, (int, float)) else None
                         is_final = bool(event.get("final"))
+                        # Defensive normalization for older Desktop binaries where `inputTokens`
+                        # only carries uncached tokens while `cachedTokens` carries cache hits.
+                        prompt_total = (
+                            in_toks + cached_toks
+                            if is_final and cached_toks is not None and cached_toks > in_toks
+                            else in_toks
+                        )
                         if is_final:
                             saw_final_usage = True
-                            best_input_tokens = max(in_toks, best_input_tokens) if in_toks == 0 else in_toks
+                            best_input_tokens = max(prompt_total, best_input_tokens) if prompt_total == 0 else prompt_total
                             best_output_tokens = out_toks
                             if cached_toks is not None:
                                 best_cached_tokens = cached_toks
                         elif not saw_final_usage:
-                            best_input_tokens = max(best_input_tokens, in_toks)
+                            best_input_tokens = max(best_input_tokens, prompt_total)
                             best_output_tokens = max(best_output_tokens, out_toks)
                             if cached_toks is not None:
                                 best_cached_tokens = max(best_cached_tokens or 0, cached_toks)
-                        if in_toks > 0:
+                        # ContextRing displays live context-window occupancy (`usage_update.used`).
+                        # Never let a cumulative turn-end billing summary (`final=True`) overwrite
+                        # a live context watermark; only fall back to `final` when no live update arrived.
+                        live_ctx_toks: int | None = None
+                        if ctx_toks is not None and ctx_toks > 0:
+                            live_ctx_toks = ctx_toks
+                        elif not is_final and in_toks > 0:
+                            live_ctx_toks = in_toks
+                        elif is_final and context_usage is None and prompt_total > 0:
+                            live_ctx_toks = prompt_total
+                        if live_ctx_toks is not None and live_ctx_toks > 0:
                             raw_cap = event.get("capacity")
                             capacity = int(raw_cap) if isinstance(raw_cap, (int, float)) else _context_capacity(local_binding.model)
                             context_usage = ContextUsage(
-                                input_tokens=in_toks,
+                                input_tokens=min(live_ctx_toks, capacity),
                                 estimated=False,
                                 capacity=capacity,
                             )

@@ -1905,8 +1905,8 @@ async def run_preview_director_review(
         "layout_checks": diagnostics.get("layout_checks") or [],
         "av_sync_deltas": diagnostics.get("av_sync_deltas") or [],
         "portrait_cover_crops": diagnostics.get("portrait_cover_crops") or [],
-        **({"motion_telemetry": diagnostics["motion_telemetry"]} if diagnostics.get("motion_telemetry") else {}),
-        **({"dom_telemetry": diagnostics["dom_telemetry"]} if diagnostics.get("dom_telemetry") else {}),
+        **({"motion_telemetry": evidence.get("motion_telemetry") or diagnostics["motion_telemetry"]} if (evidence.get("motion_telemetry") or diagnostics.get("motion_telemetry")) else {}),
+        **({"dom_telemetry": evidence.get("dom_telemetry") or diagnostics["dom_telemetry"]} if (evidence.get("dom_telemetry") or diagnostics.get("dom_telemetry")) else {}),
     }
     from app.agents.tool_progress import report_progress
     from app.providers.llm import get_audio_review_client

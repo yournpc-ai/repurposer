@@ -76,7 +76,7 @@ function FinalReply({
   const streaming = Boolean(reply.streaming && !hydrated && !stopped && reply.role !== "error")
   const showActions = reply.role === "framing"
     ? !!reply.message_id && !!reply.text.trim() && (turn.status === "awaiting_user_reply" || turn.status === "completed")
-    : (reply.role === "final" && turn.status === "completed") || (stopped && !!reply.message_id)
+    : (reply.role === "final" && turn.status === "completed") || ((stopped || reply.role === "error") && !!reply.message_id)
   const shown = streamSafeText(reply.text, streaming)
   const [visibleChars, setVisibleChars] = useState<number | null>(null)
   const replyScripts = useMemo(
@@ -104,8 +104,24 @@ function FinalReply({
       <CreditTopup shortfall={reply.credit_topup} />
     </>
   )
-  if (reply.role === "error")
-    return <FailureCheckpointCard text={reply.text} checkpoint={reply.error_checkpoint} onRetry={onRetry} />
+  if (reply.role === "error") {
+    return (
+      <div className="min-w-0" data-reply-id={reply.message_id}>
+        <FailureCheckpointCard text={reply.text} checkpoint={reply.error_checkpoint} onRetry={onRetry} />
+        {showActions && (
+          <MessageActionBar
+            className={preview ? "transform-none! mt-2! mb-0! gap-1" : "transform-none!"}
+            localOnly={!!preview}
+            messageId={reply.message_id}
+            text={reply.text}
+            createdAt={reply.created_at}
+            feedback={reply.feedback}
+            onFeedbackChange={onFeedbackChange}
+          />
+        )}
+      </div>
+    )
+  }
   const embeddedFrames = embeddedWorkbenchIds(reply.text, "frame")
   const shownCount = Array.from(shown).length
   const reportedVisibleChars = streaming && visibleChars !== null ? Math.min(visibleChars, shownCount) : shownCount

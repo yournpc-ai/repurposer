@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { Popover } from "@/components/ui/popover-clean"
 import { TextField } from "@/components/ui/text-field-clean"
+import { Tooltip } from "@/components/ui/tooltip-clean"
 import {
   FEEDBACK_TAGS,
   formatRelativeTime,
@@ -175,36 +176,46 @@ export function MessageActionBar({
   })() : undefined
   const stayVisible = !revealOnHover || Boolean(feedback) || badPopoverOpen || copied
 
+  const copyLabel = copied ? t("chat.feedback.copied") : t("chat.feedback.copy")
   const content = (
     <>
-      <IconButton
-        size="sm"
-        variant="ghost"
-        icon={copied ? <Check className="size-3.5 text-foreground" /> : <Copy className="size-3.5" />}
-        label={copied ? t("chat.feedback.copied") : t("chat.feedback.copy")}
-        onClick={() => { void handleCopy() }}
-      />
+      <Tooltip content={copyLabel} side="top" delay={250}>
+        <IconButton
+          size="sm"
+          variant="ghost"
+          icon={copied ? <Check className="size-3.5 text-foreground" /> : <Copy className="size-3.5" />}
+          label={copyLabel}
+          title=""
+          onClick={() => { void handleCopy() }}
+        />
+      </Tooltip>
       {messageId ? (
         <>
-          <IconButton
-            size="sm"
-            variant="ghost"
-            pressed={feedback?.rating === "good"}
-            disabled={submitting}
-            icon={<ThumbsUp className={cn("size-3.5", feedback?.rating === "good" && "text-foreground")} />}
-            label={t("chat.feedback.good")}
-            onClick={handleGoodClick}
-          />
-          <div ref={badAnchorRef} className="relative inline-flex">
+          <Tooltip content={t("chat.feedback.good")} side="top" delay={250}>
             <IconButton
               size="sm"
               variant="ghost"
-              pressed={feedback?.rating === "bad"}
+              pressed={feedback?.rating === "good"}
               disabled={submitting}
-              icon={<ThumbsDown className={cn("size-3.5", feedback?.rating === "bad" && "text-destructive")} />}
-              label={t("chat.feedback.bad")}
-              onClick={handleBadClick}
+              icon={<ThumbsUp className={cn("size-3.5", feedback?.rating === "good" && "text-foreground")} />}
+              label={t("chat.feedback.good")}
+              title=""
+              onClick={handleGoodClick}
             />
+          </Tooltip>
+          <div ref={badAnchorRef} className="relative inline-flex">
+            <Tooltip content={t("chat.feedback.bad")} side="top" delay={250} disabled={badPopoverOpen}>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                pressed={feedback?.rating === "bad"}
+                disabled={submitting}
+                icon={<ThumbsDown className={cn("size-3.5", feedback?.rating === "bad" && "text-destructive")} />}
+                label={t("chat.feedback.bad")}
+                title=""
+                onClick={handleBadClick}
+              />
+            </Tooltip>
             <Popover
               open={badPopoverOpen}
               onClose={() => setBadPopoverOpen(false)}

@@ -132,11 +132,12 @@ class ChatTool:
     finish_batch: Callable[[list[tuple[BaseModel, "ToolObservation"]]], Awaitable["ToolObservation | None"]] | None = None
 
 
-def compact_json_schema(schema: Any) -> Any:
-    """Strip Pydantic JSON Schema noise (titles, nullable anyOf wrappers, default: null)
-    while keeping types, enums, bounds, required fields and descriptions intact."""
+def compact_json_schema(schema: Any, *, _root: bool = True) -> Any:
+    """Strip Pydantic JSON Schema noise (titles, root class docstrings, nullable anyOf wrappers,
+    redundant empty/false/null defaults) while keeping types, enums, bounds, required fields and
+    field descriptions intact."""
     if isinstance(schema, list):
-        return [compact_json_schema(item) for item in schema]
+        return [compact_json_schema(item, _root=False) for item in schema]
     if not isinstance(schema, dict):
         return schema
 
@@ -148,19 +149,21 @@ def compact_json_schema(schema: Any) -> Any:
         ]
         if len(non_null) == 1 and len(non_null) < len(schema["anyOf"]):
             merged = {k: v for k, v in schema.items() if k != "anyOf"}
-            inner = compact_json_schema(non_null[0])
+            inner = compact_json_schema(non_null[0], _root=False)
             if isinstance(inner, dict):
                 # Inner schema keys take precedence for structural fields; keep outer description if inner lacks one.
                 combined = {**merged, **inner}
                 if "description" in merged and "description" not in inner:
                     combined["description"] = merged["description"]
-                return compact_json_schema(combined)
+                return compact_json_schema(combined, _root=_root)
 
     out: dict[str, Any] = {}
     for key, value in schema.items():
         if key == "title":
             continue
-        if key == "default" and value is None:
+        if _root and key == "description" and "properties" in schema:
+            continue
+        if key == "default" and (value is None or value is False or value == "" or value == []):
             continue
         if key == "additionalProperties" and value is False:
             continue
@@ -169,11 +172,11 @@ def compact_json_schema(schema: Any) -> Any:
         if key == "format" and value == "uuid":
             continue
         if key == "properties" and isinstance(value, dict):
-            out[key] = {prop_name: compact_json_schema(prop_val) for prop_name, prop_val in value.items()}
+            out[key] = {prop_name: compact_json_schema(prop_val, _root=False) for prop_name, prop_val in value.items()}
         elif key == "$defs" and isinstance(value, dict):
-            out[key] = {def_name: compact_json_schema(def_val) for def_name, def_val in value.items()}
+            out[key] = {def_name: compact_json_schema(def_val, _root=False) for def_name, def_val in value.items()}
         else:
-            out[key] = compact_json_schema(value)
+            out[key] = compact_json_schema(value, _root=False)
     return out
 
 
@@ -1080,6 +1083,10 @@ class ToolLoopAgent:
         observation_tail: list[dict] = []
         batch_keys: dict[int, tuple[str, str]] = {}
         media_summaries: dict[int, tuple[str, int, str | None]] = {}
+        # Track real tool-execution steps separately from raw loop iterations so
+        # zero-tool JSON-parse / schema validation retries never evict images
+        # that the model was actively inspecting.
+        exec_step = 0
         # Repair-label truthfulness (交互完整性批 ②): set by the rejection
         # paths below, cleared at each iteration's top — on_repair marks a
         # rejection's retry, never an accepted read's continuation.
@@ -1194,7 +1201,9 @@ class ToolLoopAgent:
                 trace.iterations = iteration + 1
             if iteration and prev_rejected and on_repair is not None:
                 await _emit(on_repair)
+            recovery_retry = prev_rejected or prev_iteration_had_rejection
             prev_rejected = False
+            prev_iteration_had_rejection = False
             # rejection 取证批: the rejected attempt's own wall time rides
             # its ToolRejected fact (iteration start → the rejection).
             iteration_started = time.monotonic()
@@ -1217,9 +1226,9 @@ class ToolLoopAgent:
             sources = set()
             remaining_chars = 2 * 1024 * 1024
             for index in reversed(list(media_summaries)):
-                summary_text, added_iter, source = media_summaries[index]
+                summary_text, added_step, source = media_summaries[index]
                 message = observation_tail[index]
-                if added_iter >= iteration - 1:
+                if added_step >= exec_step:
                     if source:
                         sources.add(source)
                     continue
@@ -1567,7 +1576,7 @@ class ToolLoopAgent:
                                     working=getattr(on_delta, "work_started", lambda: bool(accepted_reads))(),
                                     project=assembled.project_reply,
                                     project_final=assembled.project_final,
-                                    note=None if note_emitted else on_interim_prose,
+                                    note=None if (note_emitted or recovery_retry) else on_interim_prose,
                                     tools=round_tools,
                                     guarded=bool(
                                         assembled.defer_prose or assembled.validate_bare_reply
@@ -1782,7 +1791,7 @@ class ToolLoopAgent:
                 prose = ""
             status_tools = {"update_steps", "update_focus"}
             round_has_step_update = any(c.name == "update_steps" for c in result.tool_calls)
-            step_prose_allowed = (not roadmap_established) or round_has_step_update
+            step_prose_allowed = (not recovery_retry) and ((not roadmap_established) or round_has_step_update)
             terminals = {"ask_user"}
             collaboration_batch = (batched and sum(c.name in terminals for c in result.tool_calls) == 1
                                    and all(c.name in terminals | status_tools for c in result.tool_calls))
@@ -1895,7 +1904,7 @@ class ToolLoopAgent:
                 if batched and observation.valid_for_key:
                     batch_keys[index] = (observation.valid_for_key, summary)
                 if observation.images:
-                    media_summaries[index] = (summary, iteration, observation.retain_image_for)
+                    media_summaries[index] = (summary, exec_step, observation.retain_image_for)
                 observation_tail.append({"role": "tool", "tool_call_id": call_id, "name": call.name,
                                          "content": observation_wire_content(observation)})
                 await _emit(on_context_event, ToolExchange(
@@ -1913,6 +1922,7 @@ class ToolLoopAgent:
 
             unsafe = [call for call in result.tool_calls if call.name in by_name
                       and (by_name[call.name].terminal or not by_name[call.name].batchable)]
+            exec_step += 1
             group = by_name.get(result.tool_calls[0].name)
             finish_batch = group.finish_batch if group and all(call.name == group.name for call in result.tool_calls) else None
             batch_observations = []

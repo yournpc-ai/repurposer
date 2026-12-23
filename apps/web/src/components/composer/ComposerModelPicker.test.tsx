@@ -19,6 +19,7 @@ const ZH_LABELS: Record<string, string> = {
   "composer.modelPicker.tabs.video": "视频",
   "composer.modelPicker.tabs.image": "图片",
   "composer.modelPicker.tabs.audio": "音频",
+  "composer.modelPicker.tabs.search": "搜索",
   "composer.modelPicker.music": "音乐",
   "composer.modelPicker.voice": "旁白",
   "composer.modelPicker.asr": "字幕识别",
@@ -506,5 +507,79 @@ describe("ComposerModelPicker", () => {
     expect(screen.getByRole("radio", { name: "深度" })).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "重新扫描" }))
     expect(refreshLocalModels).toHaveBeenCalledWith(true)
+  })
+
+  it("renders selectable Search tab and switches between MiniMax Search and DeepSeek Search", () => {
+    const selectMediaModel = vi.fn()
+    const catalogWithSearch = {
+      ...CATALOG,
+      media: { ...CATALOG.media, search: "minimax-search" },
+      media_options: {
+        ...CATALOG.media_options,
+        search: [
+          { id: "minimax-search", label: "MiniMax Search", provider: "minimax" },
+          { id: "deepseek-search", label: "DeepSeek Search", provider: "deepseek" },
+        ],
+      },
+    }
+    render(
+      <ComposerModelPicker
+        selection={{
+          catalog: catalogWithSearch,
+          model: "claude-sonnet-5.5",
+          selectModel: vi.fn(),
+          mediaModels: { ...catalogWithSearch.media },
+          selectMediaModel,
+        }}
+        effort="medium"
+        onEffortChange={vi.fn()}
+        disabled={false}
+        side="top"
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: /Claude Sonnet 5.5/ }))
+    const tabs = screen.getAllByRole("tab")
+    expect(tabs).toHaveLength(5)
+    fireEvent.click(screen.getByRole("tab", { name: /搜索/ }))
+    fireEvent.click(screen.getByRole("option", { name: /DeepSeek Search/ }))
+    expect(selectMediaModel).toHaveBeenCalledWith("search", "deepseek-search")
+  })
+
+  it("displays promotional discount badge and struck-through original price for discounted models", () => {
+    const discountedCatalog: ComposerModelCatalog = {
+      ...CATALOG,
+      models: ["deepseek-v4.1-flash", "claude-sonnet-5.5"],
+      output_usd_per_million: { "deepseek-v4.1-flash": 0.3, "claude-sonnet-5.5": 10.0 },
+      output_credits_per_million: { "deepseek-v4.1-flash": 45, "claude-sonnet-5.5": 1500 },
+      model_discounts: { "deepseek-v4.1-flash": 0.5 },
+      original_output_usd_per_million: { "deepseek-v4.1-flash": 0.6 },
+      original_output_credits_per_million: { "deepseek-v4.1-flash": 90 },
+    }
+    render(
+      <ComposerModelPicker
+        selection={{
+          catalog: discountedCatalog,
+          model: "deepseek-v4.1-flash",
+          selectModel: vi.fn(),
+          mediaModels: { ...discountedCatalog.media },
+          selectMediaModel: vi.fn(),
+        }}
+        effort="medium"
+        onEffortChange={vi.fn()}
+        disabled={false}
+        side="top"
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: /DeepSeek V4\.1 Flash/ }))
+    const option = screen.getByRole("option", { name: /DeepSeek V4\.1 Flash/ })
+    expect(option.textContent).toContain("5 折")
+
+    fireEvent.pointerEnter(option, { pointerType: "mouse" })
+    const hoverCard = screen.getByRole("region", { name: "DeepSeek V4.1 Flash" })
+    expect(hoverCard.textContent).toContain("90")
+    expect(hoverCard.textContent).toContain("45")
+    expect(hoverCard.textContent).toContain("5 折")
   })
 })

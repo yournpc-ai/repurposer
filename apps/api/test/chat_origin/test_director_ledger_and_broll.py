@@ -123,22 +123,22 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
         await db.commit()
 
     candidate = stock_media.StockCandidate(
-        provider="wikimedia",
+        provider="pixabay",
         provider_id="123",
         kind="image",
         title="Mountain pass",
         author="Lin",
-        source_url="https://commons.wikimedia.org/wiki/File:Pass.jpg",
-        media_url="https://upload.wikimedia.org/wikipedia/commons/a/ab/Pass.jpg",
-        license="CC-BY 4.0",
-        license_url="https://creativecommons.org/licenses/by/4.0/",
+        source_url="https://pixabay.com/photos/mountain-pass-123/",
+        media_url="https://cdn.pixabay.com/photo/2024/01/01/pass_1280.jpg",
+        license="Pixabay Content License",
+        license_url="https://pixabay.com/service/license-summary/",
     )
     jpg = io.BytesIO()
     Image.new("RGB", (80, 45), "#81957a").save(jpg, "JPEG")
     data = jpg.getvalue()
     # Only the external catalog and transport are fixtures. The import reopens the
     # committed candidate, decodes the bytes and writes to real local object storage.
-    lookup = AsyncMock(return_value=([candidate], {"pexels": "API key unavailable"}))
+    lookup = AsyncMock(return_value=([candidate], {}))
     refresh = AsyncMock(return_value=candidate)
     download = AsyncMock(return_value=data)
     monkeypatch.setattr(stock_media, "search_media", lookup)

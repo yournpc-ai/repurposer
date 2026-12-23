@@ -305,7 +305,7 @@ def test_viral_storytelling_craft_registered_and_projected_to_reviewer():
     product = "minimalist-product-ad"
     active = _reviewer_craft_skills([product, product, "viral-storytelling-craft", "not-a-builtin"])
     assert active.count(f"[{product}]") == active.count("[viral-storytelling-craft]") == 1
-    assert "set_camera" in active and "60fps" in active and "Finish" in active
+    assert "60fps" in active and "Finish" in active and "narration-and-evidence-craft" in active
     assert "not-a-builtin" not in active
     all_skills = _reviewer_craft_skills(list(SKILL_REGISTRY))
     assert len(all_skills) <= 6000 and "[viral-storytelling-craft]" in all_skills

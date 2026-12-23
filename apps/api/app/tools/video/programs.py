@@ -33,6 +33,13 @@ class ProgramVideoSlotArg(BaseModel):
         return self
 
 
+PROGRAM_STAGE_MEDIUM_CONTRACT = (
+    "Medium physical strengths & limits (choose or combine freely per shot—no fixed quotas): "
+    "(1) HTML + offline Tailwind CSS v4 utilities/@theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, text-accent-secondary, border-line, font-display, font-sans) + inline <svg> (ctx.libs.d3/rough) + <canvas> 2D: excels at crisp typography, cards, UI, diagrams, data charts, and rich 2D/2.5D editorial illustration; avoid hand-coding complex 3D polyhedron isometric projection math (easy back-face flips). "
+    "(2) WebGL Three.js PBR (ctx.libs.THREE, ctx.libs.RoomEnvironment, const renderer = ctx.getThreeRenderer(canvas?, opts?) -> THREE.WebGLRenderer with canvas at renderer.domElement & ACESFilmic/PCFSoftShadowMap preconfigured, scene.environment = ctx.createStudioEnv(renderer) -> THREE.Texture; auto-loaded when referenced): excels at true 3D spatial perspective, hard-surface industrial/architectural geometry, camera fly-throughs, and physical reflections/shadows; primitive geometry cannot convincingly sculpt organic characters or handcrafted photoreal miniatures (use generate_image/generate_video pixel plates plus deterministic typography/overlays for tactile realism)."
+)
+
+
 class ProgramArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -41,7 +48,7 @@ class ProgramArgs(BaseModel):
         min_length=1,
         max_length=64,
         exclude_if=lambda v: v is None,
-        description="Existing ProgramObject clip_id to update in place (preserves track order, masks, color grade, and adjacent transitions).",
+        description="Optional semantic clip_id when creating (usable in the same turn by set_mask/set_transition/animate_object/parent_clip_id), or an existing ProgramObject clip_id to update in place.",
     )
     scene_id: str | None = Field(default=None, min_length=1, max_length=64, description="Optional timing shortcut from inspect_timeline.")
     start_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, ge=0, allow_inf_nan=False, description="Clip start in seconds. Provide both times when creating, or use a scene_id for its exact window.")
@@ -65,18 +72,22 @@ class ProgramArgs(BaseModel):
         exclude_if=lambda v: v is None,
         description="Optional short human-readable title for this graphic/scene in the video breakdown (e.g. 'Opening price curve').",
     )
-    asset_ids: list[UUID] | None = Field(default=None, max_length=24, exclude_if=lambda v: v is None,
-                                        description="Fixed image snapshot IDs available as ctx.assets[id] (URL) and ctx.assetMeta[id] ({url, width, height, image}).")
+    asset_ids: list[UUID] | None = Field(
+        default=None,
+        max_length=24,
+        exclude_if=lambda v: v is None,
+        description="Fixed image snapshot IDs available as ctx.assets[id] and ctx.assetMeta[id]. Optional when UUIDs appear in source (auto-bound by L1).",
+    )
     video_slots: list[ProgramVideoSlotArg] | None = Field(
         default=None,
         max_length=6,
         exclude_if=lambda v: v is None,
         description="Named video snapshot slots mounted frame-exact as ctx.videos[name] ({url, width, height, source, currentTime}) and <div data-video-slot='name'> in HTML.",
     )
-    layer: Literal["main", "above_main", "below_captions", "top"] | None = Field(
+    layer: Literal["main", "overlay", "above_main", "below_captions", "top"] | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
-        description="Visual track layer for a program clip (defaults to 'main').",
+        description="Visual track layer for a program clip (defaults to 'main'; use 'overlay' or 'above_main' above continuous footage).",
     )
     blend_mode: BlendMode | None = Field(
         default=None,
@@ -97,24 +108,18 @@ class ProgramArgs(BaseModel):
         description="Set true to place this ProgramObject on the HUD stage immune to global bloom, grain, paper texture, and vignette.",
     )
     source: str = Field(min_length=1, max_length=524288, description=(
-        "Unified HTML stage: export function render(ctx). ctx.root and ctx.el are always a fresh empty <div> (position:relative;overflow:hidden) — "
-        "compose freely inside it using DOM + CSS/CSS 3D + offline Tailwind CSS v4 utilities & global @theme tokens "
-        "(bg-bg, bg-surface, text-ink, text-muted, text-accent, text-accent-secondary, border-line, font-display, font-sans), "
-        "inline <svg> (with ctx.libs.d3 / ctx.libs.rough), <canvas> 2D, and WebGL Three.js "
-        "(ctx.libs.THREE, ctx.libs.RoomEnvironment, ctx.getThreeRenderer(canvas, opts?), ctx.createStudioEnv(renderer) — auto-loaded when referenced). "
-        "ctx provides: localTime (fps-independent seconds), localDuration (seconds), localFrame (0..localDurationFrames-1), localDurationFrames, localProgress (0..1), "
-        "plus global time, frame, durationFrames, progress, fps, and local layout width and height in px; "
-        "state (persistent per-clip {} for caching <canvas>/WebGLRenderer/Shader/CanvasTexture/D3 layouts across frames) & onDispose(fn) (cleanup hook); "
-        "theme ({background, accent, surface, text, muted, primaryFont, aspect}) & safeArea ({top, right, bottom, left} px); "
-        "audio ({bpm, beats, onsets, words, rms(t?), speechActive(t?)}, auto-shifted to clip-local seconds); "
-        "measureText(text, {font: 'Inter', size: 44, weight: 600, letterSpacing: 0}) -> {width, height, ascent, descent} in px; "
-        "rand(seed?) & noise2D(x, y, seed?) (deterministic RNG/noise); "
-        "assets (URL map), assetMeta ({url, width, height, image}), videos (named frame-synced video slots: ctx.videos[name] = {url, width, height, source, currentTime}; also auto-mounted into <div data-video-slot=\"name\">). "
-        "ALWAYS prefer offline Tailwind CSS v4 utility classes + @theme tokens for static layout/typography, reserving inline style=\"...\" strictly for per-frame animated values. "
-        "Build DOM/HTML unconditionally on each render(ctx) call (never guard DOM creation behind ctx.state; cache heavy WebGL canvases in ctx.state and re-append them to ctx.root). "
-        "Audited with a real-Chrome smoke test on save (including rejecting blank/pitch-black <canvas> output). Never use Math.random/Date/performance/fetch; use ctx.rand()/ctx.noise2D() and ctx.localTime/ctx.localFrame. "
-        "For springs, color interpolation, and multi-stage keyframes use ctx.spring(delaySec?, {stiffness, damping}?), ctx.mixColor(fromHex, toHex, p), and ctx.keyframes(times, values, {ease}?) (backed by Motion; full ctx.libs.motion available, no live animate()/RAF). "
-        "Static imports supported: motion, roughjs, d3 (full D3 v7), three. Pass a fixed integer seed to roughjs so frames never flicker."
+        "Unified HTML stage: export function render(ctx). ctx.root/ctx.el is a fresh <div> (position:relative;overflow:hidden). "
+        + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
+        "On 9:16 portrait scenes with dialogue subtitles, leave the bottom ~22% clear of footers/key labels for set_subtitles. "
+        "ctx provides: localTime, localDuration, localFrame, localDurationFrames, localProgress (0..1), global time/frame/durationFrames/progress/fps, width, height; "
+        "state (persistent {} for caching WebGLRenderer/CanvasTexture/D3 layouts) & onDispose(fn); "
+        "theme ({background, accent, surface, text, muted, primaryFont, aspect}), safeArea ({top, right, bottom, left} px), subtitles ({active, cues, style, renderMode}); "
+        "audio ({bpm, beats, onsets, words, rms(t?), speechActive(t?)}, clip-local); "
+        "measureText(text, {font, size, weight, letterSpacing}) -> {width, height, ascent, descent}; "
+        "rand(seed?), noise2D(x, y, seed?), spring(delaySec?, {stiffness, damping}?), mixColor(fromHex, toHex, p), keyframes(times, values, {ease}?), libs.motion (no live animate/RAF); "
+        "assets (URL map), assetMeta ({url, width, height, image}), videos (ctx.videos[name] = {url, width, height, source, currentTime}, auto-mounted into <div data-video-slot=\"name\">). "
+        "Build DOM unconditionally every render(ctx) call (cache heavy WebGL canvases in ctx.state and re-append to ctx.root). "
+        "Real-Chrome smoke-tested on save (rejects blank/pitch-black <canvas>). No Math.random/Date/performance/fetch. Static imports: motion, roughjs (fixed integer seed), d3, three."
     ))
 
 

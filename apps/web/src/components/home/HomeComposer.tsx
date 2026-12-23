@@ -372,7 +372,7 @@ export function HomeComposer({
         }}
         {...dropProps}
       >
-        {!isDesktop ? <ComposerSnowOverlay /> : null}
+        <ComposerSnowOverlay />
         {/* Drop affordance — the floating pill (screenshot parity): centered
             over the card, pointer-events-none so the drop always lands on
             the shell. Frosted floating layer (overlay-surface family) with

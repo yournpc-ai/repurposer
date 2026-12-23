@@ -797,8 +797,8 @@ async def load_audio_profiles_seat(db, project, args) -> ToolObservation:
         duration = float(profile.get("duration_s") or 0.0)
         if args.start_seconds is not None or args.end_seconds is not None or args.min_strength > 0.0:
             start = float(args.start_seconds or 0.0)
-            default_end = max(duration, start + 45.0) if duration > 0 else start + 45.0
-            end = float(args.end_seconds) if args.end_seconds is not None else min(default_end, start + 45.0)
+            default_end = max(duration, start + 180.0) if duration > 0 else start + 180.0
+            end = float(args.end_seconds) if args.end_seconds is not None else min(default_end, start + 180.0)
             if end <= start:
                 end = start + 1.0
             return audio_profile_summary(
@@ -808,7 +808,7 @@ async def load_audio_profiles_seat(db, project, args) -> ToolObservation:
                 limit=128,
                 min_strength=float(args.min_strength),
             )
-        return working_audio_profile_summary(profile, window_seconds=45.0, limit=24)
+        return working_audio_profile_summary(profile, window_seconds=180.0, limit=96)
 
     profiles: list[dict[str, Any]] = []
     unavailable: list[dict[str, str]] = []
@@ -1046,77 +1046,6 @@ async def prepare_video_materials_seat(
         context_keys=keys,
         project_text=_shared_material_summary(facts) if images or keys else None,
     )
-
-
-async def analyze_brand_seat(*, project: Project, args: Any, user_text: str) -> ToolObservation:
-    """Extract with real PNG evidence, then save through one independent short transaction."""
-    from app.chat.readiness import (
-        brief_with_user_constraints,
-        creative_state_for_pending,
-        urls_from_text,
-    )
-    from app.chat.service import merge_brief
-    from app.models.database import AsyncSessionLocal
-    from app.models.schemas import CreativeState, ProjectBrief, seal_creative_state
-    from app.providers.llm.base import LLMError
-    from app.tools.video.brand import BrandEvidenceError, analyze_brand
-
-    stored = ProjectBrief.model_validate(project.pending_brief or {})
-    current = creative_state_for_pending(stored) or CreativeState()
-    source_text = user_text if urls_from_text(user_text) else stored.prompt or user_text
-    brief = merge_brief(
-        args.brief,
-        brief_with_user_constraints(
-            user_text, brief_with_user_constraints(source_text, current.brief)
-        ),
-    )
-    try:
-        profile, facts = await analyze_brand(
-            owner_id=project.user_id,
-            project_id=project.id,
-            user_text=source_text,
-            brief=brief,
-        )
-    except (BrandEvidenceError, LLMError, ValueError, OSError) as exc:
-        return ToolObservation(
-            f"Brand analysis failed without saving a BrandProfile: {exc}", ok=False
-        )
-
-    async with AsyncSessionLocal() as db:
-        current_project = await db.get(Project, project.id, with_for_update=True)
-        if current_project is None or current_project.user_id != project.user_id:
-            return ToolObservation("Brand analysis could not save: project unavailable", ok=False)
-        latest = ProjectBrief.model_validate(current_project.pending_brief or {})
-        latest_state = creative_state_for_pending(latest) or CreativeState()
-        latest_source_text = (
-            user_text if urls_from_text(user_text) else latest.prompt or source_text
-        )
-        latest_brief = merge_brief(
-            args.brief,
-            brief_with_user_constraints(
-                user_text, brief_with_user_constraints(latest_source_text, latest_state.brief)
-            ),
-        )
-        if not latest.prompt:
-            latest.prompt = source_text
-        latest.brief = latest_brief
-        latest.creative_state = seal_creative_state(latest_state.model_copy(update={
-            "brief": latest_brief, "brand_profile": profile, "source_refs": profile.source_refs,
-        }))
-        current_project.pending_brief = latest.model_dump(mode="json")
-        await db.commit()
-        committed_brief = current_project.pending_brief
-    # Sync the committed value onto the turn-scoped ORM instance without
-    # marking it dirty on turn.db; otherwise turn.db's autoflush re-issues an
-    # uncommitted UPDATE projects before the editor's inner session locks
-    # the same project row, causing a permanent self-deadlock.
-    try:
-        from sqlalchemy.orm.attributes import set_committed_value
-
-        set_committed_value(project, "pending_brief", committed_brief)
-    except Exception:
-        project.pending_brief = committed_brief
-    return ToolObservation(json.dumps(facts, ensure_ascii=False))
 
 
 async def freeze_director_ledger_seat(turn, ledger: DirectorLedger) -> ToolObservation:
@@ -1383,8 +1312,11 @@ def guard_statements(request, decisions, opened_at):
         if decision["topic_key"] == "target_seconds" and str(value).isdigit():
             value = f"duration: {value} seconds"
         decided_at = utc_time(datetime.fromisoformat(decision["decided_at"]))
+        # Only scan the user's selected label and semantic value—never AI-authored
+        # option descriptions (whose contrastive phrasing like "不铺配乐，只留旁白"
+        # can otherwise false-trigger negation regexes).
         statements.append((decided_at, " ".join(dict.fromkeys(str(part) for part in (
-            decision["label"], value, decision["description"]) if part))))
+            decision["label"], value) if part))))
     return [words for _, words in sorted(statements, key=lambda entry: entry[0])]
 
 

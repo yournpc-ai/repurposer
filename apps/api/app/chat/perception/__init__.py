@@ -36,7 +36,7 @@ from pydantic import BaseModel
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
 from app.chat.perception import executes
 from app.chat.perception.executes import (
-    GetWebPageParams,
+    ReadWebPageParams,
     SearchMusicParams,
     SearchVoicesParams,
     SearchWebParams,
@@ -87,19 +87,19 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
             activity_key="chat.inspecting.voices",
         ),
         PerceptionTool(
-            name="get_web_page",
+            name="read_web_page",
             description=(
-                "读取网页正文文案（纯文本、不截图也不建素材）。适用于阅读外链文章、参考文档或纯讨论问答；若该网址正是本片要拍摄的产品官网，直接用 prepare_video_materials 一步获取官网画面与正文，不必先调本工具。有已存记录则复用，除非用户说明网页有变化。读取为空时告知无法读取，不编造内容。"
+                "Read any public web page (from search_web or user messages) as clean Markdown text, and optionally set visual=true to attach one read-only viewport screenshot to inspect its layout, palette, typography, charts, or visual craft directly. Strictly read-only: never registers project assets or timeline footage (for a client's product site that needs cutouts or 60fps recordings in the edit, use prepare_video_materials + capture_web)."
             ),
-            params_model=GetWebPageParams,
-            execute=executes.get_web_page,
+            params_model=ReadWebPageParams,
+            execute=executes.read_web_page,
             activity_key="chat.inspecting.webPage",
             seat="page_reading_for_url",
         ),
         PerceptionTool(
             name="search_web",
             description=(
-                "需要核实最新事实、查询特定发布社区的规则/视频硬规格，或用户明确要求调研某类近期视频编导趋势时，按主题搜索网页。"
+                "Search the live web (via the selected search engine: MiniMax Search or DeepSeek Search) and return ranked titles, URLs, and clean snippets. Strictly read-only—never creates project assets. Use freely whenever real-world facts, up-to-date data, brand/audience context, cultural or visual references, or creative engineering techniques can elevate the film. Follow promising URLs with read_web_page (set visual=true to inspect the rendered page visually)."
             ),
             params_model=SearchWebParams,
             execute=executes.search_web,
@@ -148,11 +148,9 @@ async def run_perception_tool(
     text = await entry.execute(db, project, params)
     if isinstance(text, ToolObservation):
         return text
-    if name == "get_web_page" and isinstance(params, GetWebPageParams):
+    if name == "read_web_page" and isinstance(params, ReadWebPageParams):
         from app.tools.project_context import page_context_key
         from app.tools.world import page_reading_for_url
-        # A best-effort store write may have failed. In that case the result
-        # remains turn-local and must not be folded into an absent resource.
         page = await page_reading_for_url(db, project.id, params.url)
         body = text.partition("\n\n")[2]
         if page is not None and page.text and page.text == body:

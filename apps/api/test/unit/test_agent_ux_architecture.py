@@ -117,9 +117,17 @@ def test_failure_detail_and_checkpoint_never_leak_raw_internal_error() -> None:
 
 
 @pytest.mark.unit
-def test_analyze_brand_is_batchable() -> None:
-    tools = {t.name: t for t in _video_material_tools()}
-    assert tools["analyze_brand"].batchable is True
+def test_external_research_and_material_tools_are_batchable_and_analyze_brand_retired() -> None:
+    from app.chat.turn_tools import PLAN_READ_TOOLS
+
+    mat_tools = {t.name: t for t in _video_material_tools()}
+    read_tools = {t.name: t for t in PLAN_READ_TOOLS}
+    assert "analyze_brand" not in mat_tools
+    assert "get_web_page" not in read_tools
+    assert read_tools["read_web_page"].batchable is True
+    assert read_tools["search_web"].batchable is True
+    assert mat_tools["prepare_video_materials"].batchable is True
+    assert mat_tools["capture_web"].batchable is True
 
 
 @pytest.mark.unit

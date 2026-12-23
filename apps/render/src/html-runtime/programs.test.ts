@@ -633,3 +633,30 @@ test("offline Tailwind CSS v4 utilities and global theme tokens render exact pix
   assert.ok(Math.abs(edge[0] - 11) <= 4 && Math.abs(edge[1] - 15) <= 4 && Math.abs(edge[2] - 22) <= 4,
     `expected edge bg-bg (11,15,22), got ${edge.join(",")}`);
 });
+
+test("auditProgram auto-wraps bare render(ctx) body while keeping full security audit and digest", () => {
+  const bareBody = `
+    const root = ctx.root;
+    const T = ctx.libs.THREE;
+    if (!root) return;
+    root.innerHTML = "<div style='color:#fff'>ok</div>";
+  `;
+  const audited = auditProgram({ source: bareBody });
+  assert.equal(audited.needsBodyWrap, true);
+  assert.equal(audited.heavy3d, true);
+  assert.equal(audited.sha256, createHash("sha256").update(bareBody).digest("hex"));
+  const compiled = compileProgram(audited);
+  assert.ok(compiled.source.includes("render"));
+
+  // Forbidden API inside bare body is still rejected.
+  assert.throws(
+    () => auditProgram({ source: `const x = ctx.width; fetch("https://example.com");` }),
+    /Unavailable scene API|External URL/,
+  );
+
+  // Bare code that does not reference ctx is still rejected.
+  assert.throws(
+    () => auditProgram({ source: `const x = 42;` }),
+    /Export a render\(ctx\) function/,
+  );
+});

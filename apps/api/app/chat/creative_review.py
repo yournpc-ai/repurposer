@@ -224,13 +224,21 @@ def decide(review, decision, opening, *, version=None):
             basis.style = basis.style_by = None
         review.status = "pending" if review.pending else "discussion"
     else:
+        from app.chat.video_turn_seats import approves_review
+
+        bare_assent = approves_review(words)
+        unresolved_blocks = bool(review.unresolved) and (
+            decision.kind != "approve" or bare_assent
+        )
         if (
             review.status in {"ambiguous", "stale", "duplicate"}
             or (decision.change and decision.kind != "approve")
-            or review.unresolved
+            or unresolved_blocks
             or (opening.intent or {}).get("answered_question_id")
         ):
             raise ValueError("Resolve outstanding questions or present a current draft first.")
+        if decision.kind == "approve" and review.unresolved and not bare_assent:
+            review.unresolved = []
         if decision.kind == "approve":
             if already_approved:
                 if not decision.document_id:
@@ -725,7 +733,12 @@ async def record_decision(turn, decision):
             return
         from app.chat.video_turn_seats import approves_review
 
-        if review.pending and review.unresolved and decision.kind == "approve":
+        if (
+            review.pending
+            and review.unresolved
+            and decision.kind == "approve"
+            and approves_review(opening.content or "")
+        ):
             raise ValueError(
                 "This invitation still has blocking questions. Ask for the missing decision or, "
                 "if resolved by this reply, present the updated proposal before seeking approval."
@@ -801,6 +814,16 @@ def production_error(turn, name, args):
         return error
     if review.status in {"ambiguous", "stale", "duplicate"}:
         return "No current creative authorization. Check the selected work and version."
+    if turn.pending_q:
+        return "Resolve the open question before production."
+    # Project-level reusable asset preparation (still plates, voices, custom score)
+    # serves both style frames and the downstream composition asset pool. Spending is
+    # independently protected by the user's global billing/confirmation preference.
+    if (
+        name in {"generate_image", "generate_voice", "design_voice", "generate_music"}
+        and review.basis.limit != "script"
+    ):
+        return
     base = turn._video_base_ref or {}
     from app.agents.tool_progress import current_group_id
 

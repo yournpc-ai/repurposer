@@ -61,10 +61,18 @@ test("RelayCliExecutor reuses one persistent agy ACP session per conversationId,
         prompt: async (_sessionId, blocks: AcpPromptContentBlock[], onUpdate) => {
           promptCount += 1
           assert.equal(blocks[0]?.type, "text")
-          if (promptCount <= 2) {
+          if (promptCount === 1) {
             onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `turn-${promptCount}-ok` } })
             onUpdate({ sessionUpdate: "usage_update", used: 1200 * promptCount, size: 1_000_000 })
             return { stopReason: "end_turn" }
+          }
+          if (promptCount === 2) {
+            onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `turn-${promptCount}-ok` } })
+            onUpdate({ sessionUpdate: "usage_update", used: 2400, size: 1_000_000 })
+            return {
+              stopReason: "end_turn",
+              usage: { inputTokens: 67_256, cachedReadTokens: 884_346, outputTokens: 77_136 },
+            }
           }
           return await new Promise<{ stopReason: string }>((resolve) => {
             pendingPromptResolve = resolve
@@ -148,10 +156,19 @@ test("RelayCliExecutor reuses one persistent agy ACP session per conversationId,
     assert.deepEqual(invalidatedProviders, ["agy", "agy"])
     assert.deepEqual(sent, [
       { type: "cli_text_delta", requestId: "r1", text: "turn-1-ok" },
-      { type: "cli_usage", requestId: "r1", inputTokens: 1200, capacity: 1_000_000 },
+      { type: "cli_usage", requestId: "r1", contextTokens: 1200, inputTokens: 1200, capacity: 1_000_000 },
       { type: "cli_turn_end", requestId: "r1", stopReason: "end_turn" },
       { type: "cli_text_delta", requestId: "r2", text: "turn-2-ok" },
-      { type: "cli_usage", requestId: "r2", inputTokens: 2400, capacity: 1_000_000 },
+      { type: "cli_usage", requestId: "r2", contextTokens: 2400, inputTokens: 2400, capacity: 1_000_000 },
+      {
+        type: "cli_usage",
+        requestId: "r2",
+        inputTokens: 951_602,
+        outputTokens: 77_136,
+        cachedTokens: 884_346,
+        capacity: 1_000_000,
+        final: true,
+      },
       { type: "cli_turn_end", requestId: "r2", stopReason: "end_turn" },
     ])
 
