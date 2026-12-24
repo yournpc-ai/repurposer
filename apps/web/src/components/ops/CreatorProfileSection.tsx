@@ -32,6 +32,7 @@ import {
   type DesktopOpsBridge,
   type SocialPlatformId,
 } from "@/lib/opsTypes"
+import { PlatformIcon } from "@/components/publish/PlatformIcon"
 import { cn } from "@/lib/utils"
 
 interface CreatorProfileSectionProps {
@@ -802,9 +803,10 @@ export function CreatorProfileSection({
                       {profile.primaryPlatforms.slice(0, 3).map((pid) => (
                         <span
                           key={pid}
-                          className="inline-flex h-5 items-center rounded-[6px] bg-foreground/[0.045] px-1.5 text-[11px] text-muted-foreground"
+                          className="inline-flex h-5 items-center gap-1 rounded-[6px] bg-foreground/[0.045] px-1.5 text-[11px] text-muted-foreground"
                         >
-                          {t(`ops.platforms.${pid}`)}
+                          <PlatformIcon platform={pid} className="size-3" />
+                          <span>{t(`ops.platforms.${pid}`)}</span>
                         </span>
                       ))}
                       {profile.primaryPlatforms.length > 3 ? (
@@ -1026,9 +1028,10 @@ export function CreatorProfileSection({
                       {selectedProfile.primaryPlatforms.map((pid) => (
                         <span
                           key={pid}
-                          className="inline-flex h-5 items-center rounded-[6px] bg-foreground/[0.05] px-1.5 text-[11.5px] text-foreground/85"
+                          className="inline-flex h-5 items-center gap-1 rounded-[6px] bg-foreground/[0.05] px-1.5 text-[11.5px] text-foreground/85"
                         >
-                          {t(`ops.platforms.${pid}`)}
+                          <PlatformIcon platform={pid} className="size-3" />
+                          <span>{t(`ops.platforms.${pid}`)}</span>
                         </span>
                       ))}
                     </dd>
@@ -1235,7 +1238,12 @@ export function CreatorProfileSection({
                 <Checkbox
                   key={platform.id}
                   variant="card"
-                  label={t(`ops.platforms.${platform.id}`)}
+                  label={
+                    <span className="inline-flex items-center gap-1.5">
+                      <PlatformIcon platform={platform.id} className="size-3.5" />
+                      <span>{t(`ops.platforms.${platform.id}`)}</span>
+                    </span>
+                  }
                   checked={form.primaryPlatforms.includes(platform.id)}
                   onChange={() => togglePlatform(platform.id)}
                 />

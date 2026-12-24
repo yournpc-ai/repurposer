@@ -32,6 +32,7 @@ import {
   type DesktopDaySummary,
   type DesktopLeadRecord,
 } from "@/lib/desktop"
+import { PlatformTile } from "@/components/publish/PlatformIcon"
 import { cn } from "@/lib/utils"
 
 interface CommunityLeadsSectionProps {
@@ -545,12 +546,7 @@ export function CommunityLeadsSection({ onSummaryChange }: CommunityLeadsSection
                         lead.skipped && "opacity-60",
                       )}
                     >
-                      <span
-                        aria-hidden="true"
-                        className="grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-[9px] font-semibold tracking-tight text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)]"
-                      >
-                        {initials}
-                      </span>
+                      <PlatformTile platform={lead.platform} fallback={initials} />
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-2">

@@ -42,6 +42,7 @@ import {
   type DesktopWatchlistAccount,
   type SocialPlatformId,
 } from "@/lib/opsTypes"
+import { PlatformTile } from "@/components/publish/PlatformIcon"
 import { cn } from "@/lib/utils"
 
 interface ViralRadarSectionProps {
@@ -74,27 +75,6 @@ function viralStatusTone(status: DesktopViralItemStatus): BadgeTone {
 function velocityTone(score: number): BadgeTone {
   if (score >= 3) return "warning"
   return "neutral"
-}
-
-function platformMonogram(platform: SocialPlatformId): string {
-  switch (platform) {
-    case "youtube":
-      return "YT"
-    case "x":
-      return "X"
-    case "tiktok":
-      return "TT"
-    case "instagram":
-      return "IG"
-    case "xiaohongshu":
-      return "XH"
-    case "douyin":
-      return "DY"
-    case "bilibili":
-      return "BL"
-    case "channels":
-      return "WX"
-  }
 }
 
 function getVelocityBucket(score: number | null): VelocityBucket {
@@ -404,12 +384,7 @@ export function ViralRadarSection({
       : null
 
   const renderPlatformTile = (platform: SocialPlatformId) => (
-    <span
-      aria-hidden="true"
-      className="grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-[9px] font-semibold tracking-tight text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)]"
-    >
-      {platformMonogram(platform)}
-    </span>
+    <PlatformTile platform={platform} />
   )
 
   const renderWatchlistTable = (compact: boolean) => (

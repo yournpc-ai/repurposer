@@ -10,6 +10,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { fetchShowcaseDemos, type Demo } from "@/lib/showcase"
 
 const categoryIds = ["holiday", "product-promo", "visual-craft", "ads-creator", "explainers", "vlog"]
+const discoverHiddenCategories = new Set(["holiday", "visual-craft", "vlog"])
 
 const sectionOrder: Record<string, readonly string[]> = {
   "holiday": ["year-in-review", "holiday-cards"],
@@ -25,7 +26,10 @@ function buildFamilies(demos: Demo[]) {
   const templates = demos.filter((demo) => Boolean(demo.templateId || demo.templateReference))
   const categories = categoryIds.map((id) => ({ id, demos: demos.filter((demo) => demo.category === id) }))
     .filter((category) => category.demos.length)
-  const overview = featured.length ? [{ id: "discover", demos: featured }, ...categories] : categories
+  const discoverCategories = categories.filter((category) => !discoverHiddenCategories.has(category.id))
+  const overview = featured.length
+    ? [{ id: "discover", demos: featured }, ...discoverCategories]
+    : (discoverCategories.length ? discoverCategories : categories)
 
   return [
     { id: "discover", sections: overview },

@@ -231,6 +231,7 @@ it("reveals newly populated Holiday, Visual Craft, and Vlog families in peak-sea
   expect(screen.getAllByRole("radio").map(r => r.textContent)).toEqual([
     "Discover", "Holiday", "Product & Brand", "Kinetic & Visuals", "Ads & Creator", "Vlog",
   ])
+  expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(["Product & Brand", "Ads & Creator"])
   fireEvent.click(screen.getByRole("radio", { name: "Vlog" }))
   expect(screen.getByRole("button", { name: "Make a similar video · Product Promo" })).toBeTruthy()
   expect(screen.getByText("Film travel")).toBeTruthy()
@@ -258,8 +259,8 @@ it.each([
   const templateTab = screen.getByRole("radio", { name: label })
   expect(tabs[1]).toBe(templateTab)
 
-  // Discover shows featured prompts + featured template + all 4 category shelves (prompts + templates)
-  expect(screen.getAllByRole("button", { name: new RegExp(`^${useTemplate} ·`) }).length).toBeGreaterThanOrEqual(templates.length)
+  // Discover shows featured prompts + featured template + non-hidden category shelves (product-promo, ads-creator)
+  expect(screen.getAllByRole("button", { name: new RegExp(`^${useTemplate} ·`) }).length).toBeGreaterThanOrEqual(3)
 
   // Each category tab shows both its prompt demo and its template demo together
   for (const tab of tabs.filter(tab => tab !== tabs[0] && tab !== templateTab)) {

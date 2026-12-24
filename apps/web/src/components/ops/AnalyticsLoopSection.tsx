@@ -36,6 +36,7 @@ import {
   type DesktopPublicationRecord,
   type SocialPlatformId,
 } from "@/lib/opsTypes"
+import { PlatformIcon } from "@/components/publish/PlatformIcon"
 import { cn } from "@/lib/utils"
 
 interface AnalyticsLoopSectionProps {
@@ -559,7 +560,10 @@ export function AnalyticsLoopSection({
                           </div>
                         </td>
                         <td className="px-2.5 py-3 text-[12px] text-muted-foreground">
-                          {t(`ops.platforms.${pub.platform}`)}
+                          <span className="inline-flex items-center gap-1.5">
+                            <PlatformIcon platform={pub.platform} className="size-3.5" />
+                            <span>{t(`ops.platforms.${pub.platform}`)}</span>
+                          </span>
                         </td>
                         <td className="px-2.5 py-3">
                           {snap ? (
@@ -633,7 +637,7 @@ export function AnalyticsLoopSection({
                   size="sm"
                   className="justify-start truncate"
                   loading={syncingPlatform === platform.id}
-                  icon={<RefreshCw className="size-3.5 shrink-0" />}
+                  icon={<PlatformIcon platform={platform.id} className="size-3.5" />}
                   onClick={() => void handleSyncPlatform(platform.id)}
                 >
                   {syncingPlatform === platform.id
@@ -653,8 +657,9 @@ export function AnalyticsLoopSection({
                 {t("ops.analytics.inspectorWorkTitle")}
               </h3>
               {selectedPub ? (
-                <span className="text-[11.5px] text-muted-foreground">
-                  {t(`ops.platforms.${selectedPub.platform}`)}
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                  <PlatformIcon platform={selectedPub.platform} className="size-3.5" />
+                  <span>{t(`ops.platforms.${selectedPub.platform}`)}</span>
                 </span>
               ) : null}
             </div>

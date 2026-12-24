@@ -59,6 +59,7 @@ import {
   type DesktopPublicationStatus,
   type SocialPlatformId,
 } from "@/lib/opsTypes"
+import { PlatformIcon, PlatformTile } from "@/components/publish/PlatformIcon"
 import { cn } from "@/lib/utils"
 
 interface PublishHubSectionProps {
@@ -119,27 +120,6 @@ function statusBadgeTone(status: DesktopPublicationStatus): BadgeTone {
       return "danger"
     default:
       return "neutral"
-  }
-}
-
-function platformMonogram(platform: SocialPlatformId): string {
-  switch (platform) {
-    case "youtube":
-      return "YT"
-    case "x":
-      return "X"
-    case "tiktok":
-      return "TT"
-    case "instagram":
-      return "IG"
-    case "xiaohongshu":
-      return "XH"
-    case "douyin":
-      return "DY"
-    case "bilibili":
-      return "BL"
-    case "channels":
-      return "WX"
   }
 }
 
@@ -826,12 +806,7 @@ export function PublishHubSection({
   }
 
   const renderPlatformTile = (platform: SocialPlatformId) => (
-    <span
-      aria-hidden="true"
-      className="grid size-[22px] shrink-0 place-items-center rounded-[6px] bg-background text-[9px] font-semibold tracking-tight text-muted-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_1.5px_rgba(0,0,0,0.06)]"
-    >
-      {platformMonogram(platform)}
-    </span>
+    <PlatformTile platform={platform} />
   )
 
   const renderBoardRow = (pub: DesktopPublicationRecord) => {
@@ -1001,7 +976,8 @@ export function PublishHubSection({
             </div>
 
             {selectedPlatformFilters.map((platformId) => (
-              <Badge key={`plat-${platformId}`} tone="info" className="gap-1 pr-1">
+              <Badge key={`plat-${platformId}`} tone="info" className="gap-1.5 pr-1">
+                <PlatformIcon platform={platformId} className="size-3" />
                 <span>{t(`ops.platforms.${platformId}`)}</span>
                 <IconButton
                   variant="ghost"
@@ -1415,7 +1391,12 @@ export function PublishHubSection({
                   {SOCIAL_PLATFORM_CATALOG.map((platform) => (
                     <Checkbox
                       key={platform.id}
-                      label={t(`ops.platforms.${platform.id}`)}
+                      label={
+                        <span className="inline-flex items-center gap-1.5">
+                          <PlatformIcon platform={platform.id} className="size-3.5" />
+                          <span>{t(`ops.platforms.${platform.id}`)}</span>
+                        </span>
+                      }
                       description={platform.aspectRatioHint}
                       checked={selectedPlatforms.includes(platform.id)}
                       onChange={() => togglePlatform(platform.id)}
@@ -1489,7 +1470,8 @@ export function PublishHubSection({
                           size="sm"
                           onClick={() => setActiveDraftPlatform(copy.platform)}
                         >
-                          <span className="inline-flex items-center gap-1">
+                          <span className="inline-flex items-center gap-1.5">
+                            <PlatformIcon platform={copy.platform} className="size-3" />
                             <span>{t(`ops.platforms.${copy.platform}`)}</span>
                             <span
                               className={cn(

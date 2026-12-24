@@ -33,8 +33,8 @@ from test.support.media_helpers import encode_mp4
 def test_default_showcase_demos_feature_brand_films_and_keep_square_kaggle_walkthrough():
     assert len(DEFAULT_SHOWCASE_DEMOS) >= 10
     featured = sorted((r for r in DEFAULT_SHOWCASE_DEMOS if r["featured"]), key=lambda r: r["sort_order"])
-    assert featured[0]["slug"] == "product-promo-starbucks-holiday"
-    assert featured[0]["section"] == "brand-story"
+    assert featured[0]["slug"] == "explainers-entropy-coffee"
+    assert featured[0]["section"] == "concepts"
     assert featured[0]["sort_order"] < featured[1]["sort_order"]
     kaggle = next(r for r in DEFAULT_SHOWCASE_DEMOS if r["slug"] == "product-promo-kaggle-editorial")
     assert kaggle["aspect"] == "1:1"
@@ -69,14 +69,17 @@ def _showcase_schema(engine):
 
 
 def test_showcase_prompt_migration_backfills_known_slugs_and_preserves_valid_custom_rows(monkeypatch):
+    from migrations.versions.n1a15_recent_showcase_demos import NEW_DEMO_SLUGS
+
     config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
     previous = "n1a13_mcp_project_keys"
+    post_n1a14 = set(NEW_DEMO_SLUGS)
     expected = {r["slug"]: (r["prompt"], r["prompt_zh"]) for r in DEFAULT_SHOWCASE_DEMOS}
     expected.update({slug: row[-2:] for slug, row in FLAGSHIP_ROWS.items()})
     for product in ("product-promo-legitevi", "product-promo-oxvalue-swiss"):
         expected[product] = ("Make a similar video for ", "参考这支片子，帮我给这个产品做一支同款：")
     assert expected.keys() == SHOWCASE_PRESENTATION.keys()
-    old = dict.fromkeys(expected, ("Old brief", "原有文案"))
+    old = {slug: ("Old brief", "原有文案") for slug in expected if slug not in post_n1a14}
     old["custom"] = expected["custom"] = ("My own request ", "我的要求：")
     for slug, pair in {
         "missing": ("Edit ", None), "blank": (" \t", "制作："), "slot": ("[URL]", "制作："),
@@ -118,7 +121,7 @@ def test_showcase_prompt_migration_backfills_known_slugs_and_preserves_valid_cus
 async def test_showcase_demos_api_respects_db_sort_order_and_published_flag(database):
     async with database() as db:
         items = await list_showcase_demos(db)
-        assert next(item["slug"] for item in items if item["featured"]) == "product-promo-starbucks-holiday"
+        assert next(item["slug"] for item in items if item["featured"]) == "explainers-entropy-coffee"
         assert [item["sort_order"] for item in items] == sorted(r["sort_order"] for r in DEFAULT_SHOWCASE_DEMOS)
         prompts = {r["slug"]: (r["prompt"], r["prompt_zh"]) for r in DEFAULT_SHOWCASE_DEMOS}
         for item in items:

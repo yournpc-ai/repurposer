@@ -36,6 +36,7 @@ import {
   type DesktopWatchlistAccount,
   type SocialPlatformId,
 } from "@/lib/opsTypes"
+import { PlatformIcon } from "@/components/publish/PlatformIcon"
 import { cn } from "@/lib/utils"
 
 type OpsTab = "publish" | "intel" | "analytics" | "guardrails"
@@ -303,8 +304,9 @@ function OpsPage() {
     const session = readPlatformSession(browserStatus, platformId)
     const connected = Boolean(session?.signedIn)
     return (
-      <Badge key={platformId} tone={connected ? "success" : "neutral"} dot>
-        {t(`ops.platforms.${platformId}`)}
+      <Badge key={platformId} tone={connected ? "success" : "neutral"} dot className="gap-1.5">
+        <PlatformIcon platform={platformId} className="size-3" />
+        <span>{t(`ops.platforms.${platformId}`)}</span>
       </Badge>
     )
   }
