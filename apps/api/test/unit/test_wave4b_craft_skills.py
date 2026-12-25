@@ -33,16 +33,17 @@ def test_visual_acting_craft_skill_auto_discovered_as_internal():
 
     pack = SKILL_REGISTRY[skill_id]
     assert pack.metadata.get("visibility") == "internal"
-    assert pack.metadata.get("version") == "1.0.0"
+    assert pack.metadata.get("version") == "3.0.0"
     assert "Show, Don't Label" in pack.body
-    assert "ACESFilmicToneMapping" in pack.body
-    assert "PCFSoftShadowMap" in pack.body
-    assert "video_slots" in pack.body
+    assert "跨源美术统筹" in pack.body
+    assert "帧同步视频槽位" in pack.body
+    assert "transform.z" not in pack.body
+    assert "set_camera" not in pack.body
 
     option = get_builtin_skill_option(skill_id)
     assert option.skill_id == skill_id
     assert option.reference.kind == "builtin"
-    assert option.reference.version == "1.0.0"
+    assert option.reference.version == "3.0.0"
     assert option.capabilities == [
         "native_motion_graphics",
         "extract_subject",
@@ -96,6 +97,9 @@ def test_director_and_reviewer_templates_compile_and_render_cleanly():
         craft_skills=_reviewer_craft_skills(["visual-acting-and-spatial-craft"]),
     )
     assert "视觉演技而非字面复读" in reviewer_rendered
+    assert "死静图幻灯片" in reviewer_rendered
+    assert "人脸重影鬼影" in reviewer_rendered
+    assert "苍白失魂空墙抠像" in reviewer_rendered
     assert "aesthetic_suggestion" in reviewer_rendered
     assert "needs_polish" in reviewer_rendered
     assert "绝不判 `blocked`" in reviewer_rendered

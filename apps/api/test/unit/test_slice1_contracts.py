@@ -13,7 +13,6 @@ from app.agents.tool_loop import ContextSnapshot, ToolObservation, ToolRejected
 from app.chat.intent import intent_router
 from app.providers.llm.base import ToolCall, ToolGeneration
 from app.chat.conversation_context import ConversationContext
-from app.chat.editor import EditTextArgs, InsertTextArgs
 from app.chat.turn_tools import video_rejection_stop
 from app.editing.advanced_ops import build_insert_visual_ops
 from app.editing.schemas import (
@@ -23,7 +22,6 @@ from app.editing.schemas import (
     ImageObject,
     LayoutBox,
     VersionSettings,
-    TextSpan,
     TimeRange,
     Timeline,
     Track,
@@ -36,27 +34,16 @@ from app.tools.video.preview import _layout_checks
 from pydantic import BaseModel, ValidationError
 
 
-def test_p0_1_text_scalar_coercion_and_bool_rejection():
-    a = InsertTextArgs(text=500, start_seconds=0.0, end_seconds=2.0)
-    assert a.text == "500"
-    b = EditTextArgs(scope="clip", clip_id="t1", text=85.5)
-    assert b.text == "85.5"
-    c = TextSpan(text=2026)
-    assert c.text == "2026"
-    with pytest.raises(ValidationError):
-        InsertTextArgs(text=True, start_seconds=0.0, end_seconds=2.0)
-
-
 def test_p0_1_core_edit_params_validation_trips_on_third_identical():
-    r1 = ToolRejected(kind="params_validation", tool_name="insert_text", iteration=1, detail="bad", duration_ms=10)
-    r2 = ToolRejected(kind="params_validation", tool_name="insert_text", iteration=2, detail="bad", duration_ms=10)
-    r3 = ToolRejected(kind="params_validation", tool_name="insert_text", iteration=3, detail="bad", duration_ms=10)
+    r1 = ToolRejected(kind="params_validation", tool_name="insert_program", iteration=1, detail="bad", duration_ms=10)
+    r2 = ToolRejected(kind="params_validation", tool_name="insert_program", iteration=2, detail="bad", duration_ms=10)
+    r3 = ToolRejected(kind="params_validation", tool_name="insert_program", iteration=3, detail="bad", duration_ms=10)
     assert video_rejection_stop(r1, ()) is False
     assert video_rejection_stop(r2, (r1,)) is False
     assert video_rejection_stop(r3, (r1, r2)) is True
     # Execute guardrail still stops on 2nd identical failure.
-    g1 = ToolRejected(kind="execute_guardrail", tool_name="insert_text", iteration=1, detail="err", duration_ms=10)
-    g2 = ToolRejected(kind="execute_guardrail", tool_name="insert_text", iteration=2, detail="err", duration_ms=10)
+    g1 = ToolRejected(kind="execute_guardrail", tool_name="insert_program", iteration=1, detail="err", duration_ms=10)
+    g2 = ToolRejected(kind="execute_guardrail", tool_name="insert_program", iteration=2, detail="err", duration_ms=10)
     assert video_rejection_stop(g2, (g1,)) is True
 
 

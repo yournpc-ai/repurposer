@@ -282,40 +282,6 @@ def test_insert_visual_accepts_dict_origin_from_extract_subject():
     assert ops
 
 
-def test_edit_text_drops_stale_spans_and_diagnostics_expose_macro_craft():
-    from app.editing.revisions import edit_text_ops
-    from app.editing.schemas import TextObject, TextSpan, TextStyle, Track
-    from app.tools.video.preview import composition_diagnostics
-
-    content, snapshots = _sample_video_composition()
-    txt_clip = Clip(
-        clip_id="t_title",
-        range=TimeRange(start=0, end=1500),
-        object=TextObject(
-            kind="text",
-            object_id="obj_t_title",
-            text="THE UNITED\\nKINGDOM",
-            spans=[TextSpan(text="THE UNITED\\nKINGDOM")],
-            layout=LayoutBox(x=80, y=800, width=1000, height=180),
-            style=TextStyle(font_size=120, color="#FFFFFF", background="#E8122A"),
-        ),
-    )
-    content.timeline.tracks.append(Track(track_id="trk_title", kind="visual", role="title", order=1, clips=[txt_clip]))
-    # Updating text without spans must drop stale spans cleanly instead of failing TextObject validation
-    ops, _ = edit_text_ops(content, scope="clip", clip_id="t_title", text="THE UNITED\nKINGDOM")
-    updated = apply_ops(content, ops, {})
-    new_obj = next(c.object for t in updated.timeline.tracks for c in t.clips if c.clip_id == "t_title")
-    assert new_obj.text == "THE UNITED\nKINGDOM"
-    assert new_obj.spans is None
-
-    # Macro diagnostics expose pacing_by_window & fx_visibility
-    spec = compile_video_spec(updated, snapshots, composition_id=uuid4(), version_id=uuid4(), content_digest="e" * 64)
-    diag = composition_diagnostics(updated, spec)
-    assert diag["pacing_by_window"]
-    assert diag["max_repeated_text_template_run"] >= 1
-
-
-
 def test_alpha_bbox_and_tight_crop_and_hud_stage_note():
     from app.editing.advanced_ops import build_set_layer_order_ops
     from app.pipeline.subject_matting import _alpha_bbox_norm, _tight_crop_rgba

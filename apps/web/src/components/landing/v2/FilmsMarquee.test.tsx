@@ -90,7 +90,7 @@ describe("FilmsMarquee", () => {
 
   it("keeps fallback films inline with only a sound toggle and no card action", () => {
     render(<I18nextProvider i18n={createI18n("en")}><FilmsMarquee /></I18nextProvider>)
-    const card = screen.getByRole("figure", { name: "Shaders — Where Agents Ship Magic" })
+    const card = screen.getByRole("figure", { name: "Raycast — Your Shortcut to Everything" })
     const video = card.querySelector("video")!
     expect(video.controls).toBe(false)
     expect(video.muted && video.loop && video.playsInline).toBe(true)
@@ -138,7 +138,7 @@ describe("FilmsMarquee", () => {
       render(<I18nextProvider i18n={createI18n(locale)}><FilmsMarquee /></I18nextProvider>)
       const card = await screen.findByRole("figure", { name: title })
       const rail = document.getElementById("films")!
-      expect(rail.querySelector(".lv2-chapter-description")?.textContent).toMatch(/Discover|发现/)
+      expect(rail.querySelector(".lv2-chapter-description")?.textContent).toMatch(/Discover|精选/)
       expect(rail.textContent).not.toContain(template)
       expect(within(card).getByText(tag)).toBeTruthy()
       expect(within(card).getByRole("button", { name: sound })).toBeTruthy()
@@ -151,18 +151,18 @@ describe("FilmsMarquee", () => {
     vi.mocked(fetchShowcaseDemos).mockResolvedValue([
       {
         id: "demo-1",
-        slug: "holiday-2026-story-journal",
-        section: "year-in-review",
-        category: "holiday",
+        slug: "product-promo-nothing-brand",
+        section: "product-ads",
+        category: "product-ads",
         aspect: "16:9",
-        styleTag: "Holiday Zine",
-        styleTagZh: "圣诞画册",
-        src: "https://example.com/zine.mp4",
-        poster: "https://example.com/zine.webp",
+        styleTag: "Hardware Brand Film",
+        styleTagZh: "硬件工业大片",
+        src: "https://example.com/nothing.mp4",
+        poster: "https://example.com/nothing.webp",
         title: "Live Discover Exclusive Template",
         titleZh: "实时同步专属模板",
-        prompt: "Turn my 2026 photos into a holiday zine",
-        promptZh: "用 2026 照片做圣诞画册",
+        prompt: "Make a similar video for ",
+        promptZh: "参考这支片子，帮我给这个产品做一支同款：",
         featured: true,
         templateId: "tpl-2026",
       },
@@ -177,9 +177,9 @@ describe("FilmsMarquee", () => {
     const card = await screen.findByRole("figure", { name: "Live Discover Exclusive Template" })
     expect(within(card).getByText("Template")).toBeTruthy()
     expect(screen.getByText(/Look for the Template label/)).toBeTruthy()
-    expect(within(card).getByText("Holiday Zine")).toBeTruthy()
-    expect(card.querySelector("video")?.src).toBe("https://example.com/zine.mp4")
-    expect(card.textContent).not.toContain("Turn my 2026 photos into a holiday zine")
+    expect(within(card).getByText("Hardware Brand Film")).toBeTruthy()
+    expect(card.querySelector("video")?.src).toBe("https://example.com/nothing.mp4")
+    expect(card.textContent).not.toContain("Make a similar video for")
     expect(within(card).getAllByRole("button")).toEqual([within(card).getByRole("button", { name: "Play sound" })])
     fireEvent.click(card)
     expect(screen.queryByRole("dialog")).toBeNull()

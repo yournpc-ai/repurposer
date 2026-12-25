@@ -372,21 +372,6 @@ def test_video_rounds_allow_service_text_for_reads_and_edits():
     assert edit.project_reply is not None
 
 
-def test_existing_media_constraints_are_projected_with_static_creation_schema():
-    from app.agents.tool_loop import ContextSnapshot
-    from app.chat.intent import intent_router
-    from app.chat.prompts import assemble_video_round
-
-    turn = assemble_video_round({
-        "tools": intent_router.tools, "snapshot": ContextSnapshot("empty"),
-        "user_text": "Create a cut from the uploaded footage. No new media or export.",
-    })
-    tools = {tool.name: tool for tool in turn.tools}
-    assert {"configure_timeline", "prepare_video_materials"} <= tools.keys()
-    assert "generate_music" not in tools
-    assert {"generate_voice", "generate_image", "export_video"} <= tools.keys()
-    assert all(json.loads(turn.context)["constraints"][k] for k in ("draft_only", "media_generation_forbidden", "voice_generation_forbidden"))
-    assert "insert_audio" in tools
 
 
 def test_fixed_recording_is_available_before_word_alignment():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter
@@ -91,11 +92,11 @@ def creation_ops() -> list[Op]:
                 "range": {"start": SOURCE_TIMEBASE, "end": FOUR_S_TICKS},
                 "scene_id": "scn_open",
                 "object": {
-                    "kind": "text",
+                    "kind": "program",
                     "object_id": "obj_title",
-                    "text": "Hello",
+                    "source": "export function render(ctx) { ctx.root.textContent = 'Hello'; }",
+                    "sha256": sha256(b"export function render(ctx) { ctx.root.textContent = 'Hello'; }").hexdigest(),
                     "layout": {"x": 160, "y": 480, "width": 1600, "height": 120},
-                    "style": {"font_size": 96, "color": "#FFFFFF"},
                 },
                 "animations": [
                     {

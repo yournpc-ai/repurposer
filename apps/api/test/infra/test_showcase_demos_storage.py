@@ -30,17 +30,16 @@ from test.support.db_helpers import _project, _user, disposable_postgres, full_a
 from test.support.media_helpers import encode_mp4
 
 
-def test_default_showcase_demos_feature_brand_films_and_keep_square_kaggle_walkthrough():
+def test_default_showcase_demos_feature_curated_pillars():
     assert len(DEFAULT_SHOWCASE_DEMOS) >= 10
     featured = sorted((r for r in DEFAULT_SHOWCASE_DEMOS if r["featured"]), key=lambda r: r["sort_order"])
     assert featured[0]["slug"] == "explainers-entropy-coffee"
-    assert featured[0]["section"] == "concepts"
+    assert featured[0]["section"] == "motion-explainers"
     assert featured[0]["sort_order"] < featured[1]["sort_order"]
-    kaggle = next(r for r in DEFAULT_SHOWCASE_DEMOS if r["slug"] == "product-promo-kaggle-editorial")
-    assert kaggle["aspect"] == "1:1"
-    assert kaggle["section"] == "walkthrough"
-    assert kaggle["featured"] is False
-    for film in (featured[0], kaggle):
+    sculpture = next(r for r in DEFAULT_SHOWCASE_DEMOS if r["slug"] == "visual-craft-3d-type-sculpture")
+    assert sculpture["section"] == "motion-explainers"
+    assert sculpture["featured"] is False
+    for film in (featured[0], sculpture):
         assert film["video_url"].startswith("https://")
         assert (film["poster_url"] or "").startswith("https://")
 

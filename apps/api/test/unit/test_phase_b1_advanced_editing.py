@@ -36,9 +36,8 @@ from app.editing.schemas import (
     ClipSource,
     CompositionContent,
     LayoutBox,
+    ProgramObject,
     SourceBinding,
-    TextObject,
-    TextStyle,
     TimeRange,
     Track,
     VersionSettings,
@@ -76,12 +75,12 @@ def _base_video_composition():
     caption_clip = Clip(
         clip_id="cap1",
         range=TimeRange(start=0, end=2 * tb),
-        object=TextObject(
-            kind="text",
+        object=ProgramObject(
+            kind="program",
             object_id="cap1_obj",
-            text="Hello world",
+            source="export function render(ctx) { ctx.root.textContent = 'Hello world'; }",
+            sha256="c" * 64,
             layout=LayoutBox(x=120, y=880, width=1680, height=120),
-            style=TextStyle(font_size=48, color="#FFFFFF"),
         ),
     )
     content = CompositionContent(

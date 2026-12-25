@@ -358,3 +358,177 @@ def test_prompt_assembly_surfaces_post_process_and_preview_diagnostics_in_trace(
     assert diag["has_post_process"] is True and diag["post_process_summary"]["preset_id"] == "film_35mm"
     assert diag["observed_preview"]["visual_evidence_mode"] == "native_video_stream"
     assert diag["available_skills_count"] == 1
+
+
+def test_story_emotion_spine_preserved_in_tool_span_debug_prompts_and_summary(tmp_path, monkeypatch):
+    from app.agents.tool_loop import _parse_observation_json, _tool_span_debug
+    from app.chat.editor import InsertAudioArgs, InsertVisualArgs, SetSubtitlesArgs, TrackEdit
+    from app.models.schemas import (
+        CreativeState,
+        DirectorDocument,
+        DirectorLedger,
+        LoadSkillArgs,
+        SceneMaterialPlan,
+        SubmitProposalArgs,
+    )
+
+    monkeypatch.setattr(settings, "llm_trace_path", str(tmp_path / "wire.jsonl"))
+    conversation, turn, project = uuid4(), uuid4(), uuid4()
+
+    ledger = DirectorLedger(
+        rhythm_axis="故事从反直觉痛点切入，情绪从紧绷拆解推进到豁然收束。",
+        style_anchor="深炭黑舞台 + 高对比琥珀强调 + 真实口播冷暖呼吸。",
+        scene_material_plan=[
+            SceneMaterialPlan(
+                scene="Hook · 反直觉开场",
+                time_window="0:00–0:06",
+                staging_mode="high_impact",
+                materials="原位抠像切深炭背景，背后 180px 巨字压入。",
+                transition="hard_cut",
+            ),
+            SceneMaterialPlan(
+                scene="收尾留白",
+                time_window="0:54–1:02",
+                staging_mode="quiet_breath",
+                materials="撤去贴片，全幅真诚收束。",
+            ),
+        ],
+    )
+    ledger_dbg = _tool_span_debug("freeze_director_ledger", ledger, {"status": "frozen"})
+    assert ledger_dbg["rhythm_axis"] == ledger.rhythm_axis
+    assert ledger_dbg["scene_count"] == 2
+    assert ledger_dbg["scenes"][0]["time_window"] == "0:00–0:06"
+    assert ledger_dbg["scenes"][0]["staging_mode"] == "high_impact"
+
+    proposal_args = SubmitProposalArgs(
+        document=DirectorDocument(
+            title="四步闭环 · 导演稿",
+            content="# 故事与情绪主轴\n反直觉开场。\n\n## 第一幕 · 痛点\n原声直出。\n\n## 第二幕 · 闭环\n逐拍拆解。",
+        ),
+        awaiting_approval=True,
+        review_scope="script",
+    )
+    prop_dbg = _tool_span_debug(
+        "submit_proposal",
+        proposal_args,
+        {"ok": True, "document_id": "doc-abc", "frame_count": 3},
+    )
+    assert prop_dbg["document_id"] == "doc-abc"
+    assert prop_dbg["headings"] == ["# 故事与情绪主轴", "## 第一幕 · 痛点", "## 第二幕 · 闭环"]
+    assert "反直觉开场" in prop_dbg["content_excerpt"]
+
+    # Batch load_skill preserves all skill_ids
+    batch_skill_dbg = _tool_span_debug(
+        "load_skill",
+        LoadSkillArgs(skill_ids=["talking-head-craft", "viral-storytelling-craft"]),
+        {},
+    )
+    assert batch_skill_dbg == {"skills": ["talking-head-craft", "viral-storytelling-craft"]}
+
+    # insert_visual captures match_clip_id & warnings
+    vis_dbg = _tool_span_debug(
+        "insert_visual",
+        TrackEdit[InsertVisualArgs].model_validate({
+            "items": [
+                {
+                    "source_id": str(uuid4()),
+                    "start_seconds": 0.0,
+                    "end_seconds": 6.0,
+                    "match_clip_id": "clip-main-1",
+                }
+            ]
+        }),
+        {"warnings": ["still_warning: static image > 4.0s"]},
+    )
+    assert vis_dbg["match_clip_count"] == 1
+    assert vis_dbg["warnings"] == ["still_warning: static image > 4.0s"]
+
+    # set_subtitles & insert_audio capture key visual/DAW fields
+    sub_dbg = _tool_span_debug(
+        "set_subtitles",
+        SetSubtitlesArgs(preset_id="subtitle_box", render_mode="builtin", lines=["第一句", "第二句"]),
+        {},
+    )
+    assert sub_dbg == {"preset_id": "subtitle_box", "render_mode": "builtin", "line_count": 2}
+
+    aud_dbg = _tool_span_debug(
+        "insert_audio",
+        TrackEdit[InsertAudioArgs].model_validate({
+            "items": [{"narration_alignment_id": str(uuid4()), "role": "dialogue", "start_seconds": 0.0}]
+        }),
+        {},
+    )
+    assert aud_dbg == {"item_count": 1, "roles": ["dialogue"], "aligned_count": 1}
+
+    # review_video parses header-prefixed JSON report too
+    review_fields = _parse_observation_json(
+        "独立导演审片完成。报告如下：\n"
+        + json.dumps({
+            "verdict": "needs_polish",
+            "summary": "中段静图过长",
+            "hard_defects": [{"time_seconds": 18.0, "category": "correctness", "observed": "crossfade ghosting"}],
+            "director_upgrades": [{"time_seconds": 32.0, "category": "upgrade", "observed": "add punch-in"}],
+            "evidence_scope": {"visual_evidence_mode": "native_video_stream", "audio_available_to_model": True},
+        }, ensure_ascii=False)
+    )
+    rev_dbg = _tool_span_debug("review_video", None, review_fields)
+    assert rev_dbg["verdict"] == "needs_polish"
+    assert rev_dbg["hard_defect_count"] == 1
+    assert rev_dbg["hard_defects"][0]["observed"] == "crossfade ghosting"
+
+    # Prompt assembly + markdown summary surface Story x Emotion spine without repeating identical ledger blobs
+    snapshot = ContextSnapshot(
+        "",
+        resources=(("project:p", {"kind": "project", "resource_counts": {"composition": 0}}),),
+    )
+    with bind_conversation_turn(conversation_id=conversation, turn_id=turn, project_id=project):
+        assembled = assemble_video_round({
+            "snapshot": snapshot,
+            "user_text": "开始制作",
+            "tools": [],
+            "creative_state": CreativeState(director_ledger=ledger),
+            "working_context": {
+                "user_decisions": [],
+                "active_goal": {},
+                "latest_preview": None,
+                "active_skills": ["talking-head-craft", "viral-storytelling-craft"],
+            },
+        })
+        assert assembled.trace["diagnostics"]["has_director_ledger"] is True
+        assert assembled.trace["diagnostics"]["active_skills"] == [
+            "talking-head-craft",
+            "viral-storytelling-craft",
+        ]
+        assert assembled.trace["diagnostics"]["director_ledger"]["rhythm_axis"] == ledger.rhythm_axis
+
+        for it in (0, 1):
+            turn_trace.record_prompt_assembly(
+                iteration=it,
+                agent="video_editor",
+                template_files=["chat/video_editor.j2"],
+                context_sources=assembled.trace["context_sources"],
+                project_resources=assembled.trace["project_resources"],
+                offered_tools=["freeze_director_ledger"],
+                diagnostics=assembled.trace["diagnostics"],
+            )
+        turn_trace.record_tool_span(
+            iteration=0,
+            tool_call_id="c1",
+            tool_name="freeze_director_ledger",
+            args_summary=["rhythm_axis", "scene_material_plan", "style_anchor"],
+            duration_ms=12,
+            ok=True,
+            debug=ledger_dbg,
+        )
+        turn_trace.finalize_turn_trace(outcome="completed", total_iterations=2)
+
+    summary = (tmp_path / "turns" / str(conversation) / f"{turn}.summary.md").read_text(encoding="utf-8")
+    assert "## Story & Emotion (Director Spine)" in summary
+    assert ledger.rhythm_axis in summary
+    assert "[0:00–0:06] Hook · 反直觉开场 (high_impact)" in summary
+    assert "Active skills: talking-head-craft, viral-storytelling-craft" in summary
+    # Repeated identical director_ledger omitted from second assembly_diagnostics line in summary.md
+    diag_lines = [line for line in summary.splitlines() if "assembly_diagnostics:" in line]
+    assert len(diag_lines) == 2
+    assert '"director_ledger"' in diag_lines[0]
+    assert '"director_ledger"' not in diag_lines[1]

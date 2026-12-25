@@ -14,7 +14,7 @@ from app.agents.tool_loop import ChatTool
 from app.chat import editor
 from app.chat.conversation_context import conversation_context_tool
 from app.chat.editor import (
-    ClipArgs,
+    InspectClipArgs,
     InspectTimelineArgs,
     PreviewRangeArgs,
     execute_editor,
@@ -23,9 +23,8 @@ from app.chat.turn_tools import PLAN_READ_TOOLS
 from app.editing.schemas import (
     CompositionContent,
     LayoutBox,
+    ProgramObject,
     Scene,
-    TextObject,
-    TextStyle,
     TimeRange,
     Track,
     VersionSettings,
@@ -51,12 +50,12 @@ def _sample_content() -> CompositionContent:
                             "clip_id": "clp_1",
                             "range": {"start": 0, "end": 240000},
                             "scene_id": "scene_1",
-                            "object": TextObject(
-                                kind="text",
+                            "object": ProgramObject(
+                                kind="program",
                                 object_id="obj_1",
-                                text="Hello",
+                                source="export function render(ctx) { ctx.root.textContent = 'Hello'; }",
+                                sha256="a" * 64,
                                 layout=LayoutBox(x=0, y=0, width=1920, height=1080),
-                                style=TextStyle(font_size=48, color="#ffffff"),
                             ),
                         }
                     ],
@@ -135,7 +134,7 @@ async def test_same_batch_inspect_clip_and_timeline_advance_to_batch_commit_head
         _inspected_version=str(v20_id),
     )
 
-    obs_clip = await execute_editor(turn, "inspect_clip", ClipArgs(clip_id="clp_1"))
+    obs_clip = await execute_editor(turn, "inspect_clip", InspectClipArgs(clip_id="clp_1"))
     assert obs_clip.ok, obs_clip.text
     assert seen_bases[-1] == v20_id
     assert turn._inspected_version == str(v20_id)
@@ -147,7 +146,7 @@ async def test_same_batch_inspect_clip_and_timeline_advance_to_batch_commit_head
 
     # A different native call group MUST NOT reuse a stale _batch_commit from grp_35
     monkeypatch.setattr(editor, "current_group_id", lambda: "grp_36")
-    obs_other = await execute_editor(turn, "inspect_clip", ClipArgs(clip_id="clp_1"))
+    obs_other = await execute_editor(turn, "inspect_clip", InspectClipArgs(clip_id="clp_1"))
     assert obs_other.ok, obs_other.text
     assert seen_bases[-1] == v19_id
     assert turn._inspected_version == str(v19_id)

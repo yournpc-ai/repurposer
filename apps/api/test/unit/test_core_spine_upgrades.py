@@ -23,8 +23,8 @@ from app.editing.schemas import (
     ClipSource,
     CompositionContent,
     Fps,
+    ProgramObject,
     SourceBinding,
-    TextObject,
     TimeRange,
     Timeline,
     Track,
@@ -89,7 +89,8 @@ def test_compile_video_spec_emits_project_rhythm_and_omits_when_absent():
     tb = 60000
 
     box = {"x": 100, "y": 400, "width": 1720, "height": 280}
-    style = {"font_size": 96, "color": "#FFFFFF", "weight": 700, "align": "center"}
+    prog_src = "export function render(ctx) { ctx.root.textContent = 'HELLO'; }"
+    prog_sha = "e" * 64
 
     # Without audio: rhythm key must be omitted completely (zero drift for existing specs)
     text_only = CompositionContent(
@@ -105,7 +106,7 @@ def test_compile_video_spec_emits_project_rhythm_and_omits_when_absent():
                         Clip(
                             clip_id="c1",
                             range=TimeRange(start=0, end=3 * tb),
-                            object=TextObject(kind="text", object_id="o1", text="HELLO", layout=box, style=style),
+                            object=ProgramObject(kind="program", object_id="o1", source=prog_src, sha256=prog_sha, layout=box),
                         )
                     ],
                 )
@@ -137,12 +138,12 @@ def test_compile_video_spec_emits_project_rhythm_and_omits_when_absent():
                         Clip(
                             clip_id="c1",
                             range=TimeRange(start=0, end=4 * tb),
-                            object=TextObject(kind="text", object_id="o1", text="HELLO", layout=box, style=style),
+                            object=ProgramObject(kind="program", object_id="o1", source=prog_src, sha256=prog_sha, layout=box),
                         ),
                         Clip(
                             clip_id="c2",
                             range=TimeRange(start=2 * tb, end=4 * tb),
-                            object=TextObject(kind="text", object_id="o2", text="WORLD", layout=box, style=style),
+                            object=ProgramObject(kind="program", object_id="o2", source=prog_src, sha256=prog_sha, layout=box),
                         ),
                     ],
                 ),
@@ -229,7 +230,7 @@ def test_preview_args_accepts_microscope_inspect_seconds():
     args = PreviewArgs(inspect_seconds=[1.85, 3.46, 9.05])
     assert args.inspect_seconds == [1.85, 3.46, 9.05]
     with pytest.raises(ValueError):
-        PreviewArgs(inspect_seconds=[0.1, 0.2, 0.3, 0.4, 0.5])
+        PreviewArgs(inspect_seconds=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])
 
 
 def test_tool_schemas_and_trace_debug_telemetry():

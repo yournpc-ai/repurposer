@@ -1740,10 +1740,11 @@ class DirectorDocument(BaseModel):
         min_length=20,
         max_length=32000,
         description=(
-            "独立风格帧的短说明或完整 Markdown 编导蓝图。用观众易懂的导演自然语言（零工具/代码术语）按时间写清："
-            "每幕的视觉舞台与媒介换挡（如满幅实拍、全屏证据舞台+伴随小窗/破框、3D 空间、实拍空镜等按片种自由选配）、"
-            "核心动态演出与画面变化、幕间声画交接与过渡方式（干脆硬切、声音抢拍/拖尾半拍、拉帘揭幕或动势穿镜衔接），"
-            "以及原句与声音呼吸/留白。意译与导演说明不入片。"
+            "独立风格帧的短说明或完整 Markdown 编导蓝图。用观众易懂的导演自然语言（零工具/代码术语）以「故事推进 × 情绪弧线」为总轴按时间写清："
+            "每一拍的认知推进与情绪张力，以及统一视觉世界观下最贴合的视觉态与具体意象演出（可反复精用一两种最拿手的视觉载体，不强凑不需要的花样）、"
+            "画面内真实发生的动态演进与情绪同频的物理动效性格（蓄势/错峰余振/弧线弹性，或沉稳缓停静止；拒绝连续死静图幻灯片）、"
+            "幕间声画交接与过渡（硬切、声音抢拍/拖尾半拍、弹性进出、拉帘或亮度溶图，跨人脸避免半透明重影叠化）、"
+            "以及原句与声音呼吸（纯人声留白、拟音或配乐进退）。意译与导演说明不入片。"
         ),
     )
 
@@ -2282,16 +2283,32 @@ class BrandProfile(BaseModel):
 class SceneMaterialPlan(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    scene: str = Field(min_length=1, max_length=160, description="Scene and its editorial purpose.")
-    materials: str = Field(min_length=1, max_length=480, description="Visual staging/medium (full-frame footage, fullscreen evidence stage + PiP, foreground cutout, 3D stage, B-roll) and sound role.")
-    transition: str | None = Field(default=None, max_length=240, description="Inter-scene audiovisual handoff and transition choreography (e.g. hard cut, J/L-cut audio overlap, mask wipe reveal, kinetic/camera continuity).")
+    scene: str = Field(min_length=1, max_length=160, description="Beat/scene name and the story progression + emotional shift it serves.")
+    time_window: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Planned timeline window for this beat (e.g. '0:00–0:08').",
+    )
+    staging_mode: Literal["high_impact", "active_presence", "living_stage", "quiet_breath"] | None = Field(
+        default=None,
+        description=(
+            "Optional beat energy label (use ONLY what this beat's Story x Emotion genuinely needs — "
+            "great films often repeat 1–2 cohesive visual carriers throughout and never need to force all four): "
+            "'high_impact' (high-contrast cutout swap / architectural type / climax), "
+            "'active_presence' (primary footage / A-roll with punch-ins & bold acting props), "
+            "'living_stage' (full-screen animated 2D/3D/D3/screen/living video stage + optional steady PiP), or "
+            "'quiet_breath' (earned unadorned stillness / sincere close)."
+        ),
+    )
+    materials: str = Field(min_length=1, max_length=960, description="Concrete on-screen visual enactment/evolution (never a frozen still-photo slideshow), visual carrier, and sound/silence role.")
+    transition: str | None = Field(default=None, max_length=240, description="Inter-scene audiovisual handoff (hard cut, J/L-cut overlap, scale_pop, mask wipe, kinetic cut, or luma_fade; avoid alpha crossfades across faces).")
 
 
 class DirectorLedger(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    rhythm_axis: str = Field(min_length=1, max_length=640, description="Emotional arc and sound-picture timing.")
-    style_anchor: str = Field(min_length=1, max_length=640, description="Visual decisions that hold across scenes.")
+    rhythm_axis: str = Field(min_length=1, max_length=640, description="System-level Story x Emotion dual arc: how cognitive progression and emotional tension drive beat-by-beat visual enactment, motion physics, and sound/silence breathing across the film.")
+    style_anchor: str = Field(min_length=1, max_length=640, description="Visual world decisions (palette, typography, lighting/texture) that hold across scenes.")
     scene_material_plan: list[SceneMaterialPlan] = Field(min_length=1, max_length=64)
     reference_probe_summary: str | None = Field(default=None, max_length=800,
         description="Observed reference findings, including what needs additional footage. Omit without a probe.")

@@ -23,7 +23,10 @@ TRANSITION_CATALOG: dict[TransitionKind, dict[str, Any]] = {
         "summary": "Classic alpha dissolve that blends outgoing and incoming shots smoothly across the cut.",
         "summary_zh": "经典叠化溶图，让前后画面柔和过渡，适合叙事推进与情绪延续。",
         "use_for": ["Time passage or calm narrative continuity", "Emotional or documentary B-roll transitions"],
-        "avoid": ["Avoid overusing on rapid high-BPM montage beats where hard cuts or whip pans punch harder"],
+        "avoid": [
+            "Avoid overusing on rapid high-BPM montage beats where hard cuts or whip pans punch harder",
+            "Avoid across talking-head faces or still-photo↔webcam cuts where alpha blending creates muddy translucent ghosting (prefer hard cut + J/L-cut, luma_fade, or wipe_reveal)",
+        ],
         "tags": ["dissolve", "fade", "blend", "smooth", "classic", "cut_basics"],
         "recommended_sfx": ["dsp_velvet_pass"],
     },

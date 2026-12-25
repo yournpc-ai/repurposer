@@ -35,6 +35,9 @@ from app.agents.tool_loop import (
     ToolObservation,
     ToolRejected,
     _context_capacity,
+    _loop_echo,
+    _parse_observation_json,
+    _tool_span_debug,
     _unwrap_item_dialect,
     compact_json_schema,
 )
@@ -64,12 +67,19 @@ logger = structlog.get_logger()
 _Hook = Callable[..., Awaitable[None] | None]
 
 _PRIOR_DIALOGUE_CHAR_BUDGET = 8000
-_TURN_END_TIMEOUT_SECONDS = 1800.0
+# Inactivity timeout when zero CLI events arrive AND zero MCP tools are actively running
+# on the server. Prevents healthy multi-render/review/export turns from being killed at
+# an arbitrary 30m wall-clock mark while still catching genuinely wedged CLI sessions.
+_TURN_END_TIMEOUT_SECONDS = 900.0
+_TURN_MAX_WALL_SECONDS = 5400.0
+_TURN_POLL_INTERVAL_SECONDS = 30.0
 _REFRESH_AFTER_TOOLS = frozenset(
     {
+        "load_skill",
         "submit_proposal",
         "render_style_frames",
         "record_creative_decision",
+        "freeze_director_ledger",
         "configure_timeline",
         "set_sequence",
         "insert_program",
@@ -403,6 +413,9 @@ async def run_desktop_cli_loop(
     refusal_facts: dict[str, Any] | None = None
 
     turn_started = time.monotonic()
+    accrued_input_tokens = 0
+    accrued_output_tokens = 0
+    accrued_cached_tokens: int | None = None
     best_input_tokens = 0
     best_output_tokens = 0
     best_cached_tokens: int | None = None
@@ -447,6 +460,8 @@ async def run_desktop_cli_loop(
     pending_turn: Any = None
     buffered_events: deque[dict[str, Any] | Exception | None] = deque()
     tool_lock = asyncio.Lock()
+    active_mcp_calls = 0
+    last_activity = time.monotonic()
     cancel_tasks: set[asyncio.Task[None]] = set()
 
     def _drain_pending_deltas() -> None:
@@ -468,13 +483,14 @@ async def run_desktop_cli_loop(
                 buffered_events.append(queued)
 
     def _schedule_cancel(delay_s: float = 0.0) -> None:
-        if request_id is None:
+        target_request_id = request_id
+        if target_request_id is None:
             return
         async def _do_cancel() -> None:
             if delay_s > 0:
                 await asyncio.sleep(delay_s)
-            if not finished:
-                await hub.cancel_cli_turn(local_binding.user_id, request_id)
+            if not finished and request_id == target_request_id:
+                await hub.cancel_cli_turn(local_binding.user_id, target_request_id)
 
         task = asyncio.create_task(_do_cancel())
         cancel_tasks.add(task)
@@ -516,6 +532,19 @@ async def run_desktop_cli_loop(
         _record_prompt_assembly_trace(iterations, assembly, offered_tools, local_binding)
 
     async def _handle_mcp(body: dict[str, Any]) -> dict[str, Any] | None:
+        nonlocal active_mcp_calls, last_activity
+        last_activity = time.monotonic()
+        is_tool_call = body.get("method") == "tools/call"
+        if is_tool_call:
+            active_mcp_calls += 1
+        try:
+            return await _handle_mcp_inner(body)
+        finally:
+            if is_tool_call:
+                active_mcp_calls = max(0, active_mcp_calls - 1)
+            last_activity = time.monotonic()
+
+    async def _handle_mcp_inner(body: dict[str, Any]) -> dict[str, Any] | None:
         nonlocal iterations, version_saved, stop_requested, roadmap_established
         nonlocal segment_prose, emitted_prose
         nonlocal terminal_tool, terminal_params, ended_by, refusal_facts
@@ -763,6 +792,13 @@ async def run_desktop_cli_loop(
                     ),
                 )
                 produced_version, produced_output_id = _extract_receipt_ids(raw_res)
+                fields = _parse_observation_json(raw_res.text)
+                if produced_version is None:
+                    fallback_ver = fields.get("version_id") or fields.get("composition_version_id")
+                    if fallback_ver:
+                        produced_version = str(fallback_ver)
+                if produced_output_id is None and fields.get("output_id"):
+                    produced_output_id = str(fields["output_id"])
                 turn_trace.record_tool_span(
                     iteration=iterations - 1,
                     tool_call_id=call_id,
@@ -772,6 +808,7 @@ async def run_desktop_cli_loop(
                     ok=raw_res.ok,
                     produced_version=produced_version,
                     produced_output_id=produced_output_id,
+                    debug=_tool_span_debug(tool.name, validated, fields),
                     error=(
                         {"type": "tool_error", "message": (raw_res.user_error or raw_res.text)[:500]}
                         if not raw_res.ok
@@ -803,31 +840,55 @@ async def run_desktop_cli_loop(
 
     turn_token = register_cli_mcp(_handle_mcp)
     turn_error: dict[str, Any] | None = None
+    bare_reply_repairs = 0
+    current_prompt = user_prompt
+    current_images = images
     async with turn_trace.trace_loop():
         try:
-            payload: dict[str, Any] = {
-                "provider": local_binding.provider,
-                "model": local_binding.model,
-                "effort": reasoning_effort,
-                "reasoningEffort": reasoning_effort,
-                "systemPrompt": assembly.system,
-                "userPrompt": user_prompt,
-                "images": images,
-                "mcpToken": turn_token,
-                "mcpPath": f"/api/v1/desktop/cli-mcp/{turn_token}",
-                "toolNames": [t["name"] for t in mcp_tools],
-                "conversationId": str(conversation_id) if conversation_id is not None else None,
-                "projectId": str(project_id) if project_id is not None else None,
-            }
-            request_id, pending = await hub.start_cli_turn(local_binding.user_id, payload)
-            pending_turn = pending
+            while True:
+                payload: dict[str, Any] = {
+                    "provider": local_binding.provider,
+                    "model": local_binding.model,
+                    "effort": reasoning_effort,
+                    "reasoningEffort": reasoning_effort,
+                    "systemPrompt": assembly.system,
+                    "userPrompt": current_prompt,
+                    "images": current_images,
+                    "mcpToken": turn_token,
+                    "mcpPath": f"/api/v1/desktop/cli-mcp/{turn_token}",
+                    "toolNames": [t["name"] for t in mcp_tools],
+                    "conversationId": str(conversation_id) if conversation_id is not None else None,
+                    "projectId": str(project_id) if project_id is not None else None,
+                }
+                finished = False
+                sub_turn_clean_end = False
+                request_id, pending = await hub.start_cli_turn(local_binding.user_id, payload)
+                pending_turn = pending
+                last_activity = time.monotonic()
 
-            async with asyncio.timeout(_TURN_END_TIMEOUT_SECONDS):
                 while True:
                     if buffered_events:
                         event = buffered_events.popleft()
                     else:
-                        event = await pending.events.get()
+                        now = time.monotonic()
+                        if (now - turn_started) >= _TURN_MAX_WALL_SECONDS:
+                            raise TimeoutError("Exceeded maximum Desktop CLI turn duration.")
+                        if active_mcp_calls == 0 and (now - last_activity) >= _TURN_END_TIMEOUT_SECONDS:
+                            raise TimeoutError("Timed out waiting for Rookie Desktop local CLI response.")
+                        remaining_wall = max(0.05, _TURN_MAX_WALL_SECONDS - (now - turn_started))
+                        if active_mcp_calls > 0:
+                            wait_s = min(_TURN_POLL_INTERVAL_SECONDS, remaining_wall)
+                        else:
+                            remaining_idle = max(0.05, _TURN_END_TIMEOUT_SECONDS - (now - last_activity))
+                            wait_s = min(_TURN_POLL_INTERVAL_SECONDS, remaining_idle, remaining_wall)
+                        try:
+                            async with asyncio.timeout(wait_s):
+                                event = await pending.events.get()
+                        except TimeoutError:
+                            if active_mcp_calls > 0:
+                                last_activity = time.monotonic()
+                            continue
+                    last_activity = time.monotonic()
                     if event is None:
                         finished = True
                         break
@@ -850,9 +911,11 @@ async def run_desktop_cli_loop(
                         segment_prose += fragment
                         # Mirror RoundSpeech: only stream live via on_delta when the round is
                         # unambiguously final (after submit_proposal sets project_final or when
-                        # no tools are offered). Pre-tool prose buffers until promoted to a note
-                        # or flushed on turn completion, avoiding stale partial rows.
-                        if assembly.project_final is not None or not offered_tools:
+                        # no tools and no bare-reply validation gate are active). Pre-tool or
+                        # unvalidated prose buffers until promoted or approved on turn completion.
+                        if assembly.project_final is not None or (
+                            not offered_tools and assembly.validate_bare_reply is None
+                        ):
                             safe = assembly.project_reply(segment_prose) if assembly.project_reply is not None else segment_prose
                             if assembly.project_final is not None:
                                 safe = assembly.project_final(safe, False)
@@ -934,7 +997,60 @@ async def run_desktop_cli_loop(
                         if err and not stop_requested:
                             turn_error = {"type": "cli_turn_error", "message": str(err)[:500]}
                             raise LLMError(str(err), user_key="provider_unavailable")
+                        sub_turn_clean_end = True
                         break
+
+                # Parity with ToolLoopAgent.call_loop: when the CLI finishes cleanly
+                # with bare prose while `validate_bare_reply` requires a missing tool
+                # (e.g. rendered style frames without `submit_proposal`), grant at most
+                # one bounded repair round on the same persistent CLI session.
+                if (
+                    sub_turn_clean_end
+                    and not stop_requested
+                    and terminal_tool is None
+                    and ended_by is None
+                    and bare_reply_repairs < 1
+                    and assembly.validate_bare_reply is not None
+                ):
+                    candidate_prose = (
+                        assembly.project_reply(segment_prose)
+                        if assembly.project_reply is not None
+                        else segment_prose
+                    ).strip()
+                    repair_feedback = assembly.validate_bare_reply(candidate_prose)
+                    if repair_feedback:
+                        bare_reply_repairs += 1
+                        rej = ToolRejected(
+                            kind="execute_guardrail",
+                            tool_name=None,
+                            iteration=max(0, iterations),
+                            detail=repair_feedback[:200],
+                            duration_ms=0,
+                        )
+                        rejections.append(rej)
+                        await _invoke(on_loop_event, rej)
+                        logger.info(
+                            "desktop_cli_bare_reply_repair",
+                            request_id=request_id,
+                            provider=local_binding.provider,
+                            attempt=bare_reply_repairs,
+                            detail=repair_feedback[:200],
+                        )
+                        accrued_input_tokens += best_input_tokens
+                        accrued_output_tokens += best_output_tokens
+                        if best_cached_tokens is not None:
+                            accrued_cached_tokens = (accrued_cached_tokens or 0) + best_cached_tokens
+                        best_input_tokens = 0
+                        best_output_tokens = 0
+                        best_cached_tokens = None
+                        saw_final_usage = False
+                        segment_prose = ""
+                        emitted_prose = ""
+                        buffered_events.clear()
+                        current_prompt = _loop_echo(repair_feedback)
+                        current_images = []
+                        continue
+                break
         except TimeoutError as exc:
             turn_error = {"type": "TimeoutError", "message": "Timed out waiting for Rookie Desktop local CLI response."}
             raise LLMError(
@@ -947,6 +1063,12 @@ async def run_desktop_cli_loop(
                 await hub.cancel_cli_turn(local_binding.user_id, request_id)
             if cancel_tasks:
                 await asyncio.gather(*cancel_tasks, return_exceptions=True)
+            total_input_tokens = accrued_input_tokens + best_input_tokens
+            total_output_tokens = accrued_output_tokens + best_output_tokens
+            if accrued_cached_tokens is None and best_cached_tokens is None:
+                total_cached_tokens = None
+            else:
+                total_cached_tokens = (accrued_cached_tokens or 0) + (best_cached_tokens or 0)
             turn_duration_ms = max(0, int((time.monotonic() - turn_started) * 1000))
             if turn_trace.collector() is not None:
                 turn_trace.record_llm_exchange(
@@ -954,20 +1076,20 @@ async def run_desktop_cli_loop(
                     model_call_id=request_id or f"cli_{uuid.uuid4().hex[:12]}",
                     provider=local_binding.provider,
                     model=local_binding.full_id,
-                    prompt_tokens=best_input_tokens,
-                    cached_tokens=best_cached_tokens,
-                    completion_tokens=best_output_tokens,
+                    prompt_tokens=total_input_tokens,
+                    cached_tokens=total_cached_tokens,
+                    completion_tokens=total_output_tokens,
                     duration_ms=turn_duration_ms,
                     tool_calls=[{"name": name} for name in calls],
                     error=turn_error,
                 )
-            if best_input_tokens > 0 or best_output_tokens > 0:
+            if total_input_tokens > 0 or total_output_tokens > 0:
                 usage_payload: dict[str, Any] = {
-                    "prompt_tokens": best_input_tokens,
-                    "completion_tokens": best_output_tokens,
+                    "prompt_tokens": total_input_tokens,
+                    "completion_tokens": total_output_tokens,
                 }
-                if best_cached_tokens is not None:
-                    usage_payload["cached_tokens"] = best_cached_tokens
+                if total_cached_tokens is not None:
+                    usage_payload["cached_tokens"] = total_cached_tokens
                 await record_usage(
                     usage_payload,
                     provider=local_binding.provider,

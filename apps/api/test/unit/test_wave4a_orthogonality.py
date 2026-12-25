@@ -11,9 +11,7 @@ from pydantic import ValidationError
 
 from app.chat.editor import (
     CameraShot,
-    EditTextArgs,
     InsertProgramArgs,
-    InsertTextArgs,
     InsertVisualArgs,
     SetCameraArgs,
     UpdateVisualArgs,
@@ -180,131 +178,6 @@ async def test_insert_and_edit_program_support_3d_transform(monkeypatch):
     validate_content(content, SNAPSHOT_FACTS)
 
 
-@pytest.mark.asyncio
-async def test_update_visual_works_on_text_and_program_clips(monkeypatch):
-    async def fake_audit(item):
-        return {"sha256": sha256(item.source.encode()).hexdigest()}
-
-    monkeypatch.setattr("app.chat.editor.audited_program", fake_audit)
-    content = await _stage_track_items(
-        None,
-        None,
-        valid_content(),
-        [
-            InsertTextArgs(
-                text="Tilted Title",
-                box={"x": 200, "y": 200, "width": 500, "height": 120},
-                start_seconds=0.0,
-                end_seconds=2.0,
-                corner_pin=(("10%", "20%"), ("60%", "18%"), ("58%", "40%"), ("12%", "42%")),
-            ),
-        ],
-        uuid4(),
-    )
-    prog_info = await _stage_program(
-        content,
-        InsertProgramArgs(
-            source='export function render(){return "<svg><circle r=4/></svg>"}',
-            start_seconds=0.0,
-            end_seconds=2.0,
-            layer="below_captions",
-            layout={"x": 400, "y": 200, "width": 300, "height": 200},
-        ),
-        uuid4(),
-        replay=False,
-    )
-    clips = {c.clip_id: c for t in content.timeline.tracks for c in t.clips}
-    text_clip = next(
-        c for c in clips.values() if c.object.kind == "text" and c.object.text == "Tilted Title"
-    )
-    prog_clip = clips[prog_info["clip_id"]]
-    _assert_pin_close(
-        text_clip.object.transform.corner_pin,
-        ((0.10, 0.20), (0.60, 0.18), (0.58, 0.40), (0.12, 0.42)),
-    )
-
-    # Update shared visual fields across TextObject and ProgramObject
-    prog_px_pin = (("480px", "216px"), ("1440px", "270px"), ("1400px", "810px"), ("500px", "756px"))
-    updated = await _stage_track_items(
-        None,
-        None,
-        content,
-        [
-            UpdateVisualArgs(
-                clip_id=text_clip.clip_id,
-                clear_corner_pin=True,
-                rotate_x=14.0,
-                rotate_y=-6.0,
-                perspective=950.0,
-                opacity=0.85,
-                blend_mode="screen",
-                parent_clip_id="clp_bg",
-                velocity_blur=0.45,
-            ),
-            UpdateVisualArgs(
-                clip_id=prog_clip.clip_id,
-                corner_pin=prog_px_pin,
-                scale=1.1,
-                opacity=0.9,
-                parent_clip_id="clp_bg",
-                velocity_blur=0.5,
-            ),
-        ],
-        uuid4(),
-    )
-    uclips = {c.clip_id: c for t in updated.timeline.tracks for c in t.clips}
-    assert uclips[text_clip.clip_id].object.transform.rotate_x == 14.0
-    assert uclips[text_clip.clip_id].object.transform.corner_pin is None
-    assert uclips[text_clip.clip_id].object.opacity == 0.85
-    assert uclips[text_clip.clip_id].parent_clip_id == "clp_bg"
-    assert uclips[text_clip.clip_id].velocity_blur == 0.45
-
-    _assert_pin_close(
-        uclips[prog_clip.clip_id].object.transform.corner_pin,
-        (
-            (480 / 1920, 216 / 1080),
-            (1440 / 1920, 270 / 1080),
-            (1400 / 1920, 810 / 1080),
-            (500 / 1920, 756 / 1080),
-        ),
-    )
-    assert uclips[prog_clip.clip_id].object.transform.scale == 1.1
-    assert uclips[prog_clip.clip_id].velocity_blur == 0.5
-    validate_content(updated, SNAPSHOT_FACTS)
-
-    # Media-only fields remain cleanly rejected on non-media clips
-    bad_media_patches = (
-        {"fit": "contain"},
-        {"glow_color": "#FF6B2B", "glow_px": 18.0},
-        {"corner_radius": 12.0},
-    )
-    for bad_kwargs in bad_media_patches:
-        with pytest.raises(ValueError):
-            build_update_visual_ops(updated, uclips[text_clip.clip_id], **bad_kwargs)
-
-    # edit_text standalone 3D patch works too
-    after_edit_text = await _stage_track_items(
-        None,
-        None,
-        updated,
-        [
-            EditTextArgs(
-                scope="clip",
-                clip_id=text_clip.clip_id,
-                rotate_x=0.0,
-                rotate_y=0.0,
-                corner_pin=PIN_NORM,
-            )
-        ],
-        uuid4(),
-    )
-    et_clip = next(
-        c
-        for t in after_edit_text.timeline.tracks
-        for c in t.clips
-        if c.clip_id == text_clip.clip_id
-    )
-    assert et_clip.object.transform.corner_pin == PIN_NORM
 
 
 def test_visual_frame_contour_glow_roundtrip_and_compile_video_spec():

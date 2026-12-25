@@ -37,14 +37,19 @@ _API_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_new_internal_craft_skills_concise_and_zero_hardcoded_coords():
-    assert "feed-and-talking-head-craft" not in SKILL_REGISTRY
-    assert "feed-and-talking-head-craft" not in INTERNAL_CRAFT_SKILLS
+    for retired in (
+        "feed-and-talking-head-craft",
+        "feed-performance-ad-craft",
+        "narration-and-evidence-craft",
+        "editorial-art-direction-craft",
+        "christmas-cinema",
+    ):
+        assert retired not in SKILL_REGISTRY
+        assert retired not in INTERNAL_CRAFT_SKILLS
 
     expected = {
-        "narration-and-evidence-craft": 38,
         "talking-head-craft": 38,
-        "feed-performance-ad-craft": 30,
-        "editorial-art-direction-craft": 38,
+        "visual-acting-and-spatial-craft": 30,
     }
     forbidden_tokens = (
         'y="37%"',
@@ -59,6 +64,8 @@ def test_new_internal_craft_skills_concise_and_zero_hardcoded_coords():
         "小Lin",
         "Zymix",
         "OxValue",
+        "轻悬浮",
+        "生活意象",
     )
     for skill_id, max_lines in expected.items():
         assert skill_id in SKILL_REGISTRY
@@ -82,9 +89,9 @@ def test_load_skill_args_single_batch_dedup_and_bounds():
     assert single.resolved_skill_ids() == ["talking-head-craft"]
 
     batch = LoadSkillArgs(
-        skill_ids=["talking-head-craft", "editorial-art-direction-craft", "talking-head-craft"]
+        skill_ids=["talking-head-craft", "visual-acting-and-spatial-craft", "talking-head-craft"]
     )
-    assert batch.resolved_skill_ids() == ["talking-head-craft", "editorial-art-direction-craft"]
+    assert batch.resolved_skill_ids() == ["talking-head-craft", "visual-acting-and-spatial-craft"]
 
     with pytest.raises(ValidationError):
         LoadSkillArgs(skill_ids=[f"skill-{i}" for i in range(7)])
@@ -118,16 +125,16 @@ async def test_load_skill_seat_batch_preserves_explicit_turn_skill():
         None,
         project,
         turn,
-        LoadSkillArgs(skill_ids=["talking-head-craft", "editorial-art-direction-craft", "talking-head-craft"]),
+        LoadSkillArgs(skill_ids=["talking-head-craft", "visual-acting-and-spatial-craft", "talking-head-craft"]),
     )
     assert obs.ok is True
     payload = json.loads(obs.text)
     assert [s["skill_id"] for s in payload["skills"]] == [
         "talking-head-craft",
-        "editorial-art-direction-craft",
+        "visual-acting-and-spatial-craft",
     ]
     assert "=== talking-head-craft" in payload["instructions"]
-    assert "=== editorial-art-direction-craft" in payload["instructions"]
+    assert "=== visual-acting-and-spatial-craft" in payload["instructions"]
     assert turn.skill == explicit_ref
 
 
@@ -228,22 +235,22 @@ def test_batch_load_skill_active_skills_and_visibility():
         "turn_id": "turn-1",
         "tool": "load_skill",
         "ok": True,
-        "arguments": {"skill_ids": ["talking-head-craft", "editorial-art-direction-craft", "missing"]},
+        "arguments": {"skill_ids": ["talking-head-craft", "visual-acting-and-spatial-craft", "missing"]},
         "text": json.dumps({
             "skills": [
                 {"skill_id": "talking-head-craft"},
-                {"skill_id": "editorial-art-direction-craft"},
+                {"skill_id": "visual-acting-and-spatial-craft"},
             ],
             "unavailable_skill_ids": ["missing"],
         }),
     }
     assert loaded_skill_ids(batch_item["arguments"], batch_item["text"]) == [
         "talking-head-craft",
-        "editorial-art-direction-craft",
+        "visual-acting-and-spatial-craft",
     ]
     assert loaded_skill_ids({"skill_ids": ["talking-head-craft"]}, "plain") == ["talking-head-craft"]
     assert loaded_skill_ids({"skill_id": "talking-head-craft"}, None) == ["talking-head-craft"]
-    assert _method_visible(batch_item, None, active_skills=["editorial-art-direction-craft"]) is True
+    assert _method_visible(batch_item, None, active_skills=["visual-acting-and-spatial-craft"]) is True
     assert _method_visible(batch_item, None, active_skills=["other"]) is False
 
     pruned = _rewind_context(
@@ -253,7 +260,7 @@ def test_batch_load_skill_active_skills_and_visibility():
     )
     assert pruned["working_context"]["active_skills"] == [
         "talking-head-craft",
-        "editorial-art-direction-craft",
+        "visual-acting-and-spatial-craft",
     ]
 
 
@@ -334,23 +341,25 @@ def test_wave7b_tailwind_default_and_talking_head_craft_defaults():
     assert "bg-bg" in src_desc and "text-accent" in src_desc
 
     th = (_API_ROOT / "app" / "skills" / "talking-head-craft" / "SKILL.md").read_text(encoding="utf-8")
-    assert "纯人声优先（默认推荐，零 BGM）" in th
-    assert "narration-and-evidence-craft" in th
+    assert "纯人声优先" in th
+    assert "故事推进 × 情绪弧线" in th
+    assert "A/B-Roll" in th
+    assert "J-Cut" in th and "L-Cut" in th
+    assert "拉帘揭幕" in th and "跨层轨道遮罩" in th
+    assert "正圆窗" in th and "破框圆窗" in th
+    assert "独立海报封面" in th
+    assert "轻悬浮" not in th
+    assert "export_video(" not in th
 
-    ne = (_API_ROOT / "app" / "skills" / "narration-and-evidence-craft" / "SKILL.md").read_text(
+    va = (_API_ROOT / "app" / "skills" / "visual-acting-and-spatial-craft" / "SKILL.md").read_text(
         encoding="utf-8"
     )
-    assert "A/B-Roll" in ne
-    assert "J-Cut" in ne and "L-Cut" in ne
-    assert "拉帘揭幕" in ne and "跨层轨道遮罩" in ne
-    assert "正圆" in ne and "形态由画面气质决定" in ne
-    assert "逐拍揭示" in ne
-    assert "Tailwind CSS v4" in ne
-    assert "export_video(cover_frame=" in ne
+    assert "跨源美术统筹" in va
+    assert "生活意象" not in va
 
     ad = (_API_ROOT / "app" / "skills" / "minimalist-product-ad" / "SKILL.md").read_text(encoding="utf-8")
     assert "56–72px" in ad
-    assert "narration-and-evidence-craft" in ad
+    assert "talking-head-craft" in ad
 
     assert "勿每帧用 `ctx.root.innerHTML` 重建槽位" not in th
     assert "fixed integer seed" in src_desc and "roughjs" in src_desc
@@ -470,10 +479,10 @@ def test_orthogonal_visual_medium_ssot_and_layer_hygiene():
         assert PROGRAM_STAGE_MEDIUM_CONTRACT in desc
         assert "ctx.getThreeRenderer(canvas?, opts?) -> THREE.WebGLRenderer" in desc
 
-    # 2. L4 Skill hygiene: zero runtime API signatures and zero numeric 3D quotas across all 13 skills.
+    # 2. L4 Skill hygiene: zero runtime API signatures and zero numeric 3D quotas across all 9 orthogonal skills.
     skills_root = _API_ROOT / "app" / "skills"
     skill_files = sorted(skills_root.glob("*/SKILL.md"))
-    assert len(skill_files) >= 13
+    assert len(skill_files) == 9
     forbidden_skill_tokens = (
         "ctx.getThreeRenderer",
         "ctx.createStudioEnv",

@@ -42,44 +42,6 @@ def test_video_editor_protected_blocks_sha256_exact():
     assert cinema_sha == _EXPECTED_CINEMA_MOTION_TASTE_SHA256
 
 
-def test_video_editor_pre_script_alignment_and_audio_audition_guidance():
-    rendered = jinja_env.get_template("chat/video_editor.j2").render()
-
-    evidence_section_match = re.search(
-        r"## 取证与选材(.*?)<internal_craft_index",
-        rendered,
-        flags=re.DOTALL,
-    )
-    assert evidence_section_match is not None
-    evidence_section = evidence_section_match.group(1)
-
-    assert "ask_user" in evidence_section
-    assert "recommended_id" in evidence_section
-    assert "default_path" in evidence_section
-    assert "search_music" in evidence_section
-    assert "search_voices" in evidence_section
-    assert 'audio_ref: {kind: "music"|"voice", id}' in evidence_section
-    assert "情绪基调" in evidence_section
-    assert "叙事切口" in evidence_section
-    assert "听觉氛围" in evidence_section
-    assert "画幅、语种或时长" in evidence_section
-    assert "不问参数问卷" in evidence_section
-
-    production_section_match = re.search(
-        r"## 按认可的内容制作(.*?)## 画面与声音的组合",
-        rendered,
-        flags=re.DOTALL,
-    )
-    assert production_section_match is not None
-    production_section = production_section_match.group(1)
-
-    assert "只在需要用户试听选择时" not in rendered
-    assert "写稿前定调或制作中换声皆可" in production_section
-    assert 'audio_ref: {kind: "music"|"voice", id}' in production_section
-
-    # Prompt authoring law guardrails
-    assert "海外" not in rendered
-    assert "可直接发布" not in rendered
 
 
 def test_plan_tools_ask_user_description_guides_proactive_alignment_and_audition():

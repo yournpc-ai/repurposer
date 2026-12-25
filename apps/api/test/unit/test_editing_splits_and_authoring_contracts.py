@@ -26,14 +26,6 @@ def test_native_create_and_high_level_revision_wires_stay_closed():
     assert ConfigureTimelineArgs.model_json_schema()["additionalProperties"] is False
 
 
-def test_text_tool_schemas_request_actual_line_breaks():
-    from app.chat.editor import EditTextArgs, InsertTextArgs
-
-    for model in (InsertTextArgs, EditTextArgs):
-        schema = model.model_json_schema()
-        assert r"\\n" not in json.dumps(schema)
-        assert "actual line breaks" in schema["properties"]["text"]["description"]
-        assert "Tracking in em (range -0.2 to 0.5" in schema["properties"]["letter_spacing"]["description"]
 
 
 def test_animation_schema_names_full_properties_and_linear_gain_units():
@@ -156,45 +148,6 @@ def test_default_frame_preserves_compiled_digest():
     assert image.frame.model_dump() == {"corner_radius": 24}
 
 
-@pytest.mark.asyncio
-async def test_overlay_slots_survive_reload_and_isolate_program_inserts_and_upserts(monkeypatch):
-    from app.chat.editor import InsertTextArgs, _stage_program, _stage_track_items
-    from app.editing.schemas import CompositionContent
-    from app.tools.video.programs import ProgramArgs
-
-    async def audit(item):
-        return {"sha256": sha256(item.source.encode()).hexdigest()}
-
-    monkeypatch.setattr("app.chat.editor.audited_program", audit)
-
-    content = revision_content()
-
-    async def insert(layer, start=2, order=None):
-        return await _stage_program(content, ProgramArgs(
-            layer=layer, start_seconds=start, end_seconds=start + 1,
-            source="export function render() {}",
-        ), uuid4(), replay=False)
-
-    await insert("above_main", 0)
-    content = CompositionContent.model_validate_json(content.model_dump_json())
-    low = next(t for t in content.timeline.tracks if t.role == "overlay")
-
-    top = await insert("top")
-    high = next(t for t in content.timeline.tracks if any(c.clip_id == top["clip_id"] for c in t.clips))
-    assert high.order > low.order and high.track_id != low.track_id
-    assert (await insert("above_main"))["clip_id"] != top["clip_id"]
-    assert (await insert("top"))["clip_id"] == top["clip_id"]
-    assert [c.object.kind for c in low.clips] == ["program", "program"]
-
-    content = await _stage_track_items(None, None, content, [
-        InsertTextArgs(text="Headline", role="title", start_seconds=7, end_seconds=8),
-        InsertTextArgs(text="Subtitle", role="caption", start_seconds=7, end_seconds=8),
-    ], uuid4())
-    assert {t.role for t in content.timeline.tracks if any(c.object.kind == "text" for c in t.clips)} == {"title", "caption"}
-    overlays = sorted((t for t in content.timeline.tracks if t.role == "overlay"), key=lambda t: t.order)
-    assert [(t.overlay_layer, t.overlay_order, len(t.clips)) for t in overlays] == [
-        ("above_main", None, 2), ("top", None, 1),
-    ]
 
 
 @pytest.mark.asyncio

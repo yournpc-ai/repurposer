@@ -34,6 +34,7 @@ from app.editing.schemas import (
     BlendMode,
     Clip,
     ClipSource,
+    CropBox,
     LayoutBox,
     MatteMode,
     ProgramObject,
@@ -241,6 +242,10 @@ VisualLayoutPreset = Literal[
     "pip_circle_tl",
     "pip_circle_br",
     "pip_circle_bl",
+    "pip_soft_tr",
+    "pip_soft_tl",
+    "pip_soft_br",
+    "pip_soft_bl",
     "split_left",
     "split_right",
     "split_top",
@@ -251,8 +256,8 @@ VisualLayoutPreset = Literal[
 
 class StageRevealArg(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["wipe_diagonal", "wipe_left", "wipe_right", "iris_open", "blinds", "fade", "slide_up"] = Field(
-        description="Declarative entrance/exit transition compiled deterministically onto this visual or program clip."
+    kind: Literal["wipe_diagonal", "wipe_left", "wipe_right", "iris_open", "blinds", "fade", "slide_up", "scale_pop"] = Field(
+        description="Declarative entrance/exit transition compiled deterministically onto this visual or program clip. 'scale_pop' animates snappy spring scale + opacity without touching mask (composes cleanly with pip_circle_*/pip_soft_* and masks)."
     )
     duration_seconds: float = Field(default=0.35, gt=0.05, le=3.0, allow_inf_nan=False)
     angle_deg: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False)
@@ -274,12 +279,13 @@ class SequenceSegmentArg(BaseModel):
     in_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False, description="Source in-point in seconds (video).")
     out_s: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Source out-point in seconds (video).")
     duration_s: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Explicit clip duration in seconds (for still images).")
-    scale: float = Field(default=1.0, ge=0.5, le=3.0, allow_inf_nan=False, description="Same-camera punch-in scale (e.g. 1.0 / 1.10 / 1.22); L1 auto-compensates eye-line Y.")
+    scale: float = Field(default=1.0, ge=0.5, le=3.0, allow_inf_nan=False, description="Same-camera punch-in scale (e.g. 1.0 / 1.14 / 1.26 for perceptible framing shifts); L1 auto-compensates eye-line Y.")
+    crop: CropBoxArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional normalized [0..1] source crop applied cleanly before scale/eye-line compensation (e.g. trim ceiling clutter or reframe head-and-shoulders).")
     speed: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False, description="Playback speed multiplier.")
     muted: bool = Field(default=False, description="Keep original speech/audio by default (false).")
     gain_db: float = Field(default=0.0, ge=-60.0, le=12.0, allow_inf_nan=False)
-    j_cut_s: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="J-Cut: start this segment's audio up to 5s before the visual cut.")
-    l_cut_s: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="L-Cut: trail this segment's audio up to 5s past the visual cut.")
+    j_cut_s: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="J-Cut across distinct camera/B-roll cuts: start this segment's audio up to 5s before the visual cut. Keep 0.0 on continuous single-camera same-speaker cuts (for single-camera talking-head J/L-cuts, offset overlay B-roll/program start/end by 0.2–0.4s across speech boundaries instead).")
+    l_cut_s: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="L-Cut across distinct camera/B-roll cuts: trail this segment's audio up to 5s past the visual cut. Keep 0.0 on continuous single-camera same-speaker cuts.")
     transition_in: SequenceTransitionArg | None = Field(default=None, description="Optional centered transition from the preceding segment.")
 
     @model_validator(mode="after")
@@ -293,8 +299,8 @@ class SetSequenceArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     segments: list[SequenceSegmentArg] = Field(min_length=1, max_length=64, description="Ordered kept footage segments packed gaplessly onto the main visual track.")
     snap_to_valleys: bool = Field(
-        default=False,
-        description="When true, guard video in_s/out_s against mid-word cuts using measured ASR word boundaries (45ms head / 70ms tail buffer).",
+        default=True,
+        description="When true (default), guard video in_s/out_s against mid-word cuts using measured ASR word boundaries (45ms head / 70ms tail buffer); no-op when a source has no word axis.",
     )
     start_seconds: float = Field(default=0.0, ge=0.0, allow_inf_nan=False, description="Timeline start offset in seconds (default 0.0).")
     replace_main: bool = Field(default=True, description="Replace existing main-track clips idempotently while keeping overlays, music, SFX, and subtitles.")
@@ -341,8 +347,8 @@ class InsertProgramArgs(ProgramArgs):
         description="Optional 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized [-1, 2], '25%', or '320px'. Mutually exclusive with non-zero rotate_x/rotate_y.",
     )
     clear_corner_pin: bool = Field(default=False, exclude_if=lambda v: not v)
-    enter: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative entrance reveal (wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
-    exit: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative exit reveal (wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
+    enter: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative entrance reveal (scale_pop, wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
+    exit: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative exit reveal (scale_pop, wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
 
     @model_validator(mode="after")
     def _check_program_3d(self):
@@ -405,6 +411,12 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     def check_source(self):
         if (self.source_id is None) == (self.asset_id is None):
             raise ValueError("Select exactly one asset_id or source_id.")
+        if self.match_clip_id is not None and (
+            self.box is not None or (self.layout_preset is not None and self.layout_preset != "fullscreen")
+        ):
+            raise ValueError(
+                "match_clip_id already locks full-frame geometry to the target clip; omit box and any PiP/split layout_preset."
+            )
         return self
 
     start_seconds: float | None = Field(None, ge=0, allow_inf_nan=False, description="Inclusive composition time. Offset 0.2–0.4s across speech boundaries on overlays for J/L-cut overlaps.")
@@ -413,9 +425,20 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     width_ratio: SkipJsonSchema[float] = Field(default=0.25, gt=0.05, le=1, allow_inf_nan=False)
     layout_preset: VisualLayoutPreset | None = Field(
         default=None,
-        description="Layout preset: fullscreen, pip_circle_tr/tl/br/bl (exact pixel square circle with head-shoulder crop & subtle ring), pip_top_right/left, pip_bottom_right/left, split_left/right/top/bottom, or custom.",
+        description="Layout preset: fullscreen, pip_circle_tr/tl/br/bl (exact pixel square circle with head-shoulder crop & subtle 2px ring; pass border_width=0 for borderless), pip_soft_tr/tl/br/bl (borderless radial-feathered circle blending organically into canvas), pip_top_right/left, pip_bottom_right/left, split_left/right/top/bottom, or custom. Span one continuous overlay clip across consecutive B-roll beats for flicker-free steady PiP; layer an extract_subject live cutout over a circular backdrop for break-frame PiP.",
     )
     box: CanvasBoxArg | None = Field(default=None, description="Canvas px or explicit '%' strings. Overrides layout_preset.")
+    match_clip_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Optional existing visual clip_id (e.g. a set_sequence A-roll segment) whose exact layout, crop, "
+            "scale/eye-line/flip/rotation transform, and fit='cover' this overlay inherits for 0px-jump in-place cutout swaps. "
+            "Use with full-frame (tight_crop=false) extract_subject cutouts; do not combine with box or PiP/split layout_preset."
+        ),
+    )
     fit: Literal["cover", "contain"] | None = None
     crop: CropBoxArg | None = Field(default=None, description="Optional normalized [0..1] source crop.")
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
@@ -452,8 +475,8 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     audio_trail_seconds: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="L-Cut on synced-audio video cuts: trail this clip's audio up to 5s past the visual cut.")
     playback_rate: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False)
     preserve_pitch: bool = True
-    enter: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative entrance reveal (wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
-    exit: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative exit reveal (wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
+    enter: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative entrance reveal (scale_pop, wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
+    exit: StageRevealArg | None = Field(default=None, exclude_if=lambda v: v is None, description="Optional declarative exit reveal (scale_pop, wipe_diagonal, wipe_left/right, iris_open, blinds, fade, slide_up).")
     mask: SkipJsonSchema[InlineMaskArg | None] = Field(default=None)
     motion_preset: MotionPresetId | None = Field(default=None, description=MOTION_PRESET_DESCRIPTION)
     motion_intensity: float = Field(default=1.0, ge=0.2, le=2.0, allow_inf_nan=False)
@@ -474,6 +497,17 @@ class UpdateVisualArgs(BaseModel):
     clip_id: str = Field(min_length=1, max_length=64)
     layout_preset: VisualLayoutPreset | None = None
     box: CanvasBoxArg | None = Field(default=None, description="Canvas px or explicit '%' strings. Overrides layout_preset.")
+    match_clip_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Optional existing visual clip_id (e.g. a set_sequence A-roll segment) whose exact layout, crop, "
+            "scale/eye-line/flip/rotation transform, and fit='cover' this overlay inherits for 0px-jump in-place cutout swaps. "
+            "Use with full-frame (tight_crop=false) extract_subject cutouts; do not combine with box or PiP/split layout_preset."
+        ),
+    )
     fit: Literal["cover", "contain"] | None = None
     crop: CropBoxArg | None = None
     clear_crop: bool = False
@@ -1546,7 +1580,7 @@ class EditAudioClipArgs(BaseModel):
 
 _TRANSITION_DESCRIPTION = (
     "Cut on rhythm with whip_pan, whip_pan_up, zoom_through, zoom_pull or glitch_slice. "
-    "Dissolve for mood with crossfade, luma_fade, dip_to_black, dip_to_white or film_flash. "
+    "Dissolve for mood with luma_fade, dip_to_black, dip_to_white, film_flash or crossfade (avoid alpha crossfade across talking-head faces or still-photo↔webcam cuts where it creates muddy ghosting; prefer hard cut + J/L-cut, luma_fade, wipe_reveal, zoom_through, or scale_pop). "
     "Reveal geometry with wipe_reveal, split_open or iris_focus. "
     "For a fade to black at the final cut, prefer dip_to_black over animating a black rectangle."
 )
@@ -1698,9 +1732,12 @@ class SetSubtitlesArgs(BaseModel):
         default=None,
         description=(
             "Optional curated subtitle preset (auto-adapts light/dark, freely overridable): "
-            "'clean' (borderless soft shadow), 'outline' (bold white + crisp dark stroke for busy footage), "
-            "'yellow_pop' (bold yellow + dark stroke), 'glass' (frosted backdrop-blur box), "
-            "'subtitle_box' (translucent dark bar), 'label_strip' (tight editorial strip)."
+            "'subtitle_box' (translucent dark bar — top contrast choice for live-action talking-head / mixed light-dark footage), "
+            "'glass' (frosted backdrop-blur box), "
+            "'outline' (bold white + crisp dark stroke for busy footage), "
+            "'yellow_pop' (bold yellow + dark stroke), "
+            "'label_strip' (tight editorial strip), "
+            "'clean' (borderless soft shadow — reserve for uniformly dark high-contrast stages)."
         ),
     )
     font_id: FontId | None = Field(
@@ -1977,17 +2014,17 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_sequence",
-        "Assemble a continuous primary footage storyline (talking-head cuts, interviews, Vlogs, documentary A-roll) onto the main visual track in one atomic call. Compiles kept source segments gaplessly with optional word-boundary breath guard (snap_to_valleys), automatic eye-line Y compensation on same-camera scale punch-ins, native J/L-cut overlaps (j_cut_s/l_cut_s), and cut transitions, returning an exact source_s -> timeline_s map for zero-math overlay alignment. Skip for pure 2D/3D/motion-graphics films without a continuous footage spine; layer evidence stages via insert_program, circular PiP/B-roll/cutouts via insert_visual, and captions via set_subtitles.",
+        "Assemble a continuous primary footage storyline (talking-head cuts, interviews, Vlogs, documentary A-roll) onto the main visual track in one atomic call. Compiles kept source segments gaplessly with word-boundary breath guard (snap_to_valleys=true default), per-segment crop + automatic eye-line Y compensation on same-camera scale punch-ins, cross-source J/L-cut overlaps (j_cut_s/l_cut_s), and cut transitions, returning an exact source_s -> timeline_s map for zero-math overlay alignment. Skip for pure 2D/3D/motion-graphics films without a continuous footage spine; layer side accents/evidence stages via insert_program, steady circular/soft-feathered PiP/B-roll/cutouts via insert_visual, and captions via set_subtitles.",
         SetSequenceArgs, "setSequence",
     ),
     _editor_tool(
         "insert_program",
-        "Create or replace a unified HTML/2D/3D stage clip in place — full-canvas scene stage or clickable local component (layout in px or '%', optional parent_clip_id, optional enter/exit declarative reveal). Supports auto-bound asset_ids and frame-synced video_slots / <div data-video-slot>. Pass a semantic clip_id to enable same-turn set_mask/set_transition/animate_object, or pass an existing clip_id / matching layer+window (±2f) to update in place. Offset start/end 0.2–0.4s across speech cuts for J/L-cut overlaps.",
+        "Create or replace a unified HTML/2D/3D stage clip in place — full-canvas living concept/evidence stage or bold local visual acting prop/component (layout in px or '%', optional parent_clip_id, optional enter/exit declarative reveal including scale_pop). Supports auto-bound asset_ids and frame-synced video_slots / <div data-video-slot>. Pass a semantic clip_id to enable same-turn set_mask/set_transition/animate_object, or pass an existing clip_id / matching layer+window (±2f) to update in place. Offset start/end 0.2–0.4s across speech cuts for J/L-cut overlaps.",
         TrackEdit[InsertProgramArgs], "insertProgram",
     ),
     _editor_tool(
         "insert_visual",
-        "Place a fixed project image or video snapshot on main/overlay/top layers (fullscreen, pip_circle_tr/tl/br/bl, pip/split/custom box, crop, borders/device_frame/glow, 3D rotate/corner_pin, optional enter/exit reveal, inline mask, motion_preset, color_grade, and J/L-cut audio_lead/trail_seconds on synced-audio video). Auto-defaults fit='contain', muted=true, and source_start=0.0 on extract_subject cutouts. Pass a semantic clip_id for same-turn set_mask/set_transition/animate_object.",
+        "Place a fixed project image or video snapshot on main/overlay/top layers (fullscreen, pip_circle_tr/tl/br/bl, pip_soft_tr/tl/br/bl radial-feathered blend, pip/split/custom box, match_clip_id for 0px-jump in-place cutout alignment inheriting set_sequence crop/scale/eye-line, crop, borders/device_frame/glow, 3D rotate/corner_pin, optional enter/exit reveal including scale_pop, inline mask, motion_preset, color_grade, and J/L-cut audio_lead/trail_seconds on synced-audio video). Auto-defaults fit='contain', muted=true, and source_start=0.0 on extract_subject cutouts (unless match_clip_id inherits fit='cover'). Pass a semantic clip_id for same-turn set_mask/set_transition/animate_object.",
         TrackEdit[InsertVisualArgs], "insertVisual",
     ),
     _editor_tool(
@@ -2578,6 +2615,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             args.clip_id is not None,
             args.layout_preset is not None,
             args.box is not None,
+            args.match_clip_id is not None,
             args.fit is not None,
             args.crop is not None,
             args.corner_radius is not None,
@@ -2669,6 +2707,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 preserve_pitch=args.preserve_pitch,
                 post_process_bypass=args.post_process_bypass,
                 clip_id=args.clip_id,
+                match_clip_id=args.match_clip_id,
+                has_motion_preset=args.motion_preset is not None,
             )
             if args.end_onset_index is not None and ops[-1].clip.range.end != _ticks(args.end_seconds, rate):
                 raise ValueError("The video source window must fit the indexed end frame.")
@@ -3389,7 +3429,7 @@ async def _resolve_onset_item(db, project, content, item, anchors):
     return item.model_copy(update=updates)
 
 
-async def _stage_track_items(db, project, content, items, identity):
+async def _stage_track_items(db, project, content, items, identity, warnings_out: list[dict[str, Any]] | None = None):
     candidate = content.model_copy(deep=True)
     settings = candidate.settings
     frame_clock = (settings.timebase, settings.fps.num, settings.fps.den)
@@ -3418,9 +3458,18 @@ async def _stage_track_items(db, project, content, items, identity):
         )
     for index, item in indexed_items:
         try:
-            item_ops, _, _ = await _track_item_ops(
+            item_ops, item_extra, _ = await _track_item_ops(
                 db, project, candidate, item, uuid5(identity, str(index)), sources,
             )
+            if warnings_out is not None and isinstance(item_extra, dict):
+                for key in ("still_warning", "crop_warning"):
+                    if msg := item_extra.get(key):
+                        warnings_out.append({
+                            "index": index,
+                            **({"clip_id": item_extra["clip_id"]} if item_extra.get("clip_id") else {}),
+                            "kind": key,
+                            "message": msg,
+                        })
             digests = {source.id: source.digest for source in sources.values()}
             for operation in item_ops:
                 if isinstance(operation, AddClip):
@@ -3851,7 +3900,10 @@ async def edit_clip(
                 raise RequestMismatch("The committed batch has no matching request receipt.")
             candidate = content_of(previous)
         else:
-            candidate = await _stage_track_items(db, project, content, args.items, identity)
+            batch_warnings: list[dict[str, Any]] = []
+            candidate = await _stage_track_items(db, project, content, args.items, identity, warnings_out=batch_warnings)
+            if batch_warnings:
+                extra["warnings"] = batch_warnings
     elif issubclass(tool.params_model, TrackEdit):
         args = await _resolve_onset_item(db, project, content, args, {})
         ops, extra, target = await _track_item_ops(
@@ -4368,12 +4420,14 @@ async def edit_clip(
                 # Automatic upper-third eye-line Y compensation when punching in on same camera.
                 eye_y = round(settings.height * 0.16 * (float(seg.scale) - 1.0), 2) if seg.scale > 1.0 else 0.0
                 tf = Transform(scale=float(seg.scale), y=eye_y)
+                seg_crop = CropBox(**seg.crop.model_dump()) if seg.crop is not None else None
                 if snap.kind == "video":
                     obj: VideoObject | ImageObject = VideoObject(
                         kind="video",
                         object_id=oid,
                         layout=full_canvas,
                         fit="cover",
+                        crop=seg_crop,
                         transform=tf,
                         muted=bool(seg.muted),
                         gain_db=float(seg.gain_db),
@@ -4386,6 +4440,7 @@ async def edit_clip(
                         object_id=oid,
                         layout=full_canvas,
                         fit="cover",
+                        crop=seg_crop,
                         transform=tf,
                     )
                 seg_start = cursor

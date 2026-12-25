@@ -139,13 +139,19 @@ def test_outline_preset_and_craft_skill_registration():
     assert TEXT_STYLE_PRESETS["outline"]["strokes"] == [{"color": "#0F0F12", "width": 3, "opacity": 0.92}]
     assert KARAOKE_ACTIVE_SCALE == 1.08
 
-    assert "feed-and-talking-head-craft" not in INTERNAL_CRAFT_SKILLS
-    assert "feed-and-talking-head-craft" not in SKILL_REGISTRY
-    assert "feed-talking-head" not in SKILL_REGISTRY
+    for retired in (
+        "feed-and-talking-head-craft",
+        "feed-talking-head",
+        "feed-performance-ad-craft",
+        "narration-and-evidence-craft",
+        "editorial-art-direction-craft",
+    ):
+        assert retired not in INTERNAL_CRAFT_SKILLS
+        assert retired not in SKILL_REGISTRY
     for new_skill_id in (
         "talking-head-craft",
-        "feed-performance-ad-craft",
-        "editorial-art-direction-craft",
+        "viral-storytelling-craft",
+        "visual-acting-and-spatial-craft",
     ):
         assert new_skill_id in INTERNAL_CRAFT_SKILLS
         assert new_skill_id in SKILL_REGISTRY
@@ -305,7 +311,7 @@ def test_viral_storytelling_craft_registered_and_projected_to_reviewer():
     product = "minimalist-product-ad"
     active = _reviewer_craft_skills([product, product, "viral-storytelling-craft", "not-a-builtin"])
     assert active.count(f"[{product}]") == active.count("[viral-storytelling-craft]") == 1
-    assert "60fps" in active and "Finish" in active and "narration-and-evidence-craft" in active
+    assert "60fps" in active and "Finish" in active and "talking-head-craft" in active
     assert "not-a-builtin" not in active
     all_skills = _reviewer_craft_skills(list(SKILL_REGISTRY))
     assert len(all_skills) <= 6000 and "[viral-storytelling-craft]" in all_skills

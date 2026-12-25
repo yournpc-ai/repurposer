@@ -329,3 +329,434 @@ async def test_style_frames_wysiwyg_subtitle_track_compiles_into_spec(monkeypatc
     assert sub["style"]["highlight_color"] == "#D9462B"
     assert len(sub["cues"]) == 1
     assert sub["cues"][0]["text"] == "Both can **imagine**—\n两者都能想象——"
+
+
+def test_pip_soft_and_pip_circle_border_controls_and_scale_pop_orthogonality():
+    content = _empty_content(1920, 1080)
+    sid = uuid4()
+
+    # 1. pip_soft_* produces borderless radial-feathered circle mask + portrait head-shoulder crop
+    soft_ops, _ = build_insert_visual_ops(
+        content,
+        source_id=sid,
+        source_kind="video",
+        source_digest="a" * 64,
+        source_meta={"width": 1080, "height": 1920},
+        source_duration_ticks=90_000 * 20,
+        identity="soft123456789000",
+        start_seconds=2.0,
+        end_seconds=10.0,
+        source_start_seconds=2.0,
+        source_end_seconds=10.0,
+        layout_preset="pip_soft_br",
+        layer="overlay",
+        clip_id="pip_soft_host",
+    )
+    soft_clip = soft_ops[-1].clip
+    assert soft_clip.object.layout.width == soft_clip.object.layout.height
+    assert soft_clip.object.frame is None
+    assert soft_clip.object.mask is not None
+    assert soft_clip.object.mask.shape == "circle"
+    assert soft_clip.object.mask.feather_px == pytest.approx(24.0)
+    assert soft_clip.object.mask.size == (0.84, 0.84)
+    assert soft_clip.object.crop is not None
+    assert soft_clip.object.crop.height == pytest.approx(0.68)
+
+    # 2. scale_pop enter/exit composes orthogonally on top of pip_soft_* without overwriting mask
+    popped = apply_stage_reveal(
+        content,
+        soft_clip,
+        enter={"kind": "scale_pop", "duration_seconds": 0.28},
+        exit_spec={"kind": "scale_pop", "duration_seconds": 0.22},
+    )
+    assert popped.object.mask is not None
+    assert popped.object.mask.shape == "circle"
+    assert popped.object.mask.feather_px == pytest.approx(24.0)
+    props = {a.property for a in popped.animations}
+    assert {"transform.scale", "opacity"} <= props
+    assert "mask.progress" not in props
+
+    # 3. pip_circle_* defaults to subtle 2px ring and respects explicit border_width=0
+    ring_ops, _ = build_insert_visual_ops(
+        content,
+        source_id=sid,
+        source_kind="video",
+        source_digest="a" * 64,
+        source_meta={"width": 1920, "height": 1080},
+        source_duration_ticks=90_000 * 20,
+        identity="ring123456789000",
+        start_seconds=0.0,
+        end_seconds=5.0,
+        source_start_seconds=0.0,
+        source_end_seconds=5.0,
+        layout_preset="pip_circle_tr",
+        layer="overlay",
+    )
+    assert ring_ops[-1].clip.object.frame.border_width == pytest.approx(2.0)
+
+    borderless_ops, _ = build_insert_visual_ops(
+        content,
+        source_id=sid,
+        source_kind="video",
+        source_digest="a" * 64,
+        source_meta={"width": 1920, "height": 1080},
+        source_duration_ticks=90_000 * 20,
+        identity="nobd123456789000",
+        start_seconds=0.0,
+        end_seconds=5.0,
+        source_start_seconds=0.0,
+        source_end_seconds=5.0,
+        layout_preset="pip_circle_tr",
+        border_width=0.0,
+        layer="overlay",
+    )
+    assert borderless_ops[-1].clip.object.frame.border_width == 0.0
+    assert borderless_ops[-1].clip.object.frame.border_color is None
+
+
+@pytest.mark.asyncio
+async def test_set_sequence_compiles_per_segment_crop_with_eyeline_punch_in():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from app.chat.editor import CropBoxArg, edit_clip
+
+    owner_id = uuid4()
+    project_id = uuid4()
+    comp_id = uuid4()
+    ver_id = uuid4()
+    sid = uuid4()
+    digest = "e" * 64
+    snap = SimpleNamespace(
+        id=sid,
+        owner_id=owner_id,
+        origin_project_id=project_id,
+        kind="video",
+        storage_key="projects/x/talk.mp4",
+        digest=digest,
+        duration_ticks=90_000 * 30,
+        meta={"words": []},
+    )
+    project = SimpleNamespace(id=project_id, user_id=owner_id, language="zh")
+    comp = SimpleNamespace(id=comp_id, origin_project_id=project_id, owner_id=owner_id, current_version_id=ver_id)
+    content = _empty_content(1080, 1920, fps=60)
+    dumped = content.model_dump(mode="json")
+    base_version = SimpleNamespace(
+        id=ver_id,
+        composition_id=comp_id,
+        version=1,
+        schema_version=dumped["schema_version"],
+        settings=dumped["settings"],
+        sources=dumped["sources"],
+        timeline=dumped["timeline"],
+        scenes=dumped["scenes"],
+        content_digest="f" * 64,
+        skill_provenance=None,
+        creative_state=None,
+    )
+
+    async def fake_get(model, obj_id, **_kw):
+        if obj_id == sid:
+            return snap
+        if obj_id == comp_id:
+            return comp
+        return None
+
+    db = SimpleNamespace(get=AsyncMock(side_effect=fake_get), scalar=AsyncMock(return_value=None))
+    captured: dict = {}
+
+    async def fake_apply(_db, *, content, **_kw):
+        captured["content"] = content
+        saved_dump = content.model_dump(mode="json")
+        return (
+            comp,
+            SimpleNamespace(
+                id=uuid4(),
+                composition_id=comp_id,
+                version=2,
+                schema_version=saved_dump["schema_version"],
+                settings=saved_dump["settings"],
+                sources=saved_dump["sources"],
+                timeline=saved_dump["timeline"],
+                scenes=saved_dump["scenes"],
+                content_digest="1" * 64,
+                skill_provenance=None,
+                creative_state=None,
+            ),
+            False,
+        )
+
+    args = SetSequenceArgs(
+        segments=[
+            SequenceSegmentArg(
+                clip_id="seg_clean",
+                source_id=sid,
+                in_s=0.0,
+                out_s=4.0,
+                scale=1.14,
+                crop=CropBoxArg(x=0.08, y=0.18, width=0.84, height=0.82),
+            )
+        ]
+    )
+    with (
+        patch("app.chat.editor.get_video_version", new=AsyncMock(return_value=(comp, base_version))),
+        patch("app.chat.editor.apply_composition_edits", new=AsyncMock(side_effect=fake_apply)),
+    ):
+        await edit_clip(
+            db,
+            name="set_sequence",
+            project=project,
+            opening_id=None,
+            conversation_id=uuid4(),
+            call_id="call_seq_crop",
+            base={
+                "composition_id": str(comp_id),
+                "composition_version_id": str(ver_id),
+                "content_digest": base_version.content_digest,
+            },
+            args=args,
+        )
+
+    saved_clip = captured["content"].timeline.tracks[0].clips[0]
+    assert saved_clip.clip_id == "seg_clean"
+    assert saved_clip.object.crop is not None
+    assert saved_clip.object.crop.y == pytest.approx(0.18)
+    assert saved_clip.object.crop.height == pytest.approx(0.82)
+    assert saved_clip.object.transform.scale == pytest.approx(1.14)
+    assert saved_clip.object.transform.y > 0.0
+
+
+def test_match_clip_id_inherits_exact_crop_scale_eyeline_and_overlay_layer():
+    from pydantic import ValidationError
+    from app.editing.schemas import CropBox, Track, Transform, VideoObject
+
+    content = _empty_content(1080, 1920, fps=60)
+    a_roll_clip = Clip(
+        clip_id="seq_seg_1",
+        range=TimeRange(start=0, end=DEFAULT_TIMEBASE * 10),
+        object=VideoObject(
+            kind="video",
+            object_id="obj_seq_1",
+            layout=LayoutBox(x=0.0, y=0.0, width=1080.0, height=1920.0),
+            fit="cover",
+            crop=CropBox(x=0.05, y=0.16, width=0.90, height=0.84),
+            transform=Transform(x=0.0, y=43.01, scale=1.14, flip_x=True, rotation=-1.5),
+        ),
+    )
+    content.timeline.tracks.append(
+        Track(track_id="trk_main", kind="visual", role="main", order=0, clips=[a_roll_clip])
+    )
+
+    ops, extra = build_insert_visual_ops(
+        content,
+        source_id=uuid4(),
+        source_kind="video",
+        source_digest="c" * 64,
+        source_meta={"width": 1080, "height": 1920, "origin": {"kind": "extract_subject"}},
+        source_duration_ticks=90_000 * 6,
+        identity="cutmatch12345678",
+        start_seconds=2.0,
+        end_seconds=5.0,
+        source_start_seconds=0.0,
+        source_end_seconds=3.0,
+        layout_preset="fullscreen",
+        layer="overlay",
+        match_clip_id="seq_seg_1",
+        clip_id="cutout_hero",
+    )
+    cut_clip = ops[-1].clip
+    assert cut_clip.clip_id == "cutout_hero"
+    # Stays on overlay track rather than colliding with main track
+    assert extra["track_id"] != "trk_main"
+    assert cut_clip.object.fit == "cover"
+    assert cut_clip.object.muted is True
+    assert cut_clip.object.crop is not None
+    assert cut_clip.object.crop.y == pytest.approx(0.16)
+    assert cut_clip.object.crop.height == pytest.approx(0.84)
+    assert cut_clip.object.transform.scale == pytest.approx(1.14)
+    assert cut_clip.object.transform.y == pytest.approx(43.01)
+    assert cut_clip.object.transform.flip_x is True
+    assert cut_clip.object.transform.rotation == pytest.approx(-1.5)
+
+    # Reject conflicting PiP preset or box alongside match_clip_id
+    with pytest.raises(ValidationError, match="match_clip_id"):
+        InsertVisualArgs(
+            source_id=uuid4(),
+            start_seconds=0.0,
+            end_seconds=3.0,
+            layout_preset="pip_soft_br",
+            match_clip_id="seq_seg_1",
+        )
+    with pytest.raises(ValueError, match="match_clip_id"):
+        build_insert_visual_ops(
+            content,
+            source_id=uuid4(),
+            source_kind="video",
+            source_digest="c" * 64,
+            source_meta={"width": 1080, "height": 1920},
+            source_duration_ticks=90_000 * 6,
+            identity="cutconflict12345",
+            start_seconds=0.0,
+            end_seconds=2.0,
+            source_start_seconds=0.0,
+            source_end_seconds=2.0,
+            layout_preset="pip_circle_tr",
+            match_clip_id="seq_seg_1",
+        )
+
+    with pytest.raises(ValueError, match="match_clip_id"):
+        build_insert_visual_ops(
+            content,
+            source_id=uuid4(),
+            source_kind="video",
+            source_digest="d" * 64,
+            source_meta={"width": 1080, "height": 1920},
+            source_duration_ticks=90_000 * 6,
+            identity="missingclip12345",
+            start_seconds=0.0,
+            end_seconds=2.0,
+            source_start_seconds=0.0,
+            source_end_seconds=2.0,
+            match_clip_id="nonexistent_clip",
+        )
+
+
+@pytest.mark.asyncio
+async def test_batch_insert_visual_surfaces_still_warning_in_warnings_out():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+    from app.chat.editor import _stage_track_items
+
+    sid = uuid4()
+    snap = SimpleNamespace(
+        id=sid,
+        kind="image",
+        digest="a" * 64,
+        duration_ticks=None,
+        meta={"width": 1920, "height": 1080},
+    )
+    content = _empty_content(1920, 1080, fps=60)
+    items = [
+        InsertVisualArgs(
+            clip_id="still_a",
+            source_id=sid,
+            start_seconds=0.0,
+            end_seconds=7.0,
+            layout_preset="fullscreen",
+        ),
+        InsertVisualArgs(
+            clip_id="still_b",
+            source_id=sid,
+            start_seconds=7.0,
+            end_seconds=14.0,
+            layout_preset="fullscreen",
+            motion_preset="ken_burns_in",
+        ),
+    ]
+    async def _fake_source(_db, _project, _args, sources):
+        sources[sid] = snap
+        return snap
+
+    warnings: list[dict] = []
+    with patch("app.chat.editor._track_insert_source", side_effect=_fake_source):
+        await _stage_track_items(
+            None,
+            SimpleNamespace(id=uuid4(), user_id=uuid4()),
+            content,
+            items,
+            uuid4(),
+            warnings_out=warnings,
+        )
+    assert len(warnings) == 1
+    assert warnings[0]["index"] == 0
+    assert warnings[0]["clip_id"] == "still_a"
+    assert warnings[0]["kind"] == "still_warning"
+
+
+def test_long_fullscreen_static_image_emits_nonblocking_still_warning():
+    content = _empty_content(1920, 1080, fps=60)
+    sid = uuid4()
+
+    _, warn_extra = build_insert_visual_ops(
+        content,
+        source_id=sid,
+        source_kind="image",
+        source_digest="a" * 64,
+        source_meta={"width": 1920, "height": 1080},
+        source_duration_ticks=None,
+        identity="stillwarn1234567",
+        start_seconds=0.0,
+        end_seconds=7.5,
+        layout_preset="fullscreen",
+        has_motion_preset=False,
+    )
+    assert "still_warning" in warn_extra
+    assert "7.5s" in warn_extra["still_warning"]
+
+    _, motion_extra = build_insert_visual_ops(
+        content,
+        source_id=sid,
+        source_kind="image",
+        source_digest="a" * 64,
+        source_meta={"width": 1920, "height": 1080},
+        source_duration_ticks=None,
+        identity="stillok123456789",
+        start_seconds=0.0,
+        end_seconds=7.5,
+        layout_preset="fullscreen",
+        has_motion_preset=True,
+    )
+    assert "still_warning" not in motion_extra
+
+    _, short_extra = build_insert_visual_ops(
+        content,
+        source_id=sid,
+        source_kind="image",
+        source_digest="a" * 64,
+        source_meta={"width": 1920, "height": 1080},
+        source_duration_ticks=None,
+        identity="stillshort123456",
+        start_seconds=0.0,
+        end_seconds=3.0,
+        layout_preset="fullscreen",
+        has_motion_preset=False,
+    )
+    assert "still_warning" not in short_extra
+
+
+def test_director_ledger_staging_mode_and_time_window_schema():
+    from app.models.schemas import DirectorLedger, SceneMaterialPlan
+
+    ledger = DirectorLedger(
+        rhythm_axis="Story x Emotion arc: hook shock -> mechanism clarity -> earned quiet breath.",
+        style_anchor="High-contrast editorial navy, warm paper, and clean live A-roll.",
+        scene_material_plan=[
+            SceneMaterialPlan(
+                scene="01 Hook Reversal",
+                time_window="0:00–0:06",
+                staging_mode="high_impact",
+                materials="In-place cutout swap onto deep navy backdrop with kinetic title behind shoulders.",
+                transition="Hard cut + 0.2s J-cut",
+            ),
+            SceneMaterialPlan(
+                scene="02 Mechanism",
+                time_window="0:06–0:24",
+                staging_mode="living_stage",
+                materials="Live animated D3 curve + continuous steady soft-feathered PiP.",
+            ),
+            SceneMaterialPlan(
+                scene="03 Sincere Close",
+                time_window="0:24–0:32",
+                staging_mode="quiet_breath",
+                materials="Clean unadorned close-up A-roll with high-contrast subtitle strip.",
+            ),
+        ],
+    )
+    assert [s.staging_mode for s in ledger.scene_material_plan] == [
+        "high_impact",
+        "living_stage",
+        "quiet_breath",
+    ]
+    assert ledger.scene_material_plan[0].time_window == "0:00–0:06"
+
+

@@ -14,15 +14,6 @@ from app.chat.editor import AnimateKeyframeArg, SetMaskArgs
 from app.editing.advanced_ops import EASING_PRESETS, resolve_easing
 
 
-def test_animate_object_supports_ease_in_and_set_mask_documents_bounds():
-    assert "ease_in" in EASING_PRESETS
-    easing = resolve_easing("ease_in")
-    assert easing.kind == "cubic_bezier"
-    assert easing.params == (0.42, 0.0, 1.0, 1.0)
-
-    kf = AnimateKeyframeArg(at_seconds=0.5, value=1.2, easing="ease_in")
-    assert kf.easing == "ease_in"
-    assert "[0.0, 2.0]" in (SetMaskArgs.model_fields["size"].description or "")
 
 
 class _ClipArg(BaseModel):

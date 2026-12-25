@@ -4,8 +4,6 @@ from uuid import uuid4
 import pytest
 
 from app.chat.editor import (
-    EditTextArgs,
-    InsertTextArgs,
     UpdateVisualArgs,
     _stage_program,
     _stage_track_items,
@@ -70,25 +68,6 @@ async def test_edit_visual_keeps_crop_in_source_units():
 
 
 @pytest.mark.asyncio
-async def test_text_boxes_share_units_on_creation_and_edit():
-    content = await _stage_track_items(None, None, valid_content(), [
-        InsertTextArgs(text="Card", box=MIXED, start_seconds=0, end_seconds=1),
-    ], uuid4())
-    title = next(c for t in content.timeline.tracks for c in t.clips
-                 if c.object.kind == "text" and c.range.start == 0)
-    assert title.object.layout == LayoutBox(x=-240, y=120, width=960, height=7.25)
-    updated = await _stage_track_items(None, None, content, [
-        EditTextArgs(scope="clip", clip_id=title.clip_id, box=CARD),
-    ], uuid4())
-    clips = {c.clip_id: c for t in updated.timeline.tracks for c in t.clips}
-    assert clips[title.clip_id].object.layout == LayoutBox(**CARD)
-    with pytest.raises(ValueError, match="never bare"):
-        await _stage_track_items(None, None, content, [
-            EditTextArgs(scope="clip", clip_id=title.clip_id, box=FRACTIONS),
-        ], uuid4())
-
-
-@pytest.mark.asyncio
 async def test_program_box_and_parent_survive_updates_and_validate_as_visual_clips(monkeypatch):
     async def audit(item):
         return {"sha256": sha256(item.source.encode()).hexdigest()}
@@ -128,6 +107,6 @@ async def test_program_box_and_parent_survive_updates_and_validate_as_visual_cli
     sibling = await stage(**timing, layout=right_box, label="Right Card")
     assert sibling.get("updated_in_place") is None
     assert sibling["clip_id"] != clip_id
-    program_clips = [c for t in content.timeline.tracks for c in t.clips if c.object.kind == "program"]
+    program_clips = [c for t in content.timeline.tracks for c in t.clips if c.object.kind == "program" and c.clip_id != "clp_title"]
     assert len(program_clips) == 2
     assert {c.clip_id for c in program_clips} == {clip_id, sibling["clip_id"]}

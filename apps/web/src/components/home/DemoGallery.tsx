@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 
-import { ChevronLeft, ChevronRight, Volume2, VolumeX } from "@/components/ui/icons"
+import { ChevronLeft, ChevronRight, LayoutGrid, Volume2, VolumeX } from "@/components/ui/icons"
 
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
@@ -9,50 +9,59 @@ import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 
 import { fetchShowcaseDemos, type Demo } from "@/lib/showcase"
 
-const categoryIds = ["holiday", "product-promo", "visual-craft", "ads-creator", "explainers", "vlog"]
-const discoverHiddenCategories = new Set(["holiday", "visual-craft", "vlog"])
+const categoryIds = ["creators", "product-ads", "motion-explainers"] as const
+type CategoryId = (typeof categoryIds)[number]
 
-const sectionOrder: Record<string, readonly string[]> = {
-  "holiday": ["year-in-review", "holiday-cards"],
-  "product-promo": ["beat-launch", "walkthrough", "brand-story"],
-  "visual-craft": ["motion-design", "visual-effects"],
-  "ads-creator": ["performance-ads", "visual-talks"],
-  "explainers": ["concepts", "data-stories"],
-  "vlog": ["travel", "fitness", "everyday"],
+const legacyCategoryMap: Record<string, CategoryId> = {
+  creators: "creators",
+  "ads-creator": "creators",
+  "visual-talks": "creators",
+  vlog: "creators",
+  travel: "creators",
+  everyday: "creators",
+  "product-ads": "product-ads",
+  "product-promo": "product-ads",
+  "beat-launch": "product-ads",
+  walkthrough: "product-ads",
+  "brand-story": "product-ads",
+  "performance-ads": "product-ads",
+  "motion-explainers": "motion-explainers",
+  explainers: "motion-explainers",
+  "visual-craft": "motion-explainers",
+  concepts: "motion-explainers",
+  "data-stories": "motion-explainers",
+  "motion-design": "motion-explainers",
+  "visual-effects": "motion-explainers",
+}
+
+function resolveCategory(demo: Demo): CategoryId | null {
+  if (demo.category && demo.category in legacyCategoryMap) {
+    return legacyCategoryMap[demo.category]
+  }
+  if (demo.section && demo.section in legacyCategoryMap) {
+    return legacyCategoryMap[demo.section]
+  }
+  return null
 }
 
 function buildFamilies(demos: Demo[]) {
   const featured = demos.filter((demo) => demo.featured !== false)
   const templates = demos.filter((demo) => Boolean(demo.templateId || demo.templateReference))
-  const categories = categoryIds.map((id) => ({ id, demos: demos.filter((demo) => demo.category === id) }))
-    .filter((category) => category.demos.length)
-  const discoverCategories = categories.filter((category) => !discoverHiddenCategories.has(category.id))
+  const categories = categoryIds
+    .map((id) => ({ id, demos: demos.filter((demo) => resolveCategory(demo) === id) }))
+    .filter((category) => category.demos.length > 0)
   const overview = featured.length
-    ? [{ id: "discover", demos: featured }, ...discoverCategories]
-    : (discoverCategories.length ? discoverCategories : categories)
+    ? [{ id: "discover", demos: featured }, ...categories]
+    : categories
 
   return [
     { id: "discover", sections: overview },
     { id: "templates", sections: templates.length ? [{ id: "templates", demos: templates }] : [] },
-    ...categories.map(({ id, demos: categoryDemos }) => {
-      const groups = new Map<string, Demo[]>()
-      for (const demo of categoryDemos) {
-        const group = groups.get(demo.section)
-        if (group) group.push(demo)
-        else groups.set(demo.section, [demo])
-      }
-      const order = sectionOrder[id] ?? []
-      const sorted = Array.from(groups, ([sectionId, items]) => ({ id: sectionId, demos: items })).sort((a, b) => {
-        const ia = order.indexOf(a.id)
-        const ib = order.indexOf(b.id)
-        if (ia !== -1 && ib !== -1) return ia - ib
-        if (ia !== -1) return -1
-        if (ib !== -1) return 1
-        return 0
-      })
-      return { id, sections: sorted }
-    }),
-  ].filter((family) => family.sections.length)
+    ...categories.map(({ id, demos: categoryDemos }) => ({
+      id,
+      sections: [{ id, demos: categoryDemos }],
+    })),
+  ].filter((family) => family.sections.length > 0)
 }
 
 const aspectClasses = {
@@ -152,7 +161,8 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
         onVolumeChange={(event) => setMuted(event.currentTarget.muted)}
       />
       {isTemplate && (
-        <span className="pointer-events-none absolute top-2 right-2 rounded bg-background/90 px-2 py-0.5 text-xs text-foreground">
+        <span className="pointer-events-none absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+          <LayoutGrid aria-hidden="true" className="size-3" />
           {t("recipes.shelf.template")}
         </span>
       )}
@@ -169,8 +179,8 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
           {action}
         </span>
       </button>
-      <div className="demo-preview__footer pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-2 pt-12 pr-2 pb-2 pl-3 text-media-foreground">
-        <span className="line-clamp-2 min-w-0 flex-1 text-xs leading-4 font-medium [overflow-wrap:anywhere]">
+      <div className="demo-preview__footer pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-2 pt-10 pr-2 pb-2 pl-3 text-media-foreground">
+        <span className="truncate min-w-0 flex-1 text-xs leading-4 font-medium">
           {styleTag}
         </span>
         <IconButton
@@ -358,47 +368,16 @@ export function DemoGallery({
   const [familyId, setFamilyId] = useState("discover")
   const family = families.find((f) => f.id === familyId) ?? families[0]
   const isOverview = family?.id === "discover"
-  const showSubnav = !!family && !isOverview && family.sections.length > 1
-  const [activeSub, setActiveSub] = useState<string | undefined>()
   const tabs = useRef<HTMLDivElement>(null)
-  const sections = useRef(new Map<string, HTMLElement>())
   const reposition = useRef(false)
 
-  // A family change while the tabs are pinned starts at its first shelf.
+  // A family change while the tabs are pinned starts at the top of the gallery.
   useLayoutEffect(() => {
     if (reposition.current) {
       tabs.current?.parentElement?.scrollIntoView({ block: "start", behavior: "instant" })
       reposition.current = false
     }
   }, [familyId])
-
-  useEffect(() => {
-    const el = scrollRef.current
-    const bar = tabs.current
-    if (!el || !bar || !showSubnav) return
-    const update = () => {
-      const edge = bar.getBoundingClientRect().bottom + 8
-      let active = family.sections[0].id
-      for (const sub of family.sections) {
-        const section = sections.current.get(sub.id)
-        if (section && section.getBoundingClientRect().top <= edge) active = sub.id
-      }
-      setActiveSub(active)
-    }
-    update()
-    el.addEventListener("scroll", update, { passive: true })
-    const resize = new ResizeObserver(() => {
-      // Leave enough room to pin the final section below both rows of tabs.
-      bar.parentElement?.style.setProperty("--demo-section-space", `${el.clientHeight - bar.offsetHeight}px`)
-      update()
-    })
-    resize.observe(el)
-    resize.observe(bar)
-    return () => {
-      el.removeEventListener("scroll", update)
-      resize.disconnect()
-    }
-  }, [family, scrollRef, showSubnav])
 
   function selectFamily(id: string) {
     const next = families.find((f) => f.id === id)
@@ -408,20 +387,6 @@ export function DemoGallery({
       (tabs.current?.getBoundingClientRect().top ?? Infinity) <=
         scrollRef.current.getBoundingClientRect().top + 1
     setFamilyId(id)
-    setActiveSub(next.sections[0]?.id)
-  }
-
-  function goTo(sub: string) {
-    const el = scrollRef.current
-    const bar = tabs.current
-    const section = sections.current.get(sub)
-    if (!el || !bar || !section) return
-    const top =
-      el.scrollTop + section.getBoundingClientRect().top - el.getBoundingClientRect().top - bar.offsetHeight
-    el.scrollTo({
-      top,
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-    })
   }
 
   if (loading) return <ShelfSkeleton />
@@ -450,58 +415,38 @@ export function DemoGallery({
           className="home-gallery-categories"
           value={family.id}
           aria-label={t("landing.showcase.types")}
-          options={families.map(({ id }) => ({ value: id, label: t(`recipes.shelf.tabs.${id}`) }))}
+          options={families.map(({ id }) => ({
+            value: id,
+            label: t(`recipes.shelf.tabs.${id}`),
+            ...(id === "templates" ? { icon: <LayoutGrid className="size-3.5" /> } : {}),
+          }))}
           onChange={selectFamily}
         />
-        {showSubnav && (
-          <nav
-            aria-label={t(`recipes.shelf.tabs.${family.id}`)}
-            className="flex max-w-full gap-1 overflow-x-auto"
-          >
-            {family.sections.map(({ id }) => (
-              <button
-                key={id}
-                type="button"
-                aria-current={activeSub === id ? "location" : undefined}
-                className="min-h-10 shrink-0 border-b-2 border-transparent px-3 text-[13px] leading-5 text-muted-foreground aria-[current=location]:border-foreground aria-[current=location]:text-foreground"
-                onClick={() => goTo(id)}
-              >
-                {t(`recipes.shelf.subs.${id}`)}
-              </button>
-            ))}
-          </nav>
-        )}
       </div>
       {family.sections.map(({ id, demos: sectionDemos }) => (
         <section
           aria-label={isOverview ? t(`recipes.shelf.tabs.${id}`) : undefined}
           key={`${family.id}/${id}`}
-          ref={(el) => {
-            if (el) sections.current.set(id, el)
-            else sections.current.delete(id)
-          }}
-          style={{
-            scrollMarginTop: "7rem",
-            minHeight:
-              showSubnav && id === family.sections.at(-1)?.id ? "var(--demo-section-space)" : undefined,
-          }}
-          className={showSubnav || (isOverview && id !== "discover") ? "pt-6 pb-2" : "pt-3 pb-2 md:pt-5"}
+          className={isOverview && id !== "discover" ? "pt-6 pb-2" : "pt-3 pb-2 md:pt-5"}
         >
           {isOverview && id !== "discover" && (
             <h2 className="mb-3 text-lg leading-6 font-semibold tracking-tight">
-              <button type="button" onClick={() => selectFamily(id)}
-                className="inline-flex items-center gap-1 rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+              <button
+                type="button"
+                onClick={() => selectFamily(id)}
+                className="inline-flex items-center gap-1 rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+              >
                 {t(`recipes.shelf.tabs.${id}`)}
                 <ChevronRight aria-hidden="true" className="size-4" />
               </button>
             </h2>
           )}
-          {showSubnav && (
-            <h2 className="mb-3 text-lg leading-6 font-semibold tracking-tight">
-              {t(`recipes.shelf.subs.${id}`)}
-            </h2>
-          )}
-          <DemoShelf demos={sectionDemos} overview={isOverview} twoRows={isOverview && id === "discover"} onSelect={onSelect} />
+          <DemoShelf
+            demos={sectionDemos}
+            overview={isOverview}
+            twoRows={isOverview && id === "discover"}
+            onSelect={onSelect}
+          />
         </section>
       ))}
     </section>

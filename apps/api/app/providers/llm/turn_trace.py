@@ -223,8 +223,71 @@ def _markdown(events):
     else:
         lines.append("No project snapshot observed.")
 
+    # Surface Story x Emotion director spine prominently so visual & audio reviews can inspect it at a glance.
+    loaded_skills: list[str] = []
+    for p in prompts:
+        for sid in (p.get("diagnostics") or {}).get("active_skills") or ():
+            if sid not in loaded_skills:
+                loaded_skills.append(str(sid))
+    proposal_dbg: dict[str, Any] | None = None
+    ledger_dbg: dict[str, Any] | None = None
+    for e in events:
+        if e.get("event") != "tool_span" or not e.get("ok"):
+            continue
+        dbg = e.get("debug") if isinstance(e.get("debug"), dict) else None
+        if not dbg:
+            continue
+        if e.get("tool_name") == "load_skill":
+            sids = dbg.get("skills") or ([dbg["skill"]] if dbg.get("skill") else [])
+            for sid in sids:
+                if str(sid) not in loaded_skills:
+                    loaded_skills.append(str(sid))
+        elif e.get("tool_name") == "submit_proposal":
+            proposal_dbg = dbg
+        elif e.get("tool_name") == "freeze_director_ledger":
+            ledger_dbg = dbg
+    fallback_ledger = next(
+        (
+            p["diagnostics"]["director_ledger"]
+            for p in reversed(prompts)
+            if isinstance((p.get("diagnostics") or {}).get("director_ledger"), dict)
+        ),
+        None,
+    )
+    if loaded_skills or proposal_dbg or ledger_dbg or fallback_ledger:
+        lines += ["", "## Story & Emotion (Director Spine)", ""]
+        if loaded_skills:
+            lines.append("- Active skills: " + ", ".join(loaded_skills))
+        if proposal_dbg:
+            lines.append(
+                f"- Proposal: {proposal_dbg.get('title') or '—'} "
+                f"(id={proposal_dbg.get('document_id') or '—'}, chars={proposal_dbg.get('content_chars', 0)}, "
+                f"frames={proposal_dbg.get('frame_count', 0)})"
+            )
+            if proposal_dbg.get("headings"):
+                lines.append("  - Outline: " + " | ".join(str(h) for h in proposal_dbg["headings"]))
+        active_ledger = ledger_dbg or fallback_ledger
+        if active_ledger:
+            lines.append(f"- Rhythm axis (Story × Emotion): {active_ledger.get('rhythm_axis') or '—'}")
+            lines.append(f"- Style anchor: {active_ledger.get('style_anchor') or '—'}")
+            scenes = active_ledger.get("scenes") if isinstance(active_ledger.get("scenes"), list) else []
+            if scenes:
+                lines.append(f"- Scenes ({len(scenes)}):")
+                for idx, sc in enumerate(scenes, 1):
+                    win = f"[{sc['time_window']}] " if sc.get("time_window") else ""
+                    mode = f" ({sc['staging_mode']})" if sc.get("staging_mode") else ""
+                    tr = f" → {sc['transition']}" if sc.get("transition") else ""
+                    lines.append(f"  {idx}. {win}{sc.get('scene', '—')}{mode}: {sc.get('materials', '—')}{tr}")
+            elif active_ledger.get("scene_count"):
+                modes = active_ledger.get("staging_modes") or []
+                lines.append(
+                    f"- Scenes: {active_ledger['scene_count']}"
+                    + (f" (modes={', '.join(str(m) for m in modes)})" if modes else "")
+                )
+
     lines += ["", "## Call flow", ""]
     previous = None
+    last_printed_ledger: dict[str, Any] | None = None
     for e in events:
         if e["event"] == "turn_summary":
             lines.append(f"- End: {e['outcome']} ({e['duration_ms']} ms)")
@@ -239,7 +302,14 @@ def _markdown(events):
             lines.append(f"  - {e['model']}: prompt_tokens={e['prompt_tokens']}, cached_tokens={e['cached_tokens']}"
                          f" ({e['duration_ms']} ms)" + (f" → {calls}" if calls else ""))
         elif e["event"] == "prompt_assembly" and e.get("diagnostics"):
-            lines.append(f"  - assembly_diagnostics: {json.dumps(e['diagnostics'], ensure_ascii=False)}")
+            diag_view = dict(e["diagnostics"])
+            cur_ledger = diag_view.get("director_ledger")
+            if isinstance(cur_ledger, dict):
+                if cur_ledger == last_printed_ledger:
+                    diag_view.pop("director_ledger", None)
+                else:
+                    last_printed_ledger = cur_ledger
+            lines.append(f"  - assembly_diagnostics: {json.dumps(diag_view, ensure_ascii=False)}")
         elif e["event"] == "tool_span":
             lines.append(f"  - {e['tool_name']} ({e['duration_ms']} ms): {'ok' if e['ok'] else 'failed'}")
             for key in ("produced_version", "produced_output_id", "debug", "sub_steps"):

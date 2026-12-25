@@ -340,6 +340,19 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             "The first delivery is blocked. Use the recorded defects and contact sheet to explain or repair "
             "the draft, then call export_video again after fixing (system handles confirmation automatically)."
         )
+    if (
+        selected
+        and not context.get("exported_this_opening")
+        and (verified_output_id := (facts.get("verified_outputs") or {}).get(selected["version_id"]))
+    ):
+        context["existing_verified_output"] = {
+            "output_id": verified_output_id,
+            "version_id": selected["version_id"],
+            "reuse_note": (
+                "A verified MP4 already exists for this exact version; calling export_video reuses and "
+                "delivers it immediately without re-rendering."
+            ),
+        }
     if confirmation:
         context["video_confirmation"] = confirmation
         if confirmation["action"] == "produce":
@@ -492,8 +505,32 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         post_cfg = selected.get("composition_post_process") if selected else None
         grade_cfg = selected.get("composition_color_grade") if selected else None
         obs_preview = context.get("observed_preview")
+        ledger_obj = creative_state.director_ledger if creative_state else None
+        active_skills = [
+            str(s)
+            for s in ((facts.get("working_context") or {}).get("active_skills") or ())
+            if s
+        ]
         assembly_diag = {
             "has_composition": substantive,
+            "has_director_ledger": ledger_obj is not None,
+            **({"active_skills": active_skills} if active_skills else {}),
+            **(
+                {
+                    "director_ledger": {
+                        "rhythm_axis": ledger_obj.rhythm_axis,
+                        "style_anchor": ledger_obj.style_anchor,
+                        "scene_count": len(ledger_obj.scene_material_plan),
+                        "staging_modes": [
+                            s.staging_mode
+                            for s in ledger_obj.scene_material_plan
+                            if s.staging_mode is not None
+                        ],
+                    }
+                }
+                if ledger_obj is not None
+                else {}
+            ),
             "color_grade_preset": grade_cfg.get("preset_id") if isinstance(grade_cfg, dict) else None,
             "has_color_grade": bool(grade_cfg),
             "has_post_process": bool(post_cfg),

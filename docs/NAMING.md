@@ -116,7 +116,7 @@
 
 **命名裁决**：Project 是 Chat/执行上下文，Composition 是影片身份，CompositionVersion 是内容版本，Timeline 是内部时间结构。选 Composition 表达实拍/图片/文字/图形/调整层/代码动效的时空组合，不同时引入 Sequence、Work / WorkDocument。用户面沿用影片名称、画面、字幕、版本；时间线初始化用 `configure_timeline`，按编辑语义选择原生 `insert_*` / `edit_*` / `set_*` 工具，提案用 `submit_proposal`，正式导出与独立封面绑定用 `export_video`。
 
-内置 Skill 以 `apps/api/app/skills/<skill-id>/SKILL.md` 为唯一注册源，由 frontmatter `metadata.visibility` 决定可见性：`public` 场景导演 Skill 进入前端选择器（`minimalist-product-ad`、`beat-vlog`、`christmas-cinema`、`reference-recreator`），`internal` 后台工艺包仅投影进模型 `available_skills` 供按需批量 `load_skill`（`narration-and-evidence-craft`、`talking-head-craft`、`feed-performance-ad-craft`、`editorial-art-direction-craft`、`data-visualization-craft`、`kinetic-typography-craft`、`montage-and-compositing-craft`、`viral-storytelling-craft`、`visual-acting-and-spatial-craft`）。面向用户严禁暴露内部 skill id 或英文工艺 slug。
+内置 Skill 以 `apps/api/app/skills/<skill-id>/SKILL.md` 为唯一注册源，由 frontmatter `metadata.visibility` 决定可见性：`public` 场景导演 Skill 进入前端选择器（`minimalist-product-ad`、`beat-vlog`、`reference-recreator`），`internal` 后台工艺包仅投影进模型 `available_skills` 供按需批量 `load_skill`（`talking-head-craft`、`visual-acting-and-spatial-craft`、`viral-storytelling-craft`、`data-visualization-craft`、`kinetic-typography-craft`、`montage-and-compositing-craft`）。面向用户严禁暴露内部 skill id 或英文工艺 slug。
 
 
 内容修订产生 CompositionVersion。历史交付和跨 Chat 引用钉住具体 Output 与版本。

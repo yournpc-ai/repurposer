@@ -85,42 +85,6 @@ def test_transition_allows_ken_burns_scale_keyframes_and_transforms():
     assert (w0["start_frame"], w0["cut_frame"], w0["end_frame"]) == (84, 90, 96)
 
 
-def test_insert_and_edit_text_support_custom_box_and_rotation():
-    from app.editing.edits import apply_op_in_place
-    from app.editing.revisions import edit_text_ops, insert_text_ops
-
-    settings = VersionSettings(width=1080, height=1920, fps=Fps(num=30, den=1), timebase=30)
-    content = CompositionContent(settings=settings, timeline=Timeline(tracks=[]))
-    ops, _ = insert_text_ops(
-        content,
-        text="用美剧的方式打开我的一日vlog",
-        start=0,
-        end=90,
-        clip_id="clp_txt_1",
-        object_id="obj_txt_1",
-        box=LayoutBox(x=162, y=153.6, width=756, height=230.4),
-        rotation=-6.0,
-    )
-    for op in ops:
-        apply_op_in_place(content, op, {})
-    clip = content.timeline.tracks[0].clips[0]
-    assert clip.object.layout.x == 162.0
-    assert clip.object.layout.y == 153.6
-    assert clip.object.transform.rotation == -6.0
-
-    eops, _ = edit_text_ops(
-        content,
-        scope="clip",
-        clip_id="clp_txt_1",
-        box=LayoutBox(x=108, y=1382.4, width=864, height=288),
-        rotation=4.5,
-    )
-    for op in eops:
-        apply_op_in_place(content, op, {})
-    updated = content.timeline.tracks[0].clips[0]
-    assert updated.object.layout.x == 108.0
-    assert updated.object.layout.y == 1382.4
-    assert updated.object.transform.rotation == 4.5
 
 
 def test_cross_track_visual_transition_validates_and_compiles():

@@ -181,7 +181,8 @@ def test_align_recording_hidden_without_audio_mention_and_honest_schema():
 
 def test_director_blueprint_contract_mentions_transitions_and_staging():
     doc_desc = DirectorDocument.model_fields["content"].description or ""
-    assert "视觉舞台" in doc_desc
+    assert "视觉态" in doc_desc
+    assert "故事推进 × 情绪弧线" in doc_desc
     assert "过渡" in doc_desc
     plan_trans = SceneMaterialPlan.model_fields["transition"].description or ""
     assert "J/L-cut" in plan_trans

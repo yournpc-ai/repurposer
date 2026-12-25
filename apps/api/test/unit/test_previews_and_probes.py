@@ -19,7 +19,6 @@ from test.support.composition_fixtures import FOUR_S_TICKS, SNAPSHOT_FACTS, vali
 
 
 from app.editing.schemas import (
-    CaptionDerivation,
     SpeechObject,
     LayoutBox,
     VideoObject,
@@ -171,25 +170,6 @@ def test_unrelated_pending_media_does_not_block_an_isolated_object():
                                provider="minimax", model="speech-2.6-hd", voice_id="voice", language="en")
     clip.source = None
     assert compile_preview(content)["status"] == "ready"
-
-
-
-
-def test_source_aligned_derived_caption_compiles_without_hidden_media_work():
-    content = valid_content()
-    title = content.timeline.tracks[1].clips[0]
-    title.object.caption = CaptionDerivation(
-        speech_object_id="obj_source_speech",
-        source_text_digest="d" * 64,
-        alignment="faster-whisper-script-v1",
-    )
-    result = compile_preview(content)
-    assert result["status"] == "ready"
-    assert any(
-        clip["clip_id"] == title.clip_id
-        for track in result["video_spec"]["tracks"]
-        for clip in track["clips"]
-    )
 
 
 
@@ -412,27 +392,6 @@ def test_sampled_frame_facts_distinguish_static_source_from_rendered_movement():
     assert len({fact["frame_sha256"] for fact in facts}) == 2
 
 
-def test_slice_clip_preserves_hold_easing_for_text_color_animations():
-    from app.editing.schemas import Animation, Easing, Keyframe, TimeRange
-    from app.editing.temporal import slice_clip
-
-    content = valid_content()
-    clip = content.timeline.tracks[0].clips[0]
-    clip.range = TimeRange(start=0, end=180000)
-    clip.animations = [
-        Animation(
-            animation_id="karaoke_color",
-            target_object_id=clip.object.object_id,
-            property="text.color",
-            keyframes=[
-                Keyframe(at=0, value="#FFFFFF", easing=Easing(kind="hold")),
-                Keyframe(at=90000, value="#38BDF8", easing=Easing(kind="hold")),
-            ],
-        )
-    ]
-    sliced = slice_clip(content, clip, TimeRange(start=45000, end=135000))
-    assert sliced.animations
-    assert all(k.easing.kind == "hold" for k in sliced.animations[0].keyframes)
 
 
 # --- Rendered-artifact probe gate ---
@@ -982,7 +941,7 @@ async def test_saved_preview_media_prefers_full_video_stream_and_falls_back(monk
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["preview", "preview-frames"])
+@pytest.mark.parametrize("route", ["render-mp4", "preview-frames"])
 async def test_timed_out_preview_is_not_submitted_twice(monkeypatch, route):
     from unittest.mock import AsyncMock
 

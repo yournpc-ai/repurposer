@@ -35,7 +35,6 @@ _BUILTIN_VIDEO_CAPABILITIES = {
     ),
     "data-visualization-craft": ("native_motion_graphics",),
     "kinetic-typography-craft": ("native_motion_graphics", "set_subtitles", "beat_led_typography"),
-    "christmas-cinema": ("native_motion_graphics", "set_subtitles", "beat_led_typography", "audio_profile"),
 }
 
 # Managed external CLI packs (like Shotcraft promo-video) are only activated on
@@ -46,7 +45,6 @@ _EXPLICIT_ONLY_BUILTIN_SKILLS = frozenset({"promo-video"})
 _LEGACY_INTERNAL_CRAFT_SKILLS = frozenset({
     "data-visualization-craft",
     "kinetic-typography-craft",
-    "christmas-cinema",
 })
 
 _VALID_VISIBILITIES = frozenset({"public", "internal", "explicit_only"})

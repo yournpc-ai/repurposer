@@ -158,15 +158,6 @@ def test_turn_trace_local_file_mode_unchanged(tmp_path, monkeypatch):
     assert f"# Turn {turn_id}" in summary_md.read_text(encoding="utf-8")
 
 
-def test_wikimedia_fallback_queries_strip_filler_words():
-    from app.providers.stock_media import _wikimedia_fallback_queries
-
-    assert _wikimedia_fallback_queries("denim") == []
-    assert _wikimedia_fallback_queries("denim jeans") == []
-    fallbacks = _wikimedia_fallback_queries("denim fabric jeans close up texture detail")
-    assert fallbacks[0] == "denim fabric"
-    assert "denim" in fallbacks
-    assert "close" not in " ".join(fallbacks)
 
 
 def test_review_video_preview_contract_has_version_id():

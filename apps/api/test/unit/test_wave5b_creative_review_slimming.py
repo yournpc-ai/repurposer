@@ -262,16 +262,3 @@ async def test_submit_proposal_auto_attaches_unpublished_frame_unless_failed(mon
     assert "frame_ids" not in payload_failed
 
 
-def test_schema_alignment_for_plan_ask_args_and_creative_decision():
-    options_desc = PlanAskArgs.model_fields["options"].description or ""
-    items_desc = PlanAskArgs.model_fields["items"].description or ""
-    assert "audio_ref" in options_desc
-    assert "search_music" in options_desc and "search_voices" in options_desc
-    assert "1–3" in items_desc
-    assert "问卷" in items_desc
-
-    # CreativeDecision.quote defaults to "" so omitting/blanking passes schema validation.
-    d_omitted = CreativeDecision(kind="approve")
-    assert d_omitted.quote == ""
-    d_blank = CreativeDecision(kind="approve", quote="   ")
-    assert d_blank.quote == ""

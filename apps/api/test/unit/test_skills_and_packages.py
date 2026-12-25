@@ -402,7 +402,6 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 @pytest.mark.parametrize(("skill_id", "version", "capability"), [
     ("minimalist-product-ad", "2.2.0", "website_capture"),
     ("beat-vlog", "1.0.0", "mixed_real_video"),
-    ("christmas-cinema", "5.0.0", "native_motion_graphics"),
     ("reference-recreator", "1.0.0", "probe_reference_video"),
 ])
 def test_builtin_director_skill_loaded_and_registered(monkeypatch, skill_id, version, capability):

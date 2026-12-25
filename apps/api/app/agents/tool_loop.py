@@ -673,8 +673,169 @@ LoopExecute = Callable[
 ]
 
 
+def _parse_observation_json(text: str | None) -> dict[str, Any]:
+    """Best-effort JSON dict extractor for ToolObservation.text (handles header-prefixed JSON reports)."""
+    if not isinstance(text, str):
+        return {}
+    stripped = text.lstrip()
+    if not stripped:
+        return {}
+    candidate = stripped if stripped.startswith("{") else ""
+    if not candidate:
+        idx = stripped.find("\n{")
+        if idx != -1:
+            candidate = stripped[idx + 1 :].lstrip()
+    if not candidate.startswith("{"):
+        return {}
+    try:
+        parsed = json.loads(candidate)
+    except (ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str, Any] | None:
     """Extract compact, high-signal debugging facts for turn traces without storing raw media/source."""
+    if name == "freeze_director_ledger" and params is not None:
+        scenes = []
+        for item in getattr(params, "scene_material_plan", None) or ():
+            scene_row = {
+                k: v
+                for k, v in (
+                    ("scene", getattr(item, "scene", None)),
+                    ("time_window", getattr(item, "time_window", None)),
+                    ("staging_mode", getattr(item, "staging_mode", None)),
+                    ("materials", getattr(item, "materials", None)),
+                    ("transition", getattr(item, "transition", None)),
+                )
+                if v is not None
+            }
+            if scene_row:
+                scenes.append(scene_row)
+        ref_summary = getattr(params, "reference_probe_summary", None)
+        return {
+            "rhythm_axis": getattr(params, "rhythm_axis", None),
+            "style_anchor": getattr(params, "style_anchor", None),
+            "scene_count": len(scenes),
+            "scenes": scenes,
+            **({"reference_probe_summary": ref_summary} if ref_summary else {}),
+        }
+    if name == "submit_proposal" and params is not None:
+        doc = getattr(params, "document", None)
+        content = str(getattr(doc, "content", "") or "").strip() if doc is not None else ""
+        headings = [
+            line.strip()
+            for line in content.splitlines()
+            if re.match(r"^#{1,4}\s+\S", line.strip())
+        ][:24]
+        subtitle = (getattr(doc, "subtitle", None) or "").strip() if doc is not None else ""
+        return {
+            **({"document_id": fields["document_id"]} if fields.get("document_id") else {}),
+            "title": getattr(doc, "title", None) if doc is not None else None,
+            **({"subtitle": subtitle} if subtitle else {}),
+            "review_scope": getattr(params, "review_scope", None),
+            "awaiting_approval": getattr(params, "awaiting_approval", None),
+            **({"frame_count": fields["frame_count"]} if fields.get("frame_count") is not None else {}),
+            "content_chars": len(content),
+            **({"headings": headings} if headings else {}),
+            **(
+                {"content_excerpt": content[:1600] + ("…" if len(content) > 1600 else "")}
+                if content
+                else {}
+            ),
+        }
+    if name == "review_video":
+        verdict = fields.get("verdict")
+        if verdict is None and not fields:
+            return None
+        def _compact_findings(rows: Any) -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for row in (rows or [])[:6]:
+                if not isinstance(row, dict):
+                    continue
+                item = {
+                    k: row[k]
+                    for k in ("time_seconds", "clip_id", "category", "observed")
+                    if row.get(k) is not None
+                }
+                if item:
+                    out.append(item)
+            return out
+
+        ev_scope = fields.get("evidence_scope") if isinstance(fields.get("evidence_scope"), dict) else {}
+        hard = _compact_findings(fields.get("hard_defects"))
+        upgrades = _compact_findings(fields.get("director_upgrades"))
+        return {
+            **({"scope": fields["scope"]} if fields.get("scope") else {}),
+            "verdict": verdict,
+            **({"summary": fields["summary"]} if fields.get("summary") else {}),
+            "hard_defect_count": len(fields.get("hard_defects") or ()),
+            "director_upgrade_count": len(fields.get("director_upgrades") or ()),
+            **({"hard_defects": hard} if hard else {}),
+            **({"director_upgrades": upgrades} if upgrades else {}),
+            **(
+                {"visual_evidence_mode": ev_scope["visual_evidence_mode"]}
+                if ev_scope.get("visual_evidence_mode")
+                else {}
+            ),
+            **(
+                {"audio_available_to_model": ev_scope["audio_available_to_model"]}
+                if ev_scope.get("audio_available_to_model") is not None
+                else {}
+            ),
+        }
+    if name == "insert_visual" and params is not None:
+        items = list(getattr(params, "items", None) or [params])
+        layouts = sorted({str(v) for it in items if (v := getattr(it, "layout_preset", None))})
+        motions = sorted({str(v) for it in items if (v := getattr(it, "motion_preset", None))})
+        transitions = sorted({
+            str(getattr(tr, "kind", tr))
+            for it in items
+            if (tr := getattr(it, "transition", None)) is not None
+        })
+        match_count = sum(1 for it in items if getattr(it, "match_clip_id", None))
+        warnings: list[str] = []
+        for k in ("still_warning", "crop_warning"):
+            if isinstance(fields.get(k), str) and fields[k]:
+                warnings.append(f"{k}: {fields[k]}")
+        if isinstance(fields.get("warnings"), list):
+            warnings.extend(str(w) for w in fields["warnings"] if w)
+        return {
+            "item_count": len(items),
+            **({"match_clip_count": match_count} if match_count else {}),
+            **({"layout_presets": layouts} if layouts else {}),
+            **({"motion_presets": motions} if motions else {}),
+            **({"transitions": transitions} if transitions else {}),
+            **({"warnings": warnings} if warnings else {}),
+        }
+    if name == "set_subtitles" and params is not None:
+        lines = getattr(params, "lines", None)
+        cues = getattr(params, "cues", None)
+        info_sub: dict[str, Any] = {}
+        if getattr(params, "clear", False):
+            info_sub["clear"] = True
+        if getattr(params, "preset_id", None):
+            info_sub["preset_id"] = str(params.preset_id)
+        if getattr(params, "render_mode", None):
+            info_sub["render_mode"] = str(params.render_mode)
+        if isinstance(lines, list):
+            info_sub["line_count"] = len(lines)
+        if isinstance(cues, list):
+            info_sub["cue_count"] = len(cues)
+        return info_sub or None
+    if name == "insert_audio" and params is not None:
+        items = list(getattr(params, "items", None) or [params])
+        roles = sorted({str(v) for it in items if (v := getattr(it, "role", None))})
+        gains = [float(g) for it in items if (g := getattr(it, "gain_db", None)) not in (None, 0, 0.0)]
+        aligned_count = sum(1 for it in items if getattr(it, "narration_alignment_id", None))
+        music_count = sum(1 for it in items if getattr(it, "music_id", None))
+        return {
+            "item_count": len(items),
+            **({"roles": roles} if roles else {}),
+            **({"aligned_count": aligned_count} if aligned_count else {}),
+            **({"music_count": music_count} if music_count else {}),
+            **({"nonzero_gain_dbs": gains} if gains else {}),
+        }
     if name in {"preview", "preview_range"}:
         diag = fields.get("diagnostics") if isinstance(fields.get("diagnostics"), dict) else {}
         av = diag.get("av_sync_deltas") if isinstance(diag.get("av_sync_deltas"), list) else []
@@ -784,8 +945,16 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
             "has_mask": any(getattr(it, "mask", None) is not None for it in items),
         }
     if name == "load_skill" and params is not None:
-        skill = getattr(params, "skill_id", None) or getattr(params, "slug", None) or getattr(params, "name", None)
-        return {"skill": str(skill)} if skill else None
+        raw_ids = getattr(params, "skill_ids", None)
+        single = getattr(params, "skill_id", None) or getattr(params, "slug", None) or getattr(params, "name", None)
+        if raw_ids:
+            merged = list(
+                dict.fromkeys([*([str(single)] if single else []), *(str(s) for s in raw_ids if s)])
+            )
+            if len(merged) > 1:
+                return {"skills": merged}
+            return {"skill": merged[0]} if merged else None
+        return {"skill": str(single)} if single else None
     if name == "insert_sfx" and params is not None:
         items = list(getattr(params, "items", None) or [params])
         custom_items = [i for i in items if getattr(i, "graph", None) is not None]
@@ -828,12 +997,7 @@ async def _execute_call(execute, *, iteration, call_id, name, params, speech, gr
     finally:
         observation = isinstance(outcome, ToolObservation)
         ok = error is None and (outcome is None or observation and outcome.ok)
-        fields = {}
-        if observation and outcome.text.lstrip().startswith("{"):
-            try:
-                fields = json.loads(outcome.text)
-            except (ValueError, RecursionError):
-                pass
+        fields = _parse_observation_json(outcome.text) if observation else {}
         if not ok and error is None:
             message = (outcome.user_error or outcome.text) if observation else getattr(outcome, "reason", outcome)
             error = {"type": type(outcome).__name__, "message": message}

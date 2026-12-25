@@ -869,3 +869,274 @@ async def test_desktop_cli_usage_preserves_live_context_watermark_and_normalizes
     assert usage.accrued["prompt_tokens"] == 67_256 + 884_346
     assert usage.accrued["completion_tokens"] == 77_136
     assert usage.accrued["cached_tokens"] == 884_346
+
+
+@pytest.mark.asyncio
+async def test_desktop_cli_bare_reply_repair_recovers_missing_submit_proposal():
+    """Parity with ToolLoopAgent: if the CLI exits with bare prose while validate_bare_reply
+    demands a missing tool call (e.g. rendered style frames without submit_proposal),
+    run_desktop_cli_loop issues 1 bounded repair round on the same session without leaking
+    unvalidated prose."""
+    from app.metering import bind_conversation_turn
+
+    class _SubmitArgs(BaseModel):
+        title: str = Field(..., min_length=1)
+
+    hub = DesktopRelayHub()
+    uid = uuid4()
+    conv_id = uuid4()
+    turn_id = uuid4()
+    proj_id = uuid4()
+    ws = _FakeWebSocket()
+    conn = hub.register(uid, ws)  # type: ignore[arg-type]
+
+    app = _make_mcp_app()
+    submit_tool = ChatTool(
+        name="submit_proposal",
+        description="Submit script and frames.",
+        params_model=_SubmitArgs,
+        terminal=False,
+    )
+    state = {"submitted": False}
+    streamed_deltas: list[str] = []
+    started_turns: list[dict] = []
+
+    def _validate_bare(_prose: str) -> str | None:
+        if not state["submitted"]:
+            return "正文和链接不会交付图片。请先调用 submit_proposal，再收口。"
+        return None
+
+    def _assembler(**_kw) -> RoundAssembly:
+        return RoundAssembly(
+            tools=[submit_tool],
+            system="SYS",
+            context="CTX",
+            validate_bare_reply=_validate_bare,
+            project_final=(lambda text, _final: text) if state["submitted"] else None,
+        )
+
+    async def _execute(name: str, params: BaseModel | None, _speech: str) -> ToolObservation:
+        assert name == "submit_proposal"
+        assert isinstance(params, _SubmitArgs)
+        state["submitted"] = True
+        return ToolObservation(ok=True, text='{"ok": true}')
+
+    async def on_send(msg: dict) -> None:
+        if msg.get("type") != "cli_turn_start":
+            return
+        started_turns.append(msg)
+        req_id = msg["requestId"]
+        turn_no = len(started_turns)
+
+        async def _drive() -> None:
+            if turn_no == 1:
+                conn.handle_message({"type": "cli_usage", "requestId": req_id, "inputTokens": 5000, "outputTokens": 400, "cachedTokens": 1000, "final": True})
+                conn.handle_message({"type": "cli_text_delta", "requestId": req_id, "text": "忘了调工具的草稿正文。"})
+                conn.handle_message({"type": "cli_turn_end", "requestId": req_id, "stopReason": "end_turn"})
+                return
+
+            # Repair turn: call submit_proposal via the SAME mcpPath, then output final prose.
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.post(
+                    msg["mcpPath"],
+                    headers={"Authorization": f"Bearer {msg['mcpToken']}"},
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": "submit_proposal", "arguments": {"title": "四步闭环"}},
+                    },
+                )
+                assert resp.status_code == 200
+                assert resp.json()["result"]["isError"] is False
+            conn.handle_message({"type": "cli_usage", "requestId": req_id, "inputTokens": 6000, "outputTokens": 250, "cachedTokens": 5000, "final": True})
+            conn.handle_message({"type": "cli_text_delta", "requestId": req_id, "text": "已附上 5 张关键帧与导演方案，确认后开剪。"})
+            conn.handle_message({"type": "cli_turn_end", "requestId": req_id, "stopReason": "end_turn"})
+
+        asyncio.create_task(_drive())
+
+    ws.on_send = on_send
+    binding = LocalLlmBinding(kind="cli", provider="agy", model="gemini-4-neon-high", user_id=uid)
+    with bind_chat_model(binding.full_id, user_id=uid):
+        with bind_conversation_turn(conversation_id=conv_id, turn_id=turn_id, project_id=proj_id) as usage:
+            res = await run_desktop_cli_loop(
+                _execute,
+                dialogue=[{"role": "user", "content": "出风格帧和编导稿"}],
+                tools=[submit_tool],
+                round_assembler=_assembler,
+                local_binding=binding,
+                conversation_id=conv_id,
+                project_id=proj_id,
+                relay_hub=hub,
+                on_delta=lambda d: streamed_deltas.append(d),
+            )
+
+    assert len(started_turns) == 2
+    assert started_turns[1]["conversationId"] == str(conv_id)
+    assert started_turns[1]["mcpToken"] == started_turns[0]["mcpToken"]
+    assert started_turns[1]["images"] == []
+    assert "<system-reminder>" in started_turns[1]["userPrompt"]
+    assert "submit_proposal" in started_turns[1]["userPrompt"]
+    assert state["submitted"] is True
+    assert res.calls == ["submit_proposal"]
+    assert res.prose == "已附上 5 张关键帧与导演方案，确认后开剪。"
+    # Pre-repair draft never leaked into on_delta.
+    assert "".join(streamed_deltas) == "已附上 5 张关键帧与导演方案，确认后开剪。"
+    assert "忘了调工具" not in "".join(streamed_deltas)
+    # Usage accrued cleanly across initial + repair sub-turns.
+    assert usage.accrued["prompt_tokens"] == 11_000
+    assert usage.accrued["completion_tokens"] == 650
+    assert usage.accrued["cached_tokens"] == 6_000
+
+
+@pytest.mark.asyncio
+async def test_desktop_cli_bare_reply_repair_is_strictly_bounded_to_one_attempt():
+    """If the repair round STILL fails validate_bare_reply, stop cleanly after 1 repair
+    attempt (2 total CLI turns) instead of looping."""
+    hub = DesktopRelayHub()
+    uid = uuid4()
+    conv_id = uuid4()
+    proj_id = uuid4()
+    ws = _FakeWebSocket()
+    conn = hub.register(uid, ws)  # type: ignore[arg-type]
+
+    started_turns: list[dict] = []
+    streamed_deltas: list[str] = []
+
+    async def on_send(msg: dict) -> None:
+        if msg.get("type") != "cli_turn_start":
+            return
+        started_turns.append(msg)
+        req_id = msg["requestId"]
+        turn_no = len(started_turns)
+        conn.handle_message({"type": "cli_text_delta", "requestId": req_id, "text": f"bare-{turn_no}"})
+        conn.handle_message({"type": "cli_turn_end", "requestId": req_id, "stopReason": "end_turn"})
+
+    ws.on_send = on_send
+    binding = LocalLlmBinding(kind="cli", provider="agy", model="gemini-4-neon-high", user_id=uid)
+    with bind_chat_model(binding.full_id, user_id=uid):
+        res = await run_desktop_cli_loop(
+            AsyncMock(),
+            dialogue=[{"role": "user", "content": "继续"}],
+            tools=[],
+            round_assembler=lambda **_kw: RoundAssembly(
+                tools=[],
+                system="SYS",
+                context="CTX",
+                validate_bare_reply=lambda _p: "Must call submit_proposal first.",
+            ),
+            local_binding=binding,
+            conversation_id=conv_id,
+            project_id=proj_id,
+            relay_hub=hub,
+            on_delta=lambda d: streamed_deltas.append(d),
+        )
+
+    assert len(started_turns) == 2
+    assert res.prose == "bare-2"
+    # Turn 1's rejected prose never leaked; only final turn 2 prose flushed after loop exit.
+    assert "".join(streamed_deltas) == "bare-2"
+    assert len(res.rejections) == 1
+    assert res.rejections[0].kind == "execute_guardrail"
+
+
+@pytest.mark.asyncio
+async def test_desktop_cli_turn_trace_preserves_story_emotion_ledger_and_tool_debug(tmp_path, monkeypatch):
+    """Desktop CLI runs must record full Story x Emotion debug spans (freeze_director_ledger,
+    insert_visual warnings, etc.) in turn trace JSONL and .summary.md rather than wiping strings >120 chars."""
+    from app.config import settings
+    from app.metering import bind_conversation_turn
+    from app.models.schemas import DirectorLedger
+
+    monkeypatch.setattr(settings, "llm_trace_path", str(tmp_path / "wire.jsonl"))
+    hub = DesktopRelayHub()
+    uid = uuid4()
+    conv_id = uuid4()
+    turn_id = uuid4()
+    proj_id = uuid4()
+    ws = _FakeWebSocket()
+    conn = hub.register(uid, ws)  # type: ignore[arg-type]
+
+    freeze_tool = ChatTool(
+        name="freeze_director_ledger",
+        description="Freeze Story x Emotion director ledger.",
+        params_model=DirectorLedger,
+        terminal=False,
+    )
+    long_axis = (
+        "故事主线从手机口播最常见的失误切入，前半段用冷峻克制的硬切与原位高对比换景制造强烈认知落差，"
+        "中段围绕工程闭环四步逐拍演活、用真实物理动效与清晰数据证据逐步推高情绪势能，尾段撤去所有重视觉特效"
+        "回到真诚自然的人味原片收束。整片严格服从故事推进与情绪弧线，杜绝无意义静态图幻灯片与淡灰漂浮蚊子字。"
+    )
+    assert len(long_axis) > 120
+
+    async def on_send(msg: dict) -> None:
+        if msg.get("type") != "cli_turn_start":
+            return
+        req_id = msg["requestId"]
+        token = msg["mcpToken"]
+        app = _make_mcp_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.post(
+                f"/api/v1/desktop/cli-mcp/{token}",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "freeze_director_ledger",
+                        "arguments": {
+                            "rhythm_axis": long_axis,
+                            "style_anchor": "高对比暗黑舞台 + 温暖人声原片呼吸",
+                            "scene_material_plan": [
+                                {
+                                    "scene": "开场破局",
+                                    "time_window": "0:00–0:08",
+                                    "staging_mode": "high_impact",
+                                    "materials": "原位抠像换黑幕，背后爆发大字。",
+                                    "transition": "hard_cut",
+                                }
+                            ],
+                        },
+                    },
+                },
+            )
+            assert r.status_code == 200 and not r.json()["result"]["isError"]
+        conn.handle_message({"type": "cli_text_delta", "requestId": req_id, "text": "已冻结故事与情绪主轴。"})
+        conn.handle_message({"type": "cli_turn_end", "requestId": req_id, "stopReason": "end_turn"})
+
+    ws.on_send = on_send
+
+    async def _execute(name, params, speech):
+        return ToolObservation(json.dumps({"status": "frozen"}))
+
+    binding = LocalLlmBinding(kind="cli", provider="agy", model="gemini-4-neon-high", user_id=uid)
+    with bind_chat_model(binding.full_id, user_id=uid):
+        with bind_conversation_turn(conversation_id=conv_id, turn_id=turn_id, project_id=proj_id):
+            res = await run_desktop_cli_loop(
+                _execute,
+                dialogue=[{"role": "user", "content": "开始制作"}],
+                tools=[freeze_tool],
+                round_assembler=lambda **_kw: RoundAssembly(tools=[freeze_tool], system="SYS", context="CTX"),
+                local_binding=binding,
+                conversation_id=conv_id,
+                project_id=proj_id,
+                relay_hub=hub,
+            )
+
+    assert res.calls == ["freeze_director_ledger"]
+    trace_path = tmp_path / "turns" / str(conv_id) / f"{turn_id}.jsonl"
+    events = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
+    span = next(e for e in events if e["event"] == "tool_span" and e["tool_name"] == "freeze_director_ledger")
+    # Compact args_summary truncates >120-char blobs, while debug preserves the full Story x Emotion spine verbatim.
+    assert span["args_summary"]["rhythm_axis"] == f"<{len(long_axis)} chars>"
+    assert span["debug"]["rhythm_axis"] == long_axis
+    assert span["debug"]["scenes"][0]["time_window"] == "0:00–0:08"
+    assert span["debug"]["scenes"][0]["staging_mode"] == "high_impact"
+
+    summary = trace_path.with_suffix(".summary.md").read_text(encoding="utf-8")
+    assert "## Story & Emotion (Director Spine)" in summary
+    assert long_axis in summary
+    assert "[0:00–0:08] 开场破局 (high_impact)" in summary

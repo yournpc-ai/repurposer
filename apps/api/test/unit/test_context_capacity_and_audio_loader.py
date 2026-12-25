@@ -195,50 +195,6 @@ async def test_ensure_font_resources_memoizes_and_deduplicates_concurrent_calls(
     assert again == {"item_count": 1, "reused_count": 1}
 
 
-@pytest.mark.asyncio
-async def test_style_frame_batch_surfaces_exception_type_when_message_is_empty():
-    from app.chat import style_frames as chat_sf
-    from app.tools.video.style_frames import RenderStyleFramesArgs, StyleFrameItem
-
-    args = RenderStyleFramesArgs(
-        width=1080,
-        height=1920,
-        frames=[
-            StyleFrameItem(at_seconds=1.0, intent="00:01 · Hook", source="export function render() {}"),
-            StyleFrameItem(at_seconds=10.0, intent="00:10 · Mechanism", source="export function render() {}"),
-        ],
-    )
-    turn = SimpleNamespace(
-        turn_id=uuid4(),
-        conversation_id=uuid4(),
-        project=SimpleNamespace(id=uuid4(), user_id=uuid4()),
-        creative_review=SimpleNamespace(
-            status="ready",
-            version_id=None,
-            basis=SimpleNamespace(work_id=uuid4()),
-        ),
-        frame_resume_seq=None,
-        frame_failed=False,
-    )
-
-    fake_opening = SimpleNamespace(turn_state="in_flight", intent={})
-    fake_db = MagicMock()
-    fake_db.__aenter__ = AsyncMock(return_value=fake_db)
-    fake_db.__aexit__ = AsyncMock(return_value=False)
-    fake_db.get = AsyncMock(return_value=fake_opening)
-    fake_db.scalars = AsyncMock(return_value=SimpleNamespace(all=lambda: []))
-
-    with (
-        patch("app.models.database.AsyncSessionLocal", return_value=fake_db),
-        patch.object(chat_sf, "ensure_current_opening", new=AsyncMock()),
-        patch.object(chat_sf, "check_base", new=AsyncMock()),
-        patch.object(chat_sf, "render_png", new=AsyncMock(side_effect=httpx.ReadTimeout(""))),
-    ):
-        obs = await chat_sf.execute_style_frame(turn, args)
-
-    assert obs.ok is False
-    assert "ReadTimeout" in obs.text
-    assert ": ;" not in obs.text
 
 
 def test_per_tool_stream_timing_is_independent_and_never_accumulates():

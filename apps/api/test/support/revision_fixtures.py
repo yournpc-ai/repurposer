@@ -67,17 +67,11 @@ def revision_content():
             "source": None,
             "animations": [],
             "object": {
-                "kind": "text",
+                "kind": "program",
                 "object_id": f"obj_{scene_id}_name",
-                "text": "Evidence-led value",
+                "source": "export function render(ctx) { ctx.root.textContent = 'Evidence-led value'; }",
+                "sha256": "e" * 64,
                 "layout": {"x": 153.6, "y": 432.0, "width": 1612.8, "height": 166.4},
-                "style": {
-                    "font_size": 104,
-                    "color": "#F8FAFC",
-                    "weight": 700,
-                    "align": "center",
-                    "line_height": 1.2,
-                },
             },
         }
 

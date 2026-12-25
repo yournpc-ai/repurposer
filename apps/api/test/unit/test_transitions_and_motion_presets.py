@@ -29,8 +29,6 @@ from app.editing.schemas import (
     LayoutBox,
     ProgramObject,
     SourceBinding,
-    TextObject,
-    TextStyle,
     TimeRange,
     Timeline,
     Track,
@@ -74,12 +72,12 @@ def _two_clip_content(kind: TransitionKind = "crossfade", clip_seconds: float = 
     txt_clip = Clip(
         clip_id="clp_txt",
         range=TimeRange(start=0, end=dur),
-        object=TextObject(
-            kind="text",
+        object=ProgramObject(
+            kind="program",
             object_id="obj_txt",
-            text="Flagship Launch",
+            source="export function render(ctx) { ctx.root.textContent = 'Flagship Launch'; }",
+            sha256="b" * 64,
             layout=LayoutBox(x=240, y=420, width=1440, height=160),
-            style=TextStyle(font_size=72, color="#FFFFFF", align="center", weight=800),
         ),
     )
     return CompositionContent(

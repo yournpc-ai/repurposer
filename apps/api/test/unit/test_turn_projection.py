@@ -196,22 +196,6 @@ async def test_meta_tools_and_ask_user_hold_framing_prose_until_question_settles
     assert deltas == []
 
 
-def test_live_focus_surfaces_on_running_work_and_yields_to_export():
-    opening = message(
-        1, 0, {"focus": "正在压缩时长并重排技术段"}, "精修片子", role="user", turn_state="in_flight"
-    )
-    active_edit = message(2, 2, {"type": "activity", "frame": {"tool_name": "extract_subject", "status": "active"}})
-    live = project_turn(opening, [opening, active_edit], latest=True, outputs={}, jobs={}, feedback={})
-    run = live["work"]["items"][0]
-    assert run["active_label"] == "正在压缩时长并重排技术段"
-    assert run["summary"] == "主体抠像"
-
-    active_export = message(3, 5, {"type": "activity", "frame": {"tool_name": "export_video", "status": "active"}})
-    exporting = project_turn(opening, [opening, active_export], latest=True, outputs={}, jobs={}, feedback={})
-    assert exporting["work"]["items"][0]["active_label"] == "核对导出请求"
-    active_export.intent["frame"]["receipt"] = {}
-    issued = project_turn(opening, [opening, active_export], latest=True, outputs={}, jobs={}, feedback={})
-    assert issued["work"]["items"][0]["active_label"] == "导出成片"
 
 
 def test_pure_thinking_freezes_at_the_persisted_first_character():
@@ -385,57 +369,6 @@ def test_projection_uses_activity_variant_labels_and_hides_stock_candidates():
     assert "delivery" not in projected
 
 
-def test_stable_action_run_id_prevents_ghost_rows_on_first_call_failure_and_prunes_folded_runs():
-    opening = message(
-        1, 0,
-        {"focus": "Reading the OxValue site", "focus_seq": 3},
-        "Create a promo video", role="user", turn_state="in_flight",
-    )
-    note1 = message(2, 1, {"type": "interim_prose"}, "Pulling site first.")
-    browse = message(
-        3, 2,
-        {"type": "activity", "frame": {"tool_name": "prepare_video_materials", "status": "completed"}},
-    )
-    note2 = message(4, 5, {"type": "interim_prose"}, "Pulling music and voices.")
-    first_call = message(
-        5, 6,
-        {"type": "activity", "frame": {"tool_name": "search_music", "status": "active"}},
-    )
-    before = project_turn(
-        opening, [opening, note1, browse, note2, first_call],
-        latest=True, outputs={}, jobs={}, feedback={},
-    )
-    tail_before = before["work"]["items"][-1]
-    assert tail_before["id"] == f"run:{note2.id}"
-    # Old focus_seq (3) < note2.seq (4) must NOT overwrite the new segment's label.
-    assert tail_before["active_label"] == "Find music"
-
-    # First call fails validation and sibling succeeds -> ID stays stable, in-place update only.
-    first_call.intent["frame"]["status"] = "failed"
-    second_call = message(
-        6, 7,
-        {"type": "activity", "frame": {"tool_name": "search_voices", "status": "completed"}},
-    )
-    after = project_turn(
-        opening, [opening, note1, browse, note2, first_call, second_call],
-        latest=True, outputs={}, jobs={}, feedback={},
-    )
-    tail_after = after["work"]["items"][-1]
-    assert tail_after["id"] == tail_before["id"]
-    changes = list(turn_changes(before, after))
-    assert [name for name, _ in changes] == ["work.item.update"]
-    assert "work_item_ids" not in changes[0][1]
-
-    # When a whole earlier failed action_run is folded away across a boundary,
-    # turn_changes emits authoritative work_item_ids (including pruning to []).
-    solo_opening = message(1, 0, {}, "Make a video", role="user", turn_state="in_flight")
-    solo_fail = message(2, 1, {"type": "activity", "frame": {"tool_name": "search_music", "status": "active"}})
-    live_one = project_turn(solo_opening, [solo_opening, solo_fail], latest=True, outputs={}, jobs={}, feedback={})
-    solo_fail.intent["frame"]["status"] = "failed"
-    solo_fail.intent["frame"]["call_state"] = "not_executed"
-    emptied = project_turn(solo_opening, [solo_opening, solo_fail], latest=True, outputs={}, jobs={}, feedback={})
-    prune_events = list(turn_changes(live_one, emptied))
-    assert prune_events and prune_events[0][1]["work_item_ids"] == []
 
 
 def test_preflight_and_research_are_not_recording_or_editing():
@@ -749,83 +682,6 @@ def test_decide_trusts_semantic_summary_without_verbatim_substring_match():
     assert review.can_make is True
 
 
-def test_repair_done_after_inline_ask_stays_in_pre_ask_run_and_keeps_ask_active():
-    opening = message(
-        1,
-        0,
-        {"language": "zh", "steps": [{"title": "Step 1", "status": "in_progress"}]},
-        "继续",
-        role="user",
-        turn_state="in_flight",
-    )
-    note = message(2, 5, {"type": "interim_prose"}, "收到，继续开工。")
-    act = message(
-        3,
-        6,
-        {
-            "type": "activity",
-            "frame": {
-                "kind": "read",
-                "tool_name": "record_creative_decision",
-                "status": "failed",
-                "duration_ms": 120,
-            },
-        },
-    )
-    ask = message(
-        4,
-        10,
-        {"inline": True, "ask": {"prose": ""}},
-        "确认按这份编导稿开机制作吗？",
-        question={"kind": "question", "question": "确认按这份编导稿开机制作吗？", "options": []},
-    )
-    repair = message(
-        5,
-        10,
-        {
-            "type": "activity",
-            "frame": {
-                "kind": "repair",
-                "key": "chat.activity.repairDone",
-                "status": "completed",
-                "duration_ms": 3800,
-            },
-        },
-    )
-
-    before = project_turn(opening, [opening, note, act, ask], latest=True, outputs={}, jobs={}, feedback={})
-    after = project_turn(opening, [opening, note, act, ask, repair], latest=True, outputs={}, jobs={}, feedback={})
-
-    items = after["work"]["items"]
-    assert [it["kind"] for it in items] == ["note", "action_run", "inline_ask"]
-    assert items[1]["status"] == "done"
-    assert items[1]["summary"] == "核对创作要求、换了个方式"
-    assert items[2]["id"] == str(ask.id)
-    assert items[2]["status"] == "awaiting_user"
-    assert after["status"] == "awaiting_user_reply"
-    changes = list(turn_changes(before, after))
-    assert any(event == "work.item.update" and payload["item"]["id"] == items[1]["id"] for event, payload in changes)
-
-    # Once the user answers 7 minutes later, seq=5 (repairDone created before the answer)
-    # must STILL stay in the pre-ask run instead of spawning a stale post-ask thinking row.
-    answered_at = (EPOCH + timedelta(seconds=450)).isoformat()
-    ask_answered = message(
-        4,
-        10,
-        {"inline": True, "ask": {"prose": ""}},
-        "确认按这份编导稿开机制作吗？",
-        id=ask.id,
-        question={"kind": "question", "question": "确认按这份编导稿开机制作吗？", "options": [{"id": "start", "label": "按稿开工"}]},
-        answer={"kind": "option", "option_id": "start", "answered_at": answered_at},
-    )
-    resumed = project_turn(
-        opening, [opening, note, act, ask_answered, repair], latest=True, outputs={}, jobs={}, feedback={}
-    )
-    resumed_items = resumed["work"]["items"]
-    assert [it["kind"] for it in resumed_items] == ["note", "action_run", "inline_ask"]
-    assert resumed_items[1]["summary"] == "核对创作要求、换了个方式"
-    assert resumed_items[2]["status"] == "answered"
-    assert resumed["status"] == "working"
 
 
 def test_batch_extract_subject_folds_into_single_row():

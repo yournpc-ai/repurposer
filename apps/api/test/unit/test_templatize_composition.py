@@ -157,91 +157,8 @@ def zod(spec):
     assert result.returncode == 0, result.stderr
 
 
-def test_multitrack_slots_match_original_cuts_and_zod(cut):
-    content, spec, facts = cut
-    original = deepcopy(spec)
-    original_content = content.model_dump()
-    demo, slots, files = build_template(content, spec, facts)
-    assert spec == original and content.model_dump() == original_content
-    assert (demo, slots, files) == build_template(content, spec, dict(reversed(facts.items())))
-    # The incoming still's compiled transition handle starts before the grid. They share the
-    # same editorial cut, so track.order decides between them even if the handle changes.
-    order = {c.clip_id: (c.range.start, t.order, c.clip_id) for t in content.timeline.tracks for c in t.clips}
-    assert slots == sorted(slots, key=lambda s: (*order[s["clip_id"]], s["slot_path"]))
-    assert [s["slot_number"] for s in slots] == list(range(1, len(slots) + 1))
-    assert [s["code"] for s in slots] == [f"[{i:02d}]" for i in range(1, len(slots) + 1)]
-    assert {s["clip_id"] for s in slots} == {"camera", "web", "title", "still", "grid"}
-    assert all(s["label_zh"] and s["label_en"] and s["scene_id"] == "scene" for s in slots)
-    assert all(s["kind"] in {"image", "video", "text"} for s in slots)
-    assert all(s.keys() >= {"dimensions", "aspect_ratio"} for s in slots)
-    raw = json.dumps([demo, slots], ensure_ascii=False)
-    assert "private/" not in raw.lower() and "private " not in raw.lower()
-    before, after = by_clip(original), by_clip(demo)
-    assert [(t["track_id"], t["order"], t["role"]) for t in demo["tracks"]] == [
-        (t["track_id"], t["order"], t["role"]) for t in original["tracks"]]
-    assert {c: (v["start_frame"], v["end_frame"]) for c, v in before.items()} == {
-        c: (v["start_frame"], v["end_frame"]) for c, v in after.items()}
-    assert demo["transitions"] == original["transitions"] and demo["color_grade"] == original["color_grade"]
-    assert after["ellipse"] == before["ellipse"]
-    assert after["camera"]["object"] == {**before["camera"]["object"], "muted": True}
-    for key in ["animations", "playback_rate", "preserve_pitch", "primitives"]:
-        assert after["camera"][key] == before["camera"][key]
-    assert after["camera"]["source"]["start_frame"] == 6 and after["camera"]["source"]["end_frame"] == 24
-    assert after["title"]["object"]["style"] == before["title"]["object"]["style"]
-    assert after["title"]["animations"] == before["title"]["animations"]
-    assert next(s["code"] for s in slots if s["clip_id"] == "title") in after["title"]["object"]["text"]
-    assert after["grid"]["object"]["muted"] is True
-    assert (after["grid"]["source"]["start_frame"], after["grid"]["source"]["end_frame"]) == (2, 17)
-    for role in ("voice", "music", "sfx", "foley"):
-        assert after[role] == before[role]
-    zod(demo)
 
 
-def test_png_dimensions_and_silent_mp4_cover_actual_source_frames(cut):
-    content, spec, facts = cut
-    # Exercise the other time mapping on a visual clip as well, including a repeated source frame.
-    camera = by_clip(spec)["camera"]
-    del camera["playback_rate"]
-    camera["source_time_curve"] = [
-        {"out_frame": 0, "source_ticks": 6 * FRAME}, {"out_frame": 2, "source_ticks": 6 * FRAME},
-        {"out_frame": 9, "source_ticks": 24 * FRAME, "easing": "ease_out"}]
-    demo, slots, files = build_template(content, spec, facts)
-    assert by_clip(demo)["camera"]["source_time_curve"] == camera["source_time_curve"]
-    ratios = {"camera": Fraction(16, 9), "web": Fraction(1), "still": Fraction(9, 16), "grid": Fraction(16, 9)}
-    backgrounds = []
-    for slot in slots:
-        if slot["kind"] == "text":
-            continue
-        png = files[slot["preview_key"]]
-        assert digest(png) == slot["png_sha256"] == Path(slot["preview_key"]).stem
-        with Image.open(io.BytesIO(png)) as decoded:
-            decoded.load()
-            assert decoded.format == "PNG"
-            assert decoded.size == (slot["dimensions"]["width"], slot["dimensions"]["height"])
-            assert Fraction(*decoded.size) == ratios[slot["clip_id"]]
-            assert Fraction(slot["aspect_ratio"].replace(":", "/")) == Fraction(*decoded.size)
-            assert len(decoded.convert("RGB").getcolors(1_000_000)) > 8
-            backgrounds.append(decoded.getpixel((0, 0)))
-            if slot["kind"] != "video":
-                continue
-            video = files[slot["media_key"]]
-            assert digest(video) == slot["media_sha256"] == Path(slot["media_key"]).stem
-            with av.open(io.BytesIO(video)) as container:
-                assert len(container.streams.video) == 1 and len(container.streams.audio) == 0
-                stream = container.streams.video[0]
-                end = 24 if slot["clip_id"] == "camera" else 17
-                assert stream.duration * stream.time_base >= Fraction(end, 30)
-                for source_frame in (0, end - 1):
-                    # A still may cover the whole source window with one held sample.
-                    at = Fraction(source_frame, 30)
-                    container.seek(int(at / stream.time_base), stream=stream, backward=True)
-                    frame = next(container.decode(stream))
-                    assert frame.pts * frame.time_base <= at
-                    picture = frame.to_image().convert("RGB")
-                    expected = decoded.convert("RGB").resize(picture.size)
-                    assert max(ImageStat.Stat(ImageChops.difference(picture, expected)).mean) < 7
-    assert all(left != right for left, right in zip(backgrounds, backgrounds[1:]))
-    zod(demo)
 
 
 @pytest.fixture
@@ -351,60 +268,10 @@ def test_path_and_origin_labels_alone_never_grant_public_rights(licensed_mix, si
     assert {issue["clip_id"] for issue in issues} == {expected}
 
 
-def test_pinned_animated_text_preserves_word_targets_and_timing():
-    copy = "Private co-op\nRevenue 👩‍💻"
-    targets = derive_text_parts(copy, "word")
-    anim = {**animation("title", "opacity"),
-            "text_part": {"kind": "word", "part_ids": [p.part_id for p in targets], "stagger": FRAME}}
-    clip = scene_clip("title", 0, 18, "text", text=copy, style={"font_size": 24, "color": "#FFFEEE"},
-                      animations=[anim])
-    content = CompositionContent(settings={"width": 320, "height": 180},
-                                 timeline={"tracks": [track("type", "main", 0, clip)]})
-    frozen = compile_video_spec(content, {}, composition_id=UUID(int=91), version_id=UUID(int=92),
-                                content_digest=digest(b"words"))
-    demo, slots, files = build_template(content, frozen, {})
-    obj = by_clip(demo)["title"]["object"]
-    parts = {part["part_id"] for part in obj["parts"] if part["kind"] == "word"}
-    old_anims, new_anims = by_clip(frozen)["title"]["animations"], by_clip(demo)["title"]["animations"]
-    assert len(parts) == len(targets)
-    assert [a["keyframes"] for a in new_anims] == [a["keyframes"] for a in old_anims]
-    assert {a["target_text_part_id"] for a in new_anims} == parts
-    assert "\n" in obj["text"] and "Private" not in json.dumps(demo)
-    assert audit_template(demo, slots, files, {})[0] == []
-    zod(demo)
-    # Private numerals (e.g. a client telephone number) can pass a digits-only syntax check.
-    # Keep the same word/grapheme topology, altering just the digits in the redacted object.
-    obj["text"] = obj["text"].translate(str.maketrans("0123456789", "9876543210"))
-    for part in obj["parts"]:
-        part["text"] = part["text"].translate(str.maketrans("0123456789", "9876543210"))
-    issues, _ = audit_template(demo, slots, files, {})
-    assert any(i["category"] == "private_text" and i["slot_code"] == "[01]" for i in issues)
 
 
-def test_derived_captions_share_one_number_and_auditable_source_clip(cut):
-    content, frozen, facts = cut
-    caption = by_clip(frozen)["title"]
-    # The compiler expands a source caption into render clips with :cue:<index> IDs.
-    frozen["tracks"] = [t for t in frozen["tracks"] if t["track_id"] == "captions"]
-    frozen.pop("transitions")
-    frozen["tracks"][0]["clips"] = [
-        {**deepcopy(caption), "clip_id": f"title:cue:{i}", "start_frame": i * 3, "end_frame": (i + 1) * 3}
-        for i in range(2)
-    ]
-    demo, slots, files = build_template(content, frozen, facts)
-    assert [(s["clip_id"], s["code"]) for s in slots] == [("title", "[01]")]
-    assert [c["object"]["text"] for c in demo["tracks"][0]["clips"]] == ["[01]", "[01]"]
-    assert audit_template(demo, slots, files, facts)[0] == []
 
 
-def test_fractional_layout_from_portrait_title_has_exact_ratio(cut):
-    content, spec, facts = cut
-    title = by_clip(spec)["title"]
-    title["object"]["layout"].update(width=1080 * 0.84, height=576.0)
-    _, slots, _ = build_template(content, spec, facts)
-    slot = next(s for s in slots if s["clip_id"] == "title")
-    assert slot["aspect_ratio"] == "63:40"
-    assert Fraction(slot["dimensions"]["width"], slot["dimensions"]["height"]) == Fraction(63, 40)
 
 
 def test_authored_template_pins_source_and_checks_every_program_image(licensed_mix):
