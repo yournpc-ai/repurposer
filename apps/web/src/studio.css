@@ -621,3 +621,78 @@ html[data-desktop="true"] .ui-as-start {
   padding: clamp(28px, 6svh, 56px) 0 12px;
 }
 
+/* Monochrome thin scrubber for Workbench video & audio stages. */
+.wb-seek {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.wb-seek:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.wb-seek:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.wb-seek::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--foreground) 0%,
+    var(--foreground) var(--played, 0%),
+    var(--border-strong) var(--played, 0%),
+    var(--border-strong) 100%
+  );
+}
+.wb-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -3.5px;
+  border-radius: 999px;
+  background: var(--foreground);
+  border: 0;
+  transition: transform 140ms var(--aui-ease);
+}
+.wb-seek:hover:not(:disabled)::-webkit-slider-thumb,
+.wb-seek:active:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.22);
+}
+.wb-seek::-moz-range-track {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+.wb-seek::-moz-range-progress {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--foreground);
+}
+.wb-seek::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--foreground);
+  transition: transform 140ms var(--aui-ease);
+}
+.wb-seek:hover:not(:disabled)::-moz-range-thumb,
+.wb-seek:active:not(:disabled)::-moz-range-thumb {
+  transform: scale(1.22);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-seek::-webkit-slider-thumb,
+  .wb-seek::-moz-range-thumb {
+    transition: none;
+  }
+}
+
+

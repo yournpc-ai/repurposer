@@ -13,7 +13,7 @@
 | Agent 与 Native Tools 长期产品合同 | [总合同](tasks/new-agent.md) |
 | 当前里程碑、排期与开放项 | [进度 §0](PROGRESS.md) |
 | 作品版本、编辑与渲染 | [Video Project](VIDEO_PROJECT.md)、[Video Editor](VIDEO_EDITOR.md)、[Renderer](RENDERING.md)、[引擎与创作规划](tasks/nextgen-video-engine-and-creation-plan.md) |
-| BGM、旁白、音效来源与落轨 | [声音合同](MUSIC_ARCHITECTURE.md) |
+| AI 原生配乐（ACE-Step 1.5 + 4-Stem DAW）、四总线 `vacuum_windows`、旁白与音效 | [声音与 DAW 架构](MUSIC_ARCHITECTURE.md) |
 | Chat 与媒体界面的通用设计系统 | [UI 规范](UI_GUIDELINES.md) |
 | 权限、费用、支付与数据库迁移 | [Billing](BILLING.md)、[支付](PAYMENTS.md)、[迁移](DATABASE_MIGRATIONS.md) |
 | 生产排障与部署验收 | [生产排障](PRODUCTION_DEBUGGING.md) |

@@ -10,6 +10,7 @@ import { IconButton } from "@/components/ui/icon-button-clean"
 import { Pagination } from "@/components/ui/pagination-clean"
 import { Select } from "@/components/ui/select-clean"
 import { TextField } from "@/components/ui/text-field-clean"
+import { VoiceCloneRecorderCard } from "@/components/ui/voice-recorder-clean"
 import { apiFetch } from "@/lib/api"
 import { usePresetPagination } from "./usePresetPagination"
 import { useOptionalWorkbench } from "./WorkbenchContext"
@@ -72,6 +73,7 @@ export default function VoiceLibraryPanel({
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [statusMessage, setStatusMessage] = useState("")
+  const [showRecorder, setShowRecorder] = useState(false)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const blobUrlsRef = useRef<Map<string, string>>(new Map())
@@ -257,6 +259,7 @@ export default function VoiceLibraryPanel({
   }
 
   function sourceBadgeLabel(kind: string): string {
+    if (kind === "qwen_clone") return t("voiceLibrary.sourceRecorded")
     if (kind === "minimax_clone") return t("voiceLibrary.sourceCloned")
     if (kind === "minimax_design") return t("voiceLibrary.sourceDesigned")
     return t("voiceLibrary.sourceStock")
@@ -324,6 +327,27 @@ export default function VoiceLibraryPanel({
               options={[{ value: "", label: t("visualGallery.all") }, ...categoryOptions]}
             />
           )}
+          <Button
+            size="sm"
+            variant={showRecorder ? "primary" : "secondary"}
+            icon={<Mic className="size-3.5" />}
+            onClick={() => setShowRecorder((prev) => !prev)}
+          >
+            {t("voiceLibrary.recordVoice")}
+          </Button>
+        </div>
+      )}
+
+      {showRecorder && (
+        <div className="px-3">
+          <VoiceCloneRecorderCard
+            compact
+            onCancel={() => setShowRecorder(false)}
+            onSaved={() => {
+              setShowRecorder(false)
+              setRetry((n) => n + 1)
+            }}
+          />
         </div>
       )}
 

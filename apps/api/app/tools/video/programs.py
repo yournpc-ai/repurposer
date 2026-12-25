@@ -6,11 +6,11 @@ from uuid import UUID
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import settings
 from app.editing.canvas import CanvasBoxArg
-from app.editing.schemas import BlendMode
+from app.editing.schemas import BlendMode, validate_template_vars_map
 
 
 class ProgramVideoSlotArg(BaseModel):
@@ -89,6 +89,11 @@ class ProgramArgs(BaseModel):
         exclude_if=lambda v: v is None,
         description="Named video snapshot slots mounted frame-exact as ctx.videos[name] ({url, width, height, source, currentTime}) and <div data-video-slot='name'> in HTML.",
     )
+    template_vars: dict[str, str] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional declarative text slots exposed read-only as ctx.vars[key] (max 32 keys, ASCII identifier keys, <=1000 chars each). Automatically extracted as swappable text slots when this composition is saved as a CompositionTemplate.",
+    )
     layer: Literal["main", "overlay", "above_main", "below_captions", "top"] | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
@@ -122,10 +127,17 @@ class ProgramArgs(BaseModel):
         "audio ({bpm, beats, onsets, words, rms(t?), speechActive(t?)}, clip-local); "
         "measureText(text, {font, size, weight, letterSpacing}) -> {width, height, ascent, descent}; "
         "rand(seed?), noise2D(x, y, seed?), spring(delaySec?, {stiffness, damping}?), mixColor(fromHex, toHex, p), keyframes(times, values, {ease}?), libs.motion (no live animate/RAF); "
-        "assets (URL map), assetMeta ({url, width, height, image}), models (ctx.models[id] = {url, scene, size, clone(targetSize)} for .glb snapshots from search_3d_models), videos (ctx.videos[name] = {url, width, height, source, currentTime}, auto-mounted into <div data-video-slot=\"name\">). "
+        "assets (URL map), assetMeta ({url, width, height, image}), models (ctx.models[id] = {url, scene, size, clone(targetSize)} for .glb snapshots from search_3d_models), videos (ctx.videos[name] = {url, width, height, source, currentTime}, auto-mounted into <div data-video-slot=\"name\">), vars (read-only ctx.vars[key] map from template_vars for zero-rewrite template copy). "
         "Build DOM unconditionally every render(ctx) call (cache heavy WebGL canvases in ctx.state and re-append to ctx.root). "
         "Real-Chrome smoke-tested on save (rejects blank/pitch-black <canvas>). No Math.random/Date/performance/fetch. Static imports: motion, roughjs (fixed integer seed), d3, three, three/tsl, three/webgpu, three/addons/*."
     ))
+
+    @field_validator("template_vars")
+    @classmethod
+    def _validate_template_vars(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is None:
+            return None
+        return validate_template_vars_map(value)
 
 
 async def audited_program(args: ProgramArgs) -> dict:
@@ -133,11 +145,14 @@ async def audited_program(args: ProgramArgs) -> dict:
     endpoint = settings.render_url.removesuffix("/render") + "/audit-program"
     from app.observability import trace_headers
 
+    body: dict[str, object] = {"source": args.source}
+    if args.template_vars:
+        body["template_vars"] = dict(args.template_vars)
     try:
         async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             response = await client.post(
                 endpoint,
-                json={"source": args.source},
+                json=body,
                 headers=trace_headers(),
             )
             if response.status_code == 422:

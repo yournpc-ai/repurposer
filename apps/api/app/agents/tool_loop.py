@@ -829,12 +829,58 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
         gains = [float(g) for it in items if (g := getattr(it, "gain_db", None)) not in (None, 0, 0.0)]
         aligned_count = sum(1 for it in items if getattr(it, "narration_alignment_id", None))
         music_count = sum(1 for it in items if getattr(it, "music_id", None))
+        sections = [str(v) for it in items if (v := getattr(it, "start_section", None))]
+        duck_modes = sorted({str(v) for it in items if (v := getattr(it, "duck_mode", None))})
+        vac_count = sum(len(getattr(it, "vacuum_windows", None) or ()) for it in items)
         return {
             "item_count": len(items),
             **({"roles": roles} if roles else {}),
             **({"aligned_count": aligned_count} if aligned_count else {}),
             **({"music_count": music_count} if music_count else {}),
+            **({"start_sections": sections} if sections else {}),
+            **({"duck_modes": duck_modes} if duck_modes else {}),
+            **({"vacuum_windows_count": vac_count} if vac_count else {}),
             **({"nonzero_gain_dbs": gains} if gains else {}),
+        }
+    if name == "edit_audio_clip" and params is not None:
+        items = list(getattr(params, "items", None) or [params])
+        clip_ids = [str(getattr(it, "clip_id", "")) for it in items if getattr(it, "clip_id", None)]
+        gains = [float(g) for it in items if (g := getattr(it, "gain_db", None)) is not None]
+        vac_count = sum(len(getattr(it, "vacuum_windows", None) or ()) for it in items)
+        fades = {
+            k: [float(v) for it in items if (v := getattr(it, k, None)) is not None]
+            for k in ("fade_in_seconds", "fade_out_seconds")
+        }
+        return {
+            "item_count": len(items),
+            **({"clip_ids": clip_ids[:8]} if clip_ids else {}),
+            **({"gain_dbs": gains} if gains else {}),
+            **({"duck_modes": sorted({str(v) for it in items if (v := getattr(it, "duck_mode", None))})} if any(getattr(it, "duck_mode", None) for it in items) else {}),
+            **({"vacuum_windows_count": vac_count} if vac_count else {}),
+            **({"fade_in_seconds": fades["fade_in_seconds"]} if fades["fade_in_seconds"] else {}),
+            **({"fade_out_seconds": fades["fade_out_seconds"]} if fades["fade_out_seconds"] else {}),
+        }
+    if name == "generate_music" and params is not None:
+        score_info = fields.get("score") if isinstance(fields.get("score"), dict) else {}
+        return {
+            "mode": getattr(params, "mode", None),
+            "bpm": score_info.get("bpm") or getattr(params, "bpm", None),
+            **({"keyscale": score_info.get("keyscale") or getattr(params, "keyscale", None)} if (score_info.get("keyscale") or getattr(params, "keyscale", None)) else {}),
+            "duration_seconds": fields.get("duration_seconds") or getattr(params, "duration_seconds", None),
+            **({"model": score_info.get("model")} if score_info.get("model") else {}),
+            **({"lufs": score_info.get("lufs")} if score_info.get("lufs") is not None else {}),
+            "acts_count": len(getattr(params, "acts", None) or ()),
+            "vacuum_windows_count": len(getattr(params, "vacuum_windows", None) or ()),
+            **({"stems_available": bool(fields.get("stems_available"))} if "stems_available" in fields else {}),
+        }
+    if name == "arrange_music" and params is not None:
+        return {
+            **({"music_id": fields.get("music_id") or getattr(params, "music_id", None)} if (fields.get("music_id") or getattr(params, "music_id", None)) else {}),
+            **({"clip_id": fields.get("replaced_clip_id") or getattr(params, "clip_id", None)} if (fields.get("replaced_clip_id") or getattr(params, "clip_id", None)) else {}),
+            "acts_count": len(getattr(params, "acts", None) or ()),
+            "vacuum_windows_count": len(getattr(params, "vacuum_windows", None) or ()),
+            **({"separated_now": bool(fields.get("separated_now"))} if "separated_now" in fields else {}),
+            **({"lufs": fields.get("lufs")} if fields.get("lufs") is not None else {}),
         }
     if name in {"preview", "preview_range"}:
         diag = fields.get("diagnostics") if isinstance(fields.get("diagnostics"), dict) else {}
@@ -869,6 +915,42 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
             info["ranges_count"] = len(params.ranges)
         if isinstance(diag.get("rhythm_summary"), dict):
             info["rhythm"] = diag["rhythm_summary"]
+        audio_health = diag.get("audio_health") if isinstance(diag.get("audio_health"), dict) else None
+        windows = fields.get("windows") if isinstance(fields.get("windows"), list) else []
+        first_audio = (
+            windows[0].get("audio")
+            if windows and isinstance(windows[0], dict) and isinstance(windows[0].get("audio"), dict)
+            else None
+        )
+        if audio_health or first_audio:
+            audio_dbg: dict[str, Any] = {}
+            if audio_health:
+                for k in ("dialogue_count", "music_count", "sfx_count", "sfx_per_10s", "vacuum_windows_count", "warnings"):
+                    if audio_health.get(k) not in (None, [], 0):
+                        audio_dbg[k] = audio_health[k]
+                if audio_health.get("music_clips"):
+                    audio_dbg["music_clips"] = audio_health["music_clips"]
+            if first_audio:
+                buses = first_audio.get("buses") if isinstance(first_audio.get("buses"), dict) else {}
+                bus_lufs = {
+                    b: round(float(v["integrated_lufs"]), 1)
+                    for b, v in buses.items()
+                    if isinstance(v, dict) and isinstance(v.get("integrated_lufs"), (int, float))
+                }
+                if bus_lufs:
+                    audio_dbg["bus_lufs"] = bus_lufs
+                masking = first_audio.get("masking") if isinstance(first_audio.get("masking"), list) else []
+                if masking:
+                    audio_dbg["masking_codes"] = [str(m.get("code")) for m in masking if isinstance(m, dict) and m.get("code")]
+                health = first_audio.get("health") if isinstance(first_audio.get("health"), dict) else {}
+                if health.get("bus_snr"):
+                    audio_dbg["bus_snr"] = health["bus_snr"]
+                if health.get("midband_clash_lu") is not None:
+                    audio_dbg["midband_clash_lu"] = health["midband_clash_lu"]
+                if health.get("vacuum_windows_measured"):
+                    audio_dbg["vacuum_windows_measured"] = health["vacuum_windows_measured"]
+            if audio_dbg:
+                info["audio_diagnostics"] = audio_dbg
         return info
     if name == "insert_program" and params is not None:
         items = list(getattr(params, "items", None) or [params])

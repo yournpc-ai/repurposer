@@ -1,3 +1,4 @@
+import { useHydrated } from "@tanstack/react-router"
 import {
   motion,
   useMotionValueEvent,
@@ -106,6 +107,7 @@ export function LandingV2Footer() {
   const { copy } = useLandingV2Copy()
   const create = useLandingCreate()
   const reduce = useReducedMotion()
+  const hydrated = useHydrated()
   const ctaRef = useRef<HTMLElement>(null)
 
   const { scrollYProgress } = useScroll({
@@ -129,6 +131,8 @@ export function LandingV2Footer() {
   )
 
   const company: Entry[] = [
+    { label: t("landing.footerItems.gallery"), href: "/gallery" },
+    { label: t("landing.footerItems.mcp"), href: "/mcp" },
     { label: t("landing.footerItems.changelog") },
     { label: t("landing.footerItems.terms"), href: LEGAL_LINKS.terms || undefined },
     { label: t("landing.footerItems.privacy"), href: LEGAL_LINKS.privacy || undefined },
@@ -149,7 +153,7 @@ export function LandingV2Footer() {
       {before}
       <span className="relative mx-[0.08em] inline-block px-[0.12em] py-0.5 align-baseline">
         {emphasis}
-        {withTransformBox && <TransformBoxOverlay progress={smoothProgress} reduce={reduce} />}
+        {withTransformBox && hydrated && <TransformBoxOverlay progress={smoothProgress} reduce={reduce} />}
       </span>
       {after}
     </>
@@ -175,24 +179,22 @@ export function LandingV2Footer() {
 
               {/* Dual-layer line: muted base matching Line 1 + left-to-right swept bright foreground + dragged transform box */}
               <span className="relative inline-block">
-                <span className="text-[var(--lv2-subtle)]">
+                <span className={reduce ? "text-foreground" : "text-[var(--lv2-subtle)]"}>
                   {renderLineTwoContent(true)}
                 </span>
 
-                <motion.span
-                  aria-hidden="true"
-                  style={
-                    reduce
-                      ? undefined
-                      : {
-                          WebkitMaskImage: sweepMask,
-                          maskImage: sweepMask,
-                        }
-                  }
-                  className="pointer-events-none absolute inset-0 z-10 text-foreground"
-                >
-                  {renderLineTwoContent(false)}
-                </motion.span>
+                {hydrated && !reduce && (
+                  <motion.span
+                    aria-hidden="true"
+                    style={{
+                      WebkitMaskImage: sweepMask,
+                      maskImage: sweepMask,
+                    }}
+                    className="pointer-events-none absolute inset-0 z-10 text-foreground"
+                  >
+                    {renderLineTwoContent(false)}
+                  </motion.span>
+                )}
               </span>
             </h2>
 

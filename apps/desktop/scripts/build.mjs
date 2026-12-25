@@ -24,8 +24,14 @@ await mkdir(out, { recursive: true })
 await Promise.all([
   build({ ...common, entryPoints: [join(root, "src/main/index.ts")], outfile: join(out, "main.cjs") }),
   build({ ...common, entryPoints: [join(root, "src/preload/index.ts")], outfile: join(out, "preload.cjs") }),
+  build({
+    ...common,
+    entryPoints: [join(root, "src/preload/recorderOverlay.ts")],
+    outfile: join(out, "recorderOverlayPreload.cjs"),
+  }),
 ])
 await copyFile(join(root, "src/main/offline.html"), join(out, "offline.html"))
+await copyFile(join(root, "src/main/recorder/overlay.html"), join(out, "recorderOverlay.html"))
 await copyFile(join(root, "src/main/assets/trayTemplate.png"), join(out, "trayTemplate.png"))
 await copyFile(join(root, "src/main/assets/trayTemplate@2x.png"), join(out, "trayTemplate@2x.png"))
 await copyFile(join(root, "../web/public/icon-32.png"), join(out, "tray.png"))

@@ -17,6 +17,8 @@ import {
   type DecisionKind,
 } from "@/components/ui/decision-card-clean"
 import { Dropzone, type DropzoneLabels, type UploadItem } from "@/components/ui/dropzone-clean"
+import { Mic } from "@/components/ui/icons"
+import { VoiceCloneRecorderCard, type ClonedVoiceResult } from "@/components/ui/voice-recorder-clean"
 import { uploadProjectAsset } from "@/lib/uploadAsset"
 import { VisualPreview } from "./video/VisualPreview"
 import type {
@@ -229,13 +231,27 @@ function OptionForm({
     [handleUploadedChange, isUploadQuestion, projectId, upload],
   )
 
+  const voiceRecorderWidget = useMemo(
+    () =>
+      decisionKind === "voice" && onFreeform && !freeformDisabled ? (
+        <VoiceQuestionRecorder
+          onVoiceRecorded={(voice) => {
+            onFreeform(
+              t("voiceRecorder.useRecordedInstruction", { name: voice.name, id: voice.id }),
+            )
+          }}
+        />
+      ) : undefined,
+    [decisionKind, freeformDisabled, onFreeform, t],
+  )
+
   const decisions = useMemo<Decision[]>(
     () => [
       {
         id: "single-question",
         question,
         kind: decisionKind,
-        content: uploadWidget,
+        content: uploadWidget ?? voiceRecorderWidget,
         customReady: isUploadQuestion && uploadedIds.length > 0 && !isUploading,
         onCustomSubmit: isUploadQuestion
           ? (draftText: string) => {
@@ -266,6 +282,7 @@ function OptionForm({
       question,
       recommendedId,
       uploadWidget,
+      voiceRecorderWidget,
       uploadedIds,
     ],
   )
@@ -307,7 +324,41 @@ function OptionForm({
   )
 }
 
+function VoiceQuestionRecorder({
+  onVoiceRecorded,
+}: {
+  onVoiceRecorded: (voice: ClonedVoiceResult) => void
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  if (!open) {
+    return (
+      <div className="flex justify-start pt-0.5">
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+          onClick={() => setOpen(true)}
+        >
+          <Mic className="size-3.5 text-muted-foreground" />
+          <span>{t("voiceRecorder.recordInlineTrigger")}</span>
+        </button>
+      </div>
+    )
+  }
+  return (
+    <VoiceCloneRecorderCard
+      compact
+      onCancel={() => setOpen(false)}
+      onSaved={(voice) => {
+        setOpen(false)
+        onVoiceRecorded(voice)
+      }}
+    />
+  )
+}
+
 function QuestionGroupForm(props: OptionDockProps) {
+  const { t } = useTranslation()
   const items = props.items ?? []
   const answers = props.groupAnswers ?? []
   const labels = useDecisionLabels(props.bailLabel)
@@ -363,6 +414,21 @@ function QuestionGroupForm(props: OptionDockProps) {
               }}
               onUploadedChange={(ids, uploading) => handleSlotUploadChange(item.slot, ids, uploading)}
             />
+          ) : kind === "voice" && item.allow_freeform !== false && !props.freeformDisabled ? (
+            <VoiceQuestionRecorder
+              key={`voice-rec-${item.slot}`}
+              onVoiceRecorded={(voice) => {
+                const text = t("voiceRecorder.useRecordedInstruction", {
+                  name: voice.name,
+                  id: voice.id,
+                })
+                const next = [
+                  ...answersRef.current.filter((entry) => entry.slot !== item.slot),
+                  { slot: item.slot, kind: "freeform" as const, text },
+                ]
+                props.onGroupAnswersChange?.(next)
+              }}
+            />
           ) : undefined,
           allowOwn: item.allow_freeform !== false && !props.freeformDisabled,
           options: (item.options ?? []).map((option) => ({
@@ -374,7 +440,7 @@ function QuestionGroupForm(props: OptionDockProps) {
           })),
         }
       }),
-    [handleSlotUploadChange, items, props.freeformDisabled, props.projectId, props.question],
+    [handleSlotUploadChange, items, props.freeformDisabled, props.onGroupAnswersChange, props.projectId, props.question, t],
   )
 
   const answerMap = useMemo<Record<string, DecisionAnswer | undefined>>(() => {

@@ -182,6 +182,14 @@ const MEDIA_MODEL_PROFILES: Record<string, MediaProfile> = {
     quality: 5,
     cost: 4,
   },
+  "ace-step-1.5": {
+    icon: "M",
+    descKey: "composer.modelPicker.mediaModels.aceStep15.desc",
+    captionKey: "composer.modelPicker.mediaModels.aceStep15.caption",
+    speed: 4,
+    quality: 5,
+    cost: 1.5,
+  },
   "minimal-underscore-v3": {
     icon: "M",
     descKey: "composer.modelPicker.mediaModels.minimalUnderscoreV3.desc",
@@ -205,6 +213,14 @@ const MEDIA_MODEL_PROFILES: Record<string, MediaProfile> = {
     speed: 3.5,
     quality: 4.5,
     cost: 2.5,
+  },
+  "qwen3-tts-1.7b": {
+    icon: "Q",
+    descKey: "composer.modelPicker.mediaModels.qwen3Tts17b.desc",
+    captionKey: "composer.modelPicker.mediaModels.qwen3Tts17b.caption",
+    speed: 4.5,
+    quality: 4.8,
+    cost: 0.5,
   },
   "speech-2.8-turbo": {
     icon: "N",

@@ -37,6 +37,11 @@ class CreateTemplateRequest(BaseModel):
     preview_video_url: str | None = Field(default=None, max_length=512)
     visibility: Literal["private", "public"] = "private"
     include_public_sample_copy: bool = False
+    duration_sync_slot: str | None = Field(
+        default=None,
+        max_length=80,
+        description="Optional VideoObject slot (clip_id, slot code, or source_group) whose bound user video duration automatically stretches/shrinks wrapper shell clips on instantiation.",
+    )
 
 
 class TemplateSummary(BaseModel):
@@ -48,6 +53,7 @@ class TemplateSummary(BaseModel):
     category: str | None = None
     aspect: str
     duration_seconds: float
+    duration_sync_slot: str | None = None
     poster_url: str | None = None
     preview_video_url: str | None = None
     visibility: str
@@ -86,6 +92,7 @@ def _summary_of(row: CompositionTemplate, owner_id: UUID) -> TemplateSummary:
         category=row.category,
         aspect=row.aspect,
         duration_seconds=row.duration_seconds,
+        duration_sync_slot=bp.get("duration_sync_slot"),
         poster_url=row.poster_url,
         preview_video_url=row.preview_video_url,
         visibility=row.visibility,

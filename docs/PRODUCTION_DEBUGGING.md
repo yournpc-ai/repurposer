@@ -18,7 +18,7 @@
 | SSH 别名 / 账号 | `ssh sabma`（登录用户 `xym`，非管理员，在 `docker-users` 组） |
 | 远端项目目录 | `C:\Users\xym\repurposer`（分支 `main`，需保持 `git config core.autocrlf false`） |
 | 数据库名 | `rookie`（Postgres 18，容器 `repurposer-db-1`） |
-| 容器栈（7 个） | `db`、`api`、`worker`、`render`、`web`（主 `docker-compose.yml`）+ `gateway`、`cloudflared`（远端未追踪的 `docker-compose.override.yml` 与 `deploy/`） |
+| 容器栈（7 + 2 GPU） | `db`、`api`、`worker`、`render`、`web`（主 `docker-compose.yml`）+ `gateway`、`cloudflared`（远端 `docker-compose.override.yml` 与 `deploy/`）+ 可选 GPU Sidecar `music-gen`（内网 `http://music-gen:8001`，挂 `rookie_music_models`）与 `voice-gen`（内网 `http://voice-gen:8002`，挂 `rookie_tts_models`），均零宿主机端口暴露 |
 
 > **旧环境已退役**：原 `volc-ide`（`45.78.199.72` / `repurposer.yournpc.ai` / 库名 `repurposer`）已下线，文档中所有命令均以 `sabma` 为准。
 
@@ -125,6 +125,13 @@ ssh sabma "docker inspect repurposer-api-1 --format \"{{range .Config.Env}}{{pri
 ssh sabma "docker exec repurposer-render-1 node -e \"fetch('http://127.0.0.1:3001/health').then(r=>r.text()).then(console.log)\""
 ```
 
+检查 `music-gen` GPU Sidecar（内网 `http://music-gen:8001`）与 RTX 4090 状态：
+
+```bash
+ssh sabma "docker exec repurposer-api-1 python -c \"import urllib.request; print(urllib.request.urlopen('http://music-gen:8001/health', timeout=5).read().decode())\""
+ssh sabma "nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader"
+```
+
 检查 `worker` 内 Chromium 与 Playwright 运行态：
 
 ```bash
@@ -209,6 +216,7 @@ ssh sabma "cd C:\Users\xym\repurposer && git status -s && git fetch origin main 
 | `apps/api/` | 重建并重启 `api`、`worker` |
 | `apps/web/` | 重建并重启 `web` |
 | `apps/render/` 或 `packages/` | 重建并重启 `render`（如影响前端也同时重建 `web`） |
+| `services/music-gen/` | 按 GPU Overlay 构建并拉起 `music-gen`（注意保留 `docker-compose.override.yml`：`docker compose -f docker-compose.yml -f docker-compose.override.yml -f services/music-gen/docker-compose.gpu.yml up -d --pull never --no-deps music-gen`） |
 | `deploy/gateway.conf` 或 `docker-compose.override.yml` | 重建 `gateway`，且**必须同时 `--force-recreate cloudflared`**（因其共享 `gateway` 网络命名空间） |
 
 ### 8.2 标准滚动更新命令

@@ -756,7 +756,12 @@ class PlanTurn:
         from app.chat.editor import EDITOR_NAMES, WRITE_TOOLS, execute_editor
 
         delivered = bool((getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"))
-        if delivered and name != "update_steps":
+        if delivered and name not in {"update_steps", "update_focus"}:
+            if name in {"read_conversation_context", "inspect_timeline", "export_video"}:
+                return ToolObservation(
+                    "The MP4 is already attached to this chat. No further tool calls are needed — write your brief closing reply now.",
+                    ok=True,
+                )
             return ToolObservation("The MP4 is attached. Close this turn.", ok=False)
         if getattr(self, "_submitted_proposal", None) is not None and name not in {"submit_proposal", "update_steps", "update_focus"}:
             return ToolObservation(
@@ -2242,8 +2247,26 @@ async def run_plan_turn(
     turn._can_refine_steps = creative_choice_submitted
     confirmation = ((opening.intent or {}) if opening is not None else {}).get("video_confirmation")
     from app.chat.video_turn_seats import preceding_delivery
+    from app.models.tables import ExportJob, Output
 
     turn.preceding_delivery = await preceding_delivery(db, turn.conversation_id, opening)
+    verified_output_rows = (
+        await db.execute(
+            select(Output.composition_version_id, Output.id)
+            .join(ExportJob, Output.id == ExportJob.id)
+            .where(
+                Output.project_id == turn.project.id,
+                Output.composition_version_id.is_not(None),
+                ExportJob.status == "succeeded",
+            )
+            .order_by(ExportJob.created_at.desc())
+        )
+    ).all()
+    verified_outputs: dict[str, str] = {}
+    for ver_id, out_id in verified_output_rows:
+        key = str(ver_id)
+        if key not in verified_outputs:
+            verified_outputs[key] = str(out_id)
     turn.video_confirmation = confirmation
     if on_loop_event is not None:
         base_on_loop_event = on_loop_event
@@ -2356,6 +2379,7 @@ async def run_plan_turn(
             "source_text": source_text,
             "video_confirmation": confirmation,
             "preceding_delivery": turn.preceding_delivery,
+            "verified_outputs": verified_outputs,
             "exported": getattr(turn, "_editor_export", None),
             "delivered": getattr(turn, "_editor_delivery", None),
             "pending_question": lambda: turn.pending_q,

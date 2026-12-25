@@ -1,0 +1,70 @@
+# Opt-in GPU sidecar compose overlay for hosts with an NVIDIA RTX 4090 (e.g. sabma).
+# Usage on sabma (zero host ports exposed; internal Docker network only; always include override.yml):
+#   docker compose -f docker-compose.yml -f docker-compose.override.yml -f services/music-gen/docker-compose.gpu.yml up -d --pull never music-gen
+#
+# Reuses the persistent named volume `rookie_music_models` (~14 GB: sft + turbo + 1.7B LM + HDemucs)
+# to avoid Windows Docker Desktop non-admin host bind-mount ACL restrictions.
+
+services:
+  music-gen:
+    build:
+      context: ./services/music-gen
+      dockerfile: ${MUSIC_GEN_DOCKERFILE:-Dockerfile}
+    mem_limit: 10g
+    memswap_limit: 14g
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - ACESTEP_PROJECT_ROOT=/app
+      - ACESTEP_CHECKPOINTS_DIR=/app/checkpoints
+      - TORCH_HOME=/app/checkpoints/torch_hub
+      - MUSIC_GEN_SFT_MODEL=acestep-v15-sft
+      - MUSIC_GEN_TURBO_MODEL=acestep-v15-turbo
+      - MUSIC_GEN_LM_MODEL=acestep-5Hz-lm-1.7B
+    volumes:
+      - rookie_music_models:/app/checkpoints
+    restart: unless-stopped
+
+  voice-gen:
+    build:
+      context: ./services/voice-gen
+      dockerfile: ${VOICE_GEN_DOCKERFILE:-Dockerfile}
+    mem_limit: 8g
+    memswap_limit: 12g
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - HF_HOME=/cache/hf
+      - MODELSCOPE_CACHE=/cache/ms
+      - VOICE_GEN_TTS_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-Base
+      - VOICE_GEN_ALIGNER_MODEL=Qwen/Qwen3-ForcedAligner-0.6B
+      - VOICE_GEN_IDLE_UNLOAD_SECONDS=300
+    volumes:
+      - rookie_tts_models:/cache
+    restart: unless-stopped
+
+  api:
+    environment:
+      - MUSIC_GEN_LOCAL_URL=http://music-gen:8001
+      - VOICE_GEN_LOCAL_URL=http://voice-gen:8002
+
+  worker:
+    environment:
+      - MUSIC_GEN_LOCAL_URL=http://music-gen:8001
+      - VOICE_GEN_LOCAL_URL=http://voice-gen:8002
+
+volumes:
+  rookie_music_models:
+    external: true
+  rookie_tts_models:
+    external: true

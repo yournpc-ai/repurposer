@@ -8,6 +8,7 @@ import path from "node:path";
 import type { RuntimeManifest } from "@rookie/html-runtime-contract";
 import type { VideoSpec } from "@rookie/video-spec";
 import { mediaBinaries, runFfmpeg } from "../ffmpeg";
+import { computeChromePoolSize, computePageLimit, detectHardware } from "../hardware";
 import { bundleHandler } from "./bundle-server";
 import { type FrameFormat } from "./cdp";
 import { openPooledPage, warmChromePool } from "./chrome-pool";
@@ -287,21 +288,20 @@ export type CdpObserver = {
 };
 
 // One global budget across concurrently missing scenes and concurrent exports.
-const configuredLimit = Number(process.env.ROOKIE_RENDER_PAGE_LIMIT);
-export const pageLimit = Number.isInteger(configuredLimit) && configuredLimit >= 1 && configuredLimit <= 12 ? configuredLimit : 4;
+export const chromePoolSize = computeChromePoolSize();
+export const pageLimit = computePageLimit(chromePoolSize);
 let activePages = 0;
 
 /**
  * Heavy 1080p SVG/backdrop filters (global post_process + per-clip fisheye/thermal/radial blur)
- * share one headless Chrome compositor process; running 4 concurrent 1080p tabs can starve
- * background tabs past the CDP Runtime.evaluate deadline. Scale shard concurrency adaptively.
+ * stress each Chrome compositor process; scale shard concurrency per Chrome instance in the pool.
  */
-export function adaptiveShardLimit(spec: VideoSpec, options: RenderRangeOptions): number {
-  // A long preview must leave room for still frames and style checks.
-  const limit = options.frameStep === undefined ? pageLimit : Math.max(1, pageLimit - 1);
-  const scale = options.scale ?? 1;
-  const maxDim = Math.max(spec.width, spec.height) * scale;
-  if (maxDim < 1280) return limit;
+export function adaptiveShardLimit(spec: VideoSpec): number {
+  // Always reserve 1 page slot for still-frame probes (/preview-frames & style frames)
+  // so long full-video renders never starve quick visual checks past their 60s timeout.
+  const renderCap = Math.max(1, pageLimit - 1);
+  const maxDim = Math.max(spec.width, spec.height);
+  if (maxDim < 1280) return renderCap;
   const hasGlobalPost = Boolean(spec.post_process);
   let hasHeavyClipFx = false;
   for (const track of spec.tracks) {
@@ -326,14 +326,20 @@ export function adaptiveShardLimit(spec: VideoSpec, options: RenderRangeOptions)
     }
     if (hasHeavyClipFx) break;
   }
-  if (maxDim >= 1800 && hasGlobalPost && hasHeavyClipFx) return 1;
-  if (hasGlobalPost || hasHeavyClipFx) return Math.min(limit, 2);
-  return limit;
+  if (maxDim >= 1800 && hasGlobalPost && hasHeavyClipFx) return Math.min(renderCap, chromePoolSize);
+  if (hasGlobalPost || hasHeavyClipFx) return Math.min(renderCap, chromePoolSize * 2);
+  return renderCap;
 }
 const waiting: Array<() => void> = [];
-async function withPageSlot<T>(run: () => Promise<T>) {
-  if (activePages === pageLimit) await new Promise<void>(resolve => waiting.push(resolve));
-  else activePages++;
+async function withPageSlot<T>(run: () => Promise<T>, highPriority = false) {
+  if (activePages === pageLimit) {
+    await new Promise<void>(resolve => {
+      if (highPriority) waiting.unshift(resolve);
+      else waiting.push(resolve);
+    });
+  } else {
+    activePages++;
+  }
   try { return await run(); }
   finally {
     const next = waiting.shift();
@@ -343,10 +349,6 @@ async function withPageSlot<T>(run: () => Promise<T>) {
 
 export type RenderRangeOptions = {
   frameFormat?: FrameFormat;
-  scale?: number;
-  crf?: number;
-  preset?: string;
-  frameStep?: number;
 };
 
 async function encode(
@@ -355,17 +357,12 @@ async function encode(
   draw: (write: (bytes: Buffer) => Promise<void>) => Promise<void>,
   options: RenderRangeOptions,
 ) {
-  const { ffmpeg } = await mediaBinaries();
-  const vf = options.scale && options.scale < 1
-    ? "scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709"
-    : "scale=out_color_matrix=bt709";
-  const crf = String(options.crf ?? 18);
-  const preset = options.preset ?? "veryfast";
+  const [{ ffmpeg }, hardware] = await Promise.all([mediaBinaries(), detectHardware()]);
   const inputCodec = options.frameFormat === "png" ? "png" : "mjpeg";
   const child = spawn(ffmpeg, ["-nostdin", "-hide_banner", "-v", "error", "-f", "image2pipe", "-c:v", inputCodec,
     "-framerate", `${fps.num}/${fps.den}`, "-threads", "1", "-i", "pipe:0", "-an",
-    "-vf", vf, "-c:v", "libx264", "-threads", "2", "-bf", "0", "-preset", preset,
-    "-crf", crf, "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+    "-vf", "scale=out_color_matrix=bt709", ...hardware.videoEncoder.outputArgs(),
+    "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
     "-movie_timescale", String(fps.num), "-video_track_timescale", String(fps.num), "-y", file],
   { stdio: ["pipe", "ignore", "pipe"] });
   let stderr = "", streamError: Error | undefined;
@@ -534,19 +531,15 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
     }
   }
   function capture(...args: Parameters<typeof captureWindows>) {
-    return withPageSlot(() => captureWindows(...args));
+    return withPageSlot(() => captureWindows(...args), true);
   }
   async function renderRange(start: number, end: number, file: string, options: RenderRangeOptions = {}) {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start || start < 0 || end > manifest.duration_frames)
       throw new RangeError("Invalid render range");
-    const step = Math.max(1, Math.floor(options.frameStep ?? 1));
-    const allFrames: number[] = [];
-    for (let f = start; f < end; f += step) allFrames.push(f);
-    if (!allFrames.length) allFrames.push(start);
-    const outFps = { num: spec.fps.num, den: spec.fps.den * step };
+    const allFrames = Array.from({ length: end - start }, (_, i) => start + i);
     const temp = await fs.mkdtemp(path.join(scratch, "shards-"));
     try {
-      const shardCap = adaptiveShardLimit(spec, options);
+      const shardCap = adaptiveShardLimit(spec);
       const count = Math.min(shardCap, Math.max(1, Math.ceil(allFrames.length / 30)));
       const shards = Array.from({ length: count }, (_, i) => {
         const lo = Math.floor(i * allFrames.length / count);
@@ -554,14 +547,14 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
         return { frames: allFrames.slice(lo, hi), name: "shard-" + i + ".mp4" };
       }).filter(s => s.frames.length > 0);
       const jobs = await Promise.allSettled(shards.map(shard =>
-        withPageSlot(() => encode(path.join(temp, shard.name), outFps, write =>
+        withPageSlot(() => encode(path.join(temp, shard.name), spec.fps, write =>
           captureWindows(shard.frames, async (frame, bytes) => {
             await observe.frame?.(frame, bytes);
             await write(bytes);
-          }, { scale: options.scale, frameFormat: options.frameFormat ?? "jpeg" }), options)),
+          }, { frameFormat: options.frameFormat ?? "jpeg" }), options)),
       ));
       for (const job of jobs) if (job.status === "rejected") throw job.reason;
-      const { num, den } = outFps;
+      const { num, den } = spec.fps;
       const us = (n: number) => Math.round(n * den * 1e6 / num);
       const lines = shards.map(s => `file ${s.name}\nduration ${us(s.frames.length) / 1e6}`);
       await fs.writeFile(path.join(temp, "list"), lines.join("\n") + "\n");

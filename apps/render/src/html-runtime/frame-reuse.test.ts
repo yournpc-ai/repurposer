@@ -173,25 +173,35 @@ test("transitions include their exit frame, elapsed masks and time-varying post 
   assert.deepEqual(reuse(film(8, [clip("title", 0, 8, text)])), []);
 });
 
-test("the page budget respects configuration, preview reservations and heavy-filter limits", async t => {
-  const previous = process.env.ROOKIE_RENDER_PAGE_LIMIT;
+test("the page budget respects configuration, Chrome pool size, and heavy-filter limits", async t => {
+  const previousLimit = process.env.ROOKIE_RENDER_PAGE_LIMIT;
+  const previousPool = process.env.ROOKIE_CHROME_POOL_SIZE;
   t.after(() => {
-    if (previous === undefined) delete process.env.ROOKIE_RENDER_PAGE_LIMIT;
-    else process.env.ROOKIE_RENDER_PAGE_LIMIT = previous;
+    if (previousLimit === undefined) delete process.env.ROOKIE_RENDER_PAGE_LIMIT;
+    else process.env.ROOKIE_RENDER_PAGE_LIMIT = previousLimit;
+    if (previousPool === undefined) delete process.env.ROOKIE_CHROME_POOL_SIZE;
+    else process.env.ROOKIE_CHROME_POOL_SIZE = previousPool;
   });
   const size = {width: 1920, height: 1080};
   const spec = film(8, [clip("a", 0, 8, rect)], size);
   const post = {...spec, post_process: {intensity: 1, bloom: .25}};
   const heavy = film(8, [clip("a", 0, 8, {...rect, visual_fx: {fisheye: .1}})], {...size, post_process: post.post_process});
+  process.env.ROOKIE_CHROME_POOL_SIZE = "1";
   for (const [raw, limit] of [["1", 1], ["12", 12], ["13", 4], ["0", 4], ["1.5", 4], ["bad", 4]] as const) {
     process.env.ROOKIE_RENDER_PAGE_LIMIT = raw;
     // Read each setting at module startup, as a new worker would.
-    const {adaptiveShardLimit} = await import(`./cdp-renderer.ts?limit=${raw}`) as typeof import("./cdp-renderer");
-    assert.equal(adaptiveShardLimit(spec, {}), limit);
-    assert.equal(adaptiveShardLimit(spec, {frameStep: 2}), Math.max(1, limit - 1));
-    assert.equal(adaptiveShardLimit(post, {}), Math.min(limit, 2));
-    assert.equal(adaptiveShardLimit(heavy, {}), 1);
+    const {adaptiveShardLimit} = await import(`./cdp-renderer.ts?pool1-limit=${raw}`) as typeof import("./cdp-renderer");
+    assert.equal(adaptiveShardLimit(spec), limit);
+    assert.equal(adaptiveShardLimit(post), Math.min(limit, 2));
+    assert.equal(adaptiveShardLimit(heavy), 1);
   }
+  process.env.ROOKIE_CHROME_POOL_SIZE = "3";
+  const multiLimit = "8";
+  process.env.ROOKIE_RENDER_PAGE_LIMIT = multiLimit;
+  const multi = await import(`./cdp-renderer.ts?pool3-limit=${multiLimit}`) as typeof import("./cdp-renderer");
+  assert.equal(multi.adaptiveShardLimit(spec), 8);
+  assert.equal(multi.adaptiveShardLimit(post), 6);
+  assert.equal(multi.adaptiveShardLimit(heavy), 3);
 });
 
 test("camera, spring, wiggle, ancestors and the last shutter trail guard adjacent frame reuse", async t => {

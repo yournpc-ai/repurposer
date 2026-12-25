@@ -6,8 +6,8 @@ Complex edits should grow from a few composable actions. Four capabilities serve
 
 - **Native Tools** inspect sources, edit tracks, clips, objects and audio, preview a version, review it independently, and deliver a 1080p MP4 with a bespoke standalone cover PNG (`attached_pic`). Composition edits use `apply_composition_edits` to save an immutable `CompositionVersion`.
 - **Motion and playback** compile `video-spec` into deterministic, frame-addressable HTML with offline Tailwind CSS v4 + `@theme` tokens and render through a persistent warm Chromium (CDP) pool. Motion Math drives typography, masks and transitions. [Rendering contract](docs/RENDERING.md)
-- **Sound Engine v3** runs pure-TS deterministic audio synthesis (`@rookie/sound-engine`, 24 categories / 80 recipes, 48 kHz stereo WAV) shared across browser Studio Sound Lab and server-side Renderer, controllable directly in Chat via `insert_sfx` and `edit_audio_clip`. [Sound contract](docs/MUSIC_ARCHITECTURE.md)
-- **Single-Source Skills & Dual Master-Clock** auto-discover `apps/api/app/skills/*/SKILL.md` (`public` scene skills: `minimalist-product-ad`, `beat-vlog`, `christmas-cinema`, `reference-recreator`, plus 9 orthogonal `internal` craft packs loaded on demand via batch `load_skill`), anchored to either a narration-driven or beat-driven master clock.
+- **AI-Native Music & Sound Engine v3** combines self-hosted studio music diffusion (`ACE-Step 1.5` + `0.35s` GPU `HDemucs` 4-stem separation via `services/music-gen` and `generate_music` / `arrange_music`), sample-exact `vacuum_windows` across four-bus v2 FFmpeg + WebAudio, and pure-TS deterministic SFX synthesis (`@rookie/sound-engine`, 85 recipes + 36 CC0 Foley samples). [Sound & DAW contract](docs/MUSIC_ARCHITECTURE.md)
+- **Single-Source Skills & Story × Emotion Clock** auto-discover `apps/api/app/skills/*/SKILL.md` (`public` scene skills: `minimalist-product-ad`, `beat-vlog`, `reference-recreator`, plus 6 orthogonal `internal` craft packs loaded on demand via batch `load_skill`), anchored to either a narration-driven or beat-driven master clock.
 
 Chat shows actual tool activity, live roadmap steps, director `ask_user` cards, previews and auto-delivered MP4 outputs, with a per-turn reasoning effort pill (`low`–`max`, default `xhigh`) in the composer. See the end-to-end Turn / Chat / Tool-Loop architecture and Mermaid flowcharts in [Chat Architecture](docs/CHAT_ARCHITECTURE.md) and [Agent Architecture](docs/AGENT_ARCHITECTURE.md).
 
@@ -71,7 +71,8 @@ test -e .env || cp .env.example .env
 Configure the following credentials in `.env`.
 
 - `MINIMAX_API_KEY` authenticates Chat, visual analysis, and structured model calls.
-- `MINIMAX_GENERATION_API_KEY` authenticates pay-as-you-go image, video, speech, and music generation.
+- `MINIMAX_GENERATION_API_KEY` authenticates pay-as-you-go image, video, and speech generation.
+- `MUSIC_GENERATION_PROVIDER=auto` (default) uses `MUSIC_GEN_LOCAL_URL` when a GPU sidecar (`services/music-gen`) is available, or falls back to production `ROOKIE_PROD_MUSIC_URL` + `ROOKIE_PROD_API_KEY` (9 credits/track via `POST /api/v1/music/render`) when developing locally without a GPU.
 - `S3_*` — object-storage credentials (`S3_ENDPOINT_URL` / `S3_BUCKET_NAME` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `S3_PUBLIC_URL`). All user uploads and rendered outputs live here; there is no local-disk fallback.
 
 ### 3. Start the Database with Docker
@@ -138,6 +139,7 @@ Service orchestration details:
 | `worker` | Same api image, `command: python -m app.worker` | Queue consumer; calls render service |
 | `render` | `apps/render/Dockerfile` (build context = repo root) | HTML + CDP renderer, :3001, with system Chromium and FFmpeg for four-bus audio |
 | `web` | `apps/web/Dockerfile` (build context = repo root) | TanStack Start SSR, :3000 |
+| `music-gen` (opt-in GPU overlay) | `services/music-gen/docker-compose.gpu.yml` | Internal-only RTX 4090 ACE-Step 1.5 + HDemucs 4-stem sidecar (`http://music-gen:8001`, zero host ports) |
 
 Notes:
 

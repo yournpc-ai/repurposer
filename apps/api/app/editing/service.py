@@ -20,8 +20,9 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.editing.edits import EditError, apply_entity_writes
-from app.editing.schemas import Clip, CompositionContent
+from app.editing.schemas import AudioObject, Clip, CompositionContent, SpeechObject
 from app.editing.storyboard import storyboard_payload
+from app.editing.timing import SOURCE_TIMEBASE
 from app.editing.store import (
     PermissionDenied,
     apply_composition_edits,
@@ -112,9 +113,123 @@ async def video_version_read(
             str(source_id): profile["envelope"] for source_id, fact in facts.items()
             if fact["owner_id"] == owner_id and (profile := fact["meta"].get("audio_profile"))
         }
+        read["music_arc"] = _music_arc_projection(content, facts, owner_id)
     read["is_current"] = composition.current_version_id == version.id
     read["current_version_id"] = str(composition.current_version_id)
     return read
+
+
+def _music_arc_projection(
+    content: CompositionContent,
+    facts: dict[UUID, dict[str, Any]],
+    owner_id: UUID,
+) -> dict[str, Any] | None:
+    """Presentation-only alignment of DAW music acts, beat grid, vacuum windows, and voice RMS clips."""
+    timebase = content.settings.timebase
+    voice_clips: list[dict[str, Any]] = []
+    music_clip: Clip | None = None
+
+    for track in content.timeline.tracks:
+        for clip in track.clips:
+            if clip.range.end <= clip.range.start:
+                continue
+            if track.role == "music" and isinstance(clip.object, AudioObject) and music_clip is None:
+                music_clip = clip
+            elif track.role in {"dialogue", "voice"} and isinstance(clip.object, (AudioObject, SpeechObject)):
+                if clip.source is not None:
+                    fact = facts.get(clip.source.snapshot_id)
+                    if fact and fact["owner_id"] == owner_id and (fact.get("meta") or {}).get("audio_profile"):
+                        src_in = (
+                            clip.source.source_range.start / SOURCE_TIMEBASE
+                            if clip.source.source_range is not None
+                            else 0.0
+                        )
+                        voice_clips.append({
+                            "snapshot_id": str(clip.source.snapshot_id),
+                            "start_s": round(clip.range.start / timebase, 3),
+                            "end_s": round(clip.range.end / timebase, 3),
+                            "source_in_s": round(src_in, 3),
+                        })
+
+    if music_clip is None:
+        return {"voice_clips": voice_clips} if voice_clips else None
+
+    clip_start = music_clip.range.start / timebase
+    clip_end = music_clip.range.end / timebase
+    src_in = (
+        music_clip.source.source_range.start / SOURCE_TIMEBASE
+        if music_clip.source is not None and music_clip.source.source_range is not None
+        else 0.0
+    )
+    fact = facts.get(music_clip.source.snapshot_id) if music_clip.source is not None else None
+    meta = (fact.get("meta") or {}) if fact and fact["owner_id"] == owner_id else {}
+    music_meta = meta.get("music") or {}
+    profile = meta.get("audio_profile") or {}
+    beat_grid = meta.get("beat_grid") or {}
+
+    def _to_timeline(src_s: float) -> float:
+        return clip_start + (src_s - src_in)
+
+    raw_sections = meta.get("sections") or profile.get("sections") or []
+    sections: list[dict[str, Any]] = []
+    for sec in raw_sections:
+        if not isinstance(sec, dict):
+            continue
+        s0 = sec.get("start_s", sec.get("start"))
+        s1 = sec.get("end_s", sec.get("end"))
+        if not isinstance(s0, (int, float)) or not isinstance(s1, (int, float)):
+            continue
+        t0 = max(clip_start, _to_timeline(float(s0)))
+        t1 = min(clip_end, _to_timeline(float(s1)))
+        if t1 <= t0 + 0.02:
+            continue
+        item: dict[str, Any] = {
+            "start_s": round(t0, 3),
+            "end_s": round(t1, 3),
+        }
+        if sec.get("role"):
+            item["role"] = sec["role"]
+        if sec.get("energy"):
+            item["energy"] = sec["energy"]
+        for stem_key in ("drums", "bass", "melodic"):
+            if isinstance(sec.get(stem_key), (int, float)):
+                item[stem_key] = round(float(sec[stem_key]), 3)
+        sections.append(item)
+
+    raw_beats = beat_grid.get("beats") or []
+    beats: list[float] = []
+    for beat in raw_beats:
+        if not isinstance(beat, (int, float)):
+            continue
+        tb = _to_timeline(float(beat))
+        if clip_start - 0.01 <= tb <= clip_end + 0.01:
+            beats.append(round(max(clip_start, tb), 3))
+
+    vacuum_windows: list[dict[str, Any]] = []
+    if isinstance(music_clip.object, AudioObject):
+        for vw in music_clip.object.vacuum_windows:
+            t0 = max(clip_start, float(vw.start_s))
+            t1 = min(clip_end, float(vw.end_s))
+            if t1 > t0:
+                vacuum_windows.append({
+                    "start_s": round(t0, 3),
+                    "end_s": round(t1, 3),
+                    "mode": vw.mode,
+                })
+
+    return {
+        "snapshot_id": str(music_clip.source.snapshot_id) if music_clip.source is not None else None,
+        "title": music_meta.get("title") if isinstance(music_meta.get("title"), str) else None,
+        "bpm": beat_grid.get("bpm") if isinstance(beat_grid.get("bpm"), (int, float)) else None,
+        "stems_available": bool(music_meta.get("stems_available")),
+        "start_s": round(clip_start, 3),
+        "end_s": round(clip_end, 3),
+        "source_in_s": round(src_in, 3),
+        "sections": sections,
+        "beats": beats[:512],
+        "vacuum_windows": vacuum_windows,
+        "voice_clips": voice_clips,
+    }
 
 
 # ---------------------------------------------------------------------------

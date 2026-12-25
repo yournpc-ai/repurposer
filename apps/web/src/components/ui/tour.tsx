@@ -32,6 +32,8 @@ export interface TourProps {
   onOpenChange: (open: boolean) => void
   onComplete?: () => void
   onSkip?: () => void
+  /** Custom primary button label for the final step (defaults to t("tour.done")). */
+  doneLabel?: string
 }
 
 const HIGHLIGHT_PADDING = 8
@@ -42,6 +44,7 @@ export function Tour({
   onOpenChange,
   onComplete,
   onSkip,
+  doneLabel,
 }: TourProps) {
   const { t } = useTranslation()
   const [mounted, setMounted] = React.useState(false)
@@ -58,6 +61,7 @@ export function Tour({
 
   React.useEffect(() => {
     setMounted(true)
+    if (typeof window.matchMedia !== "function") return
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
     setReducedMotion(mq.matches)
     const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches)
@@ -271,17 +275,21 @@ export function Tour({
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5" aria-hidden>
-                  {steps.map((_, i) => (
-                    <span
-                      key={i}
-                      className={cn(
-                        "h-1.5 w-1.5 rounded-full transition-colors",
-                        i === index ? "bg-foreground" : "bg-muted-foreground/30"
-                      )}
-                    />
-                  ))}
-                </div>
+                {steps.length > 1 ? (
+                  <div className="flex items-center gap-1.5" aria-hidden>
+                    {steps.map((_, i) => (
+                      <span
+                        key={i}
+                        className={cn(
+                          "h-1.5 w-1.5 rounded-full transition-colors",
+                          i === index ? "bg-foreground" : "bg-muted-foreground/30"
+                        )}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <span aria-hidden />
+                )}
                 <span className="sr-only">
                   {t("tour.stepOf", { current: index + 1, total: steps.length })}
                 </span>
@@ -306,7 +314,7 @@ export function Tour({
                     </Button>
                   )}
                   <Button size="md" iconRight={isLast ? undefined : <ChevronRight />} onClick={goNext}>
-                    {isLast ? t("tour.done") : t("tour.next")}
+                    {isLast ? (doneLabel ?? t("tour.done")) : t("tour.next")}
                   </Button>
                 </div>
               </div>

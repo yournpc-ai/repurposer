@@ -159,9 +159,11 @@ export interface WorkbenchData {
 export const CONVERSATIONS_CHANGED_EVENT = "repurposer:conversations-changed"
 export const CONVERSATION_ACTIVITY_EVENT = "repurposer:conversation-activity"
 
+const BACKGROUND_HANDOFF_GRACE_MS = 8_000
+
 const busyConversationKeys = new Set<string>()
 const busyProjectByKey = new Map<string, string>()
-const backgroundBusyKeys = new Set<string>()
+const backgroundBusyDeadlines = new Map<string, number>()
 const completedConversationKeys = new Set<string>()
 const pendingQuestionKeys = new Map<string, boolean>()
 const seenConversationUpdates = new Map<string, number>()
@@ -181,7 +183,7 @@ export function setConversationBusy(
 ) {
   const key = conversationId || `${projectId}:__active__`
   const wasBusy = busyConversationKeys.has(key)
-  backgroundBusyKeys.delete(key)
+  backgroundBusyDeadlines.delete(key)
   if (busy) {
     busyConversationKeys.add(key)
     busyProjectByKey.set(key, projectId)
@@ -214,7 +216,7 @@ export function transferConversationBusy(
   busyProjectByKey.set(toKey, projectId)
   busyConversationKeys.delete(fromKey)
   busyProjectByKey.delete(fromKey)
-  backgroundBusyKeys.delete(fromKey)
+  backgroundBusyDeadlines.delete(fromKey)
   completedConversationKeys.delete(toKey)
   emitConversationActivity(projectId)
 }
@@ -227,21 +229,32 @@ export function handoffConversationBusy(
 ) {
   busyConversationKeys.add(conversationId)
   busyProjectByKey.set(conversationId, projectId)
-  backgroundBusyKeys.add(conversationId)
+  backgroundBusyDeadlines.set(conversationId, Date.now() + BACKGROUND_HANDOFF_GRACE_MS)
   completedConversationKeys.delete(conversationId)
   emitConversationActivity(projectId)
   notifyConversationsChanged(projectId)
 }
 
-/** Release handed-off local busy markers once the server snapshot has landed
- * so server truth + background polling own the Running state. */
+/** Release handed-off local busy markers once the server snapshot confirms
+ * `working` (so server truth + background polling own the Running state) or
+ * once the brief POST-commit grace window expires. */
 export function settleBackgroundBusyConversations(
   projectId: string,
-  conversationIds: Iterable<string>,
+  conversations: Iterable<
+    string | Pick<ProjectConversationSummary, "id" | "session_state" | "has_active_job">
+  >,
 ) {
+  const now = Date.now()
   let changed = false
-  for (const id of conversationIds) {
-    if (!backgroundBusyKeys.delete(id)) continue
+  for (const item of conversations) {
+    const id = typeof item === "string" ? item : item.id
+    const deadline = backgroundBusyDeadlines.get(id)
+    if (deadline === undefined) continue
+    if (typeof item !== "string") {
+      const serverWorking = item.session_state === "working" || Boolean(item.has_active_job)
+      if (!serverWorking && now < deadline) continue
+    }
+    backgroundBusyDeadlines.delete(id)
     busyProjectByKey.delete(id)
     if (busyConversationKeys.delete(id)) changed = true
   }
@@ -270,7 +283,7 @@ export function markConversationCompleted(
   if (!conversationId) return
   busyConversationKeys.delete(conversationId)
   busyProjectByKey.delete(conversationId)
-  backgroundBusyKeys.delete(conversationId)
+  backgroundBusyDeadlines.delete(conversationId)
   if (!completedConversationKeys.has(conversationId)) {
     completedConversationKeys.add(conversationId)
     emitConversationActivity(projectId)
@@ -299,6 +312,7 @@ export function markConversationSeen(
 export function getConversationActivitySnapshot(): {
   busy: ReadonlySet<string>
   busyByProject: ReadonlyMap<string, ReadonlySet<string>>
+  backgroundBusy: ReadonlySet<string>
   completed: ReadonlySet<string>
   pendingQuestion: ReadonlyMap<string, boolean>
   seenUpdates: ReadonlyMap<string, number>
@@ -317,6 +331,7 @@ export function getConversationActivitySnapshot(): {
   return {
     busy: new Set(busyConversationKeys),
     busyByProject,
+    backgroundBusy: new Set(backgroundBusyDeadlines.keys()),
     completed: new Set(completedConversationKeys),
     pendingQuestion: new Map(pendingQuestionKeys),
     seenUpdates: new Map(seenConversationUpdates),

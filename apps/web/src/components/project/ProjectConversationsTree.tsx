@@ -80,6 +80,7 @@ function conversationState(
 
 const IDLE_PROJECT_LIMIT = 5
 const RUNNING_REFRESH_MS = 15_000
+const HANDOFF_CONFIRM_MS = 1_500
 
 interface ConversationRow {
   proj: SidebarProject
@@ -174,7 +175,7 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
       )
       if (conversationRequests.current.get(pid) === sequence) {
         setConversationsByProject((prev) => ({ ...prev, [pid]: list }))
-        settleBackgroundBusyConversations(pid, list.map((c) => c.id))
+        settleBackgroundBusyConversations(pid, list)
       }
     } catch {
       if (conversationRequests.current.get(pid) === sequence) conversationRequests.current.delete(pid)
@@ -420,6 +421,29 @@ export function ProjectConversationsTree({
     for (const { id } of projects) void loadConversations(id)
   }, [projects, collapsed, loadConversations])
 
+  // While a recently switched-away chat is waiting for its opening POST to commit
+  // `in_flight` on the server, poll quickly until the server confirms `working` or
+  // the short handoff grace window expires.
+  useEffect(() => {
+    if (collapsed) return
+    const handoffProjectIds = orderedProjects
+      .filter(({ id }) => {
+        const keys = activityState.busyByProject.get(id)
+        if (!keys) return false
+        for (const key of keys) {
+          if (activityState.backgroundBusy.has(key)) return true
+        }
+        return false
+      })
+      .map(({ id }) => id)
+    if (!handoffProjectIds.length) return
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      for (const id of handoffProjectIds) void loadConversations(id, true)
+    }, HANDOFF_CONFIRM_MS)
+    return () => window.clearInterval(timer)
+  }, [collapsed, orderedProjects, activityState.busyByProject, activityState.backgroundBusy, loadConversations])
+
   // Once a conversation leaves the open thread it no longer has a live subscription.
   // Recheck only projects with a running server snapshot until they settle.
   useEffect(() => {
@@ -430,7 +454,7 @@ export function ProjectConversationsTree({
     if (!pending.length) return
     const timer = window.setInterval(() => {
       if (document.hidden) return
-      for (const { id } of pending) void loadConversations(id, true)
+      for (const id of pending.map((p) => p.id)) void loadConversations(id, true)
     }, RUNNING_REFRESH_MS)
     return () => window.clearInterval(timer)
   }, [collapsed, orderedProjects, conversationsByProject, activityState.busy, loadConversations])

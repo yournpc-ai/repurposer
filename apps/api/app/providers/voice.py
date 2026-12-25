@@ -23,7 +23,8 @@ from app.config import settings
 logger = structlog.get_logger()
 
 DEFAULT_TTS_MODEL = "speech-2.8-turbo"
-SUPPORTED_TTS_MODELS: tuple[str, ...] = ("speech-2.8-turbo", "speech-2.8-hd")
+QWEN_TTS_MODEL = "qwen3-tts-1.7b"
+SUPPORTED_TTS_MODELS: tuple[str, ...] = ("speech-2.8-turbo", "speech-2.8-hd", QWEN_TTS_MODEL)
 _TTS_MODEL = DEFAULT_TTS_MODEL
 VOICE_EMOTIONS = frozenset({
     "happy",
@@ -489,7 +490,17 @@ def _parse_subtitle_cues(payload: object, *, source_text: str) -> list[dict]:
 
 
 def fetch_subtitle_cues(subtitle_file: str, *, source_text: str) -> list[dict]:
-    """Download and validate MiniMax sentence timing against the exact script."""
+    """Download and validate MiniMax sentence timing, or decode inline ForcedAligner cues."""
+    if subtitle_file.startswith("inline_cues:"):
+        import json as _json
+
+        try:
+            raw_cues = _json.loads(subtitle_file[len("inline_cues:") :])
+        except Exception as exc:
+            raise VoiceError(f"Invalid inline voice cues: {exc}", user_key="voice_alignment") from exc
+        if not isinstance(raw_cues, list) or not raw_cues:
+            raise VoiceError("Inline voice cues are empty", user_key="voice_alignment")
+        return raw_cues
     if not subtitle_file.startswith("https://"):
         raise VoiceError("T2A subtitle file is not an HTTPS resource")
     try:

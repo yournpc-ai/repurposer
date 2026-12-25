@@ -54,8 +54,9 @@ afterEach(() => {
 function mount(openingFrame = 0, startSeconds?: number) {
   const editor = createRef<MentionEditorHandle>()
   const onChange = vi.fn<(text: string, mentions: ChatMention[]) => void>()
-  const onCite = vi.fn((mention: ChatMention) => {
+  const onCite = vi.fn((mention: ChatMention, note?: string) => {
     editor.current!.insertMention(mention)
+    if (note) editor.current!.insertText(note)
     return true
   })
   const view = (identity: RuntimeIdentity) => (
@@ -101,6 +102,14 @@ function surface() {
 async function enterAnnotate() {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Annotate frame" }))
+  })
+}
+
+async function commitPopover(note?: string) {
+  const input = await screen.findByPlaceholderText("Describe what to change here…")
+  await act(async () => {
+    if (note) fireEvent.change(input, { target: { value: note } })
+    fireEvent.keyDown(input, { key: "Enter" })
   })
 }
 
@@ -156,14 +165,16 @@ it("uses one unified annotate toggle, ignores the letterbox, and pins a pixel po
   await tapPoint(overlay, 90, 70)
   expect(app.onCite).not.toHaveBeenCalled()
 
-  // Short drag (< 6px) resolves as a single-click pin centered on (64, 40).
+  // Short drag (< 6px) resolves as a single-click pin centered on (64, 40), opening the inline note popover.
   await tapPoint(overlay, 90, 170)
   expect(transport.requests("hit_test")).toHaveLength(0)
   expect(transport.requests("hit_test_box")).toHaveLength(0)
-  expect(app.onCite).toHaveBeenCalledOnce()
-  expect(overlay.dataset.runtimeSelection).toBe("idle")
+  expect(app.onCite).not.toHaveBeenCalled()
   const marker = document.querySelector<HTMLElement>("[data-runtime-annotation='point']")!
   expect([marker.style.left, marker.style.top]).toEqual(["20%", "25%"])
+  await commitPopover("Move up")
+  expect(app.onCite).toHaveBeenCalledOnce()
+  expect(overlay.dataset.runtimeSelection).toBe("idle")
   expect(app.onChange.mock.lastCall?.[1]).toEqual([expect.objectContaining({
     type: "output",
     id: original.version_id,
@@ -174,10 +185,10 @@ it("uses one unified annotate toggle, ignores the letterbox, and pins a pixel po
       sourceRect: { x: 62, y: 38, width: 4, height: 4 },
     }),
   })])
-  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selection 1 · 4×4 \(62,38\)/)
+  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selection 1 · 4×4 \(62,38\).*Move up/)
 })
 
-it("draws a live box on reverse drag (>= 6px) and cites pixel region without hit_test_box RPC", async () => {
+it("draws a live box on reverse drag (>= 6px) and cites pixel region with typed note without hit_test_box RPC", async () => {
   const app = mount()
   const transport = runtime(app.frame(), original)
   await transport.send({ type: "ready" })
@@ -186,11 +197,12 @@ it("draws a live box on reverse drag (>= 6px) and cites pixel region without hit
   await dragBox(overlay, [310, 270], [110, 170])
   expect(transport.requests("hit_test")).toHaveLength(0)
   expect(transport.requests("hit_test_box")).toHaveLength(0)
-  expect(app.onCite).toHaveBeenCalledOnce()
   const box = document.querySelector<HTMLElement>("[data-runtime-annotation='box']")!
   expect([box.style.left, box.style.top, box.style.width, box.style.height])
     .toEqual(["25%", "25%", "50%", "50%"])
-  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selected region · 160×80 \(80,40\)/)
+  await commitPopover("Make larger")
+  expect(app.onCite).toHaveBeenCalledOnce()
+  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selected region · 160×80 \(80,40\).*Make larger/)
   expect(app.onChange.mock.lastCall?.[1]).toEqual([expect.objectContaining({
     type: "output",
     id: original.version_id,
@@ -221,6 +233,7 @@ it("toggles playback when clicking the canvas outside annotate mode and resets a
   await current.send({ type: "ready" })
   await enterAnnotate()
   await tapPoint(surface(), 210, 220)
+  await commitPopover()
   expect(app.onCite).toHaveBeenCalledOnce()
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
     type: "output",
@@ -258,6 +271,7 @@ it("pins the parked title frame and starts playback from zero", async () => {
   await transport.send({ type: "seeked", request_id: poster.request_id, frame: 12 })
   await enterAnnotate()
   await tapPoint(surface(), 90, 170)
+  await commitPopover()
   expect(transport.requests("hit_test")).toHaveLength(0)
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
     type: "output",
@@ -307,6 +321,7 @@ it("advances playback through acknowledged, serial seeks and stops the clock on 
   expect(audio.seek).toHaveBeenCalledWith(1.5)
   await enterAnnotate()
   await tapPoint(surface(), 210, 220)
+  await commitPopover()
   expect(transport.requests("hit_test")).toHaveLength(0)
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
     type: "output",
@@ -330,6 +345,7 @@ it("keeps the visual draft annotatable when audio preparation fails", async () =
   expect(app.frame()).toBe(frame)
   await enterAnnotate()
   await tapPoint(surface(), 210, 220)
+  await commitPopover()
   expect(transport.requests("hit_test")).toHaveLength(0)
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
     type: "output",
@@ -357,6 +373,7 @@ it("stops the playing clock and waits for an in-flight seek before citing the se
   await advance(500)
   expect(transport.requests("seek")).toHaveLength(1)
   await transport.send({ type: "seeked", request_id: seek.request_id, frame: seek.frame })
+  await commitPopover()
   expect(transport.requests("hit_test")).toHaveLength(0)
   expect(transport.requests("hit_test_box")).toHaveLength(0)
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{

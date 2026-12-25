@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { AudioBusGroup, RuntimeMode } from "@rookie/html-runtime-contract";
 import type { VideoSpec } from "@rookie/video-spec";
 import { mediaBinaries } from "../ffmpeg";
+import { detectHardware } from "../hardware";
 import { stagedFile } from "../stage";
 import { sceneKey } from "../video/scene-cache";
 import { binaryDigest } from "./tool-identity";
@@ -15,15 +16,22 @@ import { compileRuntimeBundle, describeRuntimeScenes, runtimeBuildIdentity } fro
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 // Pin loaded Node code once. Binary paths are resolved again when runtime configuration changes.
-const code = ["apps/render/src/html-runtime/cdp.ts", "apps/render/src/html-runtime/cdp-renderer.ts", "apps/render/src/html-runtime/frame-state.ts",
-  "apps/render/src/html-runtime/source-frames.ts", "apps/render/src/html-runtime/bundle-server.ts", "pnpm-lock.yaml"]
-  .map(name => createHash("sha256").update(readFileSync(path.join(root, name))).digest("hex"));
+const code = [
+  "apps/render/src/hardware.ts",
+  "apps/render/src/html-runtime/chrome-pool.ts",
+  "apps/render/src/html-runtime/cdp.ts",
+  "apps/render/src/html-runtime/cdp-renderer.ts",
+  "apps/render/src/html-runtime/frame-state.ts",
+  "apps/render/src/html-runtime/source-frames.ts",
+  "apps/render/src/html-runtime/bundle-server.ts",
+  "pnpm-lock.yaml",
+].map(name => createHash("sha256").update(readFileSync(path.join(root, name))).digest("hex"));
 export async function htmlRenderIdentity(frameFormat: FrameFormat = "jpeg") {
-  const { ffmpeg, ffprobe } = await mediaBinaries();
+  const [{ ffmpeg, ffprobe }, hardware] = await Promise.all([mediaBinaries(), detectHardware()]);
   const [chrome, encoder, probe] = await Promise.all([resolveChrome(), ffmpeg, ffprobe].map(binaryDigest));
   const renderer_digest = createHash("sha256").update(JSON.stringify([
-    "html-cdp-v1", chrome, encoder, probe, code, os.platform(), os.arch(), os.release(), process.version,
-    angleBackend(), frameFormat, pageLimit, process.env.ROOKIE_RENDERER_DIGEST,
+    "html-cdp-v2", chrome, encoder, probe, code, os.platform(), os.arch(), os.release(), process.version,
+    angleBackend(), hardware.videoEncoder.id, frameFormat, pageLimit, process.env.ROOKIE_RENDERER_DIGEST,
   ])).digest("hex");
   return { contract_version: 1 as const, ...await runtimeBuildIdentity(), renderer_digest };
 }

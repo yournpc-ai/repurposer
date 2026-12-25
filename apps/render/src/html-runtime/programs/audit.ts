@@ -11,6 +11,10 @@ export { programUsesHeavy3D };
 
 export const programSubmission = z.object({
   source: z.string().min(1).max(524288),
+  template_vars: z
+    .record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/), z.string().max(1000))
+    .refine((v) => Object.keys(v).length <= 32, { message: "template_vars supports at most 32 keys" })
+    .optional(),
 }).strict();
 
 const imports = new Set([
@@ -41,7 +45,7 @@ function astReferencesCtx(node: AnyNode): boolean {
 }
 
 export function auditProgram(input: unknown) {
-  const { source } = programSubmission.parse(input);
+  const { source, template_vars } = programSubmission.parse(input);
   let ast: ReturnType<typeof parse>;
   let needsBodyWrap = false;
   try {
@@ -131,7 +135,14 @@ export function auditProgram(input: unknown) {
     }
   }
   visit(ast);
-  return { source, sha256: hash(source), needsExportShim: hasTopLevelRender, needsBodyWrap, heavy3d: detectHeavy3D(ast) };
+  return {
+    source,
+    sha256: hash(source),
+    needsExportShim: hasTopLevelRender,
+    needsBodyWrap,
+    heavy3d: detectHeavy3D(ast),
+    templateVars: template_vars ?? {},
+  };
 }
 
 // Scene descriptors and mount validation may resolve the same module many times.
@@ -428,6 +439,15 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
         get: () => ({ url: placeholderUrl, width: 1280, height: 720, source: placeholderImg, currentTime: 0 }),
       });
 
+      const rawTemplateVars = ${JSON.stringify(program.templateVars ?? {})};
+      const varsProxy = new Proxy(rawTemplateVars, {
+        get(target, prop) {
+          if (typeof prop !== "string") return undefined;
+          if (Object.prototype.hasOwnProperty.call(target, prop)) return target[prop];
+          if (prop in Object.prototype) return target[prop];
+          return prop;
+        },
+      });
       const frames = heavy3d ? [0, 45] : [0, 45, 89];
       for (const frame of frames) {
         const el = document.createElement("div");
@@ -490,6 +510,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
           assetMeta: assetMetaProxy,
           models: modelsProxy,
           videos: videosProxy,
+          vars: varsProxy,
           libs: window.__ROOKIE_AUDIT_LIBS__,
         };
         try {

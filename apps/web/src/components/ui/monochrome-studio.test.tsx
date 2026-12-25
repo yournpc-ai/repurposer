@@ -341,6 +341,56 @@ describe("Studio monochrome UI contract", () => {
     }
   })
 
+  it("keeps a handed-off chat in Running without a premature blue dot when the first GET beats POST in_flight commit", async () => {
+    const conv = {
+      id: "conv-handoff-race",
+      project_id: "proj-1",
+      title: "口播观点实证剪辑",
+      message_count: 6,
+      session_state: "awaiting_approval" as const,
+      has_active_job: false,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:01:00Z",
+    }
+    listConversationsMock
+      // Initial load before replying "可以"
+      .mockResolvedValueOnce([conv])
+      // First handoff GET beats POST DB commit and still returns stale awaiting_approval
+      .mockResolvedValueOnce([conv])
+      // 1.5s retry poll sees server-confirmed working state
+      .mockResolvedValueOnce([{ ...conv, session_state: "working", has_active_job: true }])
+      // Later 15s poll sees real completion
+      .mockResolvedValueOnce([{ ...conv, session_state: "idle", has_active_job: false, updated_at: "2026-01-01T00:05:00Z" }])
+    vi.useFakeTimers()
+    try {
+      const view = render(<TestProjectTree activeConversationId={conv.id} />)
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(view.queryByRole("heading", { name: "conversations.running" })).toBeNull()
+
+      // User replies "可以" (0ms optimistic Running) and immediately switches to another chat.
+      act(() => setConversationBusy("proj-1", conv.id, true))
+      view.rerender(<TestProjectTree activeConversationId="other" />)
+      act(() => handoffConversationBusy("proj-1", conv.id))
+      await act(() => vi.advanceTimersByTimeAsync(0))
+
+      // Stale first GET must NOT drop it into Idle or trigger a premature unread blue dot.
+      expect(view.getByRole("heading", { name: "conversations.running" })).toBeTruthy()
+      expect(view.container.querySelector('[data-slot="unread-indicator"]')).toBeNull()
+
+      // 1.5s handoff-confirm poll picks up server `working` and stays cleanly in Running.
+      await act(() => vi.advanceTimersByTimeAsync(1_500))
+      expect(view.getByRole("heading", { name: "conversations.running" })).toBeTruthy()
+      expect(view.container.querySelector('[data-slot="unread-indicator"]')).toBeNull()
+
+      // 15s poll observes genuine completion -> Idle + blue unread dot.
+      await act(() => vi.advanceTimersByTimeAsync(15_000))
+      expect(view.queryByRole("heading", { name: "conversations.running" })).toBeNull()
+      expect(view.container.querySelector('[data-slot="unread-indicator"]')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("keeps a brand-new running conversation pinned under Running across temporary-to-assigned id transfer before server list lands", async () => {
     listConversationsMock.mockResolvedValueOnce([])
     const view = render(<TestProjectTree activeConversationId={undefined} />)

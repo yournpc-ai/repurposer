@@ -3,9 +3,11 @@ import { useTranslation } from "react-i18next"
 
 import { LegalDocumentPage, type LegalSection } from "@/components/legal/LegalDocumentPage"
 import { LEGAL_CONFIG, resolvedLegalDomain } from "@/lib/legal"
+import { SITE_URL } from "@/lib/publicSite"
 
 export const Route = createFileRoute("/terms")({
   head: () => ({
+    links: [{ rel: "canonical", href: `${SITE_URL}/terms` }],
     meta: [
       { title: `Terms of Service · ${LEGAL_CONFIG.brandName}` },
       { name: "description", content: `Terms of Service for ${LEGAL_CONFIG.brandName}.` },

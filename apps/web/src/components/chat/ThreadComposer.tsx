@@ -20,6 +20,7 @@ import { ContextRing } from "@/components/composer/ContextRing"
 import { ThreadComposerBody } from "@/components/composer/ThreadComposerBody"
 import { ComposerSnowOverlay } from "@/components/composer/ComposerSnowOverlay"
 import { ComposerModelPicker } from "@/components/composer/ComposerModelPicker"
+import { VoiceDictationControl } from "@/components/ui/voice-recorder-clean"
 import type { useComposerModels } from "@/lib/composerModels"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { AssetChips } from "@/components/home/AssetChips"
@@ -102,9 +103,18 @@ export function ThreadComposer({
   }>({ assets: [], outputs: [] })
   useEffect(() => {
     if (!workbench) return
-    workbench.registerMentionHandler((mention) => {
-      editorRef.current?.insertMention(mention)
-      requestAnimationFrame(() => editorRef.current?.focus())
+    workbench.registerMentionHandler((mention, note) => {
+      const editor = editorRef.current
+      if (!editor) return
+      const trimmedNote = note?.trim()
+      if ((trimmedNote || mention.region) && editor.getSubmitText().trim()) {
+        editor.insertText("\n")
+      }
+      editor.insertMention(mention)
+      if (trimmedNote) {
+        editor.insertText(trimmedNote)
+      }
+      requestAnimationFrame(() => editor.focus())
     })
     workbench.registerTextHandler((text) => {
       editorRef.current?.insertText(text)
@@ -310,6 +320,17 @@ export function ThreadComposer({
             modelId={selection.model ?? selection.catalog?.default_model}
           />
           <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort} disabled={chatBusy} side="top" />
+          <VoiceDictationControl
+            disabled={chatBusy}
+            onTranscript={(spoken) => {
+              const editor = editorRef.current
+              if (!editor) return
+              const existing = editor.getSubmitText()
+              const prefix = existing && !/\s$/.test(existing) ? " " : ""
+              editor.insertText(`${prefix}${spoken}`)
+              requestAnimationFrame(() => editor.focus())
+            }}
+          />
         </>
       }
       send={{

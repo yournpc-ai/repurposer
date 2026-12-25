@@ -3,9 +3,11 @@ import { useTranslation } from "react-i18next"
 
 import { LegalDocumentPage, type LegalSection } from "@/components/legal/LegalDocumentPage"
 import { LEGAL_CONFIG, resolvedLegalDomain } from "@/lib/legal"
+import { SITE_URL } from "@/lib/publicSite"
 
 export const Route = createFileRoute("/privacy")({
   head: () => ({
+    links: [{ rel: "canonical", href: `${SITE_URL}/privacy` }],
     meta: [
       { title: `Privacy Policy · ${LEGAL_CONFIG.brandName}` },
       { name: "description", content: `Privacy Policy for ${LEGAL_CONFIG.brandName}.` },

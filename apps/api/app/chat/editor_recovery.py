@@ -27,6 +27,7 @@ EDIT_LABELS = {
     "configure_timeline": ("设置时间线", "configure timeline"),
     "set_subtitles": ("设置全片字幕", "set film subtitles"),
     "edit_audio_clip": ("调整音频片段", "edit audio clip"),
+    "arrange_music": ("分轨编排配乐", "arrange music stems"),
     "set_transition": ("设置转场", "set transition"),
     "insert_visual": ("插入画中画/视觉层", "insert visual overlay"),
     "update_visual": ("调整画面外观", "update visual styling"),

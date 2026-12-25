@@ -1,19 +1,22 @@
 /**
- * Persistent warm Headless Chrome pool for apps/render.
+ * Persistent warm multi-process Headless Chrome pool for apps/render.
  *
- * One Chrome daemon is started once at service boot (or lazily on first use in
- * standalone tests) and shared safely across all concurrent API requests
- * (/audit-program, /preview-frames, /preview, /render, /prepare-export).
+ * Maintains up to `computeChromePoolSize()` independent Chrome daemon processes
+ * (each with its own GPU/compositor process and isolated user-data-dir) so
+ * parallel render shards and concurrent exports do not starve a single shared
+ * compositor. Slot 0 warms at service boot; additional slots scale up lazily
+ * only when concurrency demands them.
  *
  * Every page runs inside its own isolated incognito BrowserContext
  * (Target.createBrowserContext -> Target.createTarget -> disposeBrowserContext)
  * so concurrent requests never share cookies, cache, storage, or WebGL state.
- * If the daemon crashes, the pool transparently respawns a fresh instance.
+ * If any daemon crashes, its slot transparently respawns a fresh instance.
  */
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { computeChromePoolSize } from "../hardware";
 import { createPage, launchChrome, type CreatePageOptions } from "./cdp";
 
 type Body = Record<string, any>;
@@ -28,11 +31,23 @@ type PooledBrowser = {
   wsHealthy: () => boolean;
 };
 
+interface BrowserSlot {
+  browser: PooledBrowser | null;
+  launching: Promise<PooledBrowser> | null;
+  activeLeases: number;
+}
+
 let keepWarmForever = false;
-let activeLeases = 0;
 let idleTimer: NodeJS.Timeout | undefined;
-let instance: PooledBrowser | null = null;
-let launching: Promise<PooledBrowser> | null = null;
+const slots: BrowserSlot[] = [];
+
+function targetPoolSize(): number {
+  return computeChromePoolSize();
+}
+
+function totalActiveLeases(): number {
+  return slots.reduce((sum, s) => sum + s.activeLeases, 0);
+}
 
 async function connectBrowserCdp(browserWsUrl: string) {
   const ws = new WebSocket(browserWsUrl);
@@ -103,32 +118,49 @@ async function startPooledBrowser(): Promise<PooledBrowser> {
   }
 }
 
-async function ensureBrowser(): Promise<PooledBrowser> {
+async function ensureSlotBrowser(slot: BrowserSlot): Promise<PooledBrowser> {
   if (idleTimer) {
     clearTimeout(idleTimer);
     idleTimer = undefined;
   }
-  if (instance && instance.alive() && instance.wsHealthy()) {
-    return instance;
+  if (slot.browser && slot.browser.alive() && slot.browser.wsHealthy()) {
+    return slot.browser;
   }
-  if (instance) {
-    const stale = instance;
-    instance = null;
+  if (slot.browser) {
+    const stale = slot.browser;
+    slot.browser = null;
     void stale.close().catch(() => undefined);
   }
-  if (!launching) {
-    launching = startPooledBrowser()
-      .then(b => { instance = b; return b; })
-      .finally(() => { launching = null; });
+  if (!slot.launching) {
+    slot.launching = startPooledBrowser()
+      .then(b => { slot.browser = b; return b; })
+      .finally(() => { slot.launching = null; });
   }
-  return launching;
+  return slot.launching;
+}
+
+function selectSlot(): BrowserSlot {
+  const maxSlots = targetPoolSize();
+  // Prefer an existing idle slot before spawning additional Chrome processes.
+  const idle = slots.find(s => s.activeLeases === 0);
+  if (idle) return idle;
+  if (slots.length < maxSlots) {
+    const fresh: BrowserSlot = { browser: null, launching: null, activeLeases: 0 };
+    slots.push(fresh);
+    return fresh;
+  }
+  let best = slots[0];
+  for (const slot of slots) {
+    if (slot.activeLeases < best.activeLeases) best = slot;
+  }
+  return best;
 }
 
 function scheduleIdleCloseIfTestMode() {
-  if (keepWarmForever || activeLeases > 0 || idleTimer) return;
+  if (keepWarmForever || totalActiveLeases() > 0 || idleTimer) return;
   idleTimer = setTimeout(() => {
     idleTimer = undefined;
-    if (!keepWarmForever && activeLeases === 0) {
+    if (!keepWarmForever && totalActiveLeases() === 0) {
       void shutdownChromePool();
     }
   }, 1500);
@@ -136,17 +168,26 @@ function scheduleIdleCloseIfTestMode() {
 }
 
 /**
- * Warm up the persistent Chrome daemon once at service startup (docker up / dev).
+ * Warm up the primary Chrome daemon at service startup. Additional pool slots
+ * up to `poolSize` launch on demand under parallel load.
  */
-export async function warmChromePool(options: { keepWarm?: boolean } = {}): Promise<{ endpoint: string }> {
+export async function warmChromePool(options: { keepWarm?: boolean } = {}): Promise<{ endpoints: string[]; poolSize: number }> {
   if (options.keepWarm !== undefined) keepWarmForever = options.keepWarm;
-  const b = await ensureBrowser();
-  return { endpoint: b.endpoint };
+  const poolSize = targetPoolSize();
+  if (slots.length === 0) {
+    slots.push({ browser: null, launching: null, activeLeases: 0 });
+  }
+  const primary = await ensureSlotBrowser(slots[0]);
+  const endpoints = slots
+    .map(s => s.browser?.endpoint)
+    .filter((ep): ep is string => Boolean(ep));
+  return { endpoints: endpoints.length ? endpoints : [primary.endpoint], poolSize };
 }
 
 /**
- * Open an isolated incognito BrowserContext + CDP page on the warm Chrome pool.
- * Calling page.close() destroys both the tab and its BrowserContext cleanly.
+ * Open an isolated incognito BrowserContext + CDP page on the least-loaded
+ * Chrome process in the pool. Calling page.close() destroys both the tab and
+ * its BrowserContext cleanly.
  */
 export async function openPooledPage(
   url: string,
@@ -155,16 +196,17 @@ export async function openPooledPage(
   preload: string,
   options: Omit<CreatePageOptions, "allocateTarget"> = {},
 ) {
-  const browser = await ensureBrowser();
-  activeLeases++;
+  const slot = selectSlot();
+  slot.activeLeases++;
   let released = false;
   const finishLease = () => {
     if (released) return;
     released = true;
-    activeLeases = Math.max(0, activeLeases - 1);
+    slot.activeLeases = Math.max(0, slot.activeLeases - 1);
     scheduleIdleCloseIfTestMode();
   };
   try {
+    const browser = await ensureSlotBrowser(slot);
     const page = await createPage(browser.endpoint, url, width, height, preload, {
       ...options,
       allocateTarget: async () => {
@@ -212,9 +254,15 @@ export async function shutdownChromePool(): Promise<void> {
     clearTimeout(idleTimer);
     idleTimer = undefined;
   }
-  const current = instance;
-  instance = null;
-  if (current) {
-    await current.close().catch(() => undefined);
-  }
+  const activeSlots = slots.splice(0);
+  await Promise.all(
+    activeSlots.map(async (slot) => {
+      const current = slot.browser ?? (slot.launching ? await slot.launching.catch(() => null) : null);
+      slot.browser = null;
+      slot.launching = null;
+      if (current) {
+        await current.close().catch(() => undefined);
+      }
+    }),
+  );
 }

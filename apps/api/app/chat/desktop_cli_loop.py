@@ -97,6 +97,7 @@ _REFRESH_AFTER_TOOLS = frozenset(
         "set_layer_order",
         "edit_audio_clip",
         "insert_audio",
+        "arrange_music",
         "insert_sfx",
         "prepare_video_materials",
         "import_stock_media",

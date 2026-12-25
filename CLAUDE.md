@@ -153,7 +153,7 @@ Agent 从参考片与许可明确的视觉素材取证，按导演总账本组�
 
 ## Task Queue (Backend)
 
-长任务与可重试生产链（ASR / 渲染 / 生成 / 发布）一律入 Postgres 队列（`FOR UPDATE SKIP LOCKED`），由独立 `python -m app.worker` 认领；**禁 FastAPI BackgroundTasks**、禁跨模块直调 service 执行重活。当前请求内联例外仅限既有 `POST /music/generate`、cover、revise、translate-captions、dub 路由，不得推广为新增重活的先例。新增 processor → `app/pipeline/asset_processing.py:PROCESSORS`；新增认领源 → worker claim loop。详见 `MODULE_ARCHITECTURE.md §5 规则 1 / §7.2`（ADR-017 + ADR-039 队列与重试机制）。
+长任务与可重试生产链（ASR / 渲染 / 生成 / 发布）一律入 Postgres 队列（`FOR UPDATE SKIP LOCKED`），由独立 `python -m app.worker` 认领；**禁 FastAPI BackgroundTasks**、禁跨模块直调 service 执行重活。当前请求内联例外仅限既有 `POST /music/generate`、同步 GPU Sidecar 计费代理 `POST /music/render` / `POST /music/separate`（Chat 创作仍经 `MediaJob` 队列）、cover、revise、translate-captions、dub 路由，不得推广为新增重活的先例。新增 processor → `app/pipeline/asset_processing.py:PROCESSORS`；新增认领源 → worker claim loop。详见 `MODULE_ARCHITECTURE.md §5 规则 1 / §7.2`（ADR-017 + ADR-039 队列与重试机制）。
 
 ## Commit Messages
 - Use conventional commits, for example:

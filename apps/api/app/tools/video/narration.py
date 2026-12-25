@@ -262,7 +262,7 @@ async def prepare_original_narration(
                 from app.models.database import AsyncSessionLocal
                 from app.pipeline.voices import synthesize_with_voice_resilience
 
-                if speech.voice_id in VERIFIED_VOICE_IDS:
+                if speech.voice_id in VERIFIED_VOICE_IDS and voice.tts_model() != voice.QWEN_TTS_MODEL:
                     if speech.emotion is not None:
                         result = await asyncio.to_thread(
                             synthesize_detailed,
@@ -316,8 +316,12 @@ async def prepare_original_narration(
                 trace_id=result.trace_id,
             )
             run_usage = result.usage_characters
-            tts_key = "tts_chars_turbo" if voice.tts_model() == "speech-2.8-turbo" else "tts_chars_hd"
-            await record_media_usage({tts_key: float(run_usage)})
+            active_tts = voice.tts_model()
+            if active_tts == voice.QWEN_TTS_MODEL or (result.trace_id or "").startswith("qwen:"):
+                await record_media_usage({"qwen_tts_pieces": 1.0})
+            else:
+                tts_key = "tts_chars_turbo" if active_tts == "speech-2.8-turbo" else "tts_chars_hd"
+                await record_media_usage({tts_key: float(run_usage)})
             resolution = {"state": "needs_alignment", "audio": audio, "normalized_text": normalized}
         else:
             # Confirmed audio from an earlier attempt resumes without re-metering.

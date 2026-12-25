@@ -28,6 +28,7 @@ from app.editing.schemas import (
     AnimatableProperty,
     AudioDuckMode,
     AudioTone,
+    AudioVacuumWindow,
     SpringParams,
     WiggleParams,
     AudioObject,
@@ -67,7 +68,7 @@ from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, seconds_to_tick
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import CreativeState, PreviewWindow, VideoRangeScrubTarget, canonical_json_hash
 from app.pipeline.media_jobs import MAX_SHOTS_PER_BATCH
-from app.tools.music.score import GenerateMusicArgs
+from app.tools.music.score import ArrangeMusicArgs, GenerateMusicArgs
 from app.tools.video.programs import ProgramArgs, audited_program
 from app.models.tables import CompositionVersion, Message
 
@@ -216,6 +217,12 @@ class InsertAudioArgs(OnsetWindow):
     pitch_semitones: float = Field(default=0.0, ge=-12.0, le=12.0, allow_inf_nan=False)
     tone: AudioTone = Field(default="none", description="Tonal preset: none, muffled, telephone, warm, crisp.")
     duck_mode: AudioDuckMode | None = Field(default=None, exclude_if=lambda v: v is None, description="'auto' (default for music/ambience) or 'none'.")
+    vacuum_windows: list[AudioVacuumWindow] | None = Field(
+        default=None,
+        max_length=16,
+        exclude_if=lambda v: not v,
+        description="Optional 0ms breath/silence pockets carved deterministically at exact timeline seconds (hard_stop_keep_tail keeps a warm reverb tail; full_vacuum cuts to silence; lpf_dive muffles underwater).",
+    )
     playback_rate: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False)
     preserve_pitch: bool = Field(default=True)
     fade_in_seconds: float | None = Field(default=None, ge=0, le=10)
@@ -1548,6 +1555,15 @@ class EditAudioClipArgs(BaseModel):
     pitch_semitones: float | None = Field(default=None, ge=-12.0, le=12.0, allow_inf_nan=False, description="Pitch shift in semitones [-12, 12].")
     tone: AudioTone | None = Field(default=None, description="One-knob tonal filter preset ('none', 'muffled', 'telephone', 'warm', 'crisp').")
     duck_mode: AudioDuckMode | None = Field(default=None, description="Auto-ducking override ('auto' or 'none').")
+    vacuum_windows: list[AudioVacuumWindow] | None = Field(
+        default=None,
+        max_length=16,
+        description="Set 0ms timeline silence/breath pockets (hard_stop_keep_tail, full_vacuum, or lpf_dive). Replaces existing vacuum_windows on this clip.",
+    )
+    clear_vacuum_windows: bool = Field(
+        default=False,
+        description="Set true to remove all vacuum_windows from this clip.",
+    )
     fade_in_seconds: float | None = Field(
         default=None, ge=0.0, le=10.0, allow_inf_nan=False,
         description="Smooth audio fade-in duration from clip start (0 removes fade-in).",
@@ -1559,6 +1575,8 @@ class EditAudioClipArgs(BaseModel):
 
     @model_validator(mode="after")
     def check_change(self):
+        if self.clear_vacuum_windows and self.vacuum_windows is not None:
+            raise ValueError("Provide either vacuum_windows or clear_vacuum_windows=True, not both.")
         if all(
             v is None
             for v in (
@@ -1570,11 +1588,12 @@ class EditAudioClipArgs(BaseModel):
                 self.pitch_semitones,
                 self.tone,
                 self.duck_mode,
+                self.vacuum_windows,
                 self.fade_in_seconds,
                 self.fade_out_seconds,
             )
-        ):
-            raise ValueError("Provide at least one audio property or fade to edit.")
+        ) and not self.clear_vacuum_windows:
+            raise ValueError("Provide at least one audio property, vacuum_windows, or fade to edit.")
         return self
 
 
@@ -1959,7 +1978,7 @@ class TemplateSlotBinding(BaseModel):
     slot: str = Field(
         min_length=1,
         max_length=80,
-        description="Slot code ('[01]'), clip_id, or shared media source_group ('media_01'). Binding a source_group updates every linked slot sharing that photo (e.g. cover mosaic, seasonal spread, and finale filmstrip).",
+        description="Slot code ('[01]'), clip_id, shared media source_group ('media_01'), declarative ProgramObject text var_name ('prompt', 'left_badge'), or qualified 'clip_id.var_name' / 'clip_id.video_slot'.",
     )
     asset_id: UUID | None = Field(
         default=None,
@@ -1971,17 +1990,21 @@ class TemplateSlotBinding(BaseModel):
     )
     text: str | None = Field(
         default=None,
-        max_length=400,
-        description="Replacement copy for a text slot.",
+        max_length=1000,
+        description="Replacement copy for a text slot or ProgramObject template_vars slot.",
     )
     font_family: str | None = Field(
         default=None,
         max_length=80,
-        description="Optional font_family override for a text slot (e.g. 'Noto Serif SC' or 'LXGW WenKai' when replacing English copy with Chinese).",
+        description="Optional font_family override for a legacy text slot (e.g. 'Noto Serif SC' or 'LXGW WenKai').",
+    )
+    muted: bool | None = Field(
+        default=None,
+        description="Optional audio mute override for a bound video slot (defaults to template audio_carrier: unmuted for hero audio slots, muted for rough/background slots).",
     )
     remove: bool = Field(
         default=False,
-        description="Set true to cleanly remove an optional clip slot instead of keeping its placeholder.",
+        description="Set true to cleanly remove an optional clip/video slot or blank an optional template_vars text slot.",
     )
 
 
@@ -1996,11 +2019,16 @@ class InstantiateTemplateArgs(BaseModel):
     slot_bindings: list[TemplateSlotBinding] = Field(
         default_factory=list,
         max_length=120,
-        description="List of slot or source_group replacements applied atomically during instantiation (photos/videos via asset_id or source_id, text via text, or remove=true).",
+        description="List of slot, var_name, or source_group replacements applied atomically during instantiation (photos/videos via asset_id or source_id, text/ProgramObject template_vars via text, or remove=true).",
     )
     propagate_shared: bool = Field(
         default=True,
         description="When true (default), binding a media slot automatically propagates to sibling slots sharing the same source_group unless overridden.",
+    )
+    sync_duration_to: str | None = Field(
+        default=None,
+        max_length=80,
+        description="Optional duration sync target: pass a video slot (clip_id/code/source_group) or 'auto' to stretch/shrink wrapper shell clips to the bound video's true duration, or 'none' to keep fixed template timing. Defaults to the template's declared duration_sync_slot if any.",
     )
 
 
@@ -2175,9 +2203,15 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "generate_music",
-        "Reuse search_music first. When the permanent music library lacks the exact mood, genre, or instrumentation needed, generate a bespoke instrumental BGM track (via MiniMax or programmatic synth) and save it into the permanent music library for reuse across projects.",
+        "Reuse search_music first. When the permanent music library lacks the exact mood, genre, or instrumentation needed, generate a bespoke studio instrumental BGM track (via ACE-Step 1.5 with automatic 4-stem separation, optional per-act stem choreography `acts`, keyscale, and 0ms `vacuum_windows`; or 0-credit minimal_bed) and save it into the permanent music library for reuse.",
         GenerateMusicArgs,
         "generateMusic",
+    ),
+    _editor_tool(
+        "arrange_music",
+        "Deterministically re-arrange any generated or curated library music track via 0ms 4-stem faders (drums/bass/melodic per act, e.g. mute drums during opening narration or finale resolve) and optional 0ms `vacuum_windows`. Separates stems once on demand (0 credits) and caches them permanently; pass `clip_id` to atomically update an existing timeline music clip in place.",
+        ArrangeMusicArgs,
+        "arrangeMusic",
     ),
     _editor_tool(
         "design_voice",
@@ -2895,6 +2929,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 pitch_semitones=args.pitch_semitones,
                 tone=args.tone,
                 duck_mode=args.duck_mode,
+                vacuum_windows=args.vacuum_windows,
             )
             if snapshot.id not in {source.snapshot_id for source in content.sources}:
                 ops.append(BindSource(op="bind_source", snapshot_id=snapshot.id))
@@ -2914,6 +2949,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 fade_in_seconds=args.fade_in_seconds, fade_out_seconds=args.fade_out_seconds,
                 loop=effective_loop, pan=args.pan, pitch_semitones=args.pitch_semitones,
                 tone=args.tone, duck_mode=args.duck_mode,
+                vacuum_windows=args.vacuum_windows,
                 playback_rate=args.playback_rate, preserve_pitch=args.preserve_pitch,
             )
     elif isinstance(args, AnimateObjectArgs):
@@ -3198,6 +3234,10 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             val = getattr(args, field_name)
             if val is not None:
                 obj_patch[field_name] = val
+        if args.clear_vacuum_windows:
+            obj_patch["vacuum_windows"] = []
+        elif args.vacuum_windows is not None:
+            obj_patch["vacuum_windows"] = list(args.vacuum_windows)
         updated_obj = target.object.model_copy(update=obj_patch) if obj_patch else target.object
         old_source_id = str(target.source.snapshot_id) if target.source else None
         new_source_id = str(args.source_id) if args.source_id is not None else old_source_id
@@ -3253,6 +3293,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         extra["gain_db_before"] = target.object.gain_db
         extra["gain_db_after"] = updated_obj.gain_db
         extra["source_before"] = old_source_id
+        if args.clear_vacuum_windows or args.vacuum_windows is not None:
+            extra["vacuum_windows"] = [w.model_dump(mode="json") for w in updated_obj.vacuum_windows]
         extra["source_after"] = new_source_id
         if update_fields:
             ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id, **update_fields))
@@ -3617,6 +3659,8 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
                     seen_slot_names.add(slot.name)
                     parsed_slots.append(ProgramVideoSlot.model_validate(slot.model_dump()))
                 existing_clip.object.video_slots = parsed_slots
+            if item.template_vars is not None:
+                existing_clip.object.template_vars = dict(item.template_vars)
             if item.opacity is not None:
                 existing_clip.object.opacity = item.opacity
             if item.blend_mode is not None:
@@ -3713,6 +3757,7 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             sha256=program["sha256"],
             asset_ids=[str(sid) for sid in (item.asset_ids or [])],
             video_slots=parsed_slots,
+            template_vars=dict(item.template_vars or {}),
             layout=layout or LayoutBox(x=0, y=0, width=settings.width, height=settings.height),
             transform=prog_transform,
             opacity=item.opacity if item.opacity is not None else 1.0,
@@ -5369,6 +5414,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                         name=args.name,
                         slot_bindings=[b.model_dump(mode="json") for b in args.slot_bindings],
                         propagate_shared=args.propagate_shared,
+                        sync_duration_to=args.sync_duration_to,
                         creative_state=state, request_id=request_id,
                     )
                 else:
@@ -5388,6 +5434,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                         name=args.name,
                         slot_bindings=[b.model_dump(mode="json") for b in args.slot_bindings],
                         propagate_shared=args.propagate_shared,
+                        sync_duration_to=args.sync_duration_to,
                         creative_state=state, request_id=request_id,
                     )
                 await db.commit()
@@ -5533,6 +5580,24 @@ async def execute_editor(turn, name, args, *, statements=()):
 
         try:
             return await execute_generate_sfx(turn, args, None, None)
+        except (ValueError, PermissionError) as exc:
+            return ToolObservation(str(exc), ok=False, user_error=str(exc))
+    if not base and turn.project is not None and name == "arrange_music" and not getattr(args, "clip_id", None):
+        from app.tools.video.music_preparation import arrange_existing_music
+
+        try:
+            if not args.music_id:
+                raise ValueError("Provide music_id when arranging music before a timeline exists.")
+            arranged = await arrange_existing_music(
+                project=turn.project,
+                music_id=UUID(args.music_id),
+                acts=args.acts,
+                vacuum_windows=args.vacuum_windows,
+                mute_vocals=args.mute_vocals,
+                fade_out_seconds=args.fade_out_seconds,
+                title=args.title,
+            )
+            return ToolObservation(json.dumps(arranged, ensure_ascii=False))
         except (ValueError, PermissionError) as exc:
             return ToolObservation(str(exc), ok=False, user_error=str(exc))
     if not base and turn.project is not None and name in {"extract_subject", "generate_voice", "generate_music", "generate_video", "generate_image"}:
@@ -5925,6 +5990,109 @@ async def execute_editor(turn, name, args, *, statements=()):
 
                 await db.close()
                 return await execute_generate_sfx(turn, args, composition, version)
+            if name == "arrange_music":
+                from app.models.tables import SourceSnapshot
+                from app.tools.video.music_preparation import arrange_existing_music
+
+                content = content_of(version, project_scenes=True)
+                target_clip = None
+                resolved_music_id = UUID(args.music_id) if args.music_id else None
+                if args.clip_id:
+                    target_clip = next(
+                        (c for t in content.timeline.tracks for c in t.clips if c.clip_id == args.clip_id),
+                        None,
+                    )
+                    if target_clip is None or target_clip.object.kind != "audio":
+                        raise ValueError(f"Audio clip {args.clip_id!r} was not found in the current version.")
+                    if resolved_music_id is None and target_clip.source is not None:
+                        snap = await db.get(SourceSnapshot, target_clip.source.snapshot_id)
+                        snap_meta = (snap.meta or {}) if snap else {}
+                        raw_mid = (
+                            (snap_meta.get("music") or {}).get("music_id")
+                            or (snap_meta.get("origin") or {}).get("music_id")
+                        )
+                        if raw_mid:
+                            resolved_music_id = UUID(str(raw_mid))
+                if resolved_music_id is None:
+                    raise ValueError("Could not resolve a music_id from clip_id; pass music_id explicitly.")
+
+                arranged = await arrange_existing_music(
+                    project=turn.project,
+                    music_id=resolved_music_id,
+                    acts=args.acts,
+                    vacuum_windows=args.vacuum_windows,
+                    mute_vocals=args.mute_vocals,
+                    fade_out_seconds=args.fade_out_seconds,
+                    title=args.title,
+                )
+                if target_clip is not None:
+                    from app.editing.timing import output_ticks_to_source_ticks
+
+                    await db.expire_all()
+                    new_snap = await db.get(SourceSnapshot, UUID(arranged["snapshot_id"]))
+                    if new_snap is None:
+                        raise ValueError("Arranged audio snapshot was not found.")
+                    rate = content.settings.timebase
+                    arr_ops: list[Op] = []
+                    if new_snap.id not in {b.snapshot_id for b in content.sources}:
+                        arr_ops.append(BindSource(op="bind_source", snapshot_id=new_snap.id))
+                    out_dur = target_clip.range.end - target_clip.range.start
+                    used_src_end = min(
+                        new_snap.duration_ticks,
+                        output_ticks_to_source_ticks(out_dur, rate),
+                    )
+                    arr_ops.append(
+                        UpdateClip(
+                            op="update_clip",
+                            clip_id=target_clip.clip_id,
+                            source=ClipSource(
+                                snapshot_id=new_snap.id,
+                                snapshot_digest=new_snap.digest,
+                                source_range=TimeRange(start=0, end=max(1, used_src_end)),
+                            ),
+                        )
+                    )
+                    saved = await apply_composition_edits(
+                        db,
+                        composition=composition,
+                        base_version=version,
+                        ops=arr_ops,
+                        summary=f"Arrange music stems on {target_clip.clip_id}",
+                        actor_id=turn.user_id,
+                    )
+                    await db.commit()
+                    new_base = {
+                        "composition_id": str(composition.id),
+                        "composition_version_id": str(saved.id),
+                        "content_digest": saved.content_digest,
+                    }
+                    turn._video_base_ref = new_base
+                    recent = getattr(turn, "_editor_recent", None) or {}
+                    turn._editor_recent = {
+                        "clips": {},
+                        **recent,
+                        "composition_id": str(composition.id),
+                        "version_id": str(saved.id),
+                        "applied": [
+                            *recent.get("applied", [])[-11:],
+                            {"tool": "arrange_music", "version": saved.version_number, "clip_id": target_clip.clip_id},
+                        ],
+                    }
+                    turn._inspected_version = str(saved.id)
+                    turn._video_presentation_pending = None
+                    if pin := getattr(turn, "_editor_output_pin", None):
+                        pin["version_id"] = str(saved.id)
+                    if group := current_group_id():
+                        ids = {target_clip.clip_id}
+                        previous = getattr(turn, "_batch_commit", None)
+                        if previous and previous[0] == group:
+                            ids.update(previous[2])
+                        turn._batch_commit = (group, new_base, ids)
+                    arranged["replaced_clip_id"] = target_clip.clip_id
+                    arranged["version"] = saved.version_number
+                    arranged["composition_version_id"] = str(saved.id)
+                    return ToolObservation(json.dumps(arranged, ensure_ascii=False), version_saved=True)
+                return ToolObservation(json.dumps(arranged, ensure_ascii=False))
             if name in {"extract_subject", "export_video", "generate_voice", "generate_music", "generate_video", "generate_image"}:
                 from app.chat.editor_media import generate_media
 

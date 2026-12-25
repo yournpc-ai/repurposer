@@ -382,9 +382,11 @@ export function MentionEditor({
         el.querySelectorAll<HTMLElement>(`[${MENTION_ATTR}]`).forEach((node) => {
           if (node.dataset.mentionType !== mention.type) return
           if (!def?.exclusive && node.dataset.mentionId !== mention.id) return
-          // A second quoted passage from this output can refer to a different moment.
+          // A second quoted passage or spatial region on the same target can refer to a different moment/area.
           if (mention.type === "output" && mention.quote && node.dataset.mentionQuote &&
               (node.dataset.mentionQuote !== mention.quote || node.dataset.mentionLabel !== mention.label)) return
+          if ((mention.region || node.dataset.mentionRegion) &&
+              (node.dataset.mentionRegion !== (mention.region ? JSON.stringify(mention.region) : undefined) || node.dataset.mentionLabel !== mention.label)) return
           node.remove()
         })
       }
@@ -456,8 +458,18 @@ export function MentionEditor({
       sel?.addRange(range)
       // execCommand("insertText") fires a native input event (sync via
       // onInput) and renders \n as line breaks for free. Deprecated but
-      // universally supported; the manual alternative re-implements it worse.
-      document.execCommand("insertText", false, text)
+      // universally supported; fall back to DOM insertion in test envs (jsdom).
+      if (typeof document.execCommand === "function") {
+        document.execCommand("insertText", false, text)
+      } else {
+        const lines = text.split("\n")
+        const fragment = document.createDocumentFragment()
+        lines.forEach((line, index) => {
+          if (index > 0) fragment.append(document.createElement("br"))
+          if (line) fragment.append(document.createTextNode(line))
+        })
+        el.append(fragment)
+      }
       syncNow()
     },
     [syncNow],

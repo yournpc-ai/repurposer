@@ -63,6 +63,7 @@ export function createLayer(
         obj.scrub?.start ?? clip.start_frame, obj.scrub?.end ?? clip.end_frame,
         obj.asset_ids ?? [], obj.scrub?.duration, obj.scrub?.offset,
         obj.video_slots ?? [],
+        obj.template_vars,
       ),
       paint,
       offline,

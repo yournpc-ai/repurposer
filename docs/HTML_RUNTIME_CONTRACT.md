@@ -60,7 +60,7 @@
 
 `voice`、`music`、`sfx`、`foley` 各有一个 `<rookie-audio-group id="…">`。成员用 `data-audio-group` 指向总线 ID，`data-fx-chain` 序列化同一份有序效果链。空链为 `{"version":1,"nodes":[]}`。清单、离线 DOM 和预览 DOM 的四条总线逐一对应。 离线混音器按顺序执行启用的 `highpass`、`lowpass`、`equalizer`、`acompressor` 和 `volume` 节点，校验每项命名数值参数；遇到未知节点或参数即报错。
 
-`computeAudioDigest(input)` 对严格校验后的音频输入取规范 SHA-256。顶层含 `engine_version`、固定 `sample_rate: 48000`、`duration_samples`、四条唯一的 `audio_buses` 和有序 `events`。每个事件记录总线、源字节 SHA-256、输出起点和长度、源入出点、基础 dB 增益、采样级淡入淡出与音乐闪避开关。可选输入包括音调保持、线性倍率的增益关键帧，以及恒速或映射到 48 kHz 采样坐标的变速曲线。总线按名称排序，效果节点、事件及关键点保持原顺序。签名 URL、版本 UUID 和视觉参数位于音频投影之外。
+`computeAudioDigest(input)` 对严格校验后的音频输入取规范 SHA-256。顶层含 `engine_version`、固定 `sample_rate: 48000`、`duration_samples`、四条唯一的 `audio_buses` 和有序 `events`。每个事件记录总线、源字节 SHA-256、输出起点和长度、源入出点、基础 dB 增益、采样级淡入淡出与音乐闪避开关。可选输入包括音调保持、线性倍率的增益/声像关键帧、采样级 `vacuum_windows`（`hard_stop_keep_tail` / `full_vacuum` / `lpf_dive`），以及恒速或映射到 48 kHz 采样坐标的变速曲线。总线按名称排序，效果节点、事件、真空窗及关键点保持原顺序。签名 URL、版本 UUID 和视觉参数位于音频投影之外。
 
 整片混音保留跨幕人声、音乐闪避与效果尾音。标准 FFmpeg 按采样延迟事件，编码为原生 AAC 256k 的 48 kHz 双声道 M4A，并以 `audio_digest` 缓存。单幕视觉修改可单独更新 `scene_digest` 分片并复用已编码音轨。通过 `-c:v copy -c:a copy -movflags +faststart` 合成后，`verifyAudioWindow` 复查音轨的零起点与精确采样长度。
 

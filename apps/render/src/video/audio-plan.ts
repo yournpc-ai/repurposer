@@ -110,6 +110,19 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioB
     const pitchSemitones = object.kind === "audio" && object.pitch_semitones !== undefined && object.pitch_semitones !== 0
       ? object.pitch_semitones : undefined;
     const tone = object.kind === "audio" && object.tone !== undefined && object.tone !== "none" ? object.tone : undefined;
+    const rawVacuum = object.kind === "audio" ? object.vacuum_windows : undefined;
+    const vacuumWindows = rawVacuum?.length
+      ? rawVacuum
+        .map(w => {
+          const s0 = Math.max(0, Math.min(adjLength, Math.round(w.start_s * 48000) - adjStart));
+          const s1 = Math.max(0, Math.min(adjLength, Math.round(w.end_s * 48000) - adjStart));
+          return s1 > s0
+            ? { start_sample: s0, end_sample: s1, mode: w.mode, ...(w.tail_ms !== undefined && { tail_ms: w.tail_ms }) }
+            : null;
+        })
+        .filter((w): w is NonNullable<typeof w> => w !== null)
+        .sort((a, b) => a.start_sample - b.start_sample)
+      : undefined;
     sources.set(sha, file);
     events.push({
       bus, source_sha256: sha, start_sample: adjStart, duration_samples: adjLength,
@@ -127,6 +140,7 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioB
       ...(acoustics?.energy !== undefined && { source_energy: acoustics.energy }),
       ...(automation && { gain_automation: automation }),
       ...(panAutomation && { pan_automation: panAutomation }),
+      ...(vacuumWindows && vacuumWindows.length > 0 && { vacuum_windows: vacuumWindows }),
       ...(curve && { source_time_curve: curve }),
       ...(rate !== undefined && { playback_rate: rate }),
       ...((curve || rate !== undefined) && { preserve_pitch: clip.preserve_pitch ?? true }),

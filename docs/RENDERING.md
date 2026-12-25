@@ -86,7 +86,7 @@ CDP 宿主使用 `ROOKIE_CHROME` 或平台探测，独占回环挂载白名单�
 
 实拍 `source_time_curve` 将 clip 局部输出帧映射为绝对 90 kHz 源 tick。局部第 0 帧映射至源入点，最后一个关键点对应片段排他末端；关键点各自控制出段缓动，并允许源时间停驻。`evaluateSourceTicksAtFrame` 是供两态共用的 PTS 求值入口。离线声音沿曲线切分、按累计采样边界拼接，停驻段输出等长静音。CDP 导出按 FFprobe 的有理时间基与源帧展示区间定位，冻结段重复使用同一无损覆盖帧。
 
-渲染请求可随 `spec` 传入 HTML 清单的 `audio_buses`，四条总线的有序效果链参与混音和成片缓存键。省略时使用四条空扩展链。标准 FFmpeg 与 ffprobe 分别接受 `ROOKIE_FFMPEG`、`ROOKIE_FFPROBE`。其次使用 `FFMPEG_PATH` 指定的目录或 FFmpeg 文件及同目录的 ffprobe，最后在 PATH 查找。缺少原生 AAC 编码器或必需滤镜会终止导出。时间线上的口播与 `dialogue` 归入 voice，`effect` 归入 sfx。voice 经 80 Hz 高通与压缩后触发 music 的侧链闪避和人声频段避让。sfx 按 `adelay=<samples>S:all=1` 落位，foley 独立汇流。Master 目标为 −16 LUFS，编码后在解码 AAC 上复核真峰值 ≤ −1.5 dBTP。静音或短于响度测量门限的瞬态保留电平，并接受相同的真峰值检查。
+渲染请求可随 `spec` 传入 HTML 清单的 `audio_buses`，四条总线的有序效果链参与混音和成片缓存键。省略时使用四条空扩展链。标准 FFmpeg 与 ffprobe 分别接受 `ROOKIE_FFMPEG`、`ROOKIE_FFPROBE`。其次使用 `FFMPEG_PATH` 指定的目录或 FFmpeg 文件及同目录的 ffprobe，最后在 PATH 查找。缺少原生 AAC 编码器或必需滤镜会终止导出。时间线上的口播与 `dialogue` 归入 voice，`effect` 归入 sfx。voice 经 80 Hz 高通与压缩后触发 music 的动态分频侧链闪避（`350–3200 Hz` 人声主窗挖槽）；`music` 片段支持采样级 `vacuum_windows`（`hard_stop_keep_tail` / `full_vacuum` / `lpf_dive`）在转折前 0ms 精确抽空并由 `measureFourBuses` 实测回报 `vacuum_windows_measured`。sfx 按 `adelay=<samples>S:all=1` 落位，foley 独立汇流。Master 目标为 −16 LUFS，编码后在解码 AAC 上复核真峰值 ≤ −1.5 dBTP。静音或短于响度测量门限的瞬态保留电平，并接受相同的真峰值检查。
 
 混音器按 `audio_digest` 原子发布 48 kHz 双声道、原生 AAC 256k 的 M4A，写入 ready 后可跨视觉版本复用。最终 MP4 使用 `-c:v copy -c:a copy -movflags +faststart`。独立 M4A 与最终 MP4 都以 48 kHz movie timescale 写入，并校验音轨 `time_base=1/48000`、`start_pts=0` 和 `duration_ts=round(duration_frames × 48000 × fps.den / fps.num)`。
 

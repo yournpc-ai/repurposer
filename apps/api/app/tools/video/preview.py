@@ -438,8 +438,8 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
         from app.tools.video.preparation import ensure_font_resources
         await ensure_font_resources({font["digest"] for font in spec["fonts"]})
     endpoint = settings.render_url.removesuffix("/render") + "/" + route
-    # Bound preview calls tightly so a stalled Chromium/render socket never hangs a live chat turn.
-    preview_timeout = min(120.0 if route == "preview" else 60.0, float(settings.render_timeout_seconds))
+    # Full MP4 renders share apps/render's scene cache with export_video; frame probes stay tightly bounded.
+    preview_timeout = min(900.0 if route == "render-mp4" else 60.0, float(settings.render_timeout_seconds))
     last_exc: httpx.HTTPError | None = None
     from app.observability import trace_headers
 
@@ -475,7 +475,7 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
 
 
 async def render_preview(spec: dict) -> bytes:
-    return (await _preview_request("preview", spec)).content
+    return (await _preview_request("render-mp4", spec)).content
 
 
 def source_geometry(content, clip, source_width, source_height):
@@ -1595,6 +1595,8 @@ def _audio_health_diagnostics(
     foley_count = 0
     sfx_count = 0
     sfx_events: list[dict[str, Any]] = []
+    music_clips_summary: list[dict[str, Any]] = []
+    vacuum_windows_summary: list[dict[str, Any]] = []
     rate = float(content.settings.timebase or 90000)
 
     for track in content.timeline.tracks:
@@ -1607,6 +1609,27 @@ def _audio_health_diagnostics(
                 continue
             if role == "music":
                 music_count += 1
+                obj = clip.object
+                vacs = list(getattr(obj, "vacuum_windows", None) or [])
+                for w in vacs:
+                    vacuum_windows_summary.append({
+                        "clip_id": str(clip.clip_id),
+                        "start_s": round(float(w.start_s), 3),
+                        "end_s": round(float(w.end_s), 3),
+                        "mode": str(w.mode),
+                    })
+                sid = str(clip.source.snapshot_id) if clip.source else ""
+                m_meta = (source_metas or {}).get(sid) or {}
+                m_origin = m_meta.get("origin") if isinstance(m_meta.get("origin"), dict) else {}
+                music_clips_summary.append({
+                    "clip_id": str(clip.clip_id),
+                    "start_s": round(clip.range.start / rate, 2),
+                    "end_s": round(clip.range.end / rate, 2),
+                    "gain_db": round(float(getattr(obj, "gain_db", 0.0)), 1),
+                    "duck_mode": getattr(obj, "duck_mode", None) or "auto",
+                    "arranged_stems": m_origin.get("kind") == "arranged_music" or bool(m_meta.get("arrangement")),
+                    "vacuum_windows_count": len(vacs),
+                })
                 continue
 
             cid = str(clip.clip_id)
@@ -1761,6 +1784,9 @@ def _audio_health_diagnostics(
         "all_synthetic_palette": all_synthetic_palette,
         "sfx_cluster_collisions": sfx_cluster_collisions,
         "sfx_peak_misaligned": sfx_peak_misaligned,
+        "vacuum_windows_count": len(vacuum_windows_summary),
+        **({"vacuum_windows": vacuum_windows_summary[:16]} if vacuum_windows_summary else {}),
+        **({"music_clips": music_clips_summary[:8]} if music_clips_summary else {}),
         "warnings": warnings,
     }
 

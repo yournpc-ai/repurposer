@@ -16,13 +16,14 @@ import { z } from "zod";
 import { audioBusesSchema, audioDigestInputSchema, buildRuntimeCsp, type AudioEvent } from "@rookie/html-runtime-contract";
 
 import { CACHE_DIR, DisallowedPreviewSource, stageRemoteSource } from "./stage";
-import { cachedFourBusAudio } from "./audio";
+import { attachCoverArtToMp4, cachedFourBusAudio } from "./audio";
 import { renderArtifacts, cachedArtifacts, ArtifactCacheMiss } from "./artifacts";
 import type { Artifacts } from "./artifacts";
 import { uploadFile, UploadError } from "./upload";
 import { captureFrames, renderVideo, stageVideoSpecSources } from "./video";
 import { fileSha256, passiveAssetType } from "./html-runtime/bundle-server";
 import { shutdownChromePool, warmChromePool } from "./html-runtime/chrome-pool";
+import { detectHardware, summarizeHardware } from "./hardware";
 import { previewHandler, publishPreview } from "./html-runtime/preview-store";
 import { compileStagedBundle, htmlScenePlan } from "./html-runtime/prepare";
 import { defaultAudioBuses, videoAudioPlan } from "./video/audio-plan";
@@ -107,7 +108,14 @@ app.use(
   } }),
 );
 
-app.get("/health", (_req, res) => res.json({ status: "ok" }));
+app.get("/health", async (_req, res) => {
+  try {
+    const hardware = summarizeHardware(await detectHardware());
+    res.json({ status: "ok", hardware });
+  } catch (err) {
+    res.json({ status: "ok", hardware_error: err instanceof Error ? err.message : String(err) });
+  }
+});
 
 const PORT = Number(process.env.RENDER_PORT ?? 3001);
 
@@ -132,14 +140,52 @@ const exportInput = renderInput.extend({
   }).strict() }).strict().optional(),
 });
 
-async function artifactInput({ spec, audio_buses, cover_image }: z.infer<typeof exportInput>) {
+async function baseVideoIdentity({ spec, audio_buses }: z.infer<typeof renderInput>) {
   return {
     spec,
     ...(audio_buses && { audio_buses }),
-    ...(cover_image && { cover_image: cover_image.digest ?? cover_image.url }),
     engine: "html",
     scene_digests: (await htmlScenePlan(spec)).scenes.map(s => s.scene_digest),
   };
+}
+
+// Serialize full-video renders (1 at a time) so concurrent projects don't thrash
+// Chrome/VideoToolbox against each other; /preview-frames bypasses this queue.
+let videoRenderBusy = false;
+const videoRenderWaiters: Array<() => void> = [];
+async function withVideoRenderSlot<T>(run: () => Promise<T>): Promise<T> {
+  if (videoRenderBusy) {
+    await new Promise<void>(resolve => videoRenderWaiters.push(resolve));
+  } else {
+    videoRenderBusy = true;
+  }
+  try {
+    return await run();
+  } finally {
+    const next = videoRenderWaiters.shift();
+    if (next) next();
+    else videoRenderBusy = false;
+  }
+}
+
+async function copyFileCow(src: string, dest: string): Promise<void> {
+  try {
+    await fs.copyFile(src, dest, fs.constants.COPYFILE_FICLONE);
+  } catch {
+    await fs.copyFile(src, dest);
+  }
+}
+
+async function renderOrReuseBaseMp4(
+  parsed: z.infer<typeof renderInput>,
+  baseId: Awaited<ReturnType<typeof baseVideoIdentity>>,
+  uploadOnly = false,
+): Promise<Artifacts> {
+  return artifactsForRequest(
+    baseId,
+    uploadOnly,
+    (outDir) => withVideoRenderSlot(() => renderVideo(parsed.spec, outDir, "video", parsed.audio_buses)),
+  );
 }
 
 async function artifactsForRequest(
@@ -194,10 +240,8 @@ app.post("/render-mp4", express.json({ limit: "32mb" }), async (req, res) => {
     return;
   }
   try {
-    const { videoPath } = await renderArtifacts(
-      { direct: await artifactInput(parsed.data) },
-      (outDir) => renderVideo(parsed.data.spec, outDir, "video", parsed.data.audio_buses),
-    );
+    const baseId = await baseVideoIdentity(parsed.data);
+    const { videoPath } = await renderOrReuseBaseMp4(parsed.data, baseId);
     res.type("video/mp4").sendFile(path.basename(videoPath), { root: path.dirname(videoPath) });
   } catch (err) {
     logRender("error", "video_render_mp4_failed", {
@@ -368,35 +412,6 @@ app.post("/preview-frames", async (req, res) => {
   }
 });
 
-// Bounded working-draft evidence only: the API has already sliced and pinned
-// the spec. This path neither uploads nor creates an Output or saved version.
-app.post("/preview", async (req, res) => {
-  const parsed = renderInput.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "invalid preview video spec" });
-    return;
-  }
-  if (parsed.data.spec.duration_frames > VIDEO_MAX_FRAMES) {
-    res.status(422).json({ error: `Preview exceeds the ${VIDEO_MAX_FRAMES} frame limit` });
-    return;
-  }
-  try {
-    const { videoPath } = await renderArtifacts(
-      { preview: "lite-v1", ...await artifactInput(parsed.data) },
-      (outDir) => renderVideo(parsed.data.spec, outDir, "video", parsed.data.audio_buses, { preview: true }),
-    );
-    res.type("video/mp4").sendFile(path.basename(videoPath), { root: path.dirname(videoPath) });
-  } catch (err) {
-    logRender("error", "video_preview_failed", {
-      ...traceContext(req),
-      frames: parsed.data.spec.duration_frames,
-      ...summarizeError(err),
-    });
-    const failure = failureBody(err);
-    res.status(failure.status).json(failure.body);
-  }
-});
-
 // The only render contract is video-spec. Upload-only recovery never renders on cache miss.
 app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
   if (req.path === "/upload") req.body.upload_only = true;
@@ -420,13 +435,22 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
     return;
   }
   try {
-    const { videoPath } = await artifactsForRequest(
-      { id: render_id ?? outputs!.video!.key, ...await artifactInput(parsed.data) },
-      upload_only === true,
-      (outDir) => renderVideo(parsed.data.spec, outDir, "video", parsed.data.audio_buses, {
-        coverImage: parsed.data.cover_image,
-      }),
-    );
+    const baseId = await baseVideoIdentity(parsed.data);
+    const cover = parsed.data.cover_image;
+    const { videoPath } = cover?.url
+      ? await artifactsForRequest(
+          { ...baseId, cover_image: cover.digest ?? cover.url },
+          upload_only === true,
+          async (outDir) => {
+            const base = await renderOrReuseBaseMp4(parsed.data, baseId);
+            const dest = path.join(outDir, "video.mp4");
+            await copyFileCow(base.videoPath, dest);
+            const stagedCover = await stageRemoteSource(cover.url, undefined, cover.digest);
+            await attachCoverArtToMp4(dest, stagedCover);
+            return { videoPath: dest };
+          },
+        )
+      : await renderOrReuseBaseMp4(parsed.data, baseId, upload_only === true);
     if (prepareOnly) {
       res.json({ ready: true, single_put: true, upload_identity: true });
       return;
@@ -451,15 +475,21 @@ const endpoint = PORT;
 const httpServer = app.listen(endpoint, (error?: Error) => {
   if (error) throw error;
   logRender("info", "render_service_listening", { port: endpoint });
+  void detectHardware()
+    .then((hw) => logRender("info", "hardware_probe_ready", summarizeHardware(hw) as unknown as Record<string, unknown>))
+    .catch((err) => logRender("warn", "hardware_probe_failed", summarizeError(err)));
   void warmChromePool({ keepWarm: true })
-    .then(({ endpoint: cdpEndpoint }) => logRender("info", "chrome_pool_ready", { cdp_endpoint: cdpEndpoint }))
+    .then(({ endpoints, poolSize }) => logRender("info", "chrome_pool_ready", { cdp_endpoints: endpoints, pool_size: poolSize }))
     .catch((err) => logRender("error", "chrome_pool_warmup_failed", summarizeError(err)));
 });
 
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.once(sig, () => {
+    const forceExit = setTimeout(() => process.exit(0), 5_000);
+    forceExit.unref();
     httpServer.close(() => {
       void shutdownChromePool().finally(() => process.exit(0));
     });
+    httpServer.closeAllConnections();
   });
 }

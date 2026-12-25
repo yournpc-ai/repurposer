@@ -1,43 +1,104 @@
 import { createFileRoute, Link, notFound, useHydrated, useNavigate } from "@tanstack/react-router"
-import { getRouterInstance } from "@tanstack/react-start"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button-clean"
-import { ArrowLeft, Copy } from "@/components/ui/icons"
+import { ArrowLeft, Copy, Play } from "@/components/ui/icons"
 import { HolidayRevealStage, isHolidayDemo } from "@/components/showcase/HolidayRevealStage"
 import { useAuth } from "@/lib/auth-context"
 import { stageLandingCreate } from "@/lib/landingCreate"
+import {
+  fetchPublicShowcaseList,
+  selectRelatedShowcases,
+  type PublicShowcaseEntry,
+} from "@/lib/publicShowcase"
+import { SITE_URL } from "@/lib/publicSite"
 import { fetchShowcaseDemo, type Demo } from "@/lib/showcase"
+
+function buildShowcaseStructuredData(
+  demo: Demo,
+  url: string,
+  image: string,
+  videoHref: string,
+): string {
+  const title = demo.title
+  const description = demo.styleTag
+    ? `${title} — ${demo.styleTag}, edited with Rookie AI Video Editor.`
+    : `${title} — edited with Rookie AI Video Editor.`
+  const graph = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "VideoObject",
+        "@id": `${url}#video`,
+        name: title,
+        description,
+        thumbnailUrl: image,
+        contentUrl: videoHref,
+        embedUrl: url,
+        uploadDate: "2026-12-09",
+        publisher: { "@id": `${SITE_URL}/#organization` },
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": `${url}#breadcrumb`,
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: `${SITE_URL}/` },
+          { "@type": "ListItem", position: 2, name: "Gallery", item: `${SITE_URL}/gallery` },
+          { "@type": "ListItem", position: 3, name: title, item: url },
+        ],
+      },
+    ],
+  }
+  return JSON.stringify(graph).replace(/</g, "\\u003c")
+}
 
 export const Route = createFileRoute("/s/$slug")({
   loader: async ({ params, abortController }) => {
-    const demo = await fetchShowcaseDemo(params.slug, abortController.signal)
+    const [demo, allDemos] = await Promise.all([
+      fetchShowcaseDemo(params.slug, abortController.signal),
+      fetchPublicShowcaseList(abortController.signal).catch(() => [] as PublicShowcaseEntry[]),
+    ])
     if (!demo) throw notFound()
-    return { demo, origin: (await getRouterInstance()).origin }
+    const related = selectRelatedShowcases(allDemos, demo.slug, 6)
+    return { demo, related }
   },
   head: ({ loaderData, matches }) => {
     if (!loaderData) return {}
-    const { demo, origin } = loaderData
+    const { demo } = loaderData
     const root = matches.find((match) => (match.routeId as string) === "__root__")
     const zh = (root?.loaderData as { lang?: string } | undefined)?.lang === "zh"
     const title = zh ? demo.titleZh || demo.title : demo.title
-    const description = (zh ? demo.styleTagZh || demo.styleTag : demo.styleTag) || title
-    const url = new URL(`/s/${encodeURIComponent(demo.slug)}`, origin)
-    const image = new URL(demo.poster || "/og.png", url).href
+    const tag = zh ? demo.styleTagZh || demo.styleTag : demo.styleTag
+    const description = tag
+      ? zh
+        ? `${title} · ${tag} — 使用 Rookie AI 视频剪辑师制作。`
+        : `${title} — ${tag}, edited with Rookie AI Video Editor.`
+      : `${title} — Rookie AI Video Editor`
+    const url = new URL(`/s/${encodeURIComponent(demo.slug)}`, SITE_URL)
+    const image = new URL(demo.poster || "/og.png", SITE_URL).href
+    const videoHref = new URL(demo.src, SITE_URL).href
     return {
       links: [{ rel: "canonical", href: url.href }],
       meta: [
-        { title }, { name: "description", content: description },
+        { title: `${title} · Rookie` },
+        { name: "description", content: description },
         { property: "og:type", content: "video.other" },
+        { property: "og:site_name", content: "Rookie" },
         { property: "og:url", content: url.href },
         { property: "og:title", content: title },
         { property: "og:description", content: description },
-        { property: "og:video", content: new URL(demo.src, url).href },
+        { property: "og:video", content: videoHref },
         { property: "og:image", content: image },
         { name: "twitter:card", content: "summary_large_image" },
         { name: "twitter:title", content: title },
         { name: "twitter:description", content: description },
         { name: "twitter:image", content: image },
+      ],
+      scripts: [
+        {
+          type: "application/ld+json",
+          children: buildShowcaseStructuredData(demo, url.href, image, videoHref),
+        },
       ],
     }
   },
@@ -56,11 +117,17 @@ function Unavailable() {
 }
 
 function ShowcaseRoute() {
-  const { demo } = Route.useLoaderData()
-  return <ShowcasePage key={demo.slug} demo={demo} />
+  const { demo, related } = Route.useLoaderData()
+  return <ShowcasePage key={demo.slug} demo={demo} related={related} />
 }
 
-export function ShowcasePage({ demo }: { demo: Demo }) {
+export function ShowcasePage({
+  demo,
+  related = [],
+}: {
+  demo: Demo
+  related?: readonly PublicShowcaseEntry[]
+}) {
   const { t, i18n } = useTranslation()
   const zh = (i18n.resolvedLanguage ?? i18n.language).startsWith("zh")
   const title = zh ? demo.titleZh || demo.title : demo.title
@@ -87,7 +154,7 @@ export function ShowcasePage({ demo }: { demo: Demo }) {
 
   return (
     <main className="mx-auto flex min-h-svh max-w-5xl flex-col justify-center gap-5 px-4 py-8 sm:px-8">
-      <div>
+      <div className="flex items-center justify-between gap-4">
         <a
           href={homePath}
           onClick={(event) => {
@@ -100,6 +167,12 @@ export function ShowcasePage({ demo }: { demo: Demo }) {
           <ArrowLeft className="size-4" />
           {t("nav.home")}
         </a>
+        <Link
+          to="/gallery"
+          className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {t("landing.footerItems.gallery")}
+        </Link>
       </div>
       {isHolidayDemo(demo) ? (
         <HolidayRevealStage
@@ -129,6 +202,60 @@ export function ShowcasePage({ demo }: { demo: Demo }) {
             </div>
           </div>
         </>
+      )}
+
+      {related.length > 0 && (
+        <section
+          aria-labelledby="more-films-heading"
+          className="mt-8 border-t border-border/60 pt-8"
+        >
+          <div className="mb-4 flex items-baseline justify-between gap-4">
+            <h2 id="more-films-heading" className="text-base font-medium tracking-tight">
+              {zh ? "更多成片" : "More films"}
+            </h2>
+            <Link
+              to="/gallery"
+              className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {zh ? "查看全部 →" : "View all →"}
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {related.map((item) => {
+              const itemTitle = zh ? item.titleZh || item.title : item.title
+              const itemTag = zh ? item.styleTagZh || item.styleTag : item.styleTag
+              return (
+                <Link
+                  key={item.slug}
+                  to="/s/$slug"
+                  params={{ slug: item.slug }}
+                  className="group flex flex-col overflow-hidden rounded-lg border border-border/60 bg-card/40 transition-colors hover:border-border hover:bg-card/80"
+                >
+                  <div className="relative aspect-video w-full overflow-hidden bg-muted">
+                    {item.poster ? (
+                      <img
+                        src={item.poster}
+                        alt={itemTitle}
+                        loading="lazy"
+                        className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                      />
+                    ) : (
+                      <div className="flex size-full items-center justify-center text-muted-foreground">
+                        <Play className="size-5" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-3">
+                    <p className="truncate text-sm font-medium text-foreground">{itemTitle}</p>
+                    {itemTag && (
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">{itemTag}</p>
+                    )}
+                  </div>
+                </Link>
+              )
+            })}
+          </div>
+        </section>
       )}
     </main>
   )

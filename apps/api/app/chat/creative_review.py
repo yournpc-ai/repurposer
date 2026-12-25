@@ -820,7 +820,10 @@ def production_error(turn, name, args):
     # serves both style frames and the downstream composition asset pool. Spending is
     # independently protected by the user's global billing/confirmation preference.
     if (
-        name in {"generate_image", "generate_voice", "design_voice", "generate_music"}
+        (
+            name in {"generate_image", "generate_voice", "design_voice", "generate_music"}
+            or (name == "arrange_music" and not getattr(args, "clip_id", None))
+        )
         and review.basis.limit != "script"
     ):
         return

@@ -498,6 +498,8 @@ export const programVideoSlotSchema = z
     }
   });
 
+const programTemplateVarKeySchema = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/);
+
 const programObjectSchema = z
   .object({
     kind: z.literal("program"),
@@ -510,6 +512,10 @@ const programObjectSchema = z
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
     asset_ids: z.array(z.string().min(1)).max(24).optional(),
     video_slots: z.array(programVideoSlotSchema).max(6).optional(),
+    template_vars: z
+      .record(programTemplateVarKeySchema, z.string().max(1000))
+      .refine((v) => Object.keys(v).length <= 32, { message: "template_vars supports at most 32 keys" })
+      .optional(),
     asset_path: z.string().min(1).optional(),
     layout: layoutBoxSchema,
     transform: transformSchema,
@@ -522,6 +528,19 @@ const programObjectSchema = z
 export const audioToneSchema = z.enum(["none", "muffled", "telephone", "warm", "crisp"]);
 export const audioDuckModeSchema = z.enum(["auto", "none"]);
 export const audioEnergySchema = z.enum(["subtle", "medium", "high", "explosive"]);
+export const audioVacuumModeSchema = z.enum(["hard_stop_keep_tail", "full_vacuum", "lpf_dive"]);
+
+export const audioVacuumWindowSchema = z
+  .object({
+    start_s: z.number().finite().min(0),
+    end_s: z.number().finite().positive(),
+    mode: audioVacuumModeSchema.default("hard_stop_keep_tail"),
+    tail_ms: z.number().int().min(40).max(1200).default(200),
+  })
+  .strict()
+  .refine(w => w.end_s - w.start_s >= 0.04 && w.end_s - w.start_s <= 15.0, {
+    message: "vacuum window duration must be between 0.04s and 15.0s",
+  });
 
 const audioObjectSchema = z
   .object({
@@ -534,6 +553,7 @@ const audioObjectSchema = z
     pitch_semitones: z.number().finite().min(-12).max(12).optional(),
     tone: audioToneSchema.optional(),
     duck_mode: audioDuckModeSchema.optional(),
+    vacuum_windows: z.array(audioVacuumWindowSchema).max(16).optional(),
   })
   .strict();
 

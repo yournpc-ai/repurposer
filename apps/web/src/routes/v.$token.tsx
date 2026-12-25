@@ -1,31 +1,32 @@
 import { createFileRoute, Link, notFound, useHydrated, useNavigate } from "@tanstack/react-router"
-import { getRouterInstance } from "@tanstack/react-start"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button-clean"
 import { ArrowLeft, Copy, Download } from "@/components/ui/icons"
 import { useAuth } from "@/lib/auth-context"
 import { fetchSharedOutput, type SharedOutputPublic } from "@/lib/outputShare"
+import { SITE_URL } from "@/lib/publicSite"
 
 export const Route = createFileRoute("/v/$token")({
   loader: async ({ params, abortController }) => {
     const video = await fetchSharedOutput(params.token, abortController.signal)
     if (!video) throw notFound()
-    return { video, origin: (await getRouterInstance()).origin }
+    return { video }
   },
   head: ({ loaderData }) => {
     if (!loaderData) return {}
-    const { video, origin } = loaderData
+    const { video } = loaderData
     const title = `${video.title} · Rookie`
     const description = "Watch this video created with Rookie."
-    const url = new URL(`/v/${encodeURIComponent(video.share_token)}`, origin)
-    const image = new URL(video.poster_url || "/og.png", url).href
-    const videoHref = new URL(video.video_url, url).href
+    const url = new URL(`/v/${encodeURIComponent(video.share_token)}`, SITE_URL)
+    const image = new URL(video.poster_url || "/og.png", SITE_URL).href
+    const videoHref = new URL(video.video_url, SITE_URL).href
     return {
       links: [{ rel: "canonical", href: url.href }],
       meta: [
         { title },
         { name: "description", content: description },
+        { name: "robots", content: "noindex, nofollow" },
         { property: "og:type", content: "video.other" },
         { property: "og:url", content: url.href },
         { property: "og:title", content: video.title },

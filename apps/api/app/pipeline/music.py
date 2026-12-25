@@ -452,11 +452,16 @@ _TEXTURE_FAMILY_BY_MOOD: dict[str, str] = {
     "explainer-minimal-rhodes": "warm_rhodes",
     "explainer-science-curiosity": "curious_pluck",
     "explainer-doc-tension": "doc_tension",
-    "holiday-jingle-joy": "festive_orchestral",
-    "holiday-nutcracker-doorstep": "festive_orchestral",
-    "holiday-market-waltz": "festive_orchestral",
-    "holiday-carol-rush": "festive_orchestral",
 }
+
+RETIRED_CURATED_MOODS: frozenset[str] = frozenset(
+    {
+        "holiday-jingle-joy",
+        "holiday-nutcracker-doorstep",
+        "holiday-market-waltz",
+        "holiday-carol-rush",
+    }
+)
 
 
 def _derive_texture_family(mood: str, style: str) -> str:
@@ -1210,112 +1215,6 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
             {"name": "outro", "label": "Lingering Resolve", "label_zh": "沉静留白收尾", "start_seconds": 74, "end_seconds": 90, "energy": "calm", "voice_friendly": True, "note": "Quiet lingering chord fade", "note_zh": "安静余韵收束"},
         ],
     ),
-    # ---- 5. 圣诞节日电影配乐 (European Holiday Classics & Modern Film Reimaginings) ----
-    _m3_entry(
-        mood="holiday-jingle-joy",
-        title="Jingle Bells Joy",
-        title_zh="经典铃儿响叮当欢快版",
-        category="product_promo",
-        format_kind="arc_90s",
-        energy="energetic",
-        style="Festive Holiday",
-        bpm=173,
-        target_duration_seconds=136,
-        summary="Unmistakably classic Jingle Bells-inspired joyful Christmas cinema underscore with prominent sleigh bells, sparkling glockenspiel, bouncy strings, and warm brass fanfare.",
-        generation_prompt=(
-            "Joyful classic Christmas music inspired by Jingle Bells, upbeat 120 BPM, G major, pure instrumental. "
-            "Prominent bright sleigh bells shaking rhythmically on every beat, sparkling glockenspiel and celesta carrying a catchy cheerful Christmas main theme, "
-            "bouncy pizzicato strings, warm festive brass fanfare, and crisp snare drum march groove."
-        ),
-        use_for=["AI 圣诞老人变装送祝福与圣诞喜庆短片", "品牌圣诞礼盒促销与节日欢庆快剪", "AI Santa greeting, festive family reels & upbeat Christmas promos"],
-        avoid=["冷峻暗黑科技片", "严肃财经科普"],
-        compatible_styles=["kodak_warm", "swiss_paper", "vox_editorial"],
-        tags=["christmas", "holiday", "xmas", "jingle-bells", "sleigh-bells", "santa", "festive", "joyful", "winter", "圣诞", "圣诞节", "铃儿响叮当", "喜庆"],
-        section_specs=[
-            {"name": "intro", "label": "Sleigh Bell Hook", "label_zh": "雪橇铃开场起势", "start_seconds": 0, "end_seconds": 6, "energy": "energetic", "voice_friendly": True, "recommended": True, "note": "Instant bright sleigh bells and glockenspiel Christmas hook", "note_zh": "首秒即响清脆雪橇铃与钟琴，瞬间入戏"},
-            {"name": "main", "label": "Jingle Celebration", "label_zh": "欢快圣诞主旋律", "start_seconds": 6, "end_seconds": 64, "energy": "energetic", "voice_friendly": True, "recommended": True, "note": "Upbeat festive strings & brass pocket for Santa greetings and beat cuts", "note_zh": "欢快弦乐与摇铃主段，适配圣诞老人祝福与踩拍切镜"},
-            {"name": "climax", "label": "Grand Holiday Swell", "label_zh": "管弦节日高潮", "start_seconds": 64, "end_seconds": 120, "energy": "energetic", "voice_friendly": False, "note": "Full celebratory orchestral climax with chimes", "note_zh": "全编管弦与管钟高潮段"},
-            {"name": "outro", "label": "Sparkling Chime Close", "label_zh": "清脆钟声落版", "start_seconds": 120, "end_seconds": 136, "energy": "calm", "voice_friendly": True, "note": "Clean festive cadence", "note_zh": "温暖铃声收尾"},
-        ],
-    ),
-    _m3_entry(
-        mood="holiday-nutcracker-doorstep",
-        title="Nutcracker Doorstep",
-        title_zh="胡桃夹子雪夜敲门童话",
-        category="vlog",
-        format_kind="arc_90s",
-        energy="medium",
-        style="Storybook Orchestral",
-        bpm=71,
-        target_duration_seconds=342,
-        summary="Magical European winter storybook orchestral cue in the style of Tchaikovsky's Nutcracker with twinkling celesta, tip-toeing pizzicato strings, sleigh bells, and harp sparkle.",
-        generation_prompt=(
-            "Magical European Christmas storybook orchestral music in the style of Tchaikovsky's The Nutcracker and Dance of the Sugar Plum Fairy, 108 BPM, G major, pure instrumental. "
-            "Sparkling celesta and delicate music-box glockenspiel, crisp tip-toeing pizzicato strings, bright sleigh bells, lush European strings, and magical harp glissandos."
-        ),
-        use_for=["小动物雪夜敲门送圣诞礼治愈短片", "童话感雪夜开箱与惊喜送礼视频", "Snowy doorstep animal delivery, fairy-tale unboxing & magical Christmas stories"],
-        avoid=["硬核科技发布会", "电子舞曲"],
-        compatible_styles=["kodak_warm", "swiss_paper", "institutional_dark"],
-        tags=["christmas", "holiday", "xmas", "nutcracker", "storybook", "magical", "celesta", "pizzicato", "snow", "doorstep", "cute", "胡桃夹子", "圣诞", "童话", "雪夜", "敲门"],
-        section_specs=[
-            {"name": "intro", "label": "Snowy Celesta Tip-Toe", "label_zh": "雪夜钢片琴轻步", "start_seconds": 0, "end_seconds": 12, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Delicate celesta & quiet pocket leaving clean space for door-knocking Foley", "note_zh": "清透钢片琴与留白空间，完美承接敲门与推门音效"},
-            {"name": "verse", "label": "Storybook Pizzicato", "label_zh": "俏皮拨弦童话段", "start_seconds": 12, "end_seconds": 60, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Playful Nutcracker-style pizzicato rhythm for gift reveal", "note_zh": "胡桃夹子式拨弦律动，适配拆礼盒与惊喜照片弹出"},
-            {"name": "climax", "label": "Magical Harp Reveal", "label_zh": "竖琴弦乐祝福高潮", "start_seconds": 60, "end_seconds": 180, "energy": "energetic", "voice_friendly": False, "note": "Warm sweeping strings and harp sparkle for heartfelt Christmas greeting", "note_zh": "温暖大弦乐与竖琴绽放"},
-            {"name": "outro", "label": "Music-Box Finale", "label_zh": "八音盒余韵落版", "start_seconds": 310, "end_seconds": 342, "energy": "calm", "voice_friendly": True, "note": "Soft celesta and bell ending", "note_zh": "温柔钢片琴收尾"},
-        ],
-    ),
-    _m3_entry(
-        mood="holiday-market-waltz",
-        title="Christmas Market Waltz",
-        title_zh="欧洲圣诞集市暖金圆舞曲",
-        category="vlog",
-        format_kind="arc_90s",
-        energy="medium",
-        style="European Christmas Waltz",
-        bpm=97,
-        target_duration_seconds=166,
-        summary="Heartwarming traditional European 3/4 Christmas waltz with rich grand piano, twinkling glockenspiel, lush violin/cello strings, French horns, and swaying sleigh bells.",
-        generation_prompt=(
-            "Heartwarming traditional European Christmas waltz in 3/4 time inspired by We Wish You a Merry Christmas and classic London Christmas market carols, 112 BPM, F major, pure instrumental. "
-            "Rich grand piano, twinkling glockenspiel, gentle sleigh bells swaying in 3/4 waltz rhythm, lush romantic strings, warm glowing French horns."
-        ),
-        use_for=["Dear Christmas 2026 圣诞手账与年度回忆胶片", "家庭/情侣圣诞相册与品牌暖金礼盒大片", "Year-in-review Christmas journal, warm 35mm family memories & luxury gift campaigns"],
-        avoid=["赛博朋克故障快剪", "重金属摇滚"],
-        compatible_styles=["kodak_warm", "swiss_paper", "vox_editorial"],
-        tags=["christmas", "holiday", "xmas", "waltz", "european", "warm", "nostalgic", "fireplace", "memories", "journal", "year-in-review", "圣诞", "圆舞曲", "胶片", "回忆", "手账"],
-        section_specs=[
-            {"name": "intro", "label": "Music-Box & Harp Open", "label_zh": "暖金钟琴圆舞开场", "start_seconds": 0, "end_seconds": 10, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Warm music-box chimes and harp arpeggio for opening title matte", "note_zh": "温柔钟琴起势，适合开场片名与年度时间戳"},
-            {"name": "waltz", "label": "Fireplace 3/4 Sway", "label_zh": "壁炉三拍暖金主段", "start_seconds": 10, "end_seconds": 72, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Swaying 3/4 European waltz for photo cards, Lupi data moments & voiceover", "note_zh": "优雅三拍律动，完美贴合照片翻页与 Lupi 年度数据点阵"},
-            {"name": "swell", "label": "London Market Climax", "label_zh": "圣诞集市管弦高潮", "start_seconds": 72, "end_seconds": 146, "energy": "energetic", "voice_friendly": False, "note": "Uplifting festive orchestral swell with church bells and warm horns", "note_zh": "管弦与教堂钟声推向温暖情感高潮"},
-            {"name": "outro", "label": "Glowing Bell Resolve", "label_zh": "余温钟声落版", "start_seconds": 146, "end_seconds": 166, "energy": "calm", "voice_friendly": True, "note": "Tender lingering bell resolution", "note_zh": "温柔余温收束"},
-        ],
-    ),
-    _m3_entry(
-        mood="holiday-carol-rush",
-        title="Carol Bell Rush",
-        title_zh="钟声颂歌高燃卡点快剪",
-        category="visual_craft",
-        format_kind="arc_90s",
-        energy="energetic",
-        style="Cinematic Carol Drive",
-        bpm=86,
-        target_duration_seconds=148,
-        summary="Epic modern cinematic Christmas drive inspired by Carol of the Bells with a fast repeating bell ostinato, staccato strings, crisp percussion hits, and dramatic festive swells.",
-        generation_prompt=(
-            "Epic modern cinematic Christmas music inspired by Carol of the Bells, energetic 3/4 rhythmic ostinato, 132 BPM, pure instrumental. "
-            "Driving repeating four-note Christmas bell motif on crisp glockenspiel, celesta, and staccato strings, punchy percussion hits and tight sleigh bells, dramatic brass swells."
-        ),
-        use_for=["15秒高能圣诞礼单快剪与品牌压轴大片", "强节奏踩拍、倒计时揭示与节日大促片", "High-energy 15s holiday gift list montage, beat-synced reveals & festive launches"],
-        avoid=["舒缓摇篮曲", "安静长口播"],
-        compatible_styles=["institutional_dark", "swiss_paper", "kinetic_anime"],
-        tags=["christmas", "holiday", "xmas", "carol-of-the-bells", "epic", "fast-cut", "beat-sync", "bells", "rush", "promo", "圣诞", "高燃", "卡点", "快剪", "钟声"],
-        section_specs=[
-            {"name": "intro", "label": "Bell Ostinato Spark", "label_zh": "钟声四音动机蓄力", "start_seconds": 0, "end_seconds": 8, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Iconic fast bell motif building instant anticipation", "note_zh": "经典快速钟声动机，瞬间拉满圣诞悬念感"},
-            {"name": "drive", "label": "Staccato Beat Rush", "label_zh": "弦乐重拍快切段", "start_seconds": 8, "end_seconds": 64, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Driving staccato strings & sleigh bells locked to rapid whip-pan cuts", "note_zh": "紧凑弦乐与鼓点，完美适配甩镜与多格分屏快切"},
-            {"name": "climax", "label": "Epic Holiday Peak", "label_zh": "史诗管钟爆发高潮", "start_seconds": 64, "end_seconds": 132, "energy": "energetic", "voice_friendly": False, "note": "Full cinematic brass, tubular bells & epic drum climax", "note_zh": "管钟与重鼓爆发高潮"},
-            {"name": "outro", "label": "Sharp Bell Slam", "label_zh": "利落钟声定格", "start_seconds": 132, "end_seconds": 148, "energy": "calm", "voice_friendly": True, "note": "Razor-sharp final bell cadence", "note_zh": "利落定格落版"},
-        ],
-    ),
 ]
 
 CURATED_MUSIC_CATALOG = MUSIC3_CURATED_CATALOG
@@ -1630,6 +1529,13 @@ async def seed_default_music(db: AsyncSession) -> list[Music]:
 
     created: list[Music] = []
     changed = False
+    # Archive retired holiday/seasonal tracks cleanly while preserving historical clip FK integrity.
+    for retired_mood in RETIRED_CURATED_MOODS:
+        retired_row = await get_music_by_mood(db, retired_mood)
+        if retired_row is not None and (retired_row.status != "archived" or retired_row.is_public):
+            retired_row.status = "archived"
+            retired_row.is_public = False
+            changed = True
     for entry in CURATED_MUSIC_CATALOG:
         mood = entry["mood"]
         row = await get_music_by_mood(db, mood)

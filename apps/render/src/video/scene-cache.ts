@@ -5,6 +5,9 @@ import path from "node:path";
 import { computeSceneDigest, type RuntimeManifest, type SceneDigestInput } from "@rookie/html-runtime-contract";
 import { SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec } from "@rookie/video-spec";
 import { runFfmpeg, runFfprobe } from "../ffmpeg";
+import { computeChromePoolSize } from "../hardware";
+
+const GLOBAL_DURATION_REF = /\b(?:progress|durationFrames|duration)\b/;
 
 type RangeRenderer = (startFrame: number, endFrameExclusive: number, file: string) => Promise<void>;
 const defaultCache = path.join(os.tmpdir(), "repurposer-scene-cache");
@@ -59,6 +62,11 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
     }
   }
   const hasProgram = visuals.some(v => v.object_kind === "program");
+  const usesGlobalDuration = visuals.some(v => {
+    if (v.object_kind !== "program") return false;
+    const clipObj = (v.properties as { clip?: { object?: { source?: string } } })?.clip?.object;
+    return typeof clipObj?.source === "string" && GLOBAL_DURATION_REF.test(clipObj.source);
+  });
   const fpsVal = spec.fps.num / spec.fps.den;
   const sceneStartS = scene.start_frame / fpsVal;
   const sceneEndS = scene.end_frame / fpsVal;
@@ -89,7 +97,8 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
       properties: JSON.parse(JSON.stringify({ background: spec.background, style: spec.style, color_grade: spec.color_grade, post_process: spec.post_process, camera: spec.camera,
         ...(sceneRhythm ? { rhythm: sceneRhythm } : {}),
         ...(sceneSubtitles ? { subtitles: sceneSubtitles } : {}),
-        duration_frames: spec.duration_frames, fonts: spec.fonts.map(({ url, ...font }) => font) })) }],
+        ...(usesGlobalDuration ? { duration_frames: spec.duration_frames } : {}),
+        fonts: spec.fonts.map(({ url, ...font }) => font) })) }],
   });
 }
 
@@ -130,11 +139,19 @@ export type SceneCacheResult = { scene_id: string; scene_digest: string; hit: bo
 export async function renderCachedScenes(spec: VideoSpec, outputPath: string, renderRange: RangeRenderer,
   cacheRoot = defaultCache, scenes: RuntimeManifest["scenes"]) {
   await fs.mkdir(cacheRoot, { recursive: true });
-  const results: SceneCacheResult[] = [];
-  for (const { scene_id, scene_digest, start_frame, end_frame } of scenes) {
-    const hit = await cachedRange(path.join(cacheRoot, scene_digest + ".mp4"), start_frame, end_frame, spec.fps, renderRange);
-    results.push({ scene_id, scene_digest, hit });
-  }
+  const results: SceneCacheResult[] = new Array(scenes.length);
+  const concurrency = Math.max(1, Math.min(scenes.length, computeChromePoolSize()));
+  let nextIndex = 0;
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= scenes.length) return;
+      const { scene_id, scene_digest, start_frame, end_frame } = scenes[idx];
+      const hit = await cachedRange(path.join(cacheRoot, scene_digest + ".mp4"), start_frame, end_frame, spec.fps, renderRange);
+      results[idx] = { scene_id, scene_digest, hit };
+    }
+  });
+  await Promise.all(workers);
 
   const { num, den } = spec.fps;
   const us = (f: number) => Math.round(f * den * 1e6 / num);

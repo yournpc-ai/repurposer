@@ -34,7 +34,7 @@ _SCHEMA_TRUNCATION_STOP = 3           # stop on 3rd truncated-JSON rejection for
 _CORE_EDIT_TOOLS = frozenset({
     "instantiate_template",
     "set_sequence", "set_subtitles", "insert_visual", "update_visual",
-    "insert_audio", "edit_audio_clip", "insert_sfx", "insert_program", "insert_adjustment",
+    "insert_audio", "edit_audio_clip", "arrange_music", "insert_sfx", "insert_program", "insert_adjustment",
     "animate_object", "set_camera", "set_mask", "set_transition", "set_color_grade", "set_post_process", "set_clip_speed",
     "set_layer_order", "trim_clip", "split_clip", "move_clip", "remove_clip",
 })

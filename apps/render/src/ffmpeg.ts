@@ -28,10 +28,15 @@ async function inspectBinaries() {
     exec(ffprobe, ["-v", "quiet", "-version"], opts),
   ]);
   if (!/^\s*A\S*\s+aac\s/m.test(encoders.stdout)) throw new Error(`${ffmpeg} lacks required native AAC encoder (aac)`);
+  const videoEncoders = new Set<string>();
+  for (const line of encoders.stdout.split("\n")) {
+    const match = /^\s*V\S*\s+(\S+)\s/.exec(line);
+    if (match) videoEncoders.add(match[1]);
+  }
   const names = new Set(filters.stdout.split("\n").map(line => line.trim().split(/\s+/)[1]));
   const missing = requiredFilters.filter(name => !names.has(name));
   if (missing.length) throw new Error(`${ffmpeg} lacks required audio filters: ${missing.join(", ")}`);
-  return { ffmpeg, ffprobe };
+  return { ffmpeg, ffprobe, videoEncoders };
 }
 
 // Each host configuration is probed once. Failed checks must be retryable after installation.

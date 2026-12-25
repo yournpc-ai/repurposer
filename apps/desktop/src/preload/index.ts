@@ -10,6 +10,7 @@ import {
   type DesktopEnv,
   type RelayStatus,
   type RookieDesktopBridge,
+  type ScreenRecorderState,
 } from "../shared/protocol"
 
 const invoke =
@@ -121,6 +122,21 @@ function expose(): void {
       listMetricSnapshots: invoke(IPC.opsListMetricSnapshots),
       recordMetricSnapshot: invoke(IPC.opsRecordMetricSnapshot),
       syncCreatorMetrics: invoke(IPC.opsSyncCreatorMetrics),
+    },
+    render: {
+      getCapabilities: invoke(IPC.renderGetCapabilities),
+      getStatus: invoke(IPC.renderGetStatus),
+      ensureLocal: invoke(IPC.renderEnsureLocal),
+      stopLocal: invoke(IPC.renderStopLocal),
+    },
+    recorder: {
+      getState: invoke(IPC.recorderGetState),
+      openOverlay: invoke(IPC.recorderOpenOverlay),
+      stop: invoke(IPC.recorderStop),
+      cancel: invoke(IPC.recorderCancel),
+      openFolder: invoke(IPC.recorderOpenFolder),
+      revealLast: invoke(IPC.recorderRevealLast),
+      onChanged: (listener: (state: ScreenRecorderState) => void) => subscribe(IPC.recorderChanged, listener),
     },
   } as RookieDesktopBridge)
   contextBridge.exposeInMainWorld("rookieDesktop", bridge)

@@ -5,6 +5,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button-clean"
+import { ViewfinderCorners } from "@/components/workbench/RegionNotePopover"
 import {
   formatMediaTimeMs,
   makeMediaPointSelection,
@@ -18,21 +19,41 @@ import type {
   PixelRect,
 } from "./mediaRegionSelection"
 
+const SPOTLIGHT_SHADOW =
+  "0 0 0 1px rgba(0, 0, 0, 0.45), 0 0 0 9999px rgba(0, 0, 0, 0.48)"
+
 export function MediaRegionSelectionOverlay({
   videoRef,
   mediaRef,
   control,
   autoCommit = false,
+  allowDirectDrag = false,
+  hideDefaultControls = false,
+  onClickTogglePlay,
+  onDraggingChange,
 }: {
   videoRef?: RefObject<HTMLVideoElement | null>
   mediaRef?: RefObject<HTMLVideoElement | HTMLImageElement | null>
   control: MediaRegionSelectionControl
   autoCommit?: boolean
+  /** When true, dragging >= 6px directly on the canvas starts a box selection without toggling annotate first; clicking (< 6px) calls onClickTogglePlay. */
+  allowDirectDrag?: boolean
+  /** Hide the built-in bottom confirmation bar when the host renders an inline RegionNotePopover instead. */
+  hideDefaultControls?: boolean
+  onClickTogglePlay?: () => void
+  onDraggingChange?: (dragging: boolean) => void
 }) {
   const { t } = useTranslation()
   const overlayRef = useRef<HTMLDivElement>(null)
   const pointerIdRef = useRef<number | null>(null)
-  const originRef = useRef<{ x: number; y: number; clientX: number; clientY: number; dragged: boolean } | null>(null)
+  const originRef = useRef<{
+    x: number
+    y: number
+    clientX: number
+    clientY: number
+    dragged: boolean
+    directDrag: boolean
+  } | null>(null)
   const mediaTimeRef = useRef(0)
   const [content, setContent] = useState<PixelRect>({ x: 0, y: 0, width: 0, height: 0 })
   const [draft, setDraft] = useState<PixelRect | null>(null)
@@ -86,11 +107,22 @@ export function MediaRegionSelectionOverlay({
 
   const pointInContent = (event: ReactPointerEvent<HTMLDivElement>) => {
     const overlay = overlayRef.current
-    if (!overlay || content.width <= 0 || content.height <= 0) return null
+    if (!overlay) return null
     const bounds = overlay.getBoundingClientRect()
+    const media = getMediaElement()
+    const measured =
+      content.width > 0 && content.height > 0
+        ? content
+        : videoContentRect(
+            { width: bounds.width, height: bounds.height },
+            getSourceSize(media),
+          )
+    if (measured.width <= 0 || measured.height <= 0) return null
+    if (content.width <= 0 || content.height <= 0) setContent(measured)
     return {
-      x: Math.min(content.width, Math.max(0, event.clientX - bounds.left - content.x)),
-      y: Math.min(content.height, Math.max(0, event.clientY - bounds.top - content.y)),
+      x: Math.min(measured.width, Math.max(0, event.clientX - bounds.left - measured.x)),
+      y: Math.min(measured.height, Math.max(0, event.clientY - bounds.top - measured.y)),
+      measured,
     }
   }
 
@@ -99,22 +131,33 @@ export function MediaRegionSelectionOverlay({
     originRef.current = null
     setDraft(null)
     setDraftSelection(null)
+    onDraggingChange?.(false)
   }
 
+  const canInteract = control.enabled || allowDirectDrag
+
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!control.enabled || (event.pointerType === "mouse" && event.button !== 0)) return
-    const point = pointInContent(event)
-    if (!point) return
+    if (!canInteract || (event.pointerType === "mouse" && event.button !== 0)) return
+    const hit = pointInContent(event)
+    if (!hit) return
     const overlay = overlayRef.current
     const media = getMediaElement()
     const sourceSize = getSourceSize(media)
     if (!overlay || !media || sourceSize.width <= 0 || sourceSize.height <= 0) return
+    const directDrag = !control.enabled
     event.preventDefault()
     event.stopPropagation()
-    if ("pause" in media) media.pause()
+    if (!directDrag && "pause" in media) media.pause()
     mediaTimeRef.current = "currentTime" in media ? media.currentTime : 0
     pointerIdRef.current = event.pointerId
-    originRef.current = { x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, dragged: false }
+    originRef.current = {
+      x: hit.x,
+      y: hit.y,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      dragged: false,
+      directDrag,
+    }
     setDraft(null)
     setDraftSelection(null)
     overlay.setPointerCapture?.(event.pointerId)
@@ -122,26 +165,36 @@ export function MediaRegionSelectionOverlay({
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (pointerIdRef.current !== event.pointerId || !originRef.current) return
-    const point = pointInContent(event)
-    if (!point) return
+    const origin = originRef.current
+    // On touch screens outside explicit annotate mode, tap toggles playback without accidental drag boxes.
+    if (origin.directDrag && event.pointerType === "touch") return
+    const hit = pointInContent(event)
+    if (!hit) return
     event.preventDefault()
     event.stopPropagation()
-    const origin = originRef.current
     if (!origin.dragged && Math.hypot(event.clientX - origin.clientX, event.clientY - origin.clientY) < REGION_DRAG_THRESHOLD_PX) {
       return
     }
+    if (!origin.dragged && origin.directDrag) {
+      const media = getMediaElement()
+      if (media && "pause" in media) {
+        media.pause()
+        mediaTimeRef.current = "currentTime" in media ? media.currentTime : 0
+      }
+    }
+    if (!origin.dragged) onDraggingChange?.(true)
     origin.dragged = true
     const next = {
-      x: Math.min(origin.x, point.x),
-      y: Math.min(origin.y, point.y),
-      width: Math.abs(point.x - origin.x),
-      height: Math.abs(point.y - origin.y),
+      x: Math.min(origin.x, hit.x),
+      y: Math.min(origin.y, hit.y),
+      width: Math.abs(hit.x - origin.x),
+      height: Math.abs(hit.y - origin.y),
     }
     setDraft(next)
     setDraftSelection(next.width > 0 && next.height > 0
       ? makeMediaRegionSelection({
           viewportRect: next,
-          viewportSize: { width: content.width, height: content.height },
+          viewportSize: { width: hit.measured.width, height: hit.measured.height },
           sourceSize: getSourceSize(getMediaElement()),
           mediaTimeSeconds: mediaTimeRef.current,
         })
@@ -156,31 +209,40 @@ export function MediaRegionSelectionOverlay({
     const media = getMediaElement()
     const sourceSize = getSourceSize(media)
     const distance = Math.hypot(event.clientX - origin.clientX, event.clientY - origin.clientY)
-    const isDrag = origin.dragged || distance >= REGION_DRAG_THRESHOLD_PX
+    const isDrag = !(origin.directDrag && event.pointerType === "touch") && (origin.dragged || distance >= REGION_DRAG_THRESHOLD_PX)
+    const hit = pointInContent(event)
+    const viewport = hit?.measured ?? content
+
+    if (origin.directDrag && !isDrag) {
+      if (overlayRef.current?.hasPointerCapture?.(event.pointerId)) {
+        overlayRef.current.releasePointerCapture(event.pointerId)
+      }
+      clearDrag()
+      onClickTogglePlay?.()
+      return
+    }
+
     let selection: MediaRegionSelection | null = null
-    if (isDrag && sourceSize.width > 0 && sourceSize.height > 0) {
-      const end = pointInContent(event)
-      if (end) {
-        const next = {
-          x: Math.min(origin.x, end.x),
-          y: Math.min(origin.y, end.y),
-          width: Math.abs(end.x - origin.x),
-          height: Math.abs(end.y - origin.y),
-        }
-        if (next.width > 0 && next.height > 0) {
-          selection = makeMediaRegionSelection({
-            viewportRect: next,
-            viewportSize: { width: content.width, height: content.height },
-            sourceSize,
-            mediaTimeSeconds: mediaTimeRef.current,
-          })
-        }
+    if (isDrag && sourceSize.width > 0 && sourceSize.height > 0 && hit) {
+      const next = {
+        x: Math.min(origin.x, hit.x),
+        y: Math.min(origin.y, hit.y),
+        width: Math.abs(hit.x - origin.x),
+        height: Math.abs(hit.y - origin.y),
+      }
+      if (next.width > 0 && next.height > 0) {
+        selection = makeMediaRegionSelection({
+          viewportRect: next,
+          viewportSize: { width: viewport.width, height: viewport.height },
+          sourceSize,
+          mediaTimeSeconds: mediaTimeRef.current,
+        })
       }
     }
-    if (!selection && sourceSize.width > 0 && sourceSize.height > 0) {
+    if (!selection && !origin.directDrag && sourceSize.width > 0 && sourceSize.height > 0) {
       selection = makeMediaPointSelection({
         point: origin,
-        viewportSize: { width: content.width, height: content.height },
+        viewportSize: { width: viewport.width, height: viewport.height },
         sourceSize,
         mediaTimeSeconds: mediaTimeRef.current,
       })
@@ -214,17 +276,18 @@ export function MediaRegionSelectionOverlay({
     height: summaryValue.sourceRect.height,
   }) : null
   const maskRect = visibleRect && visibleRect.width > 0 && visibleRect.height > 0 ? visibleRect : null
-  const maskPanels = maskRect ? [
-    { x: 0, y: 0, width: content.width, height: maskRect.y },
-    { x: 0, y: maskRect.y + maskRect.height, width: content.width, height: content.height - maskRect.y - maskRect.height },
-    { x: 0, y: maskRect.y, width: maskRect.x, height: maskRect.height },
-    { x: maskRect.x + maskRect.width, y: maskRect.y, width: content.width - maskRect.x - maskRect.width, height: maskRect.height },
-  ] : []
+  const isPointMarker = Boolean(maskRect && maskRect.width <= 24 && maskRect.height <= 24)
 
   return (
     <div
       ref={overlayRef}
-      className={`absolute inset-0 z-10 overflow-hidden ${control.enabled ? "cursor-crosshair touch-none" : "pointer-events-none"}`}
+      className={`absolute inset-0 z-10 overflow-hidden select-none ${
+        control.enabled
+          ? "cursor-crosshair touch-none"
+          : allowDirectDrag
+            ? "cursor-pointer sm:touch-none"
+            : "pointer-events-none"
+      }`}
       data-no-viewer-gesture
       onPointerEnter={() => setStageHovered(true)}
       onPointerLeave={() => setStageHovered(false)}
@@ -237,55 +300,60 @@ export function MediaRegionSelectionOverlay({
         clearDrag()
       }}
     >
-      {maskPanels.map((panel, index) => panel.width > 0 && panel.height > 0 ? (
-        <div
-          key={index}
-          className="pointer-events-none absolute backdrop-brightness-50"
-          style={{
-            left: content.x + panel.x,
-            top: content.y + panel.y,
-            width: panel.width,
-            height: panel.height,
-          }}
-        />
-      ) : null)}
-      {maskRect && maskRect.width <= 24 && maskRect.height <= 24 ? (
-        <div
-          data-media-annotation="point"
-          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
-          style={{
-            left: content.x + maskRect.x + maskRect.width / 2,
-            top: content.y + maskRect.y + maskRect.height / 2,
-          }}
-        >
-          <span className="flex size-5 items-center justify-center rounded-full border-2 border-foreground bg-black/40 shadow-sm">
-            <span className="size-1.5 rounded-full bg-foreground" />
-          </span>
-        </div>
+      {control.enabled && !maskRect ? (
+        <>
+          <div
+            aria-hidden="true"
+            data-slot="annotate-mask"
+            className="pointer-events-none absolute inset-0 bg-black/38 transition-opacity duration-150 motion-reduce:transition-none"
+          />
+          <ViewfinderCorners />
+        </>
+      ) : null}
+
+      {maskRect && isPointMarker ? (
+        <>
+          <div
+            aria-hidden="true"
+            data-slot="annotate-mask"
+            className="pointer-events-none absolute inset-0 bg-black/38"
+          />
+          <div
+            data-media-annotation="point"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+            style={{
+              left: content.x + maskRect.x + maskRect.width / 2,
+              top: content.y + maskRect.y + maskRect.height / 2,
+            }}
+          >
+            <span className="flex size-5 items-center justify-center rounded-full border-[1.5px] border-white bg-black/35 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]">
+              <span className="size-1.5 rounded-full bg-white" />
+            </span>
+          </div>
+        </>
       ) : maskRect ? (
         <div
           data-media-annotation="box"
-          className="pointer-events-none absolute outline-2 outline-foreground"
+          className="pointer-events-none absolute rounded-sm border border-white/95"
           style={{
             left: content.x + maskRect.x,
             top: content.y + maskRect.y,
             width: maskRect.width,
             height: maskRect.height,
+            boxShadow: SPOTLIGHT_SHADOW,
           }}
         >
-          {[
-            "-left-1 -top-1",
-            "-right-1 -top-1",
-            "-left-1 -bottom-1",
-            "-right-1 -bottom-1",
-          ].map((position) => (
-            <span key={position} className={`absolute size-2 bg-foreground ${position}`} />
-          ))}
+          {draftSelection ? (
+            <span className="pointer-events-none absolute -top-6 left-0 whitespace-nowrap rounded-sm bg-black/75 px-1.5 py-0.5 font-mono text-xs tabular-nums text-white">
+              {`${Math.round(draftSelection.sourceRect.width)}×${Math.round(draftSelection.sourceRect.height)}`}
+            </span>
+          ) : null}
         </div>
       ) : null}
-      {control.enabled ? (
+
+      {control.enabled && !hideDefaultControls ? (
         <div
-          className={`overlay-surface absolute bottom-3 left-1/2 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg px-3 py-2 text-center text-[11px] text-foreground transition-all duration-200 ease-out ${
+          className={`overlay-surface absolute bottom-3 left-1/2 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg border border-subtle px-3 py-2 text-center text-xs text-foreground transition-all duration-200 ease-out motion-reduce:transition-none ${
             !value && (stageHovered || draft)
               ? "pointer-events-none translate-y-4 opacity-0"
               : "translate-y-0 opacity-100"

@@ -111,7 +111,7 @@ flowchart LR
 - 计划一旦展示，必须随实际工作推进。进入新阶段时，在调用该阶段首个工具的同一批里用 `update_steps(updates=...)` 将对应项设为 in_progress，并把已证实完成的项设为 done；**每次用 `update_steps(updates=...)` 完成上一阶段并切换下一阶段时，就像收到新消息首次调工具前必回一句一样，在正文附一句简短自然的阶段播报**（用用户语言交代刚落地的具体结果和接下来要推进的事），让每阶段自然收口出独立清晰的完成状态行。重试中的步骤保持进行中，未完成不打勾。
 - 每次说“已完成”或“接下来”前，对照 `current_roadmap` 和实际回执，若进度落后就在这次响应中同步更新。比如核对完文案开始录音时就切到录音，录音和词轴核实后及时完成该项。别等到整片交付才补进度。
 
-时间预估跟随真实词轴、气口、乐句或动作修正，守住硬时长、品牌事实与约定保留的内容。需要用户试听配乐或旁白音色时，先查 `search_music` / `search_voices` 再经 `ask_user` 独立 `music`/`voice` 题附 `audio_ref`。用户选定现成曲目则锁定该 `music_id` 入轨，选定「定制原创配乐」则开工后调 `generate_music` 创作原创纯器乐，选定「无配乐」则留白纯人声+克制拟音；不能擅取参考片配乐。铺配乐或环境铺底用 `insert_audio(role="music"|"ambience")`；四总线混音器会自动按人声做响度校准与侧链避让，`gain_db=0` 即为平衡基准。每段先选一个听觉重心，叠音过密先删减或错开，不靠抬总增益掩盖冲突。
+时间预估跟随真实词轴、气口、乐句或动作修正，守住硬时长、品牌事实与约定保留的内容。需要用户试听配乐或旁白音色时，先查 `search_music` / `search_voices` 再经 `ask_user` 独立 `music`/`voice` 题附 `audio_ref`。用户选定现成曲目则锁定该 `music_id` 入轨，选定「定制原创配乐」则开工后调 `generate_music` 创作原创纯器乐（支持按幕 `acts` 分轨编曲与自动四分轨），选定「无配乐」则留白纯人声+克制拟音；不能擅取参考片配乐。已有配乐或曲库歌曲需要局部抽鼓、推高潮或留白收口时，直接用 `arrange_music` 做 0ms 分轨重编（无需整首重生成）。铺配乐或环境铺底用 `insert_audio(role="music"|"ambience")`；四总线混音器会自动按人声做响度校准与侧链避让，`gain_db=0` 即为平衡基准。每段先选一个听觉重心，叠音过密先删减或错开，不靠抬总增益掩盖冲突。
 
 整片的 `insert_sfx` 等动作时点确定后再用：先用 `search_sfx_library` 为整片挑选 3–6 个质感统一的调色板，优先复用预设；传 `at_seconds` 自动按 `sync_cue` 起音/峰值对齐。同类动作复用同一声音并拉开轻重，旁白片保持克制，留白更合适就不加。需特殊音色时再调参或自绘 `graph`，按返回序号纠错合批重交。
 
@@ -127,7 +127,7 @@ flowchart LR
 - **动力学**：物理弹簧急停回弹（`spring_snappy` / `spring_smooth` / `spring_bouncy`）、变速反差（`set_clip_speed` / `insert_burst_montage`）、`velocity_blur`、`wiggle` 与 `animate_object(mode="upsert")` 叠加错峰/形变/离场衔接；
 - **空间与 3D**：虚拟摄像机 `set_camera`（支持 `camera.z` 空间穿行、`focus_clip_id` / `focus_xy` / `rotate_x|y` / `wiggle`，推镜前让边缘大字避让不留残字）、全视觉图层真 3D 景深排布（`transform.z` + 通用 `blur_px` 景深虚化 + `rotate_x`/`rotate_y`/`perspective` 或互斥四点 `corner_pin`）、刚体父子联动（`parent_clip_id`），以及影棚级 WebGL / Three.js PBR 舞台（可借 `video_slots` 满屏推进无缝硬切 2D 镜头）；
 - **光学与遮挡**：`set_mask`（几何聚焦、自动拉帘 `wipe_in_seconds`、跨层轨道遮罩 `shape="matte"` + `matte_clip_id`、路径形变）、前景抠像穿插（`extract_subject` 本地零积分抠人物/物件/剪影/白边贴纸，配前景轮廓光 `glow_color` + `glow_px`）、`insert_adjustment` 压暗虚化拉景深，及 `set_layer_order` 保护字幕；
-- **声画反应**：转折前 0.15–0.3s 音乐抽空真空、干脆音效峰值咬合与 J/L-Cut（`audio_lead_seconds` / `audio_trail_seconds`）声画交错。
+- **声画反应**：转折前 0.15–0.3s 音乐抽空真空（直接在 `insert_audio` / `edit_audio_clip` / `arrange_music` 传 `vacuum_windows`，可选留房混尾音 `hard_stop_keep_tail`、死寂 `full_vacuum` 或沉底 `lpf_dive`）、干脆音效峰值咬合与 J/L-Cut（`audio_lead_seconds` / `audio_trail_seconds`）声画交错。
 
 按每一拍的表现力自由组合正交工具（具体参数以各工具 Schema 为准）：
 - **统一 HTML / 2D / 3D 舞台（`insert_program`）**：DOM/CSS/Tailwind v4 `@theme`、内联 `<svg>`（`d3`/`rough`）、`<canvas>` 2D 与 WebGL Three.js，支持 `asset_ids` 自动绑定、`video_slots` 60fps 帧同步视频及声明式 `enter`/`exit` 揭幕过渡；传语义 `clip_id` 可同轮联调蒙版/动效/转场，续改先 `inspect_clip` 读源码再原地更新。

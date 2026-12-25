@@ -75,6 +75,12 @@ const audioEvent = z.object({
   pan_automation: z.array(z.object({
     sample: uint, pan: z.number().finite().min(-1).max(1), easing: gainEasing,
   }).strict()).min(1).optional(),
+  vacuum_windows: z.array(z.object({
+    start_sample: uint,
+    end_sample: positive,
+    mode: z.enum(["hard_stop_keep_tail", "full_vacuum", "lpf_dive"]),
+    tail_ms: z.number().int().min(40).max(1200).optional(),
+  }).strict()).min(1).max(16).optional(),
 }).strict().superRefine((event, ctx) => {
   const issue = (field: string, message: string) => ctx.addIssue({ code: "custom", path: [field], message });
   const curve = event.source_time_curve;
@@ -94,6 +100,8 @@ const audioEvent = z.object({
     issue("gain_automation", "Gain automation samples must strictly increase.");
   if (event.pan_automation?.some((p, i, a) => i > 0 && p.sample <= a[i - 1].sample))
     issue("pan_automation", "Pan automation samples must strictly increase.");
+  if (event.vacuum_windows?.some(w => w.end_sample <= w.start_sample || w.end_sample > event.duration_samples))
+    issue("vacuum_windows", "Each vacuum window must fit inside the event duration with end_sample > start_sample.");
 });
 export type AudioEvent = z.infer<typeof audioEvent>;
 export const audioDigestInputSchema = z.object({

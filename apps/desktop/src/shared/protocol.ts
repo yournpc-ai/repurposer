@@ -55,6 +55,18 @@ export type {
   RendererWatchlistAccount,
   RendererWatchlistAccountInput,
 } from "../main/ops/ipcAdapter"
+export type {
+  DesktopLocalRenderStatus,
+  DesktopRenderCapabilities,
+  DesktopVideoEncoderId,
+} from "../main/render/localRender"
+export type {
+  ScreenRecorderCountdownSeconds,
+  ScreenRecorderMode,
+  ScreenRecorderState,
+  ScreenRecorderStatus,
+  ScreenRect,
+} from "../main/recorder/helpers"
 export type { SocialPlatformId } from "../main/ops/platforms"
 export type { AutomationRunEvent } from "../main/tasks/service"
 
@@ -101,6 +113,11 @@ import type {
   RendererWatchlistAccount,
   RendererWatchlistAccountInput,
 } from "../main/ops/ipcAdapter"
+import type {
+  DesktopLocalRenderStatus,
+  DesktopRenderCapabilities,
+} from "../main/render/localRender"
+import type { ScreenRecorderState } from "../main/recorder/helpers"
 import type { SocialPlatformId } from "../main/ops/platforms"
 import type { PublicationStatus } from "../main/ops/store"
 import type { AutomationRunEvent } from "../main/tasks/service"
@@ -171,6 +188,17 @@ export const IPC = {
   opsListMetricSnapshots: "rookie:ops.listMetricSnapshots",
   opsRecordMetricSnapshot: "rookie:ops.recordMetricSnapshot",
   opsSyncCreatorMetrics: "rookie:ops.syncCreatorMetrics",
+  renderGetCapabilities: "rookie:render.getCapabilities",
+  renderGetStatus: "rookie:render.getStatus",
+  renderEnsureLocal: "rookie:render.ensureLocal",
+  renderStopLocal: "rookie:render.stopLocal",
+  recorderGetState: "rookie:recorder.getState",
+  recorderOpenOverlay: "rookie:recorder.openOverlay",
+  recorderStop: "rookie:recorder.stop",
+  recorderCancel: "rookie:recorder.cancel",
+  recorderOpenFolder: "rookie:recorder.openFolder",
+  recorderRevealLast: "rookie:recorder.revealLast",
+  recorderChanged: "rookie:recorder.changed",
 } as const
 
 export type DesktopAppAction =
@@ -306,5 +334,20 @@ export interface RookieDesktopBridge {
     listMetricSnapshots(publicationId?: string, limit?: number): Promise<RendererMetricSnapshot[]>
     recordMetricSnapshot(input: RendererMetricSnapshotInput): Promise<RendererMetricSnapshot>
     syncCreatorMetrics(platform: SocialPlatformId): Promise<RendererSyncMetricsResult>
+  }
+  readonly render: {
+    getCapabilities(forceRefresh?: boolean): Promise<DesktopRenderCapabilities>
+    getStatus(): Promise<DesktopLocalRenderStatus>
+    ensureLocal(): Promise<DesktopLocalRenderStatus>
+    stopLocal(): Promise<DesktopLocalRenderStatus>
+  }
+  readonly recorder: {
+    getState(): Promise<ScreenRecorderState>
+    openOverlay(opts?: { snapRookieWindow?: boolean }): Promise<ScreenRecorderState>
+    stop(): Promise<string | null>
+    cancel(): Promise<void>
+    openFolder(): Promise<void>
+    revealLast(): Promise<boolean>
+    onChanged(listener: (state: ScreenRecorderState) => void): () => void
   }
 }

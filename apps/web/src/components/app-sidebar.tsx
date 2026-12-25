@@ -104,11 +104,13 @@ export function AppSidebar({
   const activeProjectId = projectMatch?.params.id
   const activeConversationId = (projectMatch?.search as { c?: string } | undefined)?.c
   const [uncontrolledExpanded, setUncontrolledExpanded] = useState(defaultOpen)
+  const restoreAfterWorkbenchRef = useRef(false)
   const expanded = controlledExpanded ?? uncontrolledExpanded
   const [mobileOpen, setMobileOpen] = useState(false)
   const { isAuthenticated } = useAuth()
   const tree = useSidebarProjects(activeProjectId, !mobile && !expanded, isAuthenticated)
   function toggle() {
+    restoreAfterWorkbenchRef.current = false
     if (mobile) setMobileOpen(!mobileOpen)
     else if (onControlledToggle) onControlledToggle()
     else {
@@ -126,13 +128,31 @@ export function AppSidebar({
     const onMobileToggle = () => {
       if (mobile) setMobileOpen((prev) => !prev)
     }
+    const onWorkbenchExpanded = (event: Event) => {
+      if (mobile || controlledExpanded !== undefined) return
+      const isExpanded = Boolean((event as CustomEvent<{ expanded?: boolean }>).detail?.expanded)
+      if (isExpanded) {
+        setUncontrolledExpanded((prev) => {
+          if (prev) {
+            restoreAfterWorkbenchRef.current = true
+            return false
+          }
+          return prev
+        })
+      } else if (restoreAfterWorkbenchRef.current) {
+        restoreAfterWorkbenchRef.current = false
+        setUncontrolledExpanded(true)
+      }
+    }
     window.addEventListener("keydown", onKey)
     window.addEventListener("repurposer:toggle-mobile-sidebar", onMobileToggle)
+    window.addEventListener("repurposer:workbench-expanded", onWorkbenchExpanded)
     return () => {
       window.removeEventListener("keydown", onKey)
       window.removeEventListener("repurposer:toggle-mobile-sidebar", onMobileToggle)
+      window.removeEventListener("repurposer:workbench-expanded", onWorkbenchExpanded)
     }
-  }, [mobile, mobileOpen, expanded])
+  }, [mobile, mobileOpen, expanded, controlledExpanded])
   const nav = (
     <StudioNavigation
       expanded={mobile || expanded}

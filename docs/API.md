@@ -369,13 +369,23 @@ GET /api/v1/music
 
 Public pieces + the caller's own.
 
-### Generate a Piece
+### Render AI Music + 4-Stem Separation (Production DAW API)
+
+```http
+POST /api/v1/music/render
+POST /api/v1/music/separate
+```
+
+- `POST /api/v1/music/render` (auth via session cookie or `rookie_...` API key): generates studio instrumental audio via the internal `music-gen` GPU sidecar (`ACE-Step 1.5 SFT + 1.7B LM` in `studio_auto` mode or `Turbo s=0.40, n=0.0` in `harmony_cover` mode) with optional `HDemucs` 4-stem separation (`drums`, `bass`, `other`, `vocals`). Atomically holds and settles **9 credits / track** (`$0.06 × 1.5 × 100`) via `billing.py`; returns `wav_b64`, optional `stems_b64`, `duration_s`, `lufs`, `model`, and `charged_credits`. Also serves as the authenticated fallback target for local development environments without a local GPU.
+- `POST /api/v1/music/separate` (auth, **0 credits**): separates a base64-encoded WAV/MP3 track into 4 stems (`drums`, `bass`, `other`, `vocals`) on the GPU sidecar for `arrange_music`.
+
+### Generate a Piece (Legacy Direct Endpoint)
 
 ```http
 POST /api/v1/music/generate
 ```
 
-201; `{ "prompt": "...", "mood": "calm", "title": "...", "is_instrumental": true }` — generates via MiniMax inline in the request and persists the piece (502 on provider failure).
+201; `{ "prompt": "...", "mood": "calm", "title": "...", "is_instrumental": true }` — legacy inline MiniMax music endpoint that persists a `Music` row (502 on provider failure). Chat agent workflows use the `generate_music` MediaJob + `arrange_music` tools instead (see `docs/MUSIC_ARCHITECTURE.md`).
 
 ### Stream / Metadata
 

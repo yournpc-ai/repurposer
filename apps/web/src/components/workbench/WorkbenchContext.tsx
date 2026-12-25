@@ -93,6 +93,7 @@ export type WorkbenchOpenTarget =
       versionId?: string
       outputId?: string
       preferOutput?: boolean
+      selectRegion?: boolean
       title?: string
       startSeconds?: number
       endSeconds?: number
@@ -150,21 +151,24 @@ export interface WorkbenchContextValue {
   /** Registered desktop pane width (px) so outer header tabs align flush over the pane. */
   paneWidth: number
   setPaneWidth: (width: number) => void
+  /** True when the Movie timeline drawer is expanded and pushes the desktop pane wider. */
+  paneExpanded: boolean
+  setPaneExpanded: (expanded: boolean) => void
   /** Register the active Chat composer mention-injection handler. */
-  registerMentionHandler: (handler: ((mention: ChatMention) => void) | null) => void
-  /** Register a chat-message send handler (e.g. approving a director script from the side pane). */
-  registerSendHandler?: (handler: ((message: string) => void) | null) => void
+  registerMentionHandler: (handler: ((mention: ChatMention, note?: string) => void) | null) => void
+  /** Register a chat-message send handler (e.g. approving a director script or sending an inline annotation). */
+  registerSendHandler?: (handler: ((message: string, mentions?: ChatMention[]) => void) | null) => void
   /** Send a chat message from a side-pane action button. Returns true if delivered. */
-  sendChatMessage?: (message: string) => boolean
+  sendChatMessage?: (message: string, mentions?: ChatMention[]) => boolean
   /** Register a markdown document block so inline #workbench:document/<id> links resolve cleanly. */
   documentIds?: ReadonlySet<string>
   documents?: ReadonlyMap<string, RegisteredMarkdownDocument>
   registerDocument?: (doc: RegisteredMarkdownDocument) => void
   retractDocuments?: (ids: string[]) => void
-  /** Inject a mention (+ optional region selection) into the active composer. */
+  /** Inject a mention (+ optional region selection and trailing note) into the active composer. */
   registerTextHandler: (handler: ((text: string) => void) | null) => void
   citeText: (text: string) => boolean
-  citeMention: (mention: ChatMention) => boolean
+  citeMention: (mention: ChatMention, note?: string) => boolean
 }
 
 export function useOptionalWorkbench(): WorkbenchContextValue | null {
@@ -419,7 +423,7 @@ export function WorkbenchProvider({
   projectId: string
   initialData?: WorkbenchData | null
   defaultOpen?: boolean
-  onCiteMention?: (mention: ChatMention) => void
+  onCiteMention?: (mention: ChatMention, note?: string) => void
   children: ReactNode
 }) {
   const { t } = useTranslation()
@@ -427,6 +431,7 @@ export function WorkbenchProvider({
   const [loading, setLoading] = useState(initialData == null)
   const [isOpen, setIsOpen] = useState(defaultOpen)
   const [paneWidth, setPaneWidth] = useState(480)
+  const [paneExpanded, setPaneExpanded] = useState(false)
   const [{ items: openArtifacts, active: activeArtifactKey }, setTabs] = useState<Tabs>(() => {
     const primary = defaultOpen ? pickPrimaryArtifact(initialData) : null
     return { items: primary ? [primary] : [], active: primary?.key ?? null }
@@ -491,9 +496,9 @@ export function WorkbenchProvider({
   const mobileRef = useRef(mobile)
   mobileRef.current = mobile
 
-  const mentionHandlerRef = useRef<((mention: ChatMention) => void) | null>(null)
+  const mentionHandlerRef = useRef<((mention: ChatMention, note?: string) => void) | null>(null)
   const textRef = useRef<((text: string) => void) | null>(null)
-  const sendHandlerRef = useRef<((message: string) => void) | null>(null)
+  const sendHandlerRef = useRef<((message: string, mentions?: ChatMention[]) => void) | null>(null)
   const documentsRef = useRef(new Map<string, RegisteredMarkdownDocument>())
   const [liveDocuments, setLiveDocuments] = useState(documentsRef.current)
   const documents = useMemo(() => {
@@ -535,14 +540,14 @@ export function WorkbenchProvider({
     [],
   )
   const registerSendHandler = useCallback(
-    (handler: ((message: string) => void) | null) => {
+    (handler: ((message: string, mentions?: ChatMention[]) => void) | null) => {
       sendHandlerRef.current = handler
     },
     [],
   )
-  const sendChatMessage = useCallback((message: string): boolean => {
+  const sendChatMessage = useCallback((message: string, mentions?: ChatMention[]): boolean => {
     if (!sendHandlerRef.current) return false
-    sendHandlerRef.current(message)
+    sendHandlerRef.current(message, mentions)
     if (mobileRef.current) setIsOpen(false)
     return true
   }, [])
@@ -736,9 +741,9 @@ export function WorkbenchProvider({
         return
       }
       if (target.tab === "player") {
-        const { versionId, outputId, title, startSeconds, endSeconds } = target
+        const { versionId, outputId, title, startSeconds, endSeconds, selectRegion } = target
         if (outputId || versionId) {
-          openArtifact({ kind: "movie", versionId, outputId, title, startSeconds, endSeconds })
+          openArtifact({ kind: "movie", versionId, outputId, title, startSeconds, endSeconds, selectRegion })
           return
         }
         const primary = pickPrimaryArtifact(workbenchRef.current)
@@ -808,7 +813,10 @@ export function WorkbenchProvider({
     [documents, openArtifact, openDefault, resolveDefaultArtifactForTab, selectedSkillVersionId, t],
   )
 
-  const closeWorkbench = useCallback(() => setIsOpen(false), [])
+  const closeWorkbench = useCallback(() => {
+    setPaneExpanded(false)
+    setIsOpen(false)
+  }, [])
 
   const toggleWorkbench = useCallback(() => {
     if (!isOpen) openDefault()
@@ -850,16 +858,17 @@ export function WorkbenchProvider({
   }, [])
 
   const registerMentionHandler = useCallback(
-    (handler: ((mention: ChatMention) => void) | null) => {
+    (handler: ((mention: ChatMention, note?: string) => void) | null) => {
       mentionHandlerRef.current = handler
     },
     [],
   )
 
-  const citeMention = useCallback((mention: ChatMention): boolean => {
+  const citeMention = useCallback((mention: ChatMention, note?: string): boolean => {
     const handler = mentionHandlerRef.current ?? propCiteRef.current
     if (!handler) return false
-    handler(mention)
+    if (note !== undefined) handler(mention, note)
+    else handler(mention)
     if (mobileRef.current) setIsOpen(false)
     return true
   }, [])
@@ -916,6 +925,8 @@ export function WorkbenchProvider({
       setSelectedSkillVersionId,
       paneWidth,
       setPaneWidth,
+      paneExpanded,
+      setPaneExpanded,
       registerMentionHandler,
       registerTextHandler,
       registerSendHandler,
@@ -934,6 +945,7 @@ export function WorkbenchProvider({
       refresh,
       isOpen,
       paneWidth,
+      paneExpanded,
       openArtifacts,
       activeArtifact,
       openArtifact,

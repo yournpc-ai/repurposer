@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { useEffect } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 beforeAll(() => {
@@ -21,6 +20,7 @@ import {
   useWorkbench,
 } from "@/components/workbench/WorkbenchContext"
 import { WorkbenchPane } from "@/components/workbench/WorkbenchPane"
+import { AuthContext } from "@/lib/auth-context"
 import { apiFetch } from "@/lib/api"
 import type { ChatMention } from "@/lib/mentions"
 import type { WorkbenchData, WorkbenchOutput } from "@/lib/workbench"
@@ -376,25 +376,61 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       screen.getByRole("link", { name: "workbench.player.download" }).getAttribute("href"),
     ).toBe("/newer.mp4")
 
-    const transcriptTab = await screen.findByText("workbench.player.transcript")
-    fireEvent.click(transcriptTab)
-    const word = await screen.findByRole("button", { name: "Billions · 00:00.325–00:00.657" })
-    fireEvent.pointerEnter(word)
-    fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
+    // Clicking the current timecode cites the exact timestamp into chat.
+    const video = document.querySelector("video")!
+    Object.defineProperty(video, "duration", { value: 15, configurable: true })
+    fireEvent.loadedMetadata(video)
+    video.currentTime = 3.5
+    fireEvent.timeUpdate(video)
+    fireEvent.click(screen.getByRole("button", { name: "workbench.player.citeTime" }))
     expect(onCite).toHaveBeenCalledWith({
-      type: "output", id: "newer", label: expect.stringContaining("00:00.325–00:00.657"), quote: "Billions",
+      type: "output",
+      id: "newer",
+      label: "旗舰宣传片 · 0:03.5",
     })
-    expect(document.querySelector("video")?.currentTime).toBe(0)
-    fireEvent.click(word)
-    expect(document.querySelector("video")?.currentTime).toBe(0.325)
-    expect(word.getAttribute("aria-current")).toBe("true")
+
+    // Expanding the semantic timeline pushes the desktop pane wider, dispatches sidebar auto-collapse, hides the redundant 3px scrubber, and slides back on collapse.
+    const expandEvents: boolean[] = []
+    const onExpanded = (e: Event) => {
+      expandEvents.push(Boolean((e as CustomEvent<{ expanded?: boolean }>).detail?.expanded))
+    }
+    window.addEventListener("repurposer:workbench-expanded", onExpanded)
+    const paneBefore = document.querySelector<HTMLElement>('[data-slot="workbench-pane"]')
+    const initialWidth = paneBefore?.style.width
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
+    expect(await screen.findByRole("region", { name: "workbench.timeline.drawerLabel" })).toBeTruthy()
+    expect(expandEvents).toEqual([true])
+    await waitFor(() =>
+      expect(screen.queryByRole("slider", { name: "workbench.player.live.seek" })).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.selectSegment" }))
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.annotateRange" }))
+    const noteInput = await screen.findByLabelText("workbench.timeline.notePlaceholder")
+    fireEvent.change(noteInput, { target: { value: "换这段节奏" } })
+    fireEvent.keyDown(noteInput, { key: "Enter" })
+    expect(onCite).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "output",
+        id: "newer",
+        quote: expect.stringMatching(/^\[time=/),
+      }),
+      "换这段节奏",
+    )
+    fireEvent.click(screen.getAllByRole("button", { name: "workbench.timeline.collapse" })[0])
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "workbench.timeline.drawerLabel" })).toBeNull(),
+    )
+    expect(expandEvents).toEqual([true, false])
+    await waitFor(() =>
+      expect(document.querySelector<HTMLElement>('[data-slot="workbench-pane"]')?.style.width).toBe(initialWidth),
+    )
+    window.removeEventListener("repurposer:workbench-expanded", onExpanded)
 
     // The exact older export replaces the newer one in the same tab.
     fireEvent.click(screen.getByRole("button", { name: "v1 成片" }))
     expect(
       screen.getByRole("link", { name: "workbench.player.download" }).getAttribute("href"),
     ).toBe("/older.mp4")
-    expect(screen.queryByRole("button", { name: /Billions ·/ })).toBeNull()
     expect(screen.getAllByRole("tab")).toHaveLength(1)
     expect(screen.getByText("workbench.player.newerDraftAvailable")).toBeTruthy()
   })
@@ -447,7 +483,9 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     fireEvent.error(video)
     expect(container.querySelector("video")?.hasAttribute("crossorigin")).toBe(false)
     expect(container.querySelector("video")?.currentTime).toBe(6.25)
-    expect(await screen.findByText("workbench.player.transcript")).toBeTruthy()
+    expect(within(screen.getByRole("tabpanel")).getByRole("button", { name: "workbench.player.live.annotate" })).toBeTruthy()
+    expect(container.querySelector("[data-slot='output-beat-strip']")).toBeNull()
+    expect(container.querySelector("[data-slot='output-audio-buses']")).toBeNull()
   })
 
   it("pins a specific older export of the same version and resumes the playhead on a new export", () => {
@@ -810,11 +848,11 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(screen.getByRole("button", { name: /开场方案/ })).toBeTruthy()
     fireEvent.click(screen.getByText("workbench.playOutput"))
     expect(container.querySelector("video")?.getAttribute("src")).toBe("/film.mp4")
-    expect(screen.getByText(/workbench.landscape · 英文旁白/)).toBeTruthy()
+    expect(screen.getByText("workbench.player.outputMode")).toBeTruthy()
     expect(screen.queryByText(/中文旁白|14 秒|v2/)).toBeNull()
   })
 
-  it("keeps the movie MP4 stage non-shrinking and keeps fractional time ranges precise", async () => {
+  it("keeps the movie MP4 stage clean and clutter-free without telemetry or scene-card bloat", async () => {
     const workbenchWithOutput: WorkbenchData = {
       ...sampleWorkbench,
       outputs: [
@@ -839,22 +877,29 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(video).toBeTruthy()
     expect(video?.parentElement?.className).toContain("shrink-0")
     expect(screen.getByRole("link", { name: "workbench.player.download" }).hasAttribute("download")).toBe(true)
-    expect((await screen.findAllByText("0:00–0:05.25")).length).toBeGreaterThanOrEqual(1)
-    expect(container.querySelector("[data-slot='output-beat-strip']")).toBeTruthy()
-    expect(container.querySelector("[data-slot='output-playhead']")).toBeTruthy()
-    expect(container.querySelector("[data-slot='output-audio-buses']")).toBeTruthy()
+    expect(screen.getByRole("button", { name: "workbench.share.exportAction" })).toBeTruthy()
+    expect(container.querySelector("[data-slot='output-beat-strip']")).toBeNull()
+    expect(container.querySelector("[data-slot='output-playhead']")).toBeNull()
+    expect(container.querySelector("[data-slot='output-audio-buses']")).toBeNull()
     expect(screen.queryByRole("button", { name: "workbench.player.citeCurrentScene" })).toBeNull()
     expect(screen.queryByRole("button", { name: "workbench.player.live.point" })).toBeNull()
     expect(screen.queryByRole("button", { name: "workbench.player.live.box" })).toBeNull()
-    expect(screen.getByRole("button", { name: "workbench.player.live.annotate" })).toBeTruthy()
-    expect(screen.getByText("01")).toBeTruthy()
-    expect(screen.getByText(/Here are the numbers/)).toBeTruthy()
-    expect(screen.getByText("三组关键指标跃升呈现")).toBeTruthy()
-    expect(screen.queryByText(/storyboard.sfxCount/)).toBeNull()
+    expect(within(screen.getByRole("tabpanel")).getByRole("button", { name: "workbench.player.live.annotate" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "workbench.player.citeTime" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "workbench.timeline.expand" })).toBeTruthy()
+
+    // Portrait 9:16 video switches into vertical-split layout on expand without remounting the <video> element.
+    Object.defineProperty(video, "videoWidth", { configurable: true, value: 1080 })
+    Object.defineProperty(video, "videoHeight", { configurable: true, value: 1920 })
+    fireEvent.loadedMetadata(video!)
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
+    expect(container.querySelector('[data-movie-layout="vertical-split"]')).toBeTruthy()
+    expect(container.querySelector("video")).toBe(video)
+    expect(await screen.findByRole("meter", { name: "workbench.timeline.vuMeter" })).toBeTruthy()
   })
 
-  it("supports unified click-to-pin and drag-to-box annotation on the MP4 stage", async () => {
-    const onCite = vi.fn<(mention: ChatMention) => void>()
+  it("supports unified click-to-pin and drag-to-box annotation with inline note popover on the MP4 stage", async () => {
+    const onCite = vi.fn<(mention: ChatMention, note?: string) => void>()
     const workbenchWithOutput: WorkbenchData = {
       ...sampleWorkbench,
       outputs: [
@@ -883,38 +928,107 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     const overlay = container.querySelector<HTMLElement>("[data-no-viewer-gesture]")!
     vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 360))
 
-    // Toggle annotate on and click (< 6px drag) to pin a point.
+    // Toggle annotate on -> shows inner viewfinder corners (no full-frame outline) and click (< 6px drag) to pin a point.
     fireEvent.click(screen.getByRole("button", { name: "workbench.player.live.annotate" }))
+    expect(container.querySelector("[data-slot='viewfinder-corners']")).toBeTruthy()
     fireEvent.resize(window)
     fireEvent.pointerDown(overlay, { button: 0, pointerType: "mouse", pointerId: 1, clientX: 320, clientY: 180 })
     fireEvent.pointerUp(overlay, { button: 0, pointerType: "mouse", pointerId: 1, clientX: 322, clientY: 181 })
-    expect(onCite).toHaveBeenCalledTimes(1)
-    expect(onCite).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: "output",
-      id: "out-1",
-      region: expect.objectContaining({
-        coordinateSpace: "source_pixels",
-        mediaTimeMs: 2500,
-        sourceSize: { width: 1920, height: 1080 },
-      }),
-    }))
 
-    // Toggle annotate on again and drag (>= 6px) to select a box region.
-    fireEvent.click(screen.getByRole("button", { name: "workbench.player.live.annotate" }))
+    const noteInput1 = screen.getByPlaceholderText("workbench.player.annotatePlaceholder")
+    fireEvent.change(noteInput1, { target: { value: "把这里改亮一点" } })
+    fireEvent.keyDown(noteInput1, { key: "Enter" })
+
+    expect(onCite).toHaveBeenCalledTimes(1)
+    expect(onCite).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "output",
+        id: "out-1",
+        region: expect.objectContaining({
+          coordinateSpace: "source_pixels",
+          mediaTimeMs: 2500,
+          sourceSize: { width: 1920, height: 1080 },
+        }),
+      }),
+      "把这里改亮一点",
+    )
+
+    // Direct canvas drag (>= 6px) without clicking annotate first also opens the inline note popover.
     fireEvent.pointerDown(overlay, { button: 0, pointerType: "mouse", pointerId: 2, clientX: 160, clientY: 90 })
     fireEvent.pointerMove(overlay, { button: 0, pointerType: "mouse", pointerId: 2, clientX: 480, clientY: 270 })
     fireEvent.pointerUp(overlay, { button: 0, pointerType: "mouse", pointerId: 2, clientX: 480, clientY: 270 })
+
+    const noteInput2 = screen.getByPlaceholderText("workbench.player.annotatePlaceholder")
+    fireEvent.change(noteInput2, { target: { value: "字幕放大一号" } })
+    fireEvent.click(screen.getByRole("button", { name: "workbench.player.annotateAddToChat" }))
+
     expect(onCite).toHaveBeenCalledTimes(2)
-    expect(onCite).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: "output",
-      id: "out-1",
-      region: expect.objectContaining({
-        coordinateSpace: "source_pixels",
-        mediaTimeMs: 2500,
-        sourceSize: { width: 1920, height: 1080 },
-        sourceRect: { x: 480, y: 270, width: 960, height: 540 },
+    expect(onCite).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "output",
+        id: "out-1",
+        region: expect.objectContaining({
+          coordinateSpace: "source_pixels",
+          mediaTimeMs: 2500,
+          sourceSize: { width: 1920, height: 1080 },
+          sourceRect: { x: 480, y: 270, width: 960, height: 540 },
+        }),
       }),
-    }))
+      "字幕放大一号",
+    )
+  })
+
+  it("auto-opens a one-time spotlight tour on first playable video and activates annotate mode on Try it", async () => {
+    window.localStorage.removeItem("repurposer-workbench-annotate-tour")
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as typeof window.matchMedia
+    try {
+      const workbenchWithOutput: WorkbenchData = {
+        ...sampleWorkbench,
+        outputs: [
+          {
+            id: "out-tour-1",
+            type: "video",
+            status: "completed",
+            composition_id: "comp-1",
+            composition_version_id: "ver-2",
+            files: { video: "https://cdn.example.com/final.mp4" },
+            created_at: "2026-11-27T12:00:00Z",
+          },
+        ],
+      }
+      const { container } = render(
+        <AuthContext.Provider
+          value={{
+            user: { id: "u1", email: "a@b.com", name: "User" } as never,
+            updateUser: vi.fn(),
+            isAuthenticated: true,
+            loginOpen: false,
+            setLoginOpen: vi.fn(),
+            requireAuth: vi.fn(),
+            refreshAuth: vi.fn(),
+          }}
+        >
+          <WorkbenchProvider projectId="proj-tour" initialData={workbenchWithOutput} defaultOpen>
+            <WorkbenchPane />
+          </WorkbenchProvider>
+        </AuthContext.Provider>,
+      )
+
+      const tryItBtn = await screen.findByRole("button", { name: "workbench.tour.tryIt" })
+      expect(screen.getByText("workbench.tour.annotateTitle")).toBeTruthy()
+      fireEvent.click(tryItBtn)
+
+      expect(window.localStorage.getItem("repurposer-workbench-annotate-tour")).toBeTruthy()
+      expect(container.querySelector("[data-slot='viewfinder-corners']")).toBeTruthy()
+    } finally {
+      window.matchMedia = origMatchMedia
+      window.localStorage.removeItem("repurposer-workbench-annotate-tour")
+    }
   })
 })
 
@@ -1017,9 +1131,9 @@ describe("HTML version previews", () => {
     expect(screen.getAllByRole("tab")).toEqual([tab])
   })
 
-  it("shares the exact cut's transcript and download in explicit live mode across refreshes", async () => {
+  it("keeps download and share actions in explicit live mode when the cut has an export", async () => {
     const outputs = [exportFor("newer", versionId, compositionId), exportFor("older", "ver-1", compositionId)]
-    const { container, data, refresh, onCite } = openPreview(15, outputs)
+    const { container, data, refresh } = openPreview(15, outputs)
     expect(container.querySelector("video")?.getAttribute("src")).toBe("/newer.mp4")
     fireEvent.click(screen.getByText("Old export"))
     vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest, opening_frame: 0 }))
@@ -1030,68 +1144,74 @@ describe("HTML version previews", () => {
     expect(container.querySelector("video")).toBeNull()
     expect(screen.getByRole("link", { name: "workbench.player.download" }).getAttribute("href")).toBe("/newer.mp4")
     expect(screen.getByRole("button", { name: "workbench.share.exportAction" })).toBeTruthy()
-    fireEvent.click(await screen.findByText("workbench.player.transcript"))
-    expect(container.querySelector("[data-slot='output-audio-buses']")).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: /Billions ·/ }))
-    fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
-    expect(onCite).toHaveBeenCalledWith(expect.objectContaining({ type: "output", id: "newer", quote: "Billions" }))
+    expect(container.querySelector("[data-slot='output-audio-buses']")).toBeNull()
     expect(screen.getAllByRole("tab")).toHaveLength(1)
   })
 
-  it("projects only matching source words into a trimmed, retimed draft and quotes their movie time", async () => {
-    const source = "f".repeat(64)
-    const cite = vi.fn()
-    function Composer() {
-      const { registerTextHandler } = useWorkbench()
-      useEffect(() => {
-        registerTextHandler(cite)
-        return () => registerTextHandler(null)
-      }, [registerTextHandler])
-      return null
-    }
-    const comp = sampleWorkbench.compositions[0]
-    const data: WorkbenchData = {
-      ...sampleWorkbench,
-      compositions: [{
-        ...comp, composition_id: compositionId, current_version_id: versionId,
-        versions: [{ ...comp.versions[0], version_id: versionId, content_digest: digest }],
-      }],
-      assets: [
-        { ...sampleWorkbench.assets[0], id: "wrong", type: "audio", meta: {
-          content_sha256: "a".repeat(64), words: [{ word: "Unrelated", start: 1, end: 2 }],
-        } },
-        { ...sampleWorkbench.assets[0], id: "speech", type: "audio", meta: {
-          content_sha256: source, words: [
-            { word: "Before", start: 0, end: 0.4 },
-            { word: "Opening", start: 0.9, end: 1.5 },
-            { word: "Closing", start: 2.5, end: 3.1 },
-            { word: "After", start: 3.2, end: 4 },
-          ],
-        } },
-      ],
-    }
+  it("hides download and share on unexported live drafts and supports timecode and range citation", async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
-      entry_url: proxyEntry, opening_frame: 0,
-      manifest: { ...manifest, assets: [...manifest.assets, { path: "voice.wav", sha256: source }] },
-      audio_events: [{
-        bus: "voice", source_sha256: source, start_sample: 48000, duration_samples: 48000,
-        source_in_sample: 48000, source_out_sample: 144000, playback_rate: 2, preserve_pitch: false,
-        gain_db: 0, fade_in_samples: 0, fade_out_samples: 0, ducking: false,
-      }],
+      entry_url: proxyEntry, opening_frame: 0, manifest: { ...manifest, duration_frames: 450 },
     }))
-    render(
-      <WorkbenchProvider projectId="proj-1" initialData={data} defaultOpen>
-        <Composer />
-        <WorkbenchPane />
-      </WorkbenchProvider>,
-    )
-    fireEvent.click(await screen.findByText("workbench.player.transcript"))
-    expect(screen.queryByText(/Unrelated|Before|After/)).toBeNull()
-    expect(screen.getByRole("button", { name: "Closing · 00:01.750–00:02.000" })).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: "Opening · 00:01.000–00:01.250" }))
-    fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
-    expect(cite).toHaveBeenCalledWith("旗舰宣传片 · 00:01.000–00:01.250 · Opening")
+    const { onCite } = openPreview(15, [])
+    const iframe = await screen.findByTitle<HTMLIFrameElement>("workbench.player.live.title")
+    await waitFor(() => expect(iframe.src).toBe("http://localhost:8000" + proxyEntry))
+    const peer = iframe.contentWindow!
+    vi.spyOn(peer, "postMessage").mockImplementation((message: unknown) => {
+      const cmd = message as { type?: string; request_id?: string; frame?: number }
+      if (cmd?.type === "seek" && cmd.request_id) {
+        window.dispatchEvent(new MessageEvent("message", {
+          source: peer, origin: "null",
+          data: {
+            channel: "rookie-runtime-v1",
+            type: "seeked",
+            version_id: versionId,
+            content_digest: digest,
+            request_id: cmd.request_id,
+            frame: cmd.frame,
+          },
+        }))
+      }
+    })
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: peer, origin: "null",
+        data: { channel: "rookie-runtime-v1", type: "ready", version_id: versionId, content_digest: digest },
+      }))
+    })
+
+    // Unexported draft does not display misleading download or share buttons.
     expect(screen.queryByRole("link", { name: "workbench.player.download" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "workbench.share.exportAction" })).toBeNull()
+
+    // Scrub to frame 60 (2s), cite exact timecode, then expand semantic timeline to select & annotate a range.
+    const slider = screen.getByRole("slider", { name: "workbench.player.live.seek" })
+    await waitFor(() => expect(slider.hasAttribute("disabled")).toBe(false))
+    await act(async () => {
+      fireEvent.change(slider, { target: { value: "60" } })
+    })
+    fireEvent.click(screen.getByRole("button", { name: "workbench.player.citeTime" }))
+    expect(onCite).toHaveBeenCalledWith({
+      type: "output",
+      id: versionId,
+      label: "旗舰宣传片 · 0:02",
+    })
+
+    // Expand semantic timeline drawer and drop a dual-handle range, then annotate into Composer.
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
+    expect(await screen.findByRole("region", { name: "workbench.timeline.drawerLabel" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.selectSegment" }))
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.annotateRange" }))
+    const noteInput = await screen.findByLabelText("workbench.timeline.notePlaceholder")
+    fireEvent.change(noteInput, { target: { value: "这里节奏再紧凑一点" } })
+    fireEvent.keyDown(noteInput, { key: "Enter" })
+    expect(onCite).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "output",
+        id: versionId,
+        quote: expect.stringMatching(/^\[time=/),
+      }),
+      "这里节奏再紧凑一点",
+    )
   })
 
   it("upgrades a following draft to MP4, follows a new head, and preserves explicitly timed history", async () => {
@@ -1299,5 +1419,102 @@ describe("HTML version previews", () => {
       expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("frame:snap-frame-1")
     })
     expect(screen.queryByText("Body text.")).toBeNull()
+  })
+
+  it("previews universal project file types (audio, PDF, JSON text, 3D model) cleanly from Home", async () => {
+    const onCite = vi.fn()
+    const data: WorkbenchData = {
+      ...sampleWorkbench,
+      compositions: [],
+      outputs: [],
+      assets: [
+        {
+          id: "audio-1",
+          type: "audio",
+          title: "greybox_30s.wav",
+          file_url: "/greybox_30s.wav",
+          processing_status: "completed",
+          meta: { duration_seconds: 30 },
+          created_at: "2026-12-25T00:00:00Z",
+        },
+        {
+          id: "pdf-1",
+          type: "transcript",
+          title: "brand-brief.pdf",
+          file_url: "https://cdn.example/brand-brief.pdf",
+          processing_status: "completed",
+          meta: { mime_type: "application/pdf" },
+          created_at: "2026-12-25T00:00:00Z",
+        },
+        {
+          id: "json-1",
+          type: "transcript",
+          title: "beat-plan.json",
+          file_url: null,
+          processing_status: "completed",
+          meta: { content: '{"bpm":120,"mood":"warm"}' },
+          created_at: "2026-12-25T00:00:00Z",
+        },
+        {
+          id: "glb-1",
+          type: "model_3d",
+          title: "product-hero.glb",
+          file_url: "https://cdn.example/product-hero.glb",
+          processing_status: "completed",
+          meta: { size_bytes: 2_621_440 },
+          created_at: "2026-12-25T00:00:00Z",
+        },
+      ],
+    }
+
+    const { container } = render(
+      <WorkbenchProvider projectId="files-1" initialData={data} defaultOpen onCiteMention={onCite}>
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+
+    // All 4 universal file types appear in Home (no silent filtering).
+    expect(screen.getByRole("heading", { name: "workbench.home.assets 4" })).toBeTruthy()
+
+    // 1. Centered audio preview + timecode citation.
+    fireEvent.click(screen.getByRole("button", { name: /greybox_30s\.wav/ }))
+    const audioEl = container.querySelector("audio")!
+    expect(audioEl.getAttribute("src")).toBe("/greybox_30s.wav")
+    audioEl.currentTime = 8.5
+    fireEvent.timeUpdate(audioEl)
+    fireEvent.click(screen.getByRole("button", { name: "workbench.player.citeTime" }))
+    expect(onCite).toHaveBeenCalledWith({
+      type: "asset",
+      id: "audio-1",
+      label: "greybox_30s.wav · 0:08.5",
+    })
+
+    // 2. PDF inline iframe preview.
+    fireEvent.click(screen.getByRole("button", { name: "workbench.newTab" }))
+    fireEvent.click(screen.getByRole("button", { name: /brand-brief\.pdf/ }))
+    const pdfFrame = within(screen.getByRole("tabpanel")).getByTitle<HTMLIFrameElement>("brand-brief.pdf")
+    expect(pdfFrame.getAttribute("src")).toBe("https://cdn.example/brand-brief.pdf")
+
+    // 3. Pretty-printed JSON text preview + cite.
+    fireEvent.click(screen.getByRole("button", { name: "workbench.newTab" }))
+    fireEvent.click(screen.getByRole("button", { name: /beat-plan\.json/ }))
+    expect(screen.getByText(/"bpm": 120/)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
+    expect(onCite).toHaveBeenLastCalledWith({
+      type: "asset",
+      id: "json-1",
+      label: "beat-plan.json",
+    })
+
+    // 4. 3D GLB centered file card with size meta + cite.
+    fireEvent.click(screen.getByRole("button", { name: "workbench.newTab" }))
+    fireEvent.click(screen.getByRole("button", { name: /product-hero\.glb/ }))
+    expect(screen.getByText(/2\.5 MB/)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
+    expect(onCite).toHaveBeenLastCalledWith({
+      type: "asset",
+      id: "glb-1",
+      label: "product-hero.glb",
+    })
   })
 })

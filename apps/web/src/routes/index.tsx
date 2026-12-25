@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router"
 
 import en from "@/lib/i18n/locales/en"
-import { SOCIAL_CHANNELS } from "@/components/landing/content"
+import { SOCIAL_CHANNELS, SUPPORT_EMAIL } from "@/components/landing/content"
 import { ReducedMotionProvider } from "@/components/landing/motion"
 import { SkipToContent } from "@/components/landing/SkipToContent"
 import { CapabilitiesBento } from "@/components/landing/v2/CapabilitiesBento"
@@ -15,10 +15,15 @@ import { LandingV2Hero } from "@/components/landing/v2/LandingV2Hero"
 import { StudioShowcaseV2 } from "@/components/landing/v2/StudioShowcaseV2"
 import { PrecisionEditing } from "@/components/landing/v2/PrecisionEditing"
 
+import { LEGAL_CONFIG } from "@/lib/legal"
 import { SITE_URL } from "@/lib/publicSite"
 
 function buildStructuredData(description: string): string {
   const landingCopy = getLandingV2Copy("en")
+  const canonicalUrl = `${SITE_URL}/`
+  const orgName = LEGAL_CONFIG.operatorNameEn.startsWith("[")
+    ? "Rookie"
+    : LEGAL_CONFIG.operatorNameEn
   const sameAs = [
     SOCIAL_CHANNELS.x,
     SOCIAL_CHANNELS.discord,
@@ -32,25 +37,42 @@ function buildStructuredData(description: string): string {
     "@context": "https://schema.org",
     "@graph": [
       {
+        "@type": "Organization",
+        "@id": `${SITE_URL}/#organization`,
+        name: orgName,
+        alternateName: "Rookie",
+        url: canonicalUrl,
+        logo: {
+          "@type": "ImageObject",
+          url: `${SITE_URL}/icon-512.png`,
+          width: 512,
+          height: 512,
+        },
+        ...(SUPPORT_EMAIL ? { email: SUPPORT_EMAIL } : {}),
+        ...(sameAs.length > 0 ? { sameAs } : {}),
+      },
+      {
         "@type": "WebSite",
         "@id": `${SITE_URL}/#website`,
         name: "Rookie",
-        url: SITE_URL,
+        url: canonicalUrl,
         inLanguage: "en-US",
         description,
+        publisher: { "@id": `${SITE_URL}/#organization` },
       },
       {
         "@type": "SoftwareApplication",
         "@id": `${SITE_URL}/#software`,
         name: "Rookie",
         alternateName: "Rookie AI Video Editor",
-        url: SITE_URL,
+        url: canonicalUrl,
         image: `${SITE_URL}/og.png`,
         softwareHelp: `${SITE_URL}/api/v1/agent/skill.md`,
         applicationCategory: "MultimediaApplication",
         applicationSubCategory: "AI Video Editor",
         operatingSystem: "Web",
         description,
+        publisher: { "@id": `${SITE_URL}/#organization` },
         featureList: [
           "Shot selection, narration timing, sound mixing and targeted revisions in one cloud project",
           "Conversational video creation with a timed script, timestamp and box selection, and immutable v1/v2 versions",
@@ -63,10 +85,22 @@ function buildStructuredData(description: string): string {
         offers: {
           "@type": "Offer",
           price: "0",
-          priceCurrency: "EUR",
-          description: "Free signup credits with pay-as-you-go top-ups; no subscription required during beta.",
+          priceCurrency: "USD",
+          description: "Free signup credits with pay-as-you-go top-ups in USD; no subscription required during beta.",
         },
         ...(sameAs.length > 0 ? { sameAs } : {}),
+      },
+      {
+        "@type": "VideoObject",
+        "@id": `${SITE_URL}/#trailer`,
+        name: "Rookie — AI Video Editor Product Launch Film",
+        description,
+        thumbnailUrl: landingCopy.hero.promoPosterUrl,
+        contentUrl: landingCopy.hero.promoVideoUrl,
+        embedUrl: canonicalUrl,
+        duration: "PT1M31S",
+        uploadDate: "2026-12-09",
+        publisher: { "@id": `${SITE_URL}/#organization` },
       },
       {
         "@type": "FAQPage",
@@ -87,15 +121,16 @@ function buildStructuredData(description: string): string {
 
 export const Route = createFileRoute("/")({
   head: () => {
-    // Both UI languages share one public URL and one English preview.
+    // Public search discovery targets a single clean English canonical URL.
     const copy = en.landing.meta
+    const canonicalUrl = `${SITE_URL}/`
     return {
       meta: [
         { title: copy.title },
         { name: "description", content: copy.description },
         { property: "og:type", content: "website" },
         { property: "og:site_name", content: "Rookie" },
-        { property: "og:url", content: SITE_URL },
+        { property: "og:url", content: canonicalUrl },
         { property: "og:title", content: copy.title },
         { property: "og:description", content: copy.description },
         { property: "og:image", content: `${SITE_URL}/og.png` },
@@ -108,14 +143,9 @@ export const Route = createFileRoute("/")({
         { name: "twitter:image", content: `${SITE_URL}/og.png` },
       ],
       links: [
-        { rel: "canonical", href: `${SITE_URL}/` },
+        { rel: "canonical", href: canonicalUrl },
         { rel: "help", type: "text/markdown", href: `${SITE_URL}/api/v1/agent/skill.md`, title: "Rookie Skill and MCP setup" },
         { rel: "alternate", type: "text/plain", href: `${SITE_URL}/llms.txt`, title: "LLM Summary" },
-        // The locale rides a cookie, not the URL — alternates point at the
-        // same page so crawlers know both languages live here.
-        { rel: "alternate", hrefLang: "en", href: SITE_URL },
-        { rel: "alternate", hrefLang: "zh", href: SITE_URL },
-        { rel: "alternate", hrefLang: "x-default", href: SITE_URL },
       ],
       scripts: [
         {

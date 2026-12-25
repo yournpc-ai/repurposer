@@ -78,18 +78,31 @@ def default_chat_model(models: list[str] | None = None) -> str | None:
 
 def _active_music_model() -> tuple[str, str]:
     from app.pipeline.music import USER_MODEL
+    from app.providers.music_gen import ACE_STEP_MODEL_ID, ace_step_configured
 
     if settings.music_generation_provider == "minimax" and settings.minimax_generation_api_key:
         return USER_MODEL, "minimax"
+    if settings.music_generation_provider != "programmatic" and ace_step_configured():
+        return ACE_STEP_MODEL_ID, "rookie"
     return "minimal-underscore-v3", "programmatic"
 
 
+def is_ace_step_music_model(model: str | None) -> bool:
+    from app.providers.music_gen import ACE_STEP_MODEL_ID
+
+    return bool(model and model == ACE_STEP_MODEL_ID)
+
+
 _MEDIA_DISPLAY_LABELS: dict[str, str] = {
+    "ace-step-1.5": "ACE-Step 1.5",
+    "minimal-underscore-v3": "Minimal Underscore v3",
+    "music-3.0": "MiniMax Music 3.0",
     "seedance-2.6": "Seedance 2.6",
     "seedance-2.0": "Seedance 2.0",
     "seedance-2.0-mini": "Seedance 2.0 Mini",
     "minimax-h3-image": "MiniMax-H3-Image",
     "gpt-image-2": "GPT-Image-2",
+    "qwen3-tts-1.7b": "Qwen3-TTS 1.7B",
 }
 
 
@@ -115,13 +128,15 @@ def default_search_model() -> str:
 
 def default_media_models() -> dict[str, str]:
     from app.providers.voice import DEFAULT_TTS_MODEL
+    from app.providers.voice_gen import QWEN_TTS_MODEL_ID, qwen_tts_configured
 
     music_id, _ = _active_music_model()
     asr_id, _ = _active_asr_model()
+    voice_default = QWEN_TTS_MODEL_ID if qwen_tts_configured() else DEFAULT_TTS_MODEL
     return {
         "music": music_id,
         "video": settings.bai_video_model if settings.bai_api_key else settings.minimax_video_model,
-        "voice": DEFAULT_TTS_MODEL,
+        "voice": voice_default,
         "image": "image-01",
         "asr": asr_id,
         "search": default_search_model(),
@@ -164,13 +179,62 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
                 "provider": "minimax",
             }
         ]
+    from app.pipeline.music import USER_MODEL
+    from app.providers.music_gen import ACE_STEP_MODEL_ID, ace_step_configured
+
+    music_options: list[dict[str, str]] = []
+    if ace_step_configured():
+        music_options.append(
+            {
+                "id": ACE_STEP_MODEL_ID,
+                "label": _MEDIA_DISPLAY_LABELS[ACE_STEP_MODEL_ID],
+                "provider": "rookie",
+            }
+        )
+    if settings.music_generation_provider == "minimax" and settings.minimax_generation_api_key:
+        music_options.append(
+            {
+                "id": USER_MODEL,
+                "label": _MEDIA_DISPLAY_LABELS.get(USER_MODEL, USER_MODEL),
+                "provider": "minimax",
+            }
+        )
+    music_options.append(
+        {
+            "id": "minimal-underscore-v3",
+            "label": _MEDIA_DISPLAY_LABELS["minimal-underscore-v3"],
+            "provider": "programmatic",
+        }
+    )
+    if not any(opt["id"] == music_id for opt in music_options):
+        music_options.insert(
+            0,
+            {
+                "id": music_id,
+                "label": _MEDIA_DISPLAY_LABELS.get(music_id, music_id),
+                "provider": music_provider,
+            },
+        )
+    from app.providers.voice_gen import QWEN_TTS_MODEL_ID, qwen_tts_configured
+
+    voice_options: list[dict[str, str]] = []
+    if qwen_tts_configured():
+        voice_options.append(
+            {
+                "id": QWEN_TTS_MODEL_ID,
+                "label": _MEDIA_DISPLAY_LABELS[QWEN_TTS_MODEL_ID],
+                "provider": "rookie",
+            }
+        )
+    voice_options.extend(
+        {"id": model_id, "label": model_id, "provider": "minimax"}
+        for model_id in SUPPORTED_TTS_MODELS
+        if model_id != QWEN_TTS_MODEL_ID
+    )
     return {
-        "music": [{"id": music_id, "label": music_id, "provider": music_provider}],
+        "music": music_options,
         "video": video_options,
-        "voice": [
-            {"id": model_id, "label": model_id, "provider": "minimax"}
-            for model_id in SUPPORTED_TTS_MODELS
-        ],
+        "voice": voice_options,
         "image": image_options,
         "asr": [{"id": asr_id, "label": asr_label, "provider": "rookie"}],
         "search": available_search_options(),
@@ -178,16 +242,36 @@ def available_media_options() -> dict[str, list[dict[str, str]]]:
 
 
 def price_media_units(units: dict[str, float]) -> float:
-    """Price mechanical media units across MiniMax and b.ai SKUs (USD)."""
+    """Price mechanical media units across MiniMax, b.ai, and Rookie self-hosted SKUs (USD)."""
     from app.providers.llm.minimax import price_units as minimax_price_units
+    from app.providers.music_gen import ACE_STEP_PRICE_USD, HDEMUCS_SEPARATE_PRICE_USD
+    from app.providers.voice_gen import QWEN_TTS_PRICE_USD
 
     total = minimax_price_units(units)
     for model, count in units.items():
-        if bai.is_bai_image_model(model):
+        if model == "ace_step_music_pieces":
+            total += float(count) * ACE_STEP_PRICE_USD
+        elif model == "hdemucs_separations":
+            total += float(count) * HDEMUCS_SEPARATE_PRICE_USD
+        elif model == "qwen_tts_pieces":
+            total += float(count) * QWEN_TTS_PRICE_USD
+        elif bai.is_bai_image_model(model):
             total += float(count) * float(bai.BAI_IMAGE_PRICING[model]["fallback_usd"])
         elif bai.is_bai_video_model(model):
             total += float(count) * float(bai.BAI_VIDEO_PRICING[model]["fallback_usd_per_second"])
     return total
+
+
+def music_quote_usd_range(model: str) -> tuple[float, float]:
+    from app.providers.llm.minimax import PRICING
+    from app.providers.music_gen import ACE_STEP_MODEL_ID, ACE_STEP_PRICE_USD
+
+    if model == ACE_STEP_MODEL_ID:
+        return ACE_STEP_PRICE_USD, ACE_STEP_PRICE_USD
+    if model in PRICING and "music_per_piece" in PRICING[model]:
+        p = float(PRICING[model]["music_per_piece"])
+        return p, p
+    return 0.0, 0.0
 
 
 def image_quote_usd_range(model: str = "image-01") -> tuple[float, float]:

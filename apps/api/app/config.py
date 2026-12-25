@@ -33,9 +33,20 @@ class Settings(BaseSettings):
     minimax_api_key: str = Field(default="", repr=False)  # Chat, vision and structured reasoning.
     minimax_generation_api_key: str = Field(default="", repr=False)  # Pay-as-you-go media.
     # Default music synthesis backend for generate_music(provider="auto"):
-    # "programmatic" uses zero-credit local Python synthesis until a dedicated
-    # external music API is configured.
-    music_generation_provider: Literal["programmatic", "minimax"] = "programmatic"
+    # "auto" prefers self-hosted ACE-Step 1.5 when MUSIC_GEN_LOCAL_URL or the
+    # production fallback (ROOKIE_PROD_MUSIC_URL + ROOKIE_PROD_API_KEY) is set,
+    # and falls back to zero-credit local synthesis otherwise.
+    music_generation_provider: Literal["auto", "ace_step", "programmatic", "minimax"] = "auto"
+    # Self-hosted RTX 4090 ACE-Step 1.5 + HDemucs sidecar (e.g. http://music-gen:8001).
+    music_gen_local_url: str = ""
+    # Self-hosted RTX 4090 Qwen3-TTS 1.7B + Qwen3-ForcedAligner sidecar (e.g. http://voice-gen:8002).
+    voice_gen_local_url: str = ""
+    # Local dev fallback: when local GPU sidecars are absent/unreachable, call the
+    # real production /api/v1/music/render & /api/v1/voices/render endpoints using a rookie_... API key.
+    rookie_prod_music_url: str = "https://rookie.neuronworks.co.uk"
+    rookie_prod_api_key: str = Field(default="", repr=False)
+    music_gen_timeout_seconds: float = Field(default=120.0, gt=5.0, le=600.0)
+    voice_gen_timeout_seconds: float = Field(default=180.0, gt=5.0, le=600.0)
     minimax_video_model: Literal["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite"] = "MiniMax-H3"
     minimax_cny_per_usd: float = Field(default=7.2, gt=0)
     minimax_model: str = DEFAULT_CHAT_MODEL

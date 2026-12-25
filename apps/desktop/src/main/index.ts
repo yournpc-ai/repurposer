@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import {
@@ -10,6 +10,7 @@ import {
   app,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   nativeImage,
   powerMonitor,
@@ -40,6 +41,13 @@ import { LocalProviderStore, type SecretCipher } from "./models/store"
 import { createOpsIpcAdapter, type OpsIpcBridge } from "./ops/ipcAdapter"
 import { OpsService } from "./ops/service"
 import { OpsStore } from "./ops/store"
+import { LocalRenderService } from "./render/localRender"
+import {
+  RECORDER_GLOBAL_SHORTCUT,
+  RECORDER_OVERLAY_PARTITION,
+  formatElapsedClock,
+} from "./recorder/helpers"
+import { ScreenRecorderService } from "./recorder/service"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
 import { AgyAcpClient } from "./sessions/acpClient"
 import { CliCapabilityRegistry } from "./sessions/capabilities"
@@ -61,6 +69,9 @@ app.setName("Rookie")
 if (!app.isPackaged && process.env.ROOKIE_DESKTOP_USER_DATA) app.setPath("userData", process.env.ROOKIE_DESKTOP_USER_DATA)
 const OFFLINE_PAGE = join(__dirname, "offline.html")
 const OFFLINE_HREF = pathToFileURL(OFFLINE_PAGE).href
+const RECORDER_OVERLAY_PAGE = join(__dirname, "recorderOverlay.html")
+const RECORDER_OVERLAY_HREF = pathToFileURL(RECORDER_OVERLAY_PAGE).href
+const RECORDER_OVERLAY_PRELOAD = join(__dirname, "recorderOverlayPreload.cjs")
 // Chromium "aborted" — a navigation replaced by another one, not a failure.
 const ERR_ABORTED = -3
 
@@ -83,6 +94,8 @@ let services: {
   sessions: LocalSessionService
   ops: OpsService
   opsIpc: OpsIpcBridge
+  localRender: LocalRenderService
+  recorder: ScreenRecorderService
 } | null = null
 const activeAutomationRuns = new Map<string, string>() // runId -> taskName
 let shutdown: "none" | "pending" | "done" = "none"
@@ -144,6 +157,15 @@ function guardCommunityContents(contents: WebContents): void {
 function guardContents(contents: WebContents): void {
   if (contents.session === session.fromPartition(COMMUNITY_PARTITION)) {
     guardCommunityContents(contents)
+    return
+  }
+  if (contents.session === session.fromPartition(RECORDER_OVERLAY_PARTITION)) {
+    contents.setWindowOpenHandler(() => ({ action: "deny" }))
+    contents.on("will-navigate", (event, url) => {
+      if (url !== RECORDER_OVERLAY_HREF) event.preventDefault()
+    })
+    contents.on("will-redirect", (event) => event.preventDefault())
+    contents.on("will-attach-webview", (event) => event.preventDefault())
     return
   }
   // No in-app popups. Web links open in the system browser.
@@ -251,6 +273,75 @@ function showWindow(): void {
 function updateTrayMenu(): void {
   if (!tray) return
   const runningNames = [...activeAutomationRuns.values()]
+  const recState = services?.recorder.getState()
+  const isMac = process.platform === "darwin"
+
+  const recorderItems: Electron.MenuItemConstructorOptions[] = []
+  if (isMac && recState) {
+    if (recState.status === "recording") {
+      const clock = formatElapsedClock(recState.elapsedSeconds)
+      tray.setTitle(` ● ${clock}`)
+      recorderItems.push(
+        {
+          label: `■ 停止录制 (${clock})`,
+          accelerator: RECORDER_GLOBAL_SHORTCUT,
+          click: () => {
+            void services?.recorder.stop()
+          },
+        },
+        {
+          label: "取消录制（不保存）",
+          click: () => {
+            void services?.recorder.cancel()
+          },
+        },
+        { type: "separator" },
+      )
+    } else if (recState.status === "processing") {
+      tray.setTitle(" 保存录屏…")
+      recorderItems.push(
+        { label: "正在保存录屏 MP4…", enabled: false },
+        { type: "separator" },
+      )
+    } else {
+      tray.setTitle(recState.status === "countdown" && recState.countdownRemaining > 0 ? ` ${recState.countdownRemaining}s` : "")
+      recorderItems.push(
+        {
+          label: "● 开始录制屏幕…",
+          accelerator: RECORDER_GLOBAL_SHORTCUT,
+          click: () => {
+            void services?.recorder.openOverlay()
+          },
+        },
+        {
+          label: "录制 Rookie 窗口…",
+          click: () => {
+            void services?.recorder.openOverlay({ snapRookieWindow: true })
+          },
+        },
+        ...(recState.lastRecordingPath
+          ? [
+              {
+                label: `在访达中显示：${basename(recState.lastRecordingPath)}`,
+                click: () => {
+                  services?.recorder.revealLastRecording()
+                },
+              },
+            ]
+          : []),
+        {
+          label: "打开录屏文件夹",
+          click: () => {
+            services?.recorder.openOutputFolder()
+          },
+        },
+        { type: "separator" },
+      )
+    }
+  } else if (isMac) {
+    tray.setTitle("")
+  }
+
   const statusItems: Electron.MenuItemConstructorOptions[] =
     runningNames.length > 0
       ? [
@@ -263,10 +354,15 @@ function updateTrayMenu(): void {
       : []
 
   tray.setToolTip(
-    runningNames.length > 0 ? `Rookie — Running ${runningNames[0]}` : "Rookie",
+    recState?.status === "recording"
+      ? `Rookie — 正在录制 ${formatElapsedClock(recState.elapsedSeconds)}`
+      : runningNames.length > 0
+        ? `Rookie — Running ${runningNames[0]}`
+        : "Rookie",
   )
   tray.setContextMenu(
     Menu.buildFromTemplate([
+      ...recorderItems,
       ...statusItems,
       { label: "Open Rookie", click: showWindow },
       {
@@ -298,7 +394,11 @@ function createTray(): void {
   }
   tray = new Tray(icon)
   updateTrayMenu()
-  tray.on("click", showWindow)
+  // On macOS, clicking the menu bar icon opens the native tray dropdown (including Screen Recording)
+  // without pulling Rookie's window on top of whatever app the user is about to record.
+  if (process.platform !== "darwin") {
+    tray.on("click", showWindow)
+  }
 }
 
 function registerIpc(): void {
@@ -454,6 +554,19 @@ function registerIpc(): void {
   handle(IPC.opsListMetricSnapshots, (pubId, limit) => svc().opsIpc.listMetricSnapshots(pubId, limit))
   handle(IPC.opsRecordMetricSnapshot, (input) => svc().opsIpc.recordMetricSnapshot(input))
   handle(IPC.opsSyncCreatorMetrics, (platform) => svc().opsIpc.syncCreatorMetrics(platform))
+  handle(IPC.renderGetCapabilities, (forceRefresh) => svc().localRender.getCapabilities(Boolean(forceRefresh)))
+  handle(IPC.renderGetStatus, () => svc().localRender.getStatus())
+  handle(IPC.renderEnsureLocal, () => svc().localRender.ensureStarted())
+  handle(IPC.renderStopLocal, () => svc().localRender.stop())
+  handle(IPC.recorderGetState, () => svc().recorder.getState())
+  handle(IPC.recorderOpenOverlay, (opts) => {
+    const snap = Boolean(opts && typeof opts === "object" && (opts as { snapRookieWindow?: unknown }).snapRookieWindow)
+    return svc().recorder.openOverlay({ snapRookieWindow: snap })
+  })
+  handle(IPC.recorderStop, () => svc().recorder.stop())
+  handle(IPC.recorderCancel, () => svc().recorder.cancel())
+  handle(IPC.recorderOpenFolder, () => svc().recorder.openOutputFolder())
+  handle(IPC.recorderRevealLast, () => svc().recorder.revealLastRecording())
 }
 
 /** Send to the main window only while it shows a trusted Rookie page. */
@@ -677,8 +790,34 @@ function startServices(): void {
     revealInFinder: (filePath) => shell.showItemInFolder(filePath),
   })
   const opsIpc = createOpsIpcAdapter(ops)
-  // Background best-effort CLI capability warm-up (never blocks startup).
-  void Promise.allSettled([capabilities.discover("agy"), capabilities.discover("claude-code")])
+  const localRender = new LocalRenderService({
+    dataDir,
+    resourcesPath: process.resourcesPath,
+    isPackaged: app.isPackaged,
+    shellEnv: () => (shellEnv ??= loginShellEnv()),
+  })
+  const recordingsDir = join(app.getPath("movies"), "Rookie Recordings")
+  const recorder = new ScreenRecorderService({
+    dataDir,
+    outputDir: recordingsDir,
+    overlayHtmlPath: RECORDER_OVERLAY_PAGE,
+    overlayPreloadPath: RECORDER_OVERLAY_PRELOAD,
+    getMainWindow: () => mainWindow,
+    showMainWindow: showWindow,
+    resolveFfmpegPath: async () => (await localRender.getCapabilities()).ffmpegPath,
+    onStateChanged: (state) => {
+      if (!quitting) {
+        updateTrayMenu()
+        sendToPage(IPC.recorderChanged, state)
+      }
+    },
+  })
+  // Background best-effort CLI & hardware capability warm-up (never blocks startup).
+  void Promise.allSettled([
+    capabilities.discover("agy"),
+    capabilities.discover("claude-code"),
+    localRender.getCapabilities(),
+  ])
   services = {
     ledger,
     runner,
@@ -695,6 +834,8 @@ function startServices(): void {
     sessions,
     ops,
     opsIpc,
+    localRender,
+    recorder,
   }
   scheduler.start()
   powerMonitor.on("resume", () => {
@@ -712,7 +853,9 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shutdown === "pending") return
   shutdown = "pending"
-  const { tasks, scheduler, ledger, relay, relayCliExecutor, extensionBridge, browser, sessions } = services
+  const { tasks, scheduler, ledger, relay, relayCliExecutor, extensionBridge, browser, sessions, localRender, recorder } =
+    services
+  globalShortcut.unregisterAll()
   scheduler.stop()
   browser.dispose()
   extensionBridge.dispose()
@@ -740,17 +883,23 @@ function onBeforeQuit(event: Electron.Event): void {
     app.exit(0)
   }
   const deadline = setTimeout(finish, 10_000)
-  void Promise.allSettled([tasks.dispose(), sessions.dispose()]).finally(() => {
+  void Promise.allSettled([tasks.dispose(), sessions.dispose(), localRender.dispose(), recorder.dispose()]).finally(() => {
     clearTimeout(deadline)
     finish()
   })
 }
 
 function lockDownSession(): void {
-  // Deny device and notification prompts by default; the page never needs camera or location.
+  // Deny device and notification prompts by default; allow audio-only microphone for voice input/cloning on trusted pages.
   const allowed = new Set(["clipboard-sanitized-write", "fullscreen"])
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
-    callback(allowed.has(permission) && isTrustedUrl(contents.getURL(), config))
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const trusted = isTrustedUrl(contents.getURL(), config)
+    if (permission === "media") {
+      const mediaTypes = (details as { mediaTypes?: string[] } | undefined)?.mediaTypes ?? []
+      callback(trusted && mediaTypes.length > 0 && mediaTypes.every((t) => t === "audio"))
+      return
+    }
+    callback(allowed.has(permission) && trusted)
   })
 }
 
@@ -794,6 +943,9 @@ if (!app.requestSingleInstanceLock()) {
         showWindow()
         sendToPage(IPC.appAction, action)
       },
+      onStartRecording: () => {
+        void services?.recorder.openOverlay()
+      },
       onCloseWindow: () => {
         mainWindow?.close()
       },
@@ -803,6 +955,15 @@ if (!app.requestSingleInstanceLock()) {
       },
     })
     createTray()
+    if (process.platform === "darwin") {
+      try {
+        globalShortcut.register(RECORDER_GLOBAL_SHORTCUT, () => {
+          void services?.recorder.openOverlay()
+        })
+      } catch {
+        // Shortcut may already be claimed by another app; Tray & File menu still work.
+      }
+    }
     mainWindow = createWindow()
     ready = true
     const fromArgv = process.argv.find((arg) => arg.startsWith(`${AUTH_PROTOCOL}://`))

@@ -100,6 +100,7 @@ type Timing = {
   sceneEndFrame?: number;
   assets: Record<string, string>;
   videoSlots?: readonly ProgramVideoSlotSpec[];
+  vars?: Readonly<Record<string, string>>;
   theme?: ProgramTheme;
   rhythm?: VideoSpec["rhythm"];
   subtitleTrack?: VideoSpec["subtitles"];
@@ -142,6 +143,7 @@ export type ProgramContext = Timing & {
   assetMeta: Record<string, AssetMetaEntry>;
   models: Record<string, ProgramModelEntry>;
   videos: Record<string, ProgramVideoEntry>;
+  vars: Readonly<Record<string, string>>;
   measureText(text: string, opts?: TextMeasureOptions): TextMetricsBox;
   spring(delaySec?: number, opts?: SpringOptions): number;
   mixColor(from: string, to: string, progress: number): string;
@@ -299,6 +301,7 @@ export function buildProgramTiming(
   durationFrames?: number,
   offset = 0,
   videoSlots: readonly ProgramVideoSlotSpec[] = [],
+  templateVars?: Readonly<Record<string, string>>,
 ): Timing {
   const seconds = offset * spec.fps.den / spec.fps.num;
   return {
@@ -311,6 +314,7 @@ export function buildProgramTiming(
     sceneEndFrame,
     assets: Object.fromEntries(assetIds.map(id => [id, spec.program_assets![id].url])),
     ...(videoSlots.length ? { videoSlots } : {}),
+    ...(templateVars && Object.keys(templateVars).length ? { vars: Object.freeze({ ...templateVars }) } : {}),
     theme: deriveProgramTheme(spec),
     rhythm: spec.rhythm,
     subtitleTrack: spec.subtitles,
@@ -792,6 +796,7 @@ export function authoredDraw(
       assetMeta,
       models,
       videos,
+      vars: Object.freeze({ ...(timing.vars ?? {}) }),
       measureText: browserMeasureText,
       spring: (delaySec = 0, opts?: SpringOptions) => sampleSpringAt(currentLocalTime, delaySec, opts),
       mixColor: sampleMixColor,

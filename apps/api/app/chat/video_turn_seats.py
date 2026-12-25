@@ -847,18 +847,43 @@ async def load_audio_profiles_seat(db, project, args) -> ToolObservation:
             )
         ).all()
         by_id = {row.id: row for row in rows}
+        missing_profile_asset_ids = [
+            aid for aid in args.asset_ids
+            if aid in by_id and not isinstance((by_id[aid].meta or {}).get("audio_profile"), dict)
+        ]
+        fallback_snaps: dict[Any, SourceSnapshot] = {}
+        if missing_profile_asset_ids:
+            snap_rows = (
+                await db.scalars(
+                    select(SourceSnapshot)
+                    .where(SourceSnapshot.asset_id.in_(missing_profile_asset_ids))
+                    .order_by(SourceSnapshot.captured_at.desc())
+                )
+            ).all()
+            for snap in snap_rows:
+                if (
+                    snap.asset_id not in fallback_snaps
+                    and snapshot_accessible_in_project(snap, owner_id=project.user_id, project_id=project.id)
+                    and isinstance((snap.meta or {}).get("audio_profile"), dict)
+                ):
+                    fallback_snaps[snap.asset_id] = snap
         for aid in args.asset_ids:
             asset = by_id.get(aid)
             if asset is None:
                 unavailable.append({"kind": "asset", "id": str(aid), "reason": "not_accessible"})
                 continue
             raw = (asset.meta or {}).get("audio_profile")
+            fallback_snap = None
+            if not isinstance(raw, dict):
+                fallback_snap = fallback_snaps.get(aid)
+                raw = (fallback_snap.meta or {}).get("audio_profile") if fallback_snap is not None else None
             if not isinstance(raw, dict):
                 unavailable.append({"kind": "asset", "id": str(aid), "reason": "no_audio_profile"})
                 continue
             profiles.append({
                 "kind": "asset",
                 "asset_id": str(asset.id),
+                **({"snapshot_id": str(fallback_snap.id)} if fallback_snap is not None else {}),
                 "title": asset.filename,
                 "audio_profile": _project_profile(raw),
             })

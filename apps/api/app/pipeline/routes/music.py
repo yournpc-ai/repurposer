@@ -10,12 +10,27 @@ Endpoints (prefix ``/api/v1/music``):
 - ``GET "/{ref}"``             UUID → metadata (auth-free, public only).
 """
 
-from uuid import UUID
+from typing import Literal
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
 
+from app.platform.billing import (
+    CreditsInsufficientError,
+    credits_for_cost,
+    hold_media,
+    settle_media,
+)
 from app.providers.llm.base import LLMError
+from app.providers.music_gen import (
+    ACE_STEP_PRICE_USD,
+    MusicGenError,
+    MusicGenUnavailableError,
+    generate_music_local_only,
+    separate_stems_local_only,
+)
 from app.dependencies import DBDep, get_current_user, get_current_user_required
 from app.models.schemas import MusicGenerateRequest, MusicMetadataUpdate, MusicResponse
 from app.models.tables import Music, User
@@ -139,6 +154,101 @@ async def generate_music_endpoint(
         instrumental=data.is_instrumental,
     )
     return _to_response(music)
+
+
+class MusicRenderRequest(BaseModel):
+    prompt: str = Field(min_length=3, max_length=1500)
+    bpm: int = Field(default=108, ge=40, le=200)
+    keyscale: str = Field(default="", max_length=32)
+    duration_seconds: float = Field(default=30.0, ge=5.0, le=120.0)
+    mode: Literal["studio_auto", "harmony_cover"] = "studio_auto"
+    seed: int = Field(default=-1)
+    instrumental: bool = True
+    lyrics: str = Field(default="[Instrumental]", max_length=2000)
+    reference_audio_b64: str | None = None
+    audio_cover_strength: float = Field(default=0.40, ge=0.15, le=0.65)
+    separate_stems: bool = True
+    audio_format: Literal["mp3", "wav", "flac"] = "mp3"
+    stem_format: Literal["mp3", "wav", "flac"] = "mp3"
+
+
+class MusicSeparateRequest(BaseModel):
+    audio_b64: str = Field(min_length=16)
+    input_ext: Literal["wav", "mp3", "flac", "m4a", "ogg"] = "wav"
+    stem_format: Literal["mp3", "wav", "flac"] = "mp3"
+
+
+@router.post("/render")
+async def render_music_endpoint(
+    data: MusicRenderRequest,
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+):
+    """Production ACE-Step 1.5 music render endpoint with real credit billing.
+
+    Authenticated via normal session cookie or personal ``rookie_...`` API key.
+    Deducts 9 credits ($0.06 * 1.5) atomically on success and releases the hold
+    on failure. Local dev machines without a GPU automatically call this route.
+    """
+    render_id = uuid4()
+    credits = await credits_for_cost(db, ACE_STEP_PRICE_USD)
+    try:
+        await hold_media(db, user_id=current_user.id, job_id=render_id, credits=credits)
+        await db.commit()
+    except CreditsInsufficientError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=str(exc),
+        ) from exc
+
+    try:
+        result = await generate_music_local_only(data.model_dump(mode="json"))
+    except MusicGenUnavailableError as exc:
+        await settle_media(db, user_id=current_user.id, job_id=render_id, reserved=credits, charged=0)
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except MusicGenError as exc:
+        await settle_media(db, user_id=current_user.id, job_id=render_id, reserved=credits, charged=0)
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        await settle_media(db, user_id=current_user.id, job_id=render_id, reserved=credits, charged=0)
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Music render failed: {exc}",
+        ) from exc
+
+    await settle_media(db, user_id=current_user.id, job_id=render_id, reserved=credits, charged=credits)
+    await db.commit()
+    return {**result, "render_id": str(render_id), "charged_credits": credits}
+
+
+@router.post("/separate")
+async def separate_music_endpoint(
+    data: MusicSeparateRequest,
+    current_user: User = Depends(get_current_user_required),
+):
+    """Production 4-stem HDemucs separation endpoint (0 credits; 0.35s on RTX 4090)."""
+    del current_user
+    try:
+        return await separate_stems_local_only(data.model_dump(mode="json"))
+    except MusicGenUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except MusicGenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
 
 
 @router.get("/{music_id}/stream")

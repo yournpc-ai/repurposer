@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.editing.scenes import derive_scenes
 from app.editing.schemas import CompositionContent
 from app.editing.sources import register_snapshot
 from app.editing.store import CompositionNotFound, PermissionDenied, apply_composition_edits, content_of, get_video_version
@@ -24,8 +25,6 @@ from app.models.tables import Composition, CompositionTemplate, Project, Showcas
 from app.providers import storage
 from app.skills.templatize import (
     COMPOSITION_TEMPLATE_CAPABILITY,
-    _apply_user_media_to_clip,
-    _apply_user_text_to_clip,
     _catalog_evidence,
     _collect_template_files,
     _fixed_template_input,
@@ -33,10 +32,14 @@ from app.skills.templatize import (
     _media_refs,
     _owned_facts,
     _resolve_user_visual_snapshot,
+    apply_template_slot_bindings,
     audit_template,
     build_template,
     build_template_composition,
     edit_timing,
+    resolve_duration_sync_slot_id,
+    resolve_slot_bindings,
+    sync_template_duration,
 )
 
 
@@ -96,18 +99,27 @@ def _enrich_slot_semantics_and_pages(
         slot["time_seconds"] = [cm["start_s"], cm["end_s"]]
         obj = cm["obj"]
         if slot["kind"] == "text":
-            if include_public_sample_copy:
-                raw_txt = (obj.get("text") or "").strip()
-                if raw_txt:
-                    slot["sample_text"] = raw_txt[:160]
-            # Refine text role_hint by timing & font size
-            font_size = float((obj.get("style") or {}).get("font_size") or 36)
-            if cm["start_s"] < 2.2:
-                slot["role_hint"] = "cover_title" if font_size >= 60 else "cover_subtitle"
-            elif cm["end_s"] >= duration_s - 0.5 and cm["start_s"] >= duration_s - 4.0:
-                slot["role_hint"] = "finale_headline" if font_size >= 56 else ("finale_signature" if font_size <= 32 else "finale_dedication")
+            if slot["slot_path"].startswith("object.template_vars."):
+                var_key = slot.get("var_name") or slot["slot_path"].removeprefix("object.template_vars.")
+                if include_public_sample_copy:
+                    raw_txt = str((obj.get("template_vars") or {}).get(var_key) or "").strip()
+                    if raw_txt:
+                        slot["sample_text"] = raw_txt[:160]
             else:
-                slot["role_hint"] = "chapter_tag" if font_size <= 26 else "memory_caption"
+                if include_public_sample_copy:
+                    raw_txt = (obj.get("text") or "").strip()
+                    if raw_txt:
+                        slot["sample_text"] = raw_txt[:160]
+                # Refine text role_hint by timing & font size
+                font_size = float((obj.get("style") or {}).get("font_size") or 36)
+                if cm["start_s"] < 2.2:
+                    slot["role_hint"] = "cover_title" if font_size >= 60 else "cover_subtitle"
+                elif cm["end_s"] >= duration_s - 0.5 and cm["start_s"] >= duration_s - 4.0:
+                    slot["role_hint"] = "finale_headline" if font_size >= 56 else ("finale_signature" if font_size <= 32 else "finale_dedication")
+                else:
+                    slot["role_hint"] = "chapter_tag" if font_size <= 26 else "memory_caption"
+        elif slot["slot_path"].startswith("object.video_slots."):
+            slot["role_hint"] = slot.get("role_hint") or "program_video_slot"
         elif not slot["slot_path"].startswith("program_assets."):
             if slot.get("role_hint") == "cutout_accent":
                 continue
@@ -163,6 +175,8 @@ def _enrich_slot_semantics_and_pages(
                     "role": s.get("role_hint") or "text",
                     "char_count": s.get("char_count"),
                 }
+                if s.get("var_name"):
+                    entry["var_name"] = s["var_name"]
                 if s.get("sample_text"):
                     entry["sample_text"] = s["sample_text"]
                 txt_items.append(entry)
@@ -222,6 +236,7 @@ async def create_template_from_version(
     preview_video_url: str | None = None,
     visibility: str = "private",
     include_public_sample_copy: bool = False,
+    duration_sync_slot: str | None = None,
 ) -> CompositionTemplate:
     """Compile, audit, sanitize, and persist a first-class CompositionTemplate from a reviewed CompositionVersion."""
     if visibility not in {"private", "public"}:
@@ -273,6 +288,11 @@ async def create_template_from_version(
         }
         for p, data in sorted(files.items())
     ]
+    try:
+        resolved_sync_slot = resolve_duration_sync_slot_id(slots, duration_sync_slot)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
     blueprint = {
         "format": COMPOSITION_TEMPLATE_CAPABILITY,
         "demo_video_spec": "demo_video_spec.json",
@@ -284,6 +304,7 @@ async def create_template_from_version(
         "assets": assets,
         "attributions": credits,
         "public_eligible": True,
+        **({"duration_sync_slot": resolved_sync_slot} if resolved_sync_slot else {}),
     }
 
     # Upload content-addressed template assets concurrently
@@ -409,6 +430,7 @@ def template_context_for_chat(template: CompositionTemplate) -> dict[str, Any]:
         rng = clip["range"]
         entry: dict[str, Any] = {
             "code": slot["code"],
+            "clip_id": slot["clip_id"],
             "kind": slot["kind"],
             "role": role,
             "scene": scene_number,
@@ -417,7 +439,10 @@ def template_context_for_chat(template: CompositionTemplate) -> dict[str, Any]:
             "aspect_ratio": slot["aspect_ratio"],
             "label": slot["label_en"],
         }
-        for opt_key in ("page", "role_hint", "source_group", "cutout_of_group", "char_count", "sample_text"):
+        for opt_key in (
+            "page", "role_hint", "source_group", "cutout_of_group",
+            "char_count", "sample_text", "var_name", "video_slot_name", "audio_carrier",
+        ):
             if slot.get(opt_key) is not None:
                 entry[opt_key] = slot[opt_key]
         if slot["kind"] == "text":
@@ -437,6 +462,7 @@ def template_context_for_chat(template: CompositionTemplate) -> dict[str, Any]:
         "width": spec.get("width") or 1920,
         "height": spec.get("height") or 1080,
         "duration_seconds": template.duration_seconds,
+        **({"duration_sync_slot": blueprint["duration_sync_slot"]} if blueprint.get("duration_sync_slot") else {}),
         "has_editable_composition": bool(template.template_composition),
         "unique_media_groups": len(media_groups),
         "text_slot_count": text_count,
@@ -458,6 +484,7 @@ async def instantiate_template_record(
     name: str | None = None,
     slot_bindings: list[dict[str, Any]] | None = None,
     propagate_shared: bool = True,
+    sync_duration_to: str | None = None,
     creative_state=None,
     request_id: str | None = None,
 ) -> dict[str, Any]:
@@ -475,44 +502,8 @@ async def instantiate_template_record(
     slots: list[dict[str, Any]] = blueprint["slots"]
     assets_by_path = {a["path"]: a for a in blueprint["assets"]}
     tsources_by_sid = {item["snapshot_id"]: item for item in (blueprint.get("template_sources") or [])}
-
     slots_by_code = {s["code"]: s for s in slots}
-    slots_by_num = {f"{s['slot_number']:02d}": s for s in slots}
-    slots_by_clip: dict[str, list[dict[str, Any]]] = {}
-    for s in slots:
-        slots_by_clip.setdefault(s["clip_id"], []).append(s)
-    slots_by_group: dict[str, list[dict[str, Any]]] = {}
-    for s in slots:
-        if grp := s.get("source_group"):
-            slots_by_group.setdefault(grp, []).append(s)
-
-    ops_by_code: dict[str, dict[str, Any]] = {}
-    group_media_bindings: dict[str, dict[str, Any]] = {}
-    for item in (slot_bindings or []):
-        target = str(item.get("slot") or "").strip()
-        if not target:
-            raise ValueError("Each slot binding must specify a non-empty 'slot' code, clip_id, or source_group.")
-        if target in slots_by_code:
-            matched = [slots_by_code[target]]
-        elif target in slots_by_num:
-            matched = [slots_by_num[target]]
-        elif target in slots_by_group:
-            matched = list(slots_by_group[target])
-        elif target in slots_by_clip:
-            matched = list(slots_by_clip[target])
-        else:
-            raise ValueError(f"Unknown template slot {target!r}.")
-        for slot in matched:
-            ops_by_code[slot["code"]] = item
-            if (propagate_shared and slot["kind"] != "text" and not item.get("remove")
-                    and (item.get("source_id") or item.get("asset_id")) and slot.get("source_group")):
-                group_media_bindings.setdefault(slot["source_group"], item)
-
-    if propagate_shared:
-        for grp, binding in group_media_bindings.items():
-            for sibling in slots_by_group.get(grp, []):
-                if sibling["code"] not in ops_by_code:
-                    ops_by_code[sibling["code"]] = binding
+    ops_by_code = resolve_slot_bindings(slots, slot_bindings, propagate_shared=propagate_shared)
 
     resolved_user_snaps: dict[tuple[str | None, str | None], SourceSnapshot] = {}
     for code, item in ops_by_code.items():
@@ -526,56 +517,18 @@ async def instantiate_template_record(
                 db, owner_id=owner_id, project_id=project.id, source_id=key[0], asset_id=key[1]
             )
 
-    removed_clip_ids: set[str] = set()
-    filled_codes: set[str] = set()
-    program_sid_remap: dict[str, SourceSnapshot] = {}
-
-    for slot in slots:
-        op = ops_by_code.get(slot["code"])
-        if not op or not slot["slot_path"].startswith("program_assets."):
-            continue
-        if op.get("remove"):
-            continue
-        key = (str(op["source_id"]) if op.get("source_id") else None,
-               str(op["asset_id"]) if op.get("asset_id") else None)
-        tpl_sid = slot.get("template_program_asset_id")
-        if tpl_sid and key in resolved_user_snaps:
-            program_sid_remap[tpl_sid] = resolved_user_snaps[key]
-            filled_codes.add(slot["code"])
-
-    clips_by_id = {c["clip_id"]: c for t in hydrated["timeline"]["tracks"] for c in t["clips"]}
-    for slot in slots:
-        op = ops_by_code.get(slot["code"])
-        if not op or slot["slot_path"].startswith("program_assets."):
-            continue
-        clip = clips_by_id.get(slot["clip_id"])
-        if clip is None:
-            continue
-        if op.get("remove"):
-            removed_clip_ids.add(slot["clip_id"])
-            filled_codes.add(slot["code"])
-            continue
-        if slot["kind"] == "text":
-            new_text = op.get("text")
-            if not isinstance(new_text, str) or not new_text.strip():
-                raise ValueError(f"Text slot {slot['code']} requires non-empty 'text'.")
-            _apply_user_text_to_clip(clip, new_text)
-            if font_family := op.get("font_family"):
-                clip["object"].setdefault("style", {})["font_family"] = str(font_family)
-            filled_codes.add(slot["code"])
-        else:
-            key = (str(op["source_id"]) if op.get("source_id") else None,
-                   str(op["asset_id"]) if op.get("asset_id") else None)
-            _apply_user_media_to_clip(clip, resolved_user_snaps[key])
-            filled_codes.add(slot["code"])
-
-    if removed_clip_ids:
-        for track in hydrated["timeline"]["tracks"]:
-            track["clips"] = [c for c in track["clips"] if c["clip_id"] not in removed_clip_ids]
-        hydrated["timeline"]["transitions"] = [
-            tr for tr in (hydrated["timeline"].get("transitions") or [])
-            if tr.get("from_clip_id") not in removed_clip_ids and tr.get("to_clip_id") not in removed_clip_ids
-        ]
+    _, filled_codes, program_sid_remap = apply_template_slot_bindings(
+        hydrated, slots, ops_by_code, resolved_user_snaps
+    )
+    duration_sync_info = sync_template_duration(
+        hydrated,
+        slots,
+        ops_by_code,
+        resolved_user_snaps,
+        tsources_by_sid,
+        sync_duration_to=sync_duration_to,
+        default_sync_slot=blueprint.get("duration_sync_slot"),
+    )
 
     def remap_program(asset_ids: list[str] | None, source_code: str | None):
         if not asset_ids or not program_sid_remap:
@@ -618,6 +571,8 @@ async def instantiate_template_record(
             if clip["object"]["kind"] == "program":
                 for sid in clip["object"].get("asset_ids") or []:
                     needed_sids.add(str(sid))
+                for vslot in clip["object"].get("video_slots") or []:
+                    needed_sids.add(str(vslot["source_id"]))
     now = datetime.now(timezone.utc)
     template_sid_to_real: dict[str, SourceSnapshot] = {}
     tpl_items = [(tpl_sid, tsources_by_sid[tpl_sid]) for tpl_sid in sorted(needed_sids) if tpl_sid in tsources_by_sid]
@@ -677,9 +632,19 @@ async def instantiate_template_record(
                 if isinstance(new_src, str):
                     obj["source"] = new_src
                     obj["sha256"] = hashlib.sha256(new_src.encode()).hexdigest()
+            if clip["object"]["kind"] == "program" and clip["object"].get("video_slots"):
+                for vslot in clip["object"]["video_slots"]:
+                    real_sid, dig = swap_tpl_sid(str(vslot["source_id"]))
+                    vslot["source_id"] = real_sid
+                    if dig is not None:
+                        final_bindings[real_sid] = dig
+                    elif real_sid in user_snap_by_id:
+                        final_bindings[real_sid] = user_snap_by_id[real_sid].digest
 
     hydrated["sources"] = [{"snapshot_id": sid, "snapshot_digest": final_bindings[sid]} for sid in sorted(final_bindings)]
     content_model = CompositionContent.model_validate(hydrated)
+    if duration_sync_info is not None:
+        derive_scenes(content_model)
     resolved_base_version_id = base_version_id
     if composition_id is not None and resolved_base_version_id is None:
         existing_comp = await db.get(Composition, composition_id)
@@ -706,7 +671,11 @@ async def instantiate_template_record(
             "code": slot["code"],
             "clip_id": slot["clip_id"],
             "kind": slot["kind"],
-            **({k: slot[k] for k in ("page", "source_group", "role_hint", "aspect_ratio") if slot.get(k) is not None}),
+            **({
+                k: slot[k]
+                for k in ("page", "source_group", "role_hint", "aspect_ratio", "var_name", "video_slot_name")
+                if slot.get(k) is not None
+            }),
         }
         if slot["code"] in filled_codes:
             filled_slots.append(info)
@@ -714,13 +683,22 @@ async def instantiate_template_record(
             unfilled_slots.append(info)
 
     clip_count = sum(len(t.clips) for t in content_model.timeline.tracks)
+    max_end = max(
+        (c.range.end for t in content_model.timeline.tracks for c in t.clips),
+        default=0,
+    )
+    computed_duration_s = round(max_end / max(1, content_model.settings.timebase), 2) if max_end else template.duration_seconds
     return {
         "template_id": str(template.id),
         "composition_id": str(composition.id),
         "version_id": str(version.id),
         "content_digest": version.content_digest,
         "version": version.version,
-        "duration_seconds": template.duration_seconds,
+        "duration_seconds": computed_duration_s,
+        **({
+            "duration_synced_to": duration_sync_info["hero_clip_id"],
+            "duration_delta_seconds": duration_sync_info["delta_seconds"],
+        } if duration_sync_info is not None else {}),
         "clip_count": clip_count,
         "scene_count": len(content_model.scenes),
         "filled_slot_count": len(filled_slots),

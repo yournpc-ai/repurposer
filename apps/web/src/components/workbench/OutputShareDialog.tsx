@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
+import { IconButton } from "@/components/ui/icon-button-clean"
 import {
   Check,
   Copy,
@@ -24,11 +25,13 @@ export function OutputShareAction({
   outputId,
   videoUrl,
   isStaleDraft = false,
+  compact = false,
   onRequestExport,
 }: {
   outputId?: string | null
   videoUrl?: string | null
   isStaleDraft?: boolean
+  compact?: boolean
   onRequestExport?: () => void
 }) {
   const { t } = useTranslation()
@@ -115,23 +118,44 @@ export function OutputShareAction({
 
   return (
     <>
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={loading}
-        icon={
-          loading ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <Share2 className="size-3.5" />
-          )
-        }
-        onClick={handleTrigger}
-      >
-        {loading
-          ? t("workbench.share.generating")
-          : t("workbench.share.exportAction")}
-      </Button>
+      {compact ? (
+        <IconButton
+          size="sm"
+          variant="ghost"
+          disabled={loading}
+          label={
+            loading
+              ? t("workbench.share.generating")
+              : t("workbench.share.exportAction")
+          }
+          icon={
+            loading ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Share2 className="size-3.5" />
+            )
+          }
+          onClick={handleTrigger}
+        />
+      ) : (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={loading}
+          icon={
+            loading ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Share2 className="size-3.5" />
+            )
+          }
+          onClick={handleTrigger}
+        >
+          {loading
+            ? t("workbench.share.generating")
+            : t("workbench.share.exportAction")}
+        </Button>
+      )}
 
       <Dialog
         open={open}
@@ -177,7 +201,7 @@ export function OutputShareAction({
         ) : (
           <div className="space-y-4">
             {isStaleDraft ? (
-              <p className="rounded-lg border border-subtle bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+              <p className="rounded-lg border border-subtle bg-muted px-3 py-2 text-xs text-muted-foreground">
                 {t("workbench.share.staleDraftNotice")}
               </p>
             ) : null}
@@ -193,7 +217,7 @@ export function OutputShareAction({
                 value={shareUrl}
                 aria-label={t("workbench.share.publicLinkLabel")}
                 onFocus={(e) => e.currentTarget.select()}
-                className="h-9 min-w-0 flex-1 rounded-lg border border-subtle bg-muted/50 px-3 font-mono text-xs text-foreground outline-none focus:border-foreground/30"
+                className="h-9 min-w-0 flex-1 rounded-md border border-subtle bg-muted px-3 font-mono text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               />
               <Button
                 size="sm"

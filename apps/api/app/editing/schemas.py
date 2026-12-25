@@ -599,6 +599,28 @@ class ProgramVideoSlot(BaseModel):
         return self
 
 
+_TEMPLATE_VAR_KEY_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]{0,47}$")
+
+
+def validate_template_vars_map(value: dict[str, str] | None) -> dict[str, str]:
+    if not value:
+        return {}
+    if len(value) > 32:
+        raise ValueError("template_vars supports at most 32 keys")
+    cleaned: dict[str, str] = {}
+    for raw_key, raw_val in value.items():
+        if not isinstance(raw_key, str) or not _TEMPLATE_VAR_KEY_RE.fullmatch(raw_key):
+            raise ValueError(
+                f"Invalid template_vars key {raw_key!r}: use 1-48 ASCII letters, digits, or '_' starting with a letter."
+            )
+        if not isinstance(raw_val, str):
+            raise ValueError(f"template_vars[{raw_key!r}] must be a string.")
+        if len(raw_val) > 1000:
+            raise ValueError(f"template_vars[{raw_key!r}] must be at most 1000 characters.")
+        cleaned[raw_key] = raw_val
+    return cleaned
+
+
 class ProgramObject(BaseModel):
     """First-class unified HTML stage clip (DOM/CSS/Tailwind v4/SVG/D3/Canvas2D/WebGL Three.js)."""
 
@@ -611,6 +633,7 @@ class ProgramObject(BaseModel):
     sha256: str = Field(min_length=64, max_length=64)
     asset_ids: list[str] = Field(default_factory=list, max_length=24, exclude_if=lambda v: not v)
     video_slots: list[ProgramVideoSlot] = Field(default_factory=list, max_length=6, exclude_if=lambda v: not v)
+    template_vars: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
     layout: LayoutBox
     transform: Transform = Transform()
     opacity: float = _OPACITY
@@ -620,6 +643,11 @@ class ProgramObject(BaseModel):
     blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
     post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
+
+    @field_validator("template_vars")
+    @classmethod
+    def _validate_template_vars(cls, value: dict[str, str]) -> dict[str, str]:
+        return validate_template_vars_map(value)
 
 
 def captured_element_box(element: dict) -> list[float] | None:
@@ -643,6 +671,25 @@ class NarrationAlignmentRef(BaseModel):
 
 AudioTone = Literal["none", "muffled", "telephone", "warm", "crisp"]
 AudioDuckMode = Literal["auto", "none"]
+AudioVacuumMode = Literal["hard_stop_keep_tail", "full_vacuum", "lpf_dive"]
+
+
+class AudioVacuumWindow(BaseModel):
+    """Exact timeline silence / breath pocket carved deterministically post-mix."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_s: float = Field(ge=0.0, allow_inf_nan=False)
+    end_s: float = Field(gt=0.0, allow_inf_nan=False)
+    mode: AudioVacuumMode = "hard_stop_keep_tail"
+    tail_ms: int = Field(default=200, ge=40, le=1200)
+
+    @model_validator(mode="after")
+    def _valid_span(self) -> "AudioVacuumWindow":
+        span = self.end_s - self.start_s
+        if span < 0.04 or span > 15.0:
+            raise ValueError("vacuum window duration must be between 0.04s and 15.0s")
+        return self
 
 
 class AudioObject(BaseModel):
@@ -657,6 +704,11 @@ class AudioObject(BaseModel):
     pitch_semitones: float = Field(default=0.0, ge=-12.0, le=12.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     tone: AudioTone = Field(default="none", exclude_if=lambda v: v == "none")
     duck_mode: AudioDuckMode | None = Field(default=None, exclude_if=lambda v: v is None)
+    vacuum_windows: list[AudioVacuumWindow] = Field(
+        default_factory=list,
+        max_length=16,
+        exclude_if=lambda v: not v,
+    )
     alignment: NarrationAlignmentRef | None = Field(default=None, exclude_if=lambda value: value is None)
 
 

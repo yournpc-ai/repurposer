@@ -456,7 +456,11 @@ curl -sS "{api_origin}/api/v1/wallet" \\
 """
 
 
-@agent_gateway_router.get("/agent/skill.md", response_class=PlainTextResponse)
+@agent_gateway_router.api_route(
+    "/agent/skill.md",
+    methods=["GET", "HEAD"],
+    response_class=PlainTextResponse,
+)
 async def get_public_agent_skill(request: Request):
     """Serve the public Rookie SKILL.md for external AI agents."""
     return PlainTextResponse(

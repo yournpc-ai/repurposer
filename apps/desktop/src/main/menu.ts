@@ -6,12 +6,13 @@ export interface AppMenuHandlers {
   isMac: boolean
   isDev: boolean
   onAction: (action: DesktopAppAction) => void
+  onStartRecording?: () => void
   onCloseWindow: () => void
   onQuit: () => void
 }
 
 export function installAppMenu(handlers: AppMenuHandlers): void {
-  const { isMac, isDev, onAction, onCloseWindow, onQuit } = handlers
+  const { isMac, isDev, onAction, onStartRecording, onCloseWindow, onQuit } = handlers
   const template: MenuItemConstructorOptions[] = [
     ...(isMac
       ? [
@@ -37,6 +38,15 @@ export function installAppMenu(handlers: AppMenuHandlers): void {
       label: "File",
       submenu: [
         { label: "New Project", accelerator: "CmdOrCtrl+N", click: () => onAction("new-project") },
+        ...(isMac && onStartRecording
+          ? [
+              {
+                label: "开始录制屏幕…",
+                accelerator: "Shift+CmdOrCtrl+6",
+                click: onStartRecording,
+              },
+            ]
+          : []),
         ...(isMac
           ? []
           : [

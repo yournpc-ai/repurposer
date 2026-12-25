@@ -372,11 +372,11 @@ test("published preview serves the export entry bytes and answers a real sandbox
       } finally { await page.close(); }
     });
   } finally { await chrome.close(); }
-  const preview = await post("/preview");
-  assert.equal(preview.status, 200, preview.ok ? undefined : await preview.text() + stderr);
-  assert.equal(preview.headers.get("Content-Type"), "video/mp4");
-  assert.equal(Buffer.from(await preview.arrayBuffer()).toString("ascii", 4, 8), "ftyp");
-  t.diagnostic(`/runtime-bundle 201, sandbox origin=null, ready → seeked(2) → box_result(opening/subject/badge); /preview 200 video/mp4. Entry SHA-256 ${createHash("sha256").update(bytes).digest("hex")}`);
+  const rendered = await post("/render-mp4");
+  assert.equal(rendered.status, 200, rendered.ok ? undefined : await rendered.text() + stderr);
+  assert.equal(rendered.headers.get("Content-Type"), "video/mp4");
+  assert.equal(Buffer.from(await rendered.arrayBuffer()).toString("ascii", 4, 8), "ftyp");
+  t.diagnostic(`/runtime-bundle 201, sandbox origin=null, ready → seeked(2) → box_result(opening/subject/badge); /render-mp4 200 video/mp4. Entry SHA-256 ${createHash("sha256").update(bytes).digest("hex")}`);
 });
 
 test("only the entry receives an active document MIME type", async t => {

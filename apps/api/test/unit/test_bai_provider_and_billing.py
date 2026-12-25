@@ -636,7 +636,7 @@ def test_estimate_usd_range_and_price_text_tokens_work_when_bai_chat_model_is_bo
         )
 
 
-def test_speech_28_turbo_default_and_dual_voice_pricing():
+def test_speech_28_turbo_default_and_dual_voice_pricing(monkeypatch):
     from app.providers.llm.minimax import price_units
     from app.providers.voice import DEFAULT_TTS_MODEL, tts_model
 
@@ -651,7 +651,9 @@ def test_speech_28_turbo_default_and_dual_voice_pricing():
     assert price_units({"tts_chars_hd": 1_000_000}) == pytest.approx(100.0)
     assert price_units({"tts_chars": 1_000_000}) == pytest.approx(100.0)
 
-    # Media registry exposes both voice options with turbo as default
+    # Without self-hosted Qwen3-TTS configured, registry defaults to MiniMax turbo.
+    monkeypatch.setattr(settings, "voice_gen_local_url", "")
+    monkeypatch.setattr(settings, "rookie_prod_api_key", "")
     assert media_registry.default_media_models()["voice"] == "speech-2.8-turbo"
     voice_ids = [opt["id"] for opt in media_registry.available_media_options()["voice"]]
     assert voice_ids == ["speech-2.8-turbo", "speech-2.8-hd"]

@@ -71,6 +71,7 @@ Home 示例预填可编辑的普通语言。旧配方卡和货架布局保留在
 - **`DialogContent` 经 `-translate-1/2` 居中**——带 transform 的弹窗会成为 `fixed` 后代的包含块，把视口锚浮层传送走。视口锚浮层因此 portal 到 `document.body`（`MentionPicker` 先例），免疫祖先 transform 与 backdrop-filter；必须宿主**非 portal** fixed 浮层的弹窗，手组 `DialogPortal` + `DialogOverlay` + `DialogPrimitive.Popup` 并用 `inset-0 m-auto` 居中（无 transform）。**手组弹窗必须镜像 `DialogContent` chrome**：`overlay-surface` + `border-subtle` + `shadow-floating` + `rounded-xl`——light 主题用细边界与浮层阴影保持玻璃面和 backdrop wash 的分离。
 - tooltip 与 sonner toast 有意排除（小型瞬态标签保持实色）。
 - **滚动渐隐**（`scroll-fade-y` / `scroll-fade-x`，styles.css）：让 scrollport 边缘在内容抵达浮动 chrome 前溶解的 mask utility（先例：overlay chat 视口）。**按面施用**，每个渐隐区与该面自身的内容 padding 配对——**永不进共享 primitive**：primitive 里闲置的类名会在同名 `@utility` 定义出现的那一刻活过来。
+- **横向滚动条常显律**（`thin-scroll`，styles.css）：纵向滚动条默认静止透明、仅滚动中凭 `[data-scrolling]` 显现；**凡涉及横向滚动**（时间轴、表格、代码块及任意 `overflow-x-auto` / `overflow-x-scroll` 容器，显式声明 `no-scrollbar` 的展示带/页签条除外）的水平滚动条（`::-webkit-scrollbar-thumb:horizontal` 与轻量轨）在内容横向溢出时**必须静止常显**，让键鼠用户一眼看到可横移范围并可直接拖拽。
 
 ## 6. Composer / 输入卡
 

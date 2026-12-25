@@ -57,9 +57,33 @@ async def _record_audio(db, project, receipt, result, request):
             if isinstance(score_spec, dict) and "bpm" in score_spec
             else ((result.get("beat_grid") or {}).get("bpm"))
         )
+        raw_sections = result.get("sections") or music_info.get("sections") or []
+        compact_sections = [
+            {
+                k: s[k]
+                for k in ("label", "start_s", "end_s", "rms_db", "stems")
+                if isinstance(s, dict) and k in s and s[k] is not None
+            }
+            for s in raw_sections[:8]
+            if isinstance(s, dict)
+        ]
+        stems_available = bool(result.get("stems_available") or music_info.get("stems_available"))
+        keyscale = music_info.get("keyscale") or request.get("keyscale")
         facts.update(
-            music_id=music_info["music_id"],
-            score={"bpm": bpm, "style": request.get("style"), "lufs": music_info.get("lufs")},
+            {
+                "music_id": music_info["music_id"],
+                "score": {
+                    "bpm": bpm,
+                    "style": request.get("style"),
+                    "model": music_info.get("model"),
+                    **({"keyscale": keyscale} if keyscale else {}),
+                    "lufs": music_info.get("lufs"),
+                    "stems_available": stems_available,
+                },
+                **({"sections": compact_sections} if compact_sections else {}),
+                **({"arrangement": result["arrangement"]} if result.get("arrangement") else {}),
+                "stems_available": stems_available,
+            }
         )
     elif effect:
         sr = result["sound_recipe"]
@@ -582,11 +606,21 @@ async def _prepare_media_submission(
         return _PreparedMediaSubmission(params={"items": prepared_items})
     if name == "generate_voice":
         from app.providers.llm.base import current_media_models
+        from app.providers.media_registry import default_media_models
         from app.providers.voice import tts_model
 
         selected_media = current_media_models() or (opening.intent or {}).get("media_models") or {}
-        chosen_voice_model = tts_model(selected_media.get("voice"))
+        chosen_voice_model = tts_model(selected_media.get("voice") or default_media_models().get("voice"))
         return _PreparedMediaSubmission(params={**raw_params, "tts_model": chosen_voice_model})
+    if name == "generate_music":
+        from app.providers.llm.base import current_media_models
+        from app.providers.media_registry import default_media_models
+
+        selected_media = current_media_models() or (opening.intent or {}).get("media_models") or {}
+        chosen_music_model = selected_media.get("music") or default_media_models().get("music")
+        return _PreparedMediaSubmission(
+            params={**raw_params, **({"music_model": chosen_music_model} if chosen_music_model else {})}
+        )
     return _PreparedMediaSubmission(params=raw_params)
 
 
@@ -640,6 +674,24 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 Message.turn_id == opening.id, Message.intent["fingerprint"].astext == fingerprint,
                 (Message.intent.has_key("export_job") | Message.intent.has_key("media_permission")),
             ).order_by(Message.seq.desc()).limit(1))
+            if not receipt and version_id:
+                # Reconnect/retry idempotency: if this opening already has an active or
+                # completed export_job for the exact same version_id, attach to it even
+                # if the retried call omitted or altered cover_frame parameters.
+                same_version_export = await db.scalar(select(Message).where(
+                    Message.turn_id == opening.id,
+                    Message.intent["tool"].astext == "export_video",
+                    Message.intent["version_id"].astext == version_id,
+                    Message.intent.has_key("export_job"),
+                ).order_by(Message.seq.desc()).limit(1))
+                if same_version_export is not None:
+                    prev_status = (same_version_export.intent.get("media_result") or {}).get("status")
+                    if prev_status not in ("failed", "declined"):
+                        existing = same_version_export.intent.get("editor_media")
+                        if existing and original != existing:
+                            opening.intent = {**(opening.intent or {}), "media_replay_ids": {**replay_ids, identity: existing}}
+                            await db.commit()
+                        return same_version_export
         if not receipt and ((opening.intent or {}).get("resumed_media") or (opening.intent or {}).get("resume_after_seq")):
             # A resumed model can repeat the exact request with a fresh native
             # id. Return the existing receipt without acquiring another hold.
@@ -776,7 +828,11 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 elif name in KINDS:
                     zh_name, en_name = {"generate_voice": ("旁白", "narration"), "generate_music": ("音乐", "music")}[name]
                     detail = args.model_dump(mode="json", exclude_none=True)
-                    label = detail.get("prompt") or detail.get("text") or detail.get("style") or ""
+                    if name == "generate_music":
+                        raw_label = detail.get("name") or detail.get("prompt") or detail.get("style") or ""
+                    else:
+                        raw_label = detail.get("prompt") or detail.get("text") or detail.get("style") or ""
+                    label = (raw_label[:48] + "…") if len(str(raw_label)) > 48 else str(raw_label)
                     text = (f"允许为「{label}」生成{zh_name}吗？最多使用 {estimate.total[1]} 积分。" if zh else
                             f"Generate {en_name} for “{label}” for up to {estimate.total[1]} credits?")
                 receipt.content = text

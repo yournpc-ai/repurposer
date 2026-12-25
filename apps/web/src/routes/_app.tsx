@@ -54,6 +54,9 @@ const readSidebarCookieOnServer = createServerFn({ method: "GET" }).handler(
 )
 
 export const Route = createFileRoute("/_app")({
+  head: () => ({
+    meta: [{ name: "robots", content: "noindex, nofollow" }],
+  }),
   validateSearch: (search: Record<string, unknown>): AppCheckoutSearch => {
     const next: AppCheckoutSearch = {}
     if (search.checkout === "success" || search.checkout === "cancelled") {
@@ -117,6 +120,7 @@ function AppLayout() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(
     sidebarCookie === null ? true : sidebarCookie,
   )
+  const restoreDesktopSidebarRef = useRef(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [workbenchStripHost, setWorkbenchStripHost] = useState<HTMLDivElement | null>(null)
   const [desktopWorkbenchLayout, setDesktopWorkbenchLayout] = useState({ open: false, paneWidth: 0 })
@@ -126,12 +130,35 @@ function AppLayout() {
     )
   }, [])
   const toggleDesktopSidebar = useCallback(() => {
+    restoreDesktopSidebarRef.current = false
     setDesktopSidebarOpen((prev) => {
       const next = !prev
       document.cookie = `${SIDEBAR_COOKIE_NAME}=${next}; path=/; max-age=604800`
       return next
     })
   }, [])
+
+  // Auto-collapse desktop sidebar when the Workbench timeline expands, and restore it on collapse.
+  useEffect(() => {
+    if (!isDesktop) return
+    const onWorkbenchExpanded = (event: Event) => {
+      const isExpanded = Boolean((event as CustomEvent<{ expanded?: boolean }>).detail?.expanded)
+      if (isExpanded) {
+        setDesktopSidebarOpen((prev) => {
+          if (prev) {
+            restoreDesktopSidebarRef.current = true
+            return false
+          }
+          return prev
+        })
+      } else if (restoreDesktopSidebarRef.current) {
+        restoreDesktopSidebarRef.current = false
+        setDesktopSidebarOpen(true)
+      }
+    }
+    window.addEventListener("repurposer:workbench-expanded", onWorkbenchExpanded)
+    return () => window.removeEventListener("repurposer:workbench-expanded", onWorkbenchExpanded)
+  }, [isDesktop])
 
   // Global Cmd+K / Ctrl+K shortcut for desktop command search.
   useEffect(() => {

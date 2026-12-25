@@ -402,3 +402,45 @@ test("calibrationDb accounts for high-dynamic music peaks under voice and ignore
   // Without voice: eff = lufs = -18, target = -16 => +2 dB
   assert.equal(calibrationDb(base, false), 2);
 });
+
+test("vacuum_windows carves exact full_vacuum, hard_stop_keep_tail, and lpf_dive pockets and reports measured drops", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-vacuum-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const music = await asset(dir, "music", "aevalsrc=0.35*sin(2*PI*220*t)+0.35*sin(2*PI*1400*t):s=48000", 5);
+  const input = spec(5 * 48000, [{
+    ...music.event,
+    vacuum_windows: [
+      { start_sample: 48000, end_sample: 72000, mode: "full_vacuum" },                      // 1.0 - 1.5s
+      { start_sample: 120000, end_sample: 144000, mode: "hard_stop_keep_tail", tail_ms: 200 }, // 2.5 - 3.0s
+      { start_sample: 168000, end_sample: 192000, mode: "lpf_dive" },                       // 3.5 - 4.0s
+    ],
+  }]);
+  const sources = new Map([[music.digest, music.file]]);
+  const file = path.join(dir, "vac.m4a"), pcmPath = path.join(dir, "vac.f32");
+  await mixFourBusAudio(input, sources, file);
+  await runFfmpeg(["-v", "error", "-i", file, "-ac", "1", "-f", "f32le", pcmPath]);
+  const pcm = await fs.readFile(pcmPath);
+  const rmsDb = (s0: number, s1: number) => {
+    const a = Math.round(s0 * 48000), b = Math.round(s1 * 48000);
+    let sum = 0;
+    for (let i = a; i < b; i++) {
+      const v = pcm.readFloatLE(4 * i);
+      sum += v * v;
+    }
+    return 20 * Math.log10(Math.sqrt(sum / Math.max(1, b - a) + 1e-12));
+  };
+  const baseDb = rmsDb(0.2, 0.8);
+  const fullVacDb = rmsDb(1.08, 1.42);
+  const tailVacDb = rmsDb(2.58, 2.92);
+  const recDb = rmsDb(1.7, 2.2);
+  t.diagnostic(`vacuum RMS: base=${baseDb.toFixed(1)}dB, full=${fullVacDb.toFixed(1)}dB, tail=${tailVacDb.toFixed(1)}dB, rec=${recDb.toFixed(1)}dB`);
+  assert.ok(fullVacDb < baseDb - 28, `expected full_vacuum (${fullVacDb.toFixed(1)}) to drop >28 dB below ${baseDb.toFixed(1)}`);
+  assert.ok(tailVacDb < baseDb - 4, `expected hard_stop_keep_tail (${tailVacDb.toFixed(1)}) to attenuate below ${baseDb.toFixed(1)}`);
+  assert.ok(Math.abs(recDb - baseDb) < 1.5, `expected post-vacuum recovery (${recDb.toFixed(1)}) near baseline (${baseDb.toFixed(1)})`);
+
+  const work = path.join(dir, "meter");
+  await fs.mkdir(work);
+  const measured = await measureFourBuses(input, sources, work);
+  assert.equal(measured.health.vacuum_windows_measured?.length, 3);
+  assert.ok((measured.health.vacuum_windows_measured?.[0].drop_lu ?? 0) < -6);
+});

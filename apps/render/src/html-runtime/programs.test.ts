@@ -851,3 +851,77 @@ test("unified HTML stage supports TSL + WebGPURenderer + Bloom, studio env prese
   }
   assert.ok(nonBgPixels > 100, `expected rendered 3D model + pedestal pixels, found ${nonBgPixels}`);
 });
+
+test("ProgramObject template_vars exposes read-only ctx.vars in smokeTestProgram and full CDP render", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-program-vars-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = `
+    export function render(ctx) {
+      const badge = ctx.vars.right_badge || "";
+      const bg = badge === "ROOKIE_GREEN" ? "#16A34A" : "#DC2626";
+      return \`<div style="width:100%;height:100%;background:\${bg};color:#fff;font:700 24px sans-serif;display:flex;align-items:center;justify-content:center;">\${badge}</div>\`;
+    }
+  `;
+  const audited = auditProgram({ source, template_vars: { right_badge: "ROOKIE_GREEN" } });
+  await smokeTestProgram(audited);
+
+  const spec = videoSpecSchema.parse({
+    family: "video",
+    format: 1,
+    width: 160,
+    height: 90,
+    duration_frames: 2,
+    background: "#000000",
+    fonts: [],
+    sample_rate: 48000,
+    fps: { num: 30, den: 1 },
+    provenance: {
+      composition_id: "4d32b964-15c4-4698-9cd8-b44105cc4651",
+      composition_version_id: "dfa47897-c356-47e9-a6fb-b0511c29e42a",
+      content_digest: HASH,
+    },
+    tracks: [{
+      track_id: "main",
+      order: 0,
+      role: "main",
+      kind: "visual",
+      clips: [{
+        clip_id: "prog_vars",
+        scene_id: "s1",
+        start_frame: 0,
+        end_frame: 2,
+        source: null,
+        animations: [],
+        object: {
+          kind: "program",
+          object_id: "obj_prog_vars",
+          source,
+          sha256: audited.sha256,
+          template_vars: { right_badge: "ROOKIE_GREEN" },
+          asset_path: "assets/programs/placeholder.mjs",
+          layout: { x: 0, y: 0, width: 160, height: 90 },
+          transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+          opacity: 1,
+        },
+      }],
+    }],
+  });
+  const bundleDir = path.join(dir, "bundle");
+  const scenes = describeRuntimeScenes(spec).map(({ seed: _seed, ...s }) => ({ ...s, scene_digest: HASH }));
+  const manifest = await compileRuntimeBundle(spec, bundleDir, {
+    mode: "export_offline",
+    scenes,
+    runtime: { contract_version: 1, runtime_digest: HASH, compiler_digest: HASH, renderer_digest: HASH },
+    audioBuses: BUSES,
+    resolveAsset: () => { throw new Error("unexpected asset"); },
+  });
+  const renderer = await createCdpRenderer(bundleDir, manifest, spec);
+  t.after(() => renderer.close());
+  const shots = new Map<number, Buffer>();
+  await renderer.capture([0], (frame, bytes) => { shots.set(frame, bytes); }, { singlePage: true, frameFormat: "png" });
+  const png = shots.get(0);
+  assert.ok(png && png.length > 200, "vars program rendered non-empty PNG");
+  const rgb = await pngToRgb(dir, png);
+  // Corner pixel should be green (#16A34A: G > R + 80), proving ctx.vars.right_badge === "ROOKIE_GREEN"
+  assert.ok(rgb[1] > rgb[0] + 80 && rgb[1] > 120, `expected green background from ctx.vars, got rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
+});

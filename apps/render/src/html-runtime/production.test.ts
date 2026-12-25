@@ -9,14 +9,16 @@ import { evaluateSourceTicksAtFrame } from "@rookie/video-spec";
 import { mediaBinaries, runFfmpeg, runFfprobe, verifyAudioWindow } from "../ffmpeg";
 import { captureFrames, prepareHtmlBundle, renderVideo } from "../video";
 import { createPage, launchChrome } from "./cdp";
-import { adaptiveShardLimit, createCdpRenderer, pageLimit, type CdpObserver } from "./cdp-renderer";
+import { adaptiveShardLimit, chromePoolSize, createCdpRenderer, pageLimit, type CdpObserver } from "./cdp-renderer";
 import { minuteFixture, orbitDiagram, sha256 } from "./acceptance-fixture";
 
-test("a sampled preview leaves a page for frame requests without reducing export throughput", () => {
+test("adaptiveShardLimit scales cleanly with pageLimit and Chrome pool size", () => {
   const spec = { width: 1920, height: 1080, tracks: [] } as unknown as Parameters<typeof adaptiveShardLimit>[0];
-  assert.equal(adaptiveShardLimit(spec, {}), pageLimit);
-  assert.equal(adaptiveShardLimit(spec, { frameStep: 3, scale: 0.5 }), Math.max(1, pageLimit - 1));
-  assert.equal(adaptiveShardLimit(spec, { frameStep: 1 }), Math.max(1, pageLimit - 1));
+  assert.equal(adaptiveShardLimit(spec), pageLimit);
+  assert.equal(
+    adaptiveShardLimit({ ...spec, post_process: { intensity: 1, vignette: 0.2 } }),
+    Math.min(pageLimit, chromePoolSize * 2),
+  );
 });
 
 const exec = promisify(execFile);
@@ -92,7 +94,7 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     console.log("HOT", JSON.stringify({ seconds: hotSeconds, pages: hotPages, scenes: hot.sceneCache, audio: hot.audioCache }));
     assert.deepEqual(hot.sceneCache.filter(s => !s.hit).map(s => s.scene_id), ["s6"]);
     // Heavy clips use fewer pages. The changed interval must still be covered exactly once.
-    assert.equal(hotPages.length, Math.min(4, adaptiveShardLimit(edit, {})));
+    assert.equal(hotPages.length, Math.min(4, adaptiveShardLimit(edit)));
     const rendered = hotPages.flatMap(p => Array.from({ length: p.frames }, (_, i) => p.startFrame + i));
     assert.deepEqual(rendered.sort((a, b) => a - b), Array.from({ length: 120 }, (_, i) => 720 + i));
     assert.deepEqual(hot.audioCache, { digest: cold.audioCache!.digest, hit: true });

@@ -26,7 +26,7 @@ logger = structlog.get_logger()
 
 VOICE_SCOPES = ("platform", "user")
 VOICE_STATUSES = ("ready", "curated", "archived")
-VOICE_SOURCE_KINDS = ("minimax_stock", "minimax_design", "minimax_clone")
+VOICE_SOURCE_KINDS = ("minimax_stock", "minimax_design", "minimax_clone", "qwen_clone")
 
 
 def voice_reference_key(voice_id: UUID) -> str:
@@ -58,8 +58,8 @@ def _enforce_voice_privacy(*, source_kind: str, scope: str, owner_id: UUID | Non
         raise ValueError(f"Unsupported voice source_kind: {source_kind!r}")
     if scope not in VOICE_SCOPES:
         raise ValueError(f"Unsupported voice scope: {scope!r}")
-    if source_kind == "minimax_clone" and scope != "user":
-        raise ValueError("Cloned voices (minimax_clone) must always remain scope='user'.")
+    if source_kind in {"minimax_clone", "qwen_clone"} and scope != "user":
+        raise ValueError(f"Cloned voices ({source_kind}) must always remain scope='user'.")
     if scope == "user" and owner_id is None:
         raise ValueError("User-scoped voices require an owner_id.")
 
@@ -343,6 +343,103 @@ async def resolve_voice_id(
     return ref, None
 
 
+async def create_qwen_cloned_voice(
+    db: AsyncSession,
+    *,
+    owner_id: UUID,
+    name: str,
+    audio_bytes: bytes,
+    audio_ext: str = "webm",
+    description: str | None = None,
+    languages: list[str] | None = None,
+) -> Voice:
+    """Validate/clean a live mic or uploaded voice sample and persist a private Qwen x-vector voiceprint."""
+    from app.providers.voice_gen import preprocess_cloned_voice_sample
+
+    clean_name = (name or "").strip()[:160]
+    if not clean_name:
+        raise ValueError("Voice name is required.")
+    clean_wav, preview_mp3, dur_s = await asyncio.to_thread(
+        preprocess_cloned_voice_sample, audio_bytes, audio_ext
+    )
+    row_id = uuid4()
+    ref_key = f"voices/{row_id}/reference.wav"
+    preview_ext = "mp3" if preview_mp3 != clean_wav else "wav"
+    preview_mime = "audio/mpeg" if preview_ext == "mp3" else "audio/wav"
+    preview_key = f"voices/{row_id}/preview.{preview_ext}"
+    await storage.save(ref_key, clean_wav, content_type="audio/wav")
+    await storage.save(preview_key, preview_mp3, content_type=preview_mime)
+
+    _enforce_voice_privacy(source_kind="qwen_clone", scope="user", owner_id=owner_id)
+    langs = [str(l).strip().lower() for l in (languages or ["zh", "en"]) if str(l).strip()] or ["zh", "en"]
+    desc = (description or "").strip() or "Personal bilingual x-vector voiceprint recorded in Studio."
+    row = Voice(
+        id=row_id,
+        owner_id=owner_id,
+        scope="user",
+        status="ready",
+        source_kind="qwen_clone",
+        name=clean_name,
+        description=desc,
+        design_prompt=None,
+        languages=langs,
+        gender=None,
+        age_band=None,
+        tone_tags=["personal", "bilingual", "natural", "cloned"],
+        compatible_styles=["talking_head", "product_launch", "explainer", "founder_story", "vlog"],
+        provider="rookie",
+        provider_voice_id=f"qwen_{row_id.hex[:12]}",
+        reference_audio_key=ref_key,
+        preview_audio_key=preview_key,
+        use_count=0,
+        is_favorite=True,
+        search_text=f"{clean_name} {desc} personal bilingual cloned x-vector zh en".lower(),
+        meta={"sample_duration_s": dur_s, "clone_mode": "x_vector", "model": "qwen3-tts-1.7b"},
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+async def _resolve_qwen_reference_audio(
+    db: AsyncSession | None,
+    resolved_row: Voice | None,
+) -> tuple[bytes, str]:
+    """Load clean reference audio bytes for Qwen3-TTS x-vector cloning."""
+    candidate_key = (
+        (resolved_row.reference_audio_key or resolved_row.preview_audio_key)
+        if resolved_row is not None
+        else None
+    )
+    if not candidate_key and db is not None:
+        # Fallback to platform founder/curated voice when caller passed a bare stock ID.
+        fallback_row = await db.scalar(
+            select(Voice)
+            .where(
+                Voice.scope == "platform",
+                Voice.status == "curated",
+                or_(Voice.reference_audio_key.is_not(None), Voice.preview_audio_key.is_not(None)),
+            )
+            .order_by(
+                (Voice.provider == "rookie").desc(),
+                Voice.is_favorite.desc(),
+                Voice.use_count.desc(),
+            )
+            .limit(1)
+        )
+        if fallback_row is not None:
+            candidate_key = fallback_row.reference_audio_key or fallback_row.preview_audio_key
+    if not candidate_key:
+        raise voice_provider.VoiceError(
+            "No reference audio sample is stored for this voice; record a voice sample or switch to MiniMax TTS.",
+            user_key="voice_configuration",
+        )
+    ref_bytes = await storage.read(candidate_key)
+    ext = Path(candidate_key).suffix.lstrip(".").lower() or "mp3"
+    return ref_bytes, ext
+
+
 async def synthesize_with_voice_resilience(
     db: AsyncSession | None,
     *,
@@ -354,13 +451,7 @@ async def synthesize_with_voice_resilience(
     owner_id: UUID | None = None,
     voice_row: Voice | None = None,
 ) -> tuple[voice_provider.T2AResult, str]:
-    """Run MiniMax T2A synthesis with transparent auto-reclone fallback if a voice expired.
-
-    If MiniMax reports that a designed/cloned ``provider_voice_id`` expired or is missing
-    AND the matching ``Voice`` row has ``reference_audio_key`` backed up in object storage,
-    automatically downloads the reference audio, calls ``clone_voice()``, persists the fresh
-    ``provider_voice_id`` onto the ``Voice`` row, and retries synthesis once.
-    """
+    """Run active TTS (Qwen3-TTS 1.7B x-vector or MiniMax T2A with auto-reclone)."""
     provider_voice_id = voice_ref
     resolved_row = voice_row
     if resolved_row is None and db is not None:
@@ -369,6 +460,41 @@ async def synthesize_with_voice_resilience(
         )
     elif resolved_row is not None:
         provider_voice_id = resolved_row.provider_voice_id
+
+    use_qwen = (
+        voice_provider.tts_model() == voice_provider.QWEN_TTS_MODEL
+        or (resolved_row is not None and getattr(resolved_row, "provider", None) == "rookie")
+    )
+    if use_qwen:
+        from app.providers.voice_gen import (
+            VoiceGenError,
+            VoiceGenUnavailableError,
+            render_voice,
+            serialize_inline_cues,
+        )
+
+        ref_bytes, ref_ext = await _resolve_qwen_reference_audio(db, resolved_row)
+        try:
+            rendered = await render_voice(
+                text=text,
+                language=language,
+                ref_audio_bytes=ref_bytes,
+                ref_ext=ref_ext,
+                speed=speed,
+            )
+        except VoiceGenUnavailableError as exc:
+            raise voice_provider.VoiceError(str(exc), user_key="voice_configuration") from exc
+        except VoiceGenError as exc:
+            raise voice_provider.VoiceError(str(exc), user_key="voice_response") from exc
+        return (
+            voice_provider.T2AResult(
+                audio=rendered.audio_bytes,
+                subtitle_file=serialize_inline_cues(rendered.cues),
+                usage_characters=len(text),
+                trace_id=f"qwen:{rendered.route}:retries={rendered.retries}",
+            ),
+            provider_voice_id,
+        )
 
     def _call_t2a(vid: str) -> voice_provider.T2AResult:
         if emotion is not None:
@@ -435,6 +561,7 @@ __all__ = [
     "VOICE_SOURCE_KINDS",
     "VOICE_STATUSES",
     "create_cloned_voice",
+    "create_qwen_cloned_voice",
     "design_and_save_voice",
     "get_visible_voice",
     "resolve_voice_id",

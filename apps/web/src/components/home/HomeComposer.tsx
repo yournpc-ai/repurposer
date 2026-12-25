@@ -29,6 +29,7 @@ import { ComposerUploadButton } from "@/components/composer/ComposerUploadButton
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
 import { ComposerSnowOverlay } from "@/components/composer/ComposerSnowOverlay"
 import { ComposerModelPicker } from "@/components/composer/ComposerModelPicker"
+import { VoiceDictationControl } from "@/components/ui/voice-recorder-clean"
 import { useComposerModels } from "@/lib/composerModels"
 import { useReasoningEffort } from "@/lib/reasoningEffort"
 import { Tour, type TourStep } from "@/components/ui/tour"
@@ -438,6 +439,17 @@ export function HomeComposer({
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort}
               disabled={isGenerating} side="bottom" data-tour="composer-effort" />
+            <VoiceDictationControl
+              disabled={isGenerating}
+              onTranscript={(spoken) => {
+                const editor = editorRef.current
+                if (!editor) return
+                const existing = editor.getSubmitText()
+                const prefix = existing && !/\s$/.test(existing) ? " " : ""
+                editor.insertText(`${prefix}${spoken}`)
+                requestAnimationFrame(() => editor.focus())
+              }}
+            />
             <ComposerSendButton
               data-tour="composer-send"
               disabled={isGenerating || staged.some(item => item.status !== "done" || !item.key)}

@@ -164,3 +164,30 @@ test("scene cache invalidates only scenes whose subtitle cues or active subtitle
   assert.notEqual(afterStyleEdit[1], afterCueEdit[1]);
   assert.equal(afterStyleEdit[2], afterCueEdit[2]);
 });
+
+test("extending a trailing scene does not invalidate earlier scene digests unless they read global duration", async () => {
+  const spec = structuredClone(template);
+  spec.fps = { num: 10, den: 1 };
+  spec.duration_frames = 30;
+  spec.tracks[0].clips = [block("s1", 0, 10), block("s2", 10, 20), block("s3", 20, 30)];
+
+  const before = (await htmlScenePlan(spec)).scenes.map(s => s.scene_digest);
+
+  // Extend trailing scene s3 from 30 -> 45 frames; s1 & s2 must stay cached!
+  spec.duration_frames = 45;
+  spec.tracks[0].clips[2].end_frame = 45;
+  const afterExtend = (await htmlScenePlan(spec)).scenes.map(s => s.scene_digest);
+  assert.equal(afterExtend[0], before[0]);
+  assert.equal(afterExtend[1], before[1]);
+  assert.notEqual(afterExtend[2], before[2]);
+
+  // If s1 explicitly reads global `progress`, changing total duration DOES invalidate s1.
+  const s1Obj = spec.tracks[0].clips[0].object;
+  assert.ok(s1Obj.kind === "program");
+  s1Obj.source = 'export function render(ctx){return `<div style="opacity:${ctx.progress}"></div>`}';
+  const withGlobalProgressBefore = (await htmlScenePlan(spec)).scenes[0].scene_digest;
+  spec.duration_frames = 55;
+  spec.tracks[0].clips[2].end_frame = 55;
+  const withGlobalProgressAfter = (await htmlScenePlan(spec)).scenes[0].scene_digest;
+  assert.notEqual(withGlobalProgressAfter, withGlobalProgressBefore);
+});

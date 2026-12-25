@@ -117,7 +117,7 @@ _SNAKE_TOOL_RE = re.compile(
     r"insert_visual|update_visual|set_layer_order|animate_object|set_camera|"
     r"set_mask|set_clip_speed|set_color_grade|set_post_process|insert_adjustment|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
     r"search_transitions|search_motion_presets|search_sfx_library|"
-    r"set_subtitles|generate_image|generate_video|insert_sfx|edit_audio_clip|set_transition|"
+    r"set_subtitles|generate_image|generate_video|generate_music|arrange_music|insert_sfx|edit_audio_clip|set_transition|"
     r"preview|preview_range|inspect_timeline|inspect_clip)\b"
 )
 

@@ -191,6 +191,8 @@ def _compile_audio_object(obj: AudioObject) -> dict[str, Any]:
         out["tone"] = obj.tone
     if obj.duck_mode is not None:
         out["duck_mode"] = obj.duck_mode
+    if obj.vacuum_windows:
+        out["vacuum_windows"] = [w.model_dump(mode="json") for w in obj.vacuum_windows]
     return out
 
 
@@ -272,6 +274,7 @@ def _compile_object(
             "sha256": obj.sha256,
             **({"asset_ids": list(obj.asset_ids)} if obj.asset_ids else {}),
             **({"video_slots": video_slots} if video_slots else {}),
+            **({"template_vars": dict(obj.template_vars)} if obj.template_vars else {}),
             "layout": obj.layout.model_dump(mode="json"),
             "transform": obj.transform.model_dump(mode="json"),
             "opacity": obj.opacity,

@@ -23,6 +23,7 @@ import { TurnMinimap } from "./TurnMinimap"
 import { TurnView } from "./TurnView"
 import { matchOptionByText } from "./optionMatch"
 import type { MentionEditorHandle } from "@/components/mentions/MentionEditor"
+import type { ChatMention } from "@/lib/mentions"
 import { QuestionDock } from "./QuestionDock"
 import { ThreadLoadingSkeleton } from "./ThreadLoadingSkeleton"
 import { loadQuestionGroupDrafts, saveQuestionGroupDrafts } from "./questionGroupDrafts"
@@ -665,11 +666,11 @@ export function ThreadScreen({
     dock && execute(`/api/v1/chat/messages/${dock.id}/answer`, { ...body, reasoning_effort: reasoningEffort, chat_model: selection.model ?? undefined, media_models: selection.mediaModels ?? undefined })
   const open = (id: string) =>
     workbench ? workbench.openWorkbench({ tab: "player", outputId: id }) : setViewing(id)
-  const sendTextRef = useRef((text: string) => void send({ text }))
-  sendTextRef.current = (text: string) => void send({ text })
+  const sendTextRef = useRef((text: string, mentions?: ChatMention[]) => void send({ text, mentions }))
+  sendTextRef.current = (text: string, mentions?: ChatMention[]) => void send({ text, mentions })
   useEffect(() => {
     if (!workbench?.registerSendHandler) return
-    workbench.registerSendHandler((text) => sendTextRef.current(text))
+    workbench.registerSendHandler((text, mentions) => sendTextRef.current(text, mentions))
     return () => workbench.registerSendHandler?.(null)
   }, [workbench])
   const dockFooter = (

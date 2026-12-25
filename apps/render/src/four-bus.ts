@@ -143,6 +143,94 @@ function panFilter(event: AudioEvent): string | null {
   return null;
 }
 
+function vacuumDryExpr(windows: NonNullable<AudioEvent["vacuum_windows"]>): string {
+  // Smooth 12ms cosine ramp into silence and crisp 8ms cosine recovery at window end.
+  const cutFade = 576; // 12ms @ 48 kHz
+  const upFade = 384;  // 8ms @ 48 kHz
+  const terms = windows.map(w => {
+    const s0 = w.start_sample;
+    const s1 = w.end_sample;
+    const d0 = Math.max(0, s0 - cutFade);
+    const u1 = s1 + upFade;
+    const downRamp = s0 > d0 ? `0.5*(1+cos(PI*(n-${d0})/${s0 - d0}))` : "0";
+    const upRamp = `0.5*(1-cos(PI*(n-${s1})/${upFade}))`;
+    return `if(between(n,${s0},${s1}),0,if(between(n,${d0},${s0}),${downRamp},if(between(n,${s1},${u1}),${upRamp},1)))`;
+  });
+  return terms.join("*");
+}
+
+function vacuumTailGateExpr(windows: NonNullable<AudioEvent["vacuum_windows"]>): string {
+  // Warm exponential tail blooming ONLY inside each hard_stop_keep_tail window,
+  // smoothly fading to 0 in the last 20ms before window end so the drop hits clean.
+  const terms = windows.map(w => {
+    const s0 = w.start_sample;
+    const s1 = w.end_sample;
+    const tailSamples = Math.min(s1 - s0, Math.round((w.tail_ms ?? 200) * 48));
+    const tEnd = s0 + tailSamples;
+    const tau = Math.max(480, Math.round(tailSamples * 0.36));
+    const fadeOutLen = Math.min(tailSamples, 960); // 20ms tail clear before drop
+    const fadeStart = Math.max(s0, tEnd - fadeOutLen);
+    const clear = tEnd > fadeStart ? `if(gte(n,${fadeStart}),(${tEnd}-n)/${tEnd - fadeStart},1)` : "1";
+    return `if(between(n,${s0},${tEnd}),exp(-(n-${s0})/${tau})*${clear},0)`;
+  });
+  return `min(1,${terms.join("+")})`;
+}
+
+function vacuumWetMaskExpr(windows: NonNullable<AudioEvent["vacuum_windows"]>): string {
+  // 20ms crossfade mask: 1 inside lpf_dive windows, 0 outside.
+  const xf = 960; // 20ms @ 48 kHz
+  const terms = windows.map(w => {
+    const s0 = w.start_sample;
+    const s1 = w.end_sample;
+    const a0 = Math.max(0, s0 - xf);
+    const b1 = s1 + xf;
+    const inRamp = s0 > a0 ? `0.5*(1-cos(PI*(n-${a0})/${s0 - a0}))` : "1";
+    const outRamp = `0.5*(1+cos(PI*(n-${s1})/${xf}))`;
+    return `if(between(n,${s0},${s1}),1,if(between(n,${a0},${s0}),${inRamp},if(between(n,${s1},${b1}),${outRamp},0)))`;
+  });
+  return `min(1,${terms.join("+")})`;
+}
+
+function appendVacuumStage(
+  graph: string[],
+  inLabel: string,
+  outLabel: string,
+  windows: NonNullable<AudioEvent["vacuum_windows"]>,
+  idx: number,
+): void {
+  const cutWindows = windows.filter(w => w.mode === "full_vacuum" || w.mode === "hard_stop_keep_tail");
+  const tailWindows = windows.filter(w => w.mode === "hard_stop_keep_tail");
+  const diveWindows = windows.filter(w => w.mode === "lpf_dive");
+
+  let cur = inLabel;
+  if (diveWindows.length > 0) {
+    const mask = vacuumWetMaskExpr(diveWindows);
+    const next = cutWindows.length > 0 ? `evd${idx}` : outLabel;
+    graph.push(
+      `[${cur}]asplit=2[vdry_in${idx}][vsub_in${idx}];` +
+      `[vdry_in${idx}]aeval=exprs='val(ch)*(1-(${mask}))':c=stereo,${stereoFormat}[vdry${idx}];` +
+      `[vsub_in${idx}]lowpass=f=240:p=2,volume=-3dB,aeval=exprs='val(ch)*(${mask})':c=stereo,${stereoFormat}[vsub${idx}];` +
+      `[vdry${idx}][vsub${idx}]amix=inputs=2:normalize=0[${next}]`,
+    );
+    cur = next;
+  }
+  if (cutWindows.length > 0) {
+    const dryExpr = vacuumDryExpr(cutWindows);
+    if (tailWindows.length > 0) {
+      const tailGate = vacuumTailGateExpr(tailWindows);
+      graph.push(
+        `[${cur}]asplit=2[vc_dry_in${idx}][vc_tail_in${idx}];` +
+        `[vc_dry_in${idx}]aeval=exprs='val(ch)*(${dryExpr})':c=stereo,${stereoFormat}[vc_dry${idx}];` +
+        `[vc_tail_in${idx}]aeval=exprs='val(ch)*(${dryExpr})':c=stereo,lowpass=f=1700:p=2,` +
+        `aecho=0.75:0.65:38|84|142:0.42|0.28|0.16,aeval=exprs='val(ch)*(${tailGate})':c=stereo,${stereoFormat}[vc_tail${idx}];` +
+        `[vc_dry${idx}][vc_tail${idx}]amix=inputs=2:normalize=0[${outLabel}]`,
+      );
+    } else {
+      graph.push(`[${cur}]aeval=exprs='val(ch)*(${dryExpr})':c=stereo,${stereoFormat}[${outLabel}]`);
+    }
+  }
+}
+
 type MixInput = { path: string; offset: number; end: number };
 
 async function eventInput(event: AudioEvent, source: string, index: number, work: string): Promise<MixInput> {
@@ -195,7 +283,9 @@ function mixGraph(input: AudioDigestInput, streams: MixInput[], meterBuses = fal
     if (event.fade_out_samples) postFilters.push(`afade=t=out:ss=${event.duration_samples - event.fade_out_samples}:ns=${event.fade_out_samples}`);
     const pan = panFilter(event);
     if (pan) postFilters.push(pan);
-    postFilters.push(`adelay=${event.start_sample}S:all=1`);
+    const hasVacuum = Boolean(event.vacuum_windows && event.vacuum_windows.length > 0);
+    if (!hasVacuum) postFilters.push(`adelay=${event.start_sample}S:all=1`);
+    const stageOut = hasVacuum ? `evpre${i}` : `e${i}`;
     // Pull from local sources in the graph. Independent CLI demux queues can stall
     // at EOF when the voice split feeds both sidechaincompress and the final amix.
     if (needsLoop && segLen >= 24000) {
@@ -208,7 +298,7 @@ function mixGraph(input: AudioDigestInput, streams: MixInput[], meterBuses = fal
         `[lh${i}]atrim=start_sample=0:end_sample=${xfade},asetpts=N/SR/TB,afade=t=in:ss=0:ns=${xfade}:curve=tri[lhm${i}];` +
         `[lt${i}]atrim=start_sample=${segLen - xfade}:end_sample=${segLen},asetpts=N/SR/TB,afade=t=out:ss=0:ns=${xfade}:curve=tri[ltm${i}];` +
         `[ltm${i}][lhm${i}]amix=inputs=2:normalize=0:duration=first[ls${i}];` +
-        `[lbm${i}][ls${i}]concat=n=2:v=0:a=1,aloop=loop=-1:size=${tileLen}:start=0,atrim=end_sample=${event.duration_samples},asetpts=N/SR/TB,${postFilters.join(",")}[e${i}]`,
+        `[lbm${i}][ls${i}]concat=n=2:v=0:a=1,aloop=loop=-1:size=${tileLen}:start=0,atrim=end_sample=${event.duration_samples},asetpts=N/SR/TB,${postFilters.join(",")}[${stageOut}]`,
       );
     } else {
       const preFilters = [
@@ -220,7 +310,11 @@ function mixGraph(input: AudioDigestInput, streams: MixInput[], meterBuses = fal
         `atrim=end_sample=${event.duration_samples}`,
         ...(needsLoop ? ["asetpts=N/SR/TB"] : []),
       ];
-      graph.push(`amovie=source-${i}:streams=a\\\\:0:dec_threads=1,${preFilters.concat(postFilters).join(",")}[e${i}]`);
+      graph.push(`amovie=source-${i}:streams=a\\\\:0:dec_threads=1,${preFilters.concat(postFilters).join(",")}[${stageOut}]`);
+    }
+    if (hasVacuum) {
+      appendVacuumStage(graph, stageOut, `evvac${i}`, event.vacuum_windows!, i);
+      graph.push(`[evvac${i}]adelay=${event.start_sample}S:all=1[e${i}]`);
     }
     if (event.bus === "music") {
       channels[event.ducking ? "music" : "dryMusic"].push(`e${i}`);
@@ -357,12 +451,20 @@ export type MaskingDiagnostic = {
   p90_lu?: number;
 };
 
+export type VacuumWindowMeasurement = {
+  start_s: number;
+  end_s: number;
+  mode: "hard_stop_keep_tail" | "full_vacuum" | "lpf_dive";
+  drop_lu: number | null;
+};
+
 export type AudioHealthDiagnostics = {
   bus_snr: Record<string, number | null>;
   midband_clash_lu: number | null;
   loudness_arc_10: number[];
   max_silence_gap_s: number;
   abrupt_ending: boolean;
+  vacuum_windows_measured?: VacuumWindowMeasurement[];
 };
 
 export async function measureFourBuses(input: AudioDigestInput, sources: Files, work: string) {
@@ -511,12 +613,43 @@ export async function measureFourBuses(input: AudioDigestInput, sources: Files, 
   const max_silence_gap_s = Number((maxSilentRun * 0.1).toFixed(1));
   const abrupt_ending = masterM.length > 0 && Number.isFinite(masterI) && masterI > -40 && masterM.at(-1)! > -24;
 
+  const musicMoments = levels.get("music") ?? [];
+  const vacuumMeasured: VacuumWindowMeasurement[] = [];
+  for (const event of input.events) {
+    if (event.bus !== "music" || !event.vacuum_windows?.length) continue;
+    for (const w of event.vacuum_windows) {
+      const absStartS = (event.start_sample + w.start_sample) / 48000;
+      const absEndS = (event.start_sample + w.end_sample) / 48000;
+      let dropLu: number | null = null;
+      if (musicMoments.length > 0) {
+        const pre0 = Math.max(0, Math.floor((absStartS - 1.0) * 10));
+        const pre1 = Math.max(pre0 + 1, Math.floor(absStartS * 10));
+        const in0 = Math.max(0, Math.floor(absStartS * 10));
+        const in1 = Math.min(musicMoments.length, Math.max(in0 + 1, Math.ceil(absEndS * 10)));
+        const preVals = musicMoments.slice(pre0, Math.min(pre1, musicMoments.length)).filter(v => Number.isFinite(v) && v > -70);
+        const inVals = musicMoments.slice(in0, in1).filter(v => Number.isFinite(v));
+        if (preVals.length && inVals.length) {
+          const preMean = preVals.reduce((a, b) => a + b, 0) / preVals.length;
+          const inMin = Math.min(...inVals);
+          dropLu = Number((inMin - preMean).toFixed(2));
+        }
+      }
+      vacuumMeasured.push({
+        start_s: Number(absStartS.toFixed(3)),
+        end_s: Number(absEndS.toFixed(3)),
+        mode: w.mode,
+        drop_lu: dropLu,
+      });
+    }
+  }
+
   const health: AudioHealthDiagnostics = {
     bus_snr,
     midband_clash_lu,
     loudness_arc_10,
     max_silence_gap_s,
     abrupt_ending,
+    ...(vacuumMeasured.length > 0 ? { vacuum_windows_measured: vacuumMeasured } : {}),
   };
   return { buses, masking, health };
 }

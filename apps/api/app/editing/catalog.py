@@ -240,12 +240,19 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
         return out
 
     def _norm_filter(flt: Any) -> dict[str, Any]:
-        if not isinstance(flt, dict) or flt.get("kind") not in ("lowpass", "highpass", "bandpass", "peaking", "notch"):
-            raise ValueError(f"Unsupported filter kind: {flt.get('kind') if isinstance(flt, dict) else flt}")
+        if not isinstance(flt, dict):
+            raise ValueError(f"Unsupported filter kind: {flt}")
+        fkind = flt.get("kind") or flt.get("type")
+        if fkind not in ("lowpass", "highpass", "bandpass", "peaking", "notch"):
+            raise ValueError(f"Unsupported filter kind: {fkind}")
+        raw_freq = flt.get("freqStart")
+        if raw_freq is None:
+            raw_freq = flt.get("freq") if flt.get("freq") is not None else flt.get("frequency")
+        raw_q = flt.get("q") if flt.get("q") is not None else 1.0
         out: dict[str, Any] = {
-            "kind": flt["kind"],
-            "freqStart": _graph_number(flt.get("freqStart"), 20, 20000, "filter.freqStart", 2),
-            "q": _graph_number(flt.get("q"), 0.2, 20, "filter.q"),
+            "kind": fkind,
+            "freqStart": _graph_number(raw_freq, 20, 20000, "filter.freqStart", 2),
+            "q": _graph_number(raw_q, 0.2, 20, "filter.q"),
         }
         if flt.get("freqEnd") is not None:
             out["freqEnd"] = _graph_number(flt["freqEnd"], 20, 20000, "filter.freqEnd", 2)
@@ -256,6 +263,8 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
         return out
 
     def _norm_pan(pan: Any) -> dict[str, Any]:
+        if isinstance(pan, (int, float)) and not isinstance(pan, bool):
+            return {"start": _graph_number(pan, -1, 1, "pan.start")}
         if not isinstance(pan, dict):
             raise ValueError("pan must be an object.")
         out: dict[str, Any] = {"start": _graph_number(pan.get("start"), -1, 1, "pan.start")}
@@ -312,8 +321,8 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
             color = layer.get("color", "white")
             if color not in ("white", "pink", "brown"):
                 raise ValueError(f"Invalid noise color: {color}")
-            if layer.get("filter") is None:
-                raise ValueError("noise layer requires a filter.")
+            if "filter" not in common:
+                common["filter"] = {"kind": "bandpass", "freqStart": 1600.0, "q": 0.9}
             return {"kind": "noise", "color": color, **common}
         elif kind == "fm":
             out = {
@@ -417,10 +426,12 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
         }
     if raw.get("reverb") is not None:
         rv = raw["reverb"]
+        raw_predelay = rv.get("predelayMs") if rv.get("predelayMs") is not None else 12.0
+        raw_damp = rv.get("dampHz") if rv.get("dampHz") is not None else 4500.0
         graph["reverb"] = {
-            "predelayMs": _graph_number(rv.get("predelayMs"), 0, 120, "reverb.predelayMs", 2),
+            "predelayMs": _graph_number(raw_predelay, 0, 120, "reverb.predelayMs", 2),
             "decaySec": _graph_number(rv.get("decaySec"), 0.05, 4, "reverb.decaySec"),
-            "dampHz": _graph_number(rv.get("dampHz"), 400, 18000, "reverb.dampHz", 2),
+            "dampHz": _graph_number(raw_damp, 400, 18000, "reverb.dampHz", 2),
             "mix": _graph_number(rv.get("mix"), 0, 1, "reverb.mix"),
         }
     if raw.get("width") is not None:
@@ -436,12 +447,16 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("loopable must be a boolean.")
         graph["loopable"] = raw["loopable"]
     # No unrecognized or null DSP settings may disappear during normalization.
+    _FILTER_ALIASES = {"type": "kind", "freq": "freqStart", "frequency": "freqStart"}
+
     def check_fields(source, normalized, path):
         if isinstance(source, dict):
             for key, value in source.items():
-                if key not in normalized:
+                mapped = _FILTER_ALIASES.get(key) if path.endswith(".filter") else None
+                target_key = mapped if (mapped and mapped in normalized and value is not None) else key
+                if target_key not in normalized:
                     raise ValueError(f"{path}.{key} is unsupported or null. Omit unused fields.")
-                check_fields(value, normalized[key], f"{path}.{key}")
+                check_fields(value, normalized[target_key], f"{path}.{target_key}")
         elif isinstance(source, list):
             for i, value in enumerate(source):
                 check_fields(value, normalized[i], f"{path}[{i}]")

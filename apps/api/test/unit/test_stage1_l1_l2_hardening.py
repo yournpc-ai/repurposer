@@ -281,3 +281,173 @@ async def test_enqueue_export_missing_export_preview_raises_value_error_not_key_
         with pytest.raises(ValueError, match="Export authorization does not match"):
             await enqueue_export(db, project, receipt, spec, credits=10)
 
+
+def test_custom_sound_graph_normalizes_scalar_pan_default_noise_filter_and_aliases():
+    from app.editing.catalog import normalize_custom_sound_graph
+
+    graph = normalize_custom_sound_graph(
+        {
+            "durationMs": 450,
+            "layers": [
+                {
+                    "kind": "noise",
+                    "color": "pink",
+                    "gain": 0.4,
+                    "pan": -0.25,
+                    "envelope": {"attackMs": 8, "decayMs": 220},
+                },
+                {
+                    "kind": "oscillator",
+                    "waveform": "sine",
+                    "freqStart": 240,
+                    "gain": 0.5,
+                    "filter": {"type": "lowpass", "freq": 1200},
+                    "envelope": {"attackMs": 5, "decayMs": 180},
+                },
+            ],
+            "reverb": {"decaySec": 0.8, "mix": 0.25},
+        }
+    )
+    assert graph["layers"][0]["pan"] == {"start": -0.25}
+    assert graph["layers"][0]["filter"] == {"kind": "bandpass", "freqStart": 1600, "q": 0.9}
+    assert graph["layers"][1]["filter"] == {"kind": "lowpass", "freqStart": 1200, "q": 1}
+    assert graph["reverb"]["predelayMs"] == 12
+    assert graph["reverb"]["dampHz"] == 4500
+
+
+def test_set_sequence_defaults_snap_to_valleys_and_scene_materials_widened():
+    from app.chat.editor import SequenceSegmentArg, SetSequenceArgs
+    from app.models.schemas import SceneMaterialPlan
+
+    seq = SetSequenceArgs(segments=[SequenceSegmentArg(source_id=uuid4(), in_s=0.0, out_s=5.0)])
+    assert seq.snap_to_valleys is True
+
+    plan = SceneMaterialPlan(scene="Act 1", materials="x" * 700)
+    assert len(plan.materials) == 700
+
+
+def test_desktop_cli_loop_timeout_uses_idle_plus_90m_ceiling():
+    from app.chat import desktop_cli_loop
+
+    assert desktop_cli_loop._TURN_END_TIMEOUT_SECONDS == 900.0
+    assert desktop_cli_loop._TURN_MAX_WALL_SECONDS == 5400.0
+    assert desktop_cli_loop._TURN_POLL_INTERVAL_SECONDS == 30.0
+
+
+@pytest.mark.asyncio
+async def test_render_preview_uses_unified_render_mp4_route():
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from app.tools.video import preview
+
+    fake_resp = MagicMock(content=b"ftyp-mp4")
+    req_mock = AsyncMock(return_value=fake_resp)
+    with patch.object(preview, "_preview_request", req_mock):
+        out = await preview.render_preview({"duration_frames": 60})
+    assert out == b"ftyp-mp4"
+    req_mock.assert_awaited_once_with("render-mp4", {"duration_frames": 60})
+
+
+@pytest.mark.asyncio
+async def test_enqueue_export_reuses_verified_mp4_when_poster_key_changes():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from app.pipeline.export_jobs import enqueue_export
+
+    owner = uuid4()
+    pid = uuid4()
+    cid = uuid4()
+    vid = uuid4()
+    prior_out_id = uuid4()
+    prior_receipt_id = uuid4()
+    project = SimpleNamespace(id=pid, user_id=owner, language="zh")
+    ref = {
+        "composition_id": str(cid),
+        "composition_version_id": str(vid),
+        "content_digest": "c" * 64,
+    }
+    receipt = SimpleNamespace(
+        id=uuid4(),
+        intent={
+            "editor_media": str(uuid4()),
+            "export_preview": {"model_media": ["sheet"], "sheet_sha256": "s" * 64, **ref},
+            "export_cover": {"storage_key": "covers/new-poster.png"},
+        },
+        content="",
+    )
+    spec = {"provenance": ref}
+    prior_output = SimpleNamespace(
+        id=prior_out_id,
+        files={
+            "video": f"exports/{owner}/{pid}/{prior_out_id}.mp4",
+            "video_sha256": "d" * 64,
+            "poster": "covers/old-poster.png",
+        },
+    )
+    original_msg = SimpleNamespace(
+        intent={"media_result": {"duration_seconds": 67.2, "charged_credits": 25}}
+    )
+    comp_row = SimpleNamespace(id=cid, current_version_id=vid)
+    first_res = MagicMock()
+    first_res.first.return_value = (prior_output, prior_receipt_id)
+    db = SimpleNamespace(
+        execute=AsyncMock(return_value=first_res),
+        scalar=AsyncMock(return_value=comp_row),
+        get=AsyncMock(return_value=original_msg),
+    )
+    with (
+        patch("app.pipeline.export_jobs.lock_project_for_job", new=AsyncMock()),
+        patch("app.pipeline.export_jobs.matches_export_location", return_value=True),
+        patch("app.pipeline.export_jobs._probe_artifacts", new=AsyncMock(return_value=([], "d" * 64, {}))),
+    ):
+        await enqueue_export(db, project, receipt, spec, credits=25)
+
+    assert prior_output.files["poster"] == "covers/new-poster.png"
+    assert receipt.intent["export_job"] == str(prior_out_id)
+    assert receipt.intent["media_result"]["status"] == "available"
+    assert receipt.intent["media_result"]["charged_credits"] == 0
+
+
+def test_prompts_surfaces_existing_verified_output_for_selected_version():
+    from types import SimpleNamespace
+
+    from app.chat.prompts import assemble_video_round
+
+    cid = str(uuid4())
+    vid = str(uuid4())
+    oid = str(uuid4())
+    snapshot = SimpleNamespace(
+        resources=[
+            ("project", {"kind": "project", "title": "Demo", "project_id": str(uuid4()), "resource_counts": {"composition": 1}}),
+            (
+                "comp",
+                {
+                    "kind": "composition",
+                    "composition_id": cid,
+                    "name": "Main",
+                    "version_id": vid,
+                    "version": 3,
+                    "clip_count": 4,
+                    "base_ref": {"composition_id": cid, "composition_version_id": vid, "content_digest": "e" * 64},
+                },
+            ),
+        ]
+    )
+    assembly = assemble_video_round(
+        {
+            "tools": [],
+            "snapshot": snapshot,
+            "user_text": "导出正式版",
+            "verified_outputs": {vid: oid},
+        }
+    )
+    import json
+
+    verified = json.loads(assembly.context).get("existing_verified_output")
+    assert verified is not None
+    assert verified["output_id"] == oid
+    assert verified["version_id"] == vid
+
+
+

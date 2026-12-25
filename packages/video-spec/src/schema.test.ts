@@ -560,3 +560,60 @@ test("universal blur_px, transform.z, and camera.z validate bounds across visual
     },
   }).success, false);
 });
+
+test("ProgramObject template_vars validates keys, count, and value bounds", () => {
+  const base = baseSpec(), track = base.tracks[0], clip = track.clips[0];
+  const prog = {
+    kind: "program" as const,
+    object_id: "prg_vars",
+    source: "export function render(ctx) { return ctx.vars.left_badge; }",
+    sha256: "a".repeat(64),
+    layout: clip.object.layout,
+    transform: clip.object.transform,
+    opacity: 1,
+  };
+  const ok = videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{
+      ...track,
+      clips: [{
+        ...clip,
+        animations: [],
+        source: null,
+        object: {
+          ...prog,
+          template_vars: { left_badge: "Rough Cut", right_badge: "Rookie Edit", prompt: "Turn raw clips into cinema" },
+        },
+      }],
+    }],
+  });
+  assert.ok(ok.success, ok.success ? "" : JSON.stringify(ok.error.issues));
+
+  // Reject invalid key (starts with digit / contains dash)
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{
+      ...track,
+      clips: [{ ...clip, animations: [], source: null, object: { ...prog, template_vars: { "1bad": "x" } } }],
+    }],
+  }).success, false);
+
+  // Reject >32 keys
+  const tooMany = Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`k_${i}`, "v"]));
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{
+      ...track,
+      clips: [{ ...clip, animations: [], source: null, object: { ...prog, template_vars: tooMany } }],
+    }],
+  }).success, false);
+
+  // Reject >1000 char value
+  assert.equal(videoSpecSchema.safeParse({
+    ...base,
+    tracks: [{
+      ...track,
+      clips: [{ ...clip, animations: [], source: null, object: { ...prog, template_vars: { prompt: "x".repeat(1001) } } }],
+    }],
+  }).success, false);
+});

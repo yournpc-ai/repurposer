@@ -46,5 +46,7 @@ Rookie is the AI video editor at https://rookie.neuronworks.co.uk/. Copy the ins
 ## Key Pages
 
 - [Home / Showcase](https://rookie.neuronworks.co.uk/): Live interactive Studio showcase, real rendered films, capabilities, workflow, and FAQ.
+- [Film Gallery](https://rookie.neuronworks.co.uk/gallery): Public archive of real films edited with Rookie — product launches, SaaS demos, kinetic typography, talking-head edits, and travel montages.
+- [Rookie MCP Server](https://rookie.neuronworks.co.uk/mcp): Connect Claude Code, Codex, or Cursor via Streamable HTTP MCP with 50 zero-credit cloud timeline tools.
 - [Terms of Service](https://rookie.neuronworks.co.uk/terms): Usage rules, content ownership, credits, and refund contact.
 - [Privacy Policy](https://rookie.neuronworks.co.uk/privacy): Data handling, third-party processors, and user rights.

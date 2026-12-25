@@ -223,6 +223,7 @@ def music_clips_for_window(
     pitch_semitones: float = 0.0,
     tone: AudioTone = "none",
     duck_mode: AudioDuckMode | None = None,
+    vacuum_windows: list | None = None,
 ) -> list[Clip]:
     """Build a single clean audio clip for music/ambience windows.
 
@@ -280,6 +281,7 @@ def music_clips_for_window(
                 pitch_semitones=pitch_semitones,
                 tone=tone,
                 duck_mode=duck_mode,
+                vacuum_windows=list(vacuum_windows or []),
             ),
             animations=[Animation.model_validate(gain)] if gain else [],
         )
@@ -378,6 +380,7 @@ def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_i
                     fade_in_seconds: float | None = None, fade_out_seconds: float | None = None,
                     loop: bool = False, pan: float = 0.0, pitch_semitones: float = 0.0,
                     tone: AudioTone = "none", duck_mode: AudioDuckMode | None = None,
+                    vacuum_windows: list | None = None,
                     playback_rate: float = 1.0, preserve_pitch: bool = True):
     ops: list[Op] = []
     if source_id not in {binding.snapshot_id for binding in content.sources}:
@@ -431,6 +434,7 @@ def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_i
             pitch_semitones=pitch_semitones,
             tone=tone,
             duck_mode=duck_mode,
+            vacuum_windows=list(vacuum_windows or []),
         ).model_dump(mode="json"),
         "animations": [gain_anim] if gain_anim else [],
     }

@@ -23,7 +23,6 @@ export interface VideoRenderOptions {
   audioCacheDir?: string;
   observer?: CdpObserver;
   frameFormat?: FrameFormat;
-  preview?: boolean;
   coverImage?: { url: string; digest?: string };
 }
 
@@ -114,30 +113,20 @@ export async function renderVideo(
     const renderPicture = async () => {
       const directory = path.join(work, "bundle");
       const plan = await htmlScenePlan(staged, options.frameFormat);
-      if (options.preview) {
-        const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);
-        renderer = await createCdpRenderer(directory, manifest, staged, options.observer);
-        const fpsVal = staged.fps.num / staged.fps.den;
-        const durationS = staged.duration_frames / Math.max(1, fpsVal);
-        const isMicroRange = durationS <= 4.05;
-        const targetDim = isMicroRange ? 1280 : 960;
-        const scale = Math.min(1, targetDim / Math.max(staged.width, staged.height));
-        const frameStep = !isMicroRange && fpsVal >= 24 && staged.duration_frames >= 12 ? 2 : 1;
-        await renderer.renderRange(0, staged.duration_frames, silent, {
-          frameFormat: options.frameFormat,
-          scale,
-          crf: isMicroRange ? 23 : 28,
-          preset: "ultrafast",
-          frameStep,
-        });
-        return [] as SceneCacheResult[];
-      }
-      return renderCachedScenes(picture, silent, async (start, end, file) => {
-        if (!renderer) {
-          const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);
-          renderer = await createCdpRenderer(directory, manifest, staged, options.observer);
+      let initRenderer: Promise<Awaited<ReturnType<typeof createCdpRenderer>>> | undefined;
+      const ensureRenderer = () => {
+        if (!initRenderer) {
+          initRenderer = (async () => {
+            const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);
+            renderer = await createCdpRenderer(directory, manifest, staged, options.observer);
+            return renderer;
+          })();
         }
-        await renderer.renderRange(start, end, file, { frameFormat: options.frameFormat });
+        return initRenderer;
+      };
+      return renderCachedScenes(picture, silent, async (start, end, file) => {
+        const active = await ensureRenderer();
+        await active.renderRange(start, end, file, { frameFormat: options.frameFormat });
       }, options.sceneCacheDir, plan.scenes);
     };
     // Settle both branches before releasing their working directory on failure.

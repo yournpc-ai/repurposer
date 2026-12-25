@@ -7,24 +7,96 @@ Disallow: /assets
 Disallow: /personas
 Disallow: /presets
 Disallow: /settings
+Disallow: /automations
+Disallow: /ops
+Disallow: /brand-template
+Disallow: /desktop/
+Disallow: /v/
 
 # Explicitly allow AI search & answer engine crawlers on public pages
+# (Each named User-agent group overrides User-agent: *, so private routes are repeated.)
 User-agent: GPTBot
 Allow: /
+Disallow: /home
+Disallow: /projects
+Disallow: /assets
+Disallow: /personas
+Disallow: /presets
+Disallow: /settings
+Disallow: /automations
+Disallow: /ops
+Disallow: /brand-template
+Disallow: /desktop/
+Disallow: /v/
 
 User-agent: OAI-SearchBot
 Allow: /
+Disallow: /home
+Disallow: /projects
+Disallow: /assets
+Disallow: /personas
+Disallow: /presets
+Disallow: /settings
+Disallow: /automations
+Disallow: /ops
+Disallow: /brand-template
+Disallow: /desktop/
+Disallow: /v/
 
 User-agent: ChatGPT-User
 Allow: /
+Disallow: /home
+Disallow: /projects
+Disallow: /assets
+Disallow: /personas
+Disallow: /presets
+Disallow: /settings
+Disallow: /automations
+Disallow: /ops
+Disallow: /brand-template
+Disallow: /desktop/
+Disallow: /v/
 
 User-agent: ClaudeBot
 Allow: /
+Disallow: /home
+Disallow: /projects
+Disallow: /assets
+Disallow: /personas
+Disallow: /presets
+Disallow: /settings
+Disallow: /automations
+Disallow: /ops
+Disallow: /brand-template
+Disallow: /desktop/
+Disallow: /v/
 
 User-agent: PerplexityBot
 Allow: /
+Disallow: /home
+Disallow: /projects
+Disallow: /assets
+Disallow: /personas
+Disallow: /presets
+Disallow: /settings
+Disallow: /automations
+Disallow: /ops
+Disallow: /brand-template
+Disallow: /desktop/
+Disallow: /v/
 
 User-agent: Google-Extended
 Allow: /
+Disallow: /home
+Disallow: /projects
+Disallow: /assets
+Disallow: /personas
+Disallow: /presets
+Disallow: /settings
+Disallow: /automations
+Disallow: /ops
+Disallow: /brand-template
+Disallow: /desktop/
+Disallow: /v/
 
 Sitemap: https://rookie.neuronworks.co.uk/sitemap.xml

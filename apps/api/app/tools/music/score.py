@@ -11,7 +11,9 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.editing.schemas import AudioVacuumWindow
 from app.editing.timing import SOURCE_TIMEBASE, quantize_ticks
+from app.tools.music.stems import MusicActSpec
 from app.models.schemas import canonical_json_hash
 
 SCORE_SCHEMA_VERSION = 1
@@ -186,16 +188,36 @@ class GenerateMusicArgs(BaseModel):
     style: Literal["light_electronic", "ambient", "driving_electronic"] = "light_electronic"
     bpm: int = Field(default=100, ge=40, le=200)
     name: str = Field(default="Electronic instrumental", min_length=1, max_length=120)
-    provider: Literal["auto", "minimax", "programmatic"] = Field(
+    provider: Literal["auto", "ace_step", "minimax", "programmatic"] = Field(
         default="auto",
-        description="Use 'minimax' (or 'auto' with prompt when MiniMax is configured) to generate a rich BGM track into the permanent music library; use 'programmatic' for deterministic local synth fallback.",
+        description="Default 'auto' uses studio ACE-Step 1.5 (9 credits/track, auto 4-stem separation) when configured, or falls back to 0-credit local synthesis. Use 'programmatic' for 0-credit local minimal bed.",
+    )
+    mode: Literal["studio_auto", "harmony_cover", "minimal_bed"] = Field(
+        default="studio_auto",
+        description="'studio_auto' (default: clean studio AI generation + automatic 0.35s 4-stem separation), 'harmony_cover' (chord-guided cover + 4-stem), or 'minimal_bed' (0-credit local warm bed).",
     )
     prompt: str | None = Field(
         default=None,
         min_length=3,
-        max_length=1000,
-        description="Optional musical style/instrumentation prompt for MiniMax /music_generation.",
+        max_length=1200,
+        description="Musical instrumentation, atmosphere, and mix direction (e.g. 'Modern restrained minimalist editorial film score, close-mic felt piano, warm analog bass, crisp dry rimshot, pure instrumental').",
     )
+    keyscale: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Optional musical key & scale (e.g. 'D minor', 'G major', 'C minor') to lock harmony across score and tonal SFX.",
+    )
+    acts: list[MusicActSpec] | None = Field(
+        default=None,
+        max_length=16,
+        description="Optional 0ms per-act stem fader choreography aligned to DirectorLedger time windows (e.g. drums=0.0 for voice-first opening, drums=0.95 at reveal drop, drums=0.0 at finale resolve).",
+    )
+    vacuum_windows: list[AudioVacuumWindow] | None = Field(
+        default=None,
+        max_length=16,
+        description="Optional 0ms silence/breath pockets carved right before emotional turns ('hard_stop_keep_tail', 'full_vacuum', or 'lpf_dive').",
+    )
+    seed: int = Field(default=-1, ge=-1, le=2_000_000_000)
     mood: str | None = Field(
         default=None,
         max_length=50,
@@ -211,6 +233,47 @@ class GenerateMusicArgs(BaseModel):
         max_length=8,
         description="Optional mood, tone and visual style keywords.",
     )
+
+
+class ArrangeMusicArgs(BaseModel):
+    """Deterministically re-arrange any generated or library track via 4-stem faders & 0ms vacuum windows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    music_id: str | None = Field(
+        default=None,
+        min_length=8,
+        max_length=64,
+        description="Library or generated music_id to arrange (runs 0.35s 4-stem separation on first use and caches stems permanently; 0 credits).",
+    )
+    clip_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="Optional existing timeline music clip_id to arrange and atomically update in place.",
+    )
+    acts: list[MusicActSpec] = Field(
+        min_length=1,
+        max_length=16,
+        description="Ordered 0ms per-act stem choreography (drums/bass/melodic gains in [0..1.5], or role shorthand: sparse_intro/groove/climax/resolve/silent).",
+    )
+    vacuum_windows: list[AudioVacuumWindow] | None = Field(
+        default=None,
+        max_length=16,
+        description="Optional 0ms breath/silence pockets ('hard_stop_keep_tail', 'full_vacuum', 'lpf_dive').",
+    )
+    mute_vocals: bool = Field(
+        default=True,
+        description="Remove residual vocal stem on instrumental tracks (default true).",
+    )
+    fade_out_seconds: float = Field(default=1.6, ge=0.0, le=6.0, allow_inf_nan=False)
+    title: str | None = Field(default=None, max_length=120)
+
+    @model_validator(mode="after")
+    def _require_target(self) -> "ArrangeMusicArgs":
+        if not self.music_id and not self.clip_id:
+            raise ValueError("Provide either music_id or clip_id to arrange.")
+        return self
 
 
 def instrumental_score(request: GenerateMusicArgs) -> ScoreSpec:

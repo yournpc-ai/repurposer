@@ -40,7 +40,13 @@ def _uses_minimax_music(params: dict) -> bool:
     from app.config import settings
 
     provider = params.get("provider", "auto")
-    if provider == "programmatic":
+    if provider in {"programmatic", "ace_step"}:
+        return False
+    if params.get("mode") == "minimal_bed":
+        return False
+    if params.get("music_model") == "minimal-underscore-v3":
+        return False
+    if params.get("music_model") == "ace-step-1.5":
         return False
     if provider == "minimax":
         return bool(settings.minimax_generation_api_key)
@@ -49,6 +55,25 @@ def _uses_minimax_music(params: dict) -> bool:
         and params.get("prompt")
         and settings.minimax_generation_api_key
     )
+
+
+def _resolve_music_backend(params: dict) -> str:
+    """Resolve effective music generation engine: 'ace_step' | 'minimax' | 'programmatic'."""
+    from app.config import settings
+    from app.providers.music_gen import ACE_STEP_MODEL_ID, ace_step_configured
+
+    if params.get("mode") == "minimal_bed" or params.get("provider") == "programmatic":
+        return "programmatic"
+    selected_model = params.get("music_model")
+    if selected_model == "minimal-underscore-v3":
+        return "programmatic"
+    if params.get("provider") == "ace_step" or selected_model == ACE_STEP_MODEL_ID:
+        return "ace_step" if ace_step_configured() else "programmatic"
+    if _uses_minimax_music(params):
+        return "minimax"
+    if settings.music_generation_provider in {"auto", "ace_step"} and ace_step_configured():
+        return "ace_step"
+    return "programmatic"
 
 
 class VoiceEstimate(PlanEstimate):
@@ -74,19 +99,26 @@ async def media_quote(db, kind, params, *, project):
     if kind == "generate_voice":
         from app.pipeline.voices import resolve_voice_id
         from app.providers.llm.base import bind_media_models
-        from app.providers.voice import tts_model
+        from app.providers.voice import QWEN_TTS_MODEL, tts_model
         from app.tools.video.narration import (
             narration_original_request_key,
             narration_original_quote_characters,
         )
 
         chosen_tts = tts_model(params.get("tts_model"))
-        unit_key = "tts_chars_turbo" if chosen_tts == "speech-2.8-turbo" else "tts_chars_hd"
-        resolved_voice, _ = await resolve_voice_id(
+        resolved_voice, matched_row = await resolve_voice_id(
             db,
             voice_ref=str(params.get("voice_id") or "presenter_male"),
             owner_id=project.user_id,
             increment_use=False,
+        )
+        if matched_row is not None and matched_row.provider == "rookie":
+            chosen_tts = QWEN_TTS_MODEL
+        is_qwen = chosen_tts == QWEN_TTS_MODEL
+        unit_key = (
+            "qwen_tts_pieces"
+            if is_qwen
+            else ("tts_chars_turbo" if chosen_tts == "speech-2.8-turbo" else "tts_chars_hd")
         )
         voice_params = {
             "text": params["text"], "language": params["language"], "voice_id": resolved_voice,
@@ -103,9 +135,14 @@ async def media_quote(db, kind, params, *, project):
                 )
             )
             if aligning is None:
-                units[unit_key] = await narration_original_quote_characters(
+                quote_chars = await narration_original_quote_characters(
                     user_id=project.user_id, **voice_params
                 )
+                if is_qwen:
+                    units[unit_key] = 1 if quote_chars > 0 else 0
+                    units["_qwen_quote_chars"] = quote_chars
+                else:
+                    units[unit_key] = quote_chars
     elif kind == "generate_video":
         from app.providers.media_registry import video_quote_usd_range
 
@@ -142,16 +179,21 @@ async def media_quote(db, kind, params, *, project):
             prices = [await credits_for_cost(db, usd) for usd in bounds]
             return PlanEstimate(total=prices, per_task=[prices])
     elif kind == "generate_music":
-        if _uses_minimax_music(params):
+        backend = _resolve_music_backend(params)
+        if backend == "ace_step":
+            units = {"ace_step_music_pieces": 1}
+        elif backend == "minimax":
             units = {"music_pieces": 1}
     else:
         raise ValueError("Unsupported media request")
+    qwen_quote_chars = int(units.pop("_qwen_quote_chars", 0))
     credits = await _unit_credits(db, units)
     if kind == "generate_voice":
         quoted_chars = int(
             units.get("tts_chars_turbo")
             or units.get("tts_chars_hd")
             or units.get("tts_chars")
+            or qwen_quote_chars
             or 0
         )
         return VoiceEstimate(total=[credits, credits], per_task=[[credits, credits]],
@@ -612,13 +654,12 @@ async def _record_video(db, job, project, receipt, data):
 async def _voice(job, project, token):
     from app.pipeline.voices import resolve_voice_id
     from app.providers.llm.base import bind_media_models
-    from app.providers.voice import tts_model
+    from app.providers.voice import QWEN_TTS_MODEL, tts_model
     from app.tools.video.alignment_store import request_alignment
     from app.tools.video.preparation import snapshot_narration_original
 
     req = dict(job.request)
     chosen_tts = tts_model(req.get("tts_model"))
-    unit_key = "tts_chars_turbo" if chosen_tts == "speech-2.8-turbo" else "tts_chars_hd"
     async with AsyncSessionLocal() as voice_db:
         receipt = await voice_db.get(Message, job.receipt_id)
         authorized = (receipt.intent or {}).get("tts_characters")
@@ -630,6 +671,14 @@ async def _voice(job, project, token):
         )
         if matched_row is not None:
             await voice_db.commit()
+    if matched_row is not None and matched_row.provider == "rookie":
+        chosen_tts = QWEN_TTS_MODEL
+    is_qwen = chosen_tts == QWEN_TTS_MODEL
+    unit_key = (
+        "qwen_tts_pieces"
+        if is_qwen
+        else ("tts_chars_turbo" if chosen_tts == "speech-2.8-turbo" else "tts_chars_hd")
+    )
     speech = SpeechObject(
         kind="speech", object_id="obj_prepare_narration", text=req["text"], language=req["language"],
         voice_id=resolved_voice, speed=req.get("speed", 1.0), emotion=req.get("emotion"),
@@ -657,12 +706,17 @@ async def _voice(job, project, token):
         owner_id=project.user_id, audio_snapshot_id=snapshot.id, text=clean_align_text
     )
     generated = original.get("synthesis_execution_id") == str(job.id)
+    settled_units = (
+        {"qwen_tts_pieces": 1 if generated else 0}
+        if is_qwen
+        else {unit_key: original["usage_characters"] if generated else 0}
+    )
     return {
         "audio_snapshot_id": str(snapshot.id),
         "audio_digest": snapshot.digest,
         "alignment_id": alignment["alignment_id"],
         "cache_hit": not generated,
-    }, {unit_key: original["usage_characters"] if generated else 0}
+    }, settled_units
 
 
 async def execute_media(job_id, token):
@@ -670,7 +724,11 @@ async def execute_media(job_id, token):
     from app.providers.voice import VoiceError
     from app.chat.editor_media import _record_audio, _record_image
     from app.tools.music.score import GenerateMusicArgs, instrumental_score
-    from app.tools.video.music_preparation import prepare_minimax_music, prepare_programmatic_music
+    from app.tools.video.music_preparation import (
+        prepare_ace_step_music,
+        prepare_minimax_music,
+        prepare_programmatic_music,
+    )
 
     beat = asyncio.create_task(_heartbeat(job_id, token))
     try:
@@ -693,8 +751,19 @@ async def execute_media(job_id, token):
                 elif job.kind == "generate_image":
                     result, image_credits = await _image(job, project, token)
                 else:
-                    args = GenerateMusicArgs.model_validate(job.request)
-                    if _uses_minimax_music(job.request):
+                    args = GenerateMusicArgs.model_validate(
+                        {k: v for k, v in job.request.items() if k != "music_model"}
+                    )
+                    backend = _resolve_music_backend(job.request)
+                    if backend == "ace_step":
+                        await _start_provider(job.id, token)
+                        result = await prepare_ace_step_music(
+                            project=project,
+                            args=args,
+                            execution_id=str(job.id),
+                        )
+                        units = {"ace_step_music_pieces": 1}
+                    elif backend == "minimax":
                         await _start_provider(job.id, token)
                         result = await prepare_minimax_music(
                             project=project,

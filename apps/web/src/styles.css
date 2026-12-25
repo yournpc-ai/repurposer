@@ -43,8 +43,11 @@
   }
 }
 
-/* Shared by the document and nested scrollports. Auto-hides at rest without
- * layout shift (the track keeps its fixed width; only the thumb color changes).
+/* Shared by the document and nested scrollports.
+ * Vertical scrollbars auto-hide at rest without layout shift (the track keeps
+ * its fixed width; only the thumb color changes).
+ * Horizontal scrollbars stay visibly shown at rest whenever content overflows
+ * horizontally so desktop users can immediately see and drag the X viewport.
  * Chromium 121+ drops ::-webkit-scrollbar whenever scrollbar-width/color is
  * non-auto, so standard scrollbar properties live strictly in @supports not. */
 @utility thin-scroll {
@@ -57,23 +60,37 @@
     }
   }
 
-  @media (pointer: fine) and (forced-colors: none) {
+  @media (any-pointer: fine) and (forced-colors: none) {
     @supports selector(::-webkit-scrollbar) {
       &::-webkit-scrollbar { width: 10px; height: 10px; }
       &::-webkit-scrollbar-track, &::-webkit-scrollbar-corner { background: transparent; }
+      &::-webkit-scrollbar-track:horizontal {
+        border: 3px solid transparent;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--foreground) 9%, transparent) padding-box;
+      }
       &::-webkit-scrollbar-thumb {
         border: 3px solid transparent;
         border-radius: 999px;
         background: transparent padding-box;
       }
+      &::-webkit-scrollbar-thumb:horizontal {
+        background: color-mix(in srgb, var(--foreground) 32%, transparent) padding-box;
+      }
       &[data-scrolling]::-webkit-scrollbar-thumb {
         background: color-mix(in srgb, var(--foreground) 28%, transparent) padding-box;
+      }
+      &[data-scrolling]::-webkit-scrollbar-thumb:horizontal {
+        background: color-mix(in srgb, var(--foreground) 44%, transparent) padding-box;
       }
       &::-webkit-scrollbar-thumb:hover {
         background: color-mix(in srgb, var(--foreground) 46%, transparent) padding-box;
       }
+      &::-webkit-scrollbar-thumb:horizontal:hover {
+        background: color-mix(in srgb, var(--foreground) 56%, transparent) padding-box;
+      }
       &::-webkit-scrollbar-thumb:active {
-        background: color-mix(in srgb, var(--foreground) 60%, transparent) padding-box;
+        background: color-mix(in srgb, var(--foreground) 68%, transparent) padding-box;
       }
     }
   }
@@ -86,6 +103,13 @@
 
 @layer base {
   :where(*) { @apply thin-scroll; }
+
+  @supports not selector(::-webkit-scrollbar) {
+    :where([class*="overflow-x-auto"], [class*="overflow-x-scroll"], .ui-th-table-frame):not(.no-scrollbar) {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--foreground) 26%, transparent) transparent;
+    }
+  }
 }
 
 /* Meta tier — the third text level below muted-foreground: small, dimmer,

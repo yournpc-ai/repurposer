@@ -77,8 +77,6 @@ async def enqueue_export(db, project, receipt, spec, credits):
             .limit(1)
         )
     ).first()
-    if prior and requested_poster_key and (prior[0].files or {}).get("poster") != requested_poster_key:
-        prior = None
     if prior:
         output, receipt_id = prior
         if not matches_export_location(output.files["video"], owner, project.id, output.id):
@@ -98,12 +96,19 @@ async def enqueue_export(db, project, receipt, spec, credits):
     if (
         composition is None
         or str(composition.current_version_id) != ref["composition_version_id"]
-        or not preview.get("model_media")
-        or not preview.get("sheet_sha256")
-        or any(preview.get(k) != v for k, v in ref.items())
+        or (
+            not prior
+            and (
+                not preview.get("model_media")
+                or not preview.get("sheet_sha256")
+                or any(preview.get(k) != v for k, v in ref.items())
+            )
+        )
     ):
         raise ValueError("Export authorization does not match the observed version.")
     if prior:
+        if requested_poster_key and (output.files or {}).get("poster") != requested_poster_key:
+            output.files = {**(output.files or {}), "poster": requested_poster_key}
         original = await db.get(Message, receipt_id)
         original_result = original.intent["media_result"]
         receipt.intent = {**receipt.intent, "export_job": str(output.id), "media_result": {

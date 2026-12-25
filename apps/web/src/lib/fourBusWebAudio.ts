@@ -12,6 +12,9 @@ const tones = ["none", "muffled", "telephone", "warm", "crisp"] as const
 type AudioTone = (typeof tones)[number]
 const energies = ["subtle", "medium", "high", "explosive"] as const
 type AudioEnergy = (typeof energies)[number]
+const vacuumModes = ["hard_stop_keep_tail", "full_vacuum", "lpf_dive"] as const
+type AudioVacuumMode = (typeof vacuumModes)[number]
+type VacuumWindow = { start_sample: number; end_sample: number; mode: AudioVacuumMode; tail_ms?: number }
 type AudioEvent = {
   bus: Bus; source_sha256: string; start_sample: number; duration_samples: number
   source_in_sample: number; source_out_sample: number; gain_db: number
@@ -19,6 +22,7 @@ type AudioEvent = {
   playback_rate?: number; preserve_pitch?: boolean; gain_automation?: GainKey[]; pan_automation?: PanKey[]
   loop?: boolean; pan?: number; pitch_semitones?: number; tone?: AudioTone
   source_lufs?: number; source_active_db?: number; source_energy?: AudioEnergy; is_ambience?: boolean
+  vacuum_windows?: VacuumWindow[]
 }
 type LoadSource = (digest: string, signal: AbortSignal) => Promise<ArrayBuffer>
 export type FourBusLevelSample = {
@@ -154,7 +158,7 @@ export function validateAudioEvents(input: unknown): asserts input is AudioEvent
   for (const event of input) {
     check(fields(event, ["bus", "source_sha256", "start_sample", "duration_samples", "source_in_sample", "source_out_sample",
       "gain_db", "fade_in_samples", "fade_out_samples", "ducking", "playback_rate", "preserve_pitch", "gain_automation", "pan_automation", "source_time_curve",
-      "loop", "pan", "pitch_semitones", "tone", "source_lufs", "source_active_db", "source_energy", "is_ambience"]) &&
+      "loop", "pan", "pitch_semitones", "tone", "source_lufs", "source_active_db", "source_energy", "is_ambience", "vacuum_windows"]) &&
       busName(event.bus) && digest(event.source_sha256) && sample(event.start_sample) &&
       sample(event.duration_samples) && event.duration_samples > 0 && sample(event.start_sample + event.duration_samples) &&
       sample(event.source_in_sample) && sample(event.source_out_sample) && event.source_out_sample > event.source_in_sample &&
@@ -181,6 +185,15 @@ export function validateAudioEvents(input: unknown): asserts input is AudioEvent
     const panKeys = event.pan_automation
     check(panKeys === undefined || Array.isArray(panKeys) && panKeys.length > 0 &&
       panKeys.every((key, i) => validPanKey(key) && (!i || key.sample > panKeys[i - 1].sample)), "Invalid pan automation")
+    const eventDurationSamples = event.duration_samples as number
+    const vacs = event.vacuum_windows
+    check(vacs === undefined || Array.isArray(vacs) && vacs.length > 0 && vacs.length <= 16 &&
+      vacs.every(w => fields(w, ["start_sample", "end_sample", "mode", "tail_ms"]) &&
+        sample(w.start_sample) && sample(w.end_sample) && w.end_sample > w.start_sample &&
+        w.end_sample <= eventDurationSamples &&
+        typeof w.mode === "string" && vacuumModes.includes(w.mode as AudioVacuumMode) &&
+        (w.tail_ms === undefined || (finite(w.tail_ms) && w.tail_ms >= 40 && w.tail_ms <= 1200))),
+      "Invalid vacuum windows")
   }
   const voice = input.some(e => e.bus === "voice")
   check(!voice || !input.some(e => (e.bus === "music" || e.bus === "foley") && e.ducking), "Sidechain ducking requires a prepared preview source")
@@ -506,6 +519,52 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
           const automation = ctx.createGain()
           applyAutomation(automation.gain, e.gain_automation, at, end, when)
           nodes.push(automation)
+        }
+        if (e.vacuum_windows && e.vacuum_windows.length > 0) {
+          const cutWins = e.vacuum_windows.filter(w => w.mode === "full_vacuum" || w.mode === "hard_stop_keep_tail")
+          if (cutWins.length > 0) {
+            const vacGain = ctx.createGain()
+            const initialInCut = cutWins.some(w => at >= w.start_sample && at < w.end_sample)
+            vacGain.gain.setValueAtTime(initialInCut ? 0 : 1, when)
+            for (const w of cutWins) {
+              if (w.end_sample <= at || w.start_sample >= end) continue
+              const fadeDown = 0.012
+              const fadeUp = 0.008
+              const tStart = when + Math.max(0, w.start_sample - at) / SAMPLE_RATE
+              const tEnd = when + Math.max(0, w.end_sample - at) / SAMPLE_RATE
+              if (w.start_sample > at) {
+                vacGain.gain.setValueAtTime(1, Math.max(when, tStart - fadeDown))
+                vacGain.gain.linearRampToValueAtTime(0, tStart)
+              }
+              if (w.end_sample < end) {
+                vacGain.gain.setValueAtTime(0, tEnd)
+                vacGain.gain.linearRampToValueAtTime(1, tEnd + fadeUp)
+              }
+            }
+            nodes.push(vacGain)
+          }
+          const diveWins = e.vacuum_windows.filter(w => w.mode === "lpf_dive")
+          if (diveWins.length > 0) {
+            const lpf = ctx.createBiquadFilter()
+            lpf.type = "lowpass"
+            lpf.Q.value = 20 * Math.log10(Math.SQRT1_2)
+            const initialInDive = diveWins.some(w => at >= w.start_sample && at < w.end_sample)
+            lpf.frequency.setValueAtTime(initialInDive ? 240 : 20000, when)
+            for (const w of diveWins) {
+              if (w.end_sample <= at || w.start_sample >= end) continue
+              const tStart = when + Math.max(0, w.start_sample - at) / SAMPLE_RATE
+              const tEnd = when + Math.max(0, w.end_sample - at) / SAMPLE_RATE
+              if (w.start_sample > at) {
+                lpf.frequency.setValueAtTime(20000, Math.max(when, tStart - 0.02))
+                lpf.frequency.linearRampToValueAtTime(240, tStart)
+              }
+              if (w.end_sample < end) {
+                lpf.frequency.setValueAtTime(240, tEnd)
+                lpf.frequency.linearRampToValueAtTime(20000, tEnd + 0.02)
+              }
+            }
+            nodes.push(lpf)
+          }
         }
         if (e.pan_automation && typeof ctx.createStereoPanner === "function") {
           const panner = ctx.createStereoPanner()
