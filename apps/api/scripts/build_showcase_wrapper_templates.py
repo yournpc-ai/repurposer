@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 from copy import deepcopy
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,10 +45,12 @@ if str(API_ROOT) not in sys.path:
 from app.config import settings
 from app.editing.scenes import derive_scenes
 from app.editing.schemas import Clip, CompositionContent, ProgramObject, TimeRange, Track
+from app.editing.sources import register_snapshot
 from app.editing.timing import DEFAULT_TIMEBASE
 from app.editing.video_spec import compile_video_spec
 from app.models.database import AsyncSessionLocal
-from app.models.tables import CompositionTemplate, User
+from app.models.schemas import ProjectStatus
+from app.models.tables import Composition, CompositionTemplate, CompositionVersion, Conversation, Project, User
 from app.providers import storage
 from app.skills.templatize import (
     COMPOSITION_TEMPLATE_CAPABILITY,
@@ -60,7 +63,12 @@ from app.skills.templatize import (
     resolve_slot_bindings,
     sync_template_duration,
 )
-from app.templates.service import _aspect_label, _enrich_slot_semantics_and_pages, _template_content_hash
+from app.templates.service import (
+    _aspect_label,
+    _enrich_slot_semantics_and_pages,
+    _template_content_hash,
+    instantiate_template_record,
+)
 
 SECOND = DEFAULT_TIMEBASE  # 90_000 ticks/s
 NAMESPACE = UUID("3b9f7e12-5a4c-4d8e-9f21-6c8b4e2a1d09")
@@ -608,7 +616,7 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                     )],
                 ),
                 Track(
-                    track_id="media", kind="visual", role="overlay", order=1,
+                    track_id="rough", kind="visual", role="overlay", order=1,
                     clips=[
                         Clip(
                             clip_id="rough_video", scene_id="s1", range=TimeRange(start=0, end=dur_v),
@@ -619,6 +627,11 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                                 "frame": {"corner_radius": 26, "shadow": "soft"},
                             },
                         ),
+                    ],
+                ),
+                Track(
+                    track_id="final", kind="visual", role="overlay", order=2,
+                    clips=[
                         Clip(
                             clip_id="final_video", scene_id="s1", range=TimeRange(start=0, end=dur_v),
                             source={"snapshot_id": vf_sid, "snapshot_digest": vf_fact["digest"], "source_range": {"start": 0, "end": dur_v}},
@@ -628,6 +641,11 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                                 "frame": {"corner_radius": 28, "shadow": "elevated"},
                             },
                         ),
+                    ],
+                ),
+                Track(
+                    track_id="workspace", kind="visual", role="overlay", order=3,
+                    clips=[
                         Clip(
                             clip_id="workspace_media", scene_id="s1", range=TimeRange(start=0, end=dur_v),
                             source={"snapshot_id": ws_sid, "snapshot_digest": ws_fact["digest"], "source_range": {"start": 0, "end": dur_v}},
@@ -671,7 +689,7 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                     )],
                 ),
                 Track(
-                    track_id="cards", kind="visual", role="overlay", order=1,
+                    track_id="card_a", kind="visual", role="overlay", order=1,
                     clips=[
                         Clip(
                             clip_id="video_a", scene_id="s1", range=TimeRange(start=0, end=dur_v),
@@ -682,6 +700,11 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                                 "frame": {"corner_radius": 26, "shadow": "soft"},
                             },
                         ),
+                    ],
+                ),
+                Track(
+                    track_id="card_b", kind="visual", role="overlay", order=2,
+                    clips=[
                         Clip(
                             clip_id="video_b", scene_id="s1", range=TimeRange(start=0, end=dur_v),
                             source={"snapshot_id": vf_sid, "snapshot_digest": vf_fact["digest"], "source_range": {"start": 0, "end": dur_v}},
@@ -694,7 +717,7 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                     ],
                 ),
                 Track(
-                    track_id="badges", kind="visual", role="overlay", order=2,
+                    track_id="badges", kind="visual", role="overlay", order=3,
                     clips=[Clip(
                         clip_id="badges_fg", scene_id="s1", range=TimeRange(start=0, end=dur_v),
                         object=ProgramObject(
@@ -734,7 +757,7 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                     )],
                 ),
                 Track(
-                    track_id="cards", kind="visual", role="overlay", order=1,
+                    track_id="rough", kind="visual", role="overlay", order=1,
                     clips=[
                         Clip(
                             clip_id="rough_video", scene_id="s1", range=TimeRange(start=0, end=dur_l),
@@ -745,6 +768,11 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                                 "frame": {"corner_radius": 22, "shadow": "soft"},
                             },
                         ),
+                    ],
+                ),
+                Track(
+                    track_id="final", kind="visual", role="overlay", order=2,
+                    clips=[
                         Clip(
                             clip_id="final_video", scene_id="s1", range=TimeRange(start=0, end=dur_l),
                             source={"snapshot_id": lf_sid, "snapshot_digest": lf_fact["digest"], "source_range": {"start": 0, "end": dur_l}},
@@ -873,7 +901,7 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                     )],
                 ),
                 Track(
-                    track_id="cards", kind="visual", role="overlay", order=1,
+                    track_id="rough", kind="visual", role="overlay", order=1,
                     clips=[
                         Clip(
                             clip_id="rough_video", scene_id="s1", range=TimeRange(start=0, end=dur_v),
@@ -884,6 +912,11 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                                 "frame": {"corner_radius": 26, "shadow": "soft"},
                             },
                         ),
+                    ],
+                ),
+                Track(
+                    track_id="final", kind="visual", role="overlay", order=2,
+                    clips=[
                         Clip(
                             clip_id="final_video", scene_id="s1", range=TimeRange(start=0, end=dur_v),
                             source={"snapshot_id": vf_sid, "snapshot_digest": vf_fact["digest"], "source_range": {"start": 0, "end": dur_v}},
@@ -1082,7 +1115,8 @@ async def _persist_template_row(
     demo_spec: dict[str, Any],
     template_comp: dict[str, Any],
     files: dict[str, bytes],
-) -> UUID:
+    sample_media: dict[str, Path],
+) -> dict[str, str]:
     async with AsyncSessionLocal() as db:
         owner = await db.scalar(select(User).where(User.email == owner_email))
         if owner is None:
@@ -1103,6 +1137,7 @@ async def _persist_template_row(
 
         existing = await db.scalar(select(CompositionTemplate).where(CompositionTemplate.slug == item["slug"]))
         if existing is not None:
+            existing.owner_id = owner.id
             existing.name = item["name"]
             existing.name_zh = item["name_zh"]
             existing.description = item["description"]
@@ -1132,9 +1167,136 @@ async def _persist_template_row(
                 content_hash=content_hash,
             )
             db.add(row)
+        await db.flush()
+
+        # Ensure a real editable host Project + Conversation + Composition exist for Chat fine-tuning.
+        project_id = uuid5(NAMESPACE, f"master-project:{item['slug']}")
+        project = await db.get(Project, project_id)
+        project_title = f"母版 · {item['code']} {item['name_zh']}"
+        if project is None:
+            project = Project(
+                id=project_id,
+                user_id=owner.id,
+                title=project_title,
+                title_user_edited=True,
+                language="zh",
+                status=ProjectStatus.DRAFT,
+            )
+            db.add(project)
+            await db.flush()
+        else:
+            project.user_id = owner.id
+            project.title = project_title
+
+        conv_id = uuid5(NAMESPACE, f"master-conv:{item['slug']}")
+        conv = await db.get(Conversation, conv_id)
+        if conv is None:
+            conv = Conversation(
+                id=conv_id,
+                user_id=owner.id,
+                project_id=project.id,
+                title=f"{item['code']} · {item['name_zh']}",
+                title_user_edited=True,
+            )
+            db.add(conv)
+            await db.flush()
+
+        # Register real sample media snapshots into this host Project so live preview works immediately.
+        now = datetime.now(timezone.utc)
+        snaps_by_key: dict[str, Any] = {}
+        host_bindings: list[dict[str, Any]] = []
+        for b in item["test_bindings"]:
+            if "media_key" in b:
+                mkey = b["media_key"]
+                if mkey not in snaps_by_key:
+                    mpath = sample_media[mkey]
+                    mkind = "video" if mpath.suffix == ".mp4" else "image"
+                    raw_bytes = mpath.read_bytes()
+                    digest = _sha_bytes(raw_bytes)
+                    storage_key = f"{owner.id}/master-templates/{item['slug']}/{digest[:16]}_{mpath.name}"
+                    mime = mimetypes.guess_type(mpath.name)[0] or ("video/mp4" if mkind == "video" else "image/png")
+                    await storage.save(storage_key, raw_bytes, content_type=mime)
+                    if mkind == "video":
+                        info = _probe_video(mpath)
+                        duration_ticks = info["duration_ticks"]
+                        meta = {
+                            "media": {
+                                "width": info["width"],
+                                "height": info["height"],
+                                "has_audio": info["has_audio"],
+                                "duration_seconds": info["duration_s"],
+                            },
+                            "filename": mpath.name,
+                        }
+                    else:
+                        info = _probe_image(mpath)
+                        duration_ticks = None
+                        meta = {
+                            "media": {"width": info["width"], "height": info["height"]},
+                            "filename": mpath.name,
+                        }
+                    snaps_by_key[mkey] = await register_snapshot(
+                        db,
+                        owner_id=owner.id,
+                        asset=None,
+                        kind=mkind,
+                        storage_key=storage_key,
+                        digest=digest,
+                        duration_ticks=duration_ticks,
+                        meta=meta,
+                        captured_at=now,
+                        identity=uuid5(owner.id, f"master-sample:{item['slug']}:{mkey}"),
+                        origin_project_id=project.id,
+                    )
+                host_bindings.append({"slot": b["slot"], "source_id": str(snaps_by_key[mkey].id)})
+            else:
+                host_bindings.append(dict(b))
+
+        existing_comp_id = row.source_composition_id
+        existing_comp = None
+        if existing_comp_id is not None:
+            existing_comp = await db.get(Composition, existing_comp_id)
+            if existing_comp is None or existing_comp.owner_id != owner.id:
+                existing_comp_id = None
+                existing_comp = None
+
+        req_prefix = f"master:{item['slug']}:{content_hash[:24]}"
+        already_synced_ver = None
+        if existing_comp is not None and existing_comp.current_version_id is not None:
+            head_ver = await db.get(CompositionVersion, existing_comp.current_version_id)
+            if head_ver is not None and (head_ver.request_id or "").startswith(req_prefix):
+                already_synced_ver = head_ver
+
+        if already_synced_ver is not None:
+            row.source_composition_id = existing_comp.id
+            row.source_composition_version_id = already_synced_ver.id
+        else:
+            prev_use_count = int(row.use_count or 0)
+            req_id = req_prefix if existing_comp_id is None else f"{req_prefix}:{str(existing_comp.current_version_id)[:8]}"
+            inst = await instantiate_template_record(
+                db,
+                owner_id=owner.id,
+                project=project,
+                template=row,
+                composition_id=existing_comp_id,
+                name=f"{item['code']} · {item['name_zh']}",
+                slot_bindings=host_bindings,
+                propagate_shared=True,
+                request_id=req_id,
+            )
+            row.use_count = prev_use_count
+            row.source_composition_id = UUID(inst["composition_id"])
+            row.source_composition_version_id = UUID(inst["version_id"])
+
         await db.commit()
         await db.refresh(row)
-        return row.id
+        return {
+            "template_id": str(row.id),
+            "project_id": str(project.id),
+            "conversation_id": str(conv.id),
+            "composition_id": str(row.source_composition_id),
+            "version_id": str(row.source_composition_version_id),
+        }
 
 
 def _copy_fonts_into(media_root: Path, spec: dict[str, Any]) -> None:
@@ -1223,10 +1385,10 @@ async def run(args: argparse.Namespace) -> None:
             **({"duration_sync_slot": resolved_sync} if resolved_sync else {}),
         }
 
-        tpl_id = None
+        persisted: dict[str, str] = {}
         if args.persist:
-            tpl_id = str(
-                await _persist_template_row(args.owner_email, item, blueprint, demo_spec, template_comp, files)
+            persisted = await _persist_template_row(
+                args.owner_email, item, blueprint, demo_spec, template_comp, files, sample_media
             )
 
         # Cross-content instantiation test
@@ -1295,24 +1457,33 @@ async def run(args: argparse.Namespace) -> None:
 
         mp4_path = out_dir / f"{code}_{item['slug']}.mp4"
         frames_dir = out_dir / f"{code}_frames"
-        valid_frames = [min(f, inst_spec["duration_frames"] - 1) for f in item["preview_frames"]]
-        frame_paths = _render_spec_to_mp4_and_frames(
-            render_base, inst_spec, out_dir, mp4_path, valid_frames, frames_dir
-        )
+        frame_paths: list[Path] = []
+        if not args.skip_render:
+            valid_frames = [min(f, inst_spec["duration_frames"] - 1) for f in item["preview_frames"]]
+            frame_paths = _render_spec_to_mp4_and_frames(
+                render_base, inst_spec, out_dir, mp4_path, valid_frames, frames_dir
+            )
 
         summary.append({
             "code": code,
             "slug": item["slug"],
-            "template_id": tpl_id,
+            "template_id": persisted.get("template_id"),
+            "project_id": persisted.get("project_id"),
+            "conversation_id": persisted.get("conversation_id"),
+            "composition_id": persisted.get("composition_id"),
+            "version_id": persisted.get("version_id"),
             "visibility": item["visibility"],
             "aspect": _aspect_label(inst_spec["width"], inst_spec["height"]),
             "slots": len(slots),
             "filled_in_test": len(filled_codes),
             "duration_sync_slot": resolved_sync,
-            "mp4": str(mp4_path),
+            "mp4": str(mp4_path) if not args.skip_render else None,
             "frames": [str(p) for p in frame_paths],
         })
-        print(f"[{code}] OK · {item['slug']} · slots={len(slots)} filled={len(filled_codes)} · mp4={mp4_path.name}")
+        print(
+            f"[{code}] OK · {item['slug']} · slots={len(slots)} filled={len(filled_codes)}"
+            + (f" · proj={persisted.get('project_id')} comp={persisted.get('composition_id')}" if persisted else "")
+        )
 
     (out_dir / "manifest.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -1320,11 +1491,12 @@ async def run(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--persist", action="store_true", help="Upsert S1–S6 into Postgres composition_templates + upload placeholder media.")
+    parser.add_argument("--persist", action="store_true", help="Upsert S1–S6 into Postgres composition_templates + host Projects/Compositions.")
     parser.add_argument("--owner-email", default="xymzhs@gmail.com")
     parser.add_argument("--render-url", default=None)
     parser.add_argument("--render-dir", required=True, help="Output directory for verified MP4s and frame PNGs.")
     parser.add_argument("--only", default=None, help="Comma-separated subset, e.g. S1,S6")
+    parser.add_argument("--skip-render", action="store_true", help="Skip MP4 render (still runs live /audit-program, Zod, audit_template & persistence).")
     asyncio.run(run(parser.parse_args()))
 
 
