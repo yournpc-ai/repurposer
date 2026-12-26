@@ -10,13 +10,13 @@ Studio 经项目会话向 Agent 提交用户意图。Agent 通过原生 Tool Cal
 | 开拍前的代表帧 | Chat 校验回执和可见记录，原生工具取固定素材并渲染单帧，文档随同一终答提交 | app/chat/style_frames.py、app/tools/video/style_frames.py、app/chat/creative_review.py |
 | 创作与观察 | 唯一版本写口、CAS、不可变 CompositionVersion、SourceSnapshot、来源权限与 digest；固定窗口预览和审片 | app/editing、app/chat/editor.py、app/tools/video |
 | 模型 | 统一 ToolLoop 与 Provider 请求，按调用身份记录参数和结果 | app/agents/tool_loop.py、app/providers/llm |
-| 媒体生成 | MediaJob 的报价、预占、领取、原音或图片固定及结算；旁白占位与 Unknown 防重发由 narration_store 管理 | app/pipeline/media_jobs.py、app/tools/video/narration_store.py |
+| 媒体生成 | MediaJob 的报价、预占、单卡 4090 GPU 亲和排队领取（`music-gen`/`voice-gen`）、原音或图片固定及结算；旁白占位与 Unknown 防重发由 narration_store 管理 | app/pipeline/media_jobs.py、app/tools/video/narration_store.py、services/music-gen、services/voice-gen |
 | 正式导出 | ExportJob 固定已观察的版本；使用 Renderer 的条件 PUT，核对结果后提交 Output、费用和原回执 | app/pipeline/export_jobs.py、app/pipeline/rendering.py |
-| 渲染 | 原生作品从固定规格编译 HTML 包，由 CDP 逐帧渲染。FFmpeg 处理四总线，含自定义 TSX 的版本交给隔离 Remotion runner | app/editing/video_spec.py、packages/video-spec、apps/render/src/html-runtime/*、apps/render/src/audio.ts、packages/video-remotion |
+| 渲染 | 原生作品从固定规格编译 HTML 包，由 CDP 逐帧渲染。FFmpeg 处理四总线 v2，含自定义 TSX 的版本交给隔离 Remotion runner | app/editing/video_spec.py、packages/video-spec、apps/render/src/html-runtime/*、apps/render/src/four-bus.ts、apps/render/src/audio.ts、packages/video-remotion |
 | HTML 运行时与动效 | 预览与导出共用清单、来源、消息协议、音频总线及确定性运动、几何和排印函数 | packages/html-runtime-contract、packages/motion-math |
 | 独立后台业务 | 上传素材处理、旁白对齐、社交发布、发布异常邮件、支付告警及 staging 清理 | app/worker.py、app/pipeline、app/distribution、app/platform |
 | 资金与账户 | 账户、LoginSession、用户设置、权限、配置、Wallet 与 CreditTransaction；钱包写入使用原生 Job 幂等键 | app/platform/billing.py、app/platform/routes.py |
-| 模板与 Skill 创作参考 | 一等 `CompositionTemplate`（`composition_templates` 表，与 `SkillVersion` 解耦；脱敏并审核保留含 Wave B 贴纸在内的公开资产、按页聚合 `pages` 与跨页 `source_group`，经原生 `instantiate_template` 工具一键克隆换料成稿）；外部/内置 Skill 固定版本和权限 | app/templates/service.py、app/templates/routes.py、app/skills/templatize.py、app/skills、app/tools/video |
+| 模板与 Skill 创作参考 | 一等 `CompositionTemplate`（`composition_templates` 表，与 `SkillVersion` 解耦；支持 Workbench 原地覆盖发布与 `/assets` 母版工程回跳；脱敏并审核保留含 Wave B 贴纸在内的公开资产、`ProgramObject.template_vars`/`video_slots`、`audio_carrier` 与 `duration_sync_slot`、按页聚合 `pages` 与跨页 `source_group`，经原生 `instantiate_template` 工具一键克隆换料成稿）；外部/内置 Skill 固定版本和权限 | app/templates/service.py、app/templates/routes.py、app/skills/templatize.py、app/skills、app/tools/video |
 | 可观测与排障 | `structlog` 统一 JSON 日志、全链路 `request_id`/`project_id`/`turn_id`/`job_id` 透传、轻量 Turn Trace 私有对象存储归档及一键项目诊断 CLI | app/observability.py、app/providers/llm/turn_trace.py、apps/render/src/server.ts、apps/api/scripts/diagnose_project.py |
 | Studio | 按持久消息与领域 ID 呈现工具、授权和成片。Live Workbench 按版本挂载沙箱 iframe | apps/web/src/components/chat、apps/web/src/components/workbench |
 
@@ -37,11 +37,11 @@ Worker 分别领取 Asset、NarrationAlignment、MediaJob、ExportJob、Publicat
 目录元数据只参与检索。作品内容只记录展开的渲染参数以及经所有者校验的不可变素材引用。
 
 常驻音效包通过 API 目录下的 `uv run python scripts/seed_sfx_library.py manifest.json` 导入。
-省略 manifest 时，导入随库打包的三条 code4fukui CC0 实录（机械开关、金属架、钢盘）。
+省略 manifest 时，默认导入随库打包的 36 条 CC0 实录 Foley（`apps/api/assets/sfx/manifest.json`）。
 manifest 为 JSON 数组，每项的 `file` 相对于 manifest 所在目录。示例条目如下。
 
 ```json
 [{"file":"key.wav","slug":"keyboard_soft","name":"Soft key","name_zh":"轻按键帽","category":"tactile_ui","moods":["crisp"],"energy":"subtle","summary":"Dry single key contact","use_for":["Terminal input"],"avoid":["Room tone"],"license":"CC0-1.0","sync_cue":"energy_peak"}]
 ```
 
-按实际授权填写 `license`、`source_provider`、`source_url` 和 `attribution`。导入器测量解码后的时长、能量峰与门控响度，按原字节计算 SHA-256。同一 slug 可更新标签，替换音频需使用新 slug。选中的实录通过 `insert_audio(sfx_slug=...)` 在现有音效轨上编译。
+按实际授权填写 `license`、`source_provider`、`source_url` 和 `attribution`。导入器测量解码后的时长、能量峰与门控响度，按原字节计算 SHA-256。同一 slug 可更新标签，替换音频需使用新 slug。选中的实录通过 `insert_sfx(sfx_slug=...)`（带 `at_seconds` + `anchor` 自动峰值对齐）在音效轨上编译落轨。

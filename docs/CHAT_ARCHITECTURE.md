@@ -29,10 +29,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    U["一句话发起 / 附链接与素材"] --> E["取证与品牌理解<br/>prepare_video_materials · analyze_brand"]
-    E --> Q{"核心主线/受众有取舍？"}
-    Q -->|是| A["ask_user 带着具体镜头推荐讨论"] --> P
-    Q -->|否| P["试排单张风格帧 + 提交双栏编导稿<br/>左侧极简导读 · 右侧 ScriptFlow + 拍点分镜"]
+    U["一句话发起 / 附链接与素材"] --> E["主动联网检索与取证<br/>search_web · read_web_page · prepare_video_materials"]
+    E --> Q{"核心切口 / 视觉世界 / 声音氛围待定？"}
+    Q -->|是| A["ask_user 带着具体镜头与推荐讨论<br/>（开场宽题拆切口×视觉，定向后再定声画）"] --> P
+    Q -->|否| P["并发试排 5 张关键时刻风格帧 + 提交编导稿<br/>左侧导演情绪阐述 + 3D 分镜轨 · 右侧完整分幕稿"]
     P --> R{"用户反馈"}
     R -->|改方向/改图| P
     R -->|回复「可以」等自然批准| M["同批冻结账本 + 五面一体批量落轨<br/>update_steps 同步推进"]
@@ -41,7 +41,7 @@ flowchart TD
     RV1 -->|硬伤清零| EX["默认自动 export_video() 交付 MP4"]
     RV1 -->|有硬伤/高收益改善| FIX["集中精修 1 轮 → preview() → 二审收敛"] --> EX
     EX --> D["统一 Markdown 内联视频播放器<br/>自然内联「片名详情」与时间点链接"]
-    D -->|续改如「去掉字幕底色」| ED["status=edit 隐藏决策工具<br/>直通 edit_text → 局部预览 → 重导出"]
+    D -->|续改如「去掉字幕底色」| ED["status=edit 隐藏决策工具<br/>直通 set_subtitles / 局部修改 → 局部预览 → 重导出"]
     D -->|任意节点回溯| RW["回溯到此节点（Confirm Undo Dialog）<br/>软标 retracted + 可选切回时间线 + 原文回填"]
 ```
 
@@ -75,17 +75,15 @@ flowchart TD
 
 ## 4. 页面与交互
 
-**工作台首页**　顶部 Tab 栏常驻 Home 键。Workbench Home 支持实时搜索，提供曲库和音色库快捷入口，按「成片与草稿 / 编导稿 / 项目素材」分组。每个 `composition_id` 只列一个作品入口。当前版本有可播 MP4 就打开该文件，否则打开实时草稿。没有作品归属的历史视频按文件单列。音频素材优先显示口播摘录，采集的官网截图可随时查阅。
+**工作台首页**　无活跃 Tab 时打开右侧工作台直达 Workbench Home（不自动劫持单个素材 Tab），顶部 Tab 栏右侧提供 `+` 钮随时切回首页。Workbench Home 支持实时搜索、曲库和音色库快捷入口，按「成片与草稿 / 编导稿 / 项目素材」分组：每个 `composition_id` 只列一个作品入口（当前版本有可播 MP4 打开该文件，否则打开实时草稿），无作品归属的历史视频按文件单列，通用项目文件（音频/视频/图片/网页多图截图/PDF/Markdown/JSON 与代码文本/3D 模型）由 `FilePreviewers` 统一预览并支持引用进对话。
 
-**作品 Tab**　`WorkbenchContext` 按 `movie:<composition_id>` 归并同一作品的链接、交付卡片与会话记录。历史版本、指定的历史导出和带时间的链接固定在目标上。其余 Tab 在工作台刷新时跟随当前版本和该版最新可播导出。查看旧成片时可在原 Tab 切到实时草稿，显式选择实时模式后保留该选择。实时加载失败时在原处重试。
+**作品 Tab**　`WorkbenchContext` 按 `movie:<composition_id>` 归并同一作品的链接、交付卡片与会话记录。历史版本、指定的历史导出和带时间的链接固定在目标上，其余 Tab 在工作台刷新时跟随当前版本和该版最新可播导出。从对话 Markdown 视频卡片封面或时间点链接打开时自动起播（`autoPlay` 不持久化进 `sessionStorage`）。查看旧成片时可在原 Tab 切到实时草稿，显式选择实时模式后保留该选择；实时加载失败时在原处重试。
 
-`MovieArtifactView` 只切换 `Mp4MovieStage` 和 `LiveDraftMovieStage` 两种播放源。两者共用标题与规格、分镜、数字分幕节拍带、逐字稿和引用。分镜按版本读取，有同版成片时附上 `output_id` 取得词级时间。未导出的草稿可按实时人声音轨的内容哈希匹配素材词轴，依照源区间、片内起点和播放速率换算时间。缺少可靠词轴时只显示分幕信息。旁白、配乐和音效使用真实电平与 `storyboard.audio_windows`。点选和框选把像素坐标送入 Composer 并提示引用成功。下载和公开分享绑定所选版本的成片，尚未导出时可请求导出。
+`MovieArtifactView` 以稳定的 `artifact.key` 挂载，在 `Mp4MovieStage` 和 `LiveDraftMovieStage` 两种播放源间无缝切换（AI 改版后不卸载且保持展开态）。默认收起态提供纯净全宽看片、静音、可点击时间戳引用与统一「框选」入口；按需展开进入「人话文稿（`HumanScriptPanel`）+ 只读故事×情绪节奏带（`RhythmXRayStrip`）」（桌面横屏上下双层可拖中缝，9:16 竖屏左右分栏，无口播纯视觉片自动隐藏文稿列）。分镜按版本读取，词级时间优先采用校对后 `Timeline.subtitles`（`SubtitleWord`），缺省时回落成片词轴或实时草稿口播词轴；底部节奏带按多段 `music_clips` 拼接情绪能量曲线、留白窗与音效钉。画面单击定锚/拖拽拉框、文稿拖选词句（严格半开区间匹配防错位）、节奏带横拖选段与双击分场共用统一浮层批注框（内嵌语音口述与区间试播，回车攒单进 Composer、⌘↵ 直发，静默注入多模态上下文快照进 `mention.quote`）。播放器顶栏支持一键「存为模板 / 覆盖发布模板」（`PublishTemplateDialog`），下载和公开分享绑定所选版本的成片。
 
 **编导稿 Tab**　各版编导稿共用一个位置，可从首页「编导稿」分组或历史消息切换。`MarkdownArtifactView` 与聊天 `AssistantText` 共用 `Streamdown` + `@streamdown/mermaid`（按需懒加载）渲染标准 GFM Markdown 与 Mermaid 流程图，无自研流程图解析器。
 
 左侧 Sidebar 采用 Antigravity 风格分组（`Running` / `Idle` + `Show N More` / `Show Less`，无底部「查看全部项目」），会话项右侧保持极简克制：仅在真正运行中（`working` 动效点）或卡在阻塞式问答/授权（`awaiting_input` 问号与提示点）时展示状态图标，其余静止会话统一安静显示相对时间；非激活会话后台更新时以信号蓝未读点替代相对时间（二者互斥），切走正在运行的会话时经 `handoffConversationBusy` 无缝交接给服务端状态轮询，不掉回 `Idle`。用户上传图片在消息气泡上方右对齐呈紧凑横向缩略图，点击查看原图；新建会话无骨架屏闪烁，长用户气泡首屏直出折叠态不跳动。
-
-「旁白与画面」按实际剪辑时间跳转。旁白取该段录音原文或已有分段文字，画面优先使用工程描述，缺失时可展示该版所用编导稿的画面构思。无法确定来源时省略相应内容。这里只帮助用户读片，不产生审片结论、审批动作或额外模型调用。
 
 对话里单行状态摘要过长时以省略号收尾，时长和展开入口始终可见。步骤卡与状态行共用上下留白，移动端同步缩减。
 
@@ -109,7 +107,7 @@ flowchart TD
 
 **改稿交付**　待审整稿只讨论时，可直接文字回复说明意见或经 `record_creative_decision` 标明局部认可与修改项。改稿须通过非终结工具 `submit_proposal` 提交完整文档，正文中 `current` 只在同一条消息创建新块时解析。工具循环在回复与收尾路径检查交付；漏稿、伪目标或原文仅改空白时先反馈纠正，未通过的链接不进入直播或手记。独立更换附帧遵守原风格帧合同。补交仍失败要明示，旧稿保留为修订依据，不能据此确认新版。回看按文档 ID 打开，缺失时关闭侧栏并提示。
 
-**风格帧随 Turn 交付**　`render_style_frame` 仅在开工前试排，同轮最多三张不同的成功候选，默认展示一张。`intent` 用不超过 120 字的单行短标题，回执同时返回 `markdown_embed`（`![图注](#workbench:frame/<snapshot_id>)`）。提案通过 `submit_proposal(document, frame_ids, review_scope, awaiting_approval=true)` 附本轮成功回执，style 附镜头构想，script 附完整稿，随后在正文自然位置内联嵌入并邀请拍板，未内联时 TurnView 在正文后兜底显示原比例图片。用户在原 Chat 直接提改图意见，历史 `proposal_frame` 只供参考。
+**风格帧随 Turn 交付**　`render_style_frames(width, height, style?, subtitle_style?, frames=[1..6])` 仅在开工前试排，单次调用并发生成全片 5 个关键时刻的风格帧（局部重绘只传受影响的 1–2 帧），支持同源 L1 字幕预览（`subtitle_lines`/`subtitle_style`）且画布四角默认保持纯净留白。`intent` 用不超过 120 字的单行短标题，回执同时返回 `markdown_embed`（`![图注](#workbench:frame/<snapshot_id>)`）。提案通过 `submit_proposal(document, frame_ids, review_scope, awaiting_approval=true)` 附本轮成功回执，style 附镜头构想，script 附完整稿，随后在正文自然位置连续内联嵌入多帧（前端自动聚合为 3D CoverFlow 导演分镜轨）并邀请拍板，未内联时 TurnView 在正文后兜底显示原比例图片。用户在原 Chat 直接提改图意见，历史 `proposal_frame` 只供参考。
 
 原图经项目鉴权的 `GET /api/v1/chat/projects/{project_id}/style-frames/{snapshot_id}` 读出。确认时核对附图归属和文件完整性。加载失败可重试，渲染失败可以继续讨论。失效图、旧链接及局部认可都不能批准当前制作。
 
@@ -126,13 +124,13 @@ flowchart TD
 
 每轮按用户消息、工作手记、交付、回复顺序渲染。opening 入库即显示 Thinking 并开始计时。纯文字直答开始展示时直接移除 Thinking（不留空壳 Worked）。有工具调用的大 Turn 直播中 Steps 位于完成项下方、活跃行上方，且末尾总保留活跃状态行或 Thinking；整轮最终回复或 `ask_user` 落定时，才将整份工作手记用 460ms 网格折叠动画收进 Worked。展开后先读 Steps 摘要，再读原顺序的手记与回执。
 
-每条工具状态行按自己的 `action_run.started_at_ms` 从零计时。同一行更新文案、重连或刷新时沿用该行起点，结束后显示该行的 `elapsed_ms`。两行之间的临时 Thinking 只显示文字。折叠后的 Worked 显示整轮的 `work.elapsed_ms`。
+每条工具状态行按自己的 `action_run.started_at_ms` 从零计时（`formatElapsed` 跟随界面语言输出 `1m 0s` / `1分 0秒`）。同一行更新文案、重连或刷新时沿用该行起点，结束后显示该行的 `elapsed_ms`。两行之间的临时 Thinking 只显示文字。折叠后的 Worked 显示整轮的 `work.elapsed_ms`。
 
 直播中的 WorkFold 保留首句、问题引言和创作判断，中英文常规动作预告按措辞保守收起。TurnView 和 SSE 保留全部原文，展开 Worked 可回看。
 
-`ask_user` 有两种交互，沿用同一 QuestionDock。只有显式 `inline=true` 的中途确认和费用确认沿原轮继续。等待时工作区只显示提问状态，题面在 QuestionDock。答完原位切换到思考，新内容到达后问答折叠为可展开的记录，不生成右侧 QA。主题 slot 不决定轮次。`inline=false` 或省略时，以 framing 收尾并显示 QuestionDock（移动端在 QuestionDock 展开期间收起底部输入框避免挤压，折叠或提交后恢复；桌面端保持 QuestionDock 与输入框上下并存）；问题项支持多态 `input_kind: "choice" | "upload"`——选项附带 `audio_ref`（音乐或音色）时由服务端鉴权注水 `audio: {kind, id, url, duration_seconds}` 在选项行内单活试听拍板，而 `input_kind="upload"` 在 `QuestionDock` / `DecisionCard` 中渲染 AffectUI Clean `Dropzone`（切页保活已上传文件列表），用户直接批量上传素材后随问答一并提交为项目 `Asset` 并自动注入新开场轮的 `attachments`。只有结束原轮的问答在提交后新开一轮，以 AnsweredQuestion 开始。inline=true 和付费确认的答案写入原轮 inline_ask 并继续执行。积分授权走现有报价与结算流程。完成的 final 回复和轮末 framing 消息在流式结束后渲染 MessageActionBar，轮内提问不单独显示操作栏。AssistantText 负责流式 Markdown、表格横滚与无边框强调色轻量工作台链接（历史 `#workbench:storyboard/<vid>` 链接自动归一路由到统一视频详情视图；`#workbench:document/<id>` 路由到右侧 `<MarkdownArtifactView>` 审阅编导脚本与分镜方案）。当 `answer` 携带 `document` 时，服务端将其持久化为 `Message.blocks` 内的 `director_script` 块并将正文里的 `#workbench:document/current` 重写为确切 `doc_id`（缺链接时自动补全），同时在多轮历史回灌给模型；前端无额外卡片或多余按钮，仅由无 UI 同步组件注册文档并在桌面端新回合自动于右侧滑开 `<MarkdownArtifactView>` 审阅栏，用户通过正文行内蓝字文档链接随时重开并在对话中自然回复拍板或提修改意见。
+`ask_user` 有两种交互，沿用同一 QuestionDock。只有显式 `inline=true` 的中途确认和费用确认沿原轮继续（Cloud 与 Desktop CLI `cli:agy` 均支持同源 `inline=true` 续跑）。等待时工作区只显示提问状态，题面在 QuestionDock。答完原位切换到思考，新内容到达后问答折叠为可展开的记录，不生成右侧 QA。主题 slot 不决定轮次。`inline=false` 或省略时，以 framing 收尾并显示 QuestionDock（移动端在 QuestionDock 展开期间收起底部输入框避免挤压，折叠或提交后恢复；桌面端保持 QuestionDock 与输入框上下并存）；问题项支持多态 `input_kind: "choice" | "upload" | "music" | "voice"`——选曲与选声线隔离为独立 `music` / `voice` 波形项（严禁向普通 `choice` 混塞 `audio_ref`；选曲通常由 2–3 首现成曲库试听 +「定制原创配乐（正式制作时消耗额外生成积分）」+「无配乐」组成 3–5 项；选声线将 2–3 条反差鲜明的声线示例与「无旁白」合并为 3–4 项，前端自动在末尾补上原生编号「用我自己的声音」行，点击即内联展开 `VoiceCloneRecorderCard`；服务端统一鉴权注水直连 TOS 或 `/api/v1/voices/{id}/audio` 的 `audio: {kind, id, url, start_seconds, duration_seconds, peaks}` 渲染 48 柱可拖拽波形单活试听），而 `input_kind="upload"` 在 `QuestionDock` / `DecisionCard` 中渲染 AffectUI Clean `Dropzone`（切页保活已上传文件列表），用户直接批量上传素材后随问答一并提交为项目 `Asset` 并自动注入新开场轮的 `attachments`。只有结束原轮的问答在提交后新开一轮，以 AnsweredQuestion 开始。inline=true 和付费确认的答案写入原轮 inline_ask 并继续执行。积分授权走现有报价与结算流程。完成的 final 回复和轮末 framing 消息在流式结束后渲染 MessageActionBar，轮内提问不单独显示操作栏。AssistantText 负责流式 Markdown、表格横滚与无边框强调色轻量工作台链接（历史 `#workbench:storyboard/<vid>` 链接自动归一路由到统一视频详情视图；`#workbench:document/<id>` 路由到右侧 `<MarkdownArtifactView>` 审阅编导脚本与分镜方案）。当 `answer` 携带 `document` 时，服务端将其持久化为 `Message.blocks` 内的 `director_script` 块并将正文里的 `#workbench:document/current` 重写为确切 `doc_id`（缺链接时自动补全），同时在多轮历史回灌给模型；前端无额外卡片或多余按钮，仅由无 UI 同步组件注册文档并在桌面端新回合自动于右侧滑开 `<MarkdownArtifactView>` 审阅栏，用户通过正文行内蓝字文档链接随时重开并在对话中自然回复拍板或提修改意见。
 
-ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿用 MentionEditor 与 Home 共享的 Composer 原语。Home 画廊在 Composer 底栏挂载参考片或模板芯片，按[样片预填规则](RECIPES.md)填入可编辑的起手话。「拍同款」随首条消息附上可供 `probe_reference_video` 读取的视频，「套用模板」保留已上传素材并传递模板标识。模型选择器底部通过 `/api/v1/catalog/composer-models` 返回的 `output_credits_per_million`（经 `credits_for_usd` 与单一环境变量 `CREDITS_COST_MULTIPLIER` 统一换算）展示每百万输出 token 的积分成本。
+ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿用 MentionEditor 与 Home 共享的 Composer 原语。每条会话独立持久化各自的 `chat_model` 与 `reasoning_effort`（后端随会话历史返回最近一次用户轮次模型偏好，切换会话时精准还原，避免多会话并发测试时被最后一次全局模型选择覆盖）。Home 画廊在 Composer 底栏挂载参考片或模板芯片，按[样片预填规则](RECIPES.md)填入可编辑的起手话。「拍同款」随首条消息附上可供 `probe_reference_video` 读取的视频，「套用模板」保留已上传素材并传递模板标识。模型选择器底部通过 `/api/v1/catalog/composer-models` 返回的 `output_credits_per_million`（经 `credits_for_usd` 与单一环境变量 `CREDITS_COST_MULTIPLIER` 统一换算）展示每百万输出 token 的积分成本。
 
 流式正文直接交给 `AssistantText` 的 `Streamdown` 原生词/字级 `blurIn`（150ms `ease-out`，零额外前端打字机定时器），未写完的 Markdown 链接目标在流式期间静默隐藏；整块到达的手记与结轮回复以同款纯 GPU `blurIn` 级联入场直出，不阻塞 `StepsPlanCard`、`QuestionDock` 或操作栏。长用户消息气泡超过 152px 时自动折叠并经 `mask-image` 渐隐配下方独立 `More` 行，点击在 `max-height` 与完整高度间切换。协议使用 Unicode 码点，`data-visible-chars` 如实上报当前可见字符数以支撑 Stop 截断，历史和减少动态效果模式不重播入场动效。
 

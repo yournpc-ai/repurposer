@@ -132,15 +132,21 @@ FlowView、ResultsCanvas 和多 Output 画廊的视觉规则已随默认入口�
 
 ## 现有素材、风格帧、工作台与成片检视面
 
-[风格帧](../apps/web/src/components/chat/video/StyleFrames.tsx)与成片卡片统一走 Markdown 内联协议（`![图注/片名](#workbench:frame|output/<id>)`）：模型可在正文最自然位置原位嵌入，前端 `AssistantText` 按块切分并渲染，未内联时由 `TurnView` 兜底展示且自动去重。风格帧按原比例居中、点图进灯箱，图注仅显示单行短标题 `frame.intent`（≤120 字）。联合呈稿在桌面自动打开右侧编导稿 Tab（同类型原地去重），手机按正文链接打开；重载历史只注册文档，不自动展开。左侧项目树采用 `Running` / `Idle` + `Show N More` / `Show Less` 分组（无底部「查看全部项目」），右侧工作台默认展示 **Workbench Home** 分类索引首页。
+[风格帧](../apps/web/src/components/chat/video/StyleFrames.tsx)与成片卡片统一走 Markdown 内联协议（`![图注/片名](#workbench:frame|output/<id>)`）：模型可在正文最自然位置原位嵌入，前端 `AssistantText` 按块切分并渲染，未内联时由 `TurnView` 兜底展示且自动去重。风格帧按原比例居中、点图进 `MediaLightbox` 灯箱，图注仅显示单行短标题 `frame.intent`（≤120 字）。联合呈稿在桌面自动打开右侧编导稿 Tab（同类型原地去重），手机按正文链接打开；重载历史只注册文档，不自动展开。左侧项目树采用 `Running` / `Idle` + `Show N More` / `Show Less` 分组（无底部「查看全部项目」）；右侧工作台无活跃 Tab 时点击开关直达 **Workbench Home** 分类索引首页（成片与草稿 / 编导稿 / 项目素材 + 曲库/音色库入口），通用资产由 [FilePreviewers.tsx](../apps/web/src/components/workbench/FilePreviewers.tsx) 承接图片、网页截图、视频、音频、PDF、Markdown、代码文本与 3D 模型预览。Desktop 顶栏右侧空白区（Tab 与 `+` 到积分胶囊之间）保持 `-webkit-app-region: drag`，仅单个 Tab 胶囊、`+` 钮与右侧操作组标记 `desktop-no-drag`。
 
-素材卡以 media/divider/transcript 共用 rounded-lg border-subtle，medialess 不造空槽；StageSkin 底缘3px、cue/停顿/播放针与真实源时间一致，点击只 seek 不自动发声；overlay 时隐藏不可靠时间皮、恢复原文回归。成片NLE轴是检视面：34px视频道、22px连续字幕道、26px修饰道，字幕块不塞残字；NLE_AXIS_PX=116 与 graph_store 镜像、port base/lanes/handles 同批。L0结构常驻、L1唯一HoverChip portal/overlay-surface且不遮挡、L2既有inspector；空间不足用折叠点击，不用hover藏结构。血缘只cross-highlight，视频边锚视频道中心，不新建子元素边。
+聊天里的 `OutputDeliveryCard` 展示真实封面，保留视频比例与竖屏高度上限，片名与时长各出现一次，封面无浮动操作按钮或外部框选。桌面点击封面直接打开右侧唯一作品舞台并自动起播（`autoPlay: true`，持久化到 `sessionStorage` 前自动剥离），移动端在正文内联播放。成片点评链接 `#workbench:output/<id>?t=14` 与草稿点评链接 `#workbench:version/<vid>?t=14` 均在同一作品 Tab（`movie:<composition_id>`）内定位并自动起播。
 
-聊天里的 `OutputDeliveryCard` 展示真实封面，保留视频比例和竖屏高度上限。片名与时长各出现一次。点击封面支持正文原地直接播放 MP4，右上角工作台按钮按 `output_id` 打开右侧唯一作品舞台（并收起正文内联播放避免双音轨叠播）。成片点评使用 `#workbench:output/<id>?t=14`，草稿点评使用 `#workbench:version/<vid>?t=14`。两者与历史分镜链接都在同一个作品 Tab 内跳转。
+**LiveBench v2 两态审片工作台（`MovieArtifactView`）**：按版本无缝切换 `Mp4MovieStage` 与 `LiveDraftMovieStage`（以 `artifact.key` 稳定挂载，AI 改版不重挂载、不打断展开态），仅在查看旧成片时提示「有更新草稿」并提供「切到实时草稿」原位切换，实时预览失败保留重试入口，下载与公开分享绑定同版成片。
+- **默认收起态（纯净看片）**：画面全宽展示；播控栏（`MediaTransportBar`）精简为播放/暂停、可点击引用的时间戳、带切点刻度的进度条、展开文稿与节奏详情钮（`Layers`）、静音（MP4 与 Live Draft 四总线 `FourBusWebAudio.setMuted` 对称）与单一「框选」钮（`Scan`；已合并旧 `Crosshair` 双按钮，支持在视频上直接单击定锚或拖拽拉框，四角取景器 + 暗遮罩 + 单元素聚光掏空）。
+- **展开态（「人话版时间轴」+ 只读节奏 X 光带）**：桌面端 `420ms`（`--aui-ease`）联动推宽右侧工作台并自动收起左侧边栏，收起时自动还原（遵守 `prefers-reduced-motion`）。已彻底移除旧分幕数字节拍带、三路音频电平卡、3 层阶梯动效、◆ 关键帧、假跳动 VU 表、此刻生效调试卡与手绘曲线。
+  - **9:16 竖屏**：左右分栏——左全高「人话文稿（`HumanScriptPanel`）+ 紧凑节奏带（`RhythmXRayStrip`）」，右全高贴合比例监看器。
+  - **16:9 横屏**：上下双层（默认约 `50% / 50%` 可拖拽中缝调高）——上区左 `flex-1` 人话文稿 + 右紧凑贴合监看器（约 `45%` 宽、`320–480px`，消除上下大黑边），下区全宽舒展态 `RhythmXRayStrip`（顶部时间刻度尺 + 纵向参考线 + 故事分场条 + 自适应撑满的只读声音/情绪能量曲线、留白窗与音效钉；放大溢出时常显水平滚动条 `thin-scroll`）。
+  - **纯视觉无口播视频**：自动隐藏文稿列，全宽给画面与节奏带；**移动端**：上方紧凑节奏带 + 下方文稿抽屉（支持「划句」两步点选与长按起选）。
+- **统一浮层批注框与多模态上下文快照（`RegionNotePopover`）**：画面点选/框选、文稿拖选词句（点词采用半开区间 `findActiveWordIndex` + 词内 `+5ms` 定位防错位，已移除行内场景标签与段落批注钮）、节奏带横拖选段与双击分场共用同一套 Portal 到 `document.body` 的防裁切浮层批注框——内嵌 0 积分语音口述麦克风（`VoiceDictationControl`，Esc 优先取消录音 `.ui-vr-pill`）、时间段 `▶` 试播、回车攒入 Composer（支持多处叠加）与 `⌘↵` 直发，并静默打包结构化多模态快照（`[time=... | scene=... | music=... | energy=...]`）至 `mention.quote`。
+- **渐进式 Spotlight Tour（`Tour`）**：首次进视频触发 3 步引导（`框选` → `展开文稿与节奏详情` → `存为模板`）；首次展开详情触发 2 步引导（`逐字文稿` → `故事 × 情绪带`，纯视觉片自动仅展示节奏带），经 `tourVersionOf` 按文案哈希自动控版。
+- **一键存为模板（`PublishTemplateDialog.tsx`）**：播放器顶栏按关联状态切换「存为模板 / 覆盖发布模板」，弹窗严格采用 AffectUI Clean `Dialog`（`width={520}` + 原生 `footer` 槽位）、原生 `TextField` / `TextArea` / 全宽 `SegmentedControl fullWidth` / `Checkbox` / `Select`，按中英文标题自动预填对应名称框，并将时长同步槽与 Slug 收拢进可折叠高级区，遵守单色语义 token 规范。
 
-Workbench Home 每部作品只列一行，Tab 标题优先用作品名。`MovieArtifactView` 按版本切换 MP4 和实时预览。仅在查看旧成片时提示「有更新草稿」，点击「切到实时草稿」原位切换。两个舞台保留点选（`Crosshair`）和框选（`Scan`），选区提示在指针进入时让出画面。分幕节拍、三路声音可视化、带时间的逐字稿和点词引用共用同一套控件。下载和分享只使用同版文件。实时预览失败时保留重试入口。
-
-独立查看器使用共用 `MediaLightbox`。播放、翻页、缩略导航、下载、局部选择、引用此素材与继续修改都针对当前 Output；局部选择暂停当前帧，选区外使用暗化 mask，选区框/角点与实时源像素尺寸可见；「引用选区」把源像素/归一化坐标与毫秒媒体时间送入 dock 的 output chip 和本次消息，删除 chip 即删除全部选区草稿；「引用此素材」始终指认整个 Output。不再使用消息行局部 MediaLightbox 或 44px 文件胶囊。分镜审阅阶段不展示作品动态预览，也不进入成片查看器。新 Composition 预览走 VIDEO_PROJECT §10，现有面剩余验收归 VERIFICATION §5.4/§5.7。
+独立查看器 `MediaLightbox` 现聚焦风格帧与图片资产原图灯箱查看，保留缩放、翻页、下载、局部框选与「引用选区 / 引用此素材」进 Composer；不再保留历史消息行成片画布或 44px 文件胶囊。
 
 ## 11. 营销面视觉语言：莫兰迪矿物日蚀与黑白灰 UI（Landing V2）
 

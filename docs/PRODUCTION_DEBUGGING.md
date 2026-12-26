@@ -125,11 +125,11 @@ ssh sabma "docker inspect repurposer-api-1 --format \"{{range .Config.Env}}{{pri
 ssh sabma "docker exec repurposer-render-1 node -e \"fetch('http://127.0.0.1:3001/health').then(r=>r.text()).then(console.log)\""
 ```
 
-检查 `music-gen` GPU Sidecar（内网 `http://music-gen:8001`）与 RTX 4090 状态：
+检查 `music-gen`（`http://music-gen:8001`）与 `voice-gen`（`http://voice-gen:8002`）GPU Sidecar 及 RTX 4090 状态（注：`sabma` Docker Desktop WSL2 总内存约 15.54 GiB，两容器依赖按需加载 + 300s 空闲卸载 + 智能显存水位互逐，勿同时常驻 CPU 内存）：
 
 ```bash
-ssh sabma "docker exec repurposer-api-1 python -c \"import urllib.request; print(urllib.request.urlopen('http://music-gen:8001/health', timeout=5).read().decode())\""
-ssh sabma "nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader"
+ssh sabma "docker exec repurposer-api-1 python -c \"import urllib.request; [print(u, urllib.request.urlopen(u, timeout=5).read().decode()) for u in ('http://music-gen:8001/health', 'http://voice-gen:8002/health')]\""
+ssh sabma "nvidia-smi --query-gpu=name,memory.used,memory.free,memory.total --format=csv,noheader"
 ```
 
 检查 `worker` 内 Chromium 与 Playwright 运行态：
@@ -216,7 +216,7 @@ ssh sabma "cd C:\Users\xym\repurposer && git status -s && git fetch origin main 
 | `apps/api/` | 重建并重启 `api`、`worker` |
 | `apps/web/` | 重建并重启 `web` |
 | `apps/render/` 或 `packages/` | 重建并重启 `render`（如影响前端也同时重建 `web`） |
-| `services/music-gen/` | 按 GPU Overlay 构建并拉起 `music-gen`（注意保留 `docker-compose.override.yml`：`docker compose -f docker-compose.yml -f docker-compose.override.yml -f services/music-gen/docker-compose.gpu.yml up -d --pull never --no-deps music-gen`） |
+| `services/music-gen/` 或 `services/voice-gen/` | 按 GPU Overlay 构建并拉起对应 GPU Sidecar（务必带 `docker-compose.override.yml` 与 `--pull never`：`docker compose -f docker-compose.yml -f docker-compose.override.yml -f services/music-gen/docker-compose.gpu.yml up -d --pull never --no-deps music-gen voice-gen`） |
 | `deploy/gateway.conf` 或 `docker-compose.override.yml` | 重建 `gateway`，且**必须同时 `--force-recreate cloudflared`**（因其共享 `gateway` 网络命名空间） |
 
 ### 8.2 标准滚动更新命令
@@ -241,7 +241,7 @@ ssh sabma "cd C:\Users\xym\repurposer && docker compose build gateway && docker 
 
 ### 8.3 部署后验收顺序
 
-1. `docker compose ps` 确认全部 7 个容器（`db` / `api` / `worker` / `render` / `web` / `gateway` / `cloudflared`）均为 Up / healthy。
+1. `docker compose ps` 确认 7 个基础容器（`db` / `api` / `worker` / `render` / `web` / `gateway` / `cloudflared`）及 2 个 GPU Sidecar（`music-gen` / `voice-gen`）均为 Up / healthy。
 2. 如有 `render` 更新，检查 `render` 启动日志出现 `chrome_pool_ready`、`GET /health` 返回 `{"status":"ok"}`，以及 `POST /audit-program` 真 Chrome 冒烟返回 `200`。
 3. 检查 `api` 启动日志确认 `Application startup complete.` 且无异常报错（留意 `MINIMAX_MODEL` / `MINIMAX_BASE_URL` / `alembic` 版本）。
 4. 本机公网实测：

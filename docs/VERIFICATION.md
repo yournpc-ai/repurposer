@@ -131,7 +131,7 @@ uv run python scripts/inspect_model_trace.py --id <project/conversation/turn/mod
 | Skill 蓝图、槽位预览、包安全与内置技能 | `test/unit/test_skills_and_packages.py` / `test/chat_origin/test_chat_blueprints_and_slot_promo.py` | 真实多幕复用与浏览器槽位预览 |
 | 付费授权、导出/停止竞态、交付与产物探针 | `test/chat_origin/test_chat_delivery_and_media_races.py` / `test/chat_origin/test_export_stop_races.py` / `test/unit/test_previews_and_probes.py` | 明确授权的制作与 worker 恢复 |
 | Composition CAS 写口、存储与作业删锁 | `test/infra/test_compositions_store.py` / `test/infra/test_storage_and_exports.py` / `test/infra/test_projects_and_jobs.py` / `test/infra/test_account_settings.py` | 真实并发写入、对象存储与发布回执 |
-| 网页采集、SSRF 策略、品牌就绪度与 Provider 协议 | `test/unit/test_web_capture.py` / `test/unit/test_website_readiness.py` / `test/unit/test_provider_protocol.py` / `test/unit/test_chat_turn_policy.py` | `inspect_model_trace.py` 与真实采集取证 |
+| 网页采集、路由探索、SSRF 策略、品牌就绪度与 Provider 协议 | `test/unit/test_web_capture.py` / `test/unit/test_web_route_exploration.py` / `test/unit/test_website_readiness.py` / `test/unit/test_provider_protocol.py` / `test/unit/test_chat_turn_policy.py` | `inspect_model_trace.py` 与真实采集取证 |
 | 前端 Studio 交互、渲染器与 EN↔ZH 翻译一致 | `apps/web/src/**/*.test.*`（含 `src/lib/i18n/parity.test.ts`） / `apps/render/src/**/*.test.ts` | 真实浏览器交互与 1080p 动态视听 |
 
 ## 3. Job 与费用
@@ -174,13 +174,13 @@ Canonical：CHAT_ARCHITECTURE §3–4，ADR-102/113。
 
 核对确切预览、ExportJob 所钉版本、Renderer 生成的 MP4、Output 字节摘要、Agent 审阅及交付消息。实际播放与下载在 Chrome 硬刷新后分别检查。多版本、多用户与恢复使用原 Job 和消息身份。
 
-### 5.4 素材卡、Transcript 与精确编辑边界
+### 5.4 工作台审片、文稿词轴与精确编辑边界
 
-Canonical：ADR-113/115、UI_GUIDELINES、VIDEO_EDITOR。源 transcript/extracted_text 与 edited_transcript overlay 分开，words/timestamps 不可变；cues 只读派生；资产 GET/PUT transcript 零 run/积分，无 graph JSON 双写，不冒充 ASR 时间戳。
+Canonical：ADR-113/115、UI_GUIDELINES、CHAT_ARCHITECTURE、VIDEO_EDITOR。源 transcript/extracted_text 与 edited_transcript overlay 分开，words/timestamps 不可变；`Timeline.subtitles` 校对词轴优先驱动 LiveBench v2 文稿定位（Live Draft 兜底口播词轴），资产 GET/PUT transcript 零 run/积分，无 graph JSON 双写，不冒充 ASR 时间戳。
 
-待验：StageSkin/视频轴/cue seek/cross-highlight 与真实源区间一致，overlay 时隐藏不可靠时间皮，恢复原文后回归；NLE_AXIS_PX=116 与镜像常数、26px modifier lane、port/handles 同步；不同旧尺寸与现有布局不溢出，深浅主题、medialess/粘贴资产诚实，L0 常驻/L1 HoverChip/L2 inspector 不藏结构。刷新后 overlay 与时间轴/锚一致。初始 fixture 的 48 cues/5:40 badge、2:59–3:45 clip 与六字幕块只是可替换的具体检视样例，不要求保留某个事故项目。
+已落地单测覆盖（`SemanticTimelineDrawer.test.tsx` / `WorkbenchPane.test.tsx` / `LiveRuntimeIframePlayer.test.tsx` / `PublishTemplateDialog.test.tsx` / `test_workbench_transcript_and_music_arc.py`）：半开区间点词跳播无错位、拖选词句与横拖节奏带直弹统一浮层批注框（含静默多模态上下文快照）、对话 Markdown 视频与时点链接自动起播、AI 改版期间展开态不卸载收起、9:16 竖屏与 16:9 横屏展开比例、Desktop 顶栏空白区拖拽、3+2 渐进式 Spotlight Tour 及 AffectUI Clean 模板发布弹窗。
 
-未实施：edited-transcript 驱动 re-cut、overlay 进入 Operation Model、粘贴估算词轴、drag-select、modifier-lane 内容面/port、竖屏折叠；无新批准不扩首批范围。
+待真机端到端复验：9:16 真人口播与 16:9 横屏成片在浏览器/Desktop 内的语音口述批注、长片放大横向常显滚动条、多段配乐能量曲线与移动端「划句」触控体验。旧结果画布时代的 `StageSkin / NLE_AXIS_PX / modifier-lane` 已退役删除，不再纳入验收。
 
 ### 5.5 消息数组、Checkpoint 与 Candidate Surface
 

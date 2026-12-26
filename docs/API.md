@@ -269,7 +269,7 @@ POST /api/v1/projects/{project_id}/compositions/{version_id}/runtime-bundle
 GET /api/v1/projects/{project_id}/compositions/{version_id}/runtime-bundle/{token}/{asset_path}
 ```
 
-The owner-scoped workbench returns `compositions[].versions[]`. Each version carries its immutable `version_id`, `content_digest` and `supports_html_runtime`. Studio uses Live playback when supported. Versions containing custom TSX use the storyboard preview.
+The owner-scoped workbench returns `compositions[].versions[]` and linked `templates[]`. Each version carries its immutable `version_id`, `content_digest`, `supports_html_runtime`, and `video_clip_ids` (used by Workbench `Save as template` / `Overwrite template` duration-sync selection). Studio uses Live playback when supported. Versions containing custom TSX use the storyboard preview.
 
 The authenticated POST takes the selected **version ID** and no request body. It compiles fixed media and returns 201 with `entry_url`, `manifest` and `audio_events`. The manifest provenance pins the composition ID, version ID, content digest and runtime digest. A missing or unowned version returns 404. An incompatible version or missing fixed media returns 422.
 
@@ -287,8 +287,8 @@ GET  /api/v1/templates/{template_id}/slot-preview?locale=zh|en
 GET  /api/v1/templates/{template_id}/slot-preview/media
 ```
 
-- `POST /api/v1/templates` accepts `composition_version_id`, optional metadata (`name`, `name_zh`, `description`, `category`, `slug`, `poster_url`, `preview_video_url`), `visibility` (`"private"` | `"public"`), and `include_public_sample_copy` (default `false`; only applied when `visibility="public"`). It audits, redacts, retains public Wave B decorative stickers, rewrites `ProgramObject` inline asset UUIDs, groups slots by spread into `pages` and cross-spread `source_group`s, and stores a single-source `template_composition`.
-- `GET /api/v1/templates/{template_id}` returns template summary plus `context` (page-grouped slot inventory and optional public `sample_text`).
+- `POST /api/v1/templates` accepts `composition_version_id`, optional `template_id` (to overwrite an existing owned template in place), optional metadata (`name`, `name_zh`, `description`, `category`, `slug`, `poster_url`, `preview_video_url`), optional `duration_sync_slot` (auto-sync instantiated timeline duration to a video slot; pass `""` on overwrite to clear), `visibility` (`"private"` | `"public"`), and `include_public_sample_copy` (default `false`; only applied when `visibility="public"`). When overwriting via `template_id` (or matching existing `slug`), omitted `visibility`, `duration_sync_slot`, and `include_public_sample_copy` preserve the template's previous settings. It audits, redacts, retains public Wave B decorative stickers, rewrites `ProgramObject` inline asset UUIDs (preserving `template_vars` and `video_slots`), preserves `audio_carrier` auto-unmute markers, groups slots by spread into `pages` and cross-spread `source_group`s, and stores a single-source `template_composition`.
+- `GET /api/v1/templates` and `GET /api/v1/templates/{template_id}` return `TemplateSummary` (including `source_composition_id`, `source_composition_version_id`, owner-only `source_project_id`/`source_conversation_id` for direct edit-master jump, `slot_count`, `video_slots`, `duration_sync_slot`, `include_public_sample_copy`, resolved `poster_url`/`preview_video_url`, and timestamps); the detail endpoint also returns `context` (page-grouped slot inventory and optional public `sample_text`).
 - `GET /api/v1/templates/{template_id}/slot-preview` returns `video_spec`, `duration_s`, numbered `slots`, spread-grouped `pages`, and `copyable_checklist` in the requested `locale` (`zh` or `en`). `GET .../slot-preview/media` streams the rendered preview media.
 - Legacy Skill-version endpoints (`POST /api/v1/skills/templatize` and `GET /api/v1/skills/{skill_version_id}/slot-preview`) remain available for backward compatibility.
 
@@ -376,8 +376,27 @@ POST /api/v1/music/render
 POST /api/v1/music/separate
 ```
 
-- `POST /api/v1/music/render` (auth via session cookie or `rookie_...` API key): generates studio instrumental audio via the internal `music-gen` GPU sidecar (`ACE-Step 1.5 SFT + 1.7B LM` in `studio_auto` mode or `Turbo s=0.40, n=0.0` in `harmony_cover` mode) with optional `HDemucs` 4-stem separation (`drums`, `bass`, `other`, `vocals`). Atomically holds and settles **9 credits / track** (`$0.06 × 1.5 × 100`) via `billing.py`; returns `wav_b64`, optional `stems_b64`, `duration_s`, `lufs`, `model`, and `charged_credits`. Also serves as the authenticated fallback target for local development environments without a local GPU.
-- `POST /api/v1/music/separate` (auth, **0 credits**): separates a base64-encoded WAV/MP3 track into 4 stems (`drums`, `bass`, `other`, `vocals`) on the GPU sidecar for `arrange_music`.
+- `POST /api/v1/music/render` (auth via session cookie or `rookie_...` API key): generates studio instrumental audio via the internal `music-gen` GPU sidecar (`ACE-Step 1.5 SFT 40-step + 1.7B LM`, single converged `studio_auto` path; duration capped at ≤ 90s) with optional `HDemucs` 4-stem separation (`drums`, `bass`, `other`, `vocals`). Atomically holds and settles **9 credits / track** (`$0.06 × 1.5 × 100`) via `billing.py` (with `asyncio.shield` release on disconnect/cancel and structured `402` on shortfall); returns `audio_b64`, `audio_format` (default `mp3`), optional `stems`, `duration_seconds`, `model`, and `charged_credits`. Supports `Accept: application/x-ndjson` streaming keepalive heartbeats (12s interval) to avoid Cloudflare 100s HTTP 524 timeouts. Also serves as the authenticated fallback target for local dev machines without a GPU.
+- `POST /api/v1/music/separate` (auth, **0 credits**, input capped at ~15 MB): separates a base64-encoded WAV/MP3 track into 4 stems (`drums`, `bass`, `other`, `vocals`) on the GPU sidecar for `arrange_music`.
+
+### Voice Library & Self-Hosted Voice 2.0
+
+```http
+GET    /api/v1/voices
+POST   /api/v1/voices/render
+POST   /api/v1/voices/clone
+POST   /api/v1/voices/transcribe
+POST   /api/v1/voices/design
+GET    /api/v1/voices/{voice_id}/audio
+DELETE /api/v1/voices/{voice_id}
+```
+
+- `GET /api/v1/voices`: lists visible permanent voices (platform curated + caller's own private `scope="user"` voiceprints).
+- `POST /api/v1/voices/render` (auth, **2 credits / render**, text ≤ 1,500 chars): synthesizes bilingual narration via the internal `voice-gen` GPU sidecar (`Qwen3-TTS-12Hz-1.7B-Base` x-vector + native `<#pause#>` splicing + `Qwen3-ForcedAligner-0.6B` 50ms word cues). Supports `Accept: application/x-ndjson` 12s keepalive heartbeats to prevent Cloudflare HTTP 524 timeouts and atomically settles/releases credits on completion or cancellation.
+- `POST /api/v1/voices/clone` (auth, **0 credits**, multipart audio 3–25s, ≤ 25 MB): cleans and persists a private `scope="user"` Qwen x-vector voiceprint under `{uid}/library/` (never exposed via public URL).
+- `POST /api/v1/voices/transcribe` (auth, **0 credits**, ≤ 10 MB, `Semaphore(2)`): zero-credit Studio Composer speech-to-text dictation via CPU `faster-whisper`.
+- `POST /api/v1/voices/design` (auth): creates a custom MiniMax voiceprint saved to the caller's library.
+- `GET /api/v1/voices/{voice_id}/audio` & `DELETE /api/v1/voices/{voice_id}`: authenticated preview streaming with scope check; `DELETE` archives private user voiceprints and deletes stored audio objects.
 
 ### Generate a Piece (Legacy Direct Endpoint)
 

@@ -173,7 +173,7 @@ flowchart LR
 
 [帧回执](../apps/api/app/chat/style_frames.py)的 owner 与项目取自 SourceSnapshot。不可变 image 的 `meta.proposal_frame` 固定 opening_id、work_id、base_version_id（允许空）、drawing、started_at、png_at 和 frame。服务端以原始 PNG 算 digest，以绘制输入和素材摘要算 input_digest，签发包含二者及 snapshot_id、at_seconds、intent、kind、sources 的 ProposalFrame。相同开场轮及输入复用前重验来源和原图。提交时重查当前开场轮、恢复序号、作品版本和来源，新轮不能挂旧回执。未呈交图不进入 Chat 图片读口或常规素材目录。
 
-正文、文档与帧序列同存、同算批准摘要（图注仅保留不超过 120 字的单行 `intent`）。独立认可进入 commitments.style，整稿认可进入 commitments.approved。获批后上下文提供批准帧的轻量摘要，改图或需要像素细节时按需调用 `read_style_frame`（不阻塞首刀写轨，制作开始后自动隐藏 `render_style_frame`）。制作仍需展开动作与声音，另行验证成片。历史版本回查沿用原文和引用。
+正文、文档与帧序列同存、同算批准摘要（图注仅保留不超过 120 字的单行 `intent`）。独立认可进入 commitments.style，整稿认可进入 commitments.approved。获批后上下文提供批准帧的轻量摘要，改图或需要像素细节时按需调用 `read_style_frame`（不阻塞首刀写轨，制作开始后自动隐藏 `render_style_frames`）。制作仍需展开动作与声音，另行验证成片。历史版本回查沿用原文和引用。
 
 **给 E 的只读入口**　`await read_review_basis(db, owner_id=uid, project_id=pid, version_id=vid)`，历史复审改传 `output_id=oid`，两者互斥。返回项目、作品、版本、内容摘要、版本来源、commitments 和独立的 director_choices。commitments 内的 approved.document、style、user_history、delegation 分别保留原稿、认可帧、用户语境与委托例外。user_instructions 收集带消息 ID 的 keep 和 change 原话。user_history 含讨论与问答，须结合决定范围和后续修改使用。内联问答只取该版本保存时已提交的引用，qa.muted 为真代表跳过，默认推荐不构成用户硬要求。缺失字段不构成批准。旧版无记录返回 commitments=null。错项目、错版本或无法核对的引用拒绝读取。禁止从最新 pending_brief、施工手记、自评或废稿补齐。独立审片的判断与复验见 §8.5。
 
@@ -301,7 +301,7 @@ Object 负责内容、布局和表现，Clip 负责时间与轨道。
 - VideoObject：真实视频快照的画面与原声共用 Clip 源窗，携带 `layout`/`fit`/`transform`/`opacity`/`gain`/`muted`、`audio_lead_seconds`/`audio_trail_seconds`（J/L-Cut）与纯 CSS `device_frame`；背景等静音层不复制第二条原声 Clip。
 - ProgramObject：视觉轨道上的一等确定性代码动效（`html`/`svg`/`canvas2d`/`webgl`），原生支持离线 Tailwind CSS v4 + `@theme` token、`d3`/`rough`/`motion`/`THREE`、`asset_ids`（最多 24 个）、`video_slots`（最多 6 个）及局部 `layout` 盒与 `parent_clip_id` 联动。
 - AdjustmentObject：跨底层全部视觉轨道生效的调色/光学调整层，叠加羽化 `mask` 即 Power Window。
-- AudioObject：独立音频（音乐、配音、SFX、Foley）的 `gain`、`pan`、`fade_in`/`fade_out` 与音频总线效果。
+- AudioObject：独立音频（音乐、配音、SFX、Foley）承载 8 个正交字段（`gain_db`、`muted`、`loop`、`pan`、`pitch_semitones`、`tone`、`duck_mode`、`vacuum_windows`）及与 `audio.gain`/`audio.pan` 曲线解耦的独立等功率淡化（`fade_in_seconds`/`fade_out_seconds`）。
 - SpeechObject：`text` 是旁白原文唯一来源，另存声音绑定与合成 provenance；Scene 和分镜表引用该文本，制作后解析成固定对齐音频。
 
 每个 Object 有稳定 `object_id` 和类型 `kind`。视觉属性明确 `layout` 盒（`CanvasBoxArg`，像素或显式 `%`）、`transform` 相对位移/缩放/旋转/3D 倾角/四角 `corner_pin` 与 `opacity`；音频使用 `gain`/`pan`/淡入淡出与四总线效果，不强套视觉 `transform`。`insert_audio` 可将有音频流和实测时长的可访问视频快照作为独立音轨来源。实拍幕按原速取段时，片尾舍入超出至多 0.05 秒可夹紧至实测末端，并同步校正输出刻度；起点到达末端或超出超过 0.05 秒时拒绝写入。素材绑定由 `Clip.source` 与版本 `sources` 共同确定。
@@ -374,7 +374,7 @@ Transition
 └── easing / params
 ```
 
-Transition 属于同一 Track 上相邻 Clips 的编辑关系；单 Object 的 fade、slide、zoom 仍是 Animation。居中转场支持 crossfade（默认）、whip_pan、wipe_reveal、zoom_through 和 iris_focus。相邻片段须同轨、全画幅 cover 且不透明，可用固定 image/web/video 或不透明自定义视觉组件；切点、总长与外部视觉 transform/opacity 约束保持一致。编译围绕切点扩展两侧覆盖窗，视频使用真实前后 source handles，余量不足明确冲突；VideoObject 内原声同时交叉淡化，独立文字和音乐不连带。独立 AudioClip 淡化和透明层转场仍待实现。
+Transition 属于同一 Track 上相邻 Clips 的编辑关系；单 Object 的 fade、slide、zoom 仍是 Animation。居中转场支持 crossfade（默认）、whip_pan、wipe_reveal、zoom_through 和 iris_focus。相邻片段须同轨、全画幅 cover 且不透明，可用固定 image/web/video 或不透明自定义视觉组件；切点、总长与外部视觉 transform/opacity 约束保持一致。编译围绕切点扩展两侧覆盖窗，视频使用真实前后 source handles，余量不足明确冲突；VideoObject 内原声同时交叉淡化，独立文字和音乐不连带。独立 `AudioObject` 已原生支持等功率对数淡入淡出（`afade qsin/iqsin`），透明层转场仍待实现。
 
 ## 5. Animation 与 TextPart
 
@@ -396,7 +396,7 @@ Animation 存在所属 Clip 内并随 Clip 移动、复制和删除；target 必
 | zoom in / zoom out / push / pull | `transform.scale` |
 | rotate | `transform.rotation` |
 | slide in from / slide out to | `transform.position` |
-| 音量淡入淡出 | `audio.gain` |
+| 音量淡入淡出与声像曲线 | `AudioObject.fade_in_seconds` / `fade_out_seconds`（等功率 `qsin`/`iqsin`）与 `audio.gain` / `audio.pan` 关键帧 |
 | 路径描画 / 手绘下划线 | `path.reveal`（仅 ShapeObject.path，0→1） |
 | 网页推近与取景运动 | WebObject 的结构化取景/transform 属性 |
 
@@ -587,10 +587,10 @@ VideoTemplate/Preset 实例化后展开进 CompositionVersion；之后修改 Ski
 ### 7.4 Skill 调用与 Home 入口
 
 - Composer 接受自然语言、附件和 @ 引用。Home 样片绑定的参考随首条消息提交，服务端核验版本与访问权限。
-- **一等模板（`CompositionTemplate`）与 Composition 级脱敏**。所有者通过 `POST /api/v1/templates`（底层复用 `templatize_composition` 审计与脱敏流水线；遗留 `POST /api/v1/skills/templatize` 仍作历史 `SkillVersion` 兼容保留）提交 `composition_version_id`。默认审核全部保留资产（白名单覆盖 Wave B 公开贴纸留用、一等 `ProgramObject` 源码 SHA-256 与内联资产 UUID 重写及 `AdjustmentObject` 放行），缺权返回 422 与逐 Clip 的 `blocking_issues`。固化后存入 `composition_templates` 表，包含单源 `template_composition`、跨页关联 `source_group`、按画页分组的 `pages` 语义摘要与可选公开 `sample_text`。
+- **一等模板（`CompositionTemplate`）与 Composition 级脱敏**。所有者可在 Workbench 播放器顶栏或经 `POST /api/v1/templates`（底层复用 `templatize_composition` 审计与脱敏流水线；遗留 `POST /api/v1/skills/templatize` 仍作历史 `SkillVersion` 兼容保留）提交 `composition_version_id`，并支持携带 `template_id` 原地覆盖发布（未显式传参时自动保留既有 `visibility`、`duration_sync_slot` 与 `include_public_sample_copy`）。默认审核全部保留资产（白名单覆盖 Wave B 公开贴纸留用、一等 `ProgramObject` 源码 SHA-256、内联资产 UUID 重写、`template_vars`/`video_slots` 提取及 `AdjustmentObject` 放行），缺权返回 422 与逐 Clip 的 `blocking_issues`。固化后存入 `composition_templates` 表，包含单源 `template_composition`、自动恢复原声的 `audio_carrier` 标记、`duration_sync_slot` 时长对齐规则、跨页关联 `source_group`、按画页分组的 `pages` 语义摘要与可选公开 `sample_text`，并在 `/assets` 模板标签页支持一键套用、查看槽位与跳回宿主母版工程改版覆盖。
 - **首页模板芯片与同台展示。** 有已发布模板时，模板既汇总在 `Templates` 独立标签，也按自身 `section` 与 `featured` 正常同台出现在 `Discover` 和所属品类货架中（卡片右上角带 `Template` 徽章）。点击模板卡的 `Use template` 在 Composer 底栏上传按钮右侧挂载带缩略图的模板芯片并透传 `ChatRequest.template_id`（保留用户已上传照片，支持零正文直接发送）；Agent 通过 `ask_user(input_kind="upload")` 补齐照片后，由原生工具 `instantiate_template` 并发核验模板资产 SHA-256 并一击克隆替换成可编辑版本。普通样片卡的 `Make a similar video`（拍同款）挂载参考片芯片。两种入口共用[起手话预填规则](RECIPES.md)。
 - 在 `apps/api` 下运行 `uv run python scripts/templatize_composition.py --owner-id UUID --composition-version-id UUID --out-dir DIR`，得到 `blueprint.json`、`demo_video_spec.json` 与 `assets/`。图片用编号 PNG，视频用同图的 PyAV 无声定帧 MP4 承载原源窗和变速。加 `--render` 可通过本地 Render 导出 `demo.mp4`。
-- 动态文字以节拍/音乐网格作为主时钟（不强加旁白），可组合画风、排印动效与节拍音效。字幕目录提供 6 套可覆盖的起始样式。纯观点、金句或宣发文案即可独立成片，严禁虚构引证/数据或仅为纯色抽象背景调用付费 `generate_image`。用 `insert_text.items` 给各段文字指定时间窗、字号、字重与位置，再用 `animate_object` 设置入场关键帧。每个文字片段均可单独编辑。首稿使用 Agent 选定的原生文字/图形、配色、对齐与运动；不按 Skill 身份覆盖为固定深色舞台、第二幕关键词染色、末幕打字机或固定点击音。Preset 只在用户明确选择时展开，不自动混用 word/grapheme 层级。段落数不等于固定 Scene 数；既有版本保持不可变，新设计按当前方法生成。
+- 动态文字以节拍/音乐网格作为主时钟（不强加旁白），可组合画风、排印动效与节拍音效。纯观点、金句或宣发文案即可独立成片，严禁虚构引证/数据或仅为纯色抽象背景调用付费 `generate_image`。全片字幕统一由 `set_subtitles` 写入唯一 `SubtitleTrack`（极端创意字幕可设 `render_mode="program"` 直读 `ctx.subtitles`）；大标题、章节卡与动态排印统一由 `insert_program` 自由设计，再用 `animate_object` 设置关键帧。首稿使用 Agent 选定的原生排印、配色、对齐与运动；不按 Skill 身份覆盖为固定深色舞台、第二幕关键词染色、末幕打字机或固定点击音。段落数不等于固定 Scene 数；既有版本保持不可变，新设计按当前方法生成。
 - 每个不可变 CompositionVersion 记录本次写入采用的 Skill。时间线工具在提交时保存当前轮的内建或外部 Skill 引用及创作状态。未加载新 Skill 的修订继承基线版本的来源。包内方法、幕纲与镜头卡只是按需读取的创作证据，不是另一套模型提交协议；Prompt 不复制包注册表。
 - Home 的叠图、构图与裁剪示例只预填可编辑文字，保留卡片绑定的参考版本。Agent 依据目标和素材自主判断，可从内置及本人导入的方法目录按需加载 Skill；显式选择锁定版本。公开展示某种 Skill 的实际成片时，须能追溯素材、版本、授权与交付，并实际检验所声称的画面、音乐、音效或旁白。
 
@@ -692,7 +692,7 @@ Skill 的方法、项目来源及用户约束与当前作品共同进入普通 C
 
 网页采集分为两个用途明确的阶段，均沿用 Asset → SourceSnapshot、现有网络/权限/资源约束与不可变版本绑定：
 
-1. **初始侦察**：用户给出 URL 后，现有 `capture_page(url)` 继续生成结构化正文、2× 整页图、视口图和候选元素，用于产品理解与方向讨论。普通 `get_web_page` 仍沿用 `page_readings` / 服务器 HTML 读取及 6000 字符上限，不等同于制作采集。正文仍有界，SourceSnapshot manifest 在根级冻结 `body_truncated`；状态信息不进入可引用产品正文。
+1. **初始侦察与有界子页探索**：用户给出 URL 后，`prepare_video_materials(material_urls=[...])` 经 `capture_page(url)` 生成结构化正文、2× 整页图、分段视口图（含长页底部收尾帧）、原生媒体、CSS `brand_palette_facts` 与**结构化同域路由表 `site_routes`**（按 `header`/`footer`/`main` 均衡提取，覆盖产品功能页与 `Brand assets` 等，默认关闭后台盲目正则自动派生 `web_capture_auto_discover=False`）。模型先看到路由表，再自主决定是否用 `read_web_page` 轻扫或用 `prepare_video_materials` 冻结高价值同域子页；服务端通过可配置的 `web_capture_max_depth`（默认 `1`）与 `web_capture_max_subpages_per_origin`（默认 `4`）硬控下钻层级与单站子页总量，禁止无限深挖。`read_web_page` 保持轻量只读调研（6000 字符上限，不创建项目素材与时间线快照），`search_web` 可在任何阶段（含已给官网 URL 时）自由联网补证。正文仍有界，SourceSnapshot manifest 在根级冻结 `body_truncated`；状态信息不进入可引用产品正文。
 2. **通用最终采集**：`capture_web` 的唯一公开输入是 `CaptureRequest`。模型只提供源 URL/不可变快照、同 origin route、viewport、states、targets 与 outputs，不接触 shot_id、arc、内部 artifact role、required 或配对 id。output 只有 `page / elements / blank_plate`；page 不接受目标，elements 恰好一个目标，blank plate 可共同移除一个或多个目标。动作仍只有 `click/fill/hover/scroll/wait`，且只能定位单元素 target。服务端绑定侦察 selector 和 digest，机械生成相关 state/scale 的 populated baseline、几何与同状态血缘，再经既有 WEB_PAGE Asset 队列执行。CapturePlan 仅是内部 worker/provenance 格式，不是模型协议。
 
 最终采集必须满足：
@@ -814,7 +814,7 @@ SFX/Music 候选与音频 Inspector 共用真实 `WaveformPlayer` 的 play/pause
 - **音频三态**：未指定/明确关闭/明确选定分开；优先遵从用户选择或关闭要求，其次继承既有版本的声音。历史 Persona 皮肤默认值仅属于仍消费它的入口。voice_id、实际音乐 track/resource 与参数须在版本/执行输入固定，mood 不是曲目身份。复用 hash 包含归一化文字、已解 voice、语言、合成配置/模型，保留原速原件；运行适配另算，成功准备可恢复。
 - **试听后置边界**：用户要求先听时给真实可播放样例并等待，优先现有资源，否则显式短样例成本；不预生成全库或整片旁白。试听选择与成片同配置，重开已有旁白不强迫整片重设计。声音目录/试听 UI 后续排期，不伪装本批已完成。
 - **安全采集与 grounding**：capture/SSRF、章节/视图/元素身份与引用校验留代码；网页屏上事实引用可解析，旁白可复述但不编造事实。element focus 由已识别元素盒推导，不盲猜坐标；最终采集只执行 CapturePlan 的有界动作，交互后重测状态与坐标，不用合成状态冒充功能事实。当前有限同 host 子页采集沿已有 policy（最多3个子页、过滤 login/blog/legal、不递归外站）。Chrome 不可用要诚实缺截图/能力，不能伪造视图；录屏不等于截图推拉，不默认支持登录、系统声音或复杂操作。
-- **独立视觉与字幕**：默认字幕 ON、旁白默认 OFF，显式开关与既有版本继承必须可读、可编辑；无旁白不等于无字幕/音乐。新建字幕在 `insert_text` 时按画面明暗选择外观，默认 `clean` 在暗底用柔白字、半透明细描边与柔影，在浅底用无描边无阴影的墨色字。逐词高亮由 `karaoke` 单独开关；新增文字/对齐字幕轨用 `insert_text`，修订内容、位置或切换文字样式用 `edit_text`。字幕最后 cue、文字最后入场/停留必须落入实际执行窗。纯 slide 不混入 opacity/blur/rise，单文字淡出不影响背景或兄弟对象；presence 的 absent/null/0 各有含义。逐字/逐行间隔量化累计偏差须按最终落点呈现，不拿单值误差冒充整段误差。
+- **独立视觉与字幕**：默认字幕 ON、旁白默认 OFF，显式开关与既有版本继承必须可读、可编辑；无旁白不等于无字幕/音乐。全片结构化字幕统一由 `set_subtitles` 写入顶层 `SubtitleTrack`（旧 `TextObject` / `insert_text` / `edit_text` 已彻底退役），默认按画面明暗自适应外观（`clean` 在暗底用柔白字、半透明细描边与柔影，在浅底用无描边无阴影的墨色字），逐词高亮由 `karaoke` 单独开关，极端创意字幕可设 `render_mode="program"` 透传 `ctx.subtitles` 交由 `ProgramObject` 自由演化。字幕最后 cue、文字最后入场/停留必须落入实际执行窗。纯 slide 不混入 opacity/blur/rise，单文字淡出不影响背景或兄弟对象；presence 的 absent/null/0 各有含义。逐字/逐行间隔量化累计偏差须按最终落点呈现，不拿单值误差冒充整段误差。
 - **局部修改**：只改末幕时前幕保持；clear grouping、切换文字组织单位时显式重算/清除旧 timing，禁止旧字符节奏静默套成行节奏。超窗明确冲突，不截短/重排素材。严格样例：30fps、开始0.3s、间隔0.5s、时长0.4s，两行分别 f9→f21、f24→f36，第二行 f24 前不可见；以真实动态帧验证，不能锁旧字段名/公式。
 - **有界设计**：共享墙钟与调用硬上限贯穿初稿、局部写入、预览与多模态降级，嵌套重试不刷新；局部错误只修目标范围，无进展诚实终止、旧版保留，失败不伪装成已保存作品或假 busy。旧固定 worker fallback、30fps唯一格式与三段宏 DAG 不继承为新实现义务。
 - **B 真实旅程**：网页/MG 双源；首稿完整呈现→下一轮制作；普通修订与改完直接做；auto/ask、费用/制作意图、copy drift/unmet condition；跨 Chat @ 与过期引用；声音/音乐/原声独立试听、字幕开关/极短cue、完整章节标题/reveal可读性；8幕仅改末幕严格slide；真实断网/停止/迟到/60s无回复、刷新与WorkSegment/交付卡。现有on_row_append未接线/显示与执行一致性缺口需在canonical payload新链验证，不沿旧例外继续打补丁。
