@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
-import { Upload, X } from "@/components/ui/icons"
+import { LayoutGrid, Upload, X } from "@/components/ui/icons"
 
 import { useProjectLaunch } from "@/lib/useProjectLaunch"
 import { hasPendingLandingCreate } from "@/lib/landingCreate"
@@ -62,7 +62,9 @@ function ReferenceDemoPill({ reference, disabled }: { reference: DemoReference; 
     >
       {demo.poster
         ? <img src={demo.poster} className={thumb} alt="" />
-        : <video src={demo.src + "#t=0.001"} className={thumb} muted playsInline preload="metadata" aria-hidden />}
+        : demo.src
+          ? <video src={demo.src + "#t=0.001"} className={thumb} muted playsInline preload="metadata" aria-hidden />
+          : <LayoutGrid className="ml-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
       <span className="min-w-0 max-w-44 truncate sm:max-w-56" title={title}>{title}</span>
       {isTemplate && (
         <span className="shrink-0 rounded bg-background/70 px-1 text-[10px] font-medium text-muted-foreground">
@@ -87,6 +89,7 @@ function ReferenceDemoPill({ reference, disabled }: { reference: DemoReference; 
 interface HomeComposerProps {
   reference?: DemoReference
   prefillAttachments?: ExistingAssetAttachment[]
+  prefillFiles?: File[]
   onFileCountChange?: (count: number) => void
   onGenerateStart?: () => void
   /** The draft (prompt + mentions) is the editor's reported mirror — the DOM
@@ -137,6 +140,7 @@ const PLACEHOLDER_ROTATE_MS = 3500
 export function HomeComposer({
   reference,
   prefillAttachments,
+  prefillFiles,
   onFileCountChange,
   onGenerateStart,
   prompt,
@@ -180,11 +184,24 @@ export function HomeComposer({
     consumedPrefill.current = prefillAttachments
     if (addExisting(prefillAttachments)) editorRef.current?.focus()
   }, [prefillAttachments, addExisting, editorRef])
+  const consumedPrefillFiles = useRef<File[] | undefined>(undefined)
+  useEffect(() => {
+    if (!prefillFiles?.length || consumedPrefillFiles.current === prefillFiles) return
+    consumedPrefillFiles.current = prefillFiles
+    const accepted = prefillFiles.filter(acceptsStagedFile)
+    if (accepted.length > 0) {
+      addFiles(accepted)
+      editorRef.current?.focus()
+    }
+  }, [prefillFiles, addFiles, editorRef])
   const selection = useComposerModels()
   const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
+  const [dictating, setDictating] = useState(false)
   const [tourOpen, setTourOpen] = useState(false)
   // Remember the entry before Home consumes it. The tour would steal the draft's caret.
-  const [arrivedWithDraft] = useState(() => !!prefillAttachments?.length || hasPendingLandingCreate())
+  const [arrivedWithDraft] = useState(
+    () => !!prefillAttachments?.length || !!prefillFiles?.length || hasPendingLandingCreate(),
+  )
 
   // Drag-drop upload (2026-09-24, user ruling — MiniMax/Lovart parity): the
   // shell IS the drop target in BOTH forms (expanded card / docked bar);
@@ -437,10 +454,13 @@ export function HomeComposer({
             {reference && <ReferenceDemoPill reference={reference} disabled={isGenerating} />}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort}
-              disabled={isGenerating} side="bottom" data-tour="composer-effort" />
+            {!dictating && (
+              <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort}
+                disabled={isGenerating} side="bottom" data-tour="composer-effort" />
+            )}
             <VoiceDictationControl
               disabled={isGenerating}
+              onActiveChange={setDictating}
               onTranscript={(spoken) => {
                 const editor = editorRef.current
                 if (!editor) return

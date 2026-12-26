@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   buildTimelineTargetMention,
   extractSemanticTimeline,
+  extractSnippetForRange,
   isMachineId,
   type RawStoryboardRead,
 } from "@/lib/semanticTimeline"
-import { SemanticTimelineDrawer } from "./SemanticTimelineDrawer"
+import { findActiveWordIndex, SemanticTimelineDrawer } from "./SemanticTimelineDrawer"
 
 let mockMobile = false
 
@@ -35,6 +36,14 @@ vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: () => mockMobile,
 }))
 
+vi.mock("sonner", () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+  },
+}))
+
 const sampleStoryboard: RawStoryboardRead = {
   storyboard: {
     duration_seconds: 12,
@@ -45,16 +54,24 @@ const sampleStoryboard: RawStoryboardRead = {
         number: 1,
         label: "飙升之后的低谷",
         intent: "情绪反转与多巴胺曲线",
-        narration: "瞬间飙升之后跌入低谷",
+        narration: "越渴越喝越喝越渴",
         range_seconds: { start: 0, end: 6 },
         clips: [
+          {
+            clip_id: "clip-base-video",
+            object_id: "talking-head-1",
+            object_kind: "video",
+            track_role: "video",
+            label: "口播主画面",
+            range_seconds: { start: 0, end: 12 },
+          },
           {
             clip_id: "clip-curve",
             object_id: "dopamine-curve",
             object_kind: "program",
             track_role: "graphics",
             label: "多巴胺曲线",
-            range_seconds: { start: 1, end: 5.5 },
+            range_seconds: { start: 1.5, end: 5.2 },
             animations: [
               {
                 animation_id: "anim-scale",
@@ -87,10 +104,11 @@ const sampleStoryboard: RawStoryboardRead = {
     ],
   },
   words: [
-    { text: "瞬间", start: 1.5, end: 2.1, clip_id: "voice-1" },
-    { text: "飙升", start: 2.1, end: 2.7, clip_id: "voice-1" },
-    { text: "之后", start: 2.7, end: 3.3, clip_id: "voice-1" },
-    { text: "留白", start: 7.0, end: 7.8, clip_id: "voice-1" },
+    { text: "越渴", start: 1.5, end: 2.1, clip_id: "voice-1", cue_id: "cue-1" },
+    { text: "越喝", start: 2.1, end: 2.7, clip_id: "voice-1", cue_id: "cue-1" },
+    { text: "越喝", start: 2.7, end: 3.3, clip_id: "voice-1", cue_id: "cue-1" },
+    { text: "越渴", start: 3.3, end: 3.9, clip_id: "voice-1", cue_id: "cue-1" },
+    { text: "留白", start: 7.0, end: 7.8, clip_id: "voice-1", cue_id: "cue-2" },
   ],
   waveforms: {
     "music-snap-1": {
@@ -122,36 +140,34 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
-describe("semanticTimeline extraction & SemanticTimelineDrawer", () => {
-  it("extracts scenes, words, keyframes, DAW music acts, vacuum windows, and real RMS curve", () => {
+describe("Human-Readable Script-as-Timeline & Ultra-Slim X-Ray Strip", () => {
+  it("extracts restrained script events (skipping base talking-head video), accent ticks, and unified moment snapshot", () => {
     const timeline = extractSemanticTimeline(sampleStoryboard, 12)
     expect(timeline.duration).toBe(12)
+    expect(timeline.hasTranscript).toBe(true)
     expect(timeline.scenes).toHaveLength(2)
-    expect(timeline.words).toHaveLength(4)
-    expect(timeline.keyframes).toHaveLength(1)
-    expect(timeline.keyframes[0]).toMatchObject({
-      clipId: "clip-curve",
-      animationId: "anim-scale",
-      property: "scale",
-      atFrame: 72,
-      easing: "spring",
-    })
-    expect(timeline.sfxHits).toHaveLength(1)
-    expect(timeline.musicActs).toHaveLength(3)
-    expect(timeline.vacuums).toEqual([{ start: 5.5, end: 6.2, mode: "hard_stop_keep_tail" }])
-    expect(timeline.bpm).toBe(120)
+    expect(timeline.words).toHaveLength(5)
+    // Full-duration base talking-head video is NOT tagged; only motion card + vacuum pause earn restrained inline tags.
+    expect(timeline.scriptEvents.map((e) => e.kind)).toEqual(["motion", "vacuum"])
+    expect(timeline.scriptEvents[0].label).toBe("多巴胺曲线")
+    expect(timeline.accentTicks.length).toBeGreaterThanOrEqual(2)
     expect(timeline.energyCurve.length).toBeGreaterThan(20)
+    expect(extractSnippetForRange(timeline.words, 1.4, 3.9)).toBe("越渴越喝越喝越渴")
 
-    const kfMention = buildTimelineTargetMention(
-      { kind: "keyframe", keyframe: timeline.keyframes[0] },
-      { targetId: "out-1", movieLabel: "旗舰片" },
+    // Unified range mention packs rich multi-modal context silently into quote.
+    const rangeMention = buildTimelineTargetMention(
+      { kind: "range", start: 1.5, end: 3.9 },
+      { targetId: "out-1", movieLabel: "旗舰片", timeline },
     )
-    expect(kfMention.mention.quote).toContain("clip=clip-curve")
-    expect(kfMention.mention.quote).toContain("animation=anim-scale")
-    expect(kfMention.mention.quote).toContain("frame=72")
+    expect(rangeMention.mention.label).toContain("越渴越喝越喝越渴")
+    expect(rangeMention.mention.quote).toContain("scenes=sc-1")
+    expect(rangeMention.mention.quote).toContain("clips=")
+    expect(rangeMention.mention.quote).toContain("clip-curve(program)")
+    expect(rangeMention.mention.quote).toContain("music_act=")
+    expect(rangeMention.mention.quote).toContain("energy=")
   })
 
-  it("renders 3 desktop semantic lanes, supports clicking ◆ keyframes & dual-handle ranges with inline notes", () => {
+  it("removes Premiere cosplay (no staircase motion lane, ◆ keyframes, VU meter, or Active Craft tab) and opens unified popover immediately", () => {
     const timeline = extractSemanticTimeline(sampleStoryboard, 12)
     const onSeek = vi.fn()
     const onCiteTarget = vi.fn(() => true)
@@ -162,6 +178,7 @@ describe("semanticTimeline extraction & SemanticTimelineDrawer", () => {
         data={timeline}
         currentSeconds={2.4}
         playing={false}
+        layout="vertical-split"
         onSeek={onSeek}
         onPlay={vi.fn()}
         onPause={vi.fn()}
@@ -170,59 +187,61 @@ describe("semanticTimeline extraction & SemanticTimelineDrawer", () => {
       />,
     )
 
-    // All 3 semantic lanes + emotion-energy SVG + vacuum + SFX + word ticker rendered.
+    // Core Human Script + Ultra-Slim Story × Emotion X-Ray Strip are present.
+    expect(container.querySelector('[data-slot="human-script-panel"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="rhythm-xray-strip"]')).toBeTruthy()
     expect(container.querySelector('[data-slot="timeline-lane-story"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="timeline-lane-motion"]')).toBeTruthy()
     expect(container.querySelector('[data-slot="timeline-lane-sound"]')).toBeTruthy()
     expect(container.querySelector('[data-slot="emotion-energy-curve"]')).toBeTruthy()
     expect(container.querySelector('[data-slot="timeline-vacuum"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="timeline-sfx"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="timeline-word-ticker"]')).toBeTruthy()
+    expect(container.querySelectorAll('[data-slot="timeline-accent-tick"]').length).toBeGreaterThan(0)
 
-    // Click ◆ keyframe diamond → seeks to 2.4s & opens inline note bar → Enter cites structured keyframe target + note.
-    const kfBtn = container.querySelector('[data-slot="timeline-keyframe"]')!
-    fireEvent.click(kfBtn)
-    expect(onSeek).toHaveBeenCalledWith(2.4)
-    const noteInput = screen.getByLabelText("workbench.timeline.notePlaceholder")
-    fireEvent.change(noteInput, { target: { value: "弹跳力度再柔和一点" } })
-    fireEvent.keyDown(noteInput, { key: "Enter" })
-    expect(onCiteTarget).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "keyframe",
-        keyframe: expect.objectContaining({ clipId: "clip-curve", animationId: "anim-scale" }),
-      }),
-      "弹跳力度再柔和一点",
-    )
+    // Zero NLE cosplay / inline script badge noise / scene annotate button clutter.
+    expect(container.querySelector('[data-slot="timeline-lane-motion"]')).toBeNull()
+    expect(container.querySelector('[data-slot="timeline-keyframe"]')).toBeNull()
+    expect(container.querySelector('[data-slot="timeline-vu-meter"]')).toBeNull()
+    expect(container.querySelector('[data-slot="script-event-badge"]')).toBeNull()
+    expect(screen.queryByRole("meter")).toBeNull()
+    expect(screen.queryByText("workbench.timeline.craftTab")).toBeNull()
+    expect(screen.queryByText("workbench.timeline.annotateThis")).toBeNull()
+    expect(screen.queryByRole("button", { name: "workbench.timeline.selectSegment" })).toBeNull()
 
-    // Quick dual-handle range → adjust start handle via keyboard → annotate range.
-    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.selectSegment" }))
-    const startHandle = container.querySelector('[data-slot="range-handle-start"]')!
-    expect(startHandle).toBeTruthy()
-    expect(container.querySelector('[data-slot="range-handle-end"]')).toBeTruthy()
-    fireEvent.keyDown(startHandle, { key: "ArrowRight" })
-    expect(onSeek).toHaveBeenCalled()
+    // Exact touching word boundaries ("画" [1.5, 2.1] -> "画，" [2.1, 2.7]) NEVER highlight the previous word!
+    expect(findActiveWordIndex(timeline.words, 2.1)).toBe(1)
+    expect(findActiveWordIndex(timeline.words, 2.105)).toBe(1)
+    expect(findActiveWordIndex(timeline.words, 2.7)).toBe(2)
 
-    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.annotateRange" }))
+    // Single-click ordinary word = pure seek slightly inside word (never pops annotation dialog or slips backward).
+    fireEvent.click(screen.getAllByRole("button", { name: "越喝" })[0])
+    expect(onSeek).toHaveBeenCalledWith(2.105)
+    expect(screen.queryByRole("dialog")).toBeNull()
+
+    // Double-click a Story chapter on the X-Ray strip = immediately opens unified popover with Voice Mic & preview loop -> ⌘↵ direct send.
+    const chapterEl = screen.getByTitle(/飙升之后的低谷/)
+    fireEvent.doubleClick(chapterEl)
     const rangeInput = screen.getByLabelText("workbench.timeline.notePlaceholder")
-    fireEvent.change(rangeInput, { target: { value: "这段鼓点提前半拍" } })
+    expect(screen.getByRole("button", { name: "voiceRecorder.dictate" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "workbench.timeline.previewRange" })).toBeTruthy()
+    fireEvent.change(rangeInput, { target: { value: "这段情绪太干了，加鼓点" } })
     fireEvent.keyDown(rangeInput, { key: "Enter", metaKey: true })
     expect(onSendTargetDirect).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "range" }),
-      "这段鼓点提前半拍",
+      expect.objectContaining({ kind: "range", start: 0, end: 6 }),
+      "这段情绪太干了，加鼓点",
     )
   })
 
-  it("switches cleanly to thumb-friendly Transcript + Active Moment tabs on mobile", async () => {
+  it("supports mobile compact X-Ray strip + 2-tap touch phrase selection into bottom-sheet Note Popover", () => {
     mockMobile = true
     const timeline = extractSemanticTimeline(sampleStoryboard, 12)
     const onSeek = vi.fn()
     const onCiteTarget = vi.fn(() => true)
 
-    render(
+    const { container } = render(
       <SemanticTimelineDrawer
         data={timeline}
-        currentSeconds={2.4}
+        currentSeconds={2.1}
         playing={false}
+        layout="mobile"
         onSeek={onSeek}
         onPlay={vi.fn()}
         onPause={vi.fn()}
@@ -230,38 +249,42 @@ describe("semanticTimeline extraction & SemanticTimelineDrawer", () => {
       />,
     )
 
-    // Default mobile tab is Transcript with word tokens.
-    const wordBtn = screen.getByRole("button", { name: "飙升" })
-    fireEvent.click(wordBtn)
-    expect(onSeek).toHaveBeenCalledWith(2.1)
+    // Mobile renders compact X-Ray strip + touch-friendly script (NO Active Moment debug tab).
+    expect(container.querySelector('[data-slot="rhythm-xray-strip"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="human-script-panel"]')).toBeTruthy()
+    expect(screen.queryByText("workbench.timeline.momentTab")).toBeNull()
 
-    // Switch to Active Moment tab → lists scene, keyframe, clip, DAW act, SFX at 2.4s.
-    fireEvent.click(screen.getByRole("radio", { name: "workbench.timeline.momentTab" }))
-    expect(await screen.findByText("多巴胺曲线 · scale")).toBeTruthy()
-    expect(screen.getByText("心跳低频撞击")).toBeTruthy()
-    fireEvent.click(screen.getByText("多巴胺曲线 · scale"))
-    const input = await screen.findByLabelText("workbench.timeline.notePlaceholder")
-    fireEvent.change(input, { target: { value: "手机端调慢缓动" } })
+    // Tap Select Phrase -> tap start word -> tap end word -> immediately opens unified popover.
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.selectPhrase" }))
+    fireEvent.click(screen.getAllByRole("button", { name: "越渴" })[0])
+    fireEvent.click(screen.getAllByRole("button", { name: "越喝" })[1])
+
+    const input = screen.getByLabelText("workbench.timeline.notePlaceholder")
+    fireEvent.change(input, { target: { value: "这句停顿半拍再顶出来" } })
     fireEvent.keyDown(input, { key: "Enter" })
     expect(onCiteTarget).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "keyframe" }),
-      "手机端调慢缓动",
+      expect.objectContaining({
+        kind: "range",
+        start: 1.5,
+        end: 3.3,
+        snippet: "越渴越喝越喝",
+      }),
+      "这句停顿半拍再顶出来",
     )
   })
 
-  it("strips raw machine IDs (obj_seq_*), clusters simultaneous keyframes, and builds curve even without music_arc", () => {
+  it("hides script panel on pure-visual videos without narration and strips raw machine IDs", () => {
     expect(isMachineId("obj_seq_b56a034f11ce")).toBe(true)
-    expect(isMachineId("obj_20b23c7")).toBe(true)
     expect(isMachineId("多巴胺曲线")).toBe(false)
 
-    const rawWithoutMusicArc: RawStoryboardRead = {
+    const visualOnlyRaw: RawStoryboardRead = {
       storyboard: {
         duration_seconds: 10,
         scenes: [
           {
             scene_id: "s1",
             number: 1,
-            label: "第一幕",
+            label: "产品展示",
             range_seconds: { start: 0, end: 10 },
             clips: [
               {
@@ -271,43 +294,19 @@ describe("semanticTimeline extraction & SemanticTimelineDrawer", () => {
                 track_role: "graphics",
                 label: "obj_seq_b56a034f11ce",
                 range_seconds: { start: 1, end: 6 },
-                animations: [
-                  {
-                    animation_id: "a1",
-                    property: "scale",
-                    keyframes: [{ at_seconds: 3.0, at_frame: 90, easing: "spring" }],
-                  },
-                  {
-                    animation_id: "a2",
-                    property: "opacity",
-                    keyframes: [{ at_seconds: 3.05, at_frame: 92, easing: "ease_out" }],
-                  },
-                ],
               },
             ],
           },
         ],
       },
-      words: [
-        { text: "你", start: 2.0, end: 2.2 },
-        { text: "只", start: 2.2, end: 2.4 },
-        { text: "能", start: 2.4, end: 2.6 },
-        { text: "不", start: 2.6, end: 2.8 },
-        { text: "停", start: 2.8, end: 3.0 },
-        { text: "地", start: 3.0, end: 3.2 },
-        { text: "刷", start: 3.2, end: 3.5 },
-      ],
+      music_arc: {
+        sections: [{ start_s: 0, end_s: 10, role: "groove" }],
+      },
     }
 
-    const timeline = extractSemanticTimeline(rawWithoutMusicArc, 10)
-    // Machine ID stripped → label is empty, kindFallback is "motion"
-    expect(timeline.visualClips[0].label).toBe("")
-    expect(timeline.visualClips[0].kindFallback).toBe("motion")
-    // Simultaneous scale + opacity keyframes clustered into 1 clean diamond anchor
-    expect(timeline.keyframes).toHaveLength(1)
-    expect(timeline.keyframes[0].properties).toEqual(["scale", "opacity"])
-    // Emotion curve falls back cleanly to real spoken cadence when waveforms/music_arc absent
-    expect(timeline.energyCurve.length).toBeGreaterThan(20)
+    const timeline = extractSemanticTimeline(visualOnlyRaw, 10)
+    expect(timeline.hasTranscript).toBe(false)
+    expect(timeline.scriptEvents[0].label).toBe("")
 
     const { container } = render(
       <SemanticTimelineDrawer
@@ -320,41 +319,9 @@ describe("semanticTimeline extraction & SemanticTimelineDrawer", () => {
         onCiteTarget={vi.fn(() => true)}
       />,
     )
+
+    expect(container.querySelector('[data-slot="human-script-panel"]')).toBeNull()
+    expect(container.querySelector('[data-slot="rhythm-xray-strip"]')).toBeTruthy()
     expect(container.textContent).not.toContain("obj_seq_b56a034f11ce")
-    expect(container.textContent).toContain("workbench.timeline.clipKinds.motion")
-    expect(container.querySelector('[data-slot="emotion-energy-curve"]')).toBeTruthy()
-    expect(container.querySelectorAll('[data-slot="timeline-keyframe"]')).toHaveLength(1)
-  })
-
-  it("renders portrait vertical-split console with live VU meter, upper Transcript/Active Craft deck, and DAW stem bars", async () => {
-    const timeline = extractSemanticTimeline(sampleStoryboard, 12)
-    const { container } = render(
-      <SemanticTimelineDrawer
-        data={timeline}
-        currentSeconds={2.4}
-        playing
-        layout="vertical-split"
-        stylePreset="Editorial Warm"
-        onSeek={vi.fn()}
-        onPlay={vi.fn()}
-        onPause={vi.fn()}
-        onCiteTarget={vi.fn(() => true)}
-      />,
-    )
-
-    expect(container.querySelector('[data-layout="vertical-split"]')).toBeTruthy()
-    // Live vertical VU meter is mounted with accessible meter role and active level
-    const meter = screen.getByRole("meter", { name: "workbench.timeline.vuMeter" })
-    expect(Number(meter.getAttribute("aria-valuenow"))).toBeGreaterThan(0)
-    // Lower timeline canvas is simultaneously visible alongside upper transcript deck
-    expect(container.querySelector('[data-slot="timeline-lane-story"]')).toBeTruthy()
-    expect(screen.getByRole("button", { name: "飙升" })).toBeTruthy()
-
-    // Switch upper deck to Active Craft → shows style preset & DAW 4-stem balance bars
-    fireEvent.click(screen.getByRole("radio", { name: "workbench.timeline.craftTab" }))
-    expect(await screen.findByText("Editorial Warm")).toBeTruthy()
-    expect(screen.getByText("workbench.timeline.stemDrums")).toBeTruthy()
-    expect(screen.getByText("workbench.timeline.stemBass")).toBeTruthy()
-    expect(screen.getByText("workbench.timeline.stemMelodic")).toBeTruthy()
   })
 })

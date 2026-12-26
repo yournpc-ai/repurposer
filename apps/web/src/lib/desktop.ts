@@ -13,6 +13,7 @@ export type DesktopAppAction =
   | "new-project"
   | "open-automations"
   | "open-ops"
+  | "open-assets-local"
   | "open-settings"
   | "open-search"
   | "toggle-sidebar"
@@ -335,9 +336,37 @@ export function parseCliModelId(
   return { providerId: m[1] as DesktopProviderId, model: m[2]! }
 }
 
+export interface DesktopLocalRecording {
+  id: string
+  filename: string
+  title: string
+  filePath: string
+  streamUrl: string
+  posterUrl: string | null
+  sizeBytes: number
+  durationSeconds: number | null
+  width: number | null
+  height: number | null
+  createdAt: string
+}
+
+export interface DesktopRecorderState {
+  status: "idle" | "selecting" | "countdown" | "recording" | "processing"
+  mode: "region" | "fullscreen"
+  startedAt: number | null
+  elapsedSeconds: number
+  countdownRemaining: number
+  outputDir: string
+  lastRecordingPath: string | null
+  lastRecordingDurationSeconds: number | null
+  lastError: string | null
+  supported: boolean
+}
+
 export interface RookieDesktopBridge {
   readonly env: { isDesktop: true; appVersion: string; platform: DesktopPlatform }
   readonly app?: {
+    setLocale?(locale: "zh" | "en"): Promise<void>
     onAction(listener: (action: DesktopAppAction) => void): () => void
   }
   readonly auth?: {
@@ -406,6 +435,18 @@ export interface RookieDesktopBridge {
     onChanged(listener: (status: DesktopCommunityBrowserStatus) => void): () => void
   }
   readonly ops?: DesktopOpsBridge
+  readonly recorder?: {
+    getState(): Promise<DesktopRecorderState>
+    openOverlay(opts?: { snapRookieWindow?: boolean }): Promise<DesktopRecorderState>
+    stop(): Promise<string | null>
+    cancel(): Promise<void>
+    openFolder(): Promise<void>
+    revealLast(): Promise<boolean>
+    listRecordings(): Promise<DesktopLocalRecording[]>
+    deleteRecording(filename: string): Promise<boolean>
+    revealRecording(filename: string): Promise<boolean>
+    onChanged(listener: (state: DesktopRecorderState) => void): () => void
+  }
 }
 
 declare global {

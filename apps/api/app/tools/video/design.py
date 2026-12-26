@@ -535,6 +535,7 @@ async def _fixed_media_inputs(
     continuous_video: bool = False,
     observed_videos: set[UUID] | None = None,
     evidence: dict[str, Any],
+    max_items: int = 4,
 ) -> list[Any]:
     """Attach bounded model evidence without changing the fixed builder source."""
     import base64
@@ -557,7 +558,7 @@ async def _fixed_media_inputs(
         if short_video and observed_videos is not None and snapshot.id in observed_videos:
             evidence[str(snapshot.id)] = {"mode": "already_observed", "scope": "full_source"}
             continue
-        if len(items) >= 4 and not short_video:
+        if len(items) >= max_items and not short_video:
             omitted.append({
                 "snapshot_id": str(snapshot.id), "view_id": "", "part": snapshot.kind,
                 "reason": "media attachment budget",
@@ -976,24 +977,43 @@ async def prepare_video_materials(
             if getattr(args, "viewport", None) is not None
             else None
         )
+        budget_skipped_urls: list[dict[str, str]] = []
         if args.material_urls:
             await create_web_page_assets_committed_from_urls(
-                project_id, owner_id, args.material_urls, turn_id=turn_id, viewport=requested_viewport,
+                project_id,
+                owner_id,
+                args.material_urls,
+                turn_id=turn_id,
+                viewport=requested_viewport,
+                skipped_out=budget_skipped_urls,
             )
+        from app.chat.readiness import canonical_origin, canonical_url
+        skipped_canon = {canonical_url(item["url"]) for item in budget_skipped_urls}
+        active_urls = (
+            {url.strip() for url in args.material_urls if url.strip() and canonical_url(url) not in skipped_canon}
+            if args.material_urls
+            else None
+        )
         web_ids = {asset.id for asset in referenced_assets if asset.type == AssetType.WEB_PAGE}
         web_assets = await _ready_web_pages(
             db,
             project_id=project_id,
             owner_id=owner_id,
             asset_ids=web_ids or None,
-            urls={url.strip() for url in args.material_urls} if args.material_urls else None,
+            urls=active_urls,
             viewport=requested_viewport,
-        ) if (web_ids or args.material_urls) else []
+        ) if (web_ids or active_urls) else []
         failed_web_urls: list[dict[str, str]] = []
         if args.material_urls:
-            requested = list(dict.fromkeys(url.strip() for url in args.material_urls if url.strip()))
-            ready_urls = {(asset.meta or {}).get("capture_url") for asset in web_assets}
-            missing_urls = [url for url in requested if url not in ready_urls]
+            requested = list(dict.fromkeys(
+                url.strip() for url in args.material_urls
+                if url.strip() and canonical_url(url) not in skipped_canon
+            ))
+            ready_canons = {
+                canonical_url(str((asset.meta or {}).get("capture_url") or ""))
+                for asset in web_assets
+            }
+            missing_urls = [url for url in requested if canonical_url(url) not in ready_canons]
             if missing_urls:
                 web_rows = list((await db.scalars(
                     select(Asset).where(
@@ -1002,13 +1022,13 @@ async def prepare_video_materials(
                         Asset.type == AssetType.WEB_PAGE,
                     ).execution_options(populate_existing=True)
                 )).all())
-                by_url = {
-                    (row.meta or {}).get("capture_url"): row
+                by_canon = {
+                    canonical_url(str((row.meta or {}).get("capture_url") or "")): row
                     for row in web_rows
-                    if (row.meta or {}).get("capture_url") in missing_urls
+                    if (row.meta or {}).get("capture_url")
                 }
                 for url in missing_urls:
-                    row = by_url.get(url)
+                    row = by_canon.get(canonical_url(url))
                     failed_web_urls.append({
                         "url": url,
                         "error": (
@@ -1017,7 +1037,7 @@ async def prepare_video_materials(
                             else "capture failed or produced no usable views"
                         ),
                     })
-                if not web_assets:
+                if not web_assets and not budget_skipped_urls:
                     details = ", ".join(
                         f"{item['url']} ({item['error']})" for item in failed_web_urls[:4]
                     )
@@ -1133,19 +1153,24 @@ async def prepare_video_materials(
             omitted=omitted,
             targets=targets or None,
         )
-        # Automatically discovered media belongs in the catalog until explicitly requested.
+        # Automatically discovered media & web_view images belong in the catalog
+        # until explicitly requested via material_targets.
         selected_ids = {target.snapshot_id for target in targets}
-        images.extend(await _fixed_media_inputs([
+        fixed_candidates = [
             snapshot for snapshot in snapshots
-            if (snapshot.meta or {}).get("origin") != "web_view"
-            and (snapshot.id in selected_ids
-                 or (snapshot.meta or {}).get("origin") not in ("web_native_media", "web_recording"))
-        ],
-            omitted=omitted,
-            continuous_video=getattr(args, "video_observation", "representative_frames") == "continuous",
-            evidence=evidence,
-            observed_videos=observed_videos,
-        ))
+            if snapshot.id in selected_ids
+            or (snapshot.meta or {}).get("origin") not in ("web_view", "web_native_media", "web_recording")
+        ]
+        fixed_max_items = max(4, min(8, len(selected_ids)))
+        fixed_kwargs: dict[str, Any] = {
+            "omitted": omitted,
+            "continuous_video": getattr(args, "video_observation", "representative_frames") == "continuous",
+            "evidence": evidence,
+            "observed_videos": observed_videos,
+        }
+        if fixed_max_items > 4:
+            fixed_kwargs["max_items"] = fixed_max_items
+        images.extend(await _fixed_media_inputs(fixed_candidates, **fixed_kwargs))
         names = {a.id: a.display_name for a in referenced_assets}
         excerpt_limit = min(1200, 12000 // max(1, sum(s.kind in {"audio", "video"} for s in snapshots)))
         resources = []
@@ -1184,12 +1209,65 @@ async def prepare_video_materials(
                 resource["audio_profile"] = audio_profile_summary(snapshot.meta["audio_profile"], limit=64)
             resources.append(resource)
         _label_web_view_resources(resources, views)
+        if pages:
+            from app.config import settings as app_settings
+
+            all_web_rows = list((await db.scalars(
+                select(Asset).where(
+                    Asset.project_id == project_id,
+                    Asset.user_id == owner_id,
+                    Asset.type == AssetType.WEB_PAGE,
+                )
+            )).all())
+            subpages_by_origin: dict[str, set[str]] = {}
+            for row in all_web_rows:
+                row_meta = row.meta or {}
+                if row_meta.get("capture_plan") or row.processing_status == AssetStatus.FAILED:
+                    continue
+                row_url = row_meta.get("capture_url")
+                if not row_url:
+                    continue
+                raw_depth = row_meta.get("capture_depth")
+                row_depth = (
+                    int(raw_depth)
+                    if isinstance(raw_depth, int) and raw_depth >= 0
+                    else (1 if row_meta.get("discovered_from") else 0)
+                )
+                if row_depth >= 1:
+                    orig = canonical_origin(row_url)
+                    if orig:
+                        subpages_by_origin.setdefault(orig, set()).add(canonical_url(row_url))
+            max_sub = app_settings.web_capture_max_subpages_per_origin
+            for resource in resources:
+                if resource.get("kind") != "web" or not isinstance(resource.get("route_budget"), dict):
+                    continue
+                orig = canonical_origin(str(resource.get("canonical_url") or ""))
+                used = len(subpages_by_origin.get(orig, set())) if orig else 0
+                remaining = max(0, max_sub - used)
+                resource["route_budget"] = {
+                    **resource["route_budget"],
+                    "subpages_captured": used,
+                    "subpages_remaining": remaining,
+                    "can_explore_subpages": bool(resource["route_budget"].get("can_explore_subpages")) and remaining > 0,
+                }
         brand_palette_facts = extract_css_brand_palette_facts(pages)
         return {
             "resources": resources,
             **({"brand_palette_facts": brand_palette_facts} if brand_palette_facts else {}),
             **({"reference_documents": reference_documents} if reference_documents else {}),
             **({"failed_web_urls": failed_web_urls} if failed_web_urls else {}),
+            **({"skipped_web_urls": budget_skipped_urls} if budget_skipped_urls else {}),
+            **(
+                {
+                    "note": (
+                        "Some requested subpages exceeded the configured capture depth or per-site "
+                        "subpage budget and were skipped. Use already-captured pages or call "
+                        "read_web_page for lightweight read-only inspection."
+                    )
+                }
+                if budget_skipped_urls
+                else {}
+            ),
             "context_keys": [f"snapshot:{snapshot.id}:{snapshot.digest}" for snapshot in snapshots],
             "media_files": len(images),
             "media_omitted": omitted,

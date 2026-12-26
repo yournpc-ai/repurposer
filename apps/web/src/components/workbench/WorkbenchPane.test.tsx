@@ -130,7 +130,6 @@ const sampleWorkbench: WorkbenchData = {
           content_digest: "d".repeat(64),
           version: 2,
           duration_seconds: 15,
-          style_preset: "vox_editorial",
           is_head: true,
           created_at: "2026-11-24T12:00:00Z",
         },
@@ -140,7 +139,6 @@ const sampleWorkbench: WorkbenchData = {
           content_digest: "a".repeat(64),
           version: 1,
           duration_seconds: 12,
-          style_preset: "institutional_dark",
           is_head: false,
           created_at: "2026-11-24T11:50:00Z",
         },
@@ -398,13 +396,13 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     const paneBefore = document.querySelector<HTMLElement>('[data-slot="workbench-pane"]')
     const initialWidth = paneBefore?.style.width
     fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
-    expect(await screen.findByRole("region", { name: "workbench.timeline.drawerLabel" })).toBeTruthy()
+    expect(await screen.findByRole("region", { name: "workbench.timeline.stripLabel" })).toBeTruthy()
     expect(expandEvents).toEqual([true])
     await waitFor(() =>
-      expect(screen.queryByRole("slider", { name: "workbench.player.live.seek" })).toBeNull(),
+      expect(screen.queryByRole("slider", { name: "workbench.player.seek" })).toBeNull(),
     )
-    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.selectSegment" }))
-    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.annotateRange" }))
+    // Double-clicking a chapter on the ultra-slim Rhythm Strip immediately opens the unified Note Popover.
+    fireEvent.doubleClick(await screen.findByTitle(/开场主张/))
     const noteInput = await screen.findByLabelText("workbench.timeline.notePlaceholder")
     fireEvent.change(noteInput, { target: { value: "换这段节奏" } })
     fireEvent.keyDown(noteInput, { key: "Enter" })
@@ -418,7 +416,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     )
     fireEvent.click(screen.getAllByRole("button", { name: "workbench.timeline.collapse" })[0])
     await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "workbench.timeline.drawerLabel" })).toBeNull(),
+      expect(screen.queryByRole("region", { name: "workbench.timeline.stripLabel" })).toBeNull(),
     )
     expect(expandEvents).toEqual([true, false])
     await waitFor(() =>
@@ -454,19 +452,27 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
         <WorkbenchPane />
       </WorkbenchProvider>,
     )
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined)
     const probe = screen.getByTestId("wb-probe").dataset
     fireEvent.click(screen.getByText("First cut"))
     expect(probe.output).toBe("older")
+    expect(playSpy).toHaveBeenCalled()
+    playSpy.mockClear()
     const tab = screen.getByRole("tab", { name: "旗舰宣传片" })
     fireEvent.click(screen.getByRole("button", { name: /chat.anchorCards.view/ }))
     const video = container.querySelector("video")!
     expect(video.getAttribute("src")).toBe("/newer.mp4")
+    expect(playSpy).toHaveBeenCalled()
     expect(container.querySelectorAll("video")).toHaveLength(1)
     expect(probe.kind).toBe("movie")
     expect(probe.artifact).toBe("movie:comp-1")
     expect(probe.pinned).toBe("false")
+    playSpy.mockClear()
     fireEvent.click(screen.getByText("Beat"))
     expect(video.currentTime).toBe(14)
+    expect(playSpy).toHaveBeenCalled()
     expect(probe.pinned).toBe("true")
     const nonce = Number(probe.nonce)
     video.currentTime = 1
@@ -888,14 +894,45 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(screen.getByRole("button", { name: "workbench.player.citeTime" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "workbench.timeline.expand" })).toBeTruthy()
 
-    // Portrait 9:16 video switches into vertical-split layout on expand without remounting the <video> element.
+    // Portrait 9:16 video switches into vertical-split layout on expand without remounting the <video> element,
+    // showing Human Script + slim X-Ray strip (zero VU meter / Premiere cosplay).
     Object.defineProperty(video, "videoWidth", { configurable: true, value: 1080 })
     Object.defineProperty(video, "videoHeight", { configurable: true, value: 1920 })
     fireEvent.loadedMetadata(video!)
     fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
     expect(container.querySelector('[data-movie-layout="vertical-split"]')).toBeTruthy()
     expect(container.querySelector("video")).toBe(video)
-    expect(await screen.findByRole("meter", { name: "workbench.timeline.vuMeter" })).toBeTruthy()
+    expect(await screen.findByRole("region", { name: "workbench.timeline.stripLabel" })).toBeTruthy()
+    expect(screen.queryByRole("meter")).toBeNull()
+  })
+
+  it("keeps the expanded script timeline open across head version updates without remounting MovieArtifactView", async () => {
+    const base = sampleWorkbench.compositions[0]
+    const makeData = (vid: string, outId: string): WorkbenchData => ({
+      ...sampleWorkbench,
+      compositions: [{
+        ...base,
+        current_version_id: vid,
+        versions: [{ ...base.versions[0], version_id: vid, content_digest: vid.repeat(16).slice(0, 64) }, base.versions[1]],
+      }],
+      outputs: [exportFor(outId, vid)],
+    })
+    const { container, rerender } = render(
+      <WorkbenchProvider projectId="proj-persist" initialData={makeData("ver-2", "out-2")} defaultOpen>
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
+    expect(await screen.findByRole("region", { name: "workbench.timeline.stripLabel" })).toBeTruthy()
+
+    // AI finishes an edit and publishes ver-3 -> timeline must STAY expanded!
+    rerender(
+      <WorkbenchProvider projectId="proj-persist" initialData={makeData("ver-3", "out-3")} defaultOpen>
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    expect(container.querySelector('[data-slot="rhythm-xray-strip"]')).toBeTruthy()
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/out-3.mp4")
   })
 
   it("supports unified click-to-pin and drag-to-box annotation with inline note popover on the MP4 stage", async () => {
@@ -978,8 +1015,9 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     )
   })
 
-  it("auto-opens a one-time spotlight tour on first playable video and activates annotate mode on Try it", async () => {
+  it("runs progressive 3+2 spotlight tour covering annotate, details expand, save template, script, and rhythm strip", async () => {
     window.localStorage.removeItem("repurposer-workbench-annotate-tour")
+    window.localStorage.removeItem("repurposer-workbench-expanded-tour")
     const origMatchMedia = window.matchMedia
     window.matchMedia = vi.fn().mockReturnValue({
       matches: true,
@@ -1001,7 +1039,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
           },
         ],
       }
-      const { container } = render(
+      render(
         <AuthContext.Provider
           value={{
             user: { id: "u1", email: "a@b.com", name: "User" } as never,
@@ -1019,15 +1057,36 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
         </AuthContext.Provider>,
       )
 
-      const tryItBtn = await screen.findByRole("button", { name: "workbench.tour.tryIt" })
-      expect(screen.getByText("workbench.tour.annotateTitle")).toBeTruthy()
-      fireEvent.click(tryItBtn)
+      // Collapsed Step 1: Frame annotate
+      expect(
+        await screen.findByText("workbench.tour.annotateTitle", undefined, { timeout: 2500 }),
+      ).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "tour.next" }))
+
+      // Collapsed Step 2: Expand script & rhythm details
+      expect(await screen.findByText("workbench.tour.detailsTitle")).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "tour.next" }))
+
+      // Collapsed Step 3: Save as reusable template
+      expect(await screen.findByText("workbench.tour.templateTitle")).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "workbench.tour.gotIt" }))
 
       expect(window.localStorage.getItem("repurposer-workbench-annotate-tour")).toBeTruthy()
-      expect(container.querySelector("[data-slot='viewfinder-corners']")).toBeTruthy()
+
+      // Expanding the script & rhythm details for the first time triggers Expanded 2-step Tour.
+      fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
+      expect(
+        await screen.findByText("workbench.tour.expandedTitle", undefined, { timeout: 2500 }),
+      ).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "tour.next" }))
+
+      expect(await screen.findByText("workbench.tour.expandedRhythmTitle")).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "workbench.tour.gotIt" }))
+      expect(window.localStorage.getItem("repurposer-workbench-expanded-tour")).toBeTruthy()
     } finally {
       window.matchMedia = origMatchMedia
       window.localStorage.removeItem("repurposer-workbench-annotate-tour")
+      window.localStorage.removeItem("repurposer-workbench-expanded-tour")
     }
   })
 })
@@ -1196,11 +1255,13 @@ describe("HTML version previews", () => {
       label: "旗舰宣传片 · 0:02",
     })
 
-    // Expand semantic timeline drawer and drop a dual-handle range, then annotate into Composer.
+    // Live draft exposes symmetric mute control alongside expand & annotate.
+    expect(screen.getByRole("button", { name: "workbench.player.mute" })).toBeTruthy()
+
+    // Expand script & rhythm timeline and double-click a chapter to annotate directly into Composer.
     fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
-    expect(await screen.findByRole("region", { name: "workbench.timeline.drawerLabel" })).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.selectSegment" }))
-    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.annotateRange" }))
+    expect(await screen.findByRole("region", { name: "workbench.timeline.stripLabel" })).toBeTruthy()
+    fireEvent.doubleClick(await screen.findByTitle(/开场主张/))
     const noteInput = await screen.findByLabelText("workbench.timeline.notePlaceholder")
     fireEvent.change(noteInput, { target: { value: "这里节奏再紧凑一点" } })
     fireEvent.keyDown(noteInput, { key: "Enter" })
@@ -1322,7 +1383,7 @@ describe("HTML version previews", () => {
     expect(apiFetch).toHaveBeenCalledTimes(1)
   })
 
-  it("shows captured web_page screenshots in WorkbenchHome and cites the underlying asset id", async () => {
+  it("lands directly on WorkbenchHome for captured web_page screenshots and cites the underlying asset id", async () => {
     const onCite = vi.fn()
     const data: WorkbenchData = {
       ...sampleWorkbench,
@@ -1347,19 +1408,25 @@ describe("HTML version previews", () => {
       ],
     }
 
+    function ToggleTrigger() {
+      const { toggleWorkbench } = useWorkbench()
+      return <button onClick={toggleWorkbench}>Toggle workbench</button>
+    }
+
     render(
       <WorkbenchProvider
         projectId="proj-1"
         initialData={data}
-        defaultOpen
         onCiteMention={onCite}
       >
+        <ToggleTrigger />
         <WorkbenchPane />
       </WorkbenchProvider>,
     )
 
-    // Go to Workbench Home and verify both captured web screenshots are listed in overview.
-    fireEvent.click(screen.getByRole("button", { name: "workbench.newTab" }))
+    // Clicking the header Workbench toggle opens WorkbenchHome directly (never auto-hijacks the first web_page screenshot).
+    fireEvent.click(screen.getByText("Toggle workbench"))
+    expect(screen.getByRole("heading", { name: "workbench.home.assets 2" })).toBeTruthy()
     expect(await screen.findByText("Skillin · Hero")).toBeTruthy()
     const secondShot = await screen.findByText("Skillin · 5-Min Money Reps")
     fireEvent.click(secondShot)

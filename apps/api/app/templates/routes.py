@@ -9,8 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.dependencies import DBDep, get_current_user_required
-from app.editing.styles import StylePresetId
 from app.models.tables import CompositionTemplate, User
+from app.providers import storage
 from app.skills.routes import _render_slot_preview
 from app.skills.slot_preview import SlotManifestItem, format_slot_checklist
 from app.skills.templatize import resolve_template_media
@@ -18,6 +18,7 @@ from app.templates.service import (
     create_template_from_version,
     get_accessible_template,
     list_accessible_templates,
+    resolve_template_host_links,
     template_context_for_chat,
 )
 
@@ -28,6 +29,10 @@ class CreateTemplateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     composition_version_id: UUID
+    template_id: UUID | None = Field(
+        default=None,
+        description="Optional existing owned CompositionTemplate ID to overwrite in place.",
+    )
     name: str | None = Field(default=None, max_length=160)
     name_zh: str | None = Field(default=None, max_length=160)
     description: str | None = Field(default=None, max_length=2000)
@@ -35,12 +40,12 @@ class CreateTemplateRequest(BaseModel):
     slug: str | None = Field(default=None, max_length=128)
     poster_url: str | None = Field(default=None, max_length=512)
     preview_video_url: str | None = Field(default=None, max_length=512)
-    visibility: Literal["private", "public"] = "private"
-    include_public_sample_copy: bool = False
+    visibility: Literal["private", "public"] | None = None
+    include_public_sample_copy: bool | None = None
     duration_sync_slot: str | None = Field(
         default=None,
         max_length=80,
-        description="Optional VideoObject slot (clip_id, slot code, or source_group) whose bound user video duration automatically stretches/shrinks wrapper shell clips on instantiation.",
+        description="Optional VideoObject slot (clip_id, slot code, or source_group) whose bound user video duration automatically stretches/shrinks wrapper shell clips on instantiation. Pass '' to clear on overwrite; omit to preserve existing setting.",
     )
 
 
@@ -54,14 +59,23 @@ class TemplateSummary(BaseModel):
     aspect: str
     duration_seconds: float
     duration_sync_slot: str | None = None
+    include_public_sample_copy: bool = False
     poster_url: str | None = None
     preview_video_url: str | None = None
     visibility: str
     use_count: int
+    slot_count: int = 0
     unique_media_groups: int
     text_slot_count: int
     page_count: int
+    video_slots: list[str] = Field(default_factory=list)
     owned: bool
+    source_composition_id: UUID | None = None
+    source_composition_version_id: UUID | None = None
+    source_project_id: UUID | None = None
+    source_conversation_id: UUID | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 class TemplateSlotPreviewResponse(BaseModel):
@@ -70,7 +84,6 @@ class TemplateSlotPreviewResponse(BaseModel):
     template_id: UUID
     name: str
     duration_s: float
-    style_preset: StylePresetId | None
     locale: Literal["zh", "en"]
     video_spec: dict[str, Any]
     slots: list[SlotManifestItem]
@@ -78,11 +91,23 @@ class TemplateSlotPreviewResponse(BaseModel):
     copyable_checklist: str
 
 
-def _summary_of(row: CompositionTemplate, owner_id: UUID) -> TemplateSummary:
+def _summary_of(
+    row: CompositionTemplate,
+    owner_id: UUID,
+    host_link: tuple[UUID | None, UUID | None] | None = None,
+) -> TemplateSummary:
     bp = row.blueprint or {}
     slots = bp.get("slots") or []
     media_groups = {s["source_group"] for s in slots if s.get("source_group")}
     text_count = sum(1 for s in slots if s.get("kind") == "text")
+    video_slots = list(dict.fromkeys(
+        str(s["clip_id"])
+        for s in slots
+        if s.get("kind") == "video" and s.get("slot_path") == "source" and s.get("clip_id")
+    ))
+    has_sample_copy = any(isinstance(s, dict) and bool(s.get("sample_text")) for s in slots)
+    owned = row.owner_id == owner_id
+    src_project_id, src_conv_id = host_link if (owned and host_link) else (None, None)
     return TemplateSummary(
         id=row.id,
         slug=row.slug,
@@ -93,14 +118,23 @@ def _summary_of(row: CompositionTemplate, owner_id: UUID) -> TemplateSummary:
         aspect=row.aspect,
         duration_seconds=row.duration_seconds,
         duration_sync_slot=bp.get("duration_sync_slot"),
-        poster_url=row.poster_url,
-        preview_video_url=row.preview_video_url,
+        include_public_sample_copy=has_sample_copy,
+        poster_url=storage.resolve_stored_url(row.poster_url) if row.poster_url else None,
+        preview_video_url=storage.resolve_stored_url(row.preview_video_url) if row.preview_video_url else None,
         visibility=row.visibility,
         use_count=int(row.use_count or 0),
+        slot_count=len(slots),
         unique_media_groups=len(media_groups),
         text_slot_count=text_count,
         page_count=len(bp.get("pages") or []),
-        owned=row.owner_id == owner_id,
+        video_slots=video_slots,
+        owned=owned,
+        source_composition_id=row.source_composition_id if owned else None,
+        source_composition_version_id=row.source_composition_version_id if owned else None,
+        source_project_id=src_project_id,
+        source_conversation_id=src_conv_id,
+        created_at=row.created_at.isoformat() if row.created_at else None,
+        updated_at=row.updated_at.isoformat() if row.updated_at else None,
     )
 
 
@@ -111,7 +145,8 @@ async def list_templates(
     current_user: User = Depends(get_current_user_required),
 ) -> list[TemplateSummary]:
     rows = await list_accessible_templates(db, owner_id=current_user.id, include_public=include_public)
-    return [_summary_of(r, current_user.id) for r in rows]
+    links = await resolve_template_host_links(db, rows, owner_id=current_user.id)
+    return [_summary_of(r, current_user.id, links.get(r.id)) for r in rows]
 
 
 @templates_router.post("", response_model=TemplateSummary, status_code=status.HTTP_201_CREATED)
@@ -121,7 +156,8 @@ async def create_template(
     current_user: User = Depends(get_current_user_required),
 ) -> TemplateSummary:
     row = await create_template_from_version(db, owner_id=current_user.id, **body.model_dump())
-    return _summary_of(row, current_user.id)
+    links = await resolve_template_host_links(db, [row], owner_id=current_user.id)
+    return _summary_of(row, current_user.id, links.get(row.id))
 
 
 @templates_router.get("/{template_id}")
@@ -133,8 +169,9 @@ async def get_template_detail(
     row = await get_accessible_template(db, owner_id=current_user.id, template_id=template_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Template not found.")
+    links = await resolve_template_host_links(db, [row], owner_id=current_user.id)
     return {
-        **_summary_of(row, current_user.id).model_dump(mode="json"),
+        **_summary_of(row, current_user.id, links.get(row.id)).model_dump(mode="json"),
         "context": template_context_for_chat(row),
     }
 
@@ -153,7 +190,6 @@ async def get_template_slot_preview(
     demo = row.demo_video_spec or {}
     spec = resolve_template_media(demo, package["assets"])
     duration_s = spec["duration_frames"] * spec["fps"]["den"] / spec["fps"]["num"]
-    preset = spec["style"]["preset_id"] if "style" in spec else None
     objects = {c["clip_id"]: c["object"] for t in spec["tracks"] for c in t["clips"]}
     for cid, obj in tuple(objects.items()):
         if ":cue:" in cid:
@@ -176,7 +212,6 @@ async def get_template_slot_preview(
         template_id=row.id,
         name=display_name,
         duration_s=duration_s,
-        style_preset=preset,
         locale=locale,
         video_spec=spec,
         slots=slots,

@@ -11,16 +11,18 @@ Endpoints (prefix ``/api/v1/voices``):
 """
 
 import asyncio
+import json
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.dependencies import DBDep, get_current_user, get_current_user_required
+from app.models.database import AsyncSessionLocal
 from app.models.schemas import VoiceDesignRequest, VoiceResponse
 from app.models.tables import User, Voice
 from app.pipeline.errors import user_error_line
@@ -46,12 +48,16 @@ from app.providers.voice_gen import (
 )
 
 router = APIRouter()
+_transcribe_semaphore = asyncio.Semaphore(2)
+MAX_REF_AUDIO_B64_CHARS = 12_000_000  # ~8.5 MB decoded
 
 
 def _preview_url(voice: Voice) -> str | None:
     key = voice.preview_audio_key or voice.reference_audio_key
     if not key:
         return None
+    if getattr(voice, "scope", None) == "user":
+        return f"/api/v1/voices/{voice.id}/audio"
     return storage.public_url(key) or f"/api/v1/voices/{voice.id}/audio"
 
 
@@ -84,7 +90,8 @@ def _to_response(voice: Voice) -> VoiceResponse:
 async def list_voices_endpoint(
     db: DBDep,
     language: str | None = Query(default=None),
-    style_preset: str | None = Query(default=None),
+    gender: str | None = Query(default=None),
+    pacing: str | None = Query(default=None),
     tone: str | None = Query(default=None),
     query: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
@@ -95,7 +102,8 @@ async def list_voices_endpoint(
         db,
         owner_id=current_user.id if current_user else None,
         language=language,
-        style_preset=style_preset,
+        gender=gender,
+        pacing=pacing,
         tone=tone,
         query=query,
         limit=limit,
@@ -140,9 +148,9 @@ async def design_voice_endpoint(
 
 
 class VoiceRenderRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=6000)
+    text: str = Field(min_length=1, max_length=1500)
     language: str = Field(default="zh", max_length=32)
-    ref_audio_b64: str = Field(min_length=16)
+    ref_audio_b64: str = Field(min_length=16, max_length=MAX_REF_AUDIO_B64_CHARS)
     ref_ext: Literal["wav", "mp3", "m4a", "webm", "ogg", "flac"] = "wav"
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     seed: int = Field(default=42)
@@ -151,13 +159,31 @@ class VoiceRenderRequest(BaseModel):
     audio_format: Literal["mp3", "wav"] = "mp3"
 
 
+async def _release_voice_hold(user_id: UUID, job_id: UUID, credits: int) -> None:
+    async with AsyncSessionLocal() as release_db:
+        await settle_media(
+            release_db,
+            user_id=user_id,
+            job_id=job_id,
+            reserved=credits,
+            charged=0,
+        )
+        await release_db.commit()
+
+
 @router.post("/render")
 async def render_voice_endpoint(
     data: VoiceRenderRequest,
     db: DBDep,
     current_user: User = Depends(get_current_user_required),
-) -> dict[str, Any]:
-    """Render studio narration via local RTX 4090 Qwen3-TTS 1.7B + ForcedAligner (2 credits)."""
+    accept: Annotated[str, Header()] = "",
+):
+    """Render studio narration via local RTX 4090 Qwen3-TTS 1.7B + ForcedAligner (2 credits).
+
+    When the caller sends ``Accept: application/x-ndjson``, streams periodic 12s
+    heartbeat lines while synthesizing so Cloudflare Tunnel's 100s HTTP 524 idle
+    timeout never kills long scripts (still a single atomic 2-credit settlement).
+    """
     credits = await credits_for_cost(db, QWEN_TTS_PRICE_USD)
     job_id = uuid4()
     try:
@@ -167,27 +193,79 @@ async def render_voice_endpoint(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Insufficient credits (balance={exc.balance}, required={exc.required}).",
+            detail={
+                "code": "credits.insufficient",
+                "balance": exc.balance,
+                "required": exc.required,
+            },
         ) from exc
 
+    payload = data.model_dump(mode="json")
+    wants_ndjson = isinstance(accept, str) and "application/x-ndjson" in accept.lower()
+    if wants_ndjson:
+        user_id = current_user.id
+
+        async def _ndjson_stream():
+            settled = False
+            task = asyncio.create_task(synthesize_voice_local_only(payload))
+            try:
+                yield json.dumps({"event": "started"}) + "\n"
+                while not task.done():
+                    done, _ = await asyncio.wait({task}, timeout=12.0)
+                    if done:
+                        break
+                    yield json.dumps({"event": "heartbeat"}) + "\n"
+                result = await task
+                async with AsyncSessionLocal() as settle_db:
+                    await settle_media(
+                        settle_db,
+                        user_id=user_id,
+                        job_id=job_id,
+                        reserved=credits,
+                        charged=credits,
+                    )
+                    await settle_db.commit()
+                settled = True
+                yield json.dumps(
+                    {"event": "done", "data": {**result, "charged_credits": credits}},
+                    ensure_ascii=False,
+                ) + "\n"
+            except VoiceGenUnavailableError as exc:
+                yield json.dumps({"event": "error", "status": 503, "detail": str(exc)}) + "\n"
+            except VoiceGenError as exc:
+                yield json.dumps({"event": "error", "status": 502, "detail": str(exc)}) + "\n"
+            except Exception as exc:
+                yield json.dumps({"event": "error", "status": 502, "detail": f"Voice render failed: {exc}"}) + "\n"
+            finally:
+                if not task.done():
+                    task.cancel()
+                if not settled:
+                    await asyncio.shield(_release_voice_hold(user_id, job_id, credits))
+
+        return StreamingResponse(
+            _ndjson_stream(),
+            media_type="application/x-ndjson",
+            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+        )
+
+    settled = False
     try:
-        result = await synthesize_voice_local_only(data.model_dump(mode="json"))
-    except VoiceGenUnavailableError as exc:
-        await settle_media(db, user_id=current_user.id, job_id=job_id, reserved=credits, charged=0)
+        result = await synthesize_voice_local_only(payload)
+        await settle_media(db, user_id=current_user.id, job_id=job_id, reserved=credits, charged=credits)
         await db.commit()
+        settled = True
+        return {**result, "charged_credits": credits}
+    except VoiceGenUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except VoiceGenError as exc:
-        await settle_media(db, user_id=current_user.id, job_id=job_id, reserved=credits, charged=0)
-        await db.commit()
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
-        await settle_media(db, user_id=current_user.id, job_id=job_id, reserved=credits, charged=0)
-        await db.commit()
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Voice render failed: {exc}") from exc
-
-    await settle_media(db, user_id=current_user.id, job_id=job_id, reserved=credits, charged=credits)
-    await db.commit()
-    return {**result, "charged_credits": credits}
+    finally:
+        if not settled:
+            await asyncio.shield(_release_voice_hold(current_user.id, job_id, credits))
 
 
 @router.post("/clone", response_model=VoiceResponse, status_code=status.HTTP_201_CREATED)
@@ -231,8 +309,8 @@ async def transcribe_voice_input_endpoint(
     raw_bytes = await file.read()
     if not raw_bytes or len(raw_bytes) < 256:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty audio recording.")
-    if len(raw_bytes) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Audio file exceeds 25 MB.")
+    if len(raw_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Audio file exceeds 10 MB.")
     ext = Path(file.filename or "dictation.webm").suffix.lstrip(".").lower() or "webm"
     if ext not in {"webm", "wav", "mp3", "m4a", "ogg", "mp4", "flac"}:
         ext = "webm"
@@ -240,7 +318,8 @@ async def transcribe_voice_input_endpoint(
         tmp_path = Path(td) / f"in.{ext}"
         tmp_path.write_bytes(raw_bytes)
         try:
-            result = await asyncio.to_thread(transcribe, tmp_path)
+            async with _transcribe_semaphore:
+                result = await asyncio.to_thread(transcribe, tmp_path)
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Transcription failed: {exc}") from exc
     return {
@@ -256,12 +335,22 @@ async def delete_voice_endpoint(
     db: DBDep,
     current_user: User = Depends(get_current_user_required),
 ) -> Response:
-    """Archive/delete an owner-scoped private voiceprint."""
+    """Archive/delete an owner-scoped private voiceprint and remove stored audio samples."""
     row = await db.get(Voice, voice_id)
     if row is None or row.scope != "user" or row.owner_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice not found")
+    keys_to_delete = {
+        k for k in (row.reference_audio_key, row.preview_audio_key) if isinstance(k, str) and k
+    }
     row.status = "archived"
+    row.reference_audio_key = None
+    row.preview_audio_key = None
     await db.commit()
+    for key in keys_to_delete:
+        try:
+            await storage.delete(key)
+        except Exception:
+            pass
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -282,9 +371,12 @@ async def stream_voice_preview_audio(
     key = row.preview_audio_key or row.reference_audio_key
     if not key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice preview audio not found")
-    if not storage.is_local_storage() and (url := storage.public_url(key)):
+    # Never expose permanent public URLs for private owner-scoped voiceprints.
+    if row.scope != "user" and not storage.is_local_storage() and (url := storage.public_url(key)):
         return RedirectResponse(url=url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
     if not await storage.exists(key):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice preview audio not found")
     audio_bytes = await storage.read(key)
-    return Response(content=audio_bytes, media_type="audio/mpeg")
+    ext = Path(key).suffix.lower()
+    media_type = "audio/wav" if ext == ".wav" else "audio/mpeg"
+    return Response(content=audio_bytes, media_type=media_type)

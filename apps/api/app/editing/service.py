@@ -105,9 +105,13 @@ async def video_version_read(
     read = version_read_dict(composition, version, payload)
     if include_dialogue:
         # Keep presentation-only text outside the canonical storyboard digest.
+        from app.editing.output_transcript import composition_words
         from app.editing.storyboard import scene_dialogue
 
         read["dialogue"] = scene_dialogue(payload["scenes"], facts, owner_id)
+        words = composition_words(content, facts, owner_id)
+        if words:
+            read["words"] = words
     if include_waveforms:
         read["waveforms"] = {
             str(source_id): profile["envelope"] for source_id, fact in facts.items()
@@ -127,14 +131,14 @@ def _music_arc_projection(
     """Presentation-only alignment of DAW music acts, beat grid, vacuum windows, and voice RMS clips."""
     timebase = content.settings.timebase
     voice_clips: list[dict[str, Any]] = []
-    music_clip: Clip | None = None
+    music_clips: list[Clip] = []
 
     for track in content.timeline.tracks:
         for clip in track.clips:
             if clip.range.end <= clip.range.start:
                 continue
-            if track.role == "music" and isinstance(clip.object, AudioObject) and music_clip is None:
-                music_clip = clip
+            if track.role == "music" and isinstance(clip.object, AudioObject):
+                music_clips.append(clip)
             elif track.role in {"dialogue", "voice"} and isinstance(clip.object, (AudioObject, SpeechObject)):
                 if clip.source is not None:
                     fact = facts.get(clip.source.snapshot_id)
@@ -151,80 +155,125 @@ def _music_arc_projection(
                             "source_in_s": round(src_in, 3),
                         })
 
-    if music_clip is None:
+    if not music_clips:
         return {"voice_clips": voice_clips} if voice_clips else None
 
-    clip_start = music_clip.range.start / timebase
-    clip_end = music_clip.range.end / timebase
-    src_in = (
-        music_clip.source.source_range.start / SOURCE_TIMEBASE
-        if music_clip.source is not None and music_clip.source.source_range is not None
+    music_clips.sort(key=lambda c: c.range.start)
+    primary_clip = music_clips[0]
+    primary_start = primary_clip.range.start / timebase
+    primary_end = primary_clip.range.end / timebase
+    primary_src_in = (
+        primary_clip.source.source_range.start / SOURCE_TIMEBASE
+        if primary_clip.source is not None and primary_clip.source.source_range is not None
         else 0.0
     )
-    fact = facts.get(music_clip.source.snapshot_id) if music_clip.source is not None else None
-    meta = (fact.get("meta") or {}) if fact and fact["owner_id"] == owner_id else {}
-    music_meta = meta.get("music") or {}
-    profile = meta.get("audio_profile") or {}
-    beat_grid = meta.get("beat_grid") or {}
 
-    def _to_timeline(src_s: float) -> float:
-        return clip_start + (src_s - src_in)
-
-    raw_sections = meta.get("sections") or profile.get("sections") or []
     sections: list[dict[str, Any]] = []
-    for sec in raw_sections:
-        if not isinstance(sec, dict):
-            continue
-        s0 = sec.get("start_s", sec.get("start"))
-        s1 = sec.get("end_s", sec.get("end"))
-        if not isinstance(s0, (int, float)) or not isinstance(s1, (int, float)):
-            continue
-        t0 = max(clip_start, _to_timeline(float(s0)))
-        t1 = min(clip_end, _to_timeline(float(s1)))
-        if t1 <= t0 + 0.02:
-            continue
-        item: dict[str, Any] = {
-            "start_s": round(t0, 3),
-            "end_s": round(t1, 3),
-        }
-        if sec.get("role"):
-            item["role"] = sec["role"]
-        if sec.get("energy"):
-            item["energy"] = sec["energy"]
-        for stem_key in ("drums", "bass", "melodic"):
-            if isinstance(sec.get(stem_key), (int, float)):
-                item[stem_key] = round(float(sec[stem_key]), 3)
-        sections.append(item)
-
-    raw_beats = beat_grid.get("beats") or []
     beats: list[float] = []
-    for beat in raw_beats:
-        if not isinstance(beat, (int, float)):
-            continue
-        tb = _to_timeline(float(beat))
-        if clip_start - 0.01 <= tb <= clip_end + 0.01:
-            beats.append(round(max(clip_start, tb), 3))
-
     vacuum_windows: list[dict[str, Any]] = []
-    if isinstance(music_clip.object, AudioObject):
-        for vw in music_clip.object.vacuum_windows:
-            t0 = max(clip_start, float(vw.start_s))
-            t1 = min(clip_end, float(vw.end_s))
-            if t1 > t0:
-                vacuum_windows.append({
-                    "start_s": round(t0, 3),
-                    "end_s": round(t1, 3),
-                    "mode": vw.mode,
-                })
+    projected_music_clips: list[dict[str, Any]] = []
+    title: str | None = None
+    bpm: float | None = None
+    stems_available = False
+
+    for music_clip in music_clips:
+        clip_start = music_clip.range.start / timebase
+        clip_end = music_clip.range.end / timebase
+        src_in = (
+            music_clip.source.source_range.start / SOURCE_TIMEBASE
+            if music_clip.source is not None and music_clip.source.source_range is not None
+            else 0.0
+        )
+        fact = facts.get(music_clip.source.snapshot_id) if music_clip.source is not None else None
+        meta = (fact.get("meta") or {}) if fact and fact["owner_id"] == owner_id else {}
+        music_meta = meta.get("music") or {}
+        profile = meta.get("audio_profile") or {}
+        beat_grid = meta.get("beat_grid") or {}
+
+        if title is None and isinstance(music_meta.get("title"), str):
+            title = music_meta["title"]
+        if bpm is None and isinstance(beat_grid.get("bpm"), (int, float)):
+            bpm = beat_grid["bpm"]
+        if music_meta.get("stems_available"):
+            stems_available = True
+
+        if music_clip.source is not None:
+            projected_music_clips.append({
+                "snapshot_id": str(music_clip.source.snapshot_id),
+                "start_s": round(clip_start, 3),
+                "end_s": round(clip_end, 3),
+                "source_in_s": round(src_in, 3),
+            })
+
+        def _to_timeline(src_s: float, _c0: float = clip_start, _s0: float = src_in) -> float:
+            return _c0 + (src_s - _s0)
+
+        raw_sections = meta.get("sections") or profile.get("sections") or []
+        for sec in raw_sections:
+            if not isinstance(sec, dict):
+                continue
+            s0 = sec.get("start_s")
+            if s0 is None:
+                s0 = sec.get("start_seconds", sec.get("start"))
+            s1 = sec.get("end_s")
+            if s1 is None:
+                s1 = sec.get("end_seconds", sec.get("end"))
+            if not isinstance(s0, (int, float)) or not isinstance(s1, (int, float)):
+                continue
+            t0 = max(clip_start, _to_timeline(float(s0)))
+            t1 = min(clip_end, _to_timeline(float(s1)))
+            if t1 <= t0 + 0.02:
+                continue
+            item: dict[str, Any] = {
+                "start_s": round(t0, 3),
+                "end_s": round(t1, 3),
+            }
+            role_val = sec.get("role") or sec.get("label") or sec.get("name")
+            if isinstance(role_val, str) and role_val:
+                item["role"] = role_val
+            if sec.get("energy"):
+                item["energy"] = sec["energy"]
+            nested_stems = sec.get("stems") if isinstance(sec.get("stems"), dict) else {}
+            for stem_key in ("drums", "bass", "melodic"):
+                val = sec.get(stem_key)
+                if val is None:
+                    val = nested_stems.get(stem_key)
+                if isinstance(val, (int, float)):
+                    item[stem_key] = round(float(val), 3)
+            sections.append(item)
+
+        raw_beats = beat_grid.get("beats") or []
+        for beat in raw_beats:
+            if not isinstance(beat, (int, float)):
+                continue
+            tb = _to_timeline(float(beat))
+            if clip_start - 0.01 <= tb <= clip_end + 0.01:
+                beats.append(round(max(clip_start, tb), 3))
+
+        if isinstance(music_clip.object, AudioObject):
+            for vw in music_clip.object.vacuum_windows:
+                t0 = max(clip_start, float(vw.start_s))
+                t1 = min(clip_end, float(vw.end_s))
+                if t1 > t0:
+                    vacuum_windows.append({
+                        "start_s": round(t0, 3),
+                        "end_s": round(t1, 3),
+                        "mode": vw.mode,
+                    })
+
+    sections.sort(key=lambda s: s["start_s"])
+    beats.sort()
+    vacuum_windows.sort(key=lambda v: v["start_s"])
 
     return {
-        "snapshot_id": str(music_clip.source.snapshot_id) if music_clip.source is not None else None,
-        "title": music_meta.get("title") if isinstance(music_meta.get("title"), str) else None,
-        "bpm": beat_grid.get("bpm") if isinstance(beat_grid.get("bpm"), (int, float)) else None,
-        "stems_available": bool(music_meta.get("stems_available")),
-        "start_s": round(clip_start, 3),
-        "end_s": round(clip_end, 3),
-        "source_in_s": round(src_in, 3),
+        "snapshot_id": str(primary_clip.source.snapshot_id) if primary_clip.source is not None else None,
+        "title": title,
+        "bpm": bpm,
+        "stems_available": stems_available,
+        "start_s": round(primary_start, 3),
+        "end_s": round(primary_end, 3),
+        "source_in_s": round(primary_src_in, 3),
+        "music_clips": projected_music_clips,
         "sections": sections,
         "beats": beats[:512],
         "vacuum_windows": vacuum_windows,

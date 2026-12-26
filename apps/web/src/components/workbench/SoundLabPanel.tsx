@@ -30,7 +30,41 @@ interface SoundRow {
   audio_url?: string
 }
 
-const axes = Object.keys(TUNE_SCHEMA) as (keyof SoundTune)[]
+// Musical tuning sliders exposed in SoundLab (excludes internal alignment axis `peak_ratio`).
+const PANEL_AXES: readonly (keyof SoundTune)[] = [
+  "pitch_st",
+  "tone_pct",
+  "length_scale",
+  "space_pct",
+  "punch_pct",
+  "variation_pct",
+  "volume_db",
+]
+// Safe acoustic guardrails so user slider exploration stays organic instead of metallic/electronic.
+function panelAxisRange(key: keyof SoundTune, durationMs: number): { min: number; max: number; step: number } {
+  const base = TUNE_SCHEMA[key]
+  switch (key) {
+    case "pitch_st":
+      return { min: -4, max: 4, step: base.step }
+    case "tone_pct":
+      return { min: -50, max: 50, step: base.step }
+    case "length_scale":
+      // Short transients (<250ms) expose synthetic carrier waves if stretched too far.
+      return durationMs < 250
+        ? { min: 0.75, max: 1.35, step: base.step }
+        : { min: 0.5, max: 1.8, step: base.step }
+    case "space_pct":
+      return { min: -60, max: 60, step: base.step }
+    case "punch_pct":
+      return { min: -60, max: 60, step: base.step }
+    case "variation_pct":
+      return { min: 0, max: 50, step: base.step }
+    case "volume_db":
+      return { min: -18, max: 3, step: base.step }
+    default:
+      return { min: base.min, max: base.max, step: base.step }
+  }
+}
 const categories = (domain: SoundDomain) =>
   [...new Set(SOUND_RECIPES.filter(r => r.domain === domain).map(r => r.category))]
 
@@ -130,7 +164,7 @@ export default function SoundLabPanel({
   }
 
   function cite(row: SoundRow) {
-    const changes = Object.fromEntries(axes.filter(key => tune[key] !== undefined && tune[key] !== TUNE_SCHEMA[key].default)
+    const changes = Object.fromEntries(PANEL_AXES.filter(key => tune[key] !== undefined && tune[key] !== TUNE_SCHEMA[key].default)
       .map(key => [key, tune[key]]))
     const settings = { sfx_id: row.id, ...(row.recipe_id ? { recipe_id: row.recipe_id } : { sfx_slug: row.id }),
       ...(Object.keys(changes).length ? { tune: changes } : {}) }
@@ -228,12 +262,13 @@ export default function SoundLabPanel({
           <Button size="sm" variant="ghost" icon={<RotateCcw size={12} />} className="ml-auto" onClick={() => { setTune({}); void preview(active, {}) }}>
             {t("soundLab.reset")}</Button></>}
       </div>
-      {active.engine_kind === "dsp_recipe" && axes.map(key => {
+      {active.engine_kind === "dsp_recipe" && PANEL_AXES.map(key => {
         const axis = TUNE_SCHEMA[key]
-        const value = tune[key] ?? axis.default
+        const bounds = panelAxisRange(key, active.duration_ms)
+        const value = Math.min(bounds.max, Math.max(bounds.min, tune[key] ?? axis.default))
         return <label key={key} className="grid min-h-7 grid-cols-[4rem_1fr_5.7rem] items-center gap-2 text-xs">
           <span>{t("soundLab.axes." + key)}</span>
-          <input type="range" aria-label={t("soundLab.axes." + key)} min={axis.min} max={axis.max} step={axis.step}
+          <input type="range" aria-label={t("soundLab.axes." + key)} min={bounds.min} max={bounds.max} step={bounds.step}
             value={value} className="w-full accent-current" onChange={e => setTune({ ...tune, [key]: Number(e.target.value) })}
             onPointerUp={e => void preview(active, { ...tune, [key]: Number(e.currentTarget.value) })}
             onKeyUp={e => { if (["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(e.key)) void preview(active, tune) }} />
@@ -252,7 +287,7 @@ export default function SoundLabPanel({
             icon={<Copy size={13} />}
             onClick={() => {
               const changes = Object.fromEntries(
-                axes
+                PANEL_AXES
                   .filter(key => tune[key] !== undefined && tune[key] !== TUNE_SCHEMA[key].default)
                   .map(key => [key, tune[key]]),
               )

@@ -25,7 +25,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
 from app.agents.tool_loop import ToolObservation
-from app.catalog.search import CatalogFilters
 from app.models.schemas import (
     GetVideoVersionParams,
     MaterialUnderstanding,
@@ -49,58 +48,89 @@ from app.tools.world import page_reading_for_url, write_page_reading
 # (they compile into the tool's JSON schema).
 
 
-class SearchMusicParams(CatalogFilters):
-    ids: list[UUID] = Field(default=[], max_length=20, description="完整的 music_id UUID 列表，请从曲库回执中复制。")
-    genre: str | None = None
-    energy: str | None = None
-    bpm: int | None = Field(default=None,gt=0)
+MusicEnergy = Literal["calm", "medium", "energetic", "dramatic"]
+MusicTextureFamily = Literal[
+    "minimal_pulse",
+    "atmospheric_tech",
+    "kinetic_percussion",
+    "chamber_piano",
+    "warm_rhodes",
+    "curious_pluck",
+    "doc_tension",
+    "acoustic_lofi",
+    "city_pop",
+    "ambient_garage",
+    "cinematic_indie",
+    "live_band",
+    "indie_funk",
+    "neo_ink",
+]
+VoiceGender = Literal["male", "female"]
+VoicePacing = Literal["slow", "measured", "moderate", "brisk"]
+
+
+class SearchMusicParams(BaseModel):
+    ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=20,
+        description="按精确 music_id UUID 读取指定曲目。",
+    )
     query: str | None = Field(
         default=None,
-        description="用于匹配曲目标题、标签、情绪或提示词的关键词。null 或空字符串表示按复用优先级列出可用曲库。",
-    )
-    mood: str | None = Field(
-        default=None,
-        description="可选的曲目情绪标签（如 editorial-warm, tech-pulse, calm, cinematic）。",
-    )
-    tags: list[str] | None = Field(
-        default=None,
-        description="可选的配乐标签列表（如 ['piano', 'warm', 'modern']）。",
-    )
-    instrumental_only: bool = Field(
-        default=True,
-        description="默认 true（只搜索无人声纯音乐，避免与旁白打架）。",
+        max_length=160,
+        description="自由声学或情绪关键词（匹配曲名、配器、听感与适用叙事场景）；留空列出可用曲库。",
     )
     voice_friendly: bool | None = Field(
         default=None,
-        description="可选：true 仅筛选适合铺在口播/旁白下的清透中频曲目；false 筛选高能量/适合无旁白高燃段的曲目。",
+        description="可选：true 仅筛选中频留空、适合压在口播/旁白下的曲目；false 筛选高能无旁白切镜曲目。",
     )
-    texture_family: str | None = Field(
+    energy: MusicEnergy | None = Field(
         default=None,
-        description="可选音乐质感家族过滤（如 acoustic_organic, electronic_minimal, orchestral_cinematic, ambient_texture, rhythm_groove）。",
+        description="可选能量档位：calm / medium / energetic / dramatic。",
     )
-    limit: int = Field(default=10, ge=1, le=50)
+    texture_family: MusicTextureFamily | None = Field(
+        default=None,
+        description="可选配器与质感家族（与曲库实存枚举一致）。",
+    )
+    bpm_min: int | None = Field(default=None, gt=0, le=300, description="可选最低 BPM。")
+    bpm_max: int | None = Field(default=None, gt=0, le=300, description="可选最高 BPM。")
+    instrumental_only: bool = Field(
+        default=True,
+        description="默认 true（只搜纯器乐，避免人声打架）。",
+    )
+    limit: int = Field(default=12, ge=1, le=50)
 
 
-class SearchVoicesParams(CatalogFilters):
-    pacing: str | None = None
+class SearchVoicesParams(BaseModel):
+    ids: list[str] = Field(
+        default_factory=list,
+        max_length=20,
+        description="按精确 voice_id 读取指定音色。",
+    )
     language: str | None = Field(
         default=None,
-        description="目标配音语言代码（如 'en', 'zh', 'fr', 'de', 'es', 'it'）。",
+        max_length=32,
+        description="目标配音语言代码（如 'zh', 'en', 'fr', 'de', 'es', 'it'）。",
     )
-    tone: str | None = Field(
+    gender: VoiceGender | None = Field(
         default=None,
-        description="可选音色气质标签（如 'warm', 'authoritative', 'crisp', 'founder', 'documentary'）。",
+        description="可选性别筛选：male 或 female。",
+    )
+    pacing: VoicePacing | None = Field(
+        default=None,
+        description="可选语速档位：slow / measured / moderate / brisk。",
     )
     query: str | None = Field(
         default=None,
-        description="自由关键词（匹配名称、描述、设计提示词或标签）。留空列出当前可用音色库。",
+        max_length=160,
+        description="自由声线质感关键词（如低沉、磁性、温润、清脆、松弛、干练、气声）；留空列出可用音色样本。",
     )
     limit: int = Field(default=12, ge=1, le=50)
 
 
 class ReadWebPageParams(BaseModel):
     url: str = Field(
-        description="Any public http(s) URL (from search_web results or user messages). Internal/private hosts are rejected."
+        description="Any public http(s) URL (from search_web results, user messages, or discovered site_routes). Internal/private hosts are rejected."
     )
     visual: bool = Field(
         default=False,
@@ -291,15 +321,11 @@ async def _recent_project_music_ids(db: AsyncSession, project: Project, *, max_p
 
 
 async def search_music(db: AsyncSession, project: Project, params: SearchMusicParams) -> str:
-    """Reuse-first search over the permanent music library (platform + owner's tracks)."""
+    """Reuse-first acoustic search over the permanent music library (platform + owner's tracks)."""
     from app.pipeline.music import list_music, search_music_library
 
-    query = (getattr(params, "query", None) or "").strip()
-    mood = (getattr(params, "mood", None) or "").strip() or None
-    tags = getattr(params, "tags", None) or None
+    query = (params.query or "").strip()
     instrumental_only = params.instrumental_only and (not params.ids or "instrumental_only" in params.model_fields_set)
-    voice_friendly = getattr(params, "voice_friendly", None)
-    texture_family = (getattr(params, "texture_family", None) or "").strip() or None
     exclude_recent_ids = (
         ()
         if params.ids
@@ -309,42 +335,52 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
     matches = await search_music_library(
         db,
         owner_id=project.user_id,
-        mood=mood,
-        tags=tags,
         query=query or None,
-        instrumental_only=instrumental_only, genre=params.genre, energy=params.energy, bpm=params.bpm,
-        voice_friendly=voice_friendly,
-        texture_family=texture_family,
+        instrumental_only=instrumental_only,
+        energy=params.energy,
+        bpm_min=params.bpm_min,
+        bpm_max=params.bpm_max,
+        voice_friendly=params.voice_friendly,
+        texture_family=params.texture_family,
         exclude_recent_ids=exclude_recent_ids,
-        limit=max(int(getattr(params, "limit", 10) or 10), len(params.ids)), queries=params.queries, categories=params.categories, ids=params.ids,
+        limit=max(int(params.limit or 12), len(params.ids)),
+        ids=params.ids,
     )
     if not matches:
         catalog = await list_music(db, user_id=project.user_id)
         if not catalog:
             return "The music library is empty right now — call generate_music or ask the user to attach their own music."
-        moods = ", ".join(sorted({m.mood for m in catalog})[:10])
-        return (
-            f"No track matches those filters. Available moods include: {moods}. "
-            "Call with no filters to inspect all available tracks, call generate_music for a custom cue, or invite the user to upload their own music."
+        families = ", ".join(
+            sorted({
+                str(m.meta.get("texture_family"))
+                for m in catalog
+                if isinstance(m.meta, dict) and m.meta.get("texture_family")
+            })[:14]
         )
+        return (
+            f"No track matches those filters. Available texture families: {families}. "
+            "Call with fewer/no filters to inspect all tracks, or recommend generate_music for a bespoke score."
+        )
+    has_filters = any((
+        query, params.energy, params.texture_family, params.voice_friendly is not None,
+        params.bpm_min is not None, params.bpm_max is not None,
+    ))
     header = (
         f"Music library — {len(matches)} match(es)"
-        if (query or mood or tags or texture_family or voice_friendly is not None)
+        if has_filters
         else f"Music library — {len(matches)} reusable track(s)"
     )
     lines = [header + ":"]
     for m in matches:
         meta = m.meta if isinstance(m.meta, dict) else {}
+        badge = "[user_track]" if m.scope == "user" else "[curated]"
         duration = f"{m.duration_seconds}s" if m.duration_seconds else "?s"
         bpm_str = f" · {m.bpm} BPM" if m.bpm else ""
-        fmt_str = f" · {meta['format_kind']}" if meta.get("format_kind") else ""
-        cat_str = f" · category={meta['category']}" if meta.get("category") else ""
         fam_str = f" · family={meta['texture_family']}" if meta.get("texture_family") else ""
         vf_val = meta.get("voice_friendly")
         vf_str = f" · voice_friendly={'true' if vf_val else 'false'}" if isinstance(vf_val, bool) else ""
-        tag_str = f" · tags={','.join(m.tags)}" if m.tags else ""
-        style_str = f" · styles={','.join(m.compatible_styles)}" if m.compatible_styles else ""
         lufs_str = f" · {m.lufs:.1f} LUFS" if m.lufs is not None else ""
+        stems_str = " · stems=ready" if isinstance(meta.get("stems"), dict) and meta["stems"] else " · stems=on_demand"
         sections = meta.get("sections") if isinstance(meta.get("sections"), list) else []
         rec_start = next(
             (
@@ -368,64 +404,70 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         title = f"{m.title} / {meta['title_zh']}" if meta.get("title_zh") else m.title
         summary = f" · {m.summary}" if m.summary else ""
         lines.append(
-            f"- music_id={m.id} · {title}{summary} — mood: {m.mood} · {duration}{bpm_str}{fmt_str}{cat_str}{fam_str}{vf_str}{tag_str}{style_str}{lufs_str}{rec_str}{sec_str} · genre={m.genre} · energy={m.energy} · use_for={m.use_for} · avoid={m.avoid} · scope={m.scope} · status={m.status} · uses={int(m.use_count or 0)}"
+            f"- {badge} {title} (music_id={m.id}) | {duration}{bpm_str} · energy={m.energy}{vf_str}{fam_str}{lufs_str}{stems_str}{rec_str}{sec_str}{summary}"
         )
     return "\n".join(lines)
 
 
 async def search_voices(db: AsyncSession, project: Project, params: SearchVoicesParams) -> str:
-    """Reuse-first search over the permanent voiceprint library + verified stock voices."""
+    """Reuse-first vocal search over the permanent voiceprint library + verified stock voices."""
     from app.editing.catalog import VOICE_CATALOG
     from app.pipeline.voices import search_voices as query_voices
 
-    language = (getattr(params, "language", None) or "").strip() or None
-    tone = (getattr(params, "tone", None) or "").strip() or None
-    query = (getattr(params, "query", None) or "").strip() or None
-    limit = int(getattr(params, "limit", 12) or 12)
+    language = (params.language or "").strip() or None
+    query = (params.query or "").strip() or None
+    limit = int(params.limit or 12)
 
     library_rows = await query_voices(
         db,
         owner_id=project.user_id,
-        language=language, pacing=params.pacing,
-        tone=tone,
+        language=language,
+        gender=params.gender,
+        pacing=params.pacing,
         query=query,
-        limit=max(limit, len(params.ids)), queries=params.queries, categories=params.categories, ids=params.ids,
+        limit=max(limit, len(params.ids)),
+        ids=params.ids,
     )
 
     lines: list[str] = []
     if library_rows:
-        lines.append(f"Permanent voice library — {len(library_rows)} match(es) (reuse-first):")
+        lines.append(f"Voice library — {len(library_rows)} match(es) (user voices first):")
         for v in library_rows:
+            badge = "[user_voice]" if v.scope == "user" else "[platform]"
             langs = ",".join(v.languages or []) or "multi"
-            tags = f" · tones={','.join(v.tone_tags)}" if v.tone_tags else ""
-            styles = f" · styles={','.join(v.compatible_styles)}" if v.compatible_styles else ""
+            meta_parts = [langs]
+            if v.gender:
+                meta_parts.append(v.gender)
+            if v.age_band:
+                meta_parts.append(v.age_band)
+            if v.pacing:
+                meta_parts.append(f"pacing={v.pacing}")
+            tones = f" · tones={','.join(v.tone_tags)}" if v.tone_tags else ""
+            desc = f" · {v.description}" if v.description else ""
             lines.append(
-                f"- {v.name} — voice_id={v.id} · provider_voice_id={v.provider_voice_id} · langs={langs} · scope={v.scope}{tags}{styles} · category={v.source_kind} · pacing={v.pacing} · description={v.description} · use_for={v.use_for} · avoid={v.avoid} · uses={int(v.use_count or 0)}"
+                f"- {badge} {v.name} (voice_id={v.id}) | {' · '.join(meta_parts)}{tones}{desc}"
             )
     else:
-        lines.append("Permanent voice library — 0 saved custom/curated matches for these filters.")
+        lines.append("Voice library — 0 matches for these filters.")
     if not library_rows or params.ids:
         lang_norm = (language or "").lower()
         stock_matches = [
             item
             for item in VOICE_CATALOG
             if (not params.ids or item["voice_id"] in params.ids)
-            and (not params.categories or "stock" in params.categories)
             and (not lang_norm or lang_norm in item["languages"])
             and (
-                not (query or params.queries)
-                or any(q.lower() in f"{item['voice_id']} {item['style']} {' '.join(item['languages'])}".lower()
-                       for q in [query, *params.queries] if q)
+                not query
+                or query.lower() in f"{item['voice_id']} {item['style']} {' '.join(item['languages'])}".lower()
             )
-            and (not tone or tone.lower() in item["style"].lower())
         ]
         if stock_matches:
             lines.append("Verified stock voices:")
             for item in stock_matches[:max(6, len(params.ids))]:
                 lines.append(
-                    f"- {item['voice_id']} — langs={','.join(item['languages'])} · {item['style']}"
+                    f"- [stock] {item['voice_id']} | {','.join(item['languages'])} · {item['style']}"
                 )
-    lines.append("Use the library for auditioning. Designing or recording a voice requires production authorization or a separate explicit commission.")
+    lines.append("Use these IDs in ask_user(input_kind='voice') for waveform auditioning, or offer live mic cloning / custom voice design.")
     return "\n".join(lines)
 
 

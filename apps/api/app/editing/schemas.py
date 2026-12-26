@@ -709,6 +709,20 @@ class AudioObject(BaseModel):
         max_length=16,
         exclude_if=lambda v: not v,
     )
+    fade_in_seconds: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=10.0,
+        allow_inf_nan=False,
+        exclude_if=lambda v: not v,
+    )
+    fade_out_seconds: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=10.0,
+        allow_inf_nan=False,
+        exclude_if=lambda v: not v,
+    )
     alignment: NarrationAlignmentRef | None = Field(default=None, exclude_if=lambda value: value is None)
 
 

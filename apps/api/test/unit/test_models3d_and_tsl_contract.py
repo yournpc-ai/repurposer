@@ -121,8 +121,8 @@ def test_program_stage_medium_contract_exposes_tsl_postprocessing_and_glb():
         "UnrealBloomPass",
         "RoundedBoxGeometry",
         "createStudioEnv",
-        "warm_gallery",
-        "obsidian_rim",
+        "warm_tungsten",
+        "high_contrast_rim",
         "search_3d_models",
         "ctx.models",
     ):

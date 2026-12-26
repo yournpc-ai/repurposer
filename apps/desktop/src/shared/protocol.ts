@@ -67,6 +67,8 @@ export type {
   ScreenRecorderStatus,
   ScreenRect,
 } from "../main/recorder/helpers"
+export type { LocalRecordingItem } from "../main/recorder/localLibrary"
+export type { DesktopLocale } from "../main/i18n"
 export type { SocialPlatformId } from "../main/ops/platforms"
 export type { AutomationRunEvent } from "../main/tasks/service"
 
@@ -118,6 +120,8 @@ import type {
   DesktopRenderCapabilities,
 } from "../main/render/localRender"
 import type { ScreenRecorderState } from "../main/recorder/helpers"
+import type { LocalRecordingItem } from "../main/recorder/localLibrary"
+import type { DesktopLocale } from "../main/i18n"
 import type { SocialPlatformId } from "../main/ops/platforms"
 import type { PublicationStatus } from "../main/ops/store"
 import type { AutomationRunEvent } from "../main/tasks/service"
@@ -147,6 +151,7 @@ export const IPC = {
   authSession: "rookie:auth.session",
   authError: "rookie:auth.error",
   appAction: "rookie:app.action",
+  appSetLocale: "rookie:app.setLocale",
   modelsListProviders: "rookie:models.listProviders",
   modelsSaveProvider: "rookie:models.saveProvider",
   modelsTestProvider: "rookie:models.testProvider",
@@ -198,6 +203,9 @@ export const IPC = {
   recorderCancel: "rookie:recorder.cancel",
   recorderOpenFolder: "rookie:recorder.openFolder",
   recorderRevealLast: "rookie:recorder.revealLast",
+  recorderListRecordings: "rookie:recorder.listRecordings",
+  recorderDeleteRecording: "rookie:recorder.deleteRecording",
+  recorderRevealRecording: "rookie:recorder.revealRecording",
   recorderChanged: "rookie:recorder.changed",
 } as const
 
@@ -205,6 +213,7 @@ export type DesktopAppAction =
   | "new-project"
   | "open-automations"
   | "open-ops"
+  | "open-assets-local"
   | "open-settings"
   | "open-search"
   | "toggle-sidebar"
@@ -221,6 +230,7 @@ export interface DesktopEnv {
 export interface RookieDesktopBridge {
   readonly env: DesktopEnv
   readonly app: {
+    setLocale(locale: DesktopLocale): Promise<void>
     onAction(listener: (action: DesktopAppAction) => void): () => void
   }
   readonly auth: {
@@ -348,6 +358,9 @@ export interface RookieDesktopBridge {
     cancel(): Promise<void>
     openFolder(): Promise<void>
     revealLast(): Promise<boolean>
+    listRecordings(): Promise<LocalRecordingItem[]>
+    deleteRecording(filename: string): Promise<boolean>
+    revealRecording(filename: string): Promise<boolean>
     onChanged(listener: (state: ScreenRecorderState) => void): () => void
   }
 }

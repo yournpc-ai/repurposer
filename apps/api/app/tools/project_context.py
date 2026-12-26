@@ -72,15 +72,32 @@ def source_context(snapshot: Any) -> dict[str, Any]:
     if captured := getattr(snapshot, "captured_at", None):
         resource["captured_at"] = captured.isoformat()
     if snapshot.kind == "web":
+        from app.config import settings as app_settings
         from app.tools.video.design import recapturable_web_elements
         from app.tools.video.preparation import frozen_source_lines
 
         lines = frozen_source_lines(snapshot)
+        raw_depth = meta.get("capture_depth")
+        capture_depth = int(raw_depth) if isinstance(raw_depth, int) and raw_depth >= 0 else 0
+        can_explore = capture_depth < app_settings.web_capture_max_depth
+        site_routes = (
+            meta.get("site_routes")
+            if can_explore and isinstance(meta.get("site_routes"), list)
+            else []
+        )
         resource.update({
             "line_count": len(lines),
             "brand_colors": {k: v for k, v in (meta.get("css_facts") or {}).items()
                              if k in {"canvas_bg", "surface_bg", "accent_colors"}},
             "canonical_url": meta.get("canonical_url"),
+            "capture_depth": capture_depth,
+            "route_budget": {
+                "depth": capture_depth,
+                "max_depth": app_settings.web_capture_max_depth,
+                "can_explore_subpages": can_explore,
+                "max_subpages_per_origin": app_settings.web_capture_max_subpages_per_origin,
+            },
+            **({"site_routes": site_routes} if site_routes else {}),
             "citable_lines": [
                 {key: line.get(key) for key in ("line_id", "kind", "text") if line.get(key) is not None}
                 for line in lines[:24]
@@ -273,12 +290,9 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
 
             tokens = resolve_style_tokens(CompositionStyle.model_validate(raw_settings["style"]))
             comp_style_summary = {
-                "preset_id": tokens["preset_id"],
                 "theme": tokens["theme"],
-                "backdrop_style": tokens["backdrop_style"],
                 "accent": tokens["accent"],
                 "canvas_bg": tokens["canvas_bg"],
-                "default_transition": tokens["default_transition"],
             }
         resources.append((f"composition:{version.id}:{version.content_digest}", {
             "kind": "composition", "composition_id": str(composition.id), "name": composition.name,

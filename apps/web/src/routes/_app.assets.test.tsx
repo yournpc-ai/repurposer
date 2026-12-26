@@ -129,7 +129,6 @@ const SAMPLE_LIBRARY = {
       act_count: 5,
       slot_count: 9,
       duration_s: 28,
-      style_preset: "institutional_dark",
       created_at: "2026-11-23T10:00:00Z",
     },
   ],
@@ -279,5 +278,129 @@ describe("AssetsPage (/assets)", () => {
     const state = navigateMock.mock.calls[0][0].state
     expect(state.prefillPrompt).toContain(item.title)
     expect(state.prefillPrompt).not.toContain(item.id)
+  })
+
+  it("loads first-class CompositionTemplates on the Templates tab with use and edit-master actions", async () => {
+    const sampleTemplate = {
+      id: "tpl-uuid-1",
+      slug: "tpl-s6-split-input-cta",
+      name: "Before / After + Input Box CTA",
+      name_zh: "双屏对比 · 极简输入框互动款",
+      description: "Pure white 9:16 split",
+      category: null,
+      aspect: "9:16",
+      duration_seconds: 4.23,
+      duration_sync_slot: "final_video",
+      include_public_sample_copy: true,
+      poster_url: null,
+      preview_video_url: null,
+      visibility: "public",
+      use_count: 2,
+      slot_count: 6,
+      unique_media_groups: 2,
+      text_slot_count: 4,
+      page_count: 1,
+      video_slots: ["rough_video", "final_video"],
+      owned: true,
+      source_composition_id: "comp-host-1",
+      source_composition_version_id: "ver-host-1",
+      source_project_id: "proj-host-1",
+      source_conversation_id: "conv-host-1",
+      created_at: "2026-12-25T10:00:00Z",
+      updated_at: "2026-12-25T10:00:00Z",
+    }
+
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/v1/templates")) {
+        return Response.json([sampleTemplate])
+      }
+      return Response.json({ ...SAMPLE_LIBRARY, skills: [] })
+    })
+
+    render(<AssetsPage />)
+    await screen.findByText("hero-demo.mp4")
+
+    fireEvent.click(screen.getByRole("tab", { name: "assetsPage.tabs.skills" }))
+    await screen.findByText("Before / After + Input Box CTA")
+    expect(screen.getByText("tpl-s6-split-input-cta")).toBeTruthy()
+
+    // 1. Edit master navigates to the linked host project & conversation
+    fireEvent.click(button("assetsPage.templates.editMaster"))
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/projects/$id",
+      params: { id: "proj-host-1" },
+      search: { c: "conv-host-1" },
+    })
+
+    // 2. Use template hands off a Demo with templateId to /home
+    fireEvent.click(button("assetsPage.templates.useTemplate"))
+    const navCall = navigateMock.mock.calls[1][0]
+    expect(navCall.to).toBe("/home")
+    expect(navCall.state.prefillTemplate.templateId).toBe("tpl-uuid-1")
+    expect(navCall.state.prefillTemplate.aspect).toBe("9:16")
+  })
+
+  it("shows Local tab and local recordings on Rookie Desktop with Finder reveal, delete, and Use in chat", async () => {
+    const revealRecording = vi.fn().mockResolvedValue(true)
+    const deleteRecording = vi.fn().mockResolvedValue(true)
+    const listRecordings = vi.fn().mockResolvedValue([
+      {
+        id: "Rookie-20261226-053500.mp4",
+        filename: "Rookie-20261226-053500.mp4",
+        title: "Rookie-20261226-053500",
+        filePath: "/Users/test/Movies/Rookie Recordings/Rookie-20261226-053500.mp4",
+        streamUrl: "http://127.0.0.1:41234/r/tok/Rookie-20261226-053500.mp4",
+        posterUrl: "http://127.0.0.1:41234/r/tok/thumbs/Rookie-20261226-053500.jpg",
+        sizeBytes: 102400,
+        durationSeconds: 12,
+        width: 1920,
+        height: 1080,
+        createdAt: "2026-12-26T05:35:00Z",
+      },
+    ])
+    const prevDesktop = window.rookieDesktop
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(new Uint8Array([0, 0, 0, 24]), { headers: { "Content-Type": "video/mp4" } }),
+    )
+    window.rookieDesktop = {
+      env: { isDesktop: true, appVersion: "0.0.1", platform: "darwin" },
+      recorder: {
+        getState: vi.fn(),
+        openOverlay: vi.fn(),
+        stop: vi.fn(),
+        cancel: vi.fn(),
+        openFolder: vi.fn(),
+        revealLast: vi.fn(),
+        listRecordings,
+        deleteRecording,
+        revealRecording,
+        onChanged: () => () => {},
+      },
+    }
+    try {
+      showLibrary()
+      await screen.findByText("Rookie-20261226-053500")
+      expect(screen.getByRole("tab", { name: "assetsPage.tabs.local" })).toBeTruthy()
+
+      fireEvent.click(screen.getByRole("tab", { name: "assetsPage.tabs.local" }))
+      await screen.findByText("Rookie-20261226-053500")
+      expect(screen.getAllByRole("article")).toHaveLength(1)
+
+      // Open preview -> Reveal in Finder & Use in chat
+      fireEvent.click(screen.getByText("Rookie-20261226-053500"))
+      const dialog = within(screen.getByRole("dialog"))
+      fireEvent.click(dialog.getByText("assetsPage.revealInFinder"))
+      expect(revealRecording).toHaveBeenCalledWith("Rookie-20261226-053500.mp4")
+
+      fireEvent.click(dialog.getByText("assetsPage.useInNewChat"))
+      await waitFor(() => expect(navigateMock).toHaveBeenCalled())
+      const navCall = navigateMock.mock.calls[0][0]
+      expect(navCall.to).toBe("/home")
+      expect(navCall.state.prefillFiles).toHaveLength(1)
+      expect(navCall.state.prefillFiles[0].name).toBe("Rookie-20261226-053500.mp4")
+    } finally {
+      window.rookieDesktop = prevDesktop
+      fetchSpy.mockRestore()
+    }
   })
 })

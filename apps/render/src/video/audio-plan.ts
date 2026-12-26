@@ -98,10 +98,20 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioB
     const adjLength = outputLength + leadSamples + trailSamples;
     const adjSourceIn = Math.max(0, sourceIn - Math.round(leadSamples * (rate ?? 1)));
     const adjSourceOut = sourceOut + Math.round(trailSamples * (rate ?? 1));
-    // 30ms anti-click crossfade on unmuted video cuts when no transition fade is already active.
+    // 30ms anti-click crossfade on unmuted video cuts; audio clips carry independent equal-power fades.
     const antiClick = object.kind === "video" ? Math.min(Math.floor(adjLength / 4), 1440) : 0;
-    const fadeIn = incoming ? Math.min(adjLength, sample(incoming.end_frame) - sample(incoming.start_frame)) : antiClick;
-    const fadeOut = outgoing ? Math.min(adjLength, sample(outgoing.end_frame) - sample(outgoing.start_frame)) : antiClick;
+    const audioFadeIn = object.kind === "audio" && object.fade_in_seconds && object.fade_in_seconds > 0
+      ? Math.min(adjLength, Math.round(object.fade_in_seconds * 48000))
+      : 0;
+    const audioFadeOut = object.kind === "audio" && object.fade_out_seconds && object.fade_out_seconds > 0
+      ? Math.min(adjLength, Math.round(object.fade_out_seconds * 48000))
+      : 0;
+    const fadeIn = object.kind === "video"
+      ? (incoming ? Math.min(adjLength, sample(incoming.end_frame) - sample(incoming.start_frame)) : antiClick)
+      : audioFadeIn;
+    const fadeOut = object.kind === "video"
+      ? (outgoing ? Math.min(adjLength, sample(outgoing.end_frame) - sample(outgoing.start_frame)) : antiClick)
+      : audioFadeOut;
     const ducking = object.kind === "audio" && object.duck_mode !== undefined
       ? object.duck_mode === "auto"
       : (role === "music" || role === "ambience");

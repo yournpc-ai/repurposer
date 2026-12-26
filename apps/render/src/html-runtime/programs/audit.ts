@@ -306,7 +306,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
 
       const heavy3d = ${JSON.stringify(program.heavy3d)};
       const onDispose = (fn) => { if (typeof fn === "function" && !disposers.includes(fn)) disposers.push(fn); };
-      const createStudioEnv = heavy3d ? (renderer, preset = "studio") => {
+      const createStudioEnv = heavy3d ? (renderer, preset = "neutral_studio") => {
         const libs = window.__ROOKIE_AUDIT_LIBS__;
         const threeMod = (renderer && renderer.isWebGPURenderer) ? libs.THREE_WEBGPU : libs.THREE;
         const envTex = window.__ROOKIE_AUDIT_THREE_HELPERS__.buildStudioEnv(threeMod, libs.RoomEnvironment, renderer, preset);

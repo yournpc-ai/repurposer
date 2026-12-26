@@ -158,5 +158,7 @@ async def search_catalog(db, owner_id, kind, args, *, offset=0, gallery=False):
                 for field in ("recipe_id", "recipe_version", "params_schema"):
                     item.pop(field)
             else:
-                item.update(tune_schema=TUNE_SCHEMA, base_duration_ms=item["duration_ms"])
+                # Avoid baiting the LLM into blind DSP knob-twisting; return clean base duration only.
+                item.pop("params_schema", None)
+                item["base_duration_ms"] = item["duration_ms"]
     return {"items": items}

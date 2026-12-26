@@ -31,9 +31,11 @@ type Props = {
   startSeconds?: number
   seekSeconds?: number
   seekNonce?: number
+  autoPlay?: boolean
   /** External trigger (e.g. "Try it" in the first-visit tour) to activate annotate mode. */
   annotateTriggerNonce?: number
   annotateTourId?: string
+  timelineTourId?: string
   onReadyChange?: (ready: boolean) => void
   onTimeChange?: (seconds: number) => void
   onPlayingChange?: (playing: boolean) => void
@@ -71,9 +73,10 @@ export function LiveRuntimeIframePlayer(props: Props) {
 }
 
 interface Controls {
-  play(): void
+  play(startFrame?: number): void
   pause(): void
   seek(frame: number): void
+  setMuted(muted: boolean): void
   select(pointOrBox: RuntimePoint | RuntimeBox): void
 }
 
@@ -90,8 +93,10 @@ function PlayerMount({
   startSeconds,
   seekSeconds,
   seekNonce,
+  autoPlay,
   annotateTriggerNonce,
   annotateTourId,
+  timelineTourId,
   onReadyChange,
   onTimeChange,
   onPlayingChange,
@@ -113,10 +118,13 @@ function PlayerMount({
   const fpsRatio = fps.num / fps.den
   const durationSeconds = manifest.duration_frames / fpsRatio
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const frameContainerRef = useRef<HTMLDivElement>(null)
   const controls = useRef<Controls | null>(null)
   const [frame, setFrame] = useState(0)
   const [ready, setReady] = useState(false)
   const [playing, setPlaying] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const mutedRef = useRef(false)
   const [failed, setFailed] = useState(false)
   const [audioFailed, setAudioFailed] = useState(false)
   const [annotating, setAnnotating] = useState(false)
@@ -207,6 +215,7 @@ function PlayerMount({
     if (!annotating && !pendingSelection) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (document.querySelector(".ui-vr-pill")) return
         setPendingSelection(null)
         setAnnotating(false)
       }
@@ -223,11 +232,32 @@ function PlayerMount({
     reportPlayingChange(playing)
   }, [playing])
 
+  const lastSeekNonceRef = useRef<number | null>(null)
+  const lastAutoPlayNonceRef = useRef<number | null>(null)
+
   useEffect(() => {
-    if (!ready || seekSeconds === undefined || seekNonce === undefined) return
-    const target = Math.max(0, Math.min(manifest.duration_frames - 1, Math.round(seekSeconds * fpsRatio)))
-    controls.current?.seek(target)
-  }, [ready, seekSeconds, seekNonce, manifest.duration_frames, fpsRatio])
+    if (!ready) return
+    const hasSeek =
+      seekSeconds !== undefined &&
+      seekNonce !== undefined &&
+      lastSeekNonceRef.current !== seekNonce
+    const target =
+      seekSeconds !== undefined
+        ? Math.max(0, Math.min(manifest.duration_frames - 1, Math.round(seekSeconds * fpsRatio)))
+        : undefined
+    const token = seekNonce ?? 0
+    const shouldAutoPlay = Boolean(autoPlay && !audioFailed && lastAutoPlayNonceRef.current !== token)
+
+    if (hasSeek) lastSeekNonceRef.current = seekNonce!
+    if (shouldAutoPlay) {
+      lastAutoPlayNonceRef.current = token
+      controls.current?.play(hasSeek ? target : undefined)
+      return
+    }
+    if (hasSeek && target !== undefined) {
+      controls.current?.seek(target)
+    }
+  }, [ready, seekSeconds, seekNonce, autoPlay, audioFailed, manifest.duration_frames, fpsRatio])
 
   useEffect(() => {
     const iframe = iframeRef.current!
@@ -306,7 +336,7 @@ function PlayerMount({
       audio = undefined
     }
 
-    function play() {
+    function play(startFrame?: number) {
       const turn = ++revision
       setAnnotating(false)
       setPendingSelection(null)
@@ -317,13 +347,21 @@ function PlayerMount({
       try {
         if (hasAudio) {
           audio ??= createFourBusWebAudio(manifest.audio_buses, events, loadSource, fpsRatio)
+          audio.setMuted?.(mutedRef.current)
           prepared = audio.prepare()
         }
       } catch { audioFailure(); return }
       void prepared.then(() => submit(async () => {
         if (turn !== revision) return
-        if (showingPoster || current === lastFrame) await commit(0)
-        showingPoster = false
+        if (startFrame !== undefined) {
+          showingPoster = false
+          await commit(startFrame)
+          if (!active || turn !== revision) return
+          audio?.seek(current / fpsRatio)
+        } else {
+          if (showingPoster || current === lastFrame) await commit(0)
+          showingPoster = false
+        }
         if (!active || turn !== revision) return
         try { audio?.play(current / fpsRatio) } catch { audioFailure(); return }
         const base = current
@@ -354,6 +392,10 @@ function PlayerMount({
           await commit(target)
           if (active && turn === revision) audio?.seek(current / fpsRatio)
         })
+      },
+      setMuted(next) {
+        mutedRef.current = next
+        audio?.setMuted?.(next)
       },
       select(area) {
         const turn = stopClock()
@@ -399,6 +441,15 @@ function PlayerMount({
     else controls.current?.play()
   }
 
+  const toggleMute = () => {
+    setMuted((prev) => {
+      const next = !prev
+      mutedRef.current = next
+      controls.current?.setMuted(next)
+      return next
+    })
+  }
+
   const handleAddToComposer = (note: string) => {
     if (!pendingSelection) return
     if (onCite(pendingSelection.mention, note || undefined)) {
@@ -437,6 +488,7 @@ function PlayerMount({
           annotation={annotation}
           activeSelection={pendingSelection?.annotation ?? null}
           hintActive
+          frameContainerRef={frameContainerRef}
           onPause={() => controls.current?.pause()}
           onTogglePlay={togglePlay}
           onPoint={p => controls.current?.select(p)}
@@ -446,6 +498,7 @@ function PlayerMount({
               <RegionNotePopover
                 key={pendingSelection.mention.label}
                 anchor={pendingSelection.anchor}
+                anchorContainerRef={frameContainerRef}
                 metaLabel={pendingSelection.metaLabel}
                 onAddToComposer={handleAddToComposer}
                 onSendDirect={onSendDirect ? handleSendDirect : undefined}
@@ -490,7 +543,10 @@ function PlayerMount({
           onCiteTime={onCiteTime}
           onCiteRange={onCiteRange}
           timelineExpanded={timelineExpanded}
+          timelineTourId={timelineTourId}
           onToggleTimeline={onToggleTimeline}
+          muted={muted}
+          onToggleMute={toggleMute}
           annotating={annotating}
           annotateDisabled={!ready}
           annotateTourId={annotateTourId}

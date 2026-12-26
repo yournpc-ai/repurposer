@@ -63,6 +63,14 @@ export type DecisionOption = {
   recommended?: boolean;
   /** Optional inline audio preview (music track or voice sample) */
   audio?: DecisionAudio;
+  /** Optional right-side subtle icon (e.g. mic on inline voice-record option) */
+  icon?: ReactNode;
+  /** Explicit selection override for custom/action options backed by freeform text */
+  selected?: boolean;
+  /** Custom click/Enter action (e.g. toggle inline recorder) instead of emitting `{ option }` */
+  onSelect?: () => void;
+  /** Optional inline expanded panel nested directly beneath this option row */
+  expandedContent?: ReactNode;
   /** pick: custom preview node or wireframe blocks */
   preview?: ReactNode;
   blocks?: DecisionBlock[];
@@ -276,6 +284,10 @@ type Row = {
   summary?: string;
   recommended?: boolean;
   audio?: DecisionAudio;
+  icon?: ReactNode;
+  selected?: boolean;
+  onSelect?: () => void;
+  expandedContent?: ReactNode;
   preview?: ReactNode;
   blocks?: DecisionBlock[];
   answer: DecisionAnswer;
@@ -500,9 +512,11 @@ export function DecisionCard({
               selectedAnswer={isBatch ? answers?.[shown.id] : undefined}
               draft={
                 isBatch
-                  ? typeof answers?.[shown.id] === "object" && answers?.[shown.id] && "text" in (answers[shown.id] as { text?: string })
-                    ? ((answers[shown.id] as { text?: string }).text ?? "")
-                    : ""
+                  ? shown.options?.some((o) => o.selected)
+                    ? ""
+                    : typeof answers?.[shown.id] === "object" && answers?.[shown.id] && "text" in (answers[shown.id] as { text?: string })
+                      ? ((answers[shown.id] as { text?: string }).text ?? "")
+                      : ""
                   : (drafts[shown.id] ?? "")
               }
               onDraft={(text) => {
@@ -816,7 +830,9 @@ function DecisionBody({
     const n = Number(e.key);
     if (n >= 1 && n <= rows.length) {
       e.preventDefault();
-      return onAnswer(rows[n - 1].answer, rows[n - 1].id);
+      const targetRow = rows[n - 1];
+      if (targetRow.onSelect) return targetRow.onSelect();
+      return onAnswer(targetRow.answer, targetRow.id);
     }
     if (allowOwn && (n === rows.length + 1 || (e.key === "ArrowDown" && at === rows.length - 1))) {
       e.preventDefault();
@@ -838,7 +854,9 @@ function DecisionBody({
       focusRow(rows.length - 1);
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      onAnswer(rows[at].answer, rows[at].id);
+      const activeRow = rows[at];
+      if (activeRow.onSelect) return activeRow.onSelect();
+      onAnswer(activeRow.answer, activeRow.id);
     }
   };
 
@@ -938,9 +956,16 @@ function DecisionBody({
             style={tiles ? ({ "--ui-dcc-cols": Math.max(3, rows.length) } as CSSProperties) : undefined}
           >
             {rows.map((r, i) => {
-              const isPicked = isBatch ? selectedOptionId === r.id : submitting && pickedRowId === r.id;
+              const isPicked = Boolean(r.selected) || (isBatch ? selectedOptionId === r.id : submitting && pickedRowId === r.id);
               const isAudioKind = d.kind === "music" || d.kind === "voice";
               const audio = isAudioKind && !tiles ? r.audio : undefined;
+              const activateRow = () => {
+                if (r.onSelect) {
+                  r.onSelect();
+                } else {
+                  onAnswer(r.answer, r.id);
+                }
+              };
 
               if (audio) {
                 const thisAudio = audioState?.id === r.id ? audioState : null;
@@ -975,9 +1000,9 @@ function DecisionBody({
                         ? "Play voice preview"
                         : "Play music preview";
 
-                return (
+                const audioBtn = (
                   <button
-                    key={r.id}
+                    key={r.expandedContent ? undefined : r.id}
                     type="button"
                     role="option"
                     disabled={submitting}
@@ -990,7 +1015,7 @@ function DecisionBody({
                     aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
                     tabIndex={i === at ? 0 : -1}
                     onFocus={() => setAt(i)}
-                    onClick={() => onAnswer(r.answer, r.id)}
+                    onClick={activateRow}
                   >
                     <span className="ui-dcc__row ui-dcc__row--audio">
                       <span className="ui-dcc__key ui-dcc__num" aria-hidden="true">
@@ -1095,28 +1120,40 @@ function DecisionBody({
                     </span>
                   </button>
                 );
+
+                if (r.expandedContent) {
+                  return (
+                    <div key={r.id} className="ui-dcc__opt-group">
+                      {audioBtn}
+                      <div className="ui-dcc__opt-expand">{r.expandedContent}</div>
+                    </div>
+                  );
+                }
+                return audioBtn;
               }
 
               const hasRowMeta = Boolean(
                 r.recommended ||
+                  r.icon ||
                   (submitting && !isBatch && pickedRowId === r.id) ||
                   (isBatch && isPicked),
               );
-              return (
+              const stdBtn = (
                 <button
-                  key={r.id}
+                  key={r.expandedContent ? undefined : r.id}
                   type="button"
                   role="option"
                   disabled={submitting}
                   className={tiles ? "ui-dcc__tile" : "ui-dcc__opt"}
                   data-row={i}
-                  data-selected={isPicked ? "" : undefined}
+                  data-selected={isPicked || Boolean(r.expandedContent) ? "" : undefined}
                   aria-selected={isPicked || i === at}
+                  aria-expanded={r.expandedContent !== undefined ? Boolean(r.expandedContent) : undefined}
                   aria-pressed={isBatch ? isPicked : undefined}
                   aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
                   tabIndex={i === at ? 0 : -1}
                   onFocus={() => setAt(i)}
-                  onClick={() => onAnswer(r.answer, r.id)}
+                  onClick={activateRow}
                 >
                   {tiles && (
                     <span className="ui-dcc__frame" aria-hidden="true">
@@ -1141,6 +1178,7 @@ function DecisionBody({
                     {hasRowMeta ? (
                       <span className="ui-dcc__meta">
                         {r.recommended && <span className="ui-dcc__tag ui-dcc__tag--row">{L.recommended}</span>}
+                        {r.icon ? <span className="inline-flex items-center" aria-hidden="true">{r.icon}</span> : null}
                         {submitting && !isBatch && pickedRowId === r.id ? (
                           <Loader2 className="ui-dcc__check size-3.5 animate-spin" aria-hidden="true" />
                         ) : isBatch && isPicked ? (
@@ -1151,6 +1189,15 @@ function DecisionBody({
                   </span>
                 </button>
               );
+              if (r.expandedContent) {
+                return (
+                  <div key={r.id} className="ui-dcc__opt-group">
+                    {stdBtn}
+                    <div className="ui-dcc__opt-expand">{r.expandedContent}</div>
+                  </div>
+                );
+              }
+              return stdBtn;
             })}
           </div>
         )}
@@ -1397,6 +1444,8 @@ const css = /* css */ `
 .ui-dcc__facts dd { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--ui-dcc-ink); overflow-wrap: break-word; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 
 .ui-dcc__rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.ui-dcc__opt-group { display: flex; flex-direction: column; min-width: 0; }
+.ui-dcc__opt-expand { padding: 6px 2px 2px 32px; }
 .ui-dcc__opt {
   display: flex;
   align-items: center;

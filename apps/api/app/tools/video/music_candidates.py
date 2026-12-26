@@ -68,7 +68,6 @@ async def show_music_candidate_set(
     *,
     owner_id: UUID,
     query: str | None = None,
-    style_preset: str | None = None,
     mood: str | None = None,
     tags: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -79,7 +78,6 @@ async def show_music_candidate_set(
     matches = await search_music_library(
         db,
         owner_id=owner_id,
-        style_preset=style_preset,
         mood=mood,
         tags=tags,
         query=query,
@@ -102,7 +100,7 @@ async def show_music_candidate_set(
             break
     topic_parts = [
         part.strip()
-        for part in (query, style_preset, mood, *(tags or []))
+        for part in (query, mood, *(tags or []))
         if isinstance(part, str) and part.strip()
     ]
     topic_label = " · ".join(topic_parts) if topic_parts else "Music library"

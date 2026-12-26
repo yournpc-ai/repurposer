@@ -34,14 +34,14 @@ class ProgramVideoSlotArg(BaseModel):
 
 
 PROGRAM_STAGE_MEDIUM_CONTRACT = (
-    "Medium physical strengths & limits (choose or combine freely per shot—no fixed quotas): "
-    "(1) HTML + offline Tailwind CSS v4 utilities/@theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, text-accent-secondary, border-line, font-display, font-sans) + inline <svg> (ctx.libs.d3/rough) + <canvas> 2D: excels at crisp typography, cards, UI, diagrams, data charts, and rich 2D/2.5D editorial illustration; avoid hand-coding complex 3D polyhedron isometric projection math (easy back-face flips). "
-    "(2) WebGL/TSL Three.js 3D Stage (auto-loaded when referenced; supports async render(ctx)): "
-    "(a) Classic WebGLRenderer (`const renderer = ctx.getThreeRenderer(canvas?, opts?) -> THREE.WebGLRenderer`, `ctx.libs.THREE` incl. `THREE.ShaderMaterial`, `RoundedBoxGeometry`, `mergeGeometries`, `EffectComposer`, `RenderPass`, `UnrealBloomPass` [keep threshold >= 1.0 on bright backgrounds so only emissive accents glow], `BokehPass`, `OutputPass`, `ShaderPass`, `GLTFLoader`); "
-    "(b) Modern TSL Node Shaders (`const THREE = ctx.libs.THREE_WEBGPU` — use `THREE_WEBGPU` as your single `THREE` namespace when using TSL, never mix `THREE` + `THREE_WEBGPU`; `const renderer = await ctx.getWebGPURenderer(canvas?, opts?)` pre-initialized with deterministic WebGL2 backend; `MeshPhysicalNodeMaterial`, `MeshStandardNodeMaterial`, `PostProcessing`; `ctx.libs.TSL` [`color`, `float`, `vec3`, `mix`, `pow`, `dot`, `mx_noise_float`, `positionLocal`, `normalView`, `positionViewDirection`, `pass`, `bloom`, `dof`, `chromaticAberration`, `film`]) for bespoke iridescent/translucent/fluid/volumetric shaders and node post-processing without fragile GLSL string bugs; "
-    "(c) Studio lighting presets `scene.environment = ctx.createStudioEnv(renderer, 'studio' | 'warm_gallery' | 'obsidian_rim' | 'daylight_softbox') -> THREE.Texture`; "
-    "(d) Real `.glb` 3D models fetched via `search_3d_models`, passed in `asset_ids`, and instantiated auto-normalized via `const obj = ctx.models[snapshotId].clone(targetSize)` (unit-scaled, centered X/Z, resting on y=0, shadows enabled). "
-    "Excels at sculpted shader/PBR visuals, hard-surface/beveled geometry, real .glb props, dramatic lighting/bloom/DOF, and camera motion; never fake complex real-world objects with naked primitive spheres/cones when a real .glb model (search_3d_models) or photoreal pixel plate (generate_image/generate_video) fits better."
+    "Sandbox rendering APIs (combine freely per shot—no 2D/3D/footage quotas; any color-wheel palette & visual medium is first-class): "
+    "(1) Unlimited 2D/2.5D graphic canvas: HTML + offline Tailwind CSS v4 utilities/@theme tokens (`bg-bg`, `bg-surface`, `text-ink`, `text-muted`, `text-accent`, `text-accent-secondary`, `border-line`, `font-display`, `font-sans`) + inline `<svg>` (arbitrary vector art, custom surface/texture SVG filters, `ctx.libs.d3`, `ctx.libs.rough`) + `<canvas>` 2D (brushes, pixel art, kinetic textures, and compositing with `search_stickers`/`extract_subject`). "
+    "(2) Three.js WebGL/TSL runtime (auto-loaded when referenced; supports `async render(ctx)`): "
+    "(a) `ctx.getThreeRenderer(canvas?, opts?) -> THREE.WebGLRenderer` with `ctx.libs.THREE` (includes `RoundedBoxGeometry`, `mergeGeometries`, `EffectComposer`, `RenderPass`, `UnrealBloomPass` [on light backgrounds set threshold >= 1.0], `BokehPass`, `OutputPass`, `ShaderPass`, `GLTFLoader`); "
+    "(b) TSL nodes via `const THREE = ctx.libs.THREE_WEBGPU` (single namespace—never mix `THREE` and `THREE_WEBGPU`), `await ctx.getWebGPURenderer(canvas?, opts?)` (deterministic WebGL2 backend), and `ctx.libs.TSL`; "
+    "(c) Environment map helper: `ctx.createStudioEnv(renderer, 'neutral_studio' | 'soft_daylight' | 'high_contrast_rim' | 'warm_tungsten') -> THREE.Texture`; "
+    "(d) `.glb` models from `search_3d_models` (passed in `asset_ids`): `ctx.models[snapshotId].clone(targetSize)` returns a unit-scaled, X/Z-centered mesh resting on y=0 with shadows enabled. "
+    "Use real `.glb` models (`search_3d_models`) or image/video plates (`generate_image`/`generate_video`) rather than assembling complex real-world objects out of bare primitive spheres/cones."
 )
 
 
@@ -121,6 +121,7 @@ class ProgramArgs(BaseModel):
         "Unified HTML stage: export function render(ctx). ctx.root/ctx.el is a fresh <div> (position:relative;overflow:hidden). "
         + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
         "On 9:16 portrait scenes with dialogue subtitles, leave the bottom ~22% clear of footers/key labels for set_subtitles. "
+        "Keep the four corners clean by default—do not add decorative corner badges, chapter/plate indices, or running eyebrow headers unless numbering is an integral part of the story subject itself. "
         "ctx provides: localTime, localDuration, localFrame, localDurationFrames, localProgress (0..1), global time/frame/durationFrames/progress/fps, width, height; "
         "state (persistent {} for caching WebGLRenderer/CanvasTexture/D3 layouts) & onDispose(fn); "
         "theme ({background, accent, surface, text, muted, primaryFont, aspect}), safeArea ({top, right, bottom, left} px), subtitles ({active, cues, style, renderMode}); "

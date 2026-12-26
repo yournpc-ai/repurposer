@@ -55,18 +55,17 @@ it.each(["en", "zh"] as const)("copies a complete install prompt in %s before au
   expect(text).not.toMatch(/\{\{|ROOKIE_API_KEY=/)
 })
 
-it("keeps a freshly issued key out of both setup snippets", async () => {
+it("defaults to a personal account key without creating an empty project and keeps it out of setup snippets", async () => {
   stub.tab = "keys"
   const i18n = createI18n("en")
   const ui = <I18nextProvider i18n={i18n}><ApiKeysSection /></I18nextProvider>
   const result = render(ui)
   const field = screen.getByRole("textbox")
-  fireEvent.change(field, { target: {value:"test"} })
+  fireEvent.change(field, { target: { value: "test" } })
   fireEvent.submit(field.closest("form")!)
   await waitFor(() => expect(screen.getByText(stub.key)).toBeTruthy())
   expect(stub.post.mock.calls).toEqual([
-    ["/api/v1/projects", { title: "test", language: "en" }],
-    ["/api/v1/api-keys", { name: "test", mcp_project_id: "new-id" }],
+    ["/api/v1/api-keys", { name: "test" }],
   ])
   stub.tab = "docs"
   result.rerender(<I18nextProvider i18n={i18n}><ApiKeysSection /></I18nextProvider>)
@@ -74,17 +73,22 @@ it("keeps a freshly issued key out of both setup snippets", async () => {
   expect(document.body.textContent).toContain("Bearer <ROOKIE_API_KEY>")
 })
 
-it("grants direct media editing for the selected project by default", async () => {
+it("supports switching to project-scoped access and selects an existing project without creating an empty one", async () => {
   stub.tab = "keys"
   const i18n = createI18n("en")
   const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView")
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() })
   try {
     render(<I18nextProvider i18n={i18n}><ApiKeysSection /></I18nextProvider>)
-    const [access, project] = screen.getAllByRole("combobox")
-    expect(access.textContent).toContain(i18n.t("apiKeys.projectAccess"))
-    fireEvent.click(project)
-    fireEvent.click(await screen.findByText("Studio project"))
+    const [access] = screen.getAllByRole("combobox")
+    expect(access.textContent).toContain(i18n.t("apiKeys.account"))
+    fireEvent.click(access)
+    fireEvent.click(await screen.findByText(i18n.t("apiKeys.projectAccess")))
+    await waitFor(() => {
+      const combos = screen.getAllByRole("combobox")
+      expect(combos.length).toBe(2)
+      expect(combos[1].textContent).toContain("Studio project")
+    })
     const field = screen.getByRole("textbox")
     fireEvent.change(field, { target: { value: "Luma" } })
     fireEvent.submit(field.closest("form")!)

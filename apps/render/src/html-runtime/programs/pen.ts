@@ -573,7 +573,7 @@ export function authoredDraw(
   const defaultSeed = (sceneStart * 2654435761 + 0x9e3779b9) >>> 0;
 
   const createStudioEnv = heavyLibs
-    ? (renderer: unknown, preset: StudioEnvPreset = "studio") => {
+    ? (renderer: unknown, preset: StudioEnvPreset = "neutral_studio") => {
         const isWebGPU = Boolean(renderer && typeof renderer === "object" && (renderer as { isWebGPURenderer?: boolean }).isWebGPURenderer);
         const threeMod = (isWebGPU ? heavyLibs.THREE_WEBGPU : heavyLibs.THREE) as typeof import("three");
         const envTex = buildStudioEnv(threeMod, heavyLibs.RoomEnvironment, renderer, preset);

@@ -114,6 +114,19 @@ def current_local_llm() -> LocalLlmBinding | None:
 
 
 @contextmanager
+def suspend_local_llm():
+    """Temporarily clear local BYOK/CLI binding while invoking a cloud fallback client."""
+    if _local_llm_var.get() is None:
+        yield
+        return
+    token = _local_llm_var.set(None)
+    try:
+        yield
+    finally:
+        _local_llm_var.reset(token)
+
+
+@contextmanager
 def bind_chat_model(model: str | None, *, user_id: UUID | None = None):
     parsed = parse_local_chat_model(model)
     if parsed is not None and user_id is not None:

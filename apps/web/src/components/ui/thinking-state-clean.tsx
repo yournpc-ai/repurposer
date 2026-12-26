@@ -2,6 +2,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { motion, useReducedMotion } from "motion/react";
 import { formatElapsed, useNow } from "@/lib/elapsed";
 import type { StepPlanItem } from "@/lib/workbench";
@@ -222,8 +223,13 @@ export function ThinkingState({
 }
 
 function Elapsed({ since }: { since: number }) {
+  const { i18n } = useTranslation();
   const now = useNow(true);
-  return now == null ? null : <span className="ui-thinkc__time">{formatElapsed(Math.floor((now - since) / 1000) * 1000)}</span>;
+  return now == null ? null : (
+    <span className="ui-thinkc__time">
+      {formatElapsed(Math.floor((now - since) / 1000) * 1000, i18n?.language)}
+    </span>
+  );
 }
 
 /* ---------- Styles ---------- */

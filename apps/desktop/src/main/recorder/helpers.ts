@@ -45,6 +45,7 @@ export interface ScreenRecorderState {
 }
 
 export interface OverlayInitPayload {
+  locale: "zh" | "en"
   displayBounds: ScreenRect
   windowBounds: ScreenRect
   scaleFactor: number
@@ -71,7 +72,7 @@ export const DEFAULT_RECORDER_PREFS: ScreenRecorderPrefs = {
   countdownSeconds: 3,
   includeMic: false,
   showClicks: true,
-  revealAfterStop: true,
+  revealAfterStop: false,
   lastRect: null,
 }
 

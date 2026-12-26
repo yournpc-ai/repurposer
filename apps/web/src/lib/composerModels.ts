@@ -52,7 +52,7 @@ export function resolveMediaModels(
   catalog: ComposerModelCatalog | null,
   preferences: MediaPreferences,
 ): Partial<Record<MediaModality, string>> | null {
-  if (!catalog) return null
+  if (!catalog?.media) return null
   const resolved: Partial<Record<MediaModality, string>> = {}
   for (const kind of MEDIA_MODALITIES) {
     const preferred = preferences[kind]
@@ -69,12 +69,24 @@ export interface ComposerModelSelection {
   catalog: ComposerModelCatalog | null
   localModels?: DesktopEnabledLocalModel[]
   localModelsLoading?: boolean
+  modelPending?: boolean
   cliQuotas?: DesktopCliQuotaBucket[]
   refreshLocalModels?: (force?: boolean) => Promise<void>
   model: string | null | undefined
   selectModel: (id: string) => void
   mediaModels: Partial<Record<MediaModality, string>> | null
   selectMediaModel: (kind: MediaModality, id: string) => void
+}
+
+export interface UseComposerModelsOptions {
+  /** Isolate chat model selection to a single conversation instead of global localStorage. */
+  scoped?: boolean
+  /** Conversation-bound chat model (from history snapshot, warm cache, or firstMessage handoff). */
+  boundModel?: string | null
+  /** Called when the user selects a chat model in scoped mode. */
+  onBoundModelChange?: (id: string) => void
+  /** True while waiting for conversation history to reveal its bound model. */
+  modelPending?: boolean
 }
 
 function isDesktopModelId(id: string | null): boolean {
@@ -85,21 +97,44 @@ function isDesktopModelId(id: string | null): boolean {
 // conversations or navigating back to Home never flashes the cloud default while
 // re-querying Desktop IPC.
 let cachedCatalog: ComposerModelCatalog | null = null
+let cachedCatalogSettled = false
 let cachedLocalModels: DesktopEnabledLocalModel[] = []
 let cachedCliQuotas: DesktopCliQuotaBucket[] = []
 let cachedLocalLoaded = false
 let cachedPreference: string | null = null
+const cachedConversationModels = new Map<string, string>()
+
+export function getCachedConversationModel(conversationId: string | null | undefined): string | null {
+  if (!conversationId) return null
+  return cachedConversationModels.get(conversationId) ?? null
+}
+
+export function rememberConversationModel(
+  conversationId: string | null | undefined,
+  model: string | null | undefined,
+): void {
+  const normalized = typeof model === "string" ? model.trim() : ""
+  if (!conversationId || !normalized) return
+  cachedConversationModels.set(conversationId, normalized)
+}
 
 export function __resetComposerModelsCacheForTests() {
   cachedCatalog = null
+  cachedCatalogSettled = false
   cachedLocalModels = []
   cachedCliQuotas = []
   cachedLocalLoaded = false
   cachedPreference = null
+  cachedConversationModels.clear()
 }
 
-export function useComposerModels(): ComposerModelSelection {
+export function useComposerModels(options?: UseComposerModelsOptions): ComposerModelSelection {
+  const scoped = Boolean(options?.scoped)
+  const boundModel = options?.boundModel ?? null
+  const onBoundModelChange = options?.onBoundModelChange
+  const awaitingBoundModel = Boolean(scoped && options?.modelPending && !boundModel)
   const [catalog, setCatalog] = useState<ComposerModelCatalog | null>(() => cachedCatalog)
+  const [catalogSettled, setCatalogSettled] = useState<boolean>(() => cachedCatalogSettled)
   const [localModels, setLocalModels] = useState<DesktopEnabledLocalModel[]>(() => cachedLocalModels)
   const [localLoaded, setLocalLoaded] = useState<boolean>(() => cachedLocalLoaded)
   const [cliQuotas, setCliQuotas] = useState<DesktopCliQuotaBucket[]>(() => cachedCliQuotas)
@@ -128,13 +163,27 @@ export function useComposerModels(): ComposerModelSelection {
       apiFetch("/api/v1/catalog/composer-models", { signal: controller.signal, toast: false })
         .then(async (response) => {
           if (response.ok) {
-            const result: ComposerModelCatalog = await response.json()
-            if (!controller.signal.aborted) {
+            const parsed: unknown = await response.json()
+            if (
+              !controller.signal.aborted &&
+              parsed &&
+              typeof parsed === "object" &&
+              !Array.isArray(parsed) &&
+              Array.isArray((parsed as ComposerModelCatalog).models)
+            ) {
+              const result = parsed as ComposerModelCatalog
               loaded = true
               cachedCatalog = result
+              cachedCatalogSettled = true
               setCatalog(result)
+              setCatalogSettled(true)
+            } else if (!controller.signal.aborted) {
+              cachedCatalogSettled = true
+              setCatalogSettled(true)
             }
           } else if (!controller.signal.aborted && retryTimer === null) {
+            cachedCatalogSettled = true
+            setCatalogSettled(true)
             retryTimer = window.setTimeout(() => {
               retryTimer = null
               loadCatalog()
@@ -143,6 +192,8 @@ export function useComposerModels(): ComposerModelSelection {
         })
         .catch(() => {
           if (!controller.signal.aborted && retryTimer === null) {
+            cachedCatalogSettled = true
+            setCatalogSettled(true)
             retryTimer = window.setTimeout(() => {
               retryTimer = null
               loadCatalog()
@@ -228,6 +279,10 @@ export function useComposerModels(): ComposerModelSelection {
   }
 
   function selectModel(id: string) {
+    if (scoped) {
+      onBoundModelChange?.(id)
+      return
+    }
     cachedPreference = id
     setPreference(id)
     try {
@@ -250,16 +305,21 @@ export function useComposerModels(): ComposerModelSelection {
     })
   }
 
+  const activePreference = scoped ? (boundModel ?? preference) : preference
   const hasDesktopModels = Boolean(desktopBridge()?.models)
   const localModelsLoading = hasDesktopModels && !localLoaded
-  const validCloud = Boolean(preference && catalog?.models.includes(preference))
-  const validLocal = Boolean(preference && localModels.some((m) => m.id === preference))
+  const validCloud = Boolean(activePreference && catalog?.models.includes(activePreference))
+  const validLocal = Boolean(activePreference && localModels.some((m) => m.id === activePreference))
   // While Desktop's fast `listEnabled()` is still in flight on cold start, hold onto
   // a persisted `cli:*` / `local:*` preference rather than flashing to the cloud default.
-  const pendingDesktopLocal = localModelsLoading && isDesktopModelId(preference)
-  const model =
-    validCloud || validLocal || pendingDesktopLocal
-      ? preference
+  const pendingDesktopLocal = localModelsLoading && isDesktopModelId(activePreference)
+  const pendingCloudCatalog = Boolean(
+    !catalogSettled && catalog === null && activePreference && !isDesktopModelId(activePreference),
+  )
+  const model = awaitingBoundModel
+    ? null
+    : validCloud || validLocal || pendingDesktopLocal || pendingCloudCatalog
+      ? activePreference
       : (catalog?.default_model ?? localModels[0]?.id ?? null)
   const mediaModels = useMemo(
     () => resolveMediaModels(catalog, mediaPreferences),
@@ -267,15 +327,17 @@ export function useComposerModels(): ComposerModelSelection {
   )
 
   useEffect(() => {
-    if (!model || pendingDesktopLocal) return
+    if (scoped) return
+    if (!model || pendingDesktopLocal || pendingCloudCatalog) return
     if (localModelsLoading && !validCloud) return
     void desktopBridge()?.automations?.syncDefaultModel?.(model)?.catch(() => undefined)
-  }, [model, pendingDesktopLocal, localModelsLoading, validCloud])
+  }, [scoped, model, pendingDesktopLocal, pendingCloudCatalog, localModelsLoading, validCloud])
 
   return {
     catalog,
     localModels,
     localModelsLoading,
+    modelPending: awaitingBoundModel || pendingCloudCatalog,
     cliQuotas,
     refreshLocalModels,
     model,

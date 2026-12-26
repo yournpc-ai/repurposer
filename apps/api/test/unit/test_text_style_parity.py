@@ -13,7 +13,7 @@ from app.chat.editor import SetSubtitlesArgs
 from app.editing.edits import apply_ops
 from app.editing.revisions import composition_style_ops, resolve_subtitle_style, set_subtitles_ops
 from app.editing.schemas import CompositionContent, SubtitleCue, VersionSettings
-from app.editing.styles import STYLE_PRESETS, CompositionStyle, resolve_style_tokens
+from app.editing.styles import CompositionStyle, resolve_style_tokens
 from app.editing.text_presets import (
     TEXT_STYLE_PRESETS,
     TextStylePresetId,
@@ -44,23 +44,17 @@ def test_all_presets_and_themes_match_the_video_schema_and_style_defaults():
 import { readFileSync } from "node:fs";
 import { TEXT_STYLE_PRESETS, resolveTextPresetToken } from "./src/textPresets.ts";
 import { videoCaptionStyleSchema } from "./src/schema.ts";
-import { STYLE_PRESETS } from "./src/styles.ts";
 const { cases } = JSON.parse(readFileSync(0, "utf8"));
 const resolved = cases.map(([id, theme]) => videoCaptionStyleSchema.parse(resolveTextPresetToken(id, theme)));
-process.stdout.write(JSON.stringify({ presets: TEXT_STYLE_PRESETS, styles: STYLE_PRESETS, resolved }));
+process.stdout.write(JSON.stringify({ presets: TEXT_STYLE_PRESETS, resolved }));
 """, {"cases": cases})
     assert ts["presets"] == TEXT_STYLE_PRESETS
-    assert ts["styles"] == STYLE_PRESETS
     assert ts["resolved"] == [resolve_text_preset_token(key, theme) for key, theme in cases]
 
     # dark.glass uses box (rounded frosted rectangle), decoupled from pill.
     assert TEXT_STYLE_PRESETS["glass"]["background_mode"] == "box"
     assert TEXT_STYLE_PRESETS["glass"]["background_opacity"] == 0.7
 
-    assert STYLE_PRESETS["institutional_dark"]["caption_style"] == TEXT_STYLE_PRESETS["clean"]
-    assert STYLE_PRESETS["swiss_paper"]["caption_style"] == resolve_text_preset_token("clean", "light")
-    assert STYLE_PRESETS["kinetic_anime"]["caption_style"] == TEXT_STYLE_PRESETS["outline"]
-    assert STYLE_PRESETS["vox_editorial"]["caption_style"] == resolve_text_preset_token("label_strip", "light")
     for theme in ("light", "dark"):
         custom = resolve_style_tokens(CompositionStyle(theme=theme))
         assert custom["caption_style"] == resolve_text_preset_token("clean", theme)
@@ -97,7 +91,7 @@ def test_resolve_subtitle_style_adapts_to_canvas_brightness_and_composition_styl
     assert content.timeline.subtitles is not None
     assert content.timeline.subtitles.style.color == "#F8FAFC"
 
-    style_ops, _ = composition_style_ops(content, preset_id="swiss_paper")
+    style_ops, _ = composition_style_ops(content, theme="light")
     updated = apply_ops(content, style_ops, {})
     assert updated.timeline.subtitles is not None
     assert updated.timeline.subtitles.style.color == "#18181B"

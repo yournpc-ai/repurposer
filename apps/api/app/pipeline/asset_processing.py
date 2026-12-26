@@ -589,13 +589,10 @@ async def _process_asset(asset_id: UUID, token: UUID) -> None:
             asset.processing_status = AssetStatus.COMPLETED
             asset.processing_error = None
             await db.commit()
-            # Sub-page discovery (ADR-121 B4): a homepage capture's same-host
-            # finds are born as child web_page assets through the SAME
-            # singular seat (same processor, same queue — 零新机制), marked
-            # ``discovered_from`` so their own captures never re-discover.
-            # Best-effort: a child birth failure (policy refusal, wiring
-            # error) never disturbs the settled parent.
-            if result.discovered_urls and asset.project_id is not None:
+            # Opt-in legacy auto-spawn (default OFF: web_capture_auto_discover=False).
+            # By default, entry pages surface `site_routes` directly to the model so
+            # the model explicitly chooses which subpages to capture within depth/budget.
+            if settings.web_capture_auto_discover and result.discovered_urls and asset.project_id is not None:
                 await _spawn_discovered_pages(db, asset, result.discovered_urls)
             # ADR-113: no transcript card to flip — the asset row IS the
             # transcript's seat; the /graph read face and the transcript

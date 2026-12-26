@@ -580,7 +580,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["日系胶片旅拍 Vlog", "快切节奏踩拍与城市漫步", "Upbeat travel film montage"],
         avoid=["暗黑悬疑", "严肃学术报告"],
-        compatible_styles=["vox_editorial", "swiss_paper"],
+        compatible_styles=[],
         tags=["vlog", "travel", "city-pop", "indie-funk", "upbeat", "film"],
     ),
     _m3_entry(
@@ -601,7 +601,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["探店与咖啡馆日常", "保留现场原声与轻声对话", "Aesthetic day-in-the-life"],
         avoid=["极速卡点", "高能科技发布"],
-        compatible_styles=["swiss_paper", "vox_editorial"],
+        compatible_styles=[],
         tags=["vlog", "cafe", "lofi", "acoustic", "cozy", "voice-friendly"],
     ),
     _m3_entry(
@@ -623,7 +623,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["城市轻轨与夜景车流", "动感模糊聚焦与丁达尔高光开场", "Moody night city vlog"],
         avoid=["明亮儿童向", "轻喜剧"],
-        compatible_styles=["institutional_dark", "kinetic_anime"],
+        compatible_styles=[],
         tags=["vlog", "night", "urban", "ambient-garage", "moody", "cinematic"],
     ),
     _m3_entry(
@@ -645,31 +645,31 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["16:9 电影感沉浸日常", "慢动作风景与双语电影字幕", "Emotional travel diary"],
         avoid=["高频硬切快剪", "硬核电音"],
-        compatible_styles=["swiss_paper", "institutional_dark"],
+        compatible_styles=[],
         tags=["vlog", "cinematic", "piano", "strings", "slow-motion", "emotional"],
     ),
     # ---- 2. 创意合成 & 动态设计 (世界级设计工作室 Buck / ManvsMachine / A24 级：3 × 90s + 3 × 15–20s) ----
     _m3_entry(
         mood="craft-swiss-funk",
-        title="Swiss Grid Funk",
-        title_zh="瑞士网格极简律动（Buck 级）",
+        title="Dry Studio Groove",
+        title_zh="极简干脆打击律动（Buck 级）",
         category="visual_craft",
         format_kind="arc_90s",
         energy="medium",
         style="Minimal Groove",
         bpm=112,
         target_duration_seconds=90,
-        summary="Buck/Oddfellows-grade ultra-dry minimalist studio groove with Swiss-watch negative space, elastic analog bass, and tactile rim snaps for editorial grids.",
+        summary="Ultra-dry minimalist studio groove with tight rhythmic negative space, elastic analog bass, and crisp rim snaps.",
         generation_prompt=(
             "Ultra-refined boutique design-studio minimalist electro-groove instrumental, 112 BPM, E minor, no vocals, zero cheesy retro funk or stock corporate brightness. "
             "Emotional arc opens with razor-crisp dry percussion and generous Swiss-watch negative space, settles into an effortlessly sophisticated modern pocket, tightens with clever syncopated staccato accents for geometric layout shifts, and ends on a dead-stop unison studio hit. "
             "Dry close-mic'd snare snaps and crisp brushed rimshots locking cleanly on beats 2 and 4; warm rubbery Moog-style analog bassline playing a minimalist syncopated riff; muted glass-soft analog synth plucks and whisper-brief Rhodes ghost chords marking bar transitions. "
             "Production has gallery-grade dry studio intimacy, ultra-crisp transient separation, zero muddy reverb, and expensive modern mastering headroom."
         ),
-        use_for=["Buck/Oddfellows 级瑞士动态网格排版", "精准踩军鼓缩放与几何蒙版变形", "High-craft editorial kinetic design"],
+        use_for=["高节奏精准卡点与动态图形", "踩军鼓缩放与几何转场", "Precision studio groove for motion design"],
         avoid=["廉价复古放克", "抒情慢摇与沉重史诗"],
-        compatible_styles=["swiss_paper", "vox_editorial"],
-        tags=["visual-craft", "swiss-grid", "boutique-groove", "minimal", "crisp-snare", "design-studio"],
+        compatible_styles=[],
+        tags=["visual-craft", "boutique-groove", "minimal", "crisp-snare", "design-studio"],
     ),
     _m3_entry(
         mood="craft-tech-arpeggio",
@@ -690,7 +690,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["ManvsMachine 级动态设计师 Showreel", "多边形形变、点阵波纹与 3D 丝带", "High-fashion generative motion graphics"],
         avoid=["廉价夜店 Tech House", "田园民谣与慢速口播"],
-        compatible_styles=["institutional_dark", "kinetic_anime"],
+        compatible_styles=[],
         tags=["visual-craft", "showreel", "idm", "sculptural-electronica", "motion-design", "luxury"],
     ),
     _m3_entry(
@@ -712,7 +712,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["Porsche/Leica/A24 级暗黑高端快剪", "相似形圆形匹配快剪与硬件变速卡点", "Luxury dark kinetic match-cut"],
         avoid=["廉价电竞 Dubstep", "温馨日常与柔和口播"],
-        compatible_styles=["institutional_dark", "kinetic_anime"],
+        compatible_styles=[],
         tags=["visual-craft", "match-cut", "automotive", "brutalist-electronic", "luxury-dark", "speed-ramp"],
     ),
     _m3_entry(
@@ -733,7 +733,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["15 秒顶级动态设计 Showreel", "无需裁剪直接整首落轨", "Luxury kinetic studio portfolio cut"],
         avoid=["模板化电音扫频", "超过 45 秒的长片"],
-        compatible_styles=["institutional_dark", "kinetic_anime", "swiss_paper"],
+        compatible_styles=[],
         tags=["short-hook", "showreel", "15s", "luxury-electronica", "stinger", "visual-craft"],
     ),
     _m3_entry(
@@ -754,29 +754,29 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["Apple/Nike 级精密踩拍匹配快剪", "圆形蒙版相似形 6–15 秒高能特效开场", "Luxury rhythmic match-cut montage"],
         avoid=["廉价预告片音效堆砌", "慢节奏叙事"],
-        compatible_styles=["institutional_dark", "kinetic_anime"],
+        compatible_styles=[],
         tags=["short-hook", "match-cut", "tactile-percussion", "mask-transition", "luxury-commercial"],
     ),
     _m3_entry(
         mood="hook-editorial-20s",
         title="Grid Snap 20s",
-        title_zh="20秒极简设计踩拍短曲（Buck 级）",
+        title_zh="20秒极简踩拍短曲",
         category="visual_craft",
         format_kind="short_hook",
         energy="medium",
         style="Minimal Groove",
         bpm=114,
         target_duration_seconds=20,
-        summary="Crisp 20s boutique studio minimalist electro-groove with bar-level metallic chime accents and Swiss-watch poise for geometric layout shifts.",
+        summary="Crisp 20s minimalist electro-groove with dry rim clicks, elastic sub bass, and bar-level metallic chime accents.",
         generation_prompt=(
             "Ultra-clean boutique design-studio minimalist electro-groove cue, 114 BPM, A minor, no vocals, zero cheesy retro funk, tight self-contained 20 second architectural loop with instant downbeat poise. "
             "Razor-dry snare snaps and tactile rim clicks, elastic warm analog bassline with generous negative space, delicate stereo crystalline metallic chimes marking four-beat phrases, brief poised rhythmic break before a crisp tight unison studio stop. "
             "Production is ultra-clean, intimate, expensive dry studio mix with sparkling separation."
         ),
-        use_for=["15–20 秒高级瑞士网格排版", "动态文字短片与快闪海报", "Boutique studio editorial typography"],
+        use_for=["15–20 秒干脆踩拍短片", "动态文字短片与快闪预告", "Tight 20s rhythmic groove for motion hooks"],
         avoid=["史诗大场面", "廉价广告轻快伴奏"],
-        compatible_styles=["swiss_paper", "vox_editorial"],
-        tags=["short-hook", "editorial", "minimal", "boutique-groove", "typography"],
+        compatible_styles=[],
+        tags=["short-hook", "minimal", "boutique-groove", "typography"],
     ),
     # ---- 3. 产品与演示 (4 首干净高级的科技网站宣传片 BGM：94 / 104 / 112 / 116 BPM，附实测能量乐段标注) ----
     _m3_entry(
@@ -798,7 +798,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["现代科技网站产品演示与 UI 展示", "商业官网与品牌宣传片（带/无旁白皆宜）", "Modern SaaS & AI website product film"],
         avoid=["嘈杂重金属电音", "奇怪实验噪点"],
-        compatible_styles=["swiss_paper", "institutional_dark", "vox_editorial"],
+        compatible_styles=[],
         tags=["product-promo", "clean-electronic", "ambient-electro", "ui-demo", "website-promo", "voice-friendly"],
         section_specs=[
             {"name": "intro", "label": "Intro", "label_zh": "铺垫起势", "start_seconds": 0, "end_seconds": 20, "energy": "calm", "voice_friendly": True, "note": "Gentle opening texture", "note_zh": "轻柔引入"},
@@ -811,27 +811,27 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
     _m3_entry(
         mood="promo-editorial-truth",
         title="Signal & Evidence",
-        title_zh="冷静瑞士极简电子律动",
+        title_zh="冷静极简电子脉冲",
         category="product_promo",
         format_kind="arc_90s",
         energy="medium",
         style="Minimal Electro",
         bpm=106,
         target_duration_seconds=107,
-        summary="Pure instrumental minimalist Swiss-editorial electronic underscore with crisp dry percussion, warm sub-bass pulse, and open mid-range space for voiceover.",
+        summary="Pure instrumental minimalist electronic underscore with crisp dry percussion, warm sub-bass pulse, and open mid-range space for voiceover.",
         generation_prompt=(
             "Pure instrumental only, strictly no vocals, no lyrics, no humming, no choirs, no vocal chops, no spoken words. "
             "Minimalist modern Swiss editorial electronic underscore, 106 BPM, C minor, clean studio production. "
             "Deep warm rounded sub-bass pulse, crisp subtle dry rim-clicks and soft brushed hi-hats, delicate high-register muted analog synth plucks with generous open space in the mid-range frequencies so it never clashes with speech. "
             "Enters with a clean poised groove within the first 3 seconds, maintains a calm confident forward momentum with a gentle luminous pad lift around the middle, and resolves cleanly on a soft sustained chord."
         ),
-        use_for=["严肃专业科技与研究类产品宣传片", "带中英文旁白的产品主张与机制讲解", "Calm confident editorial tech manifesto & narration bed"],
+        use_for=["严肃专业科技与研究类产品宣传片", "带中英文旁白的产品主张与机制讲解", "Calm confident tech manifesto & narration bed"],
         avoid=["刺耳重拍", "廉价欢快广告"],
-        compatible_styles=["vox_editorial", "swiss_paper", "institutional_dark"],
-        tags=["product-promo", "minimal-electro", "editorial", "calm-rhythmic", "voice-friendly"],
+        compatible_styles=[],
+        tags=["product-promo", "minimal-electro", "calm-rhythmic", "voice-friendly"],
         section_specs=[
             {"name": "intro", "label": "Crisp Pluck Intro", "label_zh": "利落拨弦起势", "start_seconds": 0, "end_seconds": 9, "energy": "calm", "voice_friendly": True, "note": "Instant crisp minimalist pluck & rim-click opener", "note_zh": "前 9 秒利落极简起势"},
-            {"name": "groove", "label": "Editorial Groove", "label_zh": "稳健极简主律动", "start_seconds": 9, "end_seconds": 36, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Tight sub-bass and open mid-range ideal for voiced storytelling", "note_zh": "带旁白痛点与主张讲述推荐切入"},
+            {"name": "groove", "label": "Steady Minimal Groove", "label_zh": "稳健极简主律动", "start_seconds": 9, "end_seconds": 36, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Tight sub-bass and open mid-range ideal for voiced storytelling", "note_zh": "带旁白痛点与主张讲述推荐切入"},
             {"name": "lift", "label": "Layered Lift", "label_zh": "层次推进", "start_seconds": 36, "end_seconds": 55, "energy": "energetic", "voice_friendly": True, "recommended": True, "note": "Shimmering pluck momentum for product proof & workflow", "note_zh": "产品机制与亮点展示精华段"},
             {"name": "breath", "label": "Minimal Breath", "label_zh": "极简留白", "start_seconds": 55, "end_seconds": 72, "energy": "calm", "voice_friendly": True, "note": "Sparse dry percussion pocket for clear narrative pause", "note_zh": "克制打击乐留白段"},
             {"name": "finale", "label": "Climax & Resolve", "label_zh": "高潮与利落收尾", "start_seconds": 72, "end_seconds": 107, "energy": "energetic", "voice_friendly": True, "note": "Confident melodic lift into clean minimalist outro", "note_zh": "高潮推升并干净收束"},
@@ -856,7 +856,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["高管汇报与品牌愿景大片", "从容大气的前沿 AI / 金融科技宣传片", "Prestigious AI brand film & executive voiceover"],
         avoid=["急促快剪", "嘈杂重鼓"],
-        compatible_styles=["institutional_dark", "swiss_paper"],
+        compatible_styles=[],
         tags=["product-promo", "atmospheric-tech", "institutional", "brand-film", "piano-electronic", "voice-friendly"],
         section_specs=[
             {"name": "intro", "label": "Vision Intro", "label_zh": "静谧起势", "start_seconds": 0, "end_seconds": 15, "energy": "calm", "voice_friendly": True, "note": "Serene piano & pad intro", "note_zh": "静谧钢琴引入"},
@@ -886,7 +886,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["官网产品亮点快切与功能展示（建议从 0:30 切入）", "Figma / Apple 风格轻快高级科技短片", "Clean upbeat tech product highlight reel"],
         avoid=["刺耳重金属电子", "混乱噪点"],
-        compatible_styles=["swiss_paper", "institutional_dark", "vox_editorial"],
+        compatible_styles=[],
         tags=["product-promo", "clean-electro", "upbeat-tech", "feature-showcase", "pleasant"],
         section_specs=[
             {"name": "intro", "label": "Soft Intro", "label_zh": "轻柔铺垫", "start_seconds": 0, "end_seconds": 30, "energy": "calm", "voice_friendly": True, "note": "Quiet 30s buildup (skip to 0:30 for snappy promos)", "note_zh": "30s 慢前奏（快节奏宣传片建议跳过）"},
@@ -917,7 +917,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["无旁白新品发布大片与品牌卡点片", "Apple / Nike 风格真乐器节奏宣传片", "Zero-voiceover flagship beat-driven product launch"],
         avoid=["抒情慢节奏口播", "轻柔科普垫乐"],
-        compatible_styles=["institutional_dark", "swiss_paper", "vox_editorial"],
+        compatible_styles=[],
         tags=["launch", "beat-launch", "product-promo", "live-drums", "electric-bass", "electric-guitar", "flagship", "beat-driven"],
         section_specs=[
             {"name": "intro", "label": "Bass & Hi-Hat Intro", "label_zh": "贝斯踩镲起势", "start_seconds": 0, "end_seconds": 8, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Tight opening pocket for kinetic title typing", "note_zh": "适合开场大字打字机起势"},
@@ -946,7 +946,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["高频卡点产品上新与功能轮播", "大字卡与界面局部特写快切", "Fast-cut indie-funk tech launch & feature reel"],
         avoid=["安静访谈", "慢速抒情 Vlog"],
-        compatible_styles=["institutional_dark", "swiss_paper", "vox_editorial"],
+        compatible_styles=[],
         tags=["launch", "beat-launch", "product-promo", "funk", "live-drums", "electric-bass", "handclaps", "fast-cut"],
         section_specs=[
             {"name": "intro", "label": "Drum & Clap Pocket", "label_zh": "鼓点拍手定拍", "start_seconds": 0, "end_seconds": 14, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Immediate crisp groove for opening kinetic title", "note_zh": "开场直接起拍，适合强节奏大字入场"},
@@ -973,7 +973,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["Linear / Vercel / Raycast 风格深色软件发布", "留足 UI 点击与打字音效空间的节奏演示", "Minimal dark-mode SaaS & developer tool launch"],
         avoid=["重金属摇滚", "长段情感独白"],
-        compatible_styles=["institutional_dark", "swiss_paper"],
+        compatible_styles=[],
         tags=["launch", "beat-launch", "product-promo", "minimal-groove", "tech-house", "saas", "sfx-friendly"],
         section_specs=[
             {"name": "intro", "label": "Sparse Pulse", "label_zh": "极简脉冲开场", "start_seconds": 0, "end_seconds": 7, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Clean 7s opener before first groove hit", "note_zh": "前 7 秒极简起势，方便打字标题引入"},
@@ -992,16 +992,16 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         style="Bright Indie Electro",
         bpm=114,
         target_duration_seconds=278,
-        summary="Fresh, airy indie-electronic showcase groove with muted electric plucks, warm Rhodes chords, and bouncy drums—tailored for light-mode & consumer app launches.",
+        summary="Fresh, airy indie-electronic showcase groove with muted electric plucks, warm Rhodes chords, and bouncy drums—built for upbeat consumer product launches.",
         generation_prompt=(
             "Instrumental upbeat modern indie-electronic product promo track, 114 BPM, clean 4/4 beat grid. "
             "Crisp muted electric plucks and warm Rhodes chords over a tight bouncy kick-and-snare groove. "
             "Short playful intro into a fresh confident drop with shimmering momentum. Optimistic contemporary Apple-style showcase vibe, strictly instrumental."
         ),
-        use_for=["浅色系 / 暖纸系设计工具与消费级 App 发布", "明快轻盈的功能上新与界面演示", "Light-mode consumer app & creative tool showcase"],
-        avoid=["暗黑硬核科技风", "悲伤叙事"],
-        compatible_styles=["swiss_paper", "vox_editorial"],
-        tags=["launch", "beat-launch", "product-promo", "bright", "plucks", "indie-electronic", "light-mode"],
+        use_for=["明快轻盈的消费级 App 与创意工具发布", "轻松有活力的功能上新与界面演示", "Upbeat consumer app & creative tool showcase"],
+        avoid=["暗黑沉重工业风", "悲伤叙事"],
+        compatible_styles=[],
+        tags=["launch", "beat-launch", "product-promo", "bright", "plucks", "indie-electronic"],
         section_specs=[
             {"name": "intro", "label": "Pluck Opener", "label_zh": "清脆拨弦起势", "start_seconds": 0, "end_seconds": 9, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Playful 9s intro before drop", "note_zh": "明快 9 秒引入"},
             {"name": "drop", "label": "Bright Showcase Drop", "label_zh": "明快主律动", "start_seconds": 9, "end_seconds": 90, "energy": "energetic", "voice_friendly": True, "recommended": True, "note": "Fresh bouncy groove for consumer app highlights", "note_zh": "消费级 App 上新黄金节奏段"},
@@ -1026,7 +1026,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["强文字动效与快节奏宣言片", "拍手与重鼓点切镜的短平快 Teaser", "High-tempo kinetic typography & clap-driven launch teaser"],
         avoid=["舒缓科普讲解", "抒情记录"],
-        compatible_styles=["swiss_paper", "institutional_dark", "vox_editorial"],
+        compatible_styles=[],
         tags=["launch", "beat-launch", "product-promo", "kinetic-typography", "handclaps", "percussion", "fast-cut"],
         section_specs=[
             {"name": "intro", "label": "Clap Intro", "label_zh": "拍手定拍起势", "start_seconds": 0, "end_seconds": 9, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Dry percussive intro for bold opening words", "note_zh": "干脆打击乐开场，适合大字逐词亮相"},
@@ -1038,55 +1038,55 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
     # ---- 3c. 动态图形与文字动效 Showreel 专用 (Kinetic Typography & Motion Craft) ----
     _m3_entry(
         mood="kinetic-swiss-minimal",
-        title="Swiss Kinetic Minimal",
-        title_zh="瑞士包豪斯极简律动",
+        title="Modular Kinetic Minimal",
+        title_zh="模块化极简律动",
         category="visual_craft",
         format_kind="arc_90s",
         energy="energetic",
         style="Minimal Modular Electro",
         bpm=118,
         target_duration_seconds=100,
-        summary="Crisp Bauhaus/Swiss design studio showreel electronic groove with modular marimba plucks, dry micro-percussion rim clicks, deep sub pulse, and clean rhythmic pauses.",
+        summary="Crisp modular electronic groove with marimba plucks, dry micro-percussion rim clicks, deep sub pulse, and clean rhythmic pauses.",
         generation_prompt=(
             "Instrumental only, no vocals. Total duration around 75 seconds (under 90 seconds). Minimalist Swiss design studio showreel electronic music, 118 BPM. "
             "Crisp analog synth plucks and clean marimba-like modular arpeggios, tight dry kick drum, sharp micro-percussion rim clicks, deep warm sub bass. "
             "Bauhaus modern aesthetic, punchy transients, zero muddy reverb."
         ),
-        use_for=["包豪斯/瑞士极简文字动效与动态图形 Showreel", "高反差几何形变、点阵波纹与时间码 HUD 作品集", "Swiss Bauhaus kinetic typography & motion design showreel"],
+        use_for=["高节奏动态文字与图形 Showreel", "干脆利落的几何切镜与节拍作品集", "Modular kinetic typography & motion showreel"],
         avoid=["抒情慢节奏旅拍", "重金属摇滚"],
-        compatible_styles=["swiss_paper", "institutional_dark", "kinetic_anime"],
-        tags=["visual-craft", "motion-design", "kinetic-typography", "swiss", "bauhaus", "showreel", "minimal-electro", "modular", "plucks", "dry-percussion"],
+        compatible_styles=[],
+        tags=["visual-craft", "motion-design", "kinetic-typography", "showreel", "minimal-electro", "modular", "plucks", "dry-percussion"],
         section_specs=[
-            {"name": "intro", "label": "Calibration Pulse", "label_zh": "校准脉冲起势", "start_seconds": 0, "end_seconds": 6, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Minimal ticking pulse intro for viewfinder calibration", "note_zh": "极简起势，适合取景框原点校准与开场蓄力"},
-            {"name": "groove", "label": "Swiss Precision Groove", "label_zh": "瑞士精密主律动", "start_seconds": 6, "end_seconds": 36, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Crisp bouncy modular groove for geometric morphs & masked headlines", "note_zh": "清脆拨弦与干脆鼓点，适合几何形变与逐行切字"},
-            {"name": "drop", "label": "Kinetic Matrix Peak", "label_zh": "波纹点阵爆发段", "start_seconds": 36, "end_seconds": 78, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Layered kinetic drive with crisp 1-beat pauses for dot-matrix & ribbon acts", "note_zh": "层次饱满带停顿呼吸，适合点阵波纹与 3D 轨道幕"},
-            {"name": "outro", "label": "Clean Lockup Hit", "label_zh": "极简落版收束", "start_seconds": 78, "end_seconds": 100, "energy": "calm", "voice_friendly": True, "note": "Stripped-back studio resolve", "note_zh": "极简落版收尾"},
+            {"name": "intro", "label": "Calibration Pulse", "label_zh": "校准脉冲起势", "start_seconds": 0, "end_seconds": 6, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Minimal ticking pulse intro", "note_zh": "极简脉冲起势"},
+            {"name": "groove", "label": "Precision Modular Groove", "label_zh": "清脆模块主律动", "start_seconds": 6, "end_seconds": 36, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Crisp bouncy modular groove for rapid cuts & headlines", "note_zh": "清脆拨弦与干脆鼓点，适合几何形变与逐行切字"},
+            {"name": "drop", "label": "Kinetic Matrix Peak", "label_zh": "节奏爆发段", "start_seconds": 36, "end_seconds": 78, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Layered kinetic drive with crisp 1-beat pauses", "note_zh": "层次饱满带停顿呼吸的高能推进段"},
+            {"name": "outro", "label": "Clean Lockup Hit", "label_zh": "利落落版收束", "start_seconds": 78, "end_seconds": 100, "energy": "calm", "voice_friendly": True, "note": "Stripped-back studio resolve", "note_zh": "利落收尾"},
         ],
     ),
     _m3_entry(
         mood="editorial-neo-ink",
-        title="Neo Editorial Ink",
-        title_zh="当代东方极简杂志律动",
+        title="Neo Ink Pulse",
+        title_zh="当代东方极简电子律动",
         category="visual_craft",
         format_kind="arc_90s",
         energy="medium",
         style="Neo-Chinese Minimal Electronic",
         bpm=104,
         target_duration_seconds=132,
-        summary="Architectural contemporary neo-Chinese editorial electronic beat blending understated sub bass, dry modern minimal percussion, wooden clapper accents, and sparse guzheng/pipa harmonics.",
+        summary="Contemporary neo-Chinese minimal electronic beat blending understated sub bass, dry percussion, wooden clapper accents, and sparse guzheng/pipa harmonics.",
         generation_prompt=(
             "Instrumental only, no vocals. Contemporary neo-Chinese minimalist editorial electronic beat, 104 BPM. Deep understated sub bass, crisp dry modern minimal percussion, "
             "subtle wooden clapper accents, sparse plucked guzheng and pipa harmonics with clean modern studio production. Architectural, high-fashion art exhibition vibe, sharp transients."
         ),
-        use_for=["中文杂志编辑动态海报与国潮先锋品牌短片", "建筑/艺术展预告与文字镂空透光视觉", "Neo-Chinese editorial kinetic poster & vertical art exhibition reel"],
+        use_for=["东方意蕴与当代先锋品牌短片", "建筑/艺术展预告与克制律动叙事", "Contemporary neo-Chinese art & brand showcase"],
         avoid=["廉价古风仙侠大弦乐", "欧美派对舞曲"],
-        compatible_styles=["swiss_paper", "vox_editorial", "institutional_dark"],
-        tags=["visual-craft", "motion-design", "kinetic-typography", "chinese", "editorial", "neo-chinese", "poster", "art-exhibition", "guzheng", "minimal-beat"],
+        compatible_styles=[],
+        tags=["visual-craft", "motion-design", "kinetic-typography", "chinese", "neo-chinese", "art-exhibition", "guzheng", "minimal-beat"],
         section_specs=[
-            {"name": "intro", "label": "Plucked Ink Intro", "label_zh": "冷峻拨弦起势", "start_seconds": 0, "end_seconds": 9, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Sparse modern plucked harmonics for vertical poster open", "note_zh": "克制拨弦开场，适合竖屏杂志封面展开"},
-            {"name": "groove", "label": "Editorial Pulse", "label_zh": "杂志极简主律动", "start_seconds": 9, "end_seconds": 54, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Cool understated beat for vertical/horizontal mixed typography", "note_zh": "冷峻稳健律动，适合横竖混排与印章微标"},
-            {"name": "peak", "label": "Deep Ink Drop", "label_zh": "深低频镂空高潮", "start_seconds": 54, "end_seconds": 108, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Deeper sub pulse & sharper percussion hits for track-matte reveal", "note_zh": "低频脉冲加强，适合超大汉字镂空透光高潮幕"},
-            {"name": "outro", "label": "Resonant Close", "label_zh": "余韵收束", "start_seconds": 108, "end_seconds": 132, "energy": "calm", "voice_friendly": True, "note": "Minimal resonant ending", "note_zh": "留白余韵落版"},
+            {"name": "intro", "label": "Plucked Harmonics Intro", "label_zh": "冷峻拨弦起势", "start_seconds": 0, "end_seconds": 9, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Sparse modern plucked harmonics opener", "note_zh": "克制拨弦开场"},
+            {"name": "groove", "label": "Minimal East Pulse", "label_zh": "冷峻极简主律动", "start_seconds": 9, "end_seconds": 54, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Cool understated beat with wooden clapper accents", "note_zh": "冷峻稳健律动，带木梆点缀"},
+            {"name": "peak", "label": "Deep Sub Drop", "label_zh": "深低频推进高潮", "start_seconds": 54, "end_seconds": 108, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Deeper sub pulse & sharper percussion hits", "note_zh": "低频脉冲加强的高潮段"},
+            {"name": "outro", "label": "Resonant Close", "label_zh": "余韵收束", "start_seconds": 108, "end_seconds": 132, "energy": "calm", "voice_friendly": True, "note": "Minimal resonant ending", "note_zh": "留白余韵收尾"},
         ],
     ),
     _m3_entry(
@@ -1106,7 +1106,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["苹果发布会级快切文字宣言与新品高能预热", "1 帧黑白反相闪烁与重拍砸点卡点片", "Apple Keynote-grade kinetic typography & high-impact commercial launch"],
         avoid=["轻柔长篇口播", "抒情记录"],
-        compatible_styles=["institutional_dark", "swiss_paper", "kinetic_anime"],
+        compatible_styles=[],
         tags=["launch", "beat-launch", "product-promo", "kinetic-typography", "keynote", "snaps", "handclaps", "percussion", "fast-cut", "high-impact"],
         section_specs=[
             {"name": "intro", "label": "Snap Build-up", "label_zh": "响指蓄力起势", "start_seconds": 0, "end_seconds": 6, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Sharp rhythmic snaps to establish tempo", "note_zh": "清脆响指与拍手定拍起势"},
@@ -1119,25 +1119,25 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
     # ---- 4. 观点与视觉化口播 (世界级杂志/纪录片 Bloomberg / NYT / MasterClass 级：2 × 90s 旁白安全母曲) ----
     _m3_entry(
         mood="explainer-vox-pluck",
-        title="Editorial Pluck Bed",
-        title_zh="顶级杂志智感口播铺底（NYT/Bloomberg 级）",
+        title="Felt Piano Chamber Pulse",
+        title_zh="轻拨弦毛毡钢琴铺底（深度解说）",
         category="explainer",
         format_kind="arc_90s",
         energy="medium",
-        style="Editorial Pulse",
+        style="Chamber Pulse",
         bpm=100,
         target_duration_seconds=90,
-        summary="NYT/Bloomberg Originals-grade intellectual minimalist chamber-electronica with muted felt piano, warm upright bass, and a pristine vocal pocket.",
+        summary="Intimate minimalist chamber-electronica with muted felt piano, warm pizzicato upright bass, and an open 300Hz–3kHz vocal pocket.",
         generation_prompt=(
             "Sophisticated prestige-journalism and documentary-editorial underscore instrumental, 100 BPM, D minor, no vocals, zero cheesy corporate kalimba or ukulele cliches. "
             "Emotional arc opens sharp, inquisitive, and intellectually poised, sustains a refined rhythmic momentum that elevates complex analytical storytelling, opens with subtle warm harmonic clarity for key data reveals, and closes on a crisp composed cadence. "
             "Close-mic'd dry muted felt piano playing a clever minimalist rhythmic ostinato; warm round pizzicato upright bass walking with understated confidence; feather-light brushed rim-clicks and subtle warm analog sub pulse. "
             "Production is audiophile-grade, intimately dry, with zero competing melody and an intentionally open uncluttered 300Hz to 3kHz midrange so spoken commentary remains razor-clear."
         ),
-        use_for=["NYT / Bloomberg / Vox 级深度商业与科技口播", "数据图表拆解与高密度观点输出", "Prestige journalism & editorial explainer"],
+        use_for=["深度商业与科技解说口播", "数据拆解与高密度观点输出", "Analytical documentary & explainer narration bed"],
         avoid=["廉价轻快尤克里里/卡林巴广告风", "喧宾夺主的主旋律"],
-        compatible_styles=["vox_editorial", "swiss_paper", "institutional_dark"],
-        tags=["explainer", "talking-head", "editorial", "prestige-journalism", "voice-friendly", "felt-piano"],
+        compatible_styles=[],
+        tags=["explainer", "talking-head", "documentary", "voice-friendly", "felt-piano"],
     ),
     _m3_entry(
         mood="explainer-minimal-rhodes",
@@ -1158,7 +1158,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["MasterClass / 纽约客 / A24 级深度长口播与访谈", "冷静权威的研究解读与创始人独白", "Prestige video essay & calm authoritative narration"],
         avoid=["廉价 Lo-Fi 杂音", "高能快切"],
-        compatible_styles=["institutional_dark", "swiss_paper", "vox_editorial"],
+        compatible_styles=[],
         tags=["explainer", "essay", "minimal", "rhodes", "audiophile", "calm", "voice-friendly"],
     ),
     _m3_entry(
@@ -1179,7 +1179,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["科学/技术原理拆解与好奇心驱动科普", "数据演进动画与步骤可视化解说", "Science, engineering & curiosity-driven explainer"],
         avoid=["廉价广告尤克里里", "厚重暗黑史诗"],
-        compatible_styles=["swiss_paper", "vox_editorial", "institutional_dark"],
+        compatible_styles=[],
         tags=["explainer", "science", "curiosity", "pluck", "pizzicato", "voice-friendly", "minimal"],
         section_specs=[
             {"name": "intro", "label": "Spark Intro", "label_zh": "悬念拨弦起势", "start_seconds": 0, "end_seconds": 14, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Light inquisitive pluck pulse opening", "note_zh": "轻盈拨弦引入开篇问题"},
@@ -1206,7 +1206,7 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         ),
         use_for=["深度调查、历史事件与商业博弈解说", "危机分析与高张力转折段落", "Investigative documentary & high-stakes essay"],
         avoid=["欢快轻喜剧", "高频电音快剪"],
-        compatible_styles=["institutional_dark", "swiss_paper", "vox_editorial"],
+        compatible_styles=[],
         tags=["explainer", "documentary", "tension", "low-strings", "cello", "voice-friendly", "investigative"],
         section_specs=[
             {"name": "intro", "label": "Low Pedal Open", "label_zh": "低音铺垫蓄势", "start_seconds": 0, "end_seconds": 16, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Subtle low cello breath setting serious tone", "note_zh": "克制低音弦乐引入严肃语境"},
@@ -1244,38 +1244,36 @@ async def search_music_library(
     db: AsyncSession,
     *,
     owner_id: UUID | None = None,
-    style_preset: str | None = None,
     mood: str | None = None,
     tags: list[str] | None = None,
     query: str | None = None,
     genre: str | None = None,
     energy: str | None = None,
-    bpm: int | None = None,
+    bpm_min: int | None = None,
+    bpm_max: int | None = None,
     instrumental_only: bool = True,
     voice_friendly: bool | None = None,
     texture_family: str | None = None,
     exclude_recent_ids: Sequence[UUID] = (),
-    queries=(), categories=(), ids=(),
+    ids=(),
     limit: int = 20,
     platform_catalog: bool = False,
 ) -> list[Music]:
-    """Multi-facet reuse-first search over the permanent music library."""
+    """Multi-facet acoustic search over the permanent music library."""
     from app.catalog.audio_search import search_audio
     return await search_audio(
         db,
         Music,
         owner_id,
         query=query,
-        queries=queries,
-        categories=categories,
         ids=ids,
-        style=style_preset,
         limit=limit,
         mood=mood,
         tags=tags,
         genre=genre,
         energy=energy,
-        bpm=bpm,
+        bpm_min=bpm_min,
+        bpm_max=bpm_max,
         instrumental_only=instrumental_only,
         platform_catalog=platform_catalog,
         voice_friendly=voice_friendly,
@@ -1529,13 +1527,31 @@ async def seed_default_music(db: AsyncSession) -> list[Music]:
 
     created: list[Music] = []
     changed = False
-    # Archive retired holiday/seasonal tracks cleanly while preserving historical clip FK integrity.
+    # Permanently delete retired holiday/seasonal tracks (DB row + audio/stem objects; never archive).
     for retired_mood in RETIRED_CURATED_MOODS:
         retired_row = await get_music_by_mood(db, retired_mood)
-        if retired_row is not None and (retired_row.status != "archived" or retired_row.is_public):
-            retired_row.status = "archived"
-            retired_row.is_public = False
+        if retired_row is not None:
+            keys_to_delete: list[str] = []
+            if retired_row.file_path:
+                keys_to_delete.append(retired_row.file_path)
+            stems_meta = (retired_row.meta or {}).get("stems") if isinstance(retired_row.meta, dict) else None
+            if isinstance(stems_meta, dict):
+                for stem_key in stems_meta.values():
+                    if isinstance(stem_key, str) and stem_key.strip():
+                        keys_to_delete.append(stem_key.strip())
+            for storage_key in keys_to_delete:
+                try:
+                    await delete(storage_key)
+                except Exception as exc:  # noqa: BLE001 — missing object must not block DB cleanup
+                    logger.warning(
+                        "retired_music_object_delete_failed",
+                        mood=retired_mood,
+                        key=storage_key,
+                        error=str(exc),
+                    )
+            await db.delete(retired_row)
             changed = True
+            logger.info("retired_music_permanently_deleted", music_id=str(retired_row.id), mood=retired_mood)
     for entry in CURATED_MUSIC_CATALOG:
         mood = entry["mood"]
         row = await get_music_by_mood(db, mood)

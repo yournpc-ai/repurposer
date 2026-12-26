@@ -42,6 +42,7 @@ function expose(): void {
   const bridge: RookieDesktopBridge = deepFreeze({
     env: { ...env },
     app: {
+      setLocale: invoke(IPC.appSetLocale),
       onAction: (listener: (action: DesktopAppAction) => void) => subscribe(IPC.appAction, listener),
     },
     auth: {
@@ -136,6 +137,9 @@ function expose(): void {
       cancel: invoke(IPC.recorderCancel),
       openFolder: invoke(IPC.recorderOpenFolder),
       revealLast: invoke(IPC.recorderRevealLast),
+      listRecordings: invoke(IPC.recorderListRecordings),
+      deleteRecording: invoke(IPC.recorderDeleteRecording),
+      revealRecording: invoke(IPC.recorderRevealRecording),
       onChanged: (listener: (state: ScreenRecorderState) => void) => subscribe(IPC.recorderChanged, listener),
     },
   } as RookieDesktopBridge)

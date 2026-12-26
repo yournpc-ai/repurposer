@@ -146,6 +146,7 @@ async def test_load_audio_profiles_seat_batches_and_enforces_access():
     db.scalars = AsyncMock(
         side_effect=[
             _FakeScalars([ok_snap, foreign_snap]),
+            _FakeScalars([]),  # cross-bucket music fallback for inaccessible snapshot ID
             _FakeScalars([ok_music]),
         ]
     )

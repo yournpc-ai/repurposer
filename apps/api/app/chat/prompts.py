@@ -35,11 +35,18 @@ def _source_creation_facts(resources, other_resources=()) -> list[dict]:
             continue
         item = {key: resource[key] for key in (
             "snapshot_id", "kind", "title", "duration_ticks", "width", "height", "view_id",
-            "web_snapshot_id", "canonical_url", "brand_colors", "asset_id", "reference_role", "line_count"
+            "web_snapshot_id", "canonical_url", "capture_depth", "route_budget", "brand_colors",
+            "asset_id", "reference_role", "line_count"
         ) if resource.get(key) is not None}
         if item["kind"] == "web":
             if resource.get("captured_at"):
                 item["captured_at"] = resource["captured_at"]
+            if resource.get("site_routes"):
+                item["site_routes"] = [
+                    {k: r[k] for k in ("url", "label", "area", "hint") if r.get(k)}
+                    for r in resource["site_routes"][:20]
+                    if isinstance(r, dict) and r.get("url")
+                ]
             item["views"] = []
             for view in resource.get("views") or []:
                 brief = {key: view[key] for key in ("view_id", "width", "height", "artifact_role") if view.get(key)}
@@ -70,6 +77,7 @@ def _source_creation_facts(resources, other_resources=()) -> list[dict]:
         views = [(view, view.pop("targets", [])) for item in facts for view in item.get("views", [])]
         for item in facts:
             item.pop("citable_lines", None)
+            item.pop("site_routes", None)
         remaining = 14_500 - byte_size(facts)
         if remaining < 0:
             # Reserve each address before spending bytes on per-source details.
@@ -121,7 +129,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     pending = facts.get("pending_question")
     if callable(pending):
         pending = pending()
-    from app.chat.readiness import canonical_url, project_source_readiness
+    from app.chat.readiness import canonical_origin, canonical_url, project_source_readiness
 
     creative_state = facts.get("creative_state")
     if callable(creative_state):
@@ -152,9 +160,15 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     readiness = project_source_readiness(resources, user_text=user_text, source_text=facts.get("source_text"),
                                          creative_state=creative_state)
     urls = {canonical_url(url) for url in readiness.urls}
+    origins = {origin for url in readiness.urls if (origin := canonical_origin(url))}
     if readiness.task_kind == "website_promo" and urls:
-        assets = [a for a in assets if a.get("type") != "web_page" or a["asset_id"] in explicit
-                  or canonical_url(a.get("url") or "") in urls]
+        assets = [
+            a for a in assets
+            if a.get("type") != "web_page"
+            or a["asset_id"] in explicit
+            or canonical_url(a.get("url") or "") in urls
+            or (origins and canonical_origin(a.get("url") or "") in origins)
+        ]
     visible = assets[:CATALOG_SIZE]
     if len(assets) > CATALOG_SIZE:
         visible = sorted(assets, key=lambda row: row["asset_id"] not in explicit)[:CATALOG_SIZE]
@@ -282,12 +296,16 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             }
             source_ids.update(
                 resource["text_snapshot_id"] for _, resource in resources
-                if resource.get("text_snapshot_id") and canonical_url(resource.get("url") or "") in urls
+                if resource.get("text_snapshot_id") and (
+                    canonical_url(resource.get("url") or "") in urls
+                    or (origins and canonical_origin(resource.get("url") or "") in origins)
+                )
             )
             source_resources = [
                 (key, resource) for key, resource in resources
                 if resource.get("kind") == "project"
                 or canonical_url(str(resource.get("url") or resource.get("canonical_url") or "")) in urls
+                or (origins and canonical_origin(str(resource.get("url") or resource.get("canonical_url") or "")) in origins)
                 or str(resource.get("snapshot_id") or "") in source_ids
             ]
         context["available_sources"] = _source_creation_facts(source_resources, resources)
@@ -538,7 +556,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 {
                     "post_process_summary": {
                         k: post_cfg.get(k)
-                        for k in ("preset_id", "intensity", "bloom", "anamorphic_streak", "halation", "grain", "vignette", "surface_texture", "surface_opacity", "caption_scope")
+                        for k in ("intensity", "bloom", "anamorphic_streak", "halation", "grain", "vignette", "surface_texture", "surface_opacity", "caption_scope")
                         if post_cfg.get(k) not in (None, 0, 0.0, "none")
                     }
                 }

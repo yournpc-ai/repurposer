@@ -77,22 +77,24 @@ describe("Sound Lab", () => {
     expect(pause).toHaveBeenCalledOnce()
   })
 
-  it("previews stereo synthesis, cites only changed axes and restores all defaults", async () => {
+  it("previews stereo synthesis, cites only changed axes within safe guardrails and restores all defaults", async () => {
     const { container } = render(<SoundLabPanel />)
     fireEvent.click(await screen.findByText("Tap Glass"))
     expect(start).toHaveBeenCalledOnce()
     const sliders = screen.getAllByRole("slider")
     expect(sliders).toHaveLength(7)
-    for (const key of Object.keys(TUNE_SCHEMA) as (keyof typeof TUNE_SCHEMA)[]) {
-      const slider = screen.getByRole("slider", { name: "soundLab.axes." + key })
-      fireEvent.change(slider, { target: { value: TUNE_SCHEMA[key].max } })
+    expect(screen.queryByRole("slider", { name: "soundLab.axes.peak_ratio" })).toBeNull()
+    const panelAxes = (Object.keys(TUNE_SCHEMA) as (keyof typeof TUNE_SCHEMA)[]).filter(k => k !== "peak_ratio")
+    for (const key of panelAxes) {
+      const slider = screen.getByRole("slider", { name: "soundLab.axes." + key }) as HTMLInputElement
+      fireEvent.change(slider, { target: { value: slider.max } })
     }
     fireEvent.pointerUp(sliders[0])
     expect(start).toHaveBeenCalledTimes(2)
     expect(stop).toHaveBeenCalled()
     fireEvent.click(screen.getByText("soundLab.cite"))
     expect(JSON.parse(cite.mock.calls.at(-1)![0])).toMatchObject({
-      recipe_id: "tap_glass", sfx_id: "dsp_tap_glass", tune: { length_scale: 3, pitch_st: 12 },
+      recipe_id: "tap_glass", sfx_id: "dsp_tap_glass", tune: { length_scale: 1.35, pitch_st: 4 },
     })
     fireEvent.click(screen.getByText("soundLab.reset"))
     fireEvent.click(screen.getByText("soundLab.cite"))

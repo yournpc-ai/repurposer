@@ -1,91 +1,34 @@
-"""First-class orthogonal CompositionStyle registry & deterministic token resolver.
+"""First-class orthogonal CompositionStyle & deterministic contrast token resolver.
 
-Zero SQL tables: ``CompositionStyle`` persists in ``CompositionVersion.settings.style``
-and ``SkillBlueprintV1.style``. Discovery metadata (``name``, ``desc``, ``bgm_mood``,
-``sfx_palette``) lives in ``STYLE_PRESET_CATALOG`` and NEVER enters ``content_digest``
-or ``video-spec``.
+Zero SQL tables: ``CompositionStyle`` persists in ``CompositionVersion.settings.style``.
 
 Mirror contract: ``packages/video-spec/src/styles.ts`` implements the
-exact same presets and W3C relative-luminance contrast algorithm. Core tests verify
-zero drift across all presets and custom override combinations via Node subprocess.
+exact same theme bases and W3C relative-luminance contrast algorithm.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any, Literal, TypedDict
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.editing.text_presets import (
-    STYLE_CAPTIONS,
     TextStylePresetToken,
     resolve_text_preset_token,
 )
 
-StylePresetId = Literal[
-    "custom",
-    "institutional_dark",
-    "swiss_paper",
-    "vox_editorial",
-    "kinetic_anime",
-]
-
-BackdropStyle = Literal[
-    "ambient_mesh",
-    "architectural_grid",
-    "editorial_paper",
-    "kinetic_diagonal",
-    "studio_spotlight",
-    "warm_obsidian",
-    "editorial_studio",
-    "clean",
-]
-
-CardTreatment = Literal[
-    "glass_soft",
-    "minimal_hairline",
-    "editorial_rule",
-    "brutal_offset",
-]
-
-HeadlineTreatment = Literal[
-    "clean",
-    "swiss_rule",
-    "highlight_tape",
-    "outlined_impact",
-]
-
-StyleTransitionKind = Literal[
-    "crossfade",
-    "dip_to_black",
-    "dip_to_white",
-    "luma_fade",
-    "whip_pan",
-    "whip_pan_up",
-    "zoom_through",
-    "zoom_pull",
-    "film_flash",
-    "wipe_reveal",
-    "split_open",
-    "iris_focus",
-    "glitch_slice",
-]
 
 class CompositionStyle(BaseModel):
-    """Minimal serializable style declaration stored on VersionSettings."""
+    """Minimal serializable palette/theme declaration stored on VersionSettings."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    preset_id: StylePresetId = "custom"
     accent_color: str | None = Field(
         default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None
     )
     canvas_bg: str | None = Field(
         default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None
-    )
-    backdrop_style: BackdropStyle | None = Field(
-        default=None, exclude_if=lambda v: v is None
     )
     theme: Literal["dark", "light"] | None = Field(
         default=None, exclude_if=lambda v: v is None
@@ -93,9 +36,7 @@ class CompositionStyle(BaseModel):
 
 
 class ResolvedStyleTokens(TypedDict):
-    preset_id: StylePresetId
     theme: Literal["dark", "light"]
-    backdrop_style: BackdropStyle
     canvas_bg: str
     surface_bg: str
     ink: str
@@ -105,147 +46,24 @@ class ResolvedStyleTokens(TypedDict):
     accent_secondary: str
     accent_ink: str
     accent_text: str
-    card_treatment: CardTreatment
-    headline_treatment: HeadlineTreatment
-    heading_weight: Literal[700, 900]
-    default_transition: StyleTransitionKind
     caption_style: TextStylePresetToken
 
 
-# Closed deterministic token table (mirrors packages/video-spec/src/styles.ts).
-STYLE_PRESETS: dict[StylePresetId, ResolvedStyleTokens] = {
-    "institutional_dark": {
-        "preset_id": "institutional_dark",
-        "theme": "dark",
-        "backdrop_style": "ambient_mesh",
-        "canvas_bg": "#0C1015",
-        "surface_bg": "#182027",
-        "ink": "#F5F4EE",
-        "secondary_ink": "#AEBCC4",
-        "line_color": "#34434A",
-        "accent": "#7CCAB8",
-        "accent_secondary": "#C0AD91",
-        "accent_ink": "#101916",
-        "accent_text": "#A5DCD0",
-        "card_treatment": "glass_soft",
-        "headline_treatment": "clean",
-        "heading_weight": 700,
-        "default_transition": "crossfade",
-        "caption_style": resolve_text_preset_token(STYLE_CAPTIONS["institutional_dark"], "dark"),
-    },
-    "swiss_paper": {
-        "preset_id": "swiss_paper",
-        "theme": "light",
-        "backdrop_style": "architectural_grid",
-        "canvas_bg": "#F8F6F1",
-        "surface_bg": "#FFFEFA",
-        "ink": "#201F1D",
-        "secondary_ink": "#595750",
-        "line_color": "#D8D4CA",
-        "accent": "#C4452C",
-        "accent_secondary": "#6D7066",
-        "accent_ink": "#FFFFFF",
-        "accent_text": "#A33722",
-        "card_treatment": "minimal_hairline",
-        "headline_treatment": "swiss_rule",
-        "heading_weight": 700,
-        "default_transition": "wipe_reveal",
-        "caption_style": resolve_text_preset_token(STYLE_CAPTIONS["swiss_paper"], "light"),
-    },
-    "vox_editorial": {
-        "preset_id": "vox_editorial",
-        "theme": "light",
-        "backdrop_style": "editorial_paper",
-        "canvas_bg": "#F7F0E6",
-        "surface_bg": "#FFF9F1",
-        "ink": "#281E20",
-        "secondary_ink": "#665459",
-        "line_color": "#CDB9AD",
-        "accent": "#F7D375",
-        "accent_secondary": "#903D51",
-        "accent_ink": "#181315",
-        "accent_text": "#773549",
-        "card_treatment": "editorial_rule",
-        "headline_treatment": "highlight_tape",
-        "heading_weight": 900,
-        "default_transition": "wipe_reveal",
-        "caption_style": resolve_text_preset_token(STYLE_CAPTIONS["vox_editorial"], "light"),
-    },
-    "kinetic_anime": {
-        "preset_id": "kinetic_anime",
-        "theme": "dark",
-        "backdrop_style": "kinetic_diagonal",
-        "canvas_bg": "#111220",
-        "surface_bg": "#202132",
-        "ink": "#FAFAFF",
-        "secondary_ink": "#C2C4D8",
-        "line_color": "#434659",
-        "accent": "#C7F63D",
-        "accent_secondary": "#A190FF",
-        "accent_ink": "#171B12",
-        "accent_text": "#D8F887",
-        "card_treatment": "brutal_offset",
-        "headline_treatment": "outlined_impact",
-        "heading_weight": 900,
-        "default_transition": "whip_pan",
-        "caption_style": resolve_text_preset_token(STYLE_CAPTIONS["kinetic_anime"], "dark"),
-    },
-}
-
-# Discovery & creative guidance metadata (never enters video-spec or content_digest).
-STYLE_PRESET_CATALOG: dict[StylePresetId, dict[str, Any]] = {
-    "institutional_dark": {
-        "id": "institutional_dark",
-        "name": "Institutional Dark",
-        "desc": "Deep obsidian canvas with soft glass cards, teal-cyan accents, and restrained authority for flagship tech, research, and executive product films.",
-        "visual_signature": "dark ambient_mesh, 22px soft glass cards, 700 weight clean headings, crossfade transitions",
-        "default_transition": "crossfade",
-        "bgm_mood": "Composed tech / restrained pulse",
-        "sfx_palette": ["sub_swell", "deep_hit", "velvet_pass", "metric_chime", "callout_ping", "studio_air"],
-    },
-    "swiss_paper": {
-        "id": "swiss_paper",
-        "name": "Swiss Paper",
-        "desc": "International Typographic Style on crisp alabaster coordinate grid with razor 1.5px hairlines, zero drop shadows, and vermilion accents.",
-        "visual_signature": "light architectural_grid, 6px hairline cards, 700 weight swiss_rule headings, wipe_reveal transitions",
-        "default_transition": "wipe_reveal",
-        "bgm_mood": "Clean minimal / low intrusion",
-        "sfx_palette": ["velvet_pass", "select_tick", "soft_pop", "callout_ping", "title_bloom"],
-    },
-    "vox_editorial": {
-        "id": "vox_editorial",
-        "name": "Vox Editorial",
-        "desc": "Warm newsprint paper with 900 Black display headlines, left-to-right highlighter tape sweeps, 2px ink borders with hard print shadows, and tight editorial caption strips.",
-        "visual_signature": "light editorial_paper, 4px ink-bordered cards with 4px hard shadow, 900 weight highlight_tape headings, wipe_reveal transitions",
-        "default_transition": "wipe_reveal",
-        "bgm_mood": "Curious narrative / crisp groove",
-        "sfx_palette": ["page_turn", "soft_pop", "callout_ping", "velvet_pass", "confirm_chime", "metric_chime"],
-    },
-    "kinetic_anime": {
-        "id": "kinetic_anime",
-        "name": "Kinetic Anime",
-        "desc": "High-energy dark poster aesthetic with 900 Black impact type, neon magenta & cyan accents, brutal 6px accent offset shadows, and diagonal kinetic scanlines.",
-        "visual_signature": "dark kinetic_diagonal, 2px sharp brutal_offset cards, 900 weight outlined_impact headings, whip_pan transitions",
-        "default_transition": "whip_pan",
-        "bgm_mood": "High-energy beat / punchy impact",
-        "sfx_palette": ["swoosh_cut", "kinetic_thud", "shimmer_lift", "stinger", "sub_drop", "toggle_on"],
-    },
-}
-
+# Neutral monochrome fallbacks (mirrors packages/video-spec/src/styles.ts).
 _THEME_BASES: dict[Literal["dark", "light"], dict[str, str]] = {
     "dark": {
-        "canvas_bg": "#0A0F16",
-        "surface_bg": "#141E28",
-        "ink": "#F4F7FA",
-        "secondary_ink": "#B8C7D4",
-        "line_color": "#2D3F4F",
+        "canvas_bg": "#0D0D0F",
+        "surface_bg": "#18181C",
+        "ink": "#F5F5F7",
+        "secondary_ink": "#A1A1AA",
+        "line_color": "#2E2E35",
     },
     "light": {
-        "canvas_bg": "#F6F5F0",
-        "surface_bg": "#FFFFFF",
-        "ink": "#111820",
-        "secondary_ink": "#455360",
-        "line_color": "#CBD3DA",
+        "canvas_bg": "#FFFFFF",
+        "surface_bg": "#F4F4F5",
+        "ink": "#111113",
+        "secondary_ink": "#52525B",
+        "line_color": "#D4D4D8",
     },
 }
 
@@ -296,7 +114,7 @@ def mix_hex(hex_a: str, hex_b: str, t: float) -> str:
 def pick_contrast_ink(
     bg_hex: str,
     *,
-    dark_candidate: str = "#111820",
+    dark_candidate: str = "#111113",
     light_candidate: str = "#FFFFFF",
 ) -> str:
     c_dark = contrast_ratio(bg_hex, dark_candidate)
@@ -311,7 +129,7 @@ def ensure_contrast_text(
     *,
     dark_surface: bool,
     min_ratio: float = 4.5,
-    dark_ink: str = "#111820",
+    dark_ink: str = "#111113",
 ) -> str:
     """Adjust an arbitrary accent hex until contrast >= min_ratio on both canvas and surface."""
     base = fg_hex.upper()
@@ -328,7 +146,8 @@ def ensure_contrast_text(
     return target
 
 
-def _custom_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
+def resolve_style_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
+    """Deterministically expand a CompositionStyle into closed render tokens."""
     canvas = (style.canvas_bg or _THEME_BASES[style.theme or "dark"]["canvas_bg"]).upper()
     ink = pick_contrast_ink(canvas, dark_candidate="#000000")
     dark = ink == "#FFFFFF"
@@ -342,78 +161,18 @@ def _custom_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
     def readable(color: str) -> str:
         return ensure_contrast_text(color, canvas, surface, dark_surface=dark, dark_ink="#000000")
 
-    # Custom backgrounds can contradict the declared theme or sit near the contrast crossover.
-    caption = resolve_text_preset_token(STYLE_CAPTIONS["custom"], canvas_theme)
+    caption = resolve_text_preset_token("clean", canvas_theme)
     caption["color"] = readable(caption["color"])
     return {
-        "preset_id": "custom", "theme": theme, "backdrop_style": style.backdrop_style or "clean",
-        "canvas_bg": canvas, "surface_bg": surface, "ink": readable(base["ink"]),
-        "secondary_ink": readable(base["secondary_ink"]), "line_color": mix_hex(canvas, ink, 0.20),
-        "accent": accent, "accent_secondary": mix_hex(accent, ink, 0.25),
-        "accent_ink": pick_contrast_ink(accent, dark_candidate="#000000"), "accent_text": readable(accent),
-        "card_treatment": "minimal_hairline", "headline_treatment": "clean", "heading_weight": 700,
-        "default_transition": "crossfade", "caption_style": caption,
+        "theme": theme,
+        "canvas_bg": canvas,
+        "surface_bg": surface,
+        "ink": readable(base["ink"]),
+        "secondary_ink": readable(base["secondary_ink"]),
+        "line_color": mix_hex(canvas, ink, 0.20),
+        "accent": accent,
+        "accent_secondary": mix_hex(accent, ink, 0.25),
+        "accent_ink": pick_contrast_ink(accent, dark_candidate="#000000"),
+        "accent_text": readable(accent),
+        "caption_style": caption,
     }
-
-
-def resolve_style_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
-    """Deterministically expand a CompositionStyle into closed render tokens."""
-    if style.preset_id == "custom":
-        return _custom_tokens(style)
-    preset = STYLE_PRESETS[style.preset_id]
-    tokens = preset.copy()
-
-    theme_changed = style.theme is not None and style.theme != preset["theme"]
-    if theme_changed and style.theme is not None:
-        base = _THEME_BASES[style.theme]
-        tokens["theme"] = style.theme
-        tokens["canvas_bg"] = base["canvas_bg"]
-        tokens["surface_bg"] = base["surface_bg"]
-        tokens["ink"] = base["ink"]
-        tokens["secondary_ink"] = base["secondary_ink"]
-        tokens["line_color"] = base["line_color"]
-
-    if style.canvas_bg is not None:
-        custom_bg = style.canvas_bg.upper()
-        custom_dark = relative_luminance(custom_bg) < 0.35
-        target_theme: Literal["dark", "light"] = "dark" if custom_dark else "light"
-        if target_theme != tokens["theme"]:
-            base = _THEME_BASES[target_theme]
-            tokens["theme"] = target_theme
-            tokens["ink"] = base["ink"]
-            tokens["secondary_ink"] = base["secondary_ink"]
-            theme_changed = True
-        tokens["canvas_bg"] = custom_bg
-        if custom_dark:
-            tokens["surface_bg"] = mix_hex(custom_bg, "#FFFFFF", 0.06)
-            tokens["line_color"] = mix_hex(custom_bg, "#FFFFFF", 0.16)
-        else:
-            tokens["surface_bg"] = "#FFFFFF" if relative_luminance(custom_bg) < 0.96 else "#F1F5F9"
-            tokens["line_color"] = mix_hex(custom_bg, "#111820", 0.16)
-
-    tokens["caption_style"] = resolve_text_preset_token(STYLE_CAPTIONS[style.preset_id], tokens["theme"])
-    if style.backdrop_style is not None:
-        tokens["backdrop_style"] = style.backdrop_style
-
-    is_dark = tokens["theme"] == "dark"
-    if style.accent_color is not None:
-        accent = style.accent_color.upper()
-        tokens["accent"] = accent
-        tokens["accent_ink"] = pick_contrast_ink(accent)
-        tokens["accent_text"] = ensure_contrast_text(
-            accent,
-            tokens["canvas_bg"],
-            tokens["surface_bg"],
-            dark_surface=is_dark,
-            min_ratio=4.5,
-        )
-    elif theme_changed or style.canvas_bg is not None:
-        tokens["accent_text"] = ensure_contrast_text(
-            tokens["accent"],
-            tokens["canvas_bg"],
-            tokens["surface_bg"],
-            dark_surface=is_dark,
-            min_ratio=4.5,
-        )
-
-    return tokens

@@ -308,8 +308,11 @@ def _synthesize_t2a(
         if norm_emotion not in VOICE_EMOTIONS:
             raise VoiceError(f"T2A emotion {emotion!r} is not supported", user_key="voice_input")
         voice_setting["emotion"] = norm_emotion
+    active_model = tts_model()
+    if active_model == QWEN_TTS_MODEL:
+        active_model = "speech-2.8-hd" if emotion is not None else DEFAULT_TTS_MODEL
     payload = {
-        "model": tts_model(),
+        "model": active_model,
         "text": text,
         "stream": False,
         "language_boost": _LANG_BOOST.get(language, "auto"),

@@ -106,7 +106,7 @@ class StyleFrameArgs(BaseModel):
         min_length=1,
         max_length=32768,
         description=(
-            "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft and foreground/midground/background depth (no large dead voids). "
+            "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft faithful to the chosen visual world (spatial depth & directional lighting for 3D/photographic scenes, or bold color-wheel tension, composition hierarchy & authentic medium texture for 2D/illustrated/graphic scenes; no large dead voids). Keep the four corners clean by default—do not add decorative corner badges, chapter/plate indices, or running eyebrow headers unless numbering is an integral part of the story subject itself. "
             + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
             "Use ctx.width, height, root, libs {d3, rough, THREE, THREE_WEBGPU, TSL, RoundedBoxGeometry, EffectComposer, UnrealBloomPass, BokehPass, RoomEnvironment}, assets[id], assetMeta[id].image, models[id].clone(targetSize). "
             "On 9:16 portrait frames that will carry dialogue subtitles, keep the bottom ~22% free of footers or key labels; pass subtitle_lines + subtitle_style instead of hand-coding fake HTML subtitles in source. No network, timers, or Math.random."
@@ -124,9 +124,8 @@ class StyleFrameArgs(BaseModel):
         default=None,
         exclude_if=lambda v: v is None,
         description=(
-            "Optional theme/palette for @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line) "
-            "when posing a light/warm/branded HTML or SVG style frame (e.g. {theme: 'light', canvas_bg: '#F7F1E3', accent_color: '#C84B31'}). "
-            "Omit to inherit the current composition style or dark default."
+            "Optional theme and palette for @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line). "
+            "Choose theme, canvas_bg, and accent_color organically from the film's own visual world; omit to inherit the current composition style."
         ),
     )
     subtitle_lines: list[str] | None = Field(
@@ -176,7 +175,7 @@ class StyleFrameItem(BaseModel):
         min_length=1,
         max_length=32768,
         description=(
-            "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft and foreground/midground/background depth (no large dead voids). "
+            "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft faithful to the chosen visual world (spatial depth & directional lighting for 3D/photographic scenes, or bold color-wheel tension, composition hierarchy & authentic medium texture for 2D/illustrated/graphic scenes; no large dead voids). Keep the four corners clean by default—do not add decorative corner badges, chapter/plate indices, or running eyebrow headers unless numbering is an integral part of the story subject itself. "
             + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
             "Use ctx.width, height, root, libs {d3, rough, THREE, THREE_WEBGPU, TSL, RoundedBoxGeometry, EffectComposer, UnrealBloomPass, BokehPass, RoomEnvironment}, assets[id], assetMeta[id].image, models[id].clone(targetSize). "
             "On 9:16 portrait frames that will carry dialogue subtitles, keep the bottom ~22% free of footers or key labels; pass subtitle_lines + subtitle_style instead of hand-coding fake HTML subtitles in source. No network, timers, or Math.random."
@@ -229,9 +228,8 @@ class RenderStyleFramesArgs(BaseModel):
         default=None,
         exclude_if=lambda v: v is None,
         description=(
-            "Shared theme/palette for @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line) "
-            "(e.g. {theme: 'light', canvas_bg: '#F7F1E3', accent_color: '#C84B31'}). "
-            "Omit to inherit the current composition style or dark default."
+            "Shared theme and palette for @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line). "
+            "Choose theme, canvas_bg, and accent_color organically from the film's own visual world; omit to inherit the current composition style."
         ),
     )
     subtitle_style: StyleFrameSubtitleStyle | None = Field(
@@ -486,7 +484,7 @@ async def png_bytes(snapshot):
 
 
 async def render_cover_frame(db, project, composition, version, opening_id, cover_frame) -> dict[str, str]:
-    """Render an audited single-frame editorial cover PNG at the composition's exact canvas & theme."""
+    """Render an audited single-frame standalone cover PNG at the composition's exact canvas & theme."""
     from uuid import uuid5
 
     from sqlalchemy import select

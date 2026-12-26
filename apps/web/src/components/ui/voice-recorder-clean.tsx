@@ -315,16 +315,25 @@ function useMicRecorder(barCount: number, maxSeconds = 60): UseMicRecorderResult
  */
 export function VoiceDictationControl({
   onTranscript,
+  onActiveChange,
   disabled,
   className,
 }: {
   onTranscript: (text: string) => void
+  onActiveChange?: (active: boolean) => void
   disabled?: boolean
   className?: string
 }) {
   const { t } = useTranslation()
   const mic = useMicRecorder(TRACE_BARS, 90)
   const [transcribing, setTranscribing] = useState(false)
+  const active = mic.recording || transcribing
+
+  useEffect(() => {
+    onActiveChange?.(active)
+  }, [active, onActiveChange])
+
+  useEffect(() => () => onActiveChange?.(false), [onActiveChange])
 
   useEffect(() => {
     if (!mic.recording) return

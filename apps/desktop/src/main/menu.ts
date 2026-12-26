@@ -1,10 +1,12 @@
 import { Menu, type MenuItemConstructorOptions } from "electron"
 
 import type { DesktopAppAction } from "../shared/protocol"
+import { getDesktopStrings, type DesktopLocale } from "./i18n"
 
 export interface AppMenuHandlers {
   isMac: boolean
   isDev: boolean
+  locale: DesktopLocale
   onAction: (action: DesktopAppAction) => void
   onStartRecording?: () => void
   onCloseWindow: () => void
@@ -12,7 +14,8 @@ export interface AppMenuHandlers {
 }
 
 export function installAppMenu(handlers: AppMenuHandlers): void {
-  const { isMac, isDev, onAction, onStartRecording, onCloseWindow, onQuit } = handlers
+  const { isMac, isDev, locale, onAction, onStartRecording, onCloseWindow, onQuit } = handlers
+  const s = getDesktopStrings(locale).menu
   const template: MenuItemConstructorOptions[] = [
     ...(isMac
       ? [
@@ -21,7 +24,7 @@ export function installAppMenu(handlers: AppMenuHandlers): void {
             submenu: [
               { role: "about" as const },
               { type: "separator" as const },
-              { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => onAction("open-settings") },
+              { label: s.settings, accelerator: "CmdOrCtrl+,", click: () => onAction("open-settings") },
               { type: "separator" as const },
               { role: "services" as const },
               { type: "separator" as const },
@@ -29,19 +32,19 @@ export function installAppMenu(handlers: AppMenuHandlers): void {
               { role: "hideOthers" as const },
               { role: "unhide" as const },
               { type: "separator" as const },
-              { label: "Quit Rookie", accelerator: "CmdOrCtrl+Q", click: onQuit },
+              { label: s.quit, accelerator: "CmdOrCtrl+Q", click: onQuit },
             ],
           },
         ]
       : []),
     {
-      label: "File",
+      label: s.file,
       submenu: [
-        { label: "New Project", accelerator: "CmdOrCtrl+N", click: () => onAction("new-project") },
+        { label: s.newProject, accelerator: "CmdOrCtrl+N", click: () => onAction("new-project") },
         ...(isMac && onStartRecording
           ? [
               {
-                label: "开始录制屏幕…",
+                label: s.startRecording,
                 accelerator: "Shift+CmdOrCtrl+6",
                 click: onStartRecording,
               },
@@ -50,15 +53,15 @@ export function installAppMenu(handlers: AppMenuHandlers): void {
         ...(isMac
           ? []
           : [
-              { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => onAction("open-settings") },
+              { label: s.settings, accelerator: "CmdOrCtrl+,", click: () => onAction("open-settings") },
             ]),
         { type: "separator" },
-        { label: "Close Window", accelerator: "CmdOrCtrl+W", click: onCloseWindow },
-        ...(isMac ? [] : [{ label: "Quit Rookie", accelerator: "CmdOrCtrl+Q", click: onQuit }]),
+        { label: s.closeWindow, accelerator: "CmdOrCtrl+W", click: onCloseWindow },
+        ...(isMac ? [] : [{ label: s.quit, accelerator: "CmdOrCtrl+Q", click: onQuit }]),
       ],
     },
     {
-      label: "Edit",
+      label: s.edit,
       submenu: [
         { role: "undo" },
         { role: "redo" },
@@ -71,12 +74,12 @@ export function installAppMenu(handlers: AppMenuHandlers): void {
       ],
     },
     {
-      label: "View",
+      label: s.view,
       submenu: [
-        { label: "Toggle Sidebar", accelerator: "CmdOrCtrl+B", click: () => onAction("toggle-sidebar") },
-        { label: "Search…", accelerator: "CmdOrCtrl+K", click: () => onAction("open-search") },
-        { label: "Back", accelerator: isMac ? "Cmd+[" : "Alt+Left", click: () => onAction("go-back") },
-        { label: "Forward", accelerator: isMac ? "Cmd+]" : "Alt+Right", click: () => onAction("go-forward") },
+        { label: s.toggleSidebar, accelerator: "CmdOrCtrl+B", click: () => onAction("toggle-sidebar") },
+        { label: s.search, accelerator: "CmdOrCtrl+K", click: () => onAction("open-search") },
+        { label: s.back, accelerator: isMac ? "Cmd+[" : "Alt+Left", click: () => onAction("go-back") },
+        { label: s.forward, accelerator: isMac ? "Cmd+]" : "Alt+Right", click: () => onAction("go-forward") },
         { type: "separator" },
         { role: "reload" },
         { role: "forceReload" },
@@ -90,7 +93,7 @@ export function installAppMenu(handlers: AppMenuHandlers): void {
       ],
     },
     {
-      label: "Window",
+      label: s.window,
       submenu: [
         { role: "minimize" },
         { role: "zoom" },

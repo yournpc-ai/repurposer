@@ -372,6 +372,7 @@ export function ComposerModelPicker({
     catalog,
     localModels = [],
     localModelsLoading = false,
+    modelPending = false,
     refreshLocalModels,
     selectModel,
     mediaModels,
@@ -388,7 +389,7 @@ export function ComposerModelPicker({
       !localModels.some((item) => item.id === model),
   )
 
-  if ((!hasCloudModels && !hasDesktopLocalModels) || waitingForDesktopLocal) {
+  if ((!hasCloudModels && !hasDesktopLocalModels) || waitingForDesktopLocal || modelPending) {
     return (
       <span
         aria-busy="true"
@@ -620,9 +621,11 @@ export function ComposerModelPicker({
     const inferredProvider =
       option.provider ||
       (lower.includes("deepseek") ? "deepseek" : "") ||
-      (lower.includes("gpt") ? "openai" : "") ||
+      (lower.includes("qwen") ? "qwen" : "") ||
+      (lower.includes("gpt") || lower.includes("whisper") ? "openai" : "") ||
       (lower.includes("seedance") ? "seedance" : "") ||
-      (lower.includes("minimal-underscore") || lower.includes("whisper") ? "rookie" : "") ||
+      (lower.includes("ace-step") ? "acestep" : "") ||
+      (lower.includes("minimal-underscore") ? "rookie" : "") ||
       (lower.includes("minimax") ||
       lower.startsWith("h3-") ||
       lower === "image-01" ||

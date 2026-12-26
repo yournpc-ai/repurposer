@@ -15,6 +15,7 @@ import {
   type DecisionAnswer,
   type DecisionCardLabels,
   type DecisionKind,
+  type DecisionOption,
 } from "@/components/ui/decision-card-clean"
 import { Dropzone, type DropzoneLabels, type UploadItem } from "@/components/ui/dropzone-clean"
 import { Mic } from "@/components/ui/icons"
@@ -192,6 +193,89 @@ function useDecisionLabels(bailLabel?: string): Partial<DecisionCardLabels> {
   )
 }
 
+const RECORD_VOICE_OPTION_ID = "__record_own_voice__"
+const RECORD_VOICE_OPTION_RE = /(录制|自己的声音|我的声音|本人声|原声克隆|record\b.*voice|my own voice|clone\b.*voice)/i
+
+function isRecordVoicePlaceholder(option: DockOption): boolean {
+  if (option.audio) return false
+  return RECORD_VOICE_OPTION_RE.test(`${option.label} ${option.description ?? ""}`)
+}
+
+function buildVoiceOptionRows({
+  options,
+  recommendedId,
+  allowAudio,
+  allowRecordVoice,
+  recorderOpen,
+  recordedVoice,
+  isRecordedSelected,
+  onToggleRecorder,
+  onCancelRecorder,
+  onVoiceSaved,
+  t,
+}: {
+  options: DockOption[]
+  recommendedId?: string | null
+  allowAudio: boolean
+  allowRecordVoice: boolean
+  recorderOpen: boolean
+  recordedVoice?: ClonedVoiceResult | null
+  isRecordedSelected: boolean
+  onToggleRecorder: () => void
+  onCancelRecorder: () => void
+  onVoiceSaved: (voice: ClonedVoiceResult) => void
+  t: (key: string, opts?: Record<string, string>) => string
+}): DecisionOption[] {
+  const mapped: DecisionOption[] = options.map((option) => ({
+    id: option.id,
+    title: option.label,
+    summary: option.description,
+    recommended: recommendedId === option.id,
+    audio: allowAudio ? (option.audio ?? undefined) : undefined,
+  }))
+  if (!allowRecordVoice) return mapped
+
+  const recorderPanel = recorderOpen ? (
+    <VoiceCloneRecorderCard
+      compact
+      onCancel={onCancelRecorder}
+      onSaved={onVoiceSaved}
+    />
+  ) : undefined
+
+  const existingIdx = options.findIndex(isRecordVoicePlaceholder)
+  const existingOpt = existingIdx >= 0 ? options[existingIdx] : null
+  const voiceRow: DecisionOption = {
+    id: existingOpt?.id ?? RECORD_VOICE_OPTION_ID,
+    title: recordedVoice
+      ? t("voiceRecorder.recordedTitle", { name: recordedVoice.name })
+      : (existingOpt?.label ?? t("voiceRecorder.optionTitle")),
+    summary: recordedVoice
+      ? t("voiceRecorder.recordedSummary")
+      : (existingOpt?.description || t("voiceRecorder.optionSummary")),
+    recommended: existingOpt ? recommendedId === existingOpt.id : false,
+    icon: <Mic className="size-3.5 text-muted-foreground" />,
+    selected: Boolean(recordedVoice && isRecordedSelected),
+    audio:
+      allowAudio && recordedVoice?.preview_url
+        ? {
+            kind: "voice",
+            id: recordedVoice.id,
+            url: recordedVoice.preview_url,
+            title: recordedVoice.name,
+          }
+        : undefined,
+    onSelect: onToggleRecorder,
+    expandedContent: recorderPanel,
+  }
+
+  if (existingIdx >= 0) {
+    mapped[existingIdx] = voiceRow
+    return mapped
+  }
+  return [...mapped, voiceRow]
+}
+
 function OptionForm({
   projectId,
   question,
@@ -214,9 +298,11 @@ function OptionForm({
   const labels = useDecisionLabels(bailLabel)
   const [uploadedIds, setUploadedIds] = useState<string[]>([])
   const [isUploading, setIsUploading] = useState(false)
+  const [recorderOpen, setRecorderOpen] = useState(false)
   const decisionKind = decisionKindFor(inputKind)
   const isUploadQuestion = decisionKind === "upload"
   const allowAudio = decisionKind === "music" || decisionKind === "voice"
+  const allowRecordVoice = decisionKind === "voice" && Boolean(onFreeform) && !freeformDisabled
 
   const handleUploadedChange = useCallback((ids: string[], uploading: boolean) => {
     setUploadedIds(ids)
@@ -231,18 +317,25 @@ function OptionForm({
     [handleUploadedChange, isUploadQuestion, projectId, upload],
   )
 
-  const voiceRecorderWidget = useMemo(
+  const optionRows = useMemo(
     () =>
-      decisionKind === "voice" && onFreeform && !freeformDisabled ? (
-        <VoiceQuestionRecorder
-          onVoiceRecorded={(voice) => {
-            onFreeform(
-              t("voiceRecorder.useRecordedInstruction", { name: voice.name, id: voice.id }),
-            )
-          }}
-        />
-      ) : undefined,
-    [decisionKind, freeformDisabled, onFreeform, t],
+      buildVoiceOptionRows({
+        options,
+        recommendedId,
+        allowAudio,
+        allowRecordVoice,
+        recorderOpen,
+        recordedVoice: null,
+        isRecordedSelected: false,
+        onToggleRecorder: () => setRecorderOpen((prev) => !prev),
+        onCancelRecorder: () => setRecorderOpen(false),
+        onVoiceSaved: (voice) => {
+          setRecorderOpen(false)
+          onFreeform?.(t("voiceRecorder.useRecordedInstruction", { name: voice.name, id: voice.id }))
+        },
+        t,
+      }),
+    [allowAudio, allowRecordVoice, onFreeform, options, recommendedId, recorderOpen, t],
   )
 
   const decisions = useMemo<Decision[]>(
@@ -251,7 +344,7 @@ function OptionForm({
         id: "single-question",
         question,
         kind: decisionKind,
-        content: uploadWidget ?? voiceRecorderWidget,
+        content: uploadWidget,
         customReady: isUploadQuestion && uploadedIds.length > 0 && !isUploading,
         onCustomSubmit: isUploadQuestion
           ? (draftText: string) => {
@@ -261,28 +354,19 @@ function OptionForm({
             }
           : undefined,
         allowOwn: Boolean(onFreeform) && !freeformDisabled,
-        options: options.map((option) => ({
-          id: option.id,
-          title: option.label,
-          summary: option.description,
-          recommended: recommendedId === option.id,
-          audio: allowAudio ? (option.audio ?? undefined) : undefined,
-        })),
+        options: optionRows,
       },
     ],
     [
-      allowAudio,
       decisionKind,
       freeformDisabled,
       isUploadQuestion,
       isUploading,
       onFreeform,
       onUploadAnswer,
-      options,
+      optionRows,
       question,
-      recommendedId,
       uploadWidget,
-      voiceRecorderWidget,
       uploadedIds,
     ],
   )
@@ -324,45 +408,14 @@ function OptionForm({
   )
 }
 
-function VoiceQuestionRecorder({
-  onVoiceRecorded,
-}: {
-  onVoiceRecorded: (voice: ClonedVoiceResult) => void
-}) {
-  const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  if (!open) {
-    return (
-      <div className="flex justify-start pt-0.5">
-        <button
-          type="button"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-          onClick={() => setOpen(true)}
-        >
-          <Mic className="size-3.5 text-muted-foreground" />
-          <span>{t("voiceRecorder.recordInlineTrigger")}</span>
-        </button>
-      </div>
-    )
-  }
-  return (
-    <VoiceCloneRecorderCard
-      compact
-      onCancel={() => setOpen(false)}
-      onSaved={(voice) => {
-        setOpen(false)
-        onVoiceRecorded(voice)
-      }}
-    />
-  )
-}
-
 function QuestionGroupForm(props: OptionDockProps) {
   const { t } = useTranslation()
   const items = props.items ?? []
   const answers = props.groupAnswers ?? []
   const labels = useDecisionLabels(props.bailLabel)
   const [uploadingSlots, setUploadingSlots] = useState<Record<string, boolean>>({})
+  const [openRecorderSlot, setOpenRecorderSlot] = useState<string | null>(null)
+  const [recordedVoices, setRecordedVoices] = useState<Record<string, { voice: ClonedVoiceResult; instruction: string }>>({})
   const answersRef = useRef(answers)
   answersRef.current = answers
   const slotAssetMapsRef = useRef<Record<string, Map<string, string>>>({})
@@ -397,6 +450,49 @@ function QuestionGroupForm(props: OptionDockProps) {
         const kind = decisionKindFor(item.input_kind)
         const isUpload = kind === "upload"
         const allowAudio = kind === "music" || kind === "voice"
+        const allowRecordVoice = kind === "voice" && item.allow_freeform !== false && !props.freeformDisabled
+        const recordedEntry = recordedVoices[item.slot]
+        const currentSlotAnswer = answers.find((entry) => entry.slot === item.slot)
+        const isRecordedSelected = Boolean(
+          recordedEntry &&
+            currentSlotAnswer?.kind === "freeform" &&
+            currentSlotAnswer.text === recordedEntry.instruction,
+        )
+        const optionRows = buildVoiceOptionRows({
+          options: item.options ?? [],
+          recommendedId: item.recommended_id,
+          allowAudio,
+          allowRecordVoice,
+          recorderOpen: openRecorderSlot === item.slot,
+          recordedVoice: recordedEntry?.voice ?? null,
+          isRecordedSelected,
+          onToggleRecorder: () => {
+            if (recordedEntry && !isRecordedSelected && openRecorderSlot !== item.slot) {
+              const next = [
+                ...answersRef.current.filter((entry) => entry.slot !== item.slot),
+                { slot: item.slot, kind: "freeform" as const, text: recordedEntry.instruction },
+              ]
+              props.onGroupAnswersChange?.(next)
+              return
+            }
+            setOpenRecorderSlot((prev) => (prev === item.slot ? null : item.slot))
+          },
+          onCancelRecorder: () => setOpenRecorderSlot((prev) => (prev === item.slot ? null : prev)),
+          onVoiceSaved: (voice) => {
+            const instruction = t("voiceRecorder.useRecordedInstruction", {
+              name: voice.name,
+              id: voice.id,
+            })
+            setRecordedVoices((prev) => ({ ...prev, [item.slot]: { voice, instruction } }))
+            setOpenRecorderSlot((prev) => (prev === item.slot ? null : prev))
+            const next = [
+              ...answersRef.current.filter((entry) => entry.slot !== item.slot),
+              { slot: item.slot, kind: "freeform" as const, text: instruction },
+            ]
+            props.onGroupAnswersChange?.(next)
+          },
+          t,
+        })
         return {
           id: item.slot,
           task: props.question || undefined,
@@ -414,33 +510,23 @@ function QuestionGroupForm(props: OptionDockProps) {
               }}
               onUploadedChange={(ids, uploading) => handleSlotUploadChange(item.slot, ids, uploading)}
             />
-          ) : kind === "voice" && item.allow_freeform !== false && !props.freeformDisabled ? (
-            <VoiceQuestionRecorder
-              key={`voice-rec-${item.slot}`}
-              onVoiceRecorded={(voice) => {
-                const text = t("voiceRecorder.useRecordedInstruction", {
-                  name: voice.name,
-                  id: voice.id,
-                })
-                const next = [
-                  ...answersRef.current.filter((entry) => entry.slot !== item.slot),
-                  { slot: item.slot, kind: "freeform" as const, text },
-                ]
-                props.onGroupAnswersChange?.(next)
-              }}
-            />
           ) : undefined,
           allowOwn: item.allow_freeform !== false && !props.freeformDisabled,
-          options: (item.options ?? []).map((option) => ({
-            id: option.id,
-            title: option.label,
-            summary: option.description,
-            recommended: item.recommended_id === option.id,
-            audio: allowAudio ? (option.audio ?? undefined) : undefined,
-          })),
+          options: optionRows,
         }
       }),
-    [handleSlotUploadChange, items, props.freeformDisabled, props.onGroupAnswersChange, props.projectId, props.question, t],
+    [
+      answers,
+      handleSlotUploadChange,
+      items,
+      openRecorderSlot,
+      props.freeformDisabled,
+      props.onGroupAnswersChange,
+      props.projectId,
+      props.question,
+      recordedVoices,
+      t,
+    ],
   )
 
   const answerMap = useMemo<Record<string, DecisionAnswer | undefined>>(() => {
@@ -467,6 +553,7 @@ function QuestionGroupForm(props: OptionDockProps) {
   const canSubmit = !anyUploading && items.every((item) => item.required === false || answered(item.slot))
 
   const handleSelect = (slot: string, answer: DecisionAnswer | null) => {
+    setOpenRecorderSlot((prev) => (prev === slot ? null : prev))
     const next = answers.filter((entry) => entry.slot !== slot)
     if (answer && typeof answer === "object") {
       if (answer.option) {

@@ -133,19 +133,8 @@ def test_legacy_content_serialization_omits_default_phase_b1_fields():
 
 
 def test_all_color_grades_have_catalog_metadata():
-    from app.editing.post_process import POST_PROCESS_CATALOG, POST_PROCESS_PRESETS
-
     assert len(COLOR_GRADE_PRESETS) == 10
     assert set(COLOR_GRADE_PRESETS) == set(COLOR_GRADE_CATALOG)
-    assert len(POST_PROCESS_PRESETS) == 5
-    assert set(POST_PROCESS_PRESETS) == set(POST_PROCESS_CATALOG)
-    # Paper substrate presets must remain strictly zero-bloom & zero-streak
-    for paper_preset in ("tactile_paper", "ink_rice_paper"):
-        cfg = POST_PROCESS_PRESETS[paper_preset]
-        assert cfg.get("bloom", 0.0) == 0.0
-        assert cfg.get("anamorphic_streak", 0.0) == 0.0
-        assert cfg.get("surface_texture") in ("warm_paper", "rice_paper")
-        assert cfg.get("surface_opacity", 0.0) > 0.0
 
 
 def test_advanced_editing_ops_validate_compile_and_pass_ts_zod():
@@ -255,14 +244,14 @@ def test_advanced_editing_ops_validate_compile_and_pass_ts_zod():
     assert spec["color_grade"]["preset_id"] == "fuji_classic"
     assert spec["color_grade"]["intensity"] == 0.7
     node_script = (
-        "import { videoSpecSchema } from './packages/video-spec/src/schema.ts';"
+        "import { videoSpecSchema } from './src/schema.ts';"
         "const raw = JSON.parse(process.argv[1]);"
         "const parsed = videoSpecSchema.parse(raw);"
         "console.log(parsed.tracks.length);"
     )
     proc = subprocess.run(
-        ["npx", "tsx", "-e", node_script, json.dumps(spec)],
-        cwd=REPO_ROOT,
+        ["node", "--import", "tsx", "--input-type=module", "-e", node_script, json.dumps(spec)],
+        cwd=REPO_ROOT / "packages" / "video-spec",
         capture_output=True,
         text=True,
         check=False,
@@ -331,9 +320,9 @@ def test_post_processing_stack_digest_stability_and_zod_parity():
         assert optics_key not in grade_schema_props
     legacy_call = SetColorGradeArgs(halation=0.34, grain=0.06, vignette=0.18, s_curve=0.08)
     assert legacy_call.halation == pytest.approx(0.34)
-    assert project_tool_detail("set_post_process", SetPostProcessArgs(preset_id="tactile_paper")) == {
+    assert project_tool_detail("set_post_process", SetPostProcessArgs(surface_texture="warm_paper")) == {
         "kind": "post_process",
-        "preset": "tactile_paper",
+        "surface_texture": "warm_paper",
     }
 
     # 3. Setting surface_texture without explicit surface_opacity auto-defaults to 0.18; 'none' resets to 0.0
@@ -358,7 +347,6 @@ def test_post_processing_stack_digest_stability_and_zod_parity():
     # 4. Orthogonal composition: switching set_color_grade NEVER clobbers set_post_process, and clearing post_process keeps color_grade
     ops_pp, _ = build_set_post_process_ops(
         base_content,
-        preset_id="cinema_anamorphic",
         overrides={
             "bloom": 0.34,
             "bloom_threshold": 0.78,
@@ -373,7 +361,7 @@ def test_post_processing_stack_digest_stability_and_zod_parity():
     ops_cg, _ = build_set_color_grade_ops(content, scope="composition", preset_id="kodak_warm", overrides={"intensity": 0.65})
     content = apply_ops(content, ops_cg, digests)
     assert content.settings.color_grade is not None and content.settings.color_grade.preset_id == "kodak_warm"
-    assert content.settings.post_process is not None and content.settings.post_process.preset_id == "cinema_anamorphic"
+    assert content.settings.post_process is not None and content.settings.post_process.anamorphic_streak == pytest.approx(0.32)
 
     ops_clear_pp, _ = build_set_post_process_ops(content, clear=True)
     cleared_pp = apply_ops(content, ops_clear_pp, digests)
@@ -403,7 +391,6 @@ def test_post_processing_stack_digest_stability_and_zod_parity():
         content_digest=HEX_DIGEST,
     )
     assert spec["color_grade"]["preset_id"] == "kodak_warm"
-    assert spec["post_process"]["preset_id"] == "cinema_anamorphic"
     assert spec["post_process"]["bloom"] == pytest.approx(0.34)
     assert spec["post_process"]["anamorphic_streak"] == pytest.approx(0.32)
     assert spec["post_process"]["anamorphic_tint"] == "#FFE299"
@@ -412,16 +399,16 @@ def test_post_processing_stack_digest_stability_and_zod_parity():
     assert spec["tracks"][0]["clips"][0]["object"]["post_process_bypass"] is True
 
     node_script = (
-        "import { videoSpecSchema } from './packages/video-spec/src/schema.ts';"
+        "import { videoSpecSchema } from './src/schema.ts';"
         "const parsed = videoSpecSchema.parse(JSON.parse(process.argv[1]));"
-        "console.log(parsed.color_grade?.preset_id + ':' + parsed.post_process?.preset_id);"
+        "console.log(parsed.color_grade?.preset_id + ':' + parsed.post_process?.surface_texture);"
     )
     proc = subprocess.run(
-        ["npx", "tsx", "-e", node_script, json.dumps(spec)],
-        cwd=REPO_ROOT,
+        ["node", "--import", "tsx", "--input-type=module", "-e", node_script, json.dumps(spec)],
+        cwd=REPO_ROOT / "packages" / "video-spec",
         capture_output=True,
         text=True,
         check=False,
     )
     assert proc.returncode == 0, f"TS Zod rejected decoupled post_process spec: {proc.stderr}"
-    assert proc.stdout.strip() == "kodak_warm:cinema_anamorphic"
+    assert proc.stdout.strip() == "kodak_warm:film_matte"

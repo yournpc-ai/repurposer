@@ -1050,6 +1050,29 @@ async def rewind_chat_turn(
     return await rewind_turn(db, current_user.id, conversation_id, turn_id, data)
 
 
+def _conversation_model_preferences(messages: list[Message]) -> tuple[str | None, str | None]:
+    """Return the latest non-retracted user turn's (chat_model, reasoning_effort)."""
+    chat_model: str | None = None
+    reasoning_effort: str | None = None
+    for row in reversed(messages):
+        if row.role != "user":
+            continue
+        intent = row.intent if isinstance(row.intent, dict) else None
+        if not intent:
+            continue
+        if chat_model is None:
+            raw_model = intent.get("chat_model")
+            if isinstance(raw_model, str) and raw_model.strip():
+                chat_model = raw_model.strip()
+        if reasoning_effort is None:
+            raw_effort = intent.get("reasoning_effort")
+            if isinstance(raw_effort, str) and raw_effort.strip():
+                reasoning_effort = raw_effort.strip()
+        if chat_model is not None and reasoning_effort is not None:
+            break
+    return chat_model, reasoning_effort
+
+
 @chat_router.get("/conversations/{id}")
 async def conversation_history(
     id: UUID, db: DBDep, current_user: User = Depends(get_current_user_required)
@@ -1062,12 +1085,14 @@ async def conversation_history(
 
     if await recover_interrupted_edits(db, id):
         await db.commit()
+    messages = await list_conversation_messages(db, id)
+    chat_model, reasoning_effort = _conversation_model_preferences(messages)
     return {
         "turns": await conversation_turns(db, id),
         "compact_summary": (conversation.context or {}).get("compact_summary"),
-        "context_usage": await history_context_usage(
-            db, conversation, await list_conversation_messages(db, id)
-        ),
+        "context_usage": await history_context_usage(db, conversation, messages),
+        "chat_model": chat_model,
+        "reasoning_effort": reasoning_effort,
     }
 
 
@@ -1358,7 +1383,12 @@ async def read_video_storyboard(
             ))
             if output is None:
                 raise HTTPException(404, "Output not found")
-            read["words"] = await output_words(db, current_user.id, output.render_spec)
+            # Keep proofread subtitle words (tagged with cue_id) when available; otherwise prefer frozen output_words.
+            has_proofread_subtitles = bool(read.get("words") and any(w.get("cue_id") for w in read["words"]))
+            if not has_proofread_subtitles:
+                fallback_words = await output_words(db, current_user.id, output.render_spec)
+                if fallback_words:
+                    read["words"] = fallback_words
         if scrub is None:
             from app.chat.script_pictures import script_pictures
 

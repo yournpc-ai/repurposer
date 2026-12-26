@@ -180,7 +180,7 @@ export function DesktopTopBar({
       {/* Right cluster: Workbench tabs (aligned with pane width when open) + credits + route actions */}
       <div
         className={cn(
-          "desktop-no-drag flex shrink-0 items-center gap-2 pr-2.5",
+          "flex shrink-0 items-center gap-2 pr-2.5",
           workbenchOpen && "w-[var(--wb-header-w)] justify-between",
         )}
         style={
@@ -194,7 +194,7 @@ export function DesktopTopBar({
           className={cn("min-w-0 flex-1 items-center", workbenchOpen ? "flex" : "hidden")}
         />
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="desktop-no-drag flex shrink-0 items-center gap-1.5">
           <CreditsPill refreshKey={pathname} />
           {actions ? (
             <div data-slot="studio-header-actions" className="flex items-center gap-1">

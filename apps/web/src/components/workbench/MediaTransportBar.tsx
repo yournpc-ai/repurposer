@@ -51,6 +51,7 @@ export interface MediaTransportBarProps {
   onCiteTime?: (seconds: number) => void
   onCiteRange?: (startSeconds: number, endSeconds: number) => void
   timelineExpanded?: boolean
+  timelineTourId?: string
   onToggleTimeline?: () => void
   annotating?: boolean
   annotateDisabled?: boolean
@@ -84,6 +85,7 @@ export function MediaTransportBar({
   onCiteTime,
   onCiteRange,
   timelineExpanded = false,
+  timelineTourId,
   onToggleTimeline,
   annotating = false,
   annotateDisabled = false,
@@ -279,6 +281,7 @@ export function MediaTransportBar({
             label={t(timelineExpanded ? "workbench.timeline.collapse" : "workbench.timeline.expand")}
             pressed={timelineExpanded}
             disabled={sliderDisabled}
+            data-tour={timelineTourId}
             onClick={onToggleTimeline}
           />
         ) : onCiteRange && durationSeconds > 0 ? (

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal
@@ -301,37 +302,130 @@ def chunk_timed_words(
     return phrases
 
 
+def _build_norm_index(text: str) -> tuple[str, list[int]]:
+    """Map each NFKC-casefolded character back to its original index in `text`."""
+    chars: list[str] = []
+    positions: list[int] = []
+    for idx, ch in enumerate(text):
+        for folded in unicodedata.normalize("NFKC", ch).casefold():
+            chars.append(folded)
+            positions.append(idx)
+    return "".join(chars), positions
+
+
 def measured_narration_cues(cues: list[dict], duration_s: float) -> list[dict]:
-    """Restore source spacing/punctuation to provider tokens, retaining their acoustic edges."""
+    """Restore source spacing/punctuation to provider tokens, retaining their acoustic edges.
+
+    Tolerates case/NFKC differences (e.g., 'AI' vs 'ai', fullwidth digits/letters) and
+    localized ForcedAligner verbalizations (e.g., '100%' -> '百分之百' or single-char drops)
+    while still rejecting genuinely truncated or unrelated transcripts.
+    """
     result = []
     last_ms = 0.0
+    max_ms = max(0.0, duration_s * 1000.0)
     for cue in cues:
         source = strip_pause_tags(cue.get("text") or "")
-        words = []
+        norm_source, norm_positions = _build_norm_index(source)
+        words: list[dict[str, Any]] = []
         pos = 0
+        total_alnum = sum(1 for ch in source if ch.isalnum())
+        matched_alnum = 0
+        pending_span: tuple[float, float] | None = None
+
         for raw in cue.get("words") or []:
             token = strip_pause_tags(raw.get("word") or "").strip()
             if not token:
                 continue
-            at = source.find(token, pos)
-            gap = source[pos:at]
-            if at < 0 or any(ch.isalnum() for ch in gap):
-                raise ValueError("Voiceover word timings do not cover the recorded transcript.")
             begin, end = raw.get("time_begin"), raw.get("time_end")
             if not (isinstance(begin, (int, float)) and isinstance(end, (int, float))
                     and 0 <= begin <= end < float("inf")):
                 raise ValueError("Voiceover words require finite millisecond timings.")
             # Cuts and reveals use milliseconds. Put every consumer on this same grid.
-            begin, end = round(begin), min(round(end), duration_s * 1000)
-            if not last_ms <= begin <= end:
+            begin_ms = round(begin)
+            end_ms = min(round(end), max_ms)
+            if begin_ms < last_ms - 5:
                 raise ValueError("Voiceover word timings must be ordered within the recording.")
-            if words:
-                words[-1]["word"] += gap
-            words.append({"word": token if words else gap + token, "time_begin": begin, "time_end": end})
-            last_ms, pos = end, at + len(token)
-        if not words or any(ch.isalnum() for ch in source[pos:]):
-            raise ValueError("Voiceover requires word timings for the entire recorded transcript.")
-        words[-1]["word"] += source[pos:]
+            begin_ms = max(last_ms, min(begin_ms, max_ms))
+            end_ms = max(begin_ms, end_ms)
+
+            # 1) Exact match fast path; 2) NFKC + casefold match (handles AI/ai, fullwidth, etc.).
+            at = source.find(token, pos)
+            at_end = at + len(token) if at >= 0 else -1
+            if at < 0 or any(ch.isalnum() for ch in source[pos:at]):
+                norm_token = unicodedata.normalize("NFKC", token).casefold()
+                norm_pos = 0
+                while norm_pos < len(norm_positions) and norm_positions[norm_pos] < pos:
+                    norm_pos += 1
+                n_at = norm_source.find(norm_token, norm_pos) if norm_token else -1
+                if n_at >= 0:
+                    cand_at = norm_positions[n_at]
+                    last_norm_idx = n_at + len(norm_token) - 1
+                    cand_end = (
+                        norm_positions[last_norm_idx] + 1
+                        if last_norm_idx < len(norm_positions)
+                        else len(source)
+                    )
+                    if at < 0 or cand_at < at:
+                        at, at_end = cand_at, cand_end
+
+            if at < 0:
+                # Token was verbalized/normalized by ForcedAligner (e.g. "100%" -> "百分之百"):
+                # preserve its acoustic window so the unmatched source gap inherits real timings.
+                if pending_span is None:
+                    pending_span = (begin_ms, end_ms)
+                else:
+                    pending_span = (pending_span[0], max(pending_span[1], end_ms))
+                last_ms = max(last_ms, end_ms)
+                continue
+
+            gap = source[pos:at]
+            gap_alnum = sum(1 for ch in gap if ch.isalnum())
+            src_token = source[at:at_end]
+            matched_alnum += sum(1 for ch in src_token if ch.isalnum())
+
+            if gap_alnum > 0:
+                if pending_span is not None:
+                    g_begin, g_end = pending_span
+                    g_end = max(g_begin, min(g_end, begin_ms))
+                    matched_alnum += gap_alnum
+                    pending_span = None
+                else:
+                    g_begin = words[-1]["time_end"] if words else max(0.0, min(last_ms, begin_ms))
+                    g_end = max(g_begin, begin_ms)
+                words.append({"word": gap, "time_begin": g_begin, "time_end": g_end})
+                words.append({"word": src_token, "time_begin": begin_ms, "time_end": end_ms})
+            else:
+                pending_span = None
+                if words:
+                    words[-1]["word"] += gap
+                words.append({"word": src_token if words else gap + src_token, "time_begin": begin_ms, "time_end": end_ms})
+            last_ms, pos = end_ms, at_end
+
+        trailing = source[pos:]
+        trailing_alnum = sum(1 for ch in trailing if ch.isalnum())
+        if trailing_alnum > 0 and pending_span is not None:
+            t_begin, t_end = pending_span
+            words.append({"word": trailing, "time_begin": t_begin, "time_end": max(t_begin, t_end)})
+            last_ms = max(last_ms, t_end)
+            matched_alnum += trailing_alnum
+            trailing = ""
+            trailing_alnum = 0
+
+        if not words:
+            raise ValueError("Voiceover word timings do not cover the recorded transcript.")
+
+        coverage = (matched_alnum / total_alnum) if total_alnum > 0 else 1.0
+        if (total_alnum >= 4 and coverage < 0.65) or (total_alnum < 4 and trailing_alnum > 0 and matched_alnum == 0):
+            raise ValueError("Voiceover word timings do not cover the recorded transcript.")
+
+        if trailing:
+            words[-1]["word"] += trailing
+            cue_end = cue.get("time_end")
+            if isinstance(cue_end, (int, float)) and cue_end > last_ms:
+                clamped_end = min(round(cue_end), max_ms)
+                if clamped_end > words[-1]["time_end"]:
+                    words[-1]["time_end"] = clamped_end
+                    last_ms = clamped_end
         result.append({"text": source, "words": words, "time_begin": words[0]["time_begin"], "time_end": last_ms})
     if not result or not any(c["time_end"] > c["time_begin"] for c in result):
         raise ValueError("Voiceover requires a usable word timeline.")

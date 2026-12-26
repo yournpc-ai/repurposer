@@ -138,6 +138,204 @@ def _parse_render_payload(data: dict[str, Any], *, route: Literal["local_gpu", "
     )
 
 
+def _split_long_voice_text(text: str, *, max_chars: int = 175) -> list[tuple[str, float]]:
+    """Split a long narration script at `<#pause#>` tags or sentence boundaries for 524-safe chunked fallback."""
+    import re
+
+    pause_re = re.compile(r"<#\s*(\d+(?:\.\d+)?)\s*#>")
+    sentence_re = re.compile(r"[。！？!?；;\n]+|(?<![0-9])\.(?=\s|$)")
+
+    segments: list[tuple[str, float]] = []
+    pos = 0
+    for m in pause_re.finditer(text or ""):
+        seg = " ".join(text[pos : m.start()].split())
+        pause_s = max(0.05, min(5.0, float(m.group(1))))
+        if seg:
+            segments.append((seg, pause_s))
+        elif segments:
+            prev_text, prev_p = segments[-1]
+            segments[-1] = (prev_text, min(5.0, prev_p + pause_s))
+        pos = m.end()
+    tail = " ".join((text or "")[pos:].split())
+    if tail:
+        segments.append((tail, 0.0))
+
+    raw_sentences: list[tuple[str, float]] = []
+    for seg_text, seg_pause in segments:
+        s_pos = 0
+        parts: list[str] = []
+        for m in sentence_re.finditer(seg_text):
+            piece = seg_text[s_pos : m.end()].strip()
+            if piece:
+                parts.append(piece)
+            s_pos = m.end()
+        rem = seg_text[s_pos:].strip()
+        if rem:
+            parts.append(rem)
+        for idx, p in enumerate(parts):
+            raw_sentences.append((p, seg_pause if idx == len(parts) - 1 else 0.18))
+
+    if not raw_sentences:
+        return []
+
+    grouped: list[tuple[str, float]] = []
+    cur_parts: list[str] = []
+    cur_len = 0
+    cur_pause = 0.0
+    for s_text, s_pause in raw_sentences:
+        sep = f" <#{cur_pause:.2f}#> " if cur_parts and abs(cur_pause - 0.18) > 0.01 else (" " if cur_parts else "")
+        if cur_parts and cur_len + len(sep) + len(s_text) > max_chars:
+            grouped.append(("".join(cur_parts).strip(), cur_pause))
+            cur_parts = [s_text]
+            cur_len = len(s_text)
+            cur_pause = s_pause
+        else:
+            if sep:
+                cur_parts.append(sep)
+                cur_len += len(sep)
+            cur_parts.append(s_text)
+            cur_len += len(s_text)
+            cur_pause = s_pause
+    if cur_parts:
+        grouped.append(("".join(cur_parts).strip(), 0.0))
+    return grouped
+
+
+def _stitch_voice_chunks(chunks: list[tuple[VoiceRenderResult, float]]) -> VoiceRenderResult:
+    """Decode & concatenate chunk audio bytes with exact inter-chunk silences and shifted cue/word timestamps."""
+    import io
+    import av
+    import numpy as np
+
+    pcm_parts: list[np.ndarray] = []
+    sample_rate = 32000
+    all_cues: list[dict[str, Any]] = []
+    all_words: list[dict[str, Any]] = []
+    cursor_ms = 0.0
+    char_cursor = 0
+    total_retries = 0
+
+    for idx, (res, trailing_pause_s) in enumerate(chunks):
+        samples_list: list[np.ndarray] = []
+        with av.open(io.BytesIO(res.audio_bytes)) as container:
+            astream = next(s for s in container.streams if s.type == "audio")
+            resampler = av.AudioResampler(format="flt", layout="mono", rate=sample_rate)
+            for frame in container.decode(astream):
+                out = resampler.resample(frame)
+                for rf in (out if isinstance(out, list) else ([out] if out else [])):
+                    samples_list.append(rf.to_ndarray().reshape(-1))
+        pcm = np.concatenate(samples_list).astype(np.float32) if samples_list else np.zeros(0, dtype=np.float32)
+        dur_ms = (len(pcm) / float(sample_rate)) * 1000.0 if len(pcm) else (res.duration_seconds * 1000.0)
+        pcm_parts.append(pcm)
+        total_retries += res.retries
+
+        for cue in res.cues:
+            shifted_words = [
+                {
+                    **w,
+                    "time_begin": round(float(w.get("time_begin", 0.0)) + cursor_ms, 1),
+                    "time_end": round(float(w.get("time_end", 0.0)) + cursor_ms, 1),
+                }
+                for w in (cue.get("words") or [])
+            ]
+            cue_text = str(cue.get("text") or "")
+            t_begin = char_cursor
+            t_end = t_begin + len(cue_text)
+            char_cursor = t_end + 1
+            all_cues.append({
+                **cue,
+                "text_begin": t_begin,
+                "text_end": t_end,
+                "time_begin": round(float(cue.get("time_begin", 0.0)) + cursor_ms, 1),
+                "time_end": round(float(cue.get("time_end", 0.0)) + cursor_ms, 1),
+                "words": shifted_words,
+            })
+            all_words.extend(shifted_words)
+
+        cursor_ms += dur_ms
+        if trailing_pause_s > 0.0 and idx < len(chunks) - 1:
+            pause_n = int(round(sample_rate * trailing_pause_s))
+            if pause_n > 0:
+                pcm_parts.append(np.zeros(pause_n, dtype=np.float32))
+                cursor_ms += (pause_n / float(sample_rate)) * 1000.0
+
+    full_pcm = np.concatenate(pcm_parts) if pcm_parts else np.zeros(int(sample_rate * 0.2), dtype=np.float32)
+    out_buf = io.BytesIO()
+    with av.open(out_buf, mode="w", format="mp3") as out_container:
+        stream = out_container.add_stream("libmp3lame", rate=sample_rate)
+        stream.bit_rate = 128_000
+        stream.layout = "mono"
+        pcm_i16 = np.clip(full_pcm * 32767.0, -32768, 32767).astype(np.int16)
+        frame_size = 1152
+        for pos in range(0, len(pcm_i16), frame_size):
+            chunk_i16 = pcm_i16[pos : pos + frame_size]
+            frame = av.AudioFrame.from_ndarray(chunk_i16.reshape(1, -1), format="s16", layout="mono")
+            frame.sample_rate = sample_rate
+            for pkt in stream.encode(frame):
+                out_container.mux(pkt)
+        for pkt in stream.encode(None):
+            out_container.mux(pkt)
+
+    return VoiceRenderResult(
+        audio_bytes=out_buf.getvalue(),
+        mime_type="audio/mpeg",
+        duration_seconds=round(len(full_pcm) / float(sample_rate), 3),
+        cues=all_cues,
+        words=all_words,
+        retries=total_retries,
+        model=chunks[0][0].model,
+        route=chunks[0][0].route,
+    )
+
+
+async def _post_prod_voice_render(
+    *,
+    prod_url: str,
+    api_key: str,
+    body: dict[str, Any],
+    timeout: httpx.Timeout,
+) -> tuple[int, dict[str, Any] | str]:
+    """Call production `/api/v1/voices/render`, consuming NDJSON keepalive heartbeats or JSON."""
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/x-ndjson, application/json",
+    }
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        if hasattr(client, "stream"):
+            async with client.stream(
+                "POST",
+                f"{prod_url}/api/v1/voices/render",
+                headers=headers,
+                json=body,
+            ) as resp:
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if resp.status_code >= 400:
+                    raw = (await resp.aread()).decode("utf-8", errors="replace")
+                    return resp.status_code, raw[:300]
+                if "application/x-ndjson" in ctype:
+                    async for line in resp.aiter_lines():
+                        stripped = line.strip()
+                        if not stripped:
+                            continue
+                        msg = json.loads(stripped)
+                        ev = msg.get("event")
+                        if ev == "done" and isinstance(msg.get("data"), dict):
+                            return 200, msg["data"]
+                        if ev == "error":
+                            return int(msg.get("status") or 502), str(msg.get("detail") or "Voice render failed")
+                    return 502, "NDJSON stream ended without completion payload"
+                raw = await resp.aread()
+                return 200, json.loads(raw)
+        resp = await client.post(
+            f"{prod_url}/api/v1/voices/render",
+            headers=headers,
+            json=body,
+        )
+        if resp.status_code >= 400:
+            return resp.status_code, resp.text[:300]
+        return 200, resp.json()
+
+
 async def render_voice(
     *,
     text: str,
@@ -173,20 +371,56 @@ async def render_voice(
     if prod_voice_fallback_configured():
         prod_url = _normalized_url(settings.rookie_prod_music_url)
         api_key = settings.rookie_prod_api_key.strip()
+        # Cap retries on long scripts going through prod gateway to keep tail latency fast.
+        prod_body = {
+            **body,
+            "auto_qa_retries": min(int(auto_qa_retries), 2) if len(text) > 220 else int(auto_qa_retries),
+        }
         logger.info("voice_gen_dispatch", route="prod_api", target=prod_url, language=language, chars=len(text))
-        timeout = httpx.Timeout(settings.voice_gen_timeout_seconds, connect=10.0)
+        timeout = httpx.Timeout(max(settings.voice_gen_timeout_seconds, 180.0), connect=10.0)
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.post(
-                    f"{prod_url}/api/v1/voices/render",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    json=body,
-                )
-                if resp.status_code >= 400:
-                    raise VoiceGenError(
-                        f"Production /api/v1/voices/render failed (HTTP {resp.status_code}): {resp.text[:300]}"
+            status_code, payload = await _post_prod_voice_render(
+                prod_url=prod_url,
+                api_key=api_key,
+                body=prod_body,
+                timeout=timeout,
+            )
+            if status_code == 200 and isinstance(payload, dict):
+                return _parse_render_payload(payload, route="prod_api")
+            # If upstream Cloudflare gateway timed out (524/504) against an older server without
+            # NDJSON keepalive, transparently chunk long scripts by sentence and stitch cleanly.
+            if status_code in (504, 524) and len(text) > 160:
+                chunks = _split_long_voice_text(text, max_chars=175)
+                if len(chunks) > 1:
+                    logger.warning(
+                        "voice_gen_prod_524_chunked_fallback",
+                        status_code=status_code,
+                        chars=len(text),
+                        chunk_count=len(chunks),
                     )
-                return _parse_render_payload(resp.json(), route="prod_api")
+                    rendered: list[tuple[VoiceRenderResult, float]] = []
+                    for idx, (chunk_text, trailing_pause_s) in enumerate(chunks):
+                        c_body = {
+                            **prod_body,
+                            "text": chunk_text,
+                            "seed": int(seed) + idx * 37,
+                            "auto_qa_retries": min(int(auto_qa_retries), 2),
+                        }
+                        c_code, c_payload = await _post_prod_voice_render(
+                            prod_url=prod_url,
+                            api_key=api_key,
+                            body=c_body,
+                            timeout=timeout,
+                        )
+                        if c_code != 200 or not isinstance(c_payload, dict):
+                            raise VoiceGenError(
+                                f"Production /api/v1/voices/render chunk {idx + 1}/{len(chunks)} failed (HTTP {c_code}): {c_payload}"
+                            )
+                        rendered.append((_parse_render_payload(c_payload, route="prod_api"), trailing_pause_s))
+                    return _stitch_voice_chunks(rendered)
+            raise VoiceGenError(
+                f"Production /api/v1/voices/render failed (HTTP {status_code}): {payload}"
+            )
         except VoiceGenError:
             raise
         except Exception as exc:
@@ -200,7 +434,6 @@ async def render_voice(
 def _find_ffmpeg() -> str | None:
     for candidate in (
         shutil.which("ffmpeg"),
-        "/Users/sylas/repurposer/scratch/ffmpeg-static/ffmpeg",
         "/usr/bin/ffmpeg",
         "/usr/local/bin/ffmpeg",
     ):

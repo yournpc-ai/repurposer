@@ -346,7 +346,7 @@ async def test_search_music_passes_diversity_and_renders_family_and_sections(mon
                 use_count=0,
                 meta={
                     "category": "ui",
-                    "texture_family": "electronic_minimal",
+                    "texture_family": "minimal_pulse",
                     "voice_friendly": True,
                     "sections": [
                         {"name": "intro", "start_seconds": 0, "end_seconds": 12, "voice_friendly": True},
@@ -361,13 +361,48 @@ async def test_search_music_passes_diversity_and_renders_family_and_sections(mon
     monkeypatch.setattr("app.pipeline.music.search_music_library", fake_search)
 
     project = SimpleNamespace(id=uuid4(), user_id=uuid4())
-    params = SearchMusicParams(voice_friendly=True, texture_family="electronic_minimal")
+    params = SearchMusicParams(voice_friendly=True, texture_family="minimal_pulse")
     obs = await search_music(AsyncMock(), project, params)
 
     assert captured["voice_friendly"] is True
-    assert captured["texture_family"] == "electronic_minimal"
+    assert captured["texture_family"] == "minimal_pulse"
     assert captured["exclude_recent_ids"] == [recent_id]
-    assert "family=electronic_minimal" in obs
+    assert "family=minimal_pulse" in obs
     assert "voice_friendly=true" in obs
     assert "*groove(12-48s)" in obs
     assert "peak(48-90s,no_vo)" in obs
+    assert "use_for=" not in obs
+    assert "avoid=" not in obs
+
+
+@pytest.mark.asyncio
+async def test_search_voices_omits_use_for_and_avoid_labels(monkeypatch):
+    from app.chat.perception.executes import SearchVoicesParams, search_voices
+
+    vid = uuid4()
+
+    async def fake_search_voices(_db, **_kwargs):
+        return [
+            SimpleNamespace(
+                id=vid,
+                name="温润青年男声",
+                scope="platform",
+                languages=["zh"],
+                gender="male",
+                age_band="young_adult",
+                pacing="moderate",
+                tone_tags=["warm", "gentle"],
+                description="温润柔和、略带磁性的青年男声，语调舒展自然。",
+                use_for=["科学科普"],
+                avoid=["高燃硬广"],
+            )
+        ]
+
+    monkeypatch.setattr("app.pipeline.voices.search_voices", fake_search_voices)
+    project = SimpleNamespace(id=uuid4(), user_id=uuid4())
+    obs = await search_voices(AsyncMock(), project, SearchVoicesParams(language="zh"))
+    assert "温润青年男声" in obs
+    assert "温润柔和" in obs
+    assert "use_for=" not in obs
+    assert "avoid=" not in obs
+    assert "科学科普" not in obs

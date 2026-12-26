@@ -23,6 +23,145 @@ from app.editing.schemas import speech_text_digest
 from app.editing.timing import SOURCE_TIMEBASE
 
 _LEASE_SECONDS = 3600
+QWEN_FORCED_ALIGNMENT_ALGORITHM = "qwen3-forced-aligner-v1"
+QWEN_FORCED_ALIGNMENT_PROVIDER = "qwen3-forced-aligner"
+QWEN_FORCED_ALIGNMENT_MODEL = "qwen3-forced-aligner-0.6b"
+
+
+def _cues_to_asr_words(cues: list[dict[str, Any]], duration_s: float) -> list[dict[str, Any]]:
+    """Convert ForcedAligner ms-domain cue words into strict non-overlapping second-domain ASR words."""
+    raw_items: list[tuple[str, float, float]] = []
+    max_s = max(0.05, float(duration_s))
+    for cue in cues or []:
+        if not isinstance(cue, dict):
+            continue
+        raw_words = cue.get("words") if isinstance(cue.get("words"), list) else []
+        for item in raw_words:
+            if not isinstance(item, dict):
+                continue
+            token = str(item.get("word") or "").strip()
+            if not token:
+                continue
+            try:
+                t0 = max(0.0, float(item["time_begin"]) / 1000.0)
+                t1 = max(t0, float(item["time_end"]) / 1000.0)
+            except (KeyError, TypeError, ValueError):
+                continue
+            raw_items.append((token, min(t0, max_s), min(t1, max_s)))
+
+    if not raw_items:
+        return []
+
+    words: list[dict[str, Any]] = []
+    last_end = 0.0
+    total = len(raw_items)
+    for idx, (token, raw_t0, raw_t1) in enumerate(raw_items):
+        remaining = total - idx
+        # Reserve enough headroom so crowded trailing tokens stay strictly monotonic and non-overlapping.
+        min_step = min(0.005, max(0.0005, (max_s - last_end) / max(1, remaining * 2)))
+        max_allowed_start = max_s - remaining * min_step
+        if max_allowed_start < last_end:
+            break
+        t0 = max(last_end, min(raw_t0, max_allowed_start))
+        t1 = max(t0 + min_step, min(raw_t1, max_s - (remaining - 1) * min_step))
+        t0_r = round(t0, 4)
+        t1_r = round(t1, 4)
+        if t1_r <= t0_r:
+            t1_r = round(min(max_s, t0_r + max(0.0005, min_step)), 4)
+        if t1_r <= t0_r or t1_r > max_s:
+            continue
+        words.append({"word": token, "start": t0_r, "end": t1_r})
+        last_end = t1_r
+    return words
+
+
+async def freeze_provider_alignment(
+    *,
+    owner_id: UUID,
+    audio_snapshot_id: UUID,
+    text: str,
+    cues: list[dict[str, Any]],
+    provider: str = QWEN_FORCED_ALIGNMENT_PROVIDER,
+    model: str = QWEN_FORCED_ALIGNMENT_MODEL,
+    algorithm: str = QWEN_FORCED_ALIGNMENT_ALGORITHM,
+) -> dict[str, Any]:
+    """Persist provider forced-alignment cues directly as a READY/ALIGNED NarrationAlignment row."""
+    from types import SimpleNamespace
+    from app.models.tables import NarrationAlignment, SourceSnapshot
+    from app.tools.video.narration_alignment import align_narration
+
+    if not text.strip():
+        raise AlignmentStoreError("narration alignment needs the exact nonblank final script")
+    text_digest = speech_text_digest(text)
+    async with _session() as db:
+        snapshot = await db.get(SourceSnapshot, audio_snapshot_id)
+        if snapshot is None or snapshot.owner_id != owner_id or snapshot.kind != "audio":
+            raise AlignmentStoreError("narration alignment needs an owned AUDIO SourceSnapshot")
+        if snapshot.duration_ticks is None or snapshot.duration_ticks <= 0:
+            raise AlignmentStoreError("the AUDIO SourceSnapshot has no real duration")
+        duration_s = snapshot.duration_ticks / float(SOURCE_TIMEBASE)
+        forced_words = _cues_to_asr_words(cues, duration_s)
+        if not forced_words:
+            raise AlignmentStoreError("forced aligner returned no usable word timestamps")
+        payload = align_narration(
+            text=text,
+            asr={"words": forced_words},
+            duration_ticks=snapshot.duration_ticks,
+        )
+        identity_stub = SimpleNamespace(
+            text_digest=text_digest,
+            audio_digest=snapshot.digest,
+            algorithm=algorithm,
+            normalization_version=NARRATION_NORMALIZATION,
+            provider=provider,
+            model=model,
+        )
+        timing_digest, content_digest = _digests(identity_stub, payload)
+        status_val = "READY" if all(s.status == "aligned" for s in payload.sentences) else "ALIGNED"
+        values = {
+            "owner_id": owner_id,
+            "audio_snapshot_id": snapshot.id,
+            "text": text,
+            "text_digest": text_digest,
+            "audio_digest": snapshot.digest,
+            "algorithm": algorithm,
+            "normalization_version": NARRATION_NORMALIZATION,
+            "provider": provider,
+            "model": model,
+            "source_timebase": SOURCE_TIMEBASE,
+            "timing_digest": timing_digest,
+            "content_digest": content_digest,
+            "payload": payload.model_dump(mode="json"),
+            "status": status_val,
+        }
+        inserted = (
+            await db.execute(
+                pg_insert(NarrationAlignment)
+                .values(**values)
+                .on_conflict_do_nothing(
+                    constraint="uq_narration_alignments_source_script_algorithm"
+                )
+                .returning(NarrationAlignment.id)
+            )
+        ).first()
+        await db.commit()
+        if inserted is not None:
+            row = await db.get(NarrationAlignment, inserted[0])
+        else:
+            row = await db.scalar(
+                select(NarrationAlignment).where(
+                    NarrationAlignment.owner_id == owner_id,
+                    NarrationAlignment.audio_snapshot_id == snapshot.id,
+                    NarrationAlignment.text_digest == text_digest,
+                    NarrationAlignment.algorithm == algorithm,
+                    NarrationAlignment.normalization_version == NARRATION_NORMALIZATION,
+                    NarrationAlignment.provider == provider,
+                    NarrationAlignment.model == model,
+                )
+            )
+        if row is None:
+            raise AlignmentStoreError("forced narration alignment row could not be resolved")
+        return alignment_read(row)
 
 
 class AlignmentStoreError(ValueError):

@@ -8,6 +8,7 @@ import {
   LocalRenderService,
   computeDesktopChromePoolSize,
   computeDesktopPageLimit,
+  resolveDefaultWorkspaceRoot,
 } from "./localRender"
 
 test("computeDesktopChromePoolSize and computeDesktopPageLimit mirror host scaling rules", () => {
@@ -54,4 +55,23 @@ test("LocalRenderService probes local hardware and recommends local or cloud rou
   assert.equal(pkgCaps.recommendedRoute, "cloud")
   assert.ok(pkgCaps.missingComponents.includes("render-worker"))
   assert.ok(pkgCaps.fallbackReason?.includes("Missing local render components"))
+})
+
+test("resolveDefaultWorkspaceRoot resolves repo root from both src/main/render and bundled dist/", async (t) => {
+  const repoRoot = resolve(__dirname, "../../../../..")
+  const bundledDistDir = join(repoRoot, "apps", "desktop", "dist")
+  assert.equal(resolveDefaultWorkspaceRoot(__dirname), repoRoot)
+  assert.equal(resolveDefaultWorkspaceRoot(bundledDistDir), repoRoot)
+
+  const dir = mkdtempSync(join(tmpdir(), "rookie-desktop-render-default-root-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const svc = new LocalRenderService({
+    dataDir: dir,
+    resourcesPath: join(dir, "resources"),
+    isPackaged: false,
+    shellEnv: async () => ({ PATH: "" }),
+  })
+  const caps = await svc.getCapabilities(true)
+  assert.ok(caps.ffmpegPath?.endsWith("scratch/ffmpeg-static/ffmpeg"), `expected repo ffmpeg, got ${caps.ffmpegPath}`)
+  assert.ok(caps.renderWorkerEntry?.endsWith("apps/render/src/server.ts"))
 })

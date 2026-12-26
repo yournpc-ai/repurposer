@@ -70,6 +70,7 @@ export function ThreadComposer({
   const { t } = useTranslation()
   const workbench = useOptionalWorkbench()
   const [input, setInput] = useState("")
+  const [dictating, setDictating] = useState(false)
   const [mentions, setMentions] = useState<ChatMention[]>([])
   const inputMirrorRef = useRef("")
   const handleEditorChange = useCallback((text: string, ms: ChatMention[]) => {
@@ -314,14 +315,19 @@ export function ThreadComposer({
       onFiles={pickFiles}
       settings={
         <>
-          <ContextRing
-            conversationId={conversationId}
-            newConversation={empty}
-            modelId={selection.model ?? selection.catalog?.default_model}
-          />
-          <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort} disabled={chatBusy} side="top" />
+          {!dictating && (
+            <>
+              <ContextRing
+                conversationId={conversationId}
+                newConversation={empty}
+                modelId={selection.model ?? selection.catalog?.default_model}
+              />
+              <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort} disabled={chatBusy} side="top" />
+            </>
+          )}
           <VoiceDictationControl
             disabled={chatBusy}
+            onActiveChange={setDictating}
             onTranscript={(spoken) => {
               const editor = editorRef.current
               if (!editor) return

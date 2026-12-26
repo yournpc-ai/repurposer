@@ -1246,7 +1246,12 @@ class PlanTurn:
                 if voice is None:
                     return [], f"audio_ref voice {ref.id} is not accessible; call search_voices first and pass a valid voice_id."
                 key = voice.preview_audio_key or voice.reference_audio_key
-                url = storage.public_url(key) if key else None
+                if not key:
+                    url = None
+                elif getattr(voice, "scope", None) == "user":
+                    url = await storage.presign_download(key, ttl=3600) or f"/api/v1/voices/{voice.id}/audio"
+                else:
+                    url = storage.public_url(key)
                 if not url:
                     return [], f"audio_ref voice {ref.id} has no playable TOS preview URL."
                 preview = OptionAudioPreview(

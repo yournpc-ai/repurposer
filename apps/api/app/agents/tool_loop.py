@@ -774,6 +774,16 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
             **({"hard_defects": hard} if hard else {}),
             **({"director_upgrades": upgrades} if upgrades else {}),
             **(
+                {"reviewer_provider": ev_scope["reviewer_provider"]}
+                if ev_scope.get("reviewer_provider")
+                else {}
+            ),
+            **(
+                {"reviewer_model": ev_scope["reviewer_model"]}
+                if ev_scope.get("reviewer_model")
+                else {}
+            ),
+            **(
                 {"visual_evidence_mode": ev_scope["visual_evidence_mode"]}
                 if ev_scope.get("visual_evidence_mode")
                 else {}
@@ -781,6 +791,21 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
             **(
                 {"audio_available_to_model": ev_scope["audio_available_to_model"]}
                 if ev_scope.get("audio_available_to_model") is not None
+                else {}
+            ),
+            **(
+                {"audio_critic_status": ev_scope["audio_critic_status"]}
+                if ev_scope.get("audio_critic_status") is not None
+                else {}
+            ),
+            **(
+                {"audio_critic_ran": bool(ev_scope["audio_critic_ran"])}
+                if "audio_critic_ran" in ev_scope
+                else {}
+            ),
+            **(
+                {"audio_critic_findings_count": int(ev_scope["audio_critic_findings_count"])}
+                if ev_scope.get("audio_critic_findings_count") is not None
                 else {}
             ),
         }
@@ -870,7 +895,6 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
             **({"model": score_info.get("model")} if score_info.get("model") else {}),
             **({"lufs": score_info.get("lufs")} if score_info.get("lufs") is not None else {}),
             "acts_count": len(getattr(params, "acts", None) or ()),
-            "vacuum_windows_count": len(getattr(params, "vacuum_windows", None) or ()),
             **({"stems_available": bool(fields.get("stems_available"))} if "stems_available" in fields else {}),
         }
     if name == "arrange_music" and params is not None:
@@ -878,7 +902,6 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
             **({"music_id": fields.get("music_id") or getattr(params, "music_id", None)} if (fields.get("music_id") or getattr(params, "music_id", None)) else {}),
             **({"clip_id": fields.get("replaced_clip_id") or getattr(params, "clip_id", None)} if (fields.get("replaced_clip_id") or getattr(params, "clip_id", None)) else {}),
             "acts_count": len(getattr(params, "acts", None) or ()),
-            "vacuum_windows_count": len(getattr(params, "vacuum_windows", None) or ()),
             **({"separated_now": bool(fields.get("separated_now"))} if "separated_now" in fields else {}),
             **({"lufs": fields.get("lufs")} if fields.get("lufs") is not None else {}),
         }
@@ -947,6 +970,16 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
                     audio_dbg["bus_snr"] = health["bus_snr"]
                 if health.get("midband_clash_lu") is not None:
                     audio_dbg["midband_clash_lu"] = health["midband_clash_lu"]
+                if health.get("abrupt_ending") is not None:
+                    audio_dbg["abrupt_ending"] = bool(health["abrupt_ending"])
+                if health.get("max_silence_gap_s") is not None:
+                    audio_dbg["max_silence_gap_s"] = health["max_silence_gap_s"]
+                arc = health.get("loudness_arc_10")
+                if isinstance(arc, list) and arc:
+                    audio_dbg["loudness_arc_10"] = arc
+                    active_bins = [float(v) for v in arc if isinstance(v, (int, float)) and v > -69.0]
+                    if len(active_bins) >= 2:
+                        audio_dbg["loudness_dynamic_range_lu"] = round(max(active_bins) - min(active_bins), 2)
                 if health.get("vacuum_windows_measured"):
                     audio_dbg["vacuum_windows_measured"] = health["vacuum_windows_measured"]
             if audio_dbg:
@@ -991,7 +1024,7 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
         info = {
             k: getattr(params, k)
             for k in (
-                "preset_id", "clear", "intensity", "bloom", "bloom_threshold",
+                "clear", "intensity", "bloom", "bloom_threshold",
                 "anamorphic_streak", "anamorphic_tint", "halation",
                 "chromatic_aberration", "vignette", "grain",
                 "surface_texture", "surface_opacity", "caption_scope",
@@ -1807,8 +1840,9 @@ class ToolLoopAgent:
                 )
                 await _emit(on_loop_event, context_usage)
             try:
+                grace = min(60.0, self.turn_timeout_seconds) if self.turn_timeout_seconds is not None else 60.0
                 effective_deadline = (
-                    max(deadline, asyncio.get_running_loop().time() + 60.0)
+                    max(deadline, asyncio.get_running_loop().time() + grace)
                     if (soft_landing and self.per_tool_breaker and deadline is not None)
                     else deadline
                 )

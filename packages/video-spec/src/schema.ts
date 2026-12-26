@@ -78,14 +78,6 @@ export const colorGradePresetIds = [
   "cyber_neon",
 ] as const;
 
-export const postProcessPresetIds = [
-  "cinema_anamorphic",
-  "film_35mm",
-  "tactile_paper",
-  "ink_rice_paper",
-  "vintage_analog",
-] as const;
-
 const cropBoxSchema = z
   .object({
     x: z.number().finite().min(0).max(1),
@@ -147,7 +139,6 @@ export const colorGradeSchema = z
 
 export const postProcessSchema = z
   .object({
-    preset_id: z.enum(postProcessPresetIds).optional(),
     intensity: z.number().finite().min(0).max(1),
     bloom: z.number().finite().min(0).max(1).optional(),
     bloom_threshold: z.number().finite().min(0.3).max(0.98).optional(),
@@ -452,17 +443,6 @@ const videoObjectSchema = z
   })
   .strict();
 
-export const backdropStyles = [
-  "ambient_mesh",
-  "architectural_grid",
-  "editorial_paper",
-  "kinetic_diagonal",
-  "studio_spotlight",
-  "warm_obsidian",
-  "editorial_studio",
-  "clean",
-] as const;
-
 const adjustmentObjectSchema = z
   .object({
     kind: z.literal("adjustment"),
@@ -554,6 +534,8 @@ const audioObjectSchema = z
     tone: audioToneSchema.optional(),
     duck_mode: audioDuckModeSchema.optional(),
     vacuum_windows: z.array(audioVacuumWindowSchema).max(16).optional(),
+    fade_in_seconds: z.number().finite().min(0).max(10).optional(),
+    fade_out_seconds: z.number().finite().min(0).max(10).optional(),
   })
   .strict();
 
@@ -1022,30 +1004,6 @@ export const transitionKinds = [
   "glitch_slice",
 ] as const;
 
-export const stylePresetIds = [
-  "custom",
-  "institutional_dark",
-  "swiss_paper",
-  "vox_editorial",
-  "kinetic_anime",
-] as const;
-
-
-
-export const cardTreatments = [
-  "glass_soft",
-  "minimal_hairline",
-  "editorial_rule",
-  "brutal_offset",
-] as const;
-
-export const headlineTreatments = [
-  "clean",
-  "swiss_rule",
-  "highlight_tape",
-  "outlined_impact",
-] as const;
-
 export const videoCaptionStyleSchema = textStyleSchema
   .omit({ font: true, font_size: true, letter_spacing: true, align: true, line_height: true })
   .extend({
@@ -1055,9 +1013,7 @@ export const videoCaptionStyleSchema = textStyleSchema
 
 export const videoStyleSchema = z
   .object({
-    preset_id: z.enum(stylePresetIds),
     theme: z.enum(["dark", "light"]),
-    backdrop_style: z.enum(backdropStyles),
     canvas_bg: hexColor,
     surface_bg: hexColor,
     ink: hexColor,
@@ -1067,10 +1023,6 @@ export const videoStyleSchema = z
     accent_secondary: hexColor,
     accent_ink: hexColor,
     accent_text: hexColor,
-    card_treatment: z.enum(cardTreatments),
-    headline_treatment: z.enum(headlineTreatments),
-    heading_weight: z.union([z.literal(700), z.literal(900)]),
-    default_transition: z.enum(transitionKinds),
     caption_style: videoCaptionStyleSchema,
   })
   .strict();

@@ -69,7 +69,7 @@ from app.platform.configs import reconcile_configs  # noqa: E402
 from app.providers.storage import _get_s3_client  # noqa: E402
 
 # Prefixes the storage purge never touches (see module docstring).
-PROTECTED_PREFIXES = ("demo/", "music/", "video-presets/", "sfx/")
+PROTECTED_PREFIXES = ("demo/", "music/", "video-presets/", "sfx/", "voices/")
 
 def _plan():
     """List the current domain tables in reverse foreign-key dependency order."""

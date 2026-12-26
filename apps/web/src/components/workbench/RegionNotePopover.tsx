@@ -1,13 +1,27 @@
 "use client"
 
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type RefObject,
+} from "react"
+import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
-import { X } from "@/components/ui/icons"
+import { Pause, Play, X } from "@/components/ui/icons"
+import { VoiceDictationControl } from "@/components/ui/voice-recorder-clean"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
+
+const POPOVER_WIDTH_PX = 316
+const POPOVER_EST_HEIGHT_PX = 108
+const VIEWPORT_MARGIN_PX = 12
 
 /** Subtle cinema-style inner corner brackets shown while explicit annotate mode is active. */
 export function ViewfinderCorners({ className }: { className?: string }) {
@@ -52,43 +66,84 @@ export interface NormalizedAnchorBox {
   height: number
 }
 
-/** Compute an unclipped overlay position anchored cleanly near the selected box/point. */
-function popoverAnchorStyle(anchor: NormalizedAnchorBox): CSSProperties {
+export interface ViewportAnchorRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/** Fallback relative anchor style when container has zero layout rect (e.g. jsdom). */
+function fallbackRelativeStyle(anchor?: NormalizedAnchorBox): CSSProperties {
+  if (!anchor) {
+    return { left: "50%", bottom: "12px", transform: "translateX(-50%)" }
+  }
   const bottom = anchor.y + anchor.height
   const spaceBelow = 1 - bottom
   const spaceAbove = anchor.y
   const rawCenterX = Math.max(0, Math.min(1, anchor.x + anchor.width / 2))
-  // Keep a 280px centered popover inside wide frames, and centered on narrow portrait frames.
-  const left = `clamp(min(148px, 50%), ${rawCenterX * 100}%, max(calc(100% - 148px), 50%))`
+  const left = `clamp(min(158px, 50%), ${rawCenterX * 100}%, max(calc(100% - 158px), 50%))`
+  if (spaceBelow >= 0.34) {
+    return { left, top: `calc(${bottom * 100}% + 10px)`, transform: "translateX(-50%)" }
+  }
+  if (spaceAbove >= 0.34) {
+    return { left, bottom: `calc(${(1 - anchor.y) * 100}% + 10px)`, transform: "translateX(-50%)" }
+  }
+  return { left: "50%", bottom: "12px", transform: "translateX(-50%)" }
+}
 
-  // Prefer placing below the selection; flip above when near the bottom; fallback inside bottom if huge.
-  if (spaceBelow >= 0.28) {
-    return {
-      left,
-      top: `calc(${bottom * 100}% + 10px)`,
-      transform: "translateX(-50%)",
-    }
+/** Compute fixed viewport coordinates clamped safely inside the window so overflow-hidden monitors never clip buttons. */
+function computeViewportPosition(
+  rect: ViewportAnchorRect,
+  popoverW: number,
+  popoverH: number,
+): CSSProperties {
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1280
+  const vh = typeof window !== "undefined" ? window.innerHeight : 800
+  const safeW = Math.min(popoverW, vw - VIEWPORT_MARGIN_PX * 2)
+  const centerX = rect.left + rect.width / 2
+  const left = Math.max(
+    VIEWPORT_MARGIN_PX,
+    Math.min(vw - safeW - VIEWPORT_MARGIN_PX, centerX - safeW / 2),
+  )
+
+  const belowTop = rect.top + rect.height + 10
+  const aboveTop = rect.top - popoverH - 10
+
+  let top: number
+  if (belowTop + popoverH <= vh - VIEWPORT_MARGIN_PX) {
+    top = belowTop
+  } else if (aboveTop >= VIEWPORT_MARGIN_PX) {
+    top = aboveTop
+  } else {
+    top = Math.max(VIEWPORT_MARGIN_PX, Math.min(vh - popoverH - VIEWPORT_MARGIN_PX, vh - popoverH - 16))
   }
-  if (spaceAbove >= 0.28) {
-    return {
-      left,
-      bottom: `calc(${(1 - anchor.y) * 100}% + 10px)`,
-      transform: "translateX(-50%)",
-    }
-  }
+
   return {
-    left: "50%",
-    bottom: "12px",
-    transform: "translateX(-50%)",
+    position: "fixed",
+    left: Math.round(left),
+    top: Math.round(top),
+    width: Math.round(safeW),
   }
 }
 
 export interface RegionNotePopoverProps {
-  /** Normalized 0..1 selection rectangle relative to the stage container. */
-  anchor: NormalizedAnchorBox
-  /** Quiet metadata displayed on the bottom-left (e.g. "0:35 · 420×84" or "420×84"). */
+  /** Normalized 0..1 selection rectangle relative to the media frame (spatial frame selection). */
+  anchor?: NormalizedAnchorBox
+  /** Optional ref to the media frame element for viewport-safe portal positioning. */
+  anchorContainerRef?: RefObject<HTMLElement | null>
+  /** Explicit viewport anchor rect (used by Script word/tag selection and Rhythm Strip range selection). */
+  viewportAnchor?: ViewportAnchorRect | null
+  /** Quiet metadata displayed in the header (e.g. "0:47–0:51 · 「越渴越喝，越喝越渴」"). */
   metaLabel?: string
-  /** Scheme A default (Enter): append @mention + typed note into the left Composer. */
+  /** Optional custom placeholder override. */
+  placeholder?: string
+  /** Optional dialog aria-label override. */
+  dialogLabel?: string
+  /** Optional time-range preview loop toggle (shown for Script & Rhythm Strip range selections). */
+  previewPlaying?: boolean
+  onTogglePreview?: () => void
+  /** Scheme A default (Enter): append @mention + typed/spoken note into the left Composer. */
   onAddToComposer: (note: string) => void
   /** Optional direct-send shortcut (⌘↵ / Ctrl+↵ or secondary button). */
   onSendDirect?: (note: string) => void
@@ -96,9 +151,19 @@ export interface RegionNotePopoverProps {
   className?: string
 }
 
+/**
+ * Single unified floating Note Popover shared by Video Frame box-select,
+ * Human-Readable Script word/badge selection, and Rhythm Strip range selection.
+ */
 export function RegionNotePopover({
   anchor,
+  anchorContainerRef,
+  viewportAnchor,
   metaLabel,
+  placeholder,
+  dialogLabel,
+  previewPlaying = false,
+  onTogglePreview,
   onAddToComposer,
   onSendDirect,
   onCancel,
@@ -107,14 +172,63 @@ export function RegionNotePopover({
   const { t } = useTranslation()
   const isMobile = useIsMobile()
   const inputRef = useRef<HTMLInputElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
   const [note, setNote] = useState("")
+  const [fixedStyle, setFixedStyle] = useState<CSSProperties | null>(null)
 
   useEffect(() => {
+    setNote("")
     const id = requestAnimationFrame(() => inputRef.current?.focus())
     return () => cancelAnimationFrame(id)
-  }, [])
+  }, [metaLabel])
+
+  useLayoutEffect(() => {
+    if (isMobile) {
+      setFixedStyle(null)
+      return
+    }
+
+    const resolveRect = (): ViewportAnchorRect | null => {
+      if (viewportAnchor && (viewportAnchor.width > 0 || viewportAnchor.height > 0 || viewportAnchor.left > 0 || viewportAnchor.top > 0)) {
+        return viewportAnchor
+      }
+      const host = anchorContainerRef?.current
+      if (host && anchor) {
+        const b = host.getBoundingClientRect()
+        if (b.width > 0 && b.height > 0) {
+          return {
+            left: b.left + anchor.x * b.width,
+            top: b.top + anchor.y * b.height,
+            width: Math.max(4, anchor.width * b.width),
+            height: Math.max(4, anchor.height * b.height),
+          }
+        }
+      }
+      return null
+    }
+
+    const syncPosition = () => {
+      const targetRect = resolveRect()
+      if (!targetRect) {
+        setFixedStyle(null)
+        return
+      }
+      const measuredH = popoverRef.current?.offsetHeight || POPOVER_EST_HEIGHT_PX
+      setFixedStyle(computeViewportPosition(targetRect, POPOVER_WIDTH_PX, measuredH))
+    }
+
+    syncPosition()
+    window.addEventListener("resize", syncPosition)
+    window.addEventListener("scroll", syncPosition, true)
+    return () => {
+      window.removeEventListener("resize", syncPosition)
+      window.removeEventListener("scroll", syncPosition, true)
+    }
+  }, [isMobile, viewportAnchor, anchor, anchorContainerRef])
 
   const trimmed = note.trim()
+  const resolvedPlaceholder = placeholder ?? t("workbench.player.annotatePlaceholder")
+  const resolvedDialogLabel = dialogLabel ?? t("workbench.player.annotateDialogLabel")
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -135,37 +249,88 @@ export function RegionNotePopover({
     }
   }
 
-  return (
+  const handleDictatedText = (spoken: string) => {
+    setNote((prev) => {
+      const base = prev.trimEnd()
+      if (!base) return spoken
+      const needsSpace = !/[\u3000-\u30ff\u3400-\u9fff]$/.test(base) && !/^[\u3000-\u30ff\u3400-\u9fff]/.test(spoken)
+      return `${base}${needsSpace ? " " : ""}${spoken}`
+    })
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }
+
+  const usePortal = typeof document !== "undefined" && (isMobile || fixedStyle !== null)
+
+  const content = (
     <div
+      ref={popoverRef}
       role="dialog"
-      aria-label={t("workbench.player.annotateDialogLabel")}
+      aria-label={resolvedDialogLabel}
       data-slot="region-note-popover"
-      style={isMobile ? undefined : popoverAnchorStyle(anchor)}
+      style={isMobile ? undefined : fixedStyle ?? fallbackRelativeStyle(anchor)}
       onPointerDown={(e) => e.stopPropagation()}
       onPointerMove={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       className={cn(
-        "overlay-surface z-30 flex flex-col gap-2 rounded-lg border border-subtle p-2.5 text-popover-foreground",
+        "overlay-surface flex flex-col gap-2 rounded-lg border border-subtle p-2.5 text-popover-foreground",
         isMobile
-          ? "fixed inset-x-3 bottom-3 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
-          : "absolute z-20 w-[280px] max-w-[min(280px,calc(100cqw-1rem))]",
+          ? "fixed inset-x-3 bottom-3 z-50 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+          : fixedStyle
+            ? "z-50 max-w-[calc(100vw-1.5rem)]"
+            : "absolute z-30 w-[316px] max-w-[min(316px,calc(100cqw-1rem))]",
         className,
       )}
     >
-      <input
-        ref={inputRef}
-        type="text"
-        value={note}
-        onChange={(e) => setNote(e.currentTarget.value)}
-        onKeyDown={handleKeyDown}
-        placeholder={t("workbench.player.annotatePlaceholder")}
-        aria-label={t("workbench.player.annotatePlaceholder")}
-        className="h-10 w-full rounded-md border border-subtle bg-card px-2.5 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8 sm:text-xs"
-      />
+      {/* Top quiet anchor strip + optional time-range loop preview + close */}
+      {metaLabel || onTogglePreview ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 truncate font-mono text-xs tabular-nums text-muted-foreground">
+            {metaLabel}
+          </span>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {onTogglePreview ? (
+              <IconButton
+                size="sm"
+                variant="ghost"
+                icon={previewPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+                label={t(previewPlaying ? "workbench.player.pause" : "workbench.timeline.previewRange")}
+                onClick={onTogglePreview}
+              />
+            ) : null}
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon={<X className="size-3.5" />}
+              label={t("common.cancel")}
+              onClick={onCancel}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {/* Clean input + embedded 0-credit voice dictation mic */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <input
+          ref={inputRef}
+          type="text"
+          value={note}
+          onChange={(e) => setNote(e.currentTarget.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={resolvedPlaceholder}
+          aria-label={resolvedPlaceholder}
+          className="h-10 min-w-[140px] flex-1 rounded-md border border-subtle bg-card px-2.5 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8 sm:text-xs"
+        />
+        <VoiceDictationControl
+          onTranscript={handleDictatedText}
+          className="shrink-0"
+        />
+      </div>
+
+      {/* Bottom Scheme A actions */}
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground">
-          {metaLabel}
+        <span className="text-xs text-muted-foreground">
+          {t("workbench.player.annotateShortcutHint")}
         </span>
         <div className="flex shrink-0 items-center gap-1">
           {onSendDirect && trimmed ? (
@@ -176,15 +341,10 @@ export function RegionNotePopover({
           <Button size="sm" variant="primary" onClick={() => onAddToComposer(trimmed)}>
             {t("workbench.player.annotateAddToChat")}
           </Button>
-          <IconButton
-            size="sm"
-            variant="ghost"
-            icon={<X className="size-3.5" />}
-            label={t("common.cancel")}
-            onClick={onCancel}
-          />
         </div>
       </div>
     </div>
   )
+
+  return usePortal ? createPortal(content, document.body) : content
 }

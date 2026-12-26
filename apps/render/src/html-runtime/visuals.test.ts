@@ -431,7 +431,7 @@ test("backdrop_style architectural_grid and non-full-canvas rounded card transit
   const cardSpec = videoSpecSchema.parse({
     family: "video", format: 1, width: 320, height: 180, duration_frames: 50,
     background: "#FFFFFF", sample_rate: 48000, fps: { num: 20, den: 1 }, fonts: [],
-    style: resolveStyleTokens({ preset_id: "swiss_paper" }),
+    style: resolveStyleTokens({ theme: "light", canvas_bg: "#FFFFFF", accent_color: "#2563EB" }),
     tracks: [{
       track_id: "cards", kind: "visual", role: "overlay", order: 1,
       clips: [

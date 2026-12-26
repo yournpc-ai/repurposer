@@ -24,10 +24,15 @@ services:
       - ACESTEP_CHECKPOINTS_DIR=/app/checkpoints
       - TORCH_HOME=/app/checkpoints/torch_hub
       - MUSIC_GEN_SFT_MODEL=acestep-v15-sft
-      - MUSIC_GEN_TURBO_MODEL=acestep-v15-turbo
       - MUSIC_GEN_LM_MODEL=acestep-5Hz-lm-1.7B
+      - MUSIC_GEN_TIMEOUT_SECONDS=120
+      - MUSIC_GEN_IDLE_UNLOAD_SECONDS=300
+      - ROOKIE_GPU_LOCK_PATH=/gpu-lock/rtx4090.lock
+      - VOICE_GEN_UNLOAD_URL=http://voice-gen:8002/v1/unload
+      - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
     volumes:
       - rookie_music_models:/app/checkpoints
+      - rookie_gpu_lock:/gpu-lock
     restart: unless-stopped
 
   voice-gen:
@@ -49,8 +54,12 @@ services:
       - VOICE_GEN_TTS_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-Base
       - VOICE_GEN_ALIGNER_MODEL=Qwen/Qwen3-ForcedAligner-0.6B
       - VOICE_GEN_IDLE_UNLOAD_SECONDS=300
+      - ROOKIE_GPU_LOCK_PATH=/gpu-lock/rtx4090.lock
+      - MUSIC_GEN_UNLOAD_URL=http://music-gen:8001/v1/unload
+      - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
     volumes:
       - rookie_tts_models:/cache
+      - rookie_gpu_lock:/gpu-lock
     restart: unless-stopped
 
   api:
@@ -68,3 +77,4 @@ volumes:
     external: true
   rookie_tts_models:
     external: true
+  rookie_gpu_lock:

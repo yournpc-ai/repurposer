@@ -284,10 +284,10 @@ def test_tool_span_debug_covers_batched_ctx_v2_preview_and_post_process():
     # 3) set_post_process & set_color_grade (including deprecated optical field detection)
     pp_dbg = _tool_span_debug(
         "set_post_process",
-        SetPostProcessArgs(preset_id="tactile_paper", surface_opacity=0.22),
+        SetPostProcessArgs(surface_texture="warm_paper", surface_opacity=0.22),
         {},
     )
-    assert pp_dbg["preset_id"] == "tactile_paper" and pp_dbg["surface_opacity"] == 0.22
+    assert pp_dbg["surface_texture"] == "warm_paper" and pp_dbg["surface_opacity"] == 0.22
 
     grade_dbg = _tool_span_debug(
         "set_color_grade",
@@ -325,7 +325,6 @@ def test_prompt_assembly_surfaces_post_process_and_preview_diagnostics_in_trace(
                     "duration_ticks": 90000,
                     "composition_color_grade": {"preset_id": "kodak_warm", "intensity": 0.85},
                     "composition_post_process": {
-                        "preset_id": "film_35mm",
                         "intensity": 1.0,
                         "halation": 0.28,
                         "grain": 0.22,
@@ -351,11 +350,11 @@ def test_prompt_assembly_surfaces_post_process_and_preview_diagnostics_in_trace(
         })
     ctx = json.loads(assembled.context)
     assert ctx["composition_color_grade"]["preset_id"] == "kodak_warm"
-    assert ctx["composition_post_process"]["preset_id"] == "film_35mm"
+    assert ctx["composition_post_process"]["halation"] == 0.28
     assert ctx["observed_preview"]["visual_evidence_mode"] == "native_video_stream"
     diag = assembled.trace["diagnostics"]
     assert diag["has_color_grade"] is True and diag["color_grade_preset"] == "kodak_warm"
-    assert diag["has_post_process"] is True and diag["post_process_summary"]["preset_id"] == "film_35mm"
+    assert diag["has_post_process"] is True and diag["post_process_summary"]["halation"] == 0.28
     assert diag["observed_preview"]["visual_evidence_mode"] == "native_video_stream"
     assert diag["available_skills_count"] == 1
 

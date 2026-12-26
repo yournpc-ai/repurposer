@@ -553,3 +553,177 @@ def test_tool_args_and_chat_context_expose_template_vars_and_duration_sync():
     assert carrier_by_clip["rough_video"] is False
     assert carrier_by_clip["final_video"] is True
 
+
+def test_clip_summary_and_template_summary_expose_template_vars_and_owner_host_links():
+    from app.chat.editor import _clip_facts
+    from app.templates.routes import _summary_of
+
+    content, spec, facts, _ = _build_s1_studio_comparison_fixture()
+    shell_track = content.timeline.tracks[0]
+    shell_clip = shell_track.clips[0]
+    summary = _clip_facts(shell_track, shell_clip, content)
+    assert summary["template_vars"] == {
+        "left_badge": "Rough Cut",
+        "right_badge": "Edited by Rookie",
+        "prompt": "Secret private client brief",
+    }
+
+    demo, slots, _ = build_template(content, spec, facts)
+    enriched_slots = deepcopy(slots)
+    _enrich_slot_semantics_and_pages(
+        content.model_dump(mode="json"), demo, enriched_slots, include_public_sample_copy=True
+    )
+    owner_id = UUID(int=10)
+    other_id = UUID(int=20)
+    row = SimpleNamespace(
+        id=UUID(int=778),
+        slug="tpl-s1-test",
+        owner_id=owner_id,
+        source_composition_id=UUID(int=800),
+        source_composition_version_id=UUID(int=801),
+        name="Studio Split",
+        name_zh="三区工作台",
+        description="Test template",
+        category=None,
+        aspect="9:16",
+        duration_seconds=30.0,
+        poster_url=None,
+        preview_video_url=None,
+        visibility="public",
+        use_count=3,
+        blueprint={
+            "slots": enriched_slots,
+            "pages": [],
+            "duration_sync_slot": "final_video",
+        },
+        created_at=None,
+        updated_at=None,
+    )
+    proj_id, conv_id = UUID(int=901), UUID(int=902)
+    owned_summary = _summary_of(row, owner_id, (proj_id, conv_id))
+    assert owned_summary.owned is True
+    assert owned_summary.source_project_id == proj_id
+    assert owned_summary.source_conversation_id == conv_id
+    assert owned_summary.source_composition_id == UUID(int=800)
+    assert owned_summary.include_public_sample_copy is True
+    assert owned_summary.slot_count == len(enriched_slots)
+    assert set(owned_summary.video_slots) == {"rough_video", "final_video"}
+
+    # Non-owner must never receive private host project/composition links
+    public_summary = _summary_of(row, other_id, (proj_id, conv_id))
+    assert public_summary.owned is False
+    assert public_summary.source_project_id is None
+    assert public_summary.source_conversation_id is None
+    assert public_summary.source_composition_id is None
+
+
+@pytest.mark.asyncio
+async def test_create_template_overwrite_preserves_duration_sync_visibility_and_sample_copy(monkeypatch):
+    from app.templates import service as tpl_service
+
+    content, spec, facts, music_bytes = _build_s1_studio_comparison_fixture()
+    owner_id = UUID(int=10)
+    comp_id = UUID(int=800)
+    ver_id = UUID(int=801)
+    content_digest = _sha("s1-v1")
+
+    fake_comp = SimpleNamespace(id=comp_id, name="Studio Split", owner_id=owner_id)
+    fake_ver = SimpleNamespace(
+        id=ver_id,
+        composition_id=comp_id,
+        content_digest=content_digest,
+        schema_version=content.schema_version,
+        creative_state=None,
+        settings=content.settings.model_dump(mode="json"),
+        timeline=content.timeline.model_dump(mode="json"),
+        scenes=[s.model_dump(mode="json") for s in content.scenes],
+        sources=[s.model_dump(mode="json") for s in content.sources],
+    )
+    existing_row = SimpleNamespace(
+        id=UUID(int=779),
+        slug="tpl-s1-studio-split",
+        owner_id=owner_id,
+        source_composition_id=comp_id,
+        source_composition_version_id=ver_id,
+        name="Studio Split",
+        name_zh="三区工作台",
+        description="Original",
+        category=None,
+        aspect="9:16",
+        duration_seconds=30.0,
+        poster_url="https://example.com/poster.webp",
+        preview_video_url="https://example.com/preview.mp4",
+        visibility="public",
+        blueprint={
+            "duration_sync_slot": "final_video",
+            "slots": [{"code": "[01]", "kind": "text", "sample_text": "Rough Cut"}],
+        },
+        demo_video_spec={},
+        template_composition={},
+        content_hash="",
+    )
+
+    class _FakeDB:
+        def __init__(self):
+            self.committed = False
+        async def scalar(self, _stmt):
+            return existing_row
+        async def get(self, _model, ident):
+            return existing_row if ident == existing_row.id else None
+        async def commit(self):
+            self.committed = True
+        async def refresh(self, _obj):
+            return None
+
+    async def _fake_get_ver(_db, *, owner_id, version_id):
+        return fake_comp, fake_ver
+
+    async def _fake_owned_facts(_db, _owner, _ver):
+        return deepcopy(facts)
+
+    async def _fake_fixed(_db, _owner, _comp, _ver, _facts):
+        return content, deepcopy(spec)
+
+    async def _fake_cat(_db, _fact):
+        return None
+
+    async def _fake_storage_read(_key):
+        return music_bytes
+
+    async def _fake_storage_save(_key, _data, content_type=None):
+        return None
+
+    monkeypatch.setattr(tpl_service, "get_video_version", _fake_get_ver)
+    monkeypatch.setattr(tpl_service, "_owned_facts", _fake_owned_facts)
+    monkeypatch.setattr(tpl_service, "_fixed_template_input", _fake_fixed)
+    monkeypatch.setattr(tpl_service, "_catalog_evidence", _fake_cat)
+    monkeypatch.setattr(tpl_service.storage, "save", _fake_storage_save)
+    monkeypatch.setattr("app.skills.templatize.storage.read", _fake_storage_read)
+
+    # 1. Overwrite by slug WITHOUT passing visibility / duration_sync_slot / include_public_sample_copy
+    db = _FakeDB()
+    updated = await tpl_service.create_template_from_version(
+        db,
+        owner_id=owner_id,
+        composition_version_id=ver_id,
+        slug="tpl-s1-studio-split",
+    )
+    assert db.committed is True
+    assert updated.visibility == "public"
+    assert updated.blueprint["duration_sync_slot"] == "final_video"
+    assert any(s.get("sample_text") for s in updated.blueprint["slots"])
+    assert updated.poster_url == "https://example.com/poster.webp"
+
+    # 2. Explicit empty string clears duration_sync_slot and explicit visibility="private" downgrades
+    updated2 = await tpl_service.create_template_from_version(
+        db,
+        owner_id=owner_id,
+        composition_version_id=ver_id,
+        template_id=existing_row.id,
+        visibility="private",
+        duration_sync_slot="",
+    )
+    assert updated2.visibility == "private"
+    assert "duration_sync_slot" not in updated2.blueprint
+
+

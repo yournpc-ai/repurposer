@@ -193,6 +193,10 @@ def _compile_audio_object(obj: AudioObject) -> dict[str, Any]:
         out["duck_mode"] = obj.duck_mode
     if obj.vacuum_windows:
         out["vacuum_windows"] = [w.model_dump(mode="json") for w in obj.vacuum_windows]
+    if obj.fade_in_seconds and obj.fade_in_seconds > 0:
+        out["fade_in_seconds"] = obj.fade_in_seconds
+    if obj.fade_out_seconds and obj.fade_out_seconds > 0:
+        out["fade_out_seconds"] = obj.fade_out_seconds
     return out
 
 
@@ -585,6 +589,15 @@ def _compile_rhythm(
                     else (float(facts["duration_ticks"]) / float(SOURCE_TIMEBASE) if facts.get("duration_ticks") else clip_dur_s)
                 )
                 loop_len_s = max(0.5, raw_src_dur)
+                is_xfade_loop = bool(
+                    isinstance(clip.object, AudioObject)
+                    and clip.object.loop
+                    and clip_dur_s > raw_src_dur
+                    and raw_src_dur >= 0.5
+                )
+                # Matches four-bus.ts zero-head-shift loop: first cycle starts at exact 0,
+                # subsequent cycles overlap by 150ms (7200 samples @ 48 kHz) at each seam.
+                loop_stride_s = max(0.2, loop_len_s - 0.15) if is_xfade_loop else loop_len_s
                 raw_bpm = grid.get("bpm")
                 if isinstance(raw_bpm, dict) and raw_bpm.get("den"):
                     raw_bpm = float(raw_bpm["num"]) / float(raw_bpm["den"])
@@ -605,11 +618,11 @@ def _compile_rhythm(
 
                 def _project_points(src_points: list[float], target: set[float]) -> None:
                     loop_idx = 0
-                    while loop_idx * loop_len_s < clip_dur_s - 1e-6 and loop_idx < 64:
-                        base_out = clip_start_s + loop_idx * loop_len_s
+                    while loop_idx * loop_stride_s < clip_dur_s - 1e-6 and loop_idx < 64:
+                        base_out = clip_start_s + loop_idx * loop_stride_s
                         for pt in src_points:
                             rel = pt - src_start_s
-                            if -1e-6 <= rel < loop_len_s - 1e-6:
+                            if -1e-6 <= rel < loop_stride_s - 1e-6 or (loop_idx == 0 and -1e-6 <= rel < loop_len_s - 1e-6):
                                 out_t = base_out + max(0.0, rel)
                                 if clip_start_s - 1e-6 <= out_t < clip_end_s - 1e-6:
                                     target.add(round(max(0.0, min(total_s, out_t)), 4))

@@ -387,7 +387,11 @@ async def test_run_preview_director_review_forwards_audio_health_and_capability(
         return ContentReviewAnswer(verdict="ready", summary="Looks clean.", findings=[])
 
     fake_reviewer = SimpleNamespace(
-        client=SimpleNamespace(capabilities=SimpleNamespace(understands_video_audio=True)),
+        client=SimpleNamespace(
+            provider="bai",
+            model="gemini-4-neon",
+            capabilities=SimpleNamespace(understands_video_audio=True),
+        ),
         call=_fake_call,
     )
     spec = {"fps": {"num": 30, "den": 1}, "duration_frames": 300, "width": 1920, "height": 1080, "tracks": []}
@@ -405,6 +409,14 @@ async def test_run_preview_director_review_forwards_audio_health_and_capability(
         )
     assert report is not None
     assert report["evidence_scope"]["audio_available_to_model"] is True
+    assert report["evidence_scope"]["reviewer_provider"] == "bai"
+    assert report["evidence_scope"]["reviewer_model"] == "gemini-4-neon"
+    from app.agents.tool_loop import _tool_span_debug
+
+    span_dbg = _tool_span_debug("review_video", None, report)
+    assert span_dbg is not None
+    assert span_dbg["reviewer_provider"] == "bai"
+    assert span_dbg["reviewer_model"] == "gemini-4-neon"
     det = json.loads(captured_kwargs["deterministic_checks"])
     assert det["audio_health"]["sfx_oversaturated"] is True
     assert "sfx_oversaturated" in det["audio_health"]["warnings"]

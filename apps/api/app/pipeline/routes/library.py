@@ -131,7 +131,6 @@ class LibrarySkillItem(BaseModel):
     act_count: int | None = None
     slot_count: int | None = None
     duration_s: float | None = None
-    style_preset: str | None = None
     created_at: datetime | None = None
 
 
@@ -705,7 +704,6 @@ async def get_asset_library(
                         "act_count": len(template["edit_timing"]["scenes"]),
                         "slot_count": len(template["slots"]),
                         "duration_s": spec["duration_frames"] * spec["fps"]["den"] / spec["fps"]["num"],
-                        "style_preset": (spec.get("style") or {}).get("preset_id"),
                     }
             skills.append(
                 LibrarySkillItem(

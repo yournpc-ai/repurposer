@@ -20,7 +20,7 @@ from app.editing.revisions import music_clips_for_window
 from app.editing.sources import snapshot_accessible_in_project, video_has_audio_stream
 from app.editing.catalog import SoundTuneArgs
 from app.editing.color_grades import ColorGradePresetId
-from app.editing.post_process import PostProcessCaptionScope, PostProcessPresetId, SurfaceTextureKind
+from app.editing.post_process import PostProcessCaptionScope, SurfaceTextureKind
 from app.editing.edits import apply_op_in_place, AddClip, AddTrack, BindSource, SetCamera, SetSubtitles, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
 from app.editing.schemas import (
     AdjustmentObject,
@@ -54,7 +54,7 @@ from app.editing.schemas import (
 )
 from app.editing.fonts import FontId
 from app.editing.motion_presets import MOTION_PRESET_DESCRIPTION, MotionPresetId, SpeedRampPresetId
-from app.editing.styles import BackdropStyle, StylePresetId, resolve_style_tokens
+from app.editing.styles import resolve_style_tokens
 from app.editing.text_presets import TextBackgroundMode, TextStylePresetId
 from app.editing.store import (
     RequestMismatch,
@@ -80,7 +80,7 @@ class ExportCoverFrameArg(BaseModel):
         min_length=1,
         max_length=32768,
         description=(
-            "Self-contained unified HTML stage export function render(ctx) posed at t=0 for the standalone editorial cover PNG "
+            "Self-contained unified HTML stage export function render(ctx) posed at t=0 for the standalone poster/cover PNG "
             "(Instagram/YouTube/Douyin poster quality: crisp subject/product visual + bold hook headline + optional key badge, "
             "zero messy dialogue captions). Inherits the composition's exact width, height, fonts, and @theme tokens "
             "(bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line, font-display, font-sans)."
@@ -707,8 +707,9 @@ class AnimateObjectArgs(BaseModel):
         default=None,
         description=(
             "Use the full property name for custom keyframes, e.g. transform.position, transform.scale, "
-            "transform.rotation, transform.rotate_x, transform.rotate_y, transform.z, filter.blur, opacity or audio.gain. "
-            "audio.gain takes a linear amplitude multiplier in [0, 4], NOT dB."
+            "transform.rotation, transform.rotate_x, transform.rotate_y, transform.z, filter.blur, opacity, "
+            "audio.gain, or audio.pan. audio.gain takes a linear amplitude multiplier in [0, 4], NOT dB; "
+            "audio.pan takes stereo pan in [-1.0, 1.0]."
         ),
     )
     mode: Literal["replace", "upsert", "clear"] = "replace"
@@ -957,7 +958,7 @@ class SearchStickersArgs(BaseModel):
     )
     style: Literal["any", "illustrated", "doodle"] = Field(
         default="any",
-        description="'any' (default), 'illustrated' (OpenMoji editorial color stickers), or 'doodle' (built-in hand-drawn comic/scrapbook doodles).",
+        description="'any' (default), 'illustrated' (OpenMoji illustrated color stickers), or 'doodle' (built-in hand-drawn comic/scrapbook doodles).",
     )
     limit: int = Field(default=8, ge=1, le=8)
     import_sticker_id: str | None = Field(
@@ -1109,10 +1110,6 @@ class SetColorGradeArgs(BaseModel):
 
 class SetPostProcessArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    preset_id: PostProcessPresetId | None = Field(
-        default=None,
-        description="Optional orthogonal optical/substrate preset: 'cinema_anamorphic', 'film_35mm', 'tactile_paper' (bloom=0), 'ink_rice_paper' (bloom=0), or 'vintage_analog'.",
-    )
     intensity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="Master post-processing mix [0..1].")
     bloom: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="Luminance-threshold dual-scale highlight bloom [0..1] (screen-blended, zero dark washout).")
     bloom_threshold: float | None = Field(default=None, ge=0.30, le=0.98, allow_inf_nan=False, description="Rec.709 luminance threshold for bloom [0.30..0.98], default 0.72.")
@@ -1122,7 +1119,7 @@ class SetPostProcessArgs(BaseModel):
     chromatic_aberration: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="Optical RGB edge fringing [0..1].")
     vignette: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="Optical edge falloff vignette [0..1].")
     grain: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="Deterministic silver-halide film grain (soft-light blend) [0..1].")
-    surface_texture: SurfaceTextureKind | None = Field(default=None, description="Unified physical substrate across world layers: 'none', 'warm_paper', 'rice_paper', 'newsprint' (multiply), or 'film_matte' (soft-light).")
+    surface_texture: SurfaceTextureKind | None = Field(default=None, description="Optional full-canvas physical substrate overlay across world layers: 'none', 'warm_paper', 'rice_paper', 'newsprint' (multiply), or 'film_matte' (soft-light). Use only when the film's physical world calls for an analog paper or matte emulsion surface.")
     surface_opacity: float | None = Field(default=None, ge=0.0, le=0.5, allow_inf_nan=False, description="Surface substrate strength [0..0.5]; defaults to 0.18 when surface_texture is set.")
     caption_scope: PostProcessCaptionScope | None = Field(default=None, description="Caption routing: 'exempt_captions' (default, keeps caption tracks sharp on HUD) or 'include_all'.")
     clear: bool = Field(default=False, description="Set true to clear all global post-processing back to razor-sharp pass-through without affecting color_grade.")
@@ -1407,12 +1404,12 @@ class DesignVoiceArgs(BaseModel):
     tone_tags: list[str] = Field(
         default_factory=list,
         max_length=12,
-        description="Discovery tone tags (e.g. ['warm', 'founder', 'editorial']).",
+        description="Discovery tone tags describing vocal character (e.g. ['conversational', 'energetic', 'calm']).",
     )
     compatible_styles: list[str] = Field(
         default_factory=list,
         max_length=8,
-        description="Compatible CompositionStyle presets (e.g. ['vox_editorial', 'institutional_dark']).",
+        description="Optional mood or genre tags suited to this voice.",
     )
     gender: str | None = Field(default=None, max_length=24)
     age_band: str | None = Field(default=None, max_length=32)
@@ -1424,12 +1421,12 @@ class GenerateSfxArgs(BaseModel):
     sfx_id: str | None = Field(
         default=None,
         max_length=120,
-        description="Permanent dsp_* recipe OR foley_*/sample slug from search_sfx_library (omit when using freeform `graph`).",
+        description="Permanent foley_*/sample slug or dsp_* preset from search_sfx_library. Prefer stock presets & real CC0 Foley untouched.",
     )
     recipe_id: str | None = Field(
         default=None,
         max_length=84,
-        description="Optional DSP recipe ID from search_sfx_library (alias for sfx_id without 'dsp_' prefix).",
+        description="Optional DSP preset ID from search_sfx_library (alias for sfx_id without 'dsp_' prefix).",
     )
     at_seconds: float | None = Field(
         default=None,
@@ -1460,44 +1457,43 @@ class GenerateSfxArgs(BaseModel):
     )
     pitch_semitones: float | None = Field(
         default=None,
-        ge=-12.0,
-        le=12.0,
+        ge=-4.0,
+        le=4.0,
         allow_inf_nan=False,
-        description="Optional pitch shift in semitones [-12, 12]. Leave unset for automatic micro-variation on repeated cues.",
+        description="Optional subtle pitch variation in [-4, 4] semitones (for anti-repetition on repeated cues). Leave unset by default so presets keep their natural timbre.",
     )
     tone: AudioTone = Field(
         default="none",
         description="One-knob tonal filter preset ('none', 'muffled', 'telephone', 'warm', 'crisp').",
     )
-    params: dict[str, float | int] | None = Field(
+    # Blind LLM DSP tuning (raw synth graphs, recipe params, 8-axis tune) is pruned from
+    # the model JSON schema so presets stay crisp and organic; retained in Python validation
+    # for explicit SoundLab panel user citations and deterministic tests.
+    params: SkipJsonSchema[dict[str, float | int] | None] = Field(
         default=None,
-        description="Preset overrides declared by search_sfx_library (used with DSP recipe_id/sfx_id, not custom graph).",
+        description="Internal/user-cited DSP preset overrides.",
     )
-    base_clip_id: str | None = Field(
+    base_clip_id: SkipJsonSchema[str | None] = Field(
         default=None, min_length=1, max_length=64,
-        description="Existing SFX clip_id whose recipe, params, and seed to inherit before applying params overrides.",
+        description="Existing SFX clip_id to inherit from.",
     )
-    seed: int | None = Field(default=None, ge=0, le=0xFFFFFFFF)
+    seed: SkipJsonSchema[int | None] = Field(default=None, ge=0, le=0xFFFFFFFF)
     gain_db: float | None = Field(
         default=None, ge=-48.0, le=12.0, allow_inf_nan=False,
         description="Relative creative trim in dB around the auto-calibrated bus baseline (default 0.0 dB; do not subtract -14.5 dB manually).",
     )
-    graph: dict[str, Any] | None = Field(
+    graph: SkipJsonSchema[dict[str, Any] | None] = Field(
         default=None,
-        description=(
-            "Freeform declarative SoundGraph DSP synthesis: {durationMs (25..60000), loopable?: boolean, layers (1..8 items of "
-            "kind='oscillator'|'noise'|'fm'|'pluck'|'modal' with gain, envelope:{attackMs,decayMs,...}, optional filter/pan/startMs/durationMs; "
-            "modal takes freqStart, ratios:[1,2.76,5.4], amps?, decaysMs?, strike?), optional drive, reverb, echo, reflections, glitch, width, highpass, lowpass}. "
-            "Oscillator requires waveform (sine/triangle/sawtooth/square) and freqStart in Hz. "
-            "reverb:{predelayMs:0..120,decaySec:0.05..4,dampHz:400..18000,mix:0..1}, "
-            "echo:{delayMs,feedback,dampHz,mix}, reflections:{amount,taps:[{channel:0|1,delayMs,gain}]}. "
-            "Omit unused fields."
-        ),
+        description="Internal custom SoundGraph synthesis (hidden from LLM to avoid harsh electronic artifacts).",
     )
-    label: str | None = Field(default=None, max_length=64, description="Optional short human label for custom graph SFX.")
-    tune: SoundTuneArgs | None = None
-    target_duration_ms: int | None = Field(default=None, ge=40, le=60000,
-        description="Target duration in milliseconds. Explicit tune.length_scale takes precedence.")
+    label: SkipJsonSchema[str | None] = Field(default=None, max_length=64)
+    tune: SkipJsonSchema[SoundTuneArgs | None] = None
+    target_duration_ms: int | None = Field(
+        default=None,
+        ge=40,
+        le=60000,
+        description="Optional target duration in ms for continuous risers/whooshes/ambience only. Omit for clicks/hits/pops so short transients stay crisp.",
+    )
 
     @model_validator(mode="after")
     def check_sound_selection(self):
@@ -1673,10 +1669,6 @@ class ConfigureTimelineArgs(BaseModel):
         pattern=r"^#[0-9a-fA-F]{6}$",
         description="Optional hex brand canvas background color override (e.g. from website CSS css_facts.canvas_bg); light/dark theme and ink contrast adapt automatically.",
     )
-    backdrop_style: BackdropStyle | None = Field(
-        default=None,
-        description="Optional backdrop texture. Use clean for a flat canvas.",
-    )
     theme: Literal["dark", "light"] | None = Field(
         default=None,
         description="Optional light/dark polarity override.",
@@ -1755,7 +1747,7 @@ class SetSubtitlesArgs(BaseModel):
             "'glass' (frosted backdrop-blur box), "
             "'outline' (bold white + crisp dark stroke for busy footage), "
             "'yellow_pop' (bold yellow + dark stroke), "
-            "'label_strip' (tight editorial strip), "
+            "'label_strip' (compact solid-bar strip), "
             "'clean' (borderless soft shadow — reserve for uniformly dark high-contrast stages)."
         ),
     )
@@ -2036,7 +2028,7 @@ EDITOR_TOOLS = (
     _editor_tool(
         "export_video",
         "Deliver the selected previewed version as a 1080p MP4 in Chat. Approved new films include export unless limited to a draft. "
-        "By default, attach a bespoke standalone editorial cover PNG via cover_frame (HTML + Tailwind v4 + global @theme tokens + crisp speaker/product image + bold hook headline, no dialogue captions) "
+        "By default, attach a bespoke standalone poster/cover PNG via cover_frame (HTML + Tailwind v4 + global @theme tokens + crisp speaker/product image + bold hook headline, no dialogue captions) "
         "so the delivered card, share preview, downloadable cover PNG, and MP4 file thumbnail (attached_pic) look Instagram/YouTube-ready without altering 0:00 playback. Billing follows user settings.",
         ExportVideoArgs, "exportVideo",
     ),
@@ -2102,7 +2094,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_post_process",
-        "Apply, fine-tune, or clear composition-wide camera optics & physical substrate post-processing (blowout-safe screen bloom, >=0.88 anamorphic_streak, halation, chromatic_aberration, vignette, soft-light grain, multiply paper surface_texture, caption_scope). Orthogonal to set_color_grade; omit for Swiss minimalist / SaaS UI sharpness.",
+        "Apply, fine-tune, or clear composition-wide camera optics & physical substrate post-processing using direct physical controls (blowout-safe screen bloom, >=0.88 anamorphic_streak, halation, chromatic_aberration, vignette, soft-light grain, optional surface_texture, caption_scope). Orthogonal to set_color_grade; omit when crisp 1px UI or dense data sharpness is desired.",
         SetPostProcessArgs, "setPostProcess",
     ),
     _editor_tool(
@@ -2137,7 +2129,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "configure_timeline",
-        "Configure project name, aspect, fps, and direct atomic visual tone (canvas_bg, accent_color, backdrop_style, theme, caption_font_id). Omitted settings are preserved.",
+        "Configure project name, aspect, fps, and direct atomic visual tone (canvas_bg, accent_color, theme, caption_font_id). Omitted settings are preserved.",
         ConfigureTimelineArgs, "configureTimeline",
     ),
     _editor_tool(
@@ -2203,13 +2195,13 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "generate_music",
-        "Reuse search_music first. When the permanent music library lacks the exact mood, genre, or instrumentation needed, generate a bespoke studio instrumental BGM track (via ACE-Step 1.5 with automatic 4-stem separation, optional per-act stem choreography `acts`, keyscale, and 0ms `vacuum_windows`; or 0-credit minimal_bed) and save it into the permanent music library for reuse.",
+        "Reuse search_music first. When the permanent music library lacks the exact mood, genre, or instrumentation needed, generate a bespoke studio instrumental BGM track (via ACE-Step 1.5 with automatic 4-stem separation, optional keyscale and per-act stem choreography `acts`; or 0-credit minimal_bed) and save it into the permanent music library for reuse.",
         GenerateMusicArgs,
         "generateMusic",
     ),
     _editor_tool(
         "arrange_music",
-        "Deterministically re-arrange any generated or curated library music track via 0ms 4-stem faders (drums/bass/melodic per act, e.g. mute drums during opening narration or finale resolve) and optional 0ms `vacuum_windows`. Separates stems once on demand (0 credits) and caches them permanently; pass `clip_id` to atomically update an existing timeline music clip in place.",
+        "Deterministically re-arrange any generated or curated library music track via 0ms 4-stem faders (drums/bass/melodic per act, e.g. mute drums during opening narration or finale resolve). Separates stems once on demand (0 credits) and caches them permanently; pass `clip_id` to atomically update an existing timeline music clip in place while preserving its source start offset. For 0ms timeline breath/silence pockets, use `vacuum_windows` on `insert_audio` or `edit_audio_clip`.",
         ArrangeMusicArgs,
         "arrangeMusic",
     ),
@@ -2335,12 +2327,9 @@ def _composition_style_summary(content) -> dict[str, Any] | None:
         return None
     tokens = resolve_style_tokens(content.settings.style)
     return {
-        "preset_id": tokens["preset_id"],
         "theme": tokens["theme"],
-        "backdrop_style": tokens["backdrop_style"],
         "accent": tokens["accent"],
         "canvas_bg": tokens["canvas_bg"],
-        "default_transition": tokens["default_transition"],
     }
 
 
@@ -2497,7 +2486,8 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
             else {}
         ),
         **({"asset_ids": obj.asset_ids, "sha256": obj.sha256,
-            **({"video_slots": [s.model_dump(mode="json") for s in obj.video_slots]} if obj.video_slots else {})}
+            **({"video_slots": [s.model_dump(mode="json") for s in obj.video_slots]} if obj.video_slots else {}),
+            **({"template_vars": dict(obj.template_vars)} if obj.template_vars else {})}
            if isinstance(obj, ProgramObject) else {}),
         "animated_properties": sorted({a.property for a in clip.animations if a.text_part is None}),
         **(
@@ -2592,23 +2582,39 @@ def _resolve_music_section_start(
 ) -> float:
     """Resolve declarative BGM section selection into source_start_seconds."""
     music_meta = meta.get("music") if isinstance(meta.get("music"), dict) else {}
-    sections = music_meta.get("sections") or meta.get("sections") or []
-    sections = [s for s in sections if isinstance(s, dict) and s.get("start_seconds") is not None]
+    profile_meta = meta.get("audio_profile") if isinstance(meta.get("audio_profile"), dict) else {}
+    raw_sections = music_meta.get("sections") or meta.get("sections") or profile_meta.get("sections") or []
+
+    def _sec_start(sec: dict[str, Any]) -> float | None:
+        for key in ("start_seconds", "start_s", "start"):
+            val = sec.get(key)
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                return float(val)
+        return None
+
+    sections = [s for s in raw_sections if isinstance(s, dict) and _sec_start(s) is not None]
     target_name = (start_section if start_section is not None else align_section_at.section).strip().lower()
     matched = next(
         (
             s for s in sections
-            if str(s.get("name") or "").strip().lower() == target_name
-            or str(s.get("label") or "").strip().lower() == target_name
+            if any(
+                str(s.get(k) or "").strip().lower() == target_name
+                for k in ("name", "label", "role")
+            )
         ),
         None,
     )
     if matched is None:
-        available = [str(s.get("name") or s.get("label")) for s in sections if s.get("name") or s.get("label")]
+        available = [
+            str(s.get("name") or s.get("label") or s.get("role"))
+            for s in sections
+            if s.get("name") or s.get("label") or s.get("role")
+        ]
         raise ValueError(
             f"Unknown music section '{target_name}'. Available sections: {', '.join(available) or 'none'}."
         )
-    section_start = float(matched["start_seconds"])
+    section_start = _sec_start(matched)
+    assert section_start is not None
     if start_section is not None:
         src_start = max(0.0, section_start)
     else:
@@ -3222,7 +3228,6 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             adj_extra["mask"] = mask_extra.get("mask")
         extra.update(adj_extra)
     elif isinstance(args, EditAudioClipArgs):
-        from app.editing.revisions import build_audio_gain_animation
         from app.editing.timing import output_ticks_to_source_ticks, source_ticks_to_output_ticks
         from app.models.tables import SourceSnapshot
 
@@ -3234,6 +3239,10 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             val = getattr(args, field_name)
             if val is not None:
                 obj_patch[field_name] = val
+        if args.fade_in_seconds is not None:
+            obj_patch["fade_in_seconds"] = float(args.fade_in_seconds) if args.fade_in_seconds > 0 else None
+        if args.fade_out_seconds is not None:
+            obj_patch["fade_out_seconds"] = float(args.fade_out_seconds) if args.fade_out_seconds > 0 else None
         if args.clear_vacuum_windows:
             obj_patch["vacuum_windows"] = []
         elif args.vacuum_windows is not None:
@@ -3273,23 +3282,16 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             or args.fade_out_seconds is not None
         )
         if envelope_requested:
-            gain_anim_dict = build_audio_gain_animation(
-                object_id=target.object.object_id,
-                clip_start_ticks=effective_range.start,
-                clip_end_ticks=effective_range.end,
-                timebase=rate,
-                fps_num=content.settings.fps.num,
-                fps_den=content.settings.fps.den,
-                fade_in_seconds=args.fade_in_seconds,
-                fade_out_seconds=args.fade_out_seconds,
-            )
-            kept = [a for a in target.animations if a.property != "audio.gain"]
-            new_animations = [*kept, Animation.model_validate(gain_anim_dict)] if gain_anim_dict else kept
-            if [a.model_dump(mode="json") for a in new_animations] != [a.model_dump(mode="json") for a in target.animations]:
-                update_fields["animations"] = new_animations
-                extra["audio_gain_keyframes"] = len(gain_anim_dict["keyframes"]) if gain_anim_dict else 0
-                extra["fade_in_seconds"] = args.fade_in_seconds
-                extra["fade_out_seconds"] = args.fade_out_seconds
+            # Fades live on AudioObject and multiply cleanly with any audio.gain automation.
+            # Strip only legacy auto-generated fade animations (`anim_gain_*`) to avoid double-fading.
+            kept = [
+                a for a in target.animations
+                if not (a.property == "audio.gain" and a.animation_id.startswith("anim_gain_"))
+            ]
+            if len(kept) != len(target.animations):
+                update_fields["animations"] = kept
+            extra["fade_in_seconds"] = updated_obj.fade_in_seconds
+            extra["fade_out_seconds"] = updated_obj.fade_out_seconds
         extra["gain_db_before"] = target.object.gain_db
         extra["gain_db_after"] = updated_obj.gain_db
         extra["source_before"] = old_source_id
@@ -4060,7 +4062,6 @@ async def edit_clip(
 
         ops, post_extra = build_set_post_process_ops(
             content,
-            preset_id=args.preset_id,
             clear=args.clear,
             overrides={
                 "intensity": args.intensity,
@@ -4263,16 +4264,14 @@ async def edit_clip(
         from app.editing.schemas import Fps
 
         settings = content.settings
-        style_fields = {"accent_color", "canvas_bg", "backdrop_style", "theme"}
+        style_fields = {"accent_color", "canvas_bg", "theme"}
         requested_style = args.model_fields_set & (style_fields | {"update_captions"})
         if requested_style == {"canvas_bg"} and args.canvas_bg == settings.background:
             requested_style.clear()
         if requested_style:
             style = settings.style.model_dump(exclude_none=True) if settings.style else {"canvas_bg": settings.background}
             style.update(args.model_dump(include=style_fields, exclude_none=True))
-            style["preset_id"] = "custom"
-            ops, summary = composition_style_ops(content, **style, update_captions=args.update_captions,
-                                                  update_transitions=False)
+            ops, summary = composition_style_ops(content, **style, update_captions=args.update_captions)
             extra.update(style=summary["style"], style_summary=summary)
             if ops and isinstance(ops[0], SetSettings):
                 settings = ops.pop(0).settings
@@ -4890,7 +4889,11 @@ async def execute_editor(turn, name, args, *, statements=()):
                 return ToolObservation(detail, ok=False, user_error=detail)
         from app.providers import storage
         voice_key = voice_row.preview_audio_key or voice_row.reference_audio_key
-        voice_preview_url = (storage.public_url(voice_key) if voice_key else None) or f"/api/v1/voices/{voice_row.id}/audio"
+        voice_preview_url = (
+            f"/api/v1/voices/{voice_row.id}/audio"
+            if getattr(voice_row, "scope", None) == "user"
+            else ((storage.public_url(voice_key) if voice_key else None) or f"/api/v1/voices/{voice_row.id}/audio")
+        )
         return ToolObservation(
             json.dumps(
                 {
@@ -5592,7 +5595,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                 project=turn.project,
                 music_id=UUID(args.music_id),
                 acts=args.acts,
-                vacuum_windows=args.vacuum_windows,
                 mute_vocals=args.mute_vocals,
                 fade_out_seconds=args.fade_out_seconds,
                 title=args.title,
@@ -5871,6 +5873,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                             "transform_animations": _transform_animations(target[1].animations),
                             "object_animations": _object_animations(target[1].animations, content.settings.timebase),
                             **({"program_source": target[1].object.source} if isinstance(target[1].object, ProgramObject) else {}),
+                            **({"template_vars": dict(target[1].object.template_vars)} if isinstance(target[1].object, ProgramObject) and target[1].object.template_vars else {}),
                         }
                         profile = await _inspect_clip_audio(db, turn.project, content, target[1], args)
                         if profile is not None:
@@ -5898,6 +5901,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                                 "transform_animations": _transform_animations(c.animations),
                                 "object_animations": _object_animations(c.animations, content.settings.timebase),
                                 **({"program_source": c.object.source} if isinstance(c.object, ProgramObject) else {}),
+                                **({"template_vars": dict(c.object.template_vars)} if isinstance(c.object, ProgramObject) and c.object.template_vars else {}),
                             }
                             profile = await _inspect_clip_audio(db, turn.project, content, c, args)
                             if profile is not None:
@@ -5996,6 +6000,7 @@ async def execute_editor(turn, name, args, *, statements=()):
 
                 content = content_of(version, project_scenes=True)
                 target_clip = None
+                target_snap_meta: dict[str, Any] = {}
                 resolved_music_id = UUID(args.music_id) if args.music_id else None
                 if args.clip_id:
                     target_clip = next(
@@ -6004,26 +6009,70 @@ async def execute_editor(turn, name, args, *, statements=()):
                     )
                     if target_clip is None or target_clip.object.kind != "audio":
                         raise ValueError(f"Audio clip {args.clip_id!r} was not found in the current version.")
-                    if resolved_music_id is None and target_clip.source is not None:
+                    if target_clip.source is not None:
                         snap = await db.get(SourceSnapshot, target_clip.source.snapshot_id)
-                        snap_meta = (snap.meta or {}) if snap else {}
-                        raw_mid = (
-                            (snap_meta.get("music") or {}).get("music_id")
-                            or (snap_meta.get("origin") or {}).get("music_id")
-                        )
-                        if raw_mid:
-                            resolved_music_id = UUID(str(raw_mid))
+                        target_snap_meta = (snap.meta or {}) if snap else {}
+                        if resolved_music_id is None:
+                            raw_mid = (
+                                (target_snap_meta.get("music") or {}).get("music_id")
+                                or (target_snap_meta.get("origin") or {}).get("music_id")
+                            )
+                            if raw_mid:
+                                resolved_music_id = UUID(str(raw_mid))
                 if resolved_music_id is None:
                     raise ValueError("Could not resolve a music_id from clip_id; pass music_id explicitly.")
+
+                rate = content.settings.timebase
+                orig_src_start = (
+                    target_clip.source.source_range.start
+                    if target_clip is not None
+                    and target_clip.source is not None
+                    and target_clip.source.source_range is not None
+                    else 0
+                )
+                snap_origin = (
+                    target_snap_meta.get("origin")
+                    if isinstance(target_snap_meta.get("origin"), dict)
+                    else {}
+                )
+                prior_arranged_offset_s = (
+                    float(snap_origin["source_start_s"])
+                    if snap_origin.get("kind") == "arranged_music"
+                    and isinstance(snap_origin.get("source_start_s"), (int, float))
+                    else 0.0
+                )
+                orig_src_start_s = prior_arranged_offset_s + (orig_src_start / SOURCE_TIMEBASE)
+
+                effective_acts = list(args.acts)
+                arrange_source_start_s = 0.0
+                arrange_target_duration_s: float | None = None
+                if target_clip is not None:
+                    clip_start_s = target_clip.range.start / rate
+                    clip_dur_s = max(0.1, (target_clip.range.end - target_clip.range.start) / rate)
+                    arrange_source_start_s = orig_src_start_s
+                    arrange_target_duration_s = clip_dur_s
+                    # When arranging a timeline clip_id, acts are unconditionally in timeline seconds;
+                    # map cleanly into clip-local [0, clip_dur_s] with zero ambiguous heuristic.
+                    local_acts = []
+                    for act in effective_acts:
+                        s0 = max(0.0, act.start_s - clip_start_s)
+                        s1 = min(clip_dur_s, act.end_s - clip_start_s)
+                        if s1 > s0 + 0.01:
+                            local_acts.append(
+                                act.model_copy(update={"start_s": round(s0, 4), "end_s": round(s1, 4)})
+                            )
+                    if local_acts:
+                        effective_acts = local_acts
 
                 arranged = await arrange_existing_music(
                     project=turn.project,
                     music_id=resolved_music_id,
-                    acts=args.acts,
-                    vacuum_windows=args.vacuum_windows,
+                    acts=effective_acts,
                     mute_vocals=args.mute_vocals,
                     fade_out_seconds=args.fade_out_seconds,
                     title=args.title,
+                    source_start_s=arrange_source_start_s,
+                    target_duration_s=arrange_target_duration_s,
                 )
                 if target_clip is not None:
                     from app.editing.timing import output_ticks_to_source_ticks
@@ -6032,7 +6081,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                     new_snap = await db.get(SourceSnapshot, UUID(arranged["snapshot_id"]))
                     if new_snap is None:
                         raise ValueError("Arranged audio snapshot was not found.")
-                    rate = content.settings.timebase
                     arr_ops: list[Op] = []
                     if new_snap.id not in {b.snapshot_id for b in content.sources}:
                         arr_ops.append(BindSource(op="bind_source", snapshot_id=new_snap.id))
@@ -6041,15 +6089,23 @@ async def execute_editor(turn, name, args, *, statements=()):
                         new_snap.duration_ticks,
                         output_ticks_to_source_ticks(out_dur, rate),
                     )
+                    update_kwargs: dict[str, Any] = {
+                        "source": ClipSource(
+                            snapshot_id=new_snap.id,
+                            snapshot_digest=new_snap.digest,
+                            source_range=TimeRange(
+                                start=0,
+                                end=max(1, used_src_end),
+                            ),
+                        ),
+                    }
+                    if target_clip.object.loop:
+                        update_kwargs["object"] = target_clip.object.model_copy(update={"loop": False})
                     arr_ops.append(
                         UpdateClip(
                             op="update_clip",
                             clip_id=target_clip.clip_id,
-                            source=ClipSource(
-                                snapshot_id=new_snap.id,
-                                snapshot_digest=new_snap.digest,
-                                source_range=TimeRange(start=0, end=max(1, used_src_end)),
-                            ),
+                            **update_kwargs,
                         )
                     )
                     saved = await apply_composition_edits(

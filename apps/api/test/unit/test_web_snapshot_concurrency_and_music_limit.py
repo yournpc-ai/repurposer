@@ -35,7 +35,7 @@ def _png_bytes(width: int, height: int, color: str = "#336699") -> bytes:
 
 def test_search_music_params_limit_validation():
     default_params = SearchMusicParams()
-    assert default_params.limit == 10
+    assert default_params.limit == 12
 
     valid = SearchMusicParams(query="warm", limit=8)
     assert valid.query == "warm"

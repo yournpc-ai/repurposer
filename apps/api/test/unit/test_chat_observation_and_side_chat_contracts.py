@@ -89,7 +89,7 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
             content="",
             tool_calls=[
                 ToolCall(id="c_focus", name="update_focus", arguments={"focus": "正在编排 Vox 风格开场幕"}),
-                ToolCall(id="c_style", name="configure_timeline", arguments={"theme": "light", "backdrop_style": "editorial_paper"}),
+                ToolCall(id="c_style", name="configure_timeline", arguments={"theme": "light"}),
             ],
         ),
         ToolGeneration(
@@ -125,7 +125,7 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
 async def test_export_waits_for_iteration_after_batched_edit(export_first):
     from app.agents.tool_loop import ToolObservation
 
-    edit = ToolCall(id="edit", name="configure_timeline", arguments={"theme": "light", "backdrop_style": "editorial_paper"})
+    edit = ToolCall(id="edit", name="configure_timeline", arguments={"theme": "light"})
     export = ToolCall(id="old", name="export_video", arguments={})
     agent = copy(intent_router)
     agent.client = _PendingSideScriptedClient([
@@ -158,7 +158,7 @@ async def test_slow_provider_settles_loop_with_saved_edits():
                 await asyncio.Event().wait()
             return await super().generate_with_tools(**kwargs)
     agent.client = SlowClient([ToolGeneration("", [ToolCall(id="edit", name="configure_timeline",
-                                                           arguments={"theme": "light", "backdrop_style": "editorial_paper"})])])
+                                                           arguments={"theme": "light"})])])
     agent.turn_timeout_seconds = 0.2
     async def execute(name, params, speech):
         return ToolObservation("Saved", version_saved=True)

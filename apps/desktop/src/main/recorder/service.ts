@@ -7,6 +7,7 @@ import {
   BrowserWindow,
   Notification,
   clipboard,
+  desktopCapturer,
   dialog,
   ipcMain,
   screen,
@@ -15,6 +16,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron"
 
+import { getDesktopStrings, type DesktopLocale } from "../i18n"
 import {
   DEFAULT_RECORDER_PREFS,
   RECORDER_OVERLAY_IPC,
@@ -38,6 +40,7 @@ import {
   type ScreenRecorderStatus,
   type ScreenRect,
 } from "./helpers"
+import type { LocalRecordingItem, LocalRecordingsLibrary } from "./localLibrary"
 
 const exec = promisify(execFile)
 
@@ -46,8 +49,11 @@ export interface ScreenRecorderServiceOptions {
   outputDir: string
   overlayHtmlPath: string
   overlayPreloadPath: string
+  localLibrary: LocalRecordingsLibrary
+  getLocale: () => DesktopLocale
   getMainWindow: () => BrowserWindow | null
   showMainWindow: () => void
+  onOpenLocalAssets: () => void
   resolveFfmpegPath: () => Promise<string | null>
   onStateChanged: (state: ScreenRecorderState) => void
   onCompleted?: (result: { filePath: string; durationSeconds: number }) => void
@@ -78,8 +84,11 @@ export class ScreenRecorderService {
   private readonly outputDir: string
   private readonly overlayHtmlPath: string
   private readonly overlayPreloadPath: string
+  private readonly localLibrary: LocalRecordingsLibrary
+  private readonly getLocale: () => DesktopLocale
   private readonly getMainWindow: () => BrowserWindow | null
   private readonly showMainWindow: () => void
+  private readonly onOpenLocalAssets: () => void
   private readonly resolveFfmpegPath: () => Promise<string | null>
   private readonly onStateChanged: (state: ScreenRecorderState) => void
   private readonly onCompleted?: (result: { filePath: string; durationSeconds: number }) => void
@@ -105,6 +114,7 @@ export class ScreenRecorderService {
   private activeFinalMp4Path: string | null = null
   private activeRevealAfterStop = true
   private discardActiveCapture = false
+  private promptedScreenPermission = false
   private stopPromise: Promise<string | null> | null = null
   private resolveChildExit: (() => void) | null = null
 
@@ -115,8 +125,11 @@ export class ScreenRecorderService {
     this.outputDir = options.outputDir
     this.overlayHtmlPath = options.overlayHtmlPath
     this.overlayPreloadPath = options.overlayPreloadPath
+    this.localLibrary = options.localLibrary
+    this.getLocale = options.getLocale
     this.getMainWindow = options.getMainWindow
     this.showMainWindow = options.showMainWindow
+    this.onOpenLocalAssets = options.onOpenLocalAssets
     this.resolveFfmpegPath = options.resolveFfmpegPath
     this.onStateChanged = options.onStateChanged
     this.onCompleted = options.onCompleted
@@ -209,6 +222,7 @@ export class ScreenRecorderService {
       this.preferRookieSnap,
     )
     return {
+      locale: this.getLocale(),
       displayBounds,
       windowBounds,
       scaleFactor: this.activeScaleFactor,
@@ -247,28 +261,65 @@ export class ScreenRecorderService {
 
   private async ensureMacScreenPermission(): Promise<boolean> {
     if (process.platform !== "darwin") return false
-    const status = systemPreferences.getMediaAccessStatus("screen")
-    if (status === "granted" || status === "not-determined" || status === "unknown") {
-      return true
+    let status = systemPreferences.getMediaAccessStatus("screen")
+    if (status === "granted") return true
+
+    // Trigger macOS's native screen recording permission flow (and register the app in System Settings).
+    try {
+      await desktopCapturer.getSources({
+        types: ["screen"],
+        thumbnailSize: { width: 1, height: 1 },
+      })
+    } catch {
+      // Expected while permission is not yet granted.
     }
-    const res = await dialog.showMessageBox({
-      type: "warning",
-      title: "需要「屏幕录制」权限",
-      message: "请在 macOS 系统设置中允许 Rookie 录制屏幕",
-      detail: "前往：系统设置 → 隐私与安全性 → 录屏与系统录音，打开 Rookie 开关后重新开始录制。",
-      buttons: ["打开系统设置", "取消"],
-      defaultId: 0,
-      cancelId: 1,
-    })
-    if (res.response === 0) {
+
+    status = systemPreferences.getMediaAccessStatus("screen")
+    if (status === "granted") return true
+
+    // First click lets macOS's own native prompt take the stage without any overlapping custom dialog.
+    // Subsequent clicks jump straight to System Settings because macOS suppresses repeat native prompts.
+    if (this.promptedScreenPermission) {
       void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
     }
+    this.promptedScreenPermission = true
     return false
+  }
+
+  private async ensureMacMicPermission(): Promise<"allow" | "video-only" | "cancel"> {
+    if (process.platform !== "darwin") return "cancel"
+    const status = systemPreferences.getMediaAccessStatus("microphone")
+    if (status === "granted") return "allow"
+    if (status === "not-determined") {
+      try {
+        return (await systemPreferences.askForMediaAccess("microphone")) ? "allow" : "cancel"
+      } catch {
+        return "cancel"
+      }
+    }
+    const s = getDesktopStrings(this.getLocale()).recorder
+    const res = await dialog.showMessageBox({
+      type: "warning",
+      title: s.micPermissionTitle,
+      message: s.micPermissionMessage,
+      detail: s.micPermissionDetail,
+      buttons: [s.openSystemSettings, s.videoOnlyFallback, s.cancel],
+      defaultId: 0,
+      cancelId: 2,
+    })
+    if (res.response === 0) {
+      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+      return "cancel"
+    }
+    if (res.response === 1) {
+      return "video-only"
+    }
+    return "cancel"
   }
 
   async openOverlay(opts?: { snapRookieWindow?: boolean }): Promise<ScreenRecorderState> {
     if (process.platform !== "darwin") {
-      this.lastError = "当前内置录屏仅支持 macOS"
+      this.lastError = getDesktopStrings(this.getLocale()).recorder.macOnlyError
       this.emitState()
       return this.getState()
     }
@@ -375,6 +426,19 @@ export class ScreenRecorderService {
 
   private async handleOverlayStart(request: ScreenRecorderStartRequest): Promise<void> {
     if (this.status !== "selecting") return
+    let includeMic = request.includeMic
+    if (includeMic) {
+      const micDecision = await this.ensureMacMicPermission()
+      if (micDecision === "cancel") {
+        this.closeOverlayWindow()
+        this.status = "idle"
+        this.emitState()
+        return
+      }
+      if (micDecision === "video-only") {
+        includeMic = false
+      }
+    }
     const displayBounds = this.activeDisplayBounds ?? screen.getPrimaryDisplay().bounds
     const overlayBounds =
       this.overlayWindow && !this.overlayWindow.isDestroyed() ? this.overlayWindow.getBounds() : displayBounds
@@ -387,7 +451,7 @@ export class ScreenRecorderService {
     this.prefs = {
       mode: request.mode,
       countdownSeconds: request.countdownSeconds,
-      includeMic: request.includeMic,
+      includeMic,
       showClicks: request.showClicks,
       revealAfterStop: request.revealAfterStop,
       lastRect: request.mode === "region" ? globalRect : this.prefs.lastRect,
@@ -420,7 +484,7 @@ export class ScreenRecorderService {
       mode: request.mode,
       globalRect,
       displayBounds,
-      includeMic: request.includeMic,
+      includeMic,
       showClicks: request.showClicks,
     })
   }
@@ -476,7 +540,7 @@ export class ScreenRecorderService {
       this.stopTimer()
       this.child = null
       this.startedAt = null
-      this.lastError = err.message || "无法启动 macOS 录屏进程"
+      this.lastError = err.message || getDesktopStrings(this.getLocale()).recorder.spawnError
       this.status = "idle"
       safeUnlink(rawMov)
       this.emitState()
@@ -532,15 +596,12 @@ export class ScreenRecorderService {
       return
     }
 
+    const s = getDesktopStrings(this.getLocale()).recorder
     if (!fileNonEmpty(info.rawMov)) {
       safeUnlink(info.rawMov)
       this.activeRawMovPath = null
       this.activeFinalMp4Path = null
-      this.lastError =
-        info.stderr ||
-        (info.code !== 0
-          ? "录屏未生成视频文件（请确认已在系统设置中授予 Rookie「录屏」权限）"
-          : "录屏已结束，但未捕获到画面")
+      this.lastError = info.stderr || (info.code !== 0 ? s.noVideoFileError : s.emptyCaptureError)
       this.status = "idle"
       this.emitState()
       finishWaiter()
@@ -553,6 +614,7 @@ export class ScreenRecorderService {
     let finalPath = info.finalMp4
     try {
       finalPath = await this.finalizeOutputFile(info.rawMov, info.finalMp4)
+      await this.localLibrary.registerRecording(finalPath, info.durationSeconds).catch(() => null)
       this.lastRecordingPath = finalPath
       this.lastRecordingDurationSeconds = info.durationSeconds
       this.lastError = null
@@ -560,11 +622,11 @@ export class ScreenRecorderService {
 
       if (Notification.isSupported()) {
         const n = new Notification({
-          title: `录屏已保存 · ${formatElapsedClock(info.durationSeconds)}`,
-          body: `${basename(finalPath)}（路径已复制，点击在访达中查看）`,
+          title: s.savedTitle(formatElapsedClock(info.durationSeconds)),
+          body: s.savedBody(basename(finalPath)),
         })
         n.on("click", () => {
-          shell.showItemInFolder(finalPath)
+          this.onOpenLocalAssets()
         })
         n.show()
       }
@@ -575,7 +637,7 @@ export class ScreenRecorderService {
 
       this.onCompleted?.({ filePath: finalPath, durationSeconds: info.durationSeconds })
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : "保存录屏文件失败"
+      this.lastError = err instanceof Error ? err.message : s.saveFailedError
     } finally {
       this.activeRawMovPath = null
       this.activeFinalMp4Path = null
@@ -589,6 +651,7 @@ export class ScreenRecorderService {
     const ffmpeg = await this.resolveFfmpegPath().catch(() => null)
     if (ffmpeg) {
       const modes: RemuxMode[] = ["copy", "videotoolbox", "libx264"]
+      let lastErr: unknown = null
       for (const mode of modes) {
         try {
           await exec(ffmpeg, buildRemuxMp4Args(rawMov, targetMp4, mode), {
@@ -599,13 +662,26 @@ export class ScreenRecorderService {
             safeUnlink(rawMov)
             return targetMp4
           }
-        } catch {
+        } catch (err) {
+          lastErr = err
           safeUnlink(targetMp4)
         }
       }
+      // Verify the raw QuickTime file actually contains a readable video stream before keeping it;
+      // otherwise surface an honest error instead of falsely reporting a corrupt .mov as saved.
+      try {
+        await exec(ffmpeg, ["-nostdin", "-hide_banner", "-v", "error", "-i", rawMov, "-t", "0.1", "-f", "null", "-"], {
+          timeout: 15_000,
+          maxBuffer: 1024 * 1024,
+        })
+      } catch {
+        safeUnlink(rawMov)
+        const detail = lastErr instanceof Error ? lastErr.message : "moov atom missing"
+        throw new Error(getDesktopStrings(this.getLocale()).recorder.corruptFileError(detail))
+      }
     }
 
-    // Graceful fallback: keep the native QuickTime .mov without ever losing user footage.
+    // Graceful fallback: keep the valid native QuickTime .mov when ffmpeg is unavailable.
     const fallbackMov = targetMp4.replace(/\.mp4$/i, ".mov")
     renameSync(rawMov, fallbackMov)
     return fallbackMov
@@ -678,6 +754,27 @@ export class ScreenRecorderService {
   revealLastRecording(): boolean {
     if (!this.lastRecordingPath || !existsSync(this.lastRecordingPath)) return false
     shell.showItemInFolder(this.lastRecordingPath)
+    return true
+  }
+
+  async listRecordings(): Promise<LocalRecordingItem[]> {
+    return this.localLibrary.list()
+  }
+
+  deleteRecording(filename: string): boolean {
+    const resolved = this.localLibrary.resolvePath(filename)
+    const removed = this.localLibrary.delete(filename)
+    if (removed && resolved && this.lastRecordingPath === resolved) {
+      this.lastRecordingPath = null
+      this.emitState()
+    }
+    return removed
+  }
+
+  revealRecording(filename: string): boolean {
+    const resolved = this.localLibrary.resolvePath(filename)
+    if (!resolved) return false
+    shell.showItemInFolder(resolved)
     return true
   }
 

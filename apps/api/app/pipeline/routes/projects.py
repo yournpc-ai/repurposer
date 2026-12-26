@@ -721,7 +721,15 @@ async def get_project_workbench(
                         ((v.creative_state or {}).get("commitments") or {}).get("approved") or {}
                     ).get("document_id"),
                     "supports_html_runtime": True,
-                    "style_preset": ((v.settings or {}).get("style") or {}).get("preset_id"),
+                    "video_clip_ids": list(dict.fromkeys(
+                        str(c["clip_id"])
+                        for t in ((v.timeline or {}).get("tracks") or [])
+                        for c in (t.get("clips") or [])
+                        if isinstance(c, dict)
+                        and isinstance(c.get("object"), dict)
+                        and c["object"].get("kind") == "video"
+                        and c.get("clip_id")
+                    )),
                     "is_head": v.id == comp.current_version_id,
                     "created_at": v.created_at.isoformat() if v.created_at else None,
                 }
@@ -980,6 +988,26 @@ async def get_project_workbench(
         if block.get("kind") == "director_script" and block.get("id") and block.get("content")
     ]
 
+    from app.models.tables import CompositionTemplate
+    from app.templates.routes import _summary_of
+
+    linked_templates_payload = []
+    if comp_ids:
+        linked_rows = list(
+            await db.scalars(
+                select(CompositionTemplate)
+                .where(
+                    CompositionTemplate.owner_id == owner_id,
+                    CompositionTemplate.source_composition_id.in_(comp_ids),
+                )
+                .order_by(CompositionTemplate.updated_at.desc(), CompositionTemplate.created_at.desc())
+            )
+        )
+        linked_templates_payload = [
+            _summary_of(r, owner_id, (project_id, None)).model_dump(mode="json")
+            for r in linked_rows
+        ]
+
     return {
         "project": {
             "id": str(project.id),
@@ -993,6 +1021,7 @@ async def get_project_workbench(
         "outputs": outputs_payload,
         "assets": assets_payload,
         "active_jobs": active_jobs,
+        "templates": linked_templates_payload,
         "skills": [option.model_dump(mode="json") for option in await list_available_skills(db, owner_id=owner_id)
                    if COMPOSITION_TEMPLATE_CAPABILITY in option.capabilities],
     }

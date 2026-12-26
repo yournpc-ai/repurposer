@@ -217,7 +217,15 @@ def _video_material_tools() -> list[ChatTool]:
             name="prepare_video_materials",
             terminal=False,
             batchable=True,
-            description="Freeze project assets (images/videos/audio -> immutable SourceSnapshots; PDF/PPT/docs -> readable text), delivered outputs, library music (pass search_music IDs via material_music_ids), or a client's product website (material_urls -> frozen views + native media + measured CSS brand_palette_facts) for editing. Use material_reads to expand document text, word timings, or PDF page images; use inspect_source_frames for long videos or exact seconds. For read-only research on external reference pages without creating project assets, use read_web_page instead.",
+            description=(
+                "Freeze project assets (images/videos/audio -> immutable SourceSnapshots; PDF/PPT/docs -> readable text), "
+                "delivered outputs, library music (pass search_music IDs via material_music_ids), or webpages "
+                "(material_urls -> frozen multi-stop 2x views, native <video>/<img>/<svg> media, measured CSS brand_palette_facts, "
+                "plus a structured same-origin site_routes directory on entry pages so you can selectively freeze high-value subpages "
+                "such as product/feature pages, Brand assets/logos, or pricing within the configured depth & per-site subpage budget). "
+                "Use material_reads to expand document text, word timings, or PDF page images; use material_targets to inspect specific "
+                "frozen views or native images; use inspect_source_frames for long videos or exact seconds."
+            ),
             params_model=PrepareVideoMaterialsArgs,
             presentation=ToolPresentation(
                 kind="read", active_key="chat.activity.videoMaterials",
@@ -236,7 +244,13 @@ def _video_material_tools() -> list[ChatTool]:
             name="capture_web",
             terminal=False,
             batchable=True,
-            description="Capture targeted regions, transparent UI cutouts, or 30/60fps interactive recordings (scroll/click/hover via record_clips) from a client website already frozen by prepare_video_materials, producing reusable timeline SourceSnapshots. For quick read-only visual inspection of an external reference page, use read_web_page(visual=true) instead.",
+            description=(
+                "Precision interactive capture on a webpage already frozen by prepare_video_materials: replay click/hover/fill/scroll "
+                "states, extract transparent UI cutouts or blank plates, or record 30/60fps interactive clips (record_clips) as reusable "
+                "timeline SourceSnapshots. To explore other routes of a website, inspect site_routes from prepare_video_materials and pass "
+                "chosen URLs to prepare_video_materials (when you want frozen views/native media for editing) or read_web_page (for quick "
+                "read-only scouting)."
+            ),
             params_model=CaptureRequest,
             presentation=ToolPresentation(
                 kind="read", active_key="chat.activity.videoCapturePlan",
@@ -340,10 +354,13 @@ PLAN_TOOLS = [
         name="ask_user",
         presentation=NATIVE_PRESENTATION,
         description=(
-            "读完真实素材后、落风格帧和写整稿前，只要用户尚未选定情绪基调、叙事切口、品牌立场或听觉氛围——即使素材齐全或已给画幅、语种、时长等规格——也主动用 2–3 个具体有画面感的方案请用户定调（标 recommended_id 与跳过时的 default_path，完整交还决定用默认 inline=false 收尾）。"
-            "视觉/叙事方向放在普通 input_kind='choice' 题中，严禁混塞 audio_ref；仅当确需试听配乐或旁白音色时，另开独立问题项 input_kind='music'（slot='music'）或 input_kind='voice'（slot='voice_requirements'），先调 search_music / search_voices 查库再附 audio_ref: {kind: \"music\"|\"voice\", id} 供专属波形试听（可并列无音频动作选项，如无配乐、定制配乐或设计新音色）。"
+            "读完真实素材（或收到宽泛请求）后、落风格帧和写整稿前，只要用户尚未选定核心切口、情绪基调、叙事切口、品牌立场或听觉氛围——即使素材齐全或已给画幅、语种、时长等规格——也主动用 2–3 个具体有画面感的方案请用户定调（标 recommended_id 与跳过时的 default_path，完整交还决定用默认 inline=false 收尾）。"
+            "若用户只给了宽泛大类且尚无具体素材（如「做个 AI 科普」），优先将「具体选题切口」与「视觉世界与美学气质」拆成两道独立 choice 题，选题未定前不强塞配乐与旁白试听。"
+            "视觉世界观向任意明暗、全色轮色相与不限维度的媒介画材完全开放，不按 2D/3D/实拍 技术载体分格凑数，也不预设首选或回避任何画风，只要求同组选项彼此拉开跨度；视觉/叙事方向放在普通 input_kind='choice' 题中，严禁混塞 audio_ref；当确需试听配乐或敲定旁白声线时，另开独立问题项 input_kind='music'（slot='music'）或 input_kind='voice'（slot='voice_requirements'，将是否配旁白与音色选择合为同一题），先调 search_music / search_voices 查库："
+            "music 题挑 2–3 首不同质感的现成试听曲（附 audio_ref: {kind: \"music\", id}），并按需并列「定制原创配乐（按分幕情绪由 generate_music 创作，项尾顺手注明正式制作时会消耗额外生成积分）」与「无配乐」动作项（总计 3–5 项，不因名额挤掉定制原创或无配乐）；"
+            "voice 题挑 2–3 条音色质感对比鲜明的声音示例（附 audio_ref: {kind: \"voice\", id}），并保留「无旁白」动作项（总计 3–4 项，前端自动补录自己声音行）。"
             "也用于核实关键事实、补料与澄清冲突；仅中途确认、答完继续原轮时传 inline=true。"
-            "仅在用户已明说情绪与叙事方向、托付导演全权定调或要求跳过确认时直接呈稿。画幅、镜头拍法与字幕样式用可见可改的默认推荐，不拿参数问卷阻塞用户。"
+            "仅在用户已明说核心方向与听觉/观看形态、托付导演全权定调或要求跳过确认时直接呈稿。不拿参数问卷阻塞用户，也不在提问正文里罗列画幅/时长/字幕默认参数清单（默认推荐体现在问题卡的 recommended_id 与 default_path；若用户未说明画幅与时长，可在声音定调卡里灵活附 1 道合并的「画幅×篇幅节奏」轻量 choice 题，其余细节留到编导稿定调栏呈现）。"
         ),
         params_model=PlanAskArgs,
     ),
@@ -380,7 +397,7 @@ class UpdateFocusArgs(BaseModel):
         max_length=120,
         description=(
             "Concise present-tense phase summary (3-12 words / short Chinese phrase) in the user's language, "
-            "e.g. '正在将 6 幕脚本编排为 Vox 风格' or 'Composing 6-act Vox storyboard'. "
+            "e.g. '正在编排 6 幕分镜与声画节奏' or 'Composing 6-act storyboard and pacing'. "
             "Never include internal IDs, clip_id, track_id, file paths, or tool names."
         ),
     )

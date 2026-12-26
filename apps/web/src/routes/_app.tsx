@@ -1,6 +1,7 @@
 import "@/studio.css"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
+import { useTranslation } from "react-i18next"
 import {
   Outlet,
   createFileRoute,
@@ -104,6 +105,7 @@ function DesktopWorkbenchHeaderBridge({
 }
 
 function AppLayout() {
+  const { i18n } = useTranslation()
   const { user } = useAuth()
   const { isDesktop } = useDesktopShell()
   const { sidebarCookie } = Route.useLoaderData()
@@ -207,6 +209,14 @@ function AppLayout() {
     }
   }, [isDesktop])
 
+  // Keep Desktop native chrome (macOS menu bar, Tray, recorder overlay) synced with the active UI locale.
+  useEffect(() => {
+    if (!isDesktop) return
+    const raw = (i18n.resolvedLanguage ?? i18n.language ?? "").toLowerCase()
+    const locale: "zh" | "en" = raw.startsWith("zh") ? "zh" : "en"
+    void desktopBridge()?.app?.setLocale?.(locale)
+  }, [isDesktop, i18n.resolvedLanguage, i18n.language])
+
   // Native menu actions sent from Electron main process (Cmd+N, Cmd+,, Cmd+B, Cmd+K, Back/Forward).
   useEffect(() => {
     if (!isDesktop) return
@@ -224,6 +234,7 @@ function AppLayout() {
       if (action === "open-settings") openSettings("personal")
       else if (action === "open-automations") void navigate({ to: "/automations" })
       else if (action === "open-ops") void navigate({ to: "/ops" })
+      else if (action === "open-assets-local") void navigate({ to: "/assets", search: { tab: "local" } as never })
       else if (action === "open-search") setSearchOpen(true)
       else if (action === "new-project") void navigate({ to: "/home" })
       else if (action === "toggle-sidebar") toggleDesktopSidebar()

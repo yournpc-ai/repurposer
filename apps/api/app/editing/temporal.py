@@ -16,6 +16,7 @@ from uuid import NAMESPACE_URL, uuid5
 from app.editing.edits import EditError
 from app.editing.schemas import (
     AudioObject,
+    AudioVacuumWindow,
     Clip,
     CompositionContent,
     Easing,
@@ -80,6 +81,37 @@ def _value(keys, frame):
     raise ValueError("animation has no segment at frame")
 
 
+def transform_vacuum_windows(
+    windows: list[AudioVacuumWindow],
+    *,
+    shift_s: float = 0.0,
+    scale: float = 1.0,
+    min_s: float = 0.0,
+    max_s: float | None = None,
+) -> list[AudioVacuumWindow]:
+    """Shift/scale/clamp timeline-domain vacuum_windows cleanly when slicing, scrubbing, or rippling."""
+    out: list[AudioVacuumWindow] = []
+    for w in windows:
+        s0 = w.start_s * scale + shift_s
+        s1 = w.end_s * scale + shift_s
+        s0 = max(min_s, s0)
+        if max_s is not None:
+            s1 = min(max_s, s1)
+        if s1 - s0 < 0.04:
+            continue
+        if s1 - s0 > 15.0:
+            s1 = s0 + 15.0
+        out.append(
+            w.model_copy(
+                update={
+                    "start_s": round(max(0.0, s0), 4),
+                    "end_s": round(max(0.04, s1), 4),
+                }
+            )
+        )
+    return out
+
+
 def slice_clip(content: CompositionContent, clip: Clip, kept: TimeRange, *, extend: bool = False) -> Clip:
     """Keep an output subrange, with no ripple; preserve every rendered frame.
 
@@ -101,6 +133,26 @@ def slice_clip(content: CompositionContent, clip: Clip, kept: TimeRange, *, exte
     if length <= 0:
         raise ValueError("slice must retain at least one output frame")
     result.range = kept
+    if isinstance(result.object, AudioObject):
+        rate = float(settings.timebase)
+        if result.object.vacuum_windows:
+            result.object = result.object.model_copy(
+                update={
+                    "vacuum_windows": transform_vacuum_windows(
+                        result.object.vacuum_windows,
+                        min_s=kept.start / rate,
+                        max_s=kept.end / rate,
+                    )
+                }
+            )
+        trim_head_s = max(0.0, (kept.start - clip.range.start) / rate)
+        trim_tail_s = max(0.0, (clip.range.end - kept.end) / rate)
+        if trim_head_s > 0.0 and result.object.fade_in_seconds:
+            rem_in = round(result.object.fade_in_seconds - trim_head_s, 4)
+            result.object = result.object.model_copy(update={"fade_in_seconds": rem_in if rem_in > 0.01 else None})
+        if trim_tail_s > 0.0 and result.object.fade_out_seconds:
+            rem_out = round(result.object.fade_out_seconds - trim_tail_s, 4)
+            result.object = result.object.model_copy(update={"fade_out_seconds": rem_out if rem_out > 0.01 else None})
     if result.source and result.source.source_range:
         original = result.source.source_range
         rate_frac = Fraction(str(clip.playback_rate))
@@ -306,6 +358,19 @@ def _time_mapped_clip(
 ) -> Clip:
     result = copy.deepcopy(clip)
     result.range = _mapped(clip.range, scale, offset)
+    if isinstance(result.object, AudioObject) and result.object.vacuum_windows:
+        rate = float(content.settings.timebase)
+        result.object = result.object.model_copy(
+            update={
+                "vacuum_windows": transform_vacuum_windows(
+                    result.object.vacuum_windows,
+                    shift_s=float(offset) / rate,
+                    scale=float(scale),
+                    min_s=result.range.start / rate,
+                    max_s=result.range.end / rate,
+                )
+            }
+        )
     if scale != 1:
         if isinstance(clip.object, (SpeechObject, VideoObject)):
             raise TemporalCapabilityError(
@@ -446,9 +511,21 @@ def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> Comp
         if resolved.range is None:
             raise TemporalEditError("move needs a target with a temporal range")
         delta = edit.start - resolved.range.start
+        rate = float(content.settings.timebase)
         for clip_id in resolved.clip_ids:
             result = copy.deepcopy(original_clips[clip_id])
             result.range = _translated(result.range, delta)
+            if delta and isinstance(result.object, AudioObject) and result.object.vacuum_windows:
+                result.object = result.object.model_copy(
+                    update={
+                        "vacuum_windows": transform_vacuum_windows(
+                            result.object.vacuum_windows,
+                            shift_s=delta / rate,
+                            min_s=result.range.start / rate,
+                            max_s=result.range.end / rate,
+                        )
+                    }
+                )
             direct_clips[clip_id] = result
         for scene_id in resolved.scene_ids:
             result = copy.deepcopy(original_scenes[scene_id])
@@ -532,6 +609,18 @@ def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> Comp
             changed = copy.deepcopy(clip)
             if shift:
                 changed.range = _translated(changed.range, shift)
+                if isinstance(changed.object, AudioObject) and changed.object.vacuum_windows:
+                    rate = float(content.settings.timebase)
+                    changed.object = changed.object.model_copy(
+                        update={
+                            "vacuum_windows": transform_vacuum_windows(
+                                changed.object.vacuum_windows,
+                                shift_s=shift / rate,
+                                min_s=changed.range.start / rate,
+                                max_s=changed.range.end / rate,
+                            )
+                        }
+                    )
             updated_clips.append(changed)
             if edit.action == "time_map":
                 affine[clip.clip_id] = (Fraction(1), Fraction(shift))

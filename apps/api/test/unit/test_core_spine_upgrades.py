@@ -246,8 +246,12 @@ def test_tool_schemas_and_trace_debug_telemetry():
     preview_schema = PreviewArgs.model_json_schema()
     assert "inspect_seconds" in preview_schema["properties"]
 
-    sfx_desc = GenerateSfxArgs.model_json_schema()["properties"]["graph"]["description"]
-    assert "modal" in sfx_desc and "durationMs" in sfx_desc
+    sfx_props = GenerateSfxArgs.model_json_schema()["properties"]
+    for hidden_dsp_key in ("graph", "params", "tune"):
+        assert hidden_dsp_key not in sfx_props
+    pitch_num = next(b for b in sfx_props["pitch_semitones"]["anyOf"] if b.get("type") == "number")
+    assert pitch_num["minimum"] == -4.0
+    assert pitch_num["maximum"] == 4.0
 
     # 2. Verify structured trace debug extraction for preview, insert_program, insert_sfx
     prog_params = ProgramArgs(

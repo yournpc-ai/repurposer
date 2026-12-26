@@ -64,7 +64,6 @@ TEXT_STYLE_PRESETS = _tokens.validate_python(_data["dark"])
 _LIGHT_PRESETS = _tokens.validate_python({
     key: {**TEXT_STYLE_PRESETS[key], **patch} for key, patch in _data["light"].items()
 })
-STYLE_CAPTIONS = TypeAdapter(dict[str, TextStylePresetId]).validate_python(_data["captions"])
 
 
 def resolve_text_preset_token(

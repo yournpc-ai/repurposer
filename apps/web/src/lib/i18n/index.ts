@@ -80,6 +80,9 @@ export function setLocale(lng: Locale, instance?: I18n) {
   if (typeof document !== "undefined") {
     document.cookie = `${LANG_COOKIE}=${lng};path=/;max-age=31536000;samesite=lax`
   }
+  if (typeof window !== "undefined") {
+    void window.rookieDesktop?.app?.setLocale?.(lng)
+  }
 }
 
 /** Facade over the active instance for non-React consumers. */

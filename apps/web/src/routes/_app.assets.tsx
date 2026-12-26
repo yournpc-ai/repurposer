@@ -1,22 +1,36 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
+import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { AlertDialog, Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import {
-  ArrowUpRight, Download, Library, MessageSquarePlus, Mic, Music2, Search, Sparkles, Trash2, Upload,
+  ArrowUpRight, Download, FolderOpen, Globe, Layers, LayoutGrid, Library, Lock, MessageSquarePlus, Mic, Music2, Pencil, Search, Sparkles, Trash2, Upload, Video,
 } from "@/components/ui/icons"
 import { Pagination } from "@/components/ui/pagination-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { TextField } from "@/components/ui/text-field-clean"
+import { toast } from "sonner"
 import { apiFetch, downloadFile } from "@/lib/api"
+import { desktopBridge, type DesktopLocalRecording } from "@/lib/desktop"
 import { uploadLibraryMaterial, type ExistingAssetAttachment } from "@/lib/libraryMaterials"
 import { assetIcons, assetTypeKind, type MentionFileKind } from "@/lib/mentions"
 import { ASSETS_ACCEPT } from "@/lib/stagedFiles"
+import {
+  fetchTemplates,
+  templateToDemo,
+  type CompositionTemplateSummary,
+} from "@/lib/templates"
 import { formatDuration, formatRelativeTime } from "@/lib/utils"
+
+const LazySlotPreviewDialog = lazy(() =>
+  import("@/components/skills/SlotPreviewDialog").then((m) => ({
+    default: m.SlotPreviewDialog,
+  })),
+)
 
 export const Route = createFileRoute("/_app/assets")({
   component: AssetsPage,
@@ -75,8 +89,9 @@ interface AssetLibrary {
 }
 
 const PAGE_SIZE = 24
-const categories = ["all", "exports", "uploads", "audio", "skills"] as const
-type Category = typeof categories[number]
+const baseCategories = ["all", "exports", "uploads", "audio", "skills"] as const
+const desktopCategories = ["all", "local", "exports", "uploads", "audio", "skills"] as const
+type Category = (typeof desktopCategories)[number]
 
 type Entry = {
   id: string
@@ -91,9 +106,26 @@ type Entry = {
   description?: string | null
 } & (
   | { category: "uploads" | "exports" }
+  | { category: "local"; filename: string; filePath: string; sizeBytes: number }
   | { category: "audio"; audioKind: "music" | "voice"; tags: string[] }
   | { category: "skills" }
 )
+
+function mapLocalRecordingToEntry(rec: DesktopLocalRecording): Entry {
+  return {
+    category: "local",
+    id: rec.id,
+    filename: rec.filename,
+    filePath: rec.filePath,
+    sizeBytes: rec.sizeBytes,
+    title: rec.title,
+    mediaKind: "video",
+    createdAt: rec.createdAt,
+    previewUrl: rec.streamUrl,
+    posterUrl: rec.posterUrl,
+    durationSeconds: rec.durationSeconds,
+  }
+}
 
 function mapDtoToEntry(item: LibraryGalleryItemDto): Entry {
   const base = {
@@ -179,22 +211,71 @@ async function downloadEntry(entry: Entry) {
 const grid = "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(min(100%,236px),1fr))]"
 
 export function AssetsPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
   const navigate = useNavigate()
+  const bridge = desktopBridge()
+  const recorderBridge = bridge?.recorder
+  const hasLocalRecordings = Boolean(recorderBridge?.listRecordings)
+  const isMacDesktop = bridge?.env.platform === "darwin"
+  const availableCategories = hasLocalRecordings ? desktopCategories : baseCategories
+  const initialTab = (() => {
+    const search = typeof window !== "undefined" ? window.location.search : ""
+    if (!search) return "all" as Category
+    const raw = new URLSearchParams(search).get("tab")
+    if (raw === "templates" || raw === "skills") return "skills" as Category
+    if (raw === "local" && hasLocalRecordings) return "local" as Category
+    if (raw && (availableCategories as readonly string[]).includes(raw)) return raw as Category
+    return "all" as Category
+  })()
   const [entries, setEntries] = useState<Entry[] | null>(null)
+  const [localEntries, setLocalEntries] = useState<Entry[]>([])
+  const [localLoaded, setLocalLoaded] = useState(!hasLocalRecordings)
   const [total, setTotal] = useState(0)
   const [hasAny, setHasAny] = useState(false)
   const [loadingPage, setLoadingPage] = useState(false)
   const [failed, setFailed] = useState(false)
-  const [tab, setTab] = useState<Category>("all")
+  const [tab, setTab] = useState<Category>(initialTab)
   const [query, setQuery] = useState("")
   const [debouncedQuery, setDebouncedQuery] = useState("")
   const [page, setPage] = useState(1)
   const [preview, setPreview] = useState<Entry | null>(null)
+  const [templates, setTemplates] = useState<CompositionTemplateSummary[] | null>(null)
+  const [templatesLoading, setTemplatesLoading] = useState(false)
+  const [templatesFailed, setTemplatesFailed] = useState(false)
+  const [slotPreviewTemplate, setSlotPreviewTemplate] = useState<CompositionTemplateSummary | null>(null)
   const [uploading, setUploading] = useState(false)
   const uploadInput = useRef<HTMLInputElement>(null)
   const request = useRef<AbortController | null>(null)
+  const templatesRequest = useRef<AbortController | null>(null)
   const pageRoot = useRef<HTMLDivElement>(null)
+
+  const loadLocalRecordings = useCallback(async () => {
+    if (!recorderBridge?.listRecordings) return
+    try {
+      const list = await recorderBridge.listRecordings()
+      setLocalEntries(list.map(mapLocalRecordingToEntry))
+    } catch {
+      // Keep existing local list on transient error.
+    } finally {
+      setLocalLoaded(true)
+    }
+  }, [recorderBridge])
+
+  useEffect(() => {
+    if (!recorderBridge?.listRecordings) return
+    void loadLocalRecordings()
+    let prevPath: string | null = null
+    const unsub = recorderBridge.onChanged?.((state) => {
+      if (state.status === "idle" && state.lastRecordingPath && state.lastRecordingPath !== prevPath) {
+        prevPath = state.lastRecordingPath
+        void loadLocalRecordings()
+      }
+    })
+    return () => {
+      unsub?.()
+    }
+  }, [recorderBridge, loadLocalRecordings])
 
   useEffect(() => {
     const trimmed = query.trim()
@@ -213,6 +294,7 @@ export function AssetsPage() {
 
   const fetchLibrary = useCallback(async (opts?: { category?: Category; q?: string; page?: number }) => {
     const targetCategory = opts?.category ?? tab
+    if (targetCategory === "local") return
     const targetQuery = opts?.q ?? debouncedQuery
     const targetPage = opts?.page ?? page
     request.current?.abort()
@@ -267,12 +349,89 @@ export function AssetsPage() {
     }
   }, [tab, debouncedQuery, page])
 
+  const loadTemplates = useCallback(async () => {
+    templatesRequest.current?.abort()
+    const controller = new AbortController()
+    templatesRequest.current = controller
+    setTemplatesFailed(false)
+    setTemplatesLoading(true)
+    try {
+      const list = await fetchTemplates({ includePublic: true, signal: controller.signal })
+      if (!controller.signal.aborted) setTemplates(list)
+    } catch {
+      if (!controller.signal.aborted) setTemplatesFailed(true)
+    } finally {
+      if (!controller.signal.aborted) setTemplatesLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     void fetchLibrary()
     return () => request.current?.abort()
   }, [fetchLibrary])
 
-  function handleUseInChat(entry: Entry) {
+  useEffect(() => {
+    if (tab !== "skills") return
+    void loadTemplates()
+    return () => templatesRequest.current?.abort()
+  }, [tab, loadTemplates])
+
+  const filteredTemplates = useMemo(() => {
+    const list = templates ?? []
+    const needle = debouncedQuery.toLowerCase()
+    if (!needle) return list
+    return list.filter((tpl) =>
+      [tpl.name, tpl.name_zh, tpl.slug, tpl.description, tpl.aspect, tpl.duration_sync_slot].some(
+        (v) => v?.toLowerCase().includes(needle),
+      ),
+    )
+  }, [templates, debouncedQuery])
+
+  function handleUseTemplate(tpl: CompositionTemplateSummary) {
+    void navigate({
+      to: "/home",
+      state: { prefillTemplate: templateToDemo(tpl) } as Record<string, unknown>,
+    })
+  }
+
+  function handleOpenTemplateMaster(tpl: CompositionTemplateSummary) {
+    if (!tpl.source_project_id) return
+    void navigate({
+      to: "/projects/$id",
+      params: { id: tpl.source_project_id },
+      ...(tpl.source_conversation_id ? { search: { c: tpl.source_conversation_id } as never } : {}),
+    })
+  }
+
+  const filteredLocalEntries = useMemo(() => {
+    const needle = debouncedQuery.toLowerCase()
+    if (!needle) return localEntries
+    return localEntries.filter((entry) =>
+      [entry.title, entry.category === "local" ? entry.filename : null].some((v) =>
+        v?.toLowerCase().includes(needle),
+      ),
+    )
+  }, [localEntries, debouncedQuery])
+
+  async function handleUseInChat(entry: Entry) {
+    if (entry.category === "local") {
+      if (!entry.previewUrl) {
+        toast.error(t("assetsPage.localLoadFileFailed"))
+        return
+      }
+      try {
+        const resp = await fetch(entry.previewUrl)
+        if (!resp.ok) throw new Error("Failed to read local recording")
+        const blob = await resp.blob()
+        const file = new File([blob], entry.filename, {
+          type: blob.type || (entry.filename.toLowerCase().endsWith(".mov") ? "video/quicktime" : "video/mp4"),
+        })
+        void navigate({ to: "/home", state: { prefillFiles: [file] } as Record<string, unknown> })
+      } catch {
+        toast.error(t("assetsPage.localLoadFileFailed"))
+      }
+      return
+    }
     if (entry.category === "audio") {
       const prefillPrompt = t(entry.audioKind === "music" ? "assetsPage.musicPrompt" : "assetsPage.voicePrompt",
         { name: entry.title })
@@ -310,7 +469,18 @@ export function AssetsPage() {
     setPage(1)
   }
 
-  const visible = entries ?? []
+  const visible = useMemo(() => {
+    if (tab === "local") return filteredLocalEntries
+    const cloud = entries ?? []
+    if (tab === "all" && page === 1 && filteredLocalEntries.length > 0) {
+      return [...filteredLocalEntries, ...cloud].sort(
+        (a, b) => (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0),
+      )
+    }
+    return cloud
+  }, [tab, page, entries, filteredLocalEntries])
+
+  const effectiveHasAny = hasAny || localEntries.length > 0
 
   return (
     <div ref={pageRoot} className="projects-page grid-cols-1">
@@ -319,11 +489,17 @@ export function AssetsPage() {
         <div className="project-toolbar mb-5">
           <SegmentedControl kind="tabs" variant="buttons" aria-label={t("assetsPage.filterTabs")}
             value={tab} onChange={handleTabChange}
-            options={categories.map(value => ({ value, label: t(`assetsPage.tabs.${value}`), controls: "assets-panel" }))} />
+            options={availableCategories.map(value => ({ value, label: t(`assetsPage.tabs.${value}`), controls: "assets-panel" }))} />
           <div className="project-tools">
             <TextField type="search" className="project-search" size="sm" prefix={<Search size={16} aria-hidden />}
               value={query} onChange={event => setQuery(event.target.value)}
               aria-label={t("assetsPage.searchPlaceholder")} placeholder={t("assetsPage.searchPlaceholder")} />
+            {isMacDesktop && recorderBridge?.openOverlay ? (
+              <Button size="sm" variant="secondary" icon={<Video />}
+                onClick={() => void recorderBridge.openOverlay()}>
+                {t("assetsPage.recordScreen")}
+              </Button>
+            ) : null}
             <Button size="sm" variant="primary" icon={<Upload />} loading={uploading}
               onClick={() => uploadInput.current?.click()}>{t("common.upload")}</Button>
             <input type="file" hidden ref={uploadInput} accept={ASSETS_ACCEPT} onChange={async event => {
@@ -345,10 +521,99 @@ export function AssetsPage() {
         </div>
 
         <div role="tabpanel" id="assets-panel" aria-label={t(`assetsPage.tabs.${tab}`)}>
-          {failed ? (
+          {tab === "skills" ? (
+            templatesFailed && failed ? (
+              <EmptyState title={t("common.requestFailed")}
+                action={<Button variant="secondary" onClick={() => { void loadTemplates(); void fetchLibrary() }}>{t("credits.retry")}</Button>} />
+            ) : templates === null && templatesLoading ? (
+              <Loading label={t("common.loading")} className={grid}>
+                {[120, 96, 136, 108].map(width => (
+                  <div key={width} aria-hidden className="grid gap-2">
+                    <div className="aspect-video"><Skeleton width="100%" height="100%" radius={12} /></div>
+                    <Skeleton width={width} height={12} />
+                    <Skeleton width={88} height={9} />
+                  </div>
+                ))}
+              </Loading>
+            ) : filteredTemplates.length === 0 && visible.length === 0 ? (
+              debouncedQuery ? (
+                <EmptyState icon={<Search />} title={t("assetsPage.noResultsTitle")} text={t("assetsPage.noResultsDesc")}
+                  action={<Button variant="secondary" onClick={resetFilters}>{t("projects.resetFilters")}</Button>} />
+              ) : (
+                <EmptyState icon={<LayoutGrid />} title={t("assetsPage.templates.emptyTitle")} text={t("assetsPage.templates.emptyDesc")}
+                  action={<Button variant="secondary" onClick={() => void navigate({ to: "/home" })}>
+                    {t("assetsPage.startCreating")}
+                  </Button>} />
+              )
+            ) : (
+              <div className="space-y-8">
+                {filteredTemplates.length > 0 ? (
+                  <div className={grid}>
+                    {filteredTemplates.map((tpl) => (
+                      <TemplateCard
+                        key={tpl.id}
+                        template={tpl}
+                        isZh={isZh}
+                        onUse={() => handleUseTemplate(tpl)}
+                        onEditMaster={tpl.owned && tpl.source_project_id ? () => handleOpenTemplateMaster(tpl) : undefined}
+                        onViewSlots={() => setSlotPreviewTemplate(tpl)}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+
+                {visible.length > 0 ? (
+                  <div className="space-y-3">
+                    {filteredTemplates.length > 0 ? (
+                      <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                        {t("assetsPage.templates.legacySection")}
+                      </h2>
+                    ) : null}
+                    <div className={grid}>
+                      {visible.map(entry => (
+                        <GalleryCard key={`${entry.category}:${entry.id}`} entry={entry}
+                          onPreview={() => setPreview(entry)} onUse={() => handleUseInChat(entry)} />
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )
+          ) : tab === "local" ? (
+            !localLoaded ? (
+              <Loading label={t("common.loading")} className={grid}>
+                {[120, 96, 136, 108].map(width => (
+                  <div key={width} aria-hidden className="grid gap-2">
+                    <div className="aspect-video"><Skeleton width="100%" height="100%" radius={12} /></div>
+                    <Skeleton width={width} height={12} />
+                    <Skeleton width={88} height={9} />
+                  </div>
+                ))}
+              </Loading>
+            ) : filteredLocalEntries.length === 0 ? (
+              debouncedQuery ? (
+                <EmptyState icon={<Search />} title={t("assetsPage.noResultsTitle")} text={t("assetsPage.noResultsDesc")}
+                  action={<Button variant="secondary" onClick={resetFilters}>{t("projects.resetFilters")}</Button>} />
+              ) : (
+                <EmptyState icon={<Video />} title={t("assetsPage.localEmptyTitle")} text={t("assetsPage.localEmptyDesc")}
+                  action={isMacDesktop && recorderBridge?.openOverlay ? (
+                    <Button variant="primary" icon={<Video />} onClick={() => void recorderBridge.openOverlay()}>
+                      {t("assetsPage.recordScreen")}
+                    </Button>
+                  ) : undefined} />
+              )
+            ) : (
+              <div className={grid}>
+                {filteredLocalEntries.map(entry => (
+                  <GalleryCard key={`local:${entry.id}`} entry={entry}
+                    onPreview={() => setPreview(entry)} onUse={() => void handleUseInChat(entry)} />
+                ))}
+              </div>
+            )
+          ) : failed && !(tab === "all" && filteredLocalEntries.length > 0) ? (
             <EmptyState title={t("common.requestFailed")}
               action={<Button variant="secondary" onClick={() => void fetchLibrary()}>{t("credits.retry")}</Button>} />
-          ) : !entries ? (
+          ) : !entries && !(tab === "all" && filteredLocalEntries.length > 0) ? (
             <Loading label={t("common.loading")} className={grid}>
               {[120, 96, 136, 108].map(width => (
                 <div key={width} aria-hidden className="grid gap-2">
@@ -358,7 +623,7 @@ export function AssetsPage() {
                 </div>
               ))}
             </Loading>
-          ) : !hasAny && tab === "all" && !debouncedQuery ? (
+          ) : !effectiveHasAny && tab === "all" && !debouncedQuery ? (
             <EmptyState icon={<Library />} title={t("assetsPage.emptyTitle")} text={t("assetsPage.emptyDesc")}
               action={<Button variant="secondary" onClick={() => void navigate({ to: "/home" })}>
                 {t("assetsPage.startCreating")}
@@ -371,7 +636,7 @@ export function AssetsPage() {
               <div className={grid}>
                 {visible.map(entry => (
                   <GalleryCard key={`${entry.category}:${entry.id}`} entry={entry}
-                    onPreview={() => setPreview(entry)} onUse={() => handleUseInChat(entry)} />
+                    onPreview={() => setPreview(entry)} onUse={() => void handleUseInChat(entry)} />
                 ))}
               </div>
               {total > PAGE_SIZE ? (
@@ -391,8 +656,13 @@ export function AssetsPage() {
       </section>
 
       {preview && (
-        <AssetPreview entry={preview} onClose={() => setPreview(null)} onUse={() => handleUseInChat(preview)}
+        <AssetPreview entry={preview} onClose={() => setPreview(null)} onUse={() => void handleUseInChat(preview)}
           onDelete={() => {
+            if (preview.category === "local") {
+              setPreview(null)
+              setLocalEntries(prev => prev.filter(item => item.id !== preview.id))
+              return
+            }
             const nextPage = visible.length <= 1 && page > 1 ? page - 1 : page
             setPreview(null)
             setEntries(prev => prev?.filter(item => item !== preview) ?? null)
@@ -401,7 +671,133 @@ export function AssetsPage() {
             else void fetchLibrary({ page: nextPage })
           }} />
       )}
+
+      {slotPreviewTemplate ? (
+        <Suspense fallback={null}>
+          <LazySlotPreviewDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setSlotPreviewTemplate(null)
+            }}
+            templateId={slotPreviewTemplate.id}
+            skillName={isZh ? slotPreviewTemplate.name_zh || slotPreviewTemplate.name : slotPreviewTemplate.name}
+          />
+        </Suspense>
+      ) : null}
     </div>
+  )
+}
+
+function TemplateCard({
+  template,
+  isZh,
+  onUse,
+  onEditMaster,
+  onViewSlots,
+}: {
+  template: CompositionTemplateSummary
+  isZh: boolean
+  onUse: () => void
+  onEditMaster?: () => void
+  onViewSlots: () => void
+}) {
+  const { t } = useTranslation()
+  const title = isZh ? template.name_zh?.trim() || template.name : template.name
+  const isPublic = template.visibility === "public"
+  const isPortrait = template.aspect === "9:16" || template.aspect === "4:5"
+
+  return (
+    <article className="group flex min-w-0 flex-col rounded-xl border border-subtle bg-background p-2.5 transition-colors hover:border-border">
+      <button
+        type="button"
+        onClick={onViewSlots}
+        aria-label={`${t("assetsPage.templates.viewSlots")} ${title}`}
+        className="relative grid aspect-video w-full cursor-pointer place-items-center overflow-hidden rounded-lg bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        {template.poster_url ? (
+          <img src={template.poster_url} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
+        ) : template.preview_video_url ? (
+          <video
+            src={template.preview_video_url + "#t=0.001"}
+            muted
+            playsInline
+            preload="metadata"
+            aria-hidden
+            className="absolute inset-0 size-full object-cover"
+          />
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-2 px-4 text-center">
+            <div
+              className={`flex items-center justify-center rounded-md border border-border bg-background/80 shadow-xs ${
+                isPortrait ? "h-16 w-9" : "h-11 w-20"
+              }`}
+            >
+              <LayoutGrid className="size-4 text-muted-foreground" aria-hidden />
+            </div>
+            <span className="font-mono text-[11px] font-medium text-muted-foreground">
+              {template.aspect} · {formatDuration(template.duration_seconds)}
+            </span>
+          </div>
+        )}
+        <span className="pointer-events-none absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+          {isPublic ? <Globe className="size-2.5" aria-hidden /> : <Lock className="size-2.5" aria-hidden />}
+          {t(isPublic ? "assetsPage.templates.publicBadge" : "assetsPage.templates.privateBadge")}
+        </span>
+        {(template.poster_url || template.preview_video_url) ? (
+          <span className="pointer-events-none absolute right-2 bottom-2 rounded bg-black/70 px-1.5 py-0.5 text-[11px] leading-4 tabular-nums text-white">
+            {template.aspect} · {formatDuration(template.duration_seconds)}
+          </span>
+        ) : null}
+      </button>
+
+      <div className="mt-2.5 min-w-0 flex-1 space-y-1">
+        <div className="truncate text-sm font-medium text-foreground" title={title}>
+          {title}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <span>
+            {t("assetsPage.templates.slotsMeta", {
+              slots: template.slot_count,
+              texts: template.text_slot_count,
+            })}
+          </span>
+          {template.duration_sync_slot ? (
+            <Badge tone="neutral" size="sm">
+              {t("assetsPage.templates.syncBadge", { slot: template.duration_sync_slot })}
+            </Badge>
+          ) : null}
+        </div>
+        {template.slug ? (
+          <div className="truncate font-mono text-[11px] text-muted-foreground/80" title={template.slug}>
+            {template.slug}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-subtle pt-2.5">
+        <Button size="sm" variant="primary" onClick={onUse} className="flex-1">
+          {t("assetsPage.templates.useTemplate")}
+        </Button>
+        {onEditMaster ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<Pencil className="size-3.5" />}
+            onClick={onEditMaster}
+          >
+            {t("assetsPage.templates.editMaster")}
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Layers className="size-3.5" />}
+          onClick={onViewSlots}
+          aria-label={t("assetsPage.templates.viewSlots")}
+          title={t("assetsPage.templates.viewSlots")}
+        />
+      </div>
+    </article>
   )
 }
 
@@ -410,9 +806,11 @@ function GalleryCard({ entry, onPreview, onUse }: { entry: Entry; onPreview: () 
   const image = entry.mediaKind === "image" ? entry.previewUrl : entry.posterUrl
   const Icon = entry.category === "skills" ? Sparkles : entry.category === "audio"
     ? entry.audioKind === "voice" ? Mic : Music2
+    : entry.category === "local" ? Video
     : assetIcons[entry.mediaKind]
   const origin = entry.projectTitle || (entry.category === "audio" ? t(`assetsPage.kinds.${entry.audioKind}`)
-    : entry.category === "skills" ? t("assetsPage.kinds.skill") : t("mentions.library"))
+    : entry.category === "skills" ? t("assetsPage.kinds.skill")
+    : entry.category === "local" ? t("assetsPage.kinds.local") : t("mentions.library"))
   const time = entry.createdAt && formatRelativeTime(entry.createdAt, i18n.language)
   return (
     <article className="group relative min-w-0">
@@ -426,6 +824,11 @@ function GalleryCard({ entry, onPreview, onUse }: { entry: Entry; onPreview: () 
               className="absolute inset-0 size-full object-cover" />
           ) : (
             <Icon className="size-8 text-muted-foreground" aria-hidden />
+          )}
+          {entry.category === "local" && (
+            <span className="pointer-events-none absolute top-2 left-2 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+              {t("assetsPage.localBadge")}
+            </span>
           )}
           {entry.mediaKind === "video" && !!entry.durationSeconds && (
             <span className="absolute right-2 bottom-2 rounded bg-black/70 px-1.5 py-0.5 text-[11px] leading-4 tabular-nums text-white">
@@ -455,7 +858,9 @@ function AssetPreview({ entry, onClose, onUse, onDelete }: {
   const navigate = useNavigate()
   const [downloading, setDownloading] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const isLocal = entry.category === "local"
   const path = deletePath(entry)
+  const canDelete = Boolean(path) || (isLocal && Boolean(desktopBridge()?.recorder?.deleteRecording))
   const projectId = entry.projectId
 
   return (
@@ -465,12 +870,18 @@ function AssetPreview({ entry, onClose, onUse, onDelete }: {
         closeLabel={t("common.close")}
         footer={
           <div className="flex w-full flex-wrap items-center justify-end gap-2">
-            {path && (
+            {canDelete && (
               <div className="mr-auto">
                 <Button size="sm" variant="ghost" icon={<Trash2 />} onClick={() => setConfirm(true)}>
                   {t("common.delete")}
                 </Button>
               </div>
+            )}
+            {isLocal && desktopBridge()?.recorder?.revealRecording && (
+              <Button size="sm" variant="secondary" icon={<FolderOpen />}
+                onClick={() => void desktopBridge()?.recorder?.revealRecording(entry.filename)}>
+                {t("assetsPage.revealInFinder")}
+              </Button>
             )}
             {projectId && (
               <Button size="sm" variant="ghost" icon={<ArrowUpRight />}
@@ -478,7 +889,7 @@ function AssetPreview({ entry, onClose, onUse, onDelete }: {
                 {t("assetsPage.openProject")}
               </Button>
             )}
-            {entry.previewUrl && (
+            {!isLocal && entry.previewUrl && (
               <Button size="sm" variant="secondary" icon={<Download />} loading={downloading}
                 onClick={async () => {
                   setDownloading(true)
@@ -505,11 +916,18 @@ function AssetPreview({ entry, onClose, onUse, onDelete }: {
           <p className="text-sm text-muted-foreground">{entry.description || t(`mentions.fileType.${entry.mediaKind}`)}</p>
         )}
       </Dialog>
-      {path && (
+      {canDelete && (
         <AlertDialog danger open={confirm} onOpenChange={setConfirm} title={t("assetsPage.deleteTitle")}
           description={t("assetsPage.deleteDescription", { name: entry.title })}
           confirmLabel={t("common.delete")} cancelLabel={t("common.cancel")}
           onConfirm={async () => {
+            if (isLocal) {
+              const ok = await desktopBridge()?.recorder?.deleteRecording(entry.filename)
+              if (!ok) throw new Error("Local recording deletion failed")
+              onDelete()
+              return
+            }
+            if (!path) return
             const response = await apiFetch(path, { method: "DELETE" })
             if (!response.ok) throw new Error("Asset deletion failed")
             onDelete()

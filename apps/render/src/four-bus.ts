@@ -279,8 +279,8 @@ function mixGraph(input: AudioDigestInput, streams: MixInput[], meterBuses = fal
     }
     postFilters.push(...toneFilters(event.tone));
     postFilters.push(gainFilter(event, hasVoice));
-    if (event.fade_in_samples) postFilters.push(`afade=t=in:ss=0:ns=${event.fade_in_samples}`);
-    if (event.fade_out_samples) postFilters.push(`afade=t=out:ss=${event.duration_samples - event.fade_out_samples}:ns=${event.fade_out_samples}`);
+    if (event.fade_in_samples) postFilters.push(`afade=t=in:ss=0:ns=${event.fade_in_samples}:curve=qsin`);
+    if (event.fade_out_samples) postFilters.push(`afade=t=out:ss=${event.duration_samples - event.fade_out_samples}:ns=${event.fade_out_samples}:curve=iqsin`);
     const pan = panFilter(event);
     if (pan) postFilters.push(pan);
     const hasVacuum = Boolean(event.vacuum_windows && event.vacuum_windows.length > 0);
@@ -289,16 +289,20 @@ function mixGraph(input: AudioDigestInput, streams: MixInput[], meterBuses = fal
     // Pull from local sources in the graph. Independent CLI demux queues can stall
     // at EOF when the voice split feeds both sidechaincompress and the final amix.
     if (needsLoop && segLen >= 24000) {
+      // Zero-head-shift seamless loop: play [0..xfade] intact at sample 0, then loop
+      // [xfade..segLen-xfade] + equal-power qsin crossfade([segLen-xfade..segLen], [0..xfade]).
       const xfade = 7200;
       const tileLen = segLen - xfade;
       graph.push(
         `amovie=source-${i}:streams=a\\\\:0:dec_threads=1,aresample=48000,${stereoFormat},` +
-        `atrim=start_sample=${offset}:end_sample=${end},asetpts=N/SR/TB,asplit=3[lb${i}][lh${i}][lt${i}];` +
+        `atrim=start_sample=${offset}:end_sample=${end},asetpts=N/SR/TB,asplit=4[l0_${i}][lb${i}][lh${i}][lt${i}];` +
+        `[l0_${i}]atrim=start_sample=0:end_sample=${xfade},asetpts=N/SR/TB[lhead${i}];` +
         `[lb${i}]atrim=start_sample=${xfade}:end_sample=${segLen - xfade},asetpts=N/SR/TB[lbm${i}];` +
-        `[lh${i}]atrim=start_sample=0:end_sample=${xfade},asetpts=N/SR/TB,afade=t=in:ss=0:ns=${xfade}:curve=tri[lhm${i}];` +
-        `[lt${i}]atrim=start_sample=${segLen - xfade}:end_sample=${segLen},asetpts=N/SR/TB,afade=t=out:ss=0:ns=${xfade}:curve=tri[ltm${i}];` +
+        `[lh${i}]atrim=start_sample=0:end_sample=${xfade},asetpts=N/SR/TB,afade=t=in:ss=0:ns=${xfade}:curve=qsin[lhm${i}];` +
+        `[lt${i}]atrim=start_sample=${segLen - xfade}:end_sample=${segLen},asetpts=N/SR/TB,afade=t=out:ss=0:ns=${xfade}:curve=qsin[ltm${i}];` +
         `[ltm${i}][lhm${i}]amix=inputs=2:normalize=0:duration=first[ls${i}];` +
-        `[lbm${i}][ls${i}]concat=n=2:v=0:a=1,aloop=loop=-1:size=${tileLen}:start=0,atrim=end_sample=${event.duration_samples},asetpts=N/SR/TB,${postFilters.join(",")}[${stageOut}]`,
+        `[lbm${i}][ls${i}]concat=n=2:v=0:a=1,aloop=loop=-1:size=${tileLen}:start=0[lloop${i}];` +
+        `[lhead${i}][lloop${i}]concat=n=2:v=0:a=1,atrim=end_sample=${event.duration_samples},asetpts=N/SR/TB,${postFilters.join(",")}[${stageOut}]`,
       );
     } else {
       const preFilters = [

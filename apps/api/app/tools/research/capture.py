@@ -917,13 +917,96 @@ _PRELOAD_STEP_PX = 400
 _PRELOAD_STEP_MS = 180
 _PRELOAD_HEIGHT_CAP = 40000
 
-# Sub-page discovery (ADR-121 B4; skill discoverLinks verbatim): same-host
-# product pages only — the three gates are same-origin + BAD_LINK filter +
-# cap. Never external sites, never recursive (the spawn seat marks children
-# ``discovered_from``; their own captures never re-discover).
+# Sub-page discovery (legacy auto-discover when web_capture_auto_discover=True)
+# plus structured same-origin `site_routes` directory returned to the model so
+# it can decide which routes (product/features/pricing/brand-assets/about/docs)
+# are worth exploring within the configured depth & per-origin subpage budget.
 _DISCOVER_MAX = 3
-_GOOD_LINK_RE = r"feature|product|how-it-works|how it works|solution|platform|pricing|price|plans?\b|about|tour|overview|why|use-?cases?|integrations?|功能|产品|產品|价格|價格|方案|关于|關於|機能|料金|製品|について|funktion|preise|fonctionnalit|tarif|caracter|precios|recursos"
+_SITE_ROUTES_MAX = 32
+_SITE_ROUTES_HEADER_CAP = 20
+_SITE_ROUTES_FOOTER_CAP = 16
+_GOOD_LINK_RE = r"feature|product|how-it-works|how it works|solution|platform|pricing|price|plans?\b|about|tour|overview|why|use-?cases?|integrations?|brand|press[-_ ]?kit|media[-_ ]?kit|功能|产品|產品|价格|價格|方案|关于|關於|機能|料金|製品|について|funktion|preise|fonctionnalit|tarif|caracter|precios|recursos"
 _BAD_LINK_RE = r"log-?in|sign-?in|sign-?up|register|account|blog|news|press|changelog|release|updates?\b|events?\b|webinar|stories|customers?\b|career|jobs?\b|legal|privacy|terms|cookie|contact|support|help|docs?\b|status|download|faq|polic|imprint|impressum|sitemap|rss|\.(pdf|zip|png|jpe?g|mp4)$|登录|注册|博客|新闻|招聘|隐私|条款|帮助|ログイン|採用|ヘルプ"
+_ROUTE_NOISE_RE = r"(?:^|/)(?:log-?in|sign-?in|sign-?up|join|register|logout|sign-?out|oauth|auth|sso|account|settings|billing|cart|checkout|legal|privacy|terms|tos|cookie|cookies|gdpr|ccpa|security-policy|imprint|impressum|sitemap|rss|feed|wp-admin|cgi-bin)(?:/|$)|\b(?:log ?in|sign ?in|sign ?up|log ?out|sign ?out|create account|forgot password|terms of service|privacy policy|cookie policy|cookie settings|登录|注册|隐私|条款|ログイン)\b|\.(?:pdf|zip|tar|gz|dmg|exe|apk|ipa|png|jpe?g|webp|gif|svg|ico|mp4|webm|mov|mp3|wav|xml|json)$"
+_JS_SITE_ROUTES = r"""([noiseRe, maxTotal, headerCap, footerCap]) => {
+    const N = new RegExp(noiseRe, 'i');
+    const here = new URL(location.href);
+    const herePath = here.pathname.replace(/\/+$/, '') || '/';
+    const locale = (here.pathname.match(/^\/([a-z]{2}(?:-[a-z]{2,4})?)(?:\/|$)/i) || [])[1];
+    const hintOf = (label, path) => {
+        const s = (label + ' ' + path).toLowerCase();
+        if (/\b(brand|brand[-_ ]?assets?|press[-_ ]?kit|media[-_ ]?kit|logos?|guidelines?)\b|品牌/.test(s)) return 'brand';
+        if (/\b(pricing|price|plans?|pro|enterprise|billing|tiers?)\b|价格|價格|方案|料金|preise/.test(s)) return 'pricing';
+        if (/\b(about|company|mission|team|story|manifesto|careers?)\b|关于|關於|について/.test(s)) return 'about';
+        if (/\b(docs?|documentation|learn|guide|guides|tutorials?|api|reference|sdk|quickstart)\b|文档|文檔/.test(s)) return 'docs';
+        if (/\b(blog|changelog|release|updates?|news|press|papers?|posts?|status)\b|博客|更新|新闻/.test(s)) return 'updates';
+        if (/\b(feature|features|product|products|models?|datasets?|spaces?|platform|solutions?|inference|chat|endpoints?|demo|tour|overview|use-?cases?|integrations?|tasks?|collections?|hardware|studio|app)\b|功能|产品|產品/.test(s)) return 'product';
+        return '';
+    };
+    const areaPriority = { header: 3, footer: 2, main: 1 };
+    const seen = new Map();
+    for (const a of document.querySelectorAll('a[href]')) {
+        const rawHref = (a.getAttribute('href') || '').trim();
+        if (!rawHref || rawHref.startsWith('#') || /^(javascript|mailto|tel|data):/i.test(rawHref)) continue;
+        let u;
+        try { u = new URL(rawHref, location.href); } catch { continue; }
+        if (u.origin !== here.origin || !/^https?:$/.test(u.protocol)) continue;
+        u.hash = ''; u.search = '';
+        const p = u.pathname.replace(/\/+$/, '') || '/';
+        if (p === herePath) continue;
+        const segments = p.split('/').filter(Boolean);
+        if (segments.length > 4) continue;
+        if (locale && !p.toLowerCase().startsWith('/' + locale.toLowerCase())) continue;
+        const label = (a.innerText || a.getAttribute('aria-label') || a.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        if (N.test(label) || N.test(p)) continue;
+        const area = a.closest('footer,[role=contentinfo]')
+            ? 'footer'
+            : a.closest('header,nav,[role=navigation],[role=banner]')
+                ? 'header'
+                : 'main';
+        const hint = hintOf(label, p);
+        // For main-body links, keep concise CTA / section routes (<= 2 segments, <= 40 chars,
+        // no card stat bullets like "1.02k models • 7.97k followers") so trending item cards
+        // never drown out actual site routes.
+        if (area === 'main' && (segments.length > 2 || label.length > 40 || /[•·]/.test(label))) continue;
+        if (!label && !hint) continue;
+        const url = here.origin + p;
+        const candidate = { url, path: p, label: label || segments[segments.length - 1] || p, area, ...(hint ? { hint } : {}) };
+        const prev = seen.get(p);
+        if (!prev || areaPriority[area] > areaPriority[prev.area] || (areaPriority[area] === areaPriority[prev.area] && !prev.label && label)) {
+            seen.set(p, candidate);
+        }
+    }
+    const all = [...seen.values()];
+    const byArea = { header: [], footer: [], main: [] };
+    for (const item of all) byArea[item.area].push(item);
+    const sortKey = (item) => {
+        const hintScore = item.hint === 'brand' ? 0 : item.hint === 'product' ? 1 : item.hint === 'pricing' ? 2 : item.hint === 'about' ? 3 : item.hint ? 4 : 5;
+        const depth = item.path.split('/').filter(Boolean).length;
+        return hintScore * 10 + depth;
+    };
+    byArea.header.sort((a, b) => sortKey(a) - sortKey(b));
+    byArea.footer.sort((a, b) => sortKey(a) - sortKey(b));
+    byArea.main.sort((a, b) => sortKey(a) - sortKey(b));
+    const picked = [];
+    const used = new Set();
+    const take = (items, limit) => {
+        let n = 0;
+        for (const item of items) {
+            if (n >= limit || picked.length >= maxTotal) break;
+            if (used.has(item.path)) continue;
+            used.add(item.path);
+            picked.push(item);
+            n++;
+        }
+    };
+    take(byArea.header, headerCap);
+    take(byArea.footer, footerCap);
+    take(byArea.header, maxTotal - picked.length);
+    take(byArea.footer, maxTotal - picked.length);
+    take(byArea.main, maxTotal - picked.length);
+    return picked;
+}"""
 _JS_DISCOVER = r"""([good, bad, n]) => {
     const G = new RegExp(good, 'i'), B = new RegExp(bad, 'i'), here = new URL(location.href);
     const locale = (here.pathname.match(/^\/([a-z]{2}(?:-[a-z]{2,4})?)(?:\/|$)/i) || [])[1]; // keep the locale prefix
@@ -1838,6 +1921,7 @@ class BrowserCapture:
     page: PageCapture | None
     element_images: dict[str, bytes]
     discovered: list[str]
+    site_routes: list[dict[str, str]] = field(default_factory=list)
     css_facts: dict[str, Any] | None = None
     recordings: dict[str, bytes] = field(default_factory=dict)
     native_media: list[NativeMediaAsset] = field(default_factory=list)
@@ -2118,13 +2202,23 @@ def _choose_stops(
             y += vh * 0.9
     picks.sort(key=lambda p: p[0])
     max_shots = _SECTION_SHOT_MAX + 1
-    if len(picks) <= max_shots:
-        return picks
-    # Evenly sample the over-long pick list down to the cap (skill same law).
-    return [picks[0]] + [
-        picks[1 + round(i * (len(picks) - 2) / max(1, max_shots - 2))]
-        for i in range(max_shots - 1)
-    ]
+    if len(picks) > max_shots:
+        # Evenly sample the over-long pick list down to the cap (skill same law).
+        picks = [picks[0]] + [
+            picks[1 + round(i * (len(picks) - 2) / max(1, max_shots - 2))]
+            for i in range(max_shots - 1)
+        ]
+    # If budget still has a slot and the last stop leaves a substantial bottom
+    # tail uncaptured (e.g. closing visual motif / brand footer), add one
+    # explicit bottom stop so the model actually sees the end of the page.
+    bottom_y = max(0, page_height - vh)
+    if (
+        len(picks) < max_shots
+        and page_height > vh * 1.5
+        and bottom_y - picks[-1][0] >= vh * 0.45
+    ):
+        picks.append((bottom_y, "(bottom)"))
+    return picks
 
 
 async def _settle(page: Any) -> None:
@@ -2347,7 +2441,11 @@ async def _capture_native_media(page: Any, recordings: dict[str, bytes], images:
 
 
 async def _capture_visuals_with_policy(
-    url: str, chrome: str, *, viewport: tuple[int, int] | None = None
+    url: str,
+    chrome: str,
+    *,
+    viewport: tuple[int, int] | None = None,
+    collect_routes: bool = True,
 ) -> BrowserCapture:
     """Capture settled DOM copy, 2× page/view images and camera candidates
     behind the policy proxy, in a throwaway credential-free context."""
@@ -2431,6 +2529,10 @@ async def _capture_visuals_with_policy(
                         y = 0
                         await page.evaluate("(y) => window.scrollTo(0, y)", 0)
                         await page.wait_for_timeout(300)
+                    elif heading == "(bottom)":
+                        y = max(0, anchor_y)
+                        await page.evaluate("(y) => window.scrollTo(0, y)", y)
+                        await page.wait_for_timeout(800)
                     else:
                         # Re-measure the pinned bar at the stop — it can
                         # appear/shrink with scroll (skill same law).
@@ -2518,15 +2620,42 @@ async def _capture_visuals_with_policy(
                     overlays=overlays,
                     has_full_page=page_capture is not None,
                 )
-                # B4 子页发现: same session, the page fully settled — one
-                # evaluate, capped at the source (禁递归 is the spawn seat's
-                # law, not the tool's).
+                # Structured same-origin route directory (only collected when
+                # this page's capture depth is still below web_capture_max_depth).
+                site_routes: list[dict[str, str]] = []
                 discovered: list[str] = []
-                if _remaining_s() >= 4.0:
+                if collect_routes and _remaining_s() >= 4.0:
                     with contextlib.suppress(Exception):
-                        discovered = await page.evaluate(
-                            _JS_DISCOVER, [_GOOD_LINK_RE, _BAD_LINK_RE, _DISCOVER_MAX]
+                        raw_routes = await page.evaluate(
+                            _JS_SITE_ROUTES,
+                            [
+                                _ROUTE_NOISE_RE,
+                                _SITE_ROUTES_MAX,
+                                _SITE_ROUTES_HEADER_CAP,
+                                _SITE_ROUTES_FOOTER_CAP,
+                            ],
                         )
+                        if isinstance(raw_routes, list):
+                            site_routes = [
+                                {
+                                    k: str(item[k])
+                                    for k in ("url", "path", "label", "area", "hint")
+                                    if item.get(k)
+                                }
+                                for item in raw_routes
+                                if isinstance(item, dict) and item.get("url")
+                            ]
+                    if settings.web_capture_auto_discover:
+                        with contextlib.suppress(Exception):
+                            discovered = await page.evaluate(
+                                _JS_DISCOVER, [_GOOD_LINK_RE, _BAD_LINK_RE, _DISCOVER_MAX]
+                            )
+                if site_routes:
+                    logger.info(
+                        "web_capture_site_routes",
+                        url=url,
+                        count=len(site_routes),
+                    )
                 if discovered:
                     logger.info("web_capture_discovered", url=url, pages=discovered)
                 recordings: dict[str, bytes] = {}
@@ -2549,6 +2678,7 @@ async def _capture_visuals_with_policy(
                     page=page_capture,
                     element_images=element_images,
                     discovered=discovered,
+                    site_routes=site_routes,
                     css_facts=css_facts,
                 )
             finally:
@@ -3420,6 +3550,7 @@ class CaptureOutcome:
     final_url: str
     shots: list[ShotCapture] = field(default_factory=list)
     discovered: list[str] = field(default_factory=list)
+    site_routes: list[dict[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     page: PageCapture | None = None
     element_images: dict[str, bytes] = field(default_factory=dict)
@@ -3488,7 +3619,10 @@ async def capture_shots(plan: CapturePlan) -> CaptureOutcome:
 
 
 async def capture_page(
-    url: str, *, viewport: tuple[int, int] | None = None
+    url: str,
+    *,
+    viewport: tuple[int, int] | None = None,
+    collect_routes: bool = True,
 ) -> CaptureOutcome:
     """One explicit URL → manifest + text + fold/section screenshots.
 
@@ -3502,6 +3636,7 @@ async def capture_page(
     text = render_manifest_text(research)
     shots: list[ShotCapture] = []
     discovered: list[str] = []
+    site_routes: list[dict[str, str]] = []
     warnings: list[str] = []
     page_capture: PageCapture | None = None
     element_images: dict[str, bytes] = {}
@@ -3519,13 +3654,16 @@ async def capture_page(
             # outer hard guard +8s slack above the internal soft deadline so
             # partial viewport shots return cleanly instead of being discarded.
             browser_capture = await asyncio.wait_for(
-                _capture_visuals_with_policy(url, chrome, viewport=viewport),
+                _capture_visuals_with_policy(
+                    url, chrome, viewport=viewport, collect_routes=collect_routes
+                ),
                 timeout=settings.web_capture_timeout_seconds + 8.0,
             )
             research = browser_capture.research
             text = render_manifest_text(research)
             shots = browser_capture.shots
             discovered = browser_capture.discovered
+            site_routes = browser_capture.site_routes
             page_capture = browser_capture.page
             element_images = browser_capture.element_images
             css_facts = browser_capture.css_facts
@@ -3536,7 +3674,7 @@ async def capture_page(
             logger.warning("web_capture_screenshot_failed", url=url, error=err_label)
             if isinstance(e, (TimeoutError, asyncio.TimeoutError)):
                 warnings.append("screenshot_timeout")
-            shots, discovered = [], []
+            shots, discovered, site_routes = [], [], []
         if not shots and "screenshot_timeout" not in warnings:
             warnings.append("screenshot_failed")
     if research.body_truncated:
@@ -3548,6 +3686,7 @@ async def capture_page(
         final_url=final_url,
         shots=shots,
         discovered=discovered,
+        site_routes=site_routes,
         warnings=warnings,
         page=page_capture,
         element_images=element_images,

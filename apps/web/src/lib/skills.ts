@@ -1,4 +1,4 @@
-import type { VideoSpec, VideoStyle } from "@rookie/video-spec"
+import type { VideoSpec } from "@rookie/video-spec"
 
 import { API_URL, apiFetch } from "@/lib/api"
 
@@ -16,8 +16,6 @@ export type ExternalSkillReference = {
 }
 
 export type SkillReference = BuiltInSkillReference | ExternalSkillReference
-
-export type StylePresetId = VideoStyle["preset_id"]
 
 export interface SkillOption {
   reference: SkillReference
@@ -53,7 +51,6 @@ export interface SlotPreviewResponse {
   skill_version_id: string
   name: string
   duration_s: number
-  style_preset: StylePresetId | null
   locale: "zh" | "en"
   video_spec: VideoSpec
   slots: SlotManifestItem[]

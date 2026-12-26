@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict
 
 from app.config import settings
 from app.dependencies import DBDep, get_current_user_required
-from app.editing.styles import StylePresetId
 from app.models.tables import User, UserSkill
 from app.skills.slot_preview import SlotManifestItem, format_slot_checklist
 from app.skills.store import SkillNotFoundError, get_published_template_version, get_skill_version
@@ -28,7 +27,6 @@ class SlotPreviewResponse(BaseModel):
     skill_version_id: UUID
     name: str
     duration_s: float
-    style_preset: StylePresetId | None
     locale: Literal["zh", "en"]
     video_spec: dict[str, Any]
     slots: list[SlotManifestItem]
@@ -83,7 +81,6 @@ async def get_slot_preview(
     )
     spec = resolve_template_media(demo, package["assets"])
     duration_s = spec["duration_frames"] * spec["fps"]["den"] / spec["fps"]["num"]
-    preset = spec["style"]["preset_id"] if "style" in spec else None
     objects = {c["clip_id"]: c["object"] for t in spec["tracks"] for c in t["clips"]}
     for cid, obj in tuple(objects.items()):
         if ":cue:" in cid:
@@ -103,7 +100,6 @@ async def get_slot_preview(
         skill_version_id=skill_version_id,
         name=name,
         duration_s=duration_s,
-        style_preset=preset,
         locale=locale,
         video_spec=spec,
         slots=slots,

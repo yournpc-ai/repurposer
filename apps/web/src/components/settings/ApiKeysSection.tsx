@@ -36,7 +36,7 @@ export function ApiKeysSection() {
 
   const [keys, setKeys] = useState<ApiKeyItem[]>([])
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading")
-  const [access, setAccess] = useState("project")
+  const [access, setAccess] = useState("account")
   const [project, setProject] = useState("new")
   const [projects, setProjects] = useState<{ id: string; title: string }[]>([])
   const projectOnly = access !== "account"
@@ -49,6 +49,9 @@ export function ApiKeysSection() {
       if (active && Array.isArray(items)) {
         // Keep an empty project just created here until its first edit makes it listable.
         setProjects((prev) => [...items, ...prev.filter((p) => !items.some((item) => item.id === p.id))])
+        if (items.length > 0) {
+          setProject((cur) => (cur === "new" ? items[0].id : cur))
+        }
       }
     }).catch(() => {})
     return () => { active = false }
@@ -200,8 +203,8 @@ export function ApiKeysSection() {
                 value={access}
                 onChange={(value) => { setAccess(value); setFreshKey(null) }}
                 options={[
-                  { value: "project", label: t("apiKeys.projectAccess") },
                   { value: "account", label: t("apiKeys.account") },
+                  { value: "project", label: t("apiKeys.projectAccess") },
                 ]}
               />
               {projectOnly && <Select
@@ -210,8 +213,8 @@ export function ApiKeysSection() {
                 value={project}
                 onChange={(value) => { setProject(value); setFreshKey(null) }}
                 options={[
-                  { value: "new", label: t("conversations.newProject") },
                   ...projects.map((p) => ({ value: p.id, label: p.title, description: p.id })),
+                  { value: "new", label: t("conversations.newProject") },
                 ]}
               />}
               <p className="text-xs leading-relaxed text-muted-foreground">

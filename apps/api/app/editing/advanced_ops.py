@@ -26,10 +26,8 @@ from app.editing.color_grades import (
     normalize_color_grade_fields,
 )
 from app.editing.post_process import (
-    PostProcessPresetId,
     PostProcessStack,
     normalize_post_process_fields,
-    post_process_from_preset,
 )
 from app.editing.edits import AddClip, AddTrack, BindSource, RemoveClip, SetSettings, SetTrackOrder, UpdateClip, UpdateScene
 from app.editing.schemas import (
@@ -1024,7 +1022,9 @@ def _wiggle_base(content: CompositionContent, obj: Any, prop: str) -> float | tu
             return getattr(obj, "blur_px", None) or 0.0
     if prop == "mask.feather":
         name = "feather_px"
-    defaults = {"audio.gain": 1.0, "mask.progress": 1.0, "color_grade.intensity": 1.0}
+    if prop == "audio.pan":
+        return float(getattr(obj, "pan", 0.0) or 0.0)
+    defaults = {"audio.gain": 1.0, "audio.pan": 0.0, "mask.progress": 1.0, "color_grade.intensity": 1.0}
     return getattr(target, name, defaults.get(prop, 0.0))
 
 
@@ -1074,9 +1074,9 @@ def build_animate_object_ops(
     velocity_blur: float | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     obj = clip.object
-    if prop == "audio.gain" and not isinstance(obj, (AudioObject, SpeechObject, VideoObject)):
-        raise ValueError("audio.gain can only animate audio, speech, or video clips.")
-    if prop != "audio.gain" and isinstance(obj, (AudioObject, SpeechObject)):
+    if prop in {"audio.gain", "audio.pan"} and not isinstance(obj, (AudioObject, SpeechObject, VideoObject)):
+        raise ValueError(f"{prop} can only animate audio, speech, or video clips.")
+    if prop not in {"audio.gain", "audio.pan"} and isinstance(obj, (AudioObject, SpeechObject)):
         raise ValueError(f"{prop} cannot animate an audio clip.")
     has_primitive_mask = isinstance(clip.primitives, dict) and clip.primitives.get("mask") is not None
     if prop.startswith("mask.") and getattr(obj, "mask", None) is None and not has_primitive_mask:
@@ -1694,7 +1694,6 @@ def build_set_color_grade_ops(
 def build_set_post_process_ops(
     content: CompositionContent,
     *,
-    preset_id: PostProcessPresetId | None = None,
     clear: bool = False,
     overrides: dict[str, Any] | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
@@ -1702,8 +1701,6 @@ def build_set_post_process_ops(
     clean_overrides = {k: v for k, v in (overrides or {}).items() if v is not None}
     if clear:
         new_post: PostProcessStack | None = None
-    elif preset_id is not None:
-        new_post = post_process_from_preset(preset_id, **clean_overrides)
     else:
         base = content.settings.post_process.model_dump() if content.settings.post_process is not None else {}
         base.update(clean_overrides)

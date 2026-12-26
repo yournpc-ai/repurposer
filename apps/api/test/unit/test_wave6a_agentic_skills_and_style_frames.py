@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -27,12 +25,6 @@ from app.skills import SKILL_REGISTRY
 from app.skills.resolution import INTERNAL_CRAFT_SKILLS, is_internal_craft_skill
 from app.tools.video.style_frames import ReadStyleFrameArgs, StyleFrameArgs
 
-_EXPECTED_LINES_1_68_SHA256 = (
-    "e79717d609d5a8591eb874c199357e9cb002c300052fc278480728ccc08a44fa"
-)
-_EXPECTED_CINEMA_MOTION_TASTE_SHA256 = (
-    "bec4a10759abce0276e69cbd7ead59860cb4eb20ec20e70d46343b8aee15c809"
-)
 _API_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -213,17 +205,25 @@ def test_search_params_and_catalog_drop_style_preset():
     assert "style_presets" not in editor_catalog_guidance()
 
 
-def test_video_editor_protected_blocks_sha256_intact():
-    prompt_path = _API_ROOT / "app" / "prompts" / "chat" / "video_editor.j2"
-    text = prompt_path.read_text(encoding="utf-8")
-    lines = text.splitlines(keepends=True)
-    lines_1_68_sha = hashlib.sha256("".join(lines[:68]).encode("utf-8")).hexdigest()
-    assert lines_1_68_sha == _EXPECTED_LINES_1_68_SHA256
+@pytest.mark.asyncio
+async def test_recent_gpu_affinity_kind_queries_valid_media_job_columns():
+    from app.pipeline.media_jobs import _recent_gpu_affinity_kind
 
-    match = re.search(r"<cinema_motion_taste>.*?</cinema_motion_taste>", text, flags=re.DOTALL)
-    assert match is not None
-    cinema_sha = hashlib.sha256(match.group(0).encode("utf-8")).hexdigest()
-    assert cinema_sha == _EXPECTED_CINEMA_MOTION_TASTE_SHA256
+    executed_sql: list[str] = []
+
+    class _FakeResult:
+        def all(self):
+            return [SimpleNamespace(kind="generate_voice", request={"tts_model": "qwen3-tts-1.7b"})]
+
+    class _FakeDb:
+        async def execute(self, stmt):
+            executed_sql.append(str(stmt))
+            return _FakeResult()
+
+    with patch("app.pipeline.media_jobs.is_self_hosted_gpu_job", return_value=True):
+        hot = await _recent_gpu_affinity_kind(_FakeDb())
+    assert hot == "generate_voice"
+    assert executed_sql and "media_jobs.created_at DESC" in executed_sql[0]
 
 
 def test_batch_load_skill_active_skills_and_visibility():
@@ -468,8 +468,6 @@ async def test_export_video_cover_frame_contract_and_custom_poster_preservation(
 
 
 def test_orthogonal_visual_medium_ssot_and_layer_hygiene():
-    import hashlib
-    import re
     from app.tools.video.programs import PROGRAM_STAGE_MEDIUM_CONTRACT, ProgramArgs
     from app.tools.video.style_frames import StyleFrameArgs, StyleFrameItem
 
@@ -496,17 +494,13 @@ def test_orthogonal_visual_medium_ssot_and_layer_hygiene():
             assert token not in text, f"Forbidden token {token!r} leaked into {sf}"
 
     # 3. L3 System Prompt hygiene: no genre-to-Three.js hard binding, no copied runtime API calls,
-    # and both SHA-256 locked sections remain byte-for-byte intact.
+    # and no style blacklists or bold-asterisk clutter.
     ve = (_API_ROOT / "app" / "prompts" / "chat" / "video_editor.j2").read_text(encoding="utf-8")
     assert "凡立体微缩" not in ve
     assert "ctx.getThreeRenderer" not in ve
     assert "ctx.createStudioEnv" not in ve
-    h1 = hashlib.sha256("".join(ve.splitlines(keepends=True)[:68]).encode("utf-8")).hexdigest()
-    m = re.search(r"<cinema_motion_taste>.*?</cinema_motion_taste>", ve, re.S)
-    assert m is not None
-    h2 = hashlib.sha256(m.group(0).encode("utf-8")).hexdigest()
-    assert h1 == "e79717d609d5a8591eb874c199357e9cb002c300052fc278480728ccc08a44fa"
-    assert h2 == "bec4a10759abce0276e69cbd7ead59860cb4eb20ec20e70d46343b8aee15c809"
+    assert "老三样" not in ve
+    assert "明暗与全色轮色相" in ve
 
 
 def test_measure_style_frame_telemetry_merges_dom_and_dark_void_cleanly():

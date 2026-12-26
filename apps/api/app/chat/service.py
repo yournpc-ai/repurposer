@@ -3080,14 +3080,12 @@ async def upsert_message_feedback(
             "composition_id": str(version_row.composition_id),
             "version_id": str(version_row.id),
             "version_number": version_row.version,
-            "style_preset": ((version_row.settings or {}).get("style") or {}).get("preset_id"),
         }
     elif comp_id_raw or ver_id_raw:
         composition_ref = {
             "composition_id": str(comp_id_raw) if comp_id_raw else None,
             "version_id": str(ver_id_raw) if ver_id_raw else None,
             "version_number": None,
-            "style_preset": None,
         }
 
     opening_intent = (opening.intent or {}) if opening is not None else {}

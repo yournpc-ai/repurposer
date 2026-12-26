@@ -71,7 +71,7 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
         PerceptionTool(
             name="search_music",
             description=(
-                "按风格、情绪、标签、texture_family、voice_friendly 或关键词复用优先检索永久 Music 曲库（含平台与用户自有曲目），自动降权近期其他工程用过的曲目以提升多样性。返回可复用的 music_id（非 Asset ID）、texture_family、voice_friendly 和 sections，可直接传给 insert_audio 的 music_id + start_section/align_section_at，或在 ask_user 的独立 input_kind='music'（slot='music'）问题项中附 audio_ref={kind:'music', id:music_id} 供专属波形试听（严禁混入普通 choice 题）。"
+                "按声学配器、情绪、能量、BPM 区间、texture_family 与 voice_friendly 检索永久纯器乐曲库（含平台策展曲与用户自有曲目），自动降权近期其他工程用过的曲目。返回可复用的 music_id、voice_friendly、4-Stem 分轨状态与段落 sections，可直接传给 insert_audio / arrange_music，或在 ask_user 的独立 input_kind='music'（slot='music'）项中附 audio_ref={kind:'music', id:music_id} 供波形试听（严禁混入普通 choice 题）。"
             ),
             params_model=SearchMusicParams,
             execute=executes.search_music,
@@ -80,7 +80,7 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
         PerceptionTool(
             name="search_voices",
             description=(
-                "按语言、风格预设、音色气质或关键词复用优先检索永久音色库（voices 表与已验证系统音色）。配音或设计新音色前先调用，优先复用已有 voice_id；需要用户试听比较时放在 ask_user 的独立 input_kind='voice'（slot='voice_requirements'）问题项中附 audio_ref={kind:'voice', id:voice_id}（严禁混入普通 choice 题），可并列「设计新音色」等非音频动作选项；没有合适音色可先提音色方向，获准制作或明确单项委托后才可设计音色。"
+                "按语种、性别、语速与纯声线质感检索永久音色样本库（所有音色均走 TTS 合成，按声音听感自由跨题材搭配，优先展示用户自有复刻声纹）。配音前先调用以优先复用已有 voice_id；需要用户试听比较时放在 ask_user 的独立 input_kind='voice'（slot='voice_requirements'）项中附 audio_ref={kind:'voice', id:voice_id}（严禁混入普通 choice 题），并保留「无旁白」等动作项；没有合适音色可先提声音方向，获准制作或明确单项委托后再设计音色。"
             ),
             params_model=SearchVoicesParams,
             execute=executes.search_voices,
@@ -89,7 +89,11 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
         PerceptionTool(
             name="read_web_page",
             description=(
-                "Read any public web page (from search_web or user messages) as clean Markdown text, and optionally set visual=true to attach one read-only viewport screenshot to inspect its layout, palette, typography, charts, or visual craft directly. Strictly read-only: never registers project assets or timeline footage (for a client's product site that needs cutouts or 60fps recordings in the edit, use prepare_video_materials + capture_web)."
+                "Lightweight read-only inspection of any public web page (from search_web, user messages, or discovered site_routes): "
+                "returns clean Markdown text, and optionally set visual=true to attach one quick viewport JPEG so you can check layout, "
+                "palette, charts, or content before deciding what matters. Never creates project assets or timeline footage — if a page's "
+                "visuals, logos, or native media are needed in the film, freeze that URL via prepare_video_materials (and use capture_web "
+                "for transparent cutouts or 60fps interactive recordings)."
             ),
             params_model=ReadWebPageParams,
             execute=executes.read_web_page,
@@ -99,7 +103,10 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
         PerceptionTool(
             name="search_web",
             description=(
-                "Search the live web (via the selected search engine: MiniMax Search or DeepSeek Search) and return ranked titles, URLs, and clean snippets. Strictly read-only—never creates project assets. Use freely whenever real-world facts, up-to-date data, brand/audience context, cultural or visual references, or creative engineering techniques can elevate the film. Follow promising URLs with read_web_page (set visual=true to inspect the rendered page visually)."
+                "Search the live web (via the selected search engine: MiniMax Search or DeepSeek Search) and return ranked titles, "
+                "URLs, and clean snippets. Strictly read-only — never creates project assets. Use freely whenever real-world facts, "
+                "recent launches, community reputation, benchmarks, brand/audience context, or visual references can sharpen the film "
+                "(even when the user already supplied an official website URL). Follow promising URLs with read_web_page or prepare_video_materials."
             ),
             params_model=SearchWebParams,
             execute=executes.search_web,

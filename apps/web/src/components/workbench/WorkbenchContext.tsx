@@ -42,6 +42,7 @@ export type WorkbenchArtifact =
       preferDraft?: boolean
       title?: string
       selectRegion?: boolean
+      autoPlay?: boolean
       seekSeconds?: number
       seekNonce?: number
       startSeconds?: number
@@ -94,6 +95,7 @@ export type WorkbenchOpenTarget =
       outputId?: string
       preferOutput?: boolean
       selectRegion?: boolean
+      autoPlay?: boolean
       title?: string
       startSeconds?: number
       endSeconds?: number
@@ -316,23 +318,7 @@ export function primaryMovies(data: WorkbenchData): MovieArtifact[] {
 
 function pickPrimaryArtifact(data: WorkbenchData | null): WorkbenchArtifact | null {
   if (!data) return null
-  const movie = primaryMovies(data)[0]
-  if (movie) return movie
-  if (data.documents?.length) return null
-  const visualAsset = data.assets.find(
-    (a) =>
-      a.file_url &&
-      (a.type === "image" || a.type === "video" || a.type === "web_page"),
-  )
-  if (visualAsset) {
-    return {
-      key: `asset:${visualAsset.id}`,
-      kind: "asset",
-      assetId: visualAsset.id,
-      title: visualAsset.title ?? undefined,
-    }
-  }
-  return null
+  return primaryMovies(data)[0] ?? null
 }
 
 function followDraft(movie: MovieArtifact, data: WorkbenchData) {
@@ -465,7 +451,10 @@ export function WorkbenchProvider({
   useEffect(() => {
     if (!restored) return
     try {
-      sessionStorage.setItem(paneStorageKey, JSON.stringify({ open: isOpen, artifacts: openArtifacts, active: activeArtifactKey }))
+      const persisted = openArtifacts.map((item) =>
+        item.kind === "movie" && item.autoPlay ? { ...item, autoPlay: undefined } : item,
+      )
+      sessionStorage.setItem(paneStorageKey, JSON.stringify({ open: isOpen, artifacts: persisted, active: activeArtifactKey }))
     } catch { /* Storage is optional in a private browsing session. */ }
   }, [paneStorageKey, restored, isOpen, openArtifacts, activeArtifactKey])
   const [selectedOutputId, setSelectedOutputIdState] = useState<string | null>(
@@ -741,14 +730,14 @@ export function WorkbenchProvider({
         return
       }
       if (target.tab === "player") {
-        const { versionId, outputId, title, startSeconds, endSeconds, selectRegion } = target
+        const { versionId, outputId, title, startSeconds, endSeconds, selectRegion, autoPlay } = target
         if (outputId || versionId) {
-          openArtifact({ kind: "movie", versionId, outputId, title, startSeconds, endSeconds, selectRegion })
+          openArtifact({ kind: "movie", versionId, outputId, title, startSeconds, endSeconds, selectRegion, autoPlay })
           return
         }
         const primary = pickPrimaryArtifact(workbenchRef.current)
         if (primary) {
-          openArtifact(primary)
+          openArtifact(autoPlay && primary.kind === "movie" ? { ...primary, autoPlay: true } : primary)
         } else {
           setIsOpen(true)
         }
@@ -819,9 +808,8 @@ export function WorkbenchProvider({
   }, [])
 
   const toggleWorkbench = useCallback(() => {
-    if (!isOpen) openDefault()
     setIsOpen(prev => !prev)
-  }, [isOpen, openDefault])
+  }, [])
 
   const setActiveTab = useCallback(
     (tab: WorkbenchTab) => {

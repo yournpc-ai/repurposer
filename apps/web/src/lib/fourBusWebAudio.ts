@@ -43,6 +43,7 @@ export interface FourBusWebAudio {
   play(seconds: number): void
   pause(): void
   seek(seconds: number): void
+  setMuted?(muted: boolean): void
   sampleLevels?(): FourBusLevels
   dispose(): Promise<void>
 }
@@ -327,6 +328,8 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
   const buffers = new Map<string, AudioBuffer>()
   const active = new Map<AudioBufferSourceNode, AudioNode[]>()
   let limiter: WaveShaperNode
+  let masterGain: GainNode | undefined
+  let muted = false
   let preparing: Promise<void> | undefined, closing: Promise<void> | undefined
   let playing = false, ready = false
 
@@ -389,8 +392,17 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
       gains.forEach(gain => gain.disconnect())
     }
     active.clear()
-    if (playing) limiter.disconnect()
+    if (playing) {
+      limiter.disconnect()
+      masterGain?.disconnect()
+    }
     playing = false
+  }
+  function setMuted(next: boolean) {
+    muted = Boolean(next)
+    if (masterGain) {
+      masterGain.gain.setValueAtTime(muted ? 0 : 1, ctx.currentTime)
+    }
   }
   function dispose() {
     if (!closing) {
@@ -411,6 +423,8 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
     try {
       const unlocked = ctx.resume()
       limiter = outputLimiter(ctx)
+      masterGain = ctx.createGain()
+      masterGain.gain.value = muted ? 0 : 1
       for (const group of groups) {
         const input = ctx.createGain()
         inputs.set(group.bus, input)
@@ -476,7 +490,13 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
     pause()
     const position = Math.round(seconds * SAMPLE_RATE), now = ctx.currentTime
     try {
-      limiter.connect(ctx.destination)
+      if (masterGain) {
+        masterGain.gain.setValueAtTime(muted ? 0 : 1, now)
+        limiter.connect(masterGain)
+        masterGain.connect(ctx.destination)
+      } else {
+        limiter.connect(ctx.destination)
+      }
       if (masterAnalyser) {
         masterAnalyser.prevRms = 0
         limiter.connect(masterAnalyser.node)
@@ -595,5 +615,5 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
       throw error
     }
   }
-  return { prepare: () => preparing ??= prepare(), play, pause, seek(seconds) { if (playing) play(seconds) }, sampleLevels, dispose }
+  return { prepare: () => preparing ??= prepare(), play, pause, seek(seconds) { if (playing) play(seconds) }, setMuted, sampleLevels, dispose }
 }

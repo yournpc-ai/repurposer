@@ -124,7 +124,7 @@ _SNAKE_TOOL_RE = re.compile(
 _MOTION_ASPECT_MAP: tuple[tuple[frozenset[str], str], ...] = (
     (frozenset({"camera_preset", "scroll_from_y", "scroll_to_y"}), "camera"),
     (frozenset({"callout_steps", "callout", "cursor"}), "callout"),
-    (frozenset({"backdrop_style", "theme", "accent_color", "surface_style", "text_color"}), "style"),
+    (frozenset({"theme", "accent_color", "surface_style", "text_color"}), "style"),
     (frozenset({"items", "bars", "points", "left_items", "right_items", "messages", "steps", "work_steps"}), "content"),
     (frozenset({"headline", "title", "quote", "subheadline", "eyebrow", "brand_name", "tagline", "cta_label", "url_bar"}), "copy"),
     (frozenset({"entrance_duration_s", "highlight_at_s", "reveal_at_s", "highlight_index"}), "timing"),
@@ -259,7 +259,6 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
         detail: dict[str, Any] = {"kind": "style"}
         for attr, key in (
             ("theme", "theme"),
-            ("backdrop_style", "backdrop"),
             ("aspect", "aspect"),
             ("canvas_bg", "canvas_bg"),
             ("accent_color", "accent"),

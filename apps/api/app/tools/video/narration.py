@@ -35,9 +35,10 @@ def narration_synth_config(
     """Complete original-synthesis identity; changes invalidate old originals."""
     from app.providers import voice
 
+    active_model = voice.tts_model()
     config: dict[str, Any] = {
-        "provider": "minimax",
-        "model": voice.tts_model(),
+        "provider": "rookie" if active_model == voice.QWEN_TTS_MODEL else "minimax",
+        "model": active_model,
         "sample_rate": 32000,
         "bitrate": 128000,
         "format": "mp3",
@@ -232,6 +233,7 @@ async def prepare_original_narration(
 ) -> tuple[dict[str, Any], bool]:
     """Resolve the speed-1.0 recording and its sentence timings under one authorization."""
     from app.metering import record_media_usage
+    from app.providers import voice
     from app.providers.voice import VoiceError, synthesize_detailed
     from app.tools.video.narration_store import (
         NarrationOutcomeUnknown,
@@ -317,10 +319,15 @@ async def prepare_original_narration(
             )
             run_usage = result.usage_characters
             active_tts = voice.tts_model()
-            if active_tts == voice.QWEN_TTS_MODEL or (result.trace_id or "").startswith("qwen:"):
+            if (result.trace_id or "").startswith("qwen:"):
                 await record_media_usage({"qwen_tts_pieces": 1.0})
             else:
-                tts_key = "tts_chars_turbo" if active_tts == "speech-2.8-turbo" else "tts_chars_hd"
+                effective_minimax = (
+                    ("speech-2.8-hd" if speech.emotion else voice.DEFAULT_TTS_MODEL)
+                    if active_tts == voice.QWEN_TTS_MODEL
+                    else active_tts
+                )
+                tts_key = "tts_chars_turbo" if effective_minimax == "speech-2.8-turbo" else "tts_chars_hd"
                 await record_media_usage({tts_key: float(run_usage)})
             resolution = {"state": "needs_alignment", "audio": audio, "normalized_text": normalized}
         else:

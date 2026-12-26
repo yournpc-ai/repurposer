@@ -11,8 +11,18 @@ import type { FirstMessageHandoff } from "@/lib/chatAttachments"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import { asCreditsInsufficient } from "@/lib/credits"
 import { streamTurns, TurnRequestError } from "@/lib/chat-stream"
-import { useComposerModels } from "@/lib/composerModels"
-import { useReasoningEffort } from "@/lib/reasoningEffort"
+import {
+  getCachedConversationModel,
+  rememberConversationModel,
+  useComposerModels,
+} from "@/lib/composerModels"
+import {
+  getCachedConversationEffort,
+  parseReasoningEffort,
+  rememberConversationEffort,
+  useReasoningEffort,
+  type ReasoningEffort,
+} from "@/lib/reasoningEffort"
 import { handoffConversationBusy, notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, transferConversationBusy, type MessageFeedbackSummary } from "@/lib/workbench"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
@@ -147,6 +157,12 @@ export function ThreadScreen({
   const { openCreditTopup } = useSettingsDialog()
   const [turns, dispatch] = useReducer(threadReducer, [])
   const [cid, setCid] = useState<string | null>(conversationId ?? null)
+  const [conversationModel, setConversationModel] = useState<string | null>(
+    () => firstMessage?.chatModel ?? getCachedConversationModel(conversationId),
+  )
+  const [conversationEffort, setConversationEffort] = useState<ReasoningEffort | null>(
+    () => firstMessage?.reasoningEffort ?? getCachedConversationEffort(conversationId),
+  )
   const [loading, setLoading] = useState(true)
   const [loadingHistory, setLoadingHistory] = useState(Boolean(conversationId) && !firstMessage)
   const [showSkeleton, setShowSkeleton] = useState(false)
@@ -157,8 +173,43 @@ export function ThreadScreen({
   const [entries, setEntries] = useState<ChatOutputEntry[]>([])
   const [viewing, setViewing] = useState<string | null>(null)
   const [answers, setAnswers] = useState<BriefAnswerItem[]>([])
-  const selection = useComposerModels()
-  const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
+  const handleSelectConversationModel = useCallback(
+    (id: string) => {
+      setConversationModel(id)
+      if (cid) rememberConversationModel(cid, id)
+    },
+    [cid],
+  )
+  const handleSelectConversationEffort = useCallback(
+    (next: ReasoningEffort) => {
+      setConversationEffort(next)
+      if (cid) rememberConversationEffort(cid, next)
+    },
+    [cid],
+  )
+  const selection = useComposerModels({
+    scoped: true,
+    boundModel: conversationModel,
+    onBoundModelChange: handleSelectConversationModel,
+    modelPending: loading && !conversationModel,
+  })
+  const [reasoningEffort, setReasoningEffort] = useReasoningEffort({
+    scoped: true,
+    boundEffort: conversationEffort,
+    onBoundEffortChange: handleSelectConversationEffort,
+  })
+  const selectedModelRef = useRef<string | null>(null)
+  selectedModelRef.current = conversationModel ?? selection.model ?? null
+  const selectedEffortRef = useRef<ReasoningEffort>(reasoningEffort)
+  selectedEffortRef.current = reasoningEffort
+  const prevConversationIdRef = useRef<string | undefined>(conversationId)
+  useEffect(() => {
+    if (prevConversationIdRef.current === conversationId) return
+    prevConversationIdRef.current = conversationId
+    setCid(conversationId ?? null)
+    setConversationModel(firstMessage?.chatModel ?? getCachedConversationModel(conversationId))
+    setConversationEffort(firstMessage?.reasoningEffort ?? getCachedConversationEffort(conversationId))
+  }, [conversationId, firstMessage])
   const live = useRef<AbortController | null>(null)
   const announcedCid = useRef<string | null>(conversationId ?? null)
   const editorRef = useRef<MentionEditorHandle>(null)
@@ -217,6 +268,10 @@ export function ThreadScreen({
     if (stopping.current === frame.turn_id && frame.turn?.status !== "stopped") return
     if (frame.conversation_id) {
       setCid(frame.conversation_id)
+      if (selectedModelRef.current) {
+        rememberConversationModel(frame.conversation_id, selectedModelRef.current)
+      }
+      rememberConversationEffort(frame.conversation_id, selectedEffortRef.current)
       if (isLocalSessionId(frame.conversation_id)) {
         activeLocalSessionRef.current = frame.conversation_id
       }
@@ -238,8 +293,22 @@ export function ThreadScreen({
   const loadHistory = useCallback(async (id: string, signal: AbortSignal) => {
     if (isLocalSessionId(id)) {
       const bridge = desktopBridge()?.agents
-      const rawTurns = (await bridge?.getSessionTurns?.(id)) ?? []
+      const [rawTurns, localSessions] = await Promise.all([
+        bridge?.getSessionTurns?.(id) ?? Promise.resolve([]),
+        bridge?.listSessions?.(projectId).catch(() => []) ?? Promise.resolve([]),
+      ])
       if (signal.aborted) return
+      const matched = localSessions.find((item) => item.id === id)
+      if (matched?.model) {
+        const localModelId =
+          matched.model.startsWith("cli:") || matched.model.startsWith("local:")
+            ? matched.model
+            : matched.providerId
+              ? `cli:${matched.providerId}:${matched.model}`
+              : matched.model
+        rememberConversationModel(id, localModelId)
+        setConversationModel(localModelId)
+      }
       const loaded = rawTurns as unknown as Turn[]
       const tail = loaded.at(-1)
       restored.current = tail?.status === "working" || tail?.status === "streaming_final" ? tail : undefined
@@ -254,6 +323,19 @@ export function ThreadScreen({
     if (!res.ok) throw new Error(res.statusText)
     const snapshot = await res.json()
     if (signal.aborted) return
+    const snapshotModel =
+      typeof snapshot.chat_model === "string" && snapshot.chat_model.trim()
+        ? snapshot.chat_model.trim()
+        : null
+    const snapshotEffort = parseReasoningEffort(snapshot.reasoning_effort)
+    if (snapshotModel) {
+      rememberConversationModel(id, snapshotModel)
+      setConversationModel(snapshotModel)
+    }
+    if (snapshotEffort) {
+      rememberConversationEffort(id, snapshotEffort)
+      setConversationEffort(snapshotEffort)
+    }
     const loaded: Turn[] = snapshot.turns
     // Reattach to the live tail only. Its saved notes and reply prefix
     // were already visible, even though the turn itself hasn't settled.
@@ -264,7 +346,7 @@ export function ThreadScreen({
     )
     dispatch({ type: "history", turns: loaded })
     if (snapshot.context_usage) rememberContextUsage(snapshot.context_usage)
-  }, [])
+  }, [projectId])
 
   useEffect(() => {
     if (!loading || !loadingHistory || Boolean(firstMessage)) {
@@ -572,6 +654,15 @@ export function ThreadScreen({
     const objects = draft.mentions?.flatMap(m =>
       m.type === "runtime_object" ? [m.target, ...(m.additionalTargets ?? [])] : [])
     const targetModel = draft.chatModel ?? selection.model ?? undefined
+    const targetEffort = draft.reasoningEffort ?? reasoningEffort
+    if (targetModel) {
+      setConversationModel(targetModel)
+      if (cid) rememberConversationModel(cid, targetModel)
+    }
+    if (targetEffort) {
+      setConversationEffort(targetEffort)
+      if (cid) rememberConversationEffort(cid, targetEffort)
+    }
     const clientRequestId = crypto.randomUUID()
     const optimisticId = `optimistic:${clientRequestId}`
     const nowMs = Date.now()
@@ -665,7 +756,7 @@ export function ThreadScreen({
   const answer = (body: object) =>
     dock && execute(`/api/v1/chat/messages/${dock.id}/answer`, { ...body, reasoning_effort: reasoningEffort, chat_model: selection.model ?? undefined, media_models: selection.mediaModels ?? undefined })
   const open = (id: string) =>
-    workbench ? workbench.openWorkbench({ tab: "player", outputId: id }) : setViewing(id)
+    workbench ? workbench.openWorkbench({ tab: "player", outputId: id, autoPlay: true }) : setViewing(id)
   const sendTextRef = useRef((text: string, mentions?: ChatMention[]) => void send({ text, mentions }))
   sendTextRef.current = (text: string, mentions?: ChatMention[]) => void send({ text, mentions })
   useEffect(() => {

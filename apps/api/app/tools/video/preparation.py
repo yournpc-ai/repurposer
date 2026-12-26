@@ -273,9 +273,24 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
                 target["recapturable"] = False
             return target
 
+        from app.config import settings
+
+        raw_depth = meta.get("capture_depth")
+        capture_depth = int(raw_depth) if isinstance(raw_depth, int) and raw_depth >= 0 else 0
+        can_explore = capture_depth < settings.web_capture_max_depth
+        site_routes = meta.get("site_routes") if can_explore and isinstance(meta.get("site_routes"), list) else []
+
         resource.update({
             "consumption": "web_object",
             "canonical_url": meta.get("canonical_url"),
+            "capture_depth": capture_depth,
+            "route_budget": {
+                "depth": capture_depth,
+                "max_depth": settings.web_capture_max_depth,
+                "can_explore_subpages": can_explore,
+                "max_subpages_per_origin": settings.web_capture_max_subpages_per_origin,
+            },
+            **({"site_routes": site_routes} if site_routes else {}),
             "capture_plan_digest": meta.get("capture_plan_digest"),
             **(
                 {"css_facts": meta["css_facts"]}
@@ -604,13 +619,29 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
         # Stable within this immutable manifest; source text is resolved by id
         # at authoring time instead of being transcribed by the model.
         line["line_id"] = f"line_{index:04d}"
+    raw_depth = source_meta.get("capture_depth")
+    capture_depth = (
+        int(raw_depth)
+        if isinstance(raw_depth, int) and raw_depth >= 0
+        else (1 if source_meta.get("discovered_from") else 0)
+    )
     manifest: dict[str, Any] = {
         "schema_version": 1,
         "canonical_url": canonical_url,
+        "capture_depth": capture_depth,
         "captured_at": captured_at.isoformat(),
         "views": views,
         "lines": lines,
     }
+    if source_meta.get("parent_asset_id"):
+        manifest["parent_asset_id"] = str(source_meta["parent_asset_id"])
+    from app.config import settings
+    if (
+        capture_depth < settings.web_capture_max_depth
+        and isinstance(source_meta.get("site_routes"), list)
+        and source_meta["site_routes"]
+    ):
+        manifest["site_routes"] = source_meta["site_routes"]
     # Capture completeness is metadata, never a citable product line. Older
     # snapshots legitimately have no fact here; absence must stay unknown.
     if isinstance(research, dict) and isinstance(research.get("body_truncated"), bool):

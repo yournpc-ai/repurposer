@@ -74,13 +74,13 @@ def _member_payload(voice: Voice, *, duration_s: int) -> dict[str, Any]:
 def _topic_label(
     *,
     language: str | None,
-    style_preset: str | None,
+    gender: str | None,
     tone: str | None,
     query: str | None,
 ) -> str:
     parts = [
         part.strip()
-        for part in (query, style_preset, tone, language)
+        for part in (query, gender, tone, language)
         if isinstance(part, str) and part.strip()
     ]
     return " · ".join(parts) if parts else "Voice library"
@@ -91,7 +91,7 @@ async def show_voice_candidate_set(
     *,
     owner_id: UUID,
     language: str | None = None,
-    style_preset: str | None = None,
+    gender: str | None = None,
     tone: str | None = None,
     query: str | None = None,
 ) -> dict[str, Any]:
@@ -102,7 +102,7 @@ async def show_voice_candidate_set(
         db,
         owner_id=owner_id,
         language=language,
-        style_preset=style_preset,
+        gender=gender,
         tone=tone,
         query=query,
         limit=20,
@@ -144,10 +144,10 @@ async def show_voice_candidate_set(
 
     members = playable if playable else fallback[:5]
     topic = _topic_label(
-        language=language, style_preset=style_preset, tone=tone, query=query
+        language=language, gender=gender, tone=tone, query=query
     )
     if not members:
-        if any(v and str(v).strip() for v in (language, style_preset, tone, query)):
+        if any(v and str(v).strip() for v in (language, gender, tone, query)):
             raise VoiceCandidateError(
                 f"no playable Voice library voices match {topic!r}"
             )

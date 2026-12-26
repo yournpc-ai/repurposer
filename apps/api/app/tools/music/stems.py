@@ -1,10 +1,11 @@
-"""Deterministic 0ms 4-stem arrangement engine & vacuum-window audio sculptor.
+"""Deterministic 0ms 4-stem arrangement engine.
 
 Operates on real studio stems (drums, bass, other, vocals) separated by GPU HDemucs
 (~0.35s on RTX 4090) so the AI Director gets:
   - 100% studio-grade recording timbre (zero uncanny valley from diffusion)
   - 0ms exact per-act drum mute/entry, bass groove, climax lift, and solo resolve
-  - 0ms exact vacuum_windows (hard_stop_keep_tail / full_vacuum / lpf_dive)
+Timeline silence/breath pockets (`vacuum_windows`) live non-destructively on
+`AudioObject` and are rendered by the four-bus engine.
 Pure Python + numpy + PyAV (zero GPU required; runs in ~0.2s on CPU).
 """
 
@@ -18,8 +19,6 @@ from typing import Any, Literal
 import av
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from app.editing.schemas import AudioVacuumWindow
 
 SR = 48000
 
@@ -46,7 +45,6 @@ class MusicActSpec(BaseModel):
     drums: float | None = Field(default=None, ge=0.0, le=1.5, allow_inf_nan=False)
     bass: float | None = Field(default=None, ge=0.0, le=1.5, allow_inf_nan=False)
     melodic: float | None = Field(default=None, ge=0.0, le=1.5, allow_inf_nan=False)
-    chords: list[str] | None = Field(default=None, max_length=16)
 
     @model_validator(mode="after")
     def _valid_act(self) -> "MusicActSpec":
@@ -92,33 +90,25 @@ def encode_stereo_48k_wav(pcm: np.ndarray, sr: int = SR) -> bytes:
     return buf.getvalue()
 
 
-def add_warm_room_reverb(pcm: np.ndarray, sr: int = SR, *, wet_gain: float = 0.22) -> np.ndarray:
-    """Add gentle low-passed studio room ambience to dry synthesized beds."""
-    if len(pcm) == 0:
-        return pcm
-    ir_len = int(sr * 0.9)
-    rng = np.random.default_rng(777)
-    t = np.arange(ir_len, dtype=np.float64) / sr
-    decay = np.exp(-t * 5.2)
-    ir_l = rng.standard_normal(ir_len) * decay
-    ir_r = rng.standard_normal(ir_len) * decay
-    alpha = (1.0 / sr) / (1.0 / (2.0 * math.pi * 2200.0) + 1.0 / sr)
-    for arr in (ir_l, ir_r):
-        y = 0.0
-        for i in range(ir_len):
-            y += alpha * (arr[i] - y)
-            arr[i] = y
-    ir_l /= math.sqrt(float(np.sum(ir_l**2)) + 1e-12)
-    ir_r /= math.sqrt(float(np.sum(ir_r**2)) + 1e-12)
-    nfft = 1 << (len(pcm) + ir_len - 1).bit_length()
-    wl = np.fft.irfft(np.fft.rfft(pcm[:, 0], nfft) * np.fft.rfft(ir_l, nfft), nfft)[: len(pcm)]
-    wr = np.fft.irfft(np.fft.rfft(pcm[:, 1], nfft) * np.fft.rfft(ir_r, nfft), nfft)[: len(pcm)]
-    wet = np.stack([wl, wr], axis=1)
-    mix = (1.0 - wet_gain * 0.5) * pcm + wet_gain * wet
-    peak = float(np.max(np.abs(mix)))
-    if peak > 0.90:
-        mix *= 0.90 / peak
-    return mix
+def encode_stereo_48k_mp3(pcm: np.ndarray, sr: int = SR, *, bitrate: int = 256000) -> bytes:
+    """Encode stereo float PCM (T, 2) to 48 kHz stereo 256 kbps MP3 via PyAV."""
+    clipped = np.clip(pcm, -0.99, 0.99)
+    pcm16 = np.rint(clipped * 32767.0).astype(np.int16, copy=False)
+    buf = io.BytesIO()
+    with av.open(buf, mode="w", format="mp3") as container:
+        stream = container.add_stream("mp3", rate=sr, layout="stereo")
+        stream.bit_rate = bitrate
+        chunk_size = 1152 * 16
+        total = pcm16.shape[0]
+        for start in range(0, total, chunk_size):
+            block = np.ascontiguousarray(pcm16[start : start + chunk_size].T)
+            frame = av.AudioFrame.from_ndarray(block, format="s16p", layout="stereo")
+            frame.sample_rate = sr
+            for pkt in stream.encode(frame):
+                container.mux(pkt)
+        for pkt in stream.encode(None):
+            container.mux(pkt)
+    return buf.getvalue()
 
 
 def _piecewise_gain(
@@ -129,132 +119,115 @@ def _piecewise_gain(
     default_gain: float = 1.0,
     xfade_ms: float = 45.0,
 ) -> np.ndarray:
-    env = np.full(n_samples, default_gain, dtype=np.float64)
-    xf = max(1, int(round(sr * xfade_ms / 1000.0)))
+    """Build click-free piecewise stem gain envelope with raised-cosine smoothing on every edge."""
+    target = np.full(n_samples, default_gain, dtype=np.float64)
     ordered = sorted(segments, key=lambda s: s[0])
-    for idx, (s0, s1, g) in enumerate(ordered):
+    for s0, s1, g in ordered:
         i0 = max(0, min(n_samples, int(round(s0 * sr))))
         i1 = max(0, min(n_samples, int(round(s1 * sr))))
-        if i1 <= i0:
+        if i1 > i0:
+            target[i0:i1] = g
+
+    if n_samples < 4:
+        return target
+
+    # Locate every step transition (including act starts, act ends into gaps, and trailing defaults).
+    diff_idx = np.flatnonzero(np.abs(np.diff(target)) > 1e-6) + 1
+    if diff_idx.size == 0:
+        return target
+
+    env = target.copy()
+    max_half = max(1, int(round(sr * xfade_ms / 2000.0)))
+    for pos_i, edge in enumerate(diff_idx):
+        prev_edge = int(diff_idx[pos_i - 1]) if pos_i > 0 else 0
+        next_edge = int(diff_idx[pos_i + 1]) if pos_i + 1 < len(diff_idx) else n_samples
+        left_room = (edge - prev_edge) // 2 if pos_i > 0 else edge
+        right_room = (next_edge - edge) // 2 if pos_i + 1 < len(diff_idx) else (n_samples - edge)
+        half = min(max_half, left_room, right_room)
+        if half <= 1:
             continue
-        prev_g = ordered[idx - 1][2] if idx > 0 else default_gain
-        env[i0:i1] = g
-        if i0 > 0:
-            half = min(xf // 2, i0, i1 - i0)
-            if half > 1:
-                ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, 2 * half)))
-                env[i0 - half : i0 + half] = prev_g + (g - prev_g) * ramp
+        g_left = float(target[edge - 1])
+        g_right = float(target[edge])
+        ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, 2 * half)))
+        env[edge - half : edge + half] = g_left + (g_right - g_left) * ramp
     return env
 
 
-def _one_pole_lp_stereo(x: np.ndarray, sr: int, cutoff_hz: float) -> np.ndarray:
-    alpha = (1.0 / sr) / (1.0 / (2.0 * math.pi * cutoff_hz) + 1.0 / sr)
-    out = np.empty_like(x)
-    y0, y1 = 0.0, 0.0
-    for i in range(len(x)):
-        y0 += alpha * (x[i, 0] - y0)
-        y1 += alpha * (x[i, 1] - y1)
-        out[i, 0] = y0
-        out[i, 1] = y1
-    return out
-
-
-def _apply_vacuum_window_pcm(
-    mix: np.ndarray,
+def _slice_or_tile_stem(
+    arr: np.ndarray,
     sr: int,
-    window: AudioVacuumWindow,
+    *,
+    source_start_s: float = 0.0,
+    target_duration_s: float | None = None,
 ) -> np.ndarray:
-    out = mix.copy()
-    n = len(out)
-    i0 = max(0, min(n, int(round(window.start_s * sr))))
-    i1 = max(i0, min(n, int(round(window.end_s * sr))))
-    if i1 <= i0:
-        return out
-
-    if window.mode == "lpf_dive":
-        xf = max(1, int(round(sr * 0.020)))
-        a0 = max(0, i0 - xf)
-        b1 = min(n, i1 + xf)
-        seg = out[a0:b1]
-        lp = _one_pole_lp_stereo(seg, sr, 240.0) * 0.708  # -3 dB underwater duck
-        mask = np.zeros(len(seg), dtype=np.float64)
-        rel_i0 = i0 - a0
-        rel_i1 = i1 - a0
-        if rel_i0 > 0:
-            mask[:rel_i0] = 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, rel_i0)))
-        mask[rel_i0:rel_i1] = 1.0
-        if len(seg) > rel_i1:
-            mask[rel_i1:] = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, len(seg) - rel_i1)))
-        out[a0:b1] = seg * (1.0 - mask[:, None]) + lp * mask[:, None]
-        return out
-
-    cut_fade = max(1, int(round(sr * 0.012)))
-    up_fade = max(1, int(round(sr * 0.008)))
-
-    tail_buf: np.ndarray | None = None
-    if window.mode == "hard_stop_keep_tail":
-        pre_len = int(round(sr * 0.090))
-        pre_seg = out[max(0, i0 - pre_len) : i0].copy()
-        if len(pre_seg) > 16:
-            tail_ms = float(window.tail_ms)
-            t_len = int(round(sr * max(tail_ms, 80.0) / 1000.0))
-            rng = np.random.default_rng(4090)
-            t = np.arange(t_len, dtype=np.float64) / sr
-            decay = np.exp(-t / (tail_ms / 1000.0 * 0.35))
-            ir_l = rng.standard_normal(t_len) * decay
-            ir_r = rng.standard_normal(t_len) * decay
-            a = (1.0 / sr) / (1.0 / (2.0 * math.pi * 1650.0) + 1.0 / sr)
-            for arr in (ir_l, ir_r):
-                yy = 0.0
-                for k in range(len(arr)):
-                    yy += a * (arr[k] - yy)
-                    arr[k] = yy
-            ir_l /= math.sqrt(float(np.sum(ir_l**2)) + 1e-12)
-            ir_r /= math.sqrt(float(np.sum(ir_r**2)) + 1e-12)
-            nfft = 1 << (len(pre_seg) + t_len - 1).bit_length()
-            wl = np.fft.irfft(np.fft.rfft(pre_seg[:, 0], nfft) * np.fft.rfft(ir_l, nfft), nfft)
-            wr = np.fft.irfft(np.fft.rfft(pre_seg[:, 1], nfft) * np.fft.rfft(ir_r, nfft), nfft)
-            tail_buf = np.stack([wl, wr], axis=1)[len(pre_seg) : len(pre_seg) + t_len] * 0.55
-
-    win_gain = np.ones(n, dtype=np.float64)
-    d0 = max(0, i0 - cut_fade)
-    if i0 > d0:
-        win_gain[d0:i0] = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, i0 - d0)))
-    win_gain[i0:i1] = 0.0
-    u1 = min(n, i1 + up_fade)
-    if u1 > i1:
-        win_gain[i1:u1] = 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, u1 - i1)))
-
-    out *= win_gain[:, None]
-    if tail_buf is not None:
-        end_t = min(i1, i0 + len(tail_buf))
-        seg_t = tail_buf[: end_t - i0].copy()
-        ft = min(len(seg_t), int(round(sr * 0.020)))
-        if ft > 1:
-            seg_t[-ft:] *= np.linspace(1.0, 0.0, ft)[:, None]
-        out[i0:end_t] += seg_t
+    """Slice a stem at source_start_s and seamlessly tile with 150ms crossfade if target_duration_s exceeds length."""
+    if len(arr) == 0:
+        return arr
+    start_idx = max(0, min(len(arr) - 1, int(round(max(0.0, source_start_s) * sr))))
+    seg = arr[start_idx:]
+    if target_duration_s is None or target_duration_s <= 0.0:
+        return seg
+    target_n = max(1, int(round(target_duration_s * sr)))
+    if len(seg) >= target_n:
+        return seg[:target_n]
+    # Seamless zero-head-shift tiling: play [0..xf] intact at sample 0, crossfade [end-xf..end] with [0..xf].
+    xf = min(int(round(0.15 * sr)), len(seg) // 4)
+    if xf < 32 or len(seg) <= 2 * xf:
+        reps = (target_n + len(seg) - 1) // len(seg)
+        return np.tile(seg, (reps, 1))[:target_n]
+    out = np.zeros((target_n, seg.shape[1]), dtype=np.float64)
+    first_n = min(len(seg), target_n)
+    out[:first_n] = seg[:first_n]
+    fade_out = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, xf)))[:, None]
+    fade_in = 1.0 - fade_out
+    stride = len(seg) - xf
+    cursor = stride
+    while cursor < target_n:
+        seam_end = min(cursor + xf, target_n)
+        seam_len = seam_end - cursor
+        out[cursor:seam_end] = out[cursor:seam_end] * fade_out[:seam_len] + seg[:seam_len] * fade_in[:seam_len]
+        body_start = cursor + xf
+        if body_start >= target_n:
+            break
+        body_len = min(len(seg) - xf, target_n - body_start)
+        out[body_start : body_start + body_len] = seg[xf : xf + body_len]
+        cursor += stride
     return out
 
 
-def sculpt_stems_to_wav(
+def _sculpt_stems_pcm(
     stems_bytes: dict[str, bytes],
     acts: list[MusicActSpec],
     *,
-    vacuum_windows: list[AudioVacuumWindow] | None = None,
     mute_vocals: bool = True,
     fade_out_seconds: float = 1.6,
-) -> tuple[bytes, dict[str, Any]]:
-    """Deterministically re-arrange 4 separated stems according to per-act gains and vacuum windows."""
+    source_start_s: float = 0.0,
+    target_duration_s: float | None = None,
+) -> tuple[np.ndarray, dict[str, Any]]:
     decoded = {name: decode_audio_to_stereo_48k(raw) for name, raw in stems_bytes.items() if raw}
     if not decoded:
         raise ValueError("No non-empty audio stems available for arrangement.")
-    n = min(len(arr) for arr in decoded.values())
-    if n <= 0:
+    raw_n = min(len(arr) for arr in decoded.values())
+    if raw_n <= 0:
         raise ValueError("Decoded audio stems are empty.")
-    drums = decoded.get("drums", np.zeros((n, 2), dtype=np.float64))[:n]
-    bass = decoded.get("bass", np.zeros((n, 2), dtype=np.float64))[:n]
-    other = decoded.get("other", np.zeros((n, 2), dtype=np.float64))[:n]
-    vocals = decoded.get("vocals", np.zeros((n, 2), dtype=np.float64))[:n]
+
+    def _prep(name: str) -> np.ndarray:
+        base = decoded.get(name, np.zeros((raw_n, 2), dtype=np.float64))[:raw_n]
+        return _slice_or_tile_stem(
+            base,
+            SR,
+            source_start_s=source_start_s,
+            target_duration_s=target_duration_s,
+        )
+
+    drums = _prep("drums")
+    bass = _prep("bass")
+    other = _prep("other")
+    vocals = _prep("vocals")
+    n = min(len(drums), len(bass), len(other), len(vocals))
+    if n <= 0:
+        raise ValueError("Sliced audio stems are empty.")
+    drums, bass, other, vocals = drums[:n], bass[:n], other[:n], vocals[:n]
     melodic = other if mute_vocals else (other + 0.65 * vocals)
 
     drum_segs: list[tuple[float, float, float]] = []
@@ -278,23 +251,6 @@ def sculpt_stems_to_wav(
             curve = (0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, fade_len)))) ** 1.3
             mix[-fade_len:] *= curve[:, None]
 
-    vacuum_report: list[dict[str, Any]] = []
-    for w in sorted(vacuum_windows or (), key=lambda item: item.start_s):
-        mix = _apply_vacuum_window_pcm(mix, SR, w)
-        i0 = max(0, min(n, int(round(w.start_s * SR))))
-        i1 = max(i0 + 1, min(n, int(round(w.end_s * SR))))
-        pre0 = max(0, i0 - SR)
-        pre_rms = float(np.sqrt(np.mean(mix[pre0:i0] ** 2) + 1e-12)) if i0 > pre0 else 1e-6
-        in_rms = float(np.sqrt(np.mean(mix[i0:i1] ** 2) + 1e-12))
-        vacuum_report.append(
-            {
-                "start_s": round(w.start_s, 3),
-                "end_s": round(w.end_s, 3),
-                "mode": w.mode,
-                "drop_db": round(20.0 * math.log10(max(in_rms, 1e-6) / max(pre_rms, 1e-6)), 1),
-            }
-        )
-
     peak = float(np.max(np.abs(mix)))
     if peak > 0.89:
         mix = mix * (0.89 / peak)
@@ -305,20 +261,66 @@ def sculpt_stems_to_wav(
         a1 = max(a0 + 1, min(n, int(round(act.end_s * SR))))
         rms_db = round(20.0 * math.log10(float(np.sqrt(np.mean(mix[a0:a1] ** 2) + 1e-12))), 1)
         dg, bg, mg = act.resolved_gains()
+        label = act.role or f"act_{idx + 1}"
         act_sections.append(
             {
-                "label": act.role or f"act_{idx + 1}",
+                "label": label,
+                "role": act.role,
                 "start_s": round(act.start_s, 3),
                 "end_s": round(min(act.end_s, n / SR), 3),
                 "rms_db": rms_db,
+                "drums": round(dg, 2),
+                "bass": round(bg, 2),
+                "melodic": round(mg, 2),
                 "stems": {"drums": round(dg, 2), "bass": round(bg, 2), "melodic": round(mg, 2)},
             }
         )
 
-    wav_bytes = encode_stereo_48k_wav(mix, SR)
-    return wav_bytes, {
+    return mix, {
         "duration_seconds": round(n / SR, 3),
         "acts": act_sections,
-        **({"vacuum_windows": vacuum_report} if vacuum_report else {}),
         "mute_vocals": mute_vocals,
     }
+
+
+def sculpt_stems_to_wav(
+    stems_bytes: dict[str, bytes],
+    acts: list[MusicActSpec],
+    *,
+    mute_vocals: bool = True,
+    fade_out_seconds: float = 1.6,
+    source_start_s: float = 0.0,
+    target_duration_s: float | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    """Deterministically re-arrange 4 separated stems into stereo 48 kHz PCM16 WAV bytes."""
+    mix, report = _sculpt_stems_pcm(
+        stems_bytes,
+        acts,
+        mute_vocals=mute_vocals,
+        fade_out_seconds=fade_out_seconds,
+        source_start_s=source_start_s,
+        target_duration_s=target_duration_s,
+    )
+    return encode_stereo_48k_wav(mix, SR), report
+
+
+def sculpt_stems_to_mp3(
+    stems_bytes: dict[str, bytes],
+    acts: list[MusicActSpec],
+    *,
+    mute_vocals: bool = True,
+    fade_out_seconds: float = 1.6,
+    bitrate: int = 256000,
+    source_start_s: float = 0.0,
+    target_duration_s: float | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    """Deterministically re-arrange 4 separated stems into compact 256 kbps 48 kHz stereo MP3 bytes."""
+    mix, report = _sculpt_stems_pcm(
+        stems_bytes,
+        acts,
+        mute_vocals=mute_vocals,
+        fade_out_seconds=fade_out_seconds,
+        source_start_s=source_start_s,
+        target_duration_s=target_duration_s,
+    )
+    return encode_stereo_48k_mp3(mix, SR, bitrate=bitrate), report

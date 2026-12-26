@@ -83,16 +83,26 @@ async def search_voices(
     owner_id: UUID | None,
     pacing: str | None = None,
     language: str | None = None,
-    style_preset: str | None = None,
+    gender: str | None = None,
     tone: str | None = None,
     query: str | None = None,
-    queries=(), categories=(), ids=(),
+    ids=(),
     limit: int = 20,
 ) -> list[Voice]:
-    """Search permanent voices visible to ``owner_id``, ranked reuse-first."""
+    """Search permanent voices visible to ``owner_id``, prioritizing user-owned voices."""
     from app.catalog.audio_search import search_audio
-    return await search_audio(db,Voice,owner_id,query=query,queries=queries,categories=categories,ids=ids,style=style_preset,limit=limit,
-                              language=language,tone=tone,pacing=pacing)
+    return await search_audio(
+        db,
+        Voice,
+        owner_id,
+        query=query,
+        ids=ids,
+        limit=limit,
+        language=language,
+        gender=gender,
+        tone=tone,
+        pacing=pacing,
+    )
 
 
 def _select_curated_stock_voice(
@@ -120,14 +130,14 @@ def _select_curated_stock_voice(
     if primary_lang.startswith("zh"):
         if is_female:
             return "Chinese (Mandarin)_News_Anchor"
-        if any(tok in text for tok in ("energetic", "vox_editorial", "tech", "launch", "现代", "青年", "发布", "活力")):
+        if any(tok in text for tok in ("energetic", "tech", "launch", "现代", "青年", "发布", "活力")):
             return "male-qn-jingying-jingpin"
         return "Chinese (Mandarin)_Male_Announcer"
     if is_female:
-        if any(tok in text for tok in ("british", "bbc", "documentary", "science", "swiss_paper", "editorial", "nature")):
+        if any(tok in text for tok in ("british", "bbc", "documentary", "science", "nature")):
             return "English_Graceful_Lady"
         return "English_CalmWoman"
-    if any(tok in text for tok in ("british", "baritone", "institutional", "institutional_dark", "boardroom", "deep", "authoritative")):
+    if any(tok in text for tok in ("british", "baritone", "boardroom", "deep", "authoritative")):
         return "English_Deep-VoicedGentleman"
     return "English_Trustworthy_Man"
 
@@ -363,10 +373,11 @@ async def create_qwen_cloned_voice(
         preprocess_cloned_voice_sample, audio_bytes, audio_ext
     )
     row_id = uuid4()
-    ref_key = f"voices/{row_id}/reference.wav"
+    voice_dir = f"{storage.library_dir(owner_id, row_id)}"
+    ref_key = f"{voice_dir}/reference.wav"
     preview_ext = "mp3" if preview_mp3 != clean_wav else "wav"
     preview_mime = "audio/mpeg" if preview_ext == "mp3" else "audio/wav"
-    preview_key = f"voices/{row_id}/preview.{preview_ext}"
+    preview_key = f"{voice_dir}/preview.{preview_ext}"
     await storage.save(ref_key, clean_wav, content_type="audio/wav")
     await storage.save(preview_key, preview_mp3, content_type=preview_mime)
 
@@ -403,38 +414,17 @@ async def create_qwen_cloned_voice(
 
 
 async def _resolve_qwen_reference_audio(
-    db: AsyncSession | None,
     resolved_row: Voice | None,
-) -> tuple[bytes, str]:
-    """Load clean reference audio bytes for Qwen3-TTS x-vector cloning."""
-    candidate_key = (
-        (resolved_row.reference_audio_key or resolved_row.preview_audio_key)
-        if resolved_row is not None
-        else None
-    )
-    if not candidate_key and db is not None:
-        # Fallback to platform founder/curated voice when caller passed a bare stock ID.
-        fallback_row = await db.scalar(
-            select(Voice)
-            .where(
-                Voice.scope == "platform",
-                Voice.status == "curated",
-                or_(Voice.reference_audio_key.is_not(None), Voice.preview_audio_key.is_not(None)),
-            )
-            .order_by(
-                (Voice.provider == "rookie").desc(),
-                Voice.is_favorite.desc(),
-                Voice.use_count.desc(),
-            )
-            .limit(1)
-        )
-        if fallback_row is not None:
-            candidate_key = fallback_row.reference_audio_key or fallback_row.preview_audio_key
+) -> tuple[bytes, str] | None:
+    """Load the voice's own reference audio for Qwen3-TTS x-vector cloning.
+
+    Never substitutes another speaker's voiceprint when reference audio is absent.
+    """
+    if resolved_row is None:
+        return None
+    candidate_key = resolved_row.reference_audio_key or resolved_row.preview_audio_key
     if not candidate_key:
-        raise voice_provider.VoiceError(
-            "No reference audio sample is stored for this voice; record a voice sample or switch to MiniMax TTS.",
-            user_key="voice_configuration",
-        )
+        return None
     ref_bytes = await storage.read(candidate_key)
     ext = Path(candidate_key).suffix.lstrip(".").lower() or "mp3"
     return ref_bytes, ext
@@ -461,9 +451,15 @@ async def synthesize_with_voice_resilience(
     elif resolved_row is not None:
         provider_voice_id = resolved_row.provider_voice_id
 
-    use_qwen = (
+    is_rookie_voice = resolved_row is not None and getattr(resolved_row, "provider", None) == "rookie"
+    wants_expressive_emotion = bool(emotion and emotion.strip().lower() not in {"", "neutral"})
+    has_own_reference = bool(
+        resolved_row is not None and (resolved_row.reference_audio_key or resolved_row.preview_audio_key)
+    )
+    use_qwen = is_rookie_voice or (
         voice_provider.tts_model() == voice_provider.QWEN_TTS_MODEL
-        or (resolved_row is not None and getattr(resolved_row, "provider", None) == "rookie")
+        and has_own_reference
+        and not wants_expressive_emotion
     )
     if use_qwen:
         from app.providers.voice_gen import (
@@ -473,7 +469,13 @@ async def synthesize_with_voice_resilience(
             serialize_inline_cues,
         )
 
-        ref_bytes, ref_ext = await _resolve_qwen_reference_audio(db, resolved_row)
+        ref_pair = await _resolve_qwen_reference_audio(resolved_row)
+        if ref_pair is None:
+            raise voice_provider.VoiceError(
+                "No reference audio sample is stored for this voice; record a voice sample or switch to MiniMax TTS.",
+                user_key="voice_configuration",
+            )
+        ref_bytes, ref_ext = ref_pair
         try:
             rendered = await render_voice(
                 text=text,

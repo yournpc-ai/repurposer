@@ -499,9 +499,9 @@ def test_brand_profile_merges_playwright_css_facts_and_style_canvas_bg():
 
     # CompositionStyle with custom light canvas_bg adapts theme, ink, surface, and WCAG contrast
     tokens = resolve_style_tokens(
-        CompositionStyle(preset_id="institutional_dark", canvas_bg="#F8FAFC", accent_color="#0EA5A4")
+        CompositionStyle(canvas_bg="#F8FAFC", accent_color="#0EA5A4")
     )
     assert tokens["theme"] == "light"
     assert tokens["canvas_bg"] == "#F8FAFC"
-    assert tokens["ink"] == "#111820"
+    assert tokens["ink"] == "#111113"
     assert contrast_ratio(tokens["accent_text"], tokens["canvas_bg"]) >= 4.5

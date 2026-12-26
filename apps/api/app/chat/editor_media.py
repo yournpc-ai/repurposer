@@ -1678,18 +1678,74 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
 
 
 async def wait_for_media_result(receipt, *, on_progress=None):
+    from app.models.tables import MediaJob, Project
+    from app.pipeline.media_jobs import (
+        GPU_AUDIO_KINDS,
+        compute_gpu_queue_progress,
+        format_audio_queue_status,
+    )
+
     # No open submission transaction while a worker owns the operation.
+    tick = 0
     while not receipt.intent.get("media_result"):
         await asyncio.sleep(0.5)
+        tick += 1
         async with AsyncSessionLocal() as db:
             prior_content = receipt.content
             prior_status = (receipt.intent or {}).get("media_status")
+            prior_ahead = (receipt.intent or {}).get("queue_ahead")
             receipt = await db.get(Message, receipt.id)
             if receipt is None:
                 raise ValueError("Media receipt unavailable.")
-            next_status = (receipt.intent or {}).get("media_status")
+            intent = receipt.intent or {}
+            next_status = intent.get("media_status")
+            next_ahead = intent.get("queue_ahead")
+            # Refresh live GPU queue position & ETA every ~2s while queued.
+            tool_kind = intent.get("tool")
+            job_id_str = intent.get("media_job")
+            if (
+                not intent.get("media_result")
+                and next_status == "queued"
+                and tool_kind in GPU_AUDIO_KINDS
+                and job_id_str
+                and tick % 4 == 0
+            ):
+                try:
+                    job_row = await db.get(MediaJob, UUID(str(job_id_str)))
+                    if job_row is not None and job_row.status == "queued":
+                        q_meta = await compute_gpu_queue_progress(
+                            db,
+                            job_id=job_row.id,
+                            kind=job_row.kind,
+                            request=job_row.request,
+                            created_at=job_row.created_at,
+                        )
+                        new_ahead = int(q_meta["queue_ahead"])
+                        new_eta = int(q_meta["estimated_wait_seconds"])
+                        if new_ahead != next_ahead:
+                            proj = await db.get(Project, job_row.project_id)
+                            zh = bool(proj and (proj.language or "").startswith("zh"))
+                            receipt.intent = {
+                                **intent,
+                                "queue_ahead": new_ahead,
+                                "queue_position": int(q_meta["queue_position"]),
+                                "estimated_wait_seconds": new_eta,
+                            }
+                            receipt.content = format_audio_queue_status(
+                                kind=job_row.kind,
+                                ahead=new_ahead,
+                                eta_seconds=new_eta,
+                                zh=zh,
+                                gpu=bool(q_meta["gpu"]),
+                            )
+                            await db.commit()
+                            next_ahead = new_ahead
+                except Exception:
+                    pass
             if on_progress and not receipt.intent.get("media_result") and (
-                receipt.content != prior_content or next_status != prior_status
+                receipt.content != prior_content
+                or next_status != prior_status
+                or next_ahead != prior_ahead
             ):
                 await on_progress(receipt)
     return receipt

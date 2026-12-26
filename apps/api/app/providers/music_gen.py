@@ -13,6 +13,7 @@ Routing rule (zero special internal side-doors):
 from __future__ import annotations
 
 import base64
+import json
 import time
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -220,33 +221,26 @@ async def render_music(
     bpm: int = 108,
     keyscale: str = "",
     duration_seconds: float = 30.0,
-    mode: Literal["studio_auto", "harmony_cover"] = "studio_auto",
     seed: int = -1,
     instrumental: bool = True,
     lyrics: str = "[Instrumental]",
-    reference_audio_bytes: bytes | None = None,
-    audio_cover_strength: float = 0.40,
     separate_stems: bool = True,
     audio_format: Literal["mp3", "wav", "flac"] = "mp3",
     stem_format: Literal["mp3", "wav", "flac"] = "mp3",
 ) -> MusicGenResult:
-    """Render music via local GPU sidecar if healthy, else fall back to production API."""
+    """Render studio instrumental music via local GPU sidecar if healthy, else fall back to production API."""
     body: dict[str, Any] = {
         "prompt": prompt,
         "bpm": int(bpm),
         "keyscale": keyscale or "",
         "duration_seconds": float(duration_seconds),
-        "mode": mode,
         "seed": int(seed),
         "instrumental": bool(instrumental),
         "lyrics": lyrics,
-        "audio_cover_strength": float(audio_cover_strength),
         "separate_stems": bool(separate_stems),
         "audio_format": audio_format,
         "stem_format": stem_format,
     }
-    if reference_audio_bytes is not None:
-        body["reference_audio_b64"] = base64.b64encode(reference_audio_bytes).decode("ascii")
 
     if await is_local_music_gen_healthy():
         data = await generate_music_local_only(body)
@@ -255,22 +249,61 @@ async def render_music(
     if prod_music_fallback_configured():
         prod_base = _normalized_url(settings.rookie_prod_music_url)
         token = (settings.rookie_prod_api_key or "").strip()
-        timeout = httpx.Timeout(settings.music_gen_timeout_seconds, connect=15.0)
-        logger.info("music_gen_fallback_to_prod", prod_url=prod_base, mode=mode, duration_seconds=duration_seconds)
+        timeout = httpx.Timeout(max(settings.music_gen_timeout_seconds, 180.0), connect=15.0)
+        logger.info("music_gen_fallback_to_prod", prod_url=prod_base, duration_seconds=duration_seconds)
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/x-ndjson, application/json",
+        }
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
+                if hasattr(client, "stream"):
+                    async with client.stream(
+                        "POST",
+                        f"{prod_base}/api/v1/music/render",
+                        json=body,
+                        headers=headers,
+                    ) as resp:
+                        if resp.status_code != 200:
+                            raw_err = (await resp.aread()).decode("utf-8", errors="replace")
+                            raise MusicGenError(
+                                f"Production music render returned HTTP {resp.status_code}: {raw_err[:400]}"
+                            )
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        if "application/x-ndjson" in ctype:
+                            payload: dict[str, Any] | None = None
+                            async for line in resp.aiter_lines():
+                                stripped = line.strip()
+                                if not stripped:
+                                    continue
+                                msg = json.loads(stripped)
+                                ev = msg.get("event")
+                                if ev == "done" and isinstance(msg.get("data"), dict):
+                                    payload = msg["data"]
+                                    break
+                                if ev == "error":
+                                    raise MusicGenError(
+                                        f"Production music render returned HTTP {msg.get('status') or 502}: {msg.get('detail')}"
+                                    )
+                            if payload is None:
+                                raise MusicGenError("Production music NDJSON stream ended without completion payload")
+                            return _parse_generate_payload(payload, route="prod_api")
+                        raw = await resp.aread()
+                        return _parse_generate_payload(json.loads(raw), route="prod_api")
                 resp = await client.post(
                     f"{prod_base}/api/v1/music/render",
                     json=body,
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers=headers,
                 )
+                if resp.status_code != 200:
+                    raise MusicGenError(
+                        f"Production music render returned HTTP {resp.status_code}: {resp.text[:400]}"
+                    )
+                return _parse_generate_payload(resp.json(), route="prod_api")
+        except MusicGenError:
+            raise
         except httpx.HTTPError as exc:
             raise MusicGenError(f"Production music render transport error: {exc}") from exc
-        if resp.status_code != 200:
-            raise MusicGenError(
-                f"Production music render returned HTTP {resp.status_code}: {resp.text[:400]}"
-            )
-        return _parse_generate_payload(resp.json(), route="prod_api")
 
     raise MusicGenUnavailableError(
         "No music generation GPU backend is reachable locally and ROOKIE_PROD_MUSIC_URL / ROOKIE_PROD_API_KEY is not configured."

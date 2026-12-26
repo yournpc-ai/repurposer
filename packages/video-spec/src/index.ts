@@ -1,9 +1,5 @@
 export {
   transitionKinds,
-  stylePresetIds,
-  backdropStyles,
-  cardTreatments,
-  headlineTreatments,
   textBackgroundModes,
   textTransforms,
   subtitlePresetIds,
@@ -16,7 +12,6 @@ export {
   blendModes,
   maskShapes,
   colorGradePresetIds,
-  postProcessPresetIds,
   surfaceTextureKinds,
   postProcessCaptionScopes,
   colorGradeSchema,
@@ -70,6 +65,6 @@ export { evaluateAnimation, evaluateKeyframes, evaluateProperty } from "./animat
 export type { AnimValue } from "./animation";
 export { deriveTextParts, deriveTextPartFamilies, SEGMENTATION_VERSION, LAYOUT_VERSION } from "./text";
 export type { TextPart, TextPartKind, TextRange } from "./text";
-export { STYLE_PRESETS, resolveStyleTokens } from "./styles";
+export { resolveStyleTokens } from "./styles";
 export { TEXT_STYLE_PRESETS, resolveTextPresetToken } from "./textPresets";
 export type { TextStylePresetId, TextStylePresetToken } from "./textPresets";

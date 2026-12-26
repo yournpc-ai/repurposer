@@ -2,7 +2,7 @@ import { PresetLoading } from "./PresetLoading"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
-import { Copy, MessageSquarePlus, Mic, Pause, Play, Search, Sparkles } from "@/components/ui/icons"
+import { Copy, MessageSquarePlus, Mic, Pause, Play, Search, Sparkles, Trash2 } from "@/components/ui/icons"
 
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
@@ -11,7 +11,7 @@ import { Pagination } from "@/components/ui/pagination-clean"
 import { Select } from "@/components/ui/select-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { VoiceCloneRecorderCard } from "@/components/ui/voice-recorder-clean"
-import { apiFetch } from "@/lib/api"
+import { apiDelete, apiFetch } from "@/lib/api"
 import { usePresetPagination } from "./usePresetPagination"
 import { useOptionalWorkbench } from "./WorkbenchContext"
 
@@ -74,6 +74,7 @@ export default function VoiceLibraryPanel({
   const [duration, setDuration] = useState(0)
   const [statusMessage, setStatusMessage] = useState("")
   const [showRecorder, setShowRecorder] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const blobUrlsRef = useRef<Map<string, string>>(new Map())
@@ -278,9 +279,38 @@ export default function VoiceLibraryPanel({
     )
   }
 
+  async function handleDeleteVoice(row: VoiceLibraryItem) {
+    if (deletingId || row.scope !== "user") return
+    setDeletingId(row.id)
+    try {
+      const res = await apiDelete(`/api/v1/voices/${row.id}`)
+      if (!res.ok) return
+      if (playingId === row.id) stopPlayback()
+      const blobUrl = blobUrlsRef.current.get(row.id)
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl)
+        blobUrlsRef.current.delete(row.id)
+      }
+      setRows((prev) => prev.filter((item) => item.id !== row.id))
+      toast.success(t("voiceLibrary.deletedToast"))
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
   function renderActions(row: VoiceLibraryItem) {
     return (
       <div className="inline-flex items-center justify-end gap-1.5">
+        {row.scope === "user" ? (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={t("voiceLibrary.deleteVoice")}
+            disabled={deletingId !== null}
+            icon={<Trash2 size={13} />}
+            onClick={() => void handleDeleteVoice(row)}
+          />
+        ) : null}
         {!workbench ? (
           <Button
             variant="ghost"
@@ -408,7 +438,7 @@ export default function VoiceLibraryPanel({
                             <span className="truncate font-medium text-foreground">{row.name}</span>
                             <Badge
                               size="sm"
-                              tone={row.source_kind === "minimax_clone" ? "info" : "neutral"}
+                              tone={row.source_kind === "minimax_clone" || row.source_kind === "qwen_clone" ? "info" : "neutral"}
                             >
                               {sourceBadgeLabel(row.source_kind)}
                             </Badge>
@@ -501,7 +531,7 @@ export default function VoiceLibraryPanel({
                         <h3 className="truncate text-sm font-medium text-foreground">
                           {row.name}
                         </h3>
-                        <Badge size="sm" tone={row.source_kind === "minimax_clone" ? "info" : "neutral"}>
+                        <Badge size="sm" tone={row.source_kind === "minimax_clone" || row.source_kind === "qwen_clone" ? "info" : "neutral"}>
                           {sourceBadgeLabel(row.source_kind)}
                         </Badge>
                         {row.gender && (

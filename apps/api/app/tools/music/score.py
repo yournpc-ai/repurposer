@@ -11,14 +11,13 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.editing.schemas import AudioVacuumWindow
 from app.editing.timing import SOURCE_TIMEBASE, quantize_ticks
 from app.tools.music.stems import MusicActSpec
 from app.models.schemas import canonical_json_hash
 
 SCORE_SCHEMA_VERSION = 1
 SYNTH_VERSION = "numpy-electronic-v1"
-MAX_SCORE_SECONDS = 120
+MAX_SCORE_SECONDS = 90
 MAX_SCORE_EVENTS = 2048
 
 
@@ -192,15 +191,15 @@ class GenerateMusicArgs(BaseModel):
         default="auto",
         description="Default 'auto' uses studio ACE-Step 1.5 (9 credits/track, auto 4-stem separation) when configured, or falls back to 0-credit local synthesis. Use 'programmatic' for 0-credit local minimal bed.",
     )
-    mode: Literal["studio_auto", "harmony_cover", "minimal_bed"] = Field(
+    mode: Literal["studio_auto", "minimal_bed"] = Field(
         default="studio_auto",
-        description="'studio_auto' (default: clean studio AI generation + automatic 0.35s 4-stem separation), 'harmony_cover' (chord-guided cover + 4-stem), or 'minimal_bed' (0-credit local warm bed).",
+        description="'studio_auto' (default: clean studio AI generation + automatic 0.35s 4-stem separation) or 'minimal_bed' (0-credit local warm bed).",
     )
     prompt: str | None = Field(
         default=None,
         min_length=3,
         max_length=1200,
-        description="Musical instrumentation, atmosphere, and mix direction (e.g. 'Modern restrained minimalist editorial film score, close-mic felt piano, warm analog bass, crisp dry rimshot, pure instrumental').",
+        description="Musical instrumentation, genre, tempo feel, atmosphere, and mix direction tailored to this film (pure instrumental unless vocals are requested).",
     )
     keyscale: str | None = Field(
         default=None,
@@ -212,16 +211,11 @@ class GenerateMusicArgs(BaseModel):
         max_length=16,
         description="Optional 0ms per-act stem fader choreography aligned to DirectorLedger time windows (e.g. drums=0.0 for voice-first opening, drums=0.95 at reveal drop, drums=0.0 at finale resolve).",
     )
-    vacuum_windows: list[AudioVacuumWindow] | None = Field(
-        default=None,
-        max_length=16,
-        description="Optional 0ms silence/breath pockets carved right before emotional turns ('hard_stop_keep_tail', 'full_vacuum', or 'lpf_dive').",
-    )
     seed: int = Field(default=-1, ge=-1, le=2_000_000_000)
     mood: str | None = Field(
         default=None,
         max_length=50,
-        description="Optional mood label stored on the permanent music library row (e.g. 'editorial-warm', 'tech-pulse').",
+        description="Optional concise mood label stored on the permanent music library row.",
     )
     tags: list[str] = Field(
         default_factory=list,
@@ -236,7 +230,7 @@ class GenerateMusicArgs(BaseModel):
 
 
 class ArrangeMusicArgs(BaseModel):
-    """Deterministically re-arrange any generated or library track via 4-stem faders & 0ms vacuum windows."""
+    """Deterministically re-arrange any generated or library track via 4-stem faders."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -255,18 +249,19 @@ class ArrangeMusicArgs(BaseModel):
     acts: list[MusicActSpec] = Field(
         min_length=1,
         max_length=16,
-        description="Ordered 0ms per-act stem choreography (drums/bass/melodic gains in [0..1.5], or role shorthand: sparse_intro/groove/climax/resolve/silent).",
-    )
-    vacuum_windows: list[AudioVacuumWindow] | None = Field(
-        default=None,
-        max_length=16,
-        description="Optional 0ms breath/silence pockets ('hard_stop_keep_tail', 'full_vacuum', 'lpf_dive').",
+        description="Ordered 0ms per-act stem choreography (drums/bass/melodic gains in [0..1.5], or role shorthand: sparse_intro/groove/climax/resolve/silent). Uses timeline seconds when clip_id is provided (including looped clips), or source-track seconds when arranging a standalone music_id.",
     )
     mute_vocals: bool = Field(
         default=True,
         description="Remove residual vocal stem on instrumental tracks (default true).",
     )
-    fade_out_seconds: float = Field(default=1.6, ge=0.0, le=6.0, allow_inf_nan=False)
+    fade_out_seconds: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=6.0,
+        allow_inf_nan=False,
+        description="Optional baked tail fade-out in seconds (defaults to 1.6s for standalone music_id, or 0.0s when replacing a timeline clip_id so timeline fade_out governs cleanly without double-fading).",
+    )
     title: str | None = Field(default=None, max_length=120)
 
     @model_validator(mode="after")
@@ -312,7 +307,7 @@ def instrumental_score(request: GenerateMusicArgs) -> ScoreSpec:
 
 def _resolve_sections(creative: ScoreSpecDraft, sections: list[ScoreSection]) -> ScoreSpec:
     if sections[-1].end_sample > MAX_SCORE_SECONDS * creative.sample_rate:
-        raise ScoreError("the score exceeds the 120-second synthesis resource budget")
+        raise ScoreError(f"the score exceeds the {MAX_SCORE_SECONDS}-second synthesis resource budget")
     section_ids = {section.scene_id for section in sections}
     for collection in (creative.harmony, creative.events, creative.dynamics, creative.transitions):
         if any(item.scene_id not in section_ids for item in collection):
@@ -696,8 +691,8 @@ def synthesize_commercial_underscore_mp3(
     styles_l = [str(s).strip().lower() for s in (compatible_styles or [])]
     text = f"{prompt} {' '.join(styles_l)}".lower()
 
-    if "swiss_paper" in styles_l or any(
-        k in text for k in ("marimba", "science", "documentary", "swiss", "curious", "uplifting", "strings")
+    if any(
+        k in text for k in ("marimba", "science", "documentary", "curious", "uplifting", "strings")
     ):
         profile = "minimal_doc_pulse"
         texture_family = "curious_pluck"
@@ -714,10 +709,10 @@ def synthesize_commercial_underscore_mp3(
         bass_roots_hz = [87.31, 73.42, 58.27, 65.41]  # F2, D2, Bb1, C2
         pulse_pattern = [(0.0, 1.9, 0.36), (2.0, 1.5, 0.28)]
         rim_steps = (2, 6)
-    elif "vox_editorial" in styles_l or any(
-        k in text for k in ("vox", "upbeat", "groove", "tech_launch", "kinetic", "punchy")
+    elif any(
+        k in text for k in ("upbeat", "groove", "tech_launch", "kinetic", "punchy")
     ):
-        profile = "editorial_sub_groove"
+        profile = "minimal_sub_groove"
         texture_family = "minimal_pulse"
         bpm = 114
         pad_cutoff_hz = 820.0

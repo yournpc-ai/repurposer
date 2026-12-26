@@ -1,6 +1,7 @@
 import { apiFetch, API_URL } from "@/lib/api"
 import type { DirectorScriptBlock } from "@/components/chat/domainTypes"
 import type { SkillOption } from "@/lib/skills"
+import type { CompositionTemplateSummary } from "@/lib/templates"
 
 export type StepPlanStatus = "pending" | "in_progress" | "done" | "skipped" | "failed" | "stopped"
 
@@ -89,7 +90,7 @@ export interface WorkbenchVersion {
   version_id: string
   version: number
   duration_seconds: number
-  style_preset: string | null
+  video_clip_ids?: string[]
   is_head: boolean
   created_at: string | null
 }
@@ -153,6 +154,7 @@ export interface WorkbenchData {
   outputs: WorkbenchOutput[]
   assets: WorkbenchAsset[]
   active_jobs: WorkbenchActiveJob[]
+  templates?: CompositionTemplateSummary[]
   skills: SkillOption[]
 }
 

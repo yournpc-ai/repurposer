@@ -171,7 +171,7 @@ export function buildDesktopCliAddendum(options: {
   const lines: string[] = [
     "## Rookie Desktop Connection",
     'You are connected to Rookie Studio through the "rookie" MCP server.',
-    '- All Rookie Studio tools (`ask_user`, `render_style_frames`, `submit_proposal`, `update_focus`, `update_steps`, `load_skill`, `configure_timeline`, `insert_*`, `preview`, `review_video`, `export_video`, etc.) are connected directly on "rookie" by their exact names.',
+    '- All Rookie Studio tools (`ask_user`, `render_style_frames`, `submit_proposal`, `update_focus`, `update_steps`, `load_skill`, `configure_timeline`, `insert_*`, `preview`, `review_video`, `export_video`, etc.) are connected directly on "rookie" by their exact names. Whenever asking the user to choose or confirm, ALWAYS call Rookie MCP `ask_user` — NEVER call native `ask_question`.',
     '- Desktop local tools are also available on "rookie": `desktop_list_authorized_folders`, `desktop_scan_folder`, `desktop_probe_local_media`, `desktop_extract_local_frames`, `desktop_upload_local_file`, `desktop_list_leads`, and `desktop_notify`.',
   ]
 

@@ -795,12 +795,54 @@ async def test_composer_model_and_effort_are_scoped_to_each_turn(monkeypatch):
     assert minimax.minimax_client.model == flash
 
 
-def test_video_review_client_is_independent_of_chat(monkeypatch):
-    from app.providers.llm import get_llm_client, get_video_review_client, minimax
-    from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
+def test_video_review_client_follows_main_model_and_falls_back_to_minimax(monkeypatch):
+    from uuid import uuid4
 
+    from app.providers.bai import BAIChatClient
+    from app.providers.llm import (
+        get_llm_client,
+        get_video_review_client,
+        get_video_review_router,
+        minimax,
+    )
+    from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
+    from app.providers.llm.gemini import GeminiClient
+    from app.tools.video.agents import video_reviewer
+
+    monkeypatch.setattr(minimax.settings, "review_video_provider", "")
     monkeypatch.setattr(minimax.settings, "llm_provider", "minimax")
+    monkeypatch.setattr(minimax.settings, "minimax_api_key", "mm-key")
+    monkeypatch.setattr(minimax.settings, "bai_api_key", "bai-key")
     monkeypatch.setattr(minimax.settings, "review_video_model", " MiniMax-M4 ")
+
+    # 1. Video-capable main models are followed directly (never hardcoded to MiniMax-M4).
+    with bind_chat_model("MiniMax-M3.1-Flash"):
+        reviewer = get_video_review_client()
+        assert reviewer is get_llm_client()
+        assert reviewer.model == "MiniMax-M3.1-Flash"
+        assert video_reviewer.client.model == "MiniMax-M3.1-Flash"
+        assert video_reviewer.client.capabilities.supports_video_input is True
+
+    with bind_chat_model("gemini-4-neon"):
+        reviewer = get_video_review_client()
+        assert reviewer is get_llm_client()
+        assert isinstance(reviewer._target(), BAIChatClient)
+        assert reviewer.model == "gemini-4-neon"
+        assert reviewer.capabilities.supports_video_input is True
+        assert reviewer.capabilities.understands_video_audio is True
+        assert video_reviewer.client.model == "gemini-4-neon"
+        assert video_reviewer.client.capabilities.understands_video_audio is True
+
+    uid = uuid4()
+    with bind_chat_model("local:gemini:gemini-2.5-pro", user_id=uid):
+        reviewer = get_video_review_client()
+        assert isinstance(reviewer, GeminiClient)
+        assert reviewer.model == "gemini-2.5-pro"
+        assert reviewer.capabilities.understands_video_audio is True
+        assert video_reviewer.client.provider == "gemini"
+        assert video_reviewer.client.model == "gemini-2.5-pro"
+
+    # 2. Main models without native video support fall back to MiniMax.
     with bind_chat_model("DeepSeek-Flash"), bind_reasoning_effort("xhigh"):
         reviewer = get_video_review_client()
         assert isinstance(reviewer, minimax.MiniMaxClient)
@@ -808,11 +850,71 @@ def test_video_review_client_is_independent_of_chat(monkeypatch):
         assert minimax.price_tokens(100, 10, model=reviewer.model) > 0
         assert get_llm_client().model == "DeepSeek-Flash"
         assert get_llm_client().capabilities.supports_video_input is False
+        assert video_reviewer.client.model == "MiniMax-M4"
+
+        # Empty review_video_model disables MiniMax fallback and keeps active model.
         monkeypatch.setattr(minimax.settings, "review_video_model", "  ")
         assert get_video_review_client() is get_llm_client()
-    monkeypatch.setattr(minimax.settings, "review_video_model", "MiniMax-M4")
+        monkeypatch.setattr(minimax.settings, "review_video_model", "MiniMax-M4")
+
+    with bind_chat_model("claude-opus-5.5"):
+        reviewer = get_video_review_client()
+        assert isinstance(reviewer, minimax.MiniMaxClient)
+        assert reviewer.model == "MiniMax-M4"
+        assert video_reviewer.client.provider == "minimax"
+        assert video_reviewer.client.model == "MiniMax-M4"
+
+    with bind_chat_model("local:anthropic:claude-sonnet-4-6", user_id=uid):
+        reviewer = get_video_review_client()
+        assert isinstance(reviewer, minimax.MiniMaxClient)
+        assert reviewer.model == "MiniMax-M4"
+        assert reviewer.api_key == "mm-key"
+
+    with bind_chat_model("local:minimax:DeepSeek-Flash", user_id=uid):
+        reviewer = get_video_review_client()
+        assert isinstance(reviewer, minimax.MiniMaxClient)
+        assert reviewer.model == "MiniMax-M4"
+        assert reviewer.api_key == "__rookie_desktop_local__"
+
+    with bind_chat_model("cli:agy:gemini-4-neon-high", user_id=uid):
+        reviewer = get_video_review_client()
+        assert isinstance(reviewer, minimax.MiniMaxClient)
+        assert reviewer.model == "MiniMax-M4"
+
+    # 3. Non-MiniMax deployment without MINIMAX_API_KEY stays on primary safely.
     monkeypatch.setattr(minimax.settings, "llm_provider", "deepseek")
+    monkeypatch.setattr(minimax.settings, "minimax_api_key", "")
     assert get_video_review_client() is get_llm_client()
+    assert get_video_review_router().provider == "deepseek"
+
+
+@pytest.mark.asyncio
+async def test_video_review_cloud_fallback_suspends_local_byok_binding(monkeypatch):
+    from uuid import uuid4
+
+    from app.providers.llm import get_video_review_router, minimax
+    from app.providers.llm.base import bind_chat_model, current_local_llm
+
+    monkeypatch.setattr(minimax.settings, "review_video_provider", "")
+    monkeypatch.setattr(minimax.settings, "minimax_api_key", "mm-key")
+    monkeypatch.setattr(minimax.settings, "review_video_model", "MiniMax-M4")
+
+    observed_local_during_call: list[object] = []
+
+    async def fake_generate_stream(self, *args, **kwargs):
+        observed_local_during_call.append(current_local_llm())
+        return "ok"
+
+    monkeypatch.setattr(minimax.MiniMaxClient, "generate_stream", fake_generate_stream)
+
+    uid = uuid4()
+    with bind_chat_model("local:anthropic:claude-sonnet-4-6", user_id=uid):
+        assert current_local_llm() is not None
+        out = await get_video_review_router().generate_stream([], object)
+        assert out == "ok"
+        assert observed_local_during_call == [None]
+        assert current_local_llm() is not None
+        assert current_local_llm().provider == "anthropic"
 
 
 def test_deepseek_flash_capabilities_and_multimodal_wire_adaptation(monkeypatch):

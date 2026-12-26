@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.editing.schemas import (
     AdjustmentObject,
+    AudioObject,
     Clip,
     CompositionContent,
     SpeechObject,
@@ -34,7 +35,7 @@ from app.editing.schemas import (
     Track,
 )
 from app.editing.store import content_of, get_video_version, snapshot_facts
-from app.editing.temporal import slice_clip, ticks_to_frames
+from app.editing.temporal import slice_clip, ticks_to_frames, transform_vacuum_windows
 from app.editing.video_spec import CompileError, compile_video_spec
 from app.models.schemas import (
     MediaInput,
@@ -181,6 +182,18 @@ def project_video_scrub(
                     f"clip {clip.clip_id} cannot be cut at this window; choose its complete Clip or isolated Object"
                 ) from exc
             projected.range = local
+            if isinstance(projected.object, AudioObject) and projected.object.vacuum_windows:
+                rate = float(settings.timebase)
+                projected.object = projected.object.model_copy(
+                    update={
+                        "vacuum_windows": transform_vacuum_windows(
+                            projected.object.vacuum_windows,
+                            shift_s=-window.start / rate,
+                            min_s=local.start / rate,
+                            max_s=local.end / rate,
+                        )
+                    }
+                )
             clips.append(projected)
         tracks.append(track.model_copy(update={"clips": clips}, deep=True))
     selected = {clip.clip_id for track in tracks for clip in track.clips}

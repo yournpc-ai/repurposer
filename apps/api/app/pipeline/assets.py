@@ -93,6 +93,8 @@ async def create_web_page_asset_from_url(
     *,
     turn_id: UUID | None = None,
     viewport: dict[str, int] | None = None,
+    capture_depth: int = 0,
+    parent_asset_id: str | None = None,
 ) -> Asset:
     """Persist a user-named URL as a WEB_PAGE asset (网页采集资产化).
 
@@ -111,7 +113,12 @@ async def create_web_page_asset_from_url(
     from app.tools.research.capture import WINDOW_HEIGHT, WINDOW_WIDTH, check_url_policy  # deferred: tool seam
 
     check_url_policy(url)
-    meta: dict[str, Any] = {"capture_url": url}
+    meta: dict[str, Any] = {
+        "capture_url": url,
+        "capture_depth": max(0, int(capture_depth)),
+    }
+    if parent_asset_id:
+        meta["parent_asset_id"] = str(parent_asset_id)
     if turn_id:
         meta["turn_id"] = str(turn_id)
     if viewport is not None:
@@ -177,18 +184,17 @@ async def create_web_page_assets_committed_from_urls(
     *,
     turn_id: UUID | None = None,
     viewport: dict[str, int] | None = None,
+    skipped_out: list[dict[str, str]] | None = None,
 ) -> list[UUID]:
-    """Commit user-named URL assets in their OWN transaction and return the
-    newborn ids (existing captures dedupe to no id).
+    """Commit user-named or route-selected URL assets in their OWN transaction
+    and return the newborn ids (existing captures dedupe to no id).
 
-    The dock-seat storyboard waits for the capture inside the same chat
-    turn. A flush-only row is invisible to both the worker and the settle
-    poll until the turn commits — waiting on it would deadlock the dock.
-    This seat commits just the asset (+ its canvas node, through the
-    singular creation seat) so the queue can claim it while the chat
-    transaction stays open; the caller then re-reads the committed row
-    through its own session.
+    Enforces configurable crawl depth (``web_capture_max_depth``) and per-site
+    subpage budget (``web_capture_max_subpages_per_origin``) so model-selected
+    subpage exploration stays bounded and never drills down indefinitely.
     """
+    from app.chat.readiness import canonical_origin, canonical_url
+    from app.config import settings
     from app.models.database import AsyncSessionLocal  # deferred: worker seat
     from app.tools.research.capture import WINDOW_HEIGHT, WINDOW_WIDTH
 
@@ -197,6 +203,12 @@ async def create_web_page_assets_committed_from_urls(
         if isinstance(raw, dict) and raw.get("width") and raw.get("height"):
             return (int(raw["width"]), int(raw["height"]))
         return (WINDOW_WIDTH, WINDOW_HEIGHT)
+
+    def _asset_depth(meta: dict | None) -> int:
+        raw = (meta or {}).get("capture_depth")
+        if isinstance(raw, int) and raw >= 0:
+            return raw
+        return 1 if (meta or {}).get("discovered_from") else 0
 
     target_vp = (
         (int(viewport["width"]), int(viewport["height"]))
@@ -221,16 +233,49 @@ async def create_web_page_assets_committed_from_urls(
             .all()
         )
         known: dict[str, list[Asset]] = {}
+        existing_origins: set[str] = set()
+        known_depth_by_canon: dict[str, tuple[int, str | None]] = {}
+        root_by_origin: dict[str, tuple[int, str]] = {}
+        route_parent_by_canon: dict[str, tuple[int, str]] = {}
+        subpage_canons_by_origin: dict[str, set[str]] = {}
         for a in rows:
             meta = a.meta or {}
             if meta.get("capture_plan"):
                 continue
-            url = meta.get("capture_url")
-            if url and _meta_viewport(meta) == target_vp:
-                known.setdefault(url, []).append(a)
+            raw_url = meta.get("capture_url")
+            if not raw_url:
+                continue
+            canon = canonical_url(raw_url)
+            if _meta_viewport(meta) == target_vp:
+                known.setdefault(canon, []).append(a)
+            if a.processing_status == AssetStatus.FAILED:
+                continue
+            orig = canonical_origin(raw_url)
+            depth = _asset_depth(meta)
+            parent_id = str(meta.get("parent_asset_id") or meta.get("discovered_from") or "") or None
+            if orig:
+                existing_origins.add(orig)
+                prev_root = root_by_origin.get(orig)
+                if prev_root is None or depth < prev_root[0]:
+                    root_by_origin[orig] = (depth, str(a.id))
+                if depth >= 1:
+                    subpage_canons_by_origin.setdefault(orig, set()).add(canon)
+            prev_known = known_depth_by_canon.get(canon)
+            if prev_known is None or depth < prev_known[0]:
+                known_depth_by_canon[canon] = (depth, parent_id)
+            for route in meta.get("site_routes") or []:
+                route_url = route.get("url") if isinstance(route, dict) else None
+                if not isinstance(route_url, str) or not route_url:
+                    continue
+                route_canon = canonical_url(route_url)
+                prev_parent = route_parent_by_canon.get(route_canon)
+                if prev_parent is None or depth < prev_parent[0]:
+                    route_parent_by_canon[route_canon] = (depth, str(a.id))
+
         created: list[UUID] = []
         for url in wanted:
-            siblings = known.pop(url, [])
+            canon = canonical_url(url)
+            siblings = known.pop(canon, [])
             if any(
                 web_page_capture_known(a.processing_status, a.meta)
                 for a in siblings
@@ -252,9 +297,61 @@ async def create_web_page_assets_committed_from_urls(
                         a.meta = {**(a.meta or {}), "turn_id": str(turn_id)}
                 created.extend(UUID(str(a.id)) for a in siblings)
                 continue
+
+            orig = canonical_origin(url)
+            if canon in known_depth_by_canon:
+                # Viewport re-capture of an already-captured URL keeps its depth & budget.
+                capture_depth, parent_asset_id = known_depth_by_canon[canon]
+            elif not orig or orig not in existing_origins:
+                # First capture(s) for this origin in the project are entry pages (depth 0).
+                capture_depth, parent_asset_id = 0, None
+            else:
+                if canon in route_parent_by_canon:
+                    parent_depth, parent_asset_id = route_parent_by_canon[canon]
+                else:
+                    parent_depth, parent_asset_id = root_by_origin[orig]
+                capture_depth = parent_depth + 1
+                if capture_depth > settings.web_capture_max_depth:
+                    if skipped_out is not None:
+                        skipped_out.append({
+                            "url": url,
+                            "reason": "max_depth_reached",
+                            "error": (
+                                f"capture depth {capture_depth} exceeds configured max depth "
+                                f"({settings.web_capture_max_depth}); use already-captured views "
+                                "or read_web_page for lightweight read-only text"
+                            ),
+                        })
+                    continue
+                origin_subpages = subpage_canons_by_origin.setdefault(orig, set())
+                if (
+                    canon not in origin_subpages
+                    and len(origin_subpages) >= settings.web_capture_max_subpages_per_origin
+                ):
+                    if skipped_out is not None:
+                        skipped_out.append({
+                            "url": url,
+                            "reason": "subpage_budget_reached",
+                            "error": (
+                                f"per-site subpage limit reached "
+                                f"({settings.web_capture_max_subpages_per_origin} subpages for {orig}); "
+                                "use already-captured pages or read_web_page for lightweight read-only text"
+                            ),
+                        })
+                    continue
+                origin_subpages.add(canon)
+
             asset = await create_web_page_asset_from_url(
-                session, project_id, user_id, url, turn_id=turn_id, viewport=viewport
+                session,
+                project_id,
+                user_id,
+                url,
+                turn_id=turn_id,
+                viewport=viewport,
+                capture_depth=capture_depth,
+                parent_asset_id=parent_asset_id,
             )
+            known_depth_by_canon[canon] = (capture_depth, parent_asset_id)
             created.append(UUID(str(asset.id)))
         await session.commit()
     return created

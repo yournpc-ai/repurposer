@@ -21,7 +21,7 @@ from app.editing.sources import register_snapshot
 from app.editing.store import CompositionNotFound, PermissionDenied, apply_composition_edits, content_of, get_video_version
 from app.editing.timing import DEFAULT_TIMEBASE
 from app.models.schemas import canonical_json_hash
-from app.models.tables import Composition, CompositionTemplate, Project, ShowcaseDemo, SourceSnapshot
+from app.models.tables import Composition, CompositionTemplate, Conversation, Project, ShowcaseDemo, SourceSnapshot
 from app.providers import storage
 from app.skills.templatize import (
     COMPOSITION_TEMPLATE_CAPABILITY,
@@ -227,6 +227,7 @@ async def create_template_from_version(
     *,
     owner_id: UUID,
     composition_version_id: UUID,
+    template_id: UUID | None = None,
     name: str | None = None,
     name_zh: str | None = None,
     description: str | None = None,
@@ -234,13 +235,49 @@ async def create_template_from_version(
     slug: str | None = None,
     poster_url: str | None = None,
     preview_video_url: str | None = None,
-    visibility: str = "private",
-    include_public_sample_copy: bool = False,
+    visibility: str | None = None,
+    include_public_sample_copy: bool | None = None,
     duration_sync_slot: str | None = None,
 ) -> CompositionTemplate:
     """Compile, audit, sanitize, and persist a first-class CompositionTemplate from a reviewed CompositionVersion."""
-    if visibility not in {"private", "public"}:
+    clean_slug = slug.strip() if isinstance(slug, str) else None
+    if clean_slug == "":
+        clean_slug = None
+
+    existing: CompositionTemplate | None = None
+    if template_id is not None:
+        existing = await db.get(CompositionTemplate, template_id)
+        if existing is None or existing.owner_id != owner_id:
+            raise HTTPException(404, "Template not found.")
+        if clean_slug and clean_slug != existing.slug:
+            conflict = await db.scalar(
+                select(CompositionTemplate.id).where(
+                    CompositionTemplate.slug == clean_slug,
+                    CompositionTemplate.id != existing.id,
+                )
+            )
+            if conflict is not None:
+                raise HTTPException(409, f"Template slug '{clean_slug}' is already in use.")
+    elif clean_slug:
+        existing = await db.scalar(select(CompositionTemplate).where(CompositionTemplate.slug == clean_slug))
+        if existing is not None and existing.owner_id != owner_id:
+            raise HTTPException(409, f"Template slug '{clean_slug}' is already in use.")
+
+    effective_visibility = visibility if visibility is not None else (existing.visibility if existing is not None else "private")
+    if effective_visibility not in {"private", "public"}:
         raise HTTPException(422, "visibility must be 'private' or 'public'.")
+
+    prev_blueprint = (existing.blueprint or {}) if existing is not None else {}
+    prev_had_sample_copy = any(
+        isinstance(s, dict) and bool(s.get("sample_text"))
+        for s in (prev_blueprint.get("slots") or [])
+    )
+    effective_sample_copy = (
+        include_public_sample_copy
+        if include_public_sample_copy is not None
+        else (prev_had_sample_copy if existing is not None else False)
+    )
+
     try:
         composition, version = await get_video_version(db, owner_id=owner_id, version_id=composition_version_id)
     except (PermissionDenied, CompositionNotFound) as exc:
@@ -275,7 +312,7 @@ async def create_template_from_version(
         editable_dict,
         demo,
         slots,
-        include_public_sample_copy=(include_public_sample_copy and visibility == "public"),
+        include_public_sample_copy=(effective_sample_copy and effective_visibility == "public"),
     )
 
     assets = [
@@ -288,10 +325,20 @@ async def create_template_from_version(
         }
         for p, data in sorted(files.items())
     ]
-    try:
-        resolved_sync_slot = resolve_duration_sync_slot_id(slots, duration_sync_slot)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    resolved_sync_slot: str | None = None
+    if duration_sync_slot is not None:
+        if duration_sync_slot.strip():
+            try:
+                resolved_sync_slot = resolve_duration_sync_slot_id(slots, duration_sync_slot)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        else:
+            resolved_sync_slot = None
+    elif existing is not None and prev_blueprint.get("duration_sync_slot"):
+        try:
+            resolved_sync_slot = resolve_duration_sync_slot_id(slots, str(prev_blueprint["duration_sync_slot"]))
+        except ValueError:
+            resolved_sync_slot = None
 
     blueprint = {
         "format": COMPOSITION_TEMPLATE_CAPABILITY,
@@ -318,12 +365,9 @@ async def create_template_from_version(
     aspect = _aspect_label(int(demo.get("width") or 1920), int(demo.get("height") or 1080))
     content_hash = _template_content_hash(blueprint, demo, template_comp)
 
-    existing = None
-    if slug:
-        existing = await db.scalar(select(CompositionTemplate).where(CompositionTemplate.slug == slug))
     if existing is not None:
-        if existing.owner_id != owner_id:
-            raise HTTPException(409, f"Template slug '{slug}' is already in use.")
+        if clean_slug is not None:
+            existing.slug = clean_slug
         existing.source_composition_id = composition.id
         existing.source_composition_version_id = version.id
         existing.name = name or existing.name
@@ -334,7 +378,7 @@ async def create_template_from_version(
         existing.duration_seconds = duration_s
         existing.poster_url = poster_url if poster_url is not None else existing.poster_url
         existing.preview_video_url = preview_video_url if preview_video_url is not None else existing.preview_video_url
-        existing.visibility = visibility
+        existing.visibility = effective_visibility
         existing.blueprint = blueprint
         existing.demo_video_spec = demo
         existing.template_composition = template_comp
@@ -342,7 +386,7 @@ async def create_template_from_version(
         row = existing
     else:
         row = CompositionTemplate(
-            slug=slug,
+            slug=clean_slug,
             owner_id=owner_id,
             source_composition_id=composition.id,
             source_composition_version_id=version.id,
@@ -354,7 +398,7 @@ async def create_template_from_version(
             duration_seconds=duration_s,
             poster_url=poster_url,
             preview_video_url=preview_video_url,
-            visibility=visibility,
+            visibility=effective_visibility,
             blueprint=blueprint,
             demo_video_spec=demo,
             template_composition=template_comp,
@@ -364,6 +408,55 @@ async def create_template_from_version(
     await db.commit()
     await db.refresh(row)
     return row
+
+
+async def resolve_template_host_links(
+    db: AsyncSession,
+    rows: list[CompositionTemplate],
+    *,
+    owner_id: UUID,
+) -> dict[UUID, tuple[UUID | None, UUID | None]]:
+    """Resolve (source_project_id, source_conversation_id) for owned templates in 2 batched queries."""
+    owned_comp_ids = list({
+        r.source_composition_id
+        for r in rows
+        if r.owner_id == owner_id and r.source_composition_id is not None
+    })
+    if not owned_comp_ids:
+        return {}
+    comp_rows = (
+        await db.execute(
+            select(Composition.id, Composition.origin_project_id).where(
+                Composition.id.in_(owned_comp_ids),
+                Composition.owner_id == owner_id,
+            )
+        )
+    ).all()
+    project_by_comp = {cid: pid for cid, pid in comp_rows if pid is not None}
+    project_ids = list(set(project_by_comp.values()))
+    conv_by_project: dict[UUID, UUID] = {}
+    if project_ids:
+        conv_rows = (
+            await db.execute(
+                select(Conversation.project_id, Conversation.id)
+                .where(
+                    Conversation.project_id.in_(project_ids),
+                    Conversation.user_id == owner_id,
+                )
+                .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
+            )
+        ).all()
+        for pid, conv_id in conv_rows:
+            conv_by_project.setdefault(pid, conv_id)
+
+    result: dict[UUID, tuple[UUID | None, UUID | None]] = {}
+    for r in rows:
+        if r.owner_id != owner_id or r.source_composition_id is None:
+            continue
+        pid = project_by_comp.get(r.source_composition_id)
+        if pid is not None:
+            result[r.id] = (pid, conv_by_project.get(pid))
+    return result
 
 
 async def get_accessible_template(

@@ -4,10 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   __resetComposerModelsCacheForTests,
+  getCachedConversationModel,
+  rememberConversationModel,
   resolveMediaModels,
   useComposerModels,
   type ComposerModelCatalog,
 } from "./composerModels"
+import {
+  __resetReasoningEffortCacheForTests,
+  getCachedConversationEffort,
+  rememberConversationEffort,
+  useReasoningEffort,
+  type ReasoningEffort,
+} from "./reasoningEffort"
 
 const apiFetch = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api", () => ({ apiFetch }))
@@ -49,6 +58,7 @@ const CATALOG: ComposerModelCatalog = {
 
 beforeEach(() => {
   __resetComposerModelsCacheForTests()
+  __resetReasoningEffortCacheForTests()
   delete (window as unknown as { rookieDesktop?: unknown }).rookieDesktop
   localStorage.clear()
   apiFetch.mockReset()
@@ -60,6 +70,7 @@ beforeEach(() => {
 
 afterEach(() => {
   __resetComposerModelsCacheForTests()
+  __resetReasoningEffortCacheForTests()
   delete (window as unknown as { rookieDesktop?: unknown }).rookieDesktop
   localStorage.clear()
 })
@@ -224,5 +235,119 @@ describe("useComposerModels", () => {
     expect(remount.result.current.localModelsLoading).toBe(false)
     expect(remount.result.current.model).toBe("cli:agy:gemini-4-neon-high")
     expect(remount.result.current.localModels).toHaveLength(1)
+  })
+
+  it("isolates scoped conversation models from global localStorage changes and automations sync", async () => {
+    localStorage.setItem("repurposer:chat_model", "gpt-5.2")
+    const syncDefaultModel = vi.fn().mockResolvedValue(undefined)
+    ;(window as unknown as { rookieDesktop?: unknown }).rookieDesktop = {
+      isDesktop: true,
+      models: {
+        listEnabled: vi.fn().mockResolvedValue([
+          {
+            id: "cli:agy:gemini-4-neon-high",
+            kind: "cli",
+            provider: "agy",
+            providerLabel: "Antigravity",
+            model: "gemini-4-neon-high",
+            label: "Gemini Neon",
+          },
+        ]),
+        listCliProviders: vi.fn().mockResolvedValue([]),
+        onChanged: vi.fn(() => () => undefined),
+      },
+      automations: { syncDefaultModel },
+    }
+
+    const onSelectA = vi.fn()
+    const convA = renderHook(
+      ({ boundModel, pending }: { boundModel: string | null; pending?: boolean }) =>
+        useComposerModels({
+          scoped: true,
+          boundModel,
+          onBoundModelChange: onSelectA,
+          modelPending: pending,
+        }),
+      { initialProps: { boundModel: null as string | null, pending: true } },
+    )
+
+    // While history hasn't hydrated yet, scoped hook stays pending and never flashes global gpt-5.2.
+    await waitFor(() => expect(convA.result.current.catalog).not.toBeNull())
+    expect(convA.result.current.modelPending).toBe(true)
+    expect(convA.result.current.model).toBeNull()
+
+    // Hydrate Conversation A with deepseek-v4.1-flash — stays pinned despite global gpt-5.2.
+    convA.rerender({ boundModel: "deepseek-v4.1-flash", pending: false })
+    expect(convA.result.current.modelPending).toBe(false)
+    expect(convA.result.current.model).toBe("deepseek-v4.1-flash")
+
+    // Global HomeComposer changing to claude-opus-5.5 must NOT hijack Conversation A.
+    const home = renderHook(() => useComposerModels())
+    act(() => {
+      home.result.current.selectModel("claude-opus-5.5")
+    })
+    expect(localStorage.getItem("repurposer:chat_model")).toBe("claude-opus-5.5")
+    expect(convA.result.current.model).toBe("deepseek-v4.1-flash")
+
+    // Conversation B bound to Desktop CLI model stays pinned to its own CLI model.
+    const convB = renderHook(() =>
+      useComposerModels({
+        scoped: true,
+        boundModel: "cli:agy:gemini-4-neon-high",
+      }),
+    )
+    expect(convB.result.current.model).toBe("cli:agy:gemini-4-neon-high")
+
+    // Selecting a model inside Conversation A routes to onBoundModelChange and never mutates global storage.
+    act(() => {
+      convA.result.current.selectModel("gemini-4-neon")
+    })
+    expect(onSelectA).toHaveBeenCalledWith("gemini-4-neon")
+    expect(localStorage.getItem("repurposer:chat_model")).toBe("claude-opus-5.5")
+    expect(syncDefaultModel).not.toHaveBeenCalledWith("deepseek-v4.1-flash")
+    expect(syncDefaultModel).not.toHaveBeenCalledWith("cli:agy:gemini-4-neon-high")
+
+    // Warm cache remembers per-conversation model independently.
+    rememberConversationModel("conv-a", "deepseek-v4.1-flash")
+    rememberConversationModel("conv-b", "cli:agy:gemini-4-neon-high")
+    expect(getCachedConversationModel("conv-a")).toBe("deepseek-v4.1-flash")
+    expect(getCachedConversationModel("conv-b")).toBe("cli:agy:gemini-4-neon-high")
+  })
+
+  it("isolates scoped reasoning effort per conversation from global preference", () => {
+    localStorage.setItem("repurposer:reasoning_effort", "max")
+    let convEffort: ReasoningEffort | null = "high"
+    const onChange = vi.fn((next: ReasoningEffort) => {
+      convEffort = next
+    })
+
+    const scopedHook = renderHook(
+      ({ bound }: { bound: ReasoningEffort | null }) =>
+        useReasoningEffort({ scoped: true, boundEffort: bound, onBoundEffortChange: onChange }),
+      { initialProps: { bound: convEffort } },
+    )
+    const globalHook = renderHook(() => useReasoningEffort())
+
+    expect(scopedHook.result.current[0]).toBe("high")
+    expect(globalHook.result.current[0]).toBe("max")
+
+    // Global change does not override scoped conversation effort.
+    act(() => {
+      globalHook.result.current[1]("low")
+    })
+    expect(globalHook.result.current[0]).toBe("low")
+    expect(scopedHook.result.current[0]).toBe("high")
+
+    // Scoped change updates only the conversation callback, not global localStorage.
+    act(() => {
+      scopedHook.result.current[1]("medium")
+    })
+    expect(onChange).toHaveBeenCalledWith("medium")
+    expect(localStorage.getItem("repurposer:reasoning_effort")).toBe("low")
+
+    rememberConversationEffort("conv-a", "high")
+    rememberConversationEffort("conv-b", "xhigh")
+    expect(getCachedConversationEffort("conv-a")).toBe("high")
+    expect(getCachedConversationEffort("conv-b")).toBe("xhigh")
   })
 })

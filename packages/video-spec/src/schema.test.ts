@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveAudioBus, subtitleTrackSchema, videoSpecSchema, videoStyleSchema } from "./schema";
-import { resolveStyleTokens, STYLE_PRESETS } from "./styles";
+import { resolveStyleTokens } from "./styles";
 import { resolveTextPresetToken, TEXT_STYLE_PRESETS } from "./textPresets";
 
-test("all resolved caption presets retain their background mode and ink in the render contract", () => {
-  for (const preset of Object.values(STYLE_PRESETS)) {
-    const { caption_style } = videoStyleSchema.parse(resolveStyleTokens({ preset_id: preset.preset_id }));
-    assert.equal(caption_style.background_mode, preset.caption_style.background_mode);
-    assert.equal(caption_style.color, preset.caption_style.color);
+test("resolved theme styles retain clean caption mode and readable ink in the render contract", () => {
+  for (const theme of ["dark", "light"] as const) {
+    const tokens = videoStyleSchema.parse(resolveStyleTokens({ theme }));
+    assert.equal(tokens.caption_style.background_mode, "box");
+    assert.equal(tokens.theme, theme);
   }
 });
 
@@ -157,7 +157,7 @@ test("caption paint is theme-aware, isolated and unaffected by unrelated presets
   for (const id of ["outline", "yellow_pop", "subtitle_box"] as const) {
     assert.deepEqual(resolveTextPresetToken(id, "light"), resolveTextPresetToken(id, "dark"));
   }
-  assert.equal(resolveStyleTokens({preset_id: "kinetic_anime", canvas_bg: "#FFFFFF"}).caption_style.color, "#FFFFFF");
+  assert.equal(resolveStyleTokens({ theme: "dark", canvas_bg: "#FFFFFF" }).caption_style.color, "#18181B");
 });
 
 test("centered transitions preserve cinematic kinds and default to crossfade", () => {
@@ -194,9 +194,7 @@ test("video-spec accepts optional closed style tokens", () => {
   const styled = videoSpecSchema.parse({
     ...baseSpec(),
     style: {
-      preset_id: "vox_editorial",
       theme: "light",
-      backdrop_style: "editorial_paper",
       canvas_bg: "#F4EFE2",
       surface_bg: "#FFFDF7",
       ink: "#141413",
@@ -206,15 +204,11 @@ test("video-spec accepts optional closed style tokens", () => {
       accent_secondary: "#2563EB",
       accent_ink: "#141413",
       accent_text: "#1D4ED8",
-      card_treatment: "editorial_rule",
-      headline_treatment: "highlight_tape",
-      heading_weight: 900,
-      default_transition: "wipe_reveal",
       caption_style: resolveTextPresetToken("label_strip", "light"),
     },
   });
-  assert.equal(styled.style?.preset_id, "vox_editorial");
-  assert.equal(styled.style?.heading_weight, 900);
+  assert.equal(styled.style?.theme, "light");
+  assert.equal(styled.style?.accent, "#FACC15");
 
   assert.throws(() =>
     videoSpecSchema.parse({

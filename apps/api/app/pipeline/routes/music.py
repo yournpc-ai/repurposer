@@ -10,13 +10,16 @@ Endpoints (prefix ``/api/v1/music``):
 - ``GET "/{ref}"``             UUID → metadata (auth-free, public only).
 """
 
-from typing import Literal
+import asyncio
+import json
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.models.database import AsyncSessionLocal
 from app.platform.billing import (
     CreditsInsufficientError,
     credits_for_cost,
@@ -156,26 +159,38 @@ async def generate_music_endpoint(
     return _to_response(music)
 
 
+MAX_SEPARATE_AUDIO_B64_CHARS = 21_000_000  # ~15 MB decoded
+
+
 class MusicRenderRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=1500)
     bpm: int = Field(default=108, ge=40, le=200)
     keyscale: str = Field(default="", max_length=32)
-    duration_seconds: float = Field(default=30.0, ge=5.0, le=120.0)
-    mode: Literal["studio_auto", "harmony_cover"] = "studio_auto"
+    duration_seconds: float = Field(default=30.0, ge=5.0, le=90.0)
     seed: int = Field(default=-1)
     instrumental: bool = True
     lyrics: str = Field(default="[Instrumental]", max_length=2000)
-    reference_audio_b64: str | None = None
-    audio_cover_strength: float = Field(default=0.40, ge=0.15, le=0.65)
     separate_stems: bool = True
     audio_format: Literal["mp3", "wav", "flac"] = "mp3"
     stem_format: Literal["mp3", "wav", "flac"] = "mp3"
 
 
 class MusicSeparateRequest(BaseModel):
-    audio_b64: str = Field(min_length=16)
+    audio_b64: str = Field(min_length=16, max_length=MAX_SEPARATE_AUDIO_B64_CHARS)
     input_ext: Literal["wav", "mp3", "flac", "m4a", "ogg"] = "wav"
     stem_format: Literal["mp3", "wav", "flac"] = "mp3"
+
+
+async def _release_music_hold(user_id: UUID, render_id: UUID, credits: int) -> None:
+    async with AsyncSessionLocal() as release_db:
+        await settle_media(
+            release_db,
+            user_id=user_id,
+            job_id=render_id,
+            reserved=credits,
+            charged=0,
+        )
+        await release_db.commit()
 
 
 @router.post("/render")
@@ -183,12 +198,14 @@ async def render_music_endpoint(
     data: MusicRenderRequest,
     db: DBDep,
     current_user: User = Depends(get_current_user_required),
+    accept: Annotated[str, Header()] = "",
 ):
     """Production ACE-Step 1.5 music render endpoint with real credit billing.
 
     Authenticated via normal session cookie or personal ``rookie_...`` API key.
     Deducts 9 credits ($0.06 * 1.5) atomically on success and releases the hold
-    on failure. Local dev machines without a GPU automatically call this route.
+    on failure or client disconnect/cancellation. Supports ``Accept: application/x-ndjson``
+    keepalive heartbeats so Cloudflare's 100s HTTP 524 idle timeout never aborts long renders.
     """
     render_id = uuid4()
     credits = await credits_for_cost(db, ACE_STEP_PRICE_USD)
@@ -196,38 +213,94 @@ async def render_music_endpoint(
         await hold_media(db, user_id=current_user.id, job_id=render_id, credits=credits)
         await db.commit()
     except CreditsInsufficientError as exc:
+        await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=str(exc),
+            detail={
+                "code": "credits.insufficient",
+                "balance": exc.balance,
+                "required": exc.required,
+            },
         ) from exc
 
+    payload = data.model_dump(mode="json")
+    wants_ndjson = isinstance(accept, str) and "application/x-ndjson" in accept.lower()
+    if wants_ndjson:
+        user_id = current_user.id
+
+        async def _ndjson_stream():
+            settled = False
+            task = asyncio.create_task(generate_music_local_only(payload))
+            try:
+                yield json.dumps({"event": "started"}) + "\n"
+                while not task.done():
+                    done, _ = await asyncio.wait({task}, timeout=12.0)
+                    if done:
+                        break
+                    yield json.dumps({"event": "heartbeat"}) + "\n"
+                result = await task
+                async with AsyncSessionLocal() as settle_db:
+                    await settle_media(
+                        settle_db,
+                        user_id=user_id,
+                        job_id=render_id,
+                        reserved=credits,
+                        charged=credits,
+                    )
+                    await settle_db.commit()
+                settled = True
+                yield json.dumps(
+                    {
+                        "event": "done",
+                        "data": {**result, "render_id": str(render_id), "charged_credits": credits},
+                    },
+                    ensure_ascii=False,
+                ) + "\n"
+            except MusicGenUnavailableError as exc:
+                yield json.dumps({"event": "error", "status": 503, "detail": str(exc)}) + "\n"
+            except MusicGenError as exc:
+                yield json.dumps({"event": "error", "status": 502, "detail": str(exc)}) + "\n"
+            except Exception as exc:
+                yield json.dumps({"event": "error", "status": 500, "detail": f"Music render failed: {exc}"}) + "\n"
+            finally:
+                if not task.done():
+                    task.cancel()
+                if not settled:
+                    await asyncio.shield(_release_music_hold(user_id, render_id, credits))
+
+        return StreamingResponse(
+            _ndjson_stream(),
+            media_type="application/x-ndjson",
+            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+        )
+
+    settled = False
     try:
-        result = await generate_music_local_only(data.model_dump(mode="json"))
-    except MusicGenUnavailableError as exc:
-        await settle_media(db, user_id=current_user.id, job_id=render_id, reserved=credits, charged=0)
+        result = await generate_music_local_only(payload)
+        await settle_media(db, user_id=current_user.id, job_id=render_id, reserved=credits, charged=credits)
         await db.commit()
+        settled = True
+        return {**result, "render_id": str(render_id), "charged_credits": credits}
+    except MusicGenUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
     except MusicGenError as exc:
-        await settle_media(db, user_id=current_user.id, job_id=render_id, reserved=credits, charged=0)
-        await db.commit()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
         ) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
-        await settle_media(db, user_id=current_user.id, job_id=render_id, reserved=credits, charged=0)
-        await db.commit()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Music render failed: {exc}",
         ) from exc
-
-    await settle_media(db, user_id=current_user.id, job_id=render_id, reserved=credits, charged=credits)
-    await db.commit()
-    return {**result, "render_id": str(render_id), "charged_credits": credits}
+    finally:
+        if not settled:
+            await asyncio.shield(_release_music_hold(current_user.id, render_id, credits))
 
 
 @router.post("/separate")

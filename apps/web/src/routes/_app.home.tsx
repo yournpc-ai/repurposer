@@ -126,18 +126,21 @@ function Home() {
     handlePrefill(handoff.promptKey, handoff.skill ? skillOptionForReference(handoff.skill, skillOptions) : null)
   }, [handlePrefill, handoff, selectDemo, skillOptions, t])
 
-  // Prefill prompt, mention, or saved skill when arriving from /presets or /assets.
+  // Prefill prompt, mention, template, or saved skill when arriving from /presets or /assets.
   const navState = location.state as
     | {
         prefillPrompt?: string
         prefillMention?: ChatMention
         prefillAttachments?: ExistingAssetAttachment[]
+        prefillFiles?: File[]
         prefillSkillVersionId?: string
+        prefillTemplate?: Demo
       }
     | undefined
   const presetPrefill = navState?.prefillPrompt
   const mentionPrefill = navState?.prefillMention
   const skillVersionPrefill = navState?.prefillSkillVersionId
+  const templatePrefill = navState?.prefillTemplate
   const consumedPresetRef = useRef<string | null>(null)
   useEffect(() => {
     if (!presetPrefill || consumedPresetRef.current === presetPrefill) return
@@ -162,6 +165,15 @@ function Home() {
     editor.insertText(" ")
     editor.focus()
   }, [mentionPrefill])
+
+  const consumedTemplateRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!templatePrefill) return
+    const key = templatePrefill.templateId || templatePrefill.slug
+    if (consumedTemplateRef.current === key) return
+    consumedTemplateRef.current = key
+    selectDemo(templatePrefill)
+  }, [templatePrefill, selectDemo])
 
   const consumedSkillRef = useRef<string | null>(null)
   useEffect(() => {
@@ -195,6 +207,7 @@ function Home() {
           <HomeComposer
             reference={referenceDemo ? { demo: referenceDemo, remove: removeReference } : undefined}
             prefillAttachments={navState?.prefillAttachments}
+            prefillFiles={navState?.prefillFiles}
             onFileCountChange={setFileCount}
             prompt={prompt}
             mentions={mentions}

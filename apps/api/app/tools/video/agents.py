@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.agents.base import Agent, AssembleResult
-from app.providers.llm import get_video_review_client
+from app.providers.llm import get_video_review_router
 from app.tools.video.review import ContentReviewAnswer
 
 
@@ -48,7 +48,7 @@ video_reviewer: Agent[ContentReviewAnswer] = Agent(
     schema=ContentReviewAnswer,
     system="你是独立审片导演。从观众视角看片，用实际证据区分交付硬伤与创作建议。只输出有效 JSON。",
     temperature=0.2,
-    client=get_video_review_client(),
+    client=get_video_review_router(),
     assemble=_assemble_review,
     # Never degrade to storyboard-only review and then claim pixels were seen.
     media_text_fallback=False,

@@ -45,7 +45,46 @@ export function writeReasoningEffort(next: ReasoningEffort): void {
   }
 }
 
-export function useReasoningEffort(): [ReasoningEffort, (next: ReasoningEffort) => void] {
+export interface UseReasoningEffortOptions {
+  /** Isolate reasoning effort to this conversation instead of global localStorage. */
+  scoped?: boolean
+  /** Conversation-bound reasoning effort (from history snapshot, warm cache, or firstMessage). */
+  boundEffort?: ReasoningEffort | null
+  /** Called when the user changes reasoning effort in scoped mode. */
+  onBoundEffortChange?: (next: ReasoningEffort) => void
+}
+
+const cachedConversationEfforts = new Map<string, ReasoningEffort>()
+
+export function parseReasoningEffort(value: unknown): ReasoningEffort | null {
+  return isReasoningEffort(value) ? value : null
+}
+
+export function getCachedConversationEffort(
+  conversationId: string | null | undefined,
+): ReasoningEffort | null {
+  if (!conversationId) return null
+  return cachedConversationEfforts.get(conversationId) ?? null
+}
+
+export function rememberConversationEffort(
+  conversationId: string | null | undefined,
+  effort: unknown,
+): void {
+  if (!conversationId || !isReasoningEffort(effort)) return
+  cachedConversationEfforts.set(conversationId, effort)
+}
+
+export function __resetReasoningEffortCacheForTests(): void {
+  cachedConversationEfforts.clear()
+}
+
+export function useReasoningEffort(
+  options?: UseReasoningEffortOptions,
+): [ReasoningEffort, (next: ReasoningEffort) => void] {
+  const scoped = Boolean(options?.scoped)
+  const boundEffort = options?.boundEffort ?? null
+  const onBoundEffortChange = options?.onBoundEffortChange
   const [effort, setEffortState] = useState<ReasoningEffort>(() => readReasoningEffort())
 
   useEffect(() => {
@@ -66,10 +105,17 @@ export function useReasoningEffort(): [ReasoningEffort, (next: ReasoningEffort) 
     }
   }, [])
 
-  const setEffort = useCallback((next: ReasoningEffort) => {
-    setEffortState(next)
-    writeReasoningEffort(next)
-  }, [])
+  const setEffort = useCallback(
+    (next: ReasoningEffort) => {
+      if (scoped) {
+        onBoundEffortChange?.(next)
+        return
+      }
+      setEffortState(next)
+      writeReasoningEffort(next)
+    },
+    [scoped, onBoundEffortChange],
+  )
 
-  return [effort, setEffort]
+  return [scoped ? (boundEffort ?? effort) : effort, setEffort]
 }

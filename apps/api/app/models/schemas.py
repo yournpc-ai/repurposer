@@ -637,8 +637,8 @@ class BriefQuestionItem(BaseModel):
         description=(
             "Question widget variant: 'choice' (default visual/narrative option cards + freeform; MUST NOT contain audio_ref), "
             "'upload' (inline multi-file Dropzone + optional fallback options), "
-            "'music' (dedicated music audition list; only audio_ref.kind='music' plus optional non-audio actions like custom score / no music), "
-            "or 'voice' (dedicated voice audition list; only audio_ref.kind='voice' plus optional non-audio actions like designing a new voice)."
+            "'music' (dedicated music audition list: pick 2-3 contrasting audio_ref.kind='music' tracks alongside non-audio action options such as bespoke custom score / no music — total 3-5 options, never crowding out bespoke score or no music), "
+            "or 'voice' (single unified narration & voice audition list: pick 2-3 contrasting voice samples with audio_ref.kind='voice' alongside an explicit no-narration option — total 3-4 options; the UI automatically appends a native 'use my own voice' recorder option row)."
         ),
     )
     upload: UploadQuestionSpec | None = Field(
@@ -1223,7 +1223,7 @@ class PrepareVideoMaterialsArgs(BaseModel):
     material_urls: list[str] | None = Field(
         default=None,
         max_length=4,
-        description="逐字复制用户提供的新网页 URL，已固定的网页无需重新采集。",
+        description="要抓取并冻结为可剪辑素材的网页 URL 列表：用户提供的入口页（返回视图、原生媒体、CSS 品牌色与同域 site_routes 路由表），或你从 site_routes 中精选的同域核心子页（如核心功能页、Brand assets 页、定价页；服务端按配置限制下钻层级与单站子页预算，已冻结同 URL 无需重抓）。",
     )
     viewport: WebCaptureViewport | None = Field(
         default=None,

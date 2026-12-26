@@ -297,4 +297,77 @@ describe("QuestionDock dedicated audio-item waveform UI", () => {
     expect(screen.getByRole("button", { name: "Retry audio preview" }).getAttribute("data-status")).toBe("error")
     expect(onAnswer).not.toHaveBeenCalled()
   })
+
+  it("renders 'use my own voice' as a native numbered option row (not a floating header bar) and expands recorder inline", () => {
+    const onAnswer = vi.fn()
+    const onFreeform = vi.fn()
+    const { container } = render(
+      <QuestionDock
+        kind="question"
+        question="全片想要纯音乐卡点驱动，还是配一段人声旁白？"
+        inputKind="voice"
+        options={[
+          { id: "none", label: "纯视觉节奏驱动 · 无旁白" },
+          {
+            id: "v1",
+            label: "配旁白 · 沉稳男声",
+            audio: { kind: "voice", id: "v-1", url: "https://cdn.example.com/audio/v1.mp3", duration_seconds: 8 },
+          },
+          {
+            id: "v2",
+            label: "配旁白 · 知性女声",
+            audio: { kind: "voice", id: "v-2", url: "https://cdn.example.com/audio/v2.mp3", duration_seconds: 9 },
+          },
+        ]}
+        onAnswer={onAnswer}
+        onFreeform={onFreeform}
+        answering={false}
+      />,
+    )
+
+    // No floating custom widget above options
+    expect(container.querySelector(".ui-dcc__custom")).toBeNull()
+    expect(screen.queryByText("voiceRecorder.recordInlineTrigger")).toBeNull()
+
+    // Appended as a standard 4th numbered option row
+    const optionRows = screen.getAllByRole("option")
+    expect(optionRows).toHaveLength(4)
+    expect(optionRows[3].textContent).toContain("voiceRecorder.optionTitle")
+
+    // Clicking option #4 expands recorder inline beneath option #4 without calling onAnswer
+    fireEvent.click(optionRows[3])
+    expect(onAnswer).not.toHaveBeenCalled()
+    expect(container.querySelector(".ui-dcc__opt-expand")).not.toBeNull()
+    expect(screen.getByText("voiceRecorder.cloneTitle")).toBeTruthy()
+  })
+
+  it("reuses an LLM-authored 'use my own voice' placeholder option in-place without duplicating a 4th row", () => {
+    const onAnswer = vi.fn()
+    const onFreeform = vi.fn()
+    render(
+      <QuestionDock
+        kind="question"
+        question="选择旁白方案"
+        inputKind="voice"
+        options={[
+          { id: "none", label: "无旁白" },
+          {
+            id: "v1",
+            label: "系统男声",
+            audio: { kind: "voice", id: "v-1", url: "https://cdn.example.com/audio/v1.mp3", duration_seconds: 8 },
+          },
+          { id: "own", label: "用我自己的声音", description: "现场录 10 秒声音" },
+        ]}
+        onAnswer={onAnswer}
+        onFreeform={onFreeform}
+        answering={false}
+      />,
+    )
+
+    const optionRows = screen.getAllByRole("option")
+    expect(optionRows).toHaveLength(3)
+    fireEvent.click(optionRows[2])
+    expect(onAnswer).not.toHaveBeenCalled()
+    expect(screen.getByText("voiceRecorder.cloneTitle")).toBeTruthy()
+  })
 })

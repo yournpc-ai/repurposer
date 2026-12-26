@@ -40,8 +40,16 @@ _staging_reap_task: asyncio.Task[None] | None = None
 
 _job_resume_task: asyncio.Task | None = None
 _media_tasks: set[asyncio.Task] = set()
-_asset_task: asyncio.Task | None = None
+_running_asset_tasks: set[asyncio.Task] = set()
 _running_render_tasks: set[asyncio.Task] = set()
+
+
+def _on_asset_task_done(task: asyncio.Task) -> None:
+    _running_asset_tasks.discard(task)
+    if not task.cancelled():
+        exc = task.exception()
+        if exc is not None:
+            logger.error("asset_task_interrupted", error=str(exc))
 
 
 async def _run_staging_reap() -> None:
@@ -98,16 +106,15 @@ async def _tick() -> bool:
             if await deliver_due_alert(db):
                 did_work = True
 
-    global _asset_task
-    if _asset_task is None or _asset_task.done():
-        if _asset_task is not None and _asset_task.exception():
-            logger.error("asset_task_interrupted", error=str(_asset_task.exception()))
-        _asset_task = None
+    while len(_running_asset_tasks) < settings.asset_concurrency:
         async with AsyncSessionLocal() as db:
             asset = await claim_pending_asset(db)
-        if asset:
-            did_work = True
-            _asset_task = asyncio.create_task(_run_job("asset", asset[0], process_asset(*asset)))
+        if asset is None:
+            break
+        did_work = True
+        task = asyncio.create_task(_run_job("asset", asset[0], process_asset(*asset)))
+        _running_asset_tasks.add(task)
+        task.add_done_callback(_on_asset_task_done)
 
     # Only PENDING alignments are claimed. Expired PROCESSING leases return to PENDING.
     async with AsyncSessionLocal() as db:

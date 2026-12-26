@@ -50,8 +50,11 @@ class Settings(BaseSettings):
     minimax_video_model: Literal["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite"] = "MiniMax-H3"
     minimax_cny_per_usd: float = Field(default=7.2, gt=0)
     minimax_model: str = DEFAULT_CHAT_MODEL
-    review_video_model: str = "MiniMax-M4"  # Empty uses the current chat model.
-    review_video_provider: str = ""  # Optional: "gemini" or "minimax"
+    # Fallback MiniMax model for independent video review when the active chat
+    # model cannot watch video natively (or explicit override via review_video_provider).
+    # Empty disables the MiniMax fallback and keeps the active chat model.
+    review_video_model: str = "MiniMax-M4"
+    review_video_provider: str = ""  # Optional override: "bai", "gemini", or "minimax"
     review_audio_provider: str = ""  # Optional: "gemini" for lightweight parallel audio-only critic
     review_audio_model: str = "gemini-2.5-flash"
     minimax_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "xhigh"
@@ -185,6 +188,7 @@ class Settings(BaseSettings):
     # (NodeBase.retries 0–2). The tick cadence is the backoff — no retry
     # schedule is invented here.
     asset_max_attempts: int = 3
+    asset_concurrency: int = Field(default=4, ge=1, le=16)
     render_max_attempts: int = 3
     # Render execution knobs (MG D4 — engineering parameters, deployment-shaped,
     # so env Settings, NOT the configs table; boundary rule = platform/configs.py
@@ -223,6 +227,13 @@ class Settings(BaseSettings):
     web_capture_max_bytes: int = 60 * 1024 * 1024
     # HTML fetch half's body cap (the grounding manifest's source).
     web_capture_html_max_bytes: int = 2 * 1024 * 1024
+    # Bounded multi-page website exploration: depth 0 is the entry page(s);
+    # depth 1..web_capture_max_depth are model-selected same-origin subpages.
+    # Background regex auto-spawning stays off by default so the model picks
+    # routes explicitly from the entry page's structured `site_routes` table.
+    web_capture_max_depth: int = Field(default=1, ge=0, le=3)
+    web_capture_max_subpages_per_origin: int = Field(default=4, ge=0, le=20)
+    web_capture_auto_discover: bool = False
 
     # Video render service (HTML + CDP, apps/render: spec -> MP4)
     render_url: str = "http://localhost:3001/render"

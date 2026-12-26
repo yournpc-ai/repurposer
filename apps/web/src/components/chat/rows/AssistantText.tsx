@@ -196,11 +196,12 @@ function AssistantLink({ href, children, className, ...rest }: ComponentPropsWit
       <button
         type="button"
         data-workbench-href={href}
-        onClick={() =>
+        onClick={() => {
+          const next = linkTitle ? { ...target, title: linkTitle } : target
           workbench?.openWorkbench(
-            linkTitle ? { ...target, title: linkTitle } : target,
+            next.tab === "player" ? { ...next, autoPlay: true } : next,
           )
-        }
+        }}
         title={t("workbench.openInWorkbench")}
         className={cn(
           "mx-0.5 inline-flex max-w-full cursor-pointer items-center gap-1 rounded px-1 py-0.5 align-baseline text-[0.95em] font-medium leading-[1.35] text-sky-600 transition-colors hover:bg-sky-500/10 hover:text-sky-500 focus-visible:outline-2 focus-visible:outline-ring dark:text-sky-400 dark:hover:bg-sky-400/12 dark:hover:text-sky-300",
@@ -425,7 +426,7 @@ export function AssistantText({
               <OutputDeliveryCard
                 output={output}
                 onOpen={inlineMedia?.onOpenOutput ?? (outputId =>
-                  workbench?.openWorkbench({ tab: "player", outputId, title: seg.alt }))}
+                  workbench?.openWorkbench({ tab: "player", outputId, title: seg.alt, autoPlay: true }))}
               />
             </div>
           )

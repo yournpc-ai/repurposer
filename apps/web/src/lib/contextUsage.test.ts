@@ -20,6 +20,10 @@ describe("formatElapsed", () => {
     expect(formatElapsed(960)).toBe("1s")
     expect(formatElapsed(9_958)).toBe("10s")
     expect(formatElapsed(66_000)).toBe("1m 6s")
+    expect(formatElapsed(0, "zh")).toBe("0秒")
+    expect(formatElapsed(570, "zh")).toBe("0.6秒")
+    expect(formatElapsed(60_000, "zh")).toBe("1分 0秒")
+    expect(formatElapsed(3_660_000, "zh")).toBe("1小时 1分")
   })
 })
 

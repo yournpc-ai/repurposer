@@ -51,10 +51,12 @@ class ReadSkillArgs(_Input):
 
 class SearchMusicArgs(_Input):
     query: str = Field(default="", max_length=200)
-    mood: str | None = Field(default=None, max_length=80)
-    genre: str | None = Field(default=None, max_length=80)
+    voice_friendly: bool | None = None
+    energy: Literal["calm", "medium", "energetic", "dramatic"] | None = None
+    bpm_min: int | None = Field(default=None, gt=0, le=300)
+    bpm_max: int | None = Field(default=None, gt=0, le=300)
     instrumental_only: bool = True
-    limit: int = Field(default=8, ge=1, le=20)
+    limit: int = Field(default=12, ge=1, le=20)
 
 
 class SearchStickersArgs(_Input):
@@ -97,8 +99,8 @@ DESCRIPTIONS: dict[str, str] = {
         "Read the full craft & directing manual (SKILL.md) for one Rookie skill ID. Zero credits."
     ),
     SEARCH_MUSIC: (
-        "Search Rookie's curated music catalog by query, mood, or genre. Returns track IDs, BPM, "
-        "moods, durations, and temporary audio URLs for timeline audio tracks. Zero credits."
+        "Search Rookie's permanent pure-instrumental music catalog by acoustic query, voice_friendly, "
+        "energy, or BPM range. Returns music_id, BPM, energy, voice_friendly, stem status, and audio URLs. Zero credits."
     ),
     SEARCH_STICKERS: (
         "Search Rookie's sticker library and return metadata plus a numbered visual contact sheet "
@@ -241,24 +243,28 @@ async def search_music_catalog(db, owner: UUID, args: SearchMusicArgs) -> dict[s
         db,
         Music,
         owner,
-        query=args.query,
-        style=None,
+        query=args.query or None,
         limit=args.limit,
-        mood=args.mood,
-        genre=args.genre,
+        energy=args.energy,
+        bpm_min=args.bpm_min,
+        bpm_max=args.bpm_max,
+        voice_friendly=args.voice_friendly,
         instrumental_only=args.instrumental_only,
     )
     items: list[dict[str, Any]] = []
     for track in tracks:
+        meta = track.meta if isinstance(track.meta, dict) else {}
         url = storage.public_url(track.file_path) if getattr(track, "file_path", None) else None
         items.append(
             {
                 "music_id": str(track.id),
                 "title": track.title,
-                "mood": track.mood,
-                "genre": track.genre,
+                "summary": track.summary,
                 "bpm": track.bpm,
                 "energy": track.energy,
+                "voice_friendly": meta.get("voice_friendly"),
+                "texture_family": meta.get("texture_family"),
+                "has_stems": bool(isinstance(meta.get("stems"), dict) and meta["stems"]),
                 "duration_seconds": track.duration_seconds,
                 "instrumental": bool(track.instrumental),
                 "audio_url": url,

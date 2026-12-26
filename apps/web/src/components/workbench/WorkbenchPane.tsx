@@ -2,6 +2,7 @@
 
 import { streamdownPlugins } from "@/lib/streamdownMermaid"
 import { OutputShareAction } from "./OutputShareDialog"
+import { PublishTemplateAction } from "./PublishTemplateDialog"
 import { StyleFrames } from "@/components/chat/video/StyleFrames"
 import type { RegisteredMarkdownDocument } from "./WorkbenchContext"
 import { CommunityLeadsPane } from "./CommunityLeadsPane"
@@ -12,6 +13,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -84,7 +86,6 @@ import {
   isPreviewableAsset,
   UniversalAssetView,
 } from "./FilePreviewers"
-import type { FourBusLevels } from "@/lib/fourBusWebAudio"
 import {
   buildTimelineTargetMention,
   extractSemanticTimeline,
@@ -93,9 +94,13 @@ import {
 } from "@/lib/semanticTimeline"
 import { LiveRuntimeIframePlayer } from "./LiveRuntimeIframePlayer"
 import { formatCitationTimestamp, MediaTransportBar } from "./MediaTransportBar"
-import { AnnotateHintPill, RegionNotePopover } from "./RegionNotePopover"
+import { AnnotateHintPill, RegionNotePopover, type ViewportAnchorRect } from "./RegionNotePopover"
 import {
+  formatPendingTargetMeta,
+  HumanScriptPanel,
+  RhythmXRayStrip,
   SemanticTimelineDrawer,
+  type TimelinePendingAnnotation,
   type TimelineSelectedRange,
 } from "./SemanticTimelineDrawer"
 import {
@@ -121,6 +126,7 @@ const SoundLabPanel = lazy(() => import("./SoundLabPanel"))
 const WIDTH_STORAGE_KEY = "repurposer-workbench-width"
 const MIN_WIDTH = 360
 const ANNOTATE_TOUR_SEEN_KEY = "repurposer-workbench-annotate-tour"
+const EXPANDED_TOUR_SEEN_KEY = "repurposer-workbench-expanded-tour"
 const ANNOTATE_TOUR_STEPS: TourStepDef[] = [
   {
     target: '[data-tour="workbench-annotate"]',
@@ -129,8 +135,39 @@ const ANNOTATE_TOUR_STEPS: TourStepDef[] = [
     side: "top",
     align: "end",
   },
+  {
+    target: '[data-tour="workbench-timeline-expand"]',
+    titleKey: "workbench.tour.detailsTitle",
+    descKey: "workbench.tour.detailsDesc",
+    side: "top",
+    align: "end",
+  },
+  {
+    target: '[data-tour="workbench-save-template"]',
+    titleKey: "workbench.tour.templateTitle",
+    descKey: "workbench.tour.templateDesc",
+    side: "bottom",
+    align: "end",
+  },
+]
+const EXPANDED_TOUR_STEPS: TourStepDef[] = [
+  {
+    target: '[data-tour="workbench-expanded-script"]',
+    titleKey: "workbench.tour.expandedTitle",
+    descKey: "workbench.tour.expandedDesc",
+    side: "right",
+    align: "start",
+  },
+  {
+    target: '[data-tour="workbench-expanded-rhythm"]',
+    titleKey: "workbench.tour.expandedRhythmTitle",
+    descKey: "workbench.tour.expandedRhythmDesc",
+    side: "top",
+    align: "center",
+  },
 ]
 const ANNOTATE_TOUR_VERSION = tourVersionOf(ANNOTATE_TOUR_STEPS, enLocale.workbench.tour)
+const EXPANDED_TOUR_VERSION = tourVersionOf(EXPANDED_TOUR_STEPS, enLocale.workbench.tour)
 
 function resolveOutputPosterUrl(
   output: WorkbenchOutput | undefined,
@@ -184,8 +221,10 @@ interface MovieStageTransport {
 interface MovieStageProps {
   seekSeconds?: number
   seekNonce: number
+  autoPlay?: boolean
   annotateTriggerNonce?: number
   annotateTourId?: string
+  timelineTourId?: string
   timelineExpanded?: boolean
   onToggleTimeline?: () => void
   transportRef?: MutableRefObject<MovieStageTransport | null>
@@ -193,7 +232,6 @@ interface MovieStageProps {
   onDurationChange: (seconds: number) => void
   onPlayingChange: (playing: boolean) => void
   onAspectChange?: (aspect: number) => void
-  onAudioLevels?: (levels: FourBusLevels | null) => void
   onCiteTime: (seconds: number) => void
   onCiteRange: (startSeconds: number, endSeconds: number) => void
 }
@@ -210,8 +248,10 @@ function Mp4MovieStage({
   cutMarkers,
   seekSeconds,
   seekNonce,
+  autoPlay,
   annotateTriggerNonce,
   annotateTourId,
+  timelineTourId,
   timelineExpanded,
   onToggleTimeline,
   transportRef,
@@ -235,6 +275,7 @@ function Mp4MovieStage({
   const { t } = useTranslation()
   const { citeMention, sendChatMessage } = useWorkbench()
   const videoRef = useRef<HTMLVideoElement>(null)
+  const frameContainerRef = useRef<HTMLDivElement>(null)
   const posterUrl = resolveOutputPosterUrl(output)
   const [corsFallback, setCorsFallback] = useState(false)
   const [muted, setMuted] = useState(false)
@@ -257,11 +298,33 @@ function Mp4MovieStage({
 
   // Source changes resume the playhead. Only a fresh command should replay a previous seek.
   const [initialSeekNonce] = useState(seekNonce)
+  const pendingAutoPlayRef = useRef(Boolean(autoPlay && !selectRegion))
+  const lastAutoPlayNonceRef = useRef<number | null>(autoPlay && !selectRegion ? seekNonce : null)
+
+  const attemptPlay = useCallback(() => {
+    const el = videoRef.current
+    if (!el) return
+    const p = el.play?.()
+    if (p && typeof p.catch === "function") {
+      void p.catch(() => onPlayingChange(false))
+    }
+  }, [onPlayingChange])
+
+  const restoreInitialTime = useEffectEvent(() => {
+    const el = videoRef.current
+    if (el && currentTime > 0 && el.currentTime === 0) {
+      el.currentTime = currentTime
+    }
+  })
+  useLayoutEffect(() => {
+    restoreInitialTime()
+  }, [videoUrl, corsFallback])
+
   const resumePlayback = useEffectEvent(() => {
     const el = videoRef.current
     if (!el) return
     if (currentTime > 0) el.currentTime = currentTime
-    if (isPlaying) void el.play().catch(() => onPlayingChange(false))
+    if (isPlaying || pendingAutoPlayRef.current) attemptPlay()
   })
   useEffect(() => {
     resumePlayback()
@@ -277,12 +340,18 @@ function Mp4MovieStage({
     if (selectRegion && !el.paused) el.pause()
     setAnnotating(Boolean(selectRegion))
     setRegion(null)
-  }, [seekSeconds, seekNonce, initialSeekNonce, selectRegion, onTimeChange])
+    if (autoPlay && !selectRegion && lastAutoPlayNonceRef.current !== seekNonce) {
+      lastAutoPlayNonceRef.current = seekNonce
+      pendingAutoPlayRef.current = true
+      attemptPlay()
+    }
+  }, [seekSeconds, seekNonce, initialSeekNonce, selectRegion, autoPlay, onTimeChange, attemptPlay])
 
   useEffect(() => {
     if (!annotating && !region) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (document.querySelector(".ui-vr-pill")) return
         setAnnotating(false)
         setRegion(null)
       }
@@ -377,6 +446,7 @@ function Mp4MovieStage({
           style={{ containerType: "size" }}
         >
           <div
+            ref={frameContainerRef}
             className="relative shrink-0"
             style={{
               width: `min(100cqw, ${100 * aspect}cqh)`,
@@ -402,8 +472,21 @@ function Mp4MovieStage({
                     setAspect(nextAspect)
                     onAspectChange?.(nextAspect)
                   }
+                  if (pendingAutoPlayRef.current) {
+                    pendingAutoPlayRef.current = false
+                    attemptPlay()
+                  }
                 }}
-                onPlay={() => onPlayingChange(true)}
+                onCanPlay={() => {
+                  if (pendingAutoPlayRef.current) {
+                    pendingAutoPlayRef.current = false
+                    attemptPlay()
+                  }
+                }}
+                onPlay={() => {
+                  pendingAutoPlayRef.current = false
+                  onPlayingChange(true)
+                }}
                 onPause={() => onPlayingChange(false)}
                 onEnded={() => onPlayingChange(false)}
                 onTimeUpdate={(e) => onTimeChange(e.currentTarget.currentTime)}
@@ -435,6 +518,7 @@ function Mp4MovieStage({
               <RegionNotePopover
                 key={`${region.mediaTimeMs}:${region.sourceRect.x}:${region.sourceRect.y}`}
                 anchor={region.normalizedRect}
+                anchorContainerRef={frameContainerRef}
                 metaLabel={`${formatCitationTimestamp(region.mediaTimeMs / 1000)} · ${Math.round(region.sourceRect.width)}×${Math.round(region.sourceRect.height)}`}
                 onAddToComposer={(note) => handleAddToComposer(region, note)}
                 onSendDirect={sendChatMessage ? (note) => handleSendDirect(region, note) : undefined}
@@ -457,13 +541,13 @@ function Mp4MovieStage({
       <div className="shrink-0 border-t border-subtle px-3.5 py-2.5">
         <MediaTransportBar
           playing={isPlaying}
-          playLabel={t("workbench.player.live.play")}
-          pauseLabel={t("workbench.player.live.pause")}
+          playLabel={t("workbench.player.play")}
+          pauseLabel={t("workbench.player.pause")}
           onTogglePlay={togglePlay}
           onPause={() => videoRef.current?.pause()}
           currentSeconds={currentTime}
           durationSeconds={effectiveDuration}
-          sliderAriaLabel={t("workbench.player.live.seek")}
+          sliderAriaLabel={t("workbench.player.seek")}
           sliderMin={0}
           sliderMax={effectiveDuration > 0 ? effectiveDuration : 1}
           sliderStep={0.02}
@@ -477,6 +561,7 @@ function Mp4MovieStage({
           onCiteTime={onCiteTime}
           onCiteRange={onCiteRange}
           timelineExpanded={timelineExpanded}
+          timelineTourId={timelineTourId}
           onToggleTimeline={onToggleTimeline}
           annotating={annotating}
           annotateTourId={annotateTourId}
@@ -494,8 +579,10 @@ function LiveDraftMovieStage({
   compositionId,
   seekSeconds,
   seekNonce,
+  autoPlay,
   annotateTriggerNonce,
   annotateTourId,
+  timelineTourId,
   timelineExpanded,
   onToggleTimeline,
   transportRef,
@@ -504,7 +591,6 @@ function LiveDraftMovieStage({
   onDurationChange,
   onPlayingChange,
   onAspectChange,
-  onAudioLevels,
   onCiteTime,
   onCiteRange,
 }: MovieStageProps & {
@@ -605,12 +691,13 @@ function LiveDraftMovieStage({
       startSeconds={initialStart}
       seekSeconds={seekSeconds}
       seekNonce={seekNonce}
+      autoPlay={autoPlay}
       annotateTriggerNonce={annotateTriggerNonce}
       annotateTourId={annotateTourId}
+      timelineTourId={timelineTourId}
       onReadyChange={onReadyChange}
       onTimeChange={onTimeChange}
       onPlayingChange={onPlayingChange}
-      onAudioLevels={onAudioLevels}
       onCite={citeMention}
       onSendDirect={
         sendChatMessage
@@ -634,6 +721,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const auth = useContext(AuthContext)
   const {
     workbench,
+    refresh,
     openArtifact,
     citeMention,
     citeText,
@@ -651,16 +739,24 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     hasNewerDraft,
     effectiveMode,
   } = useMemo(() => resolveMovie(workbench, artifact), [workbench, artifact])
+  const linkedTemplate = useMemo(
+    () =>
+      composition
+        ? (workbench?.templates ?? []).find(
+            (tpl) => tpl.source_composition_id === composition.composition_id,
+          ) ?? null
+        : null,
+    [workbench?.templates, composition],
+  )
   const outputId = videoUrl ? resolvedOutput?.id : undefined
   const label = composition?.name?.trim() || artifact.title?.trim() || t("workbench.tabs.player")
   const [currentTime, setCurrentTime] = useState(artifact.seekSeconds ?? 0)
   const [mediaDuration, setMediaDuration] = useState(0)
   const [mediaAspect, setMediaAspect] = useState<number | null>(null)
-  const [liveAudioLevels, setLiveAudioLevels] = useState<FourBusLevels | null>(null)
   const [isPlaying, setIsPlaying] = useState(false)
   const [liveReady, setLiveReady] = useState(false)
-  const [annotateTriggerNonce, setAnnotateTriggerNonce] = useState(0)
   const [tourOpen, setTourOpen] = useState(false)
+  const [expandedTourOpen, setExpandedTourOpen] = useState(false)
   const [seekTarget, setSeekTarget] = useState({ seconds: artifact.seekSeconds, nonce: 0 })
   const transportRef = useRef<MovieStageTransport | null>(null)
   const movieBodyRef = useRef<HTMLDivElement | null>(null)
@@ -669,17 +765,56 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const [resizingUpper, setResizingUpper] = useState(false)
   const [selectedTimelineRange, setSelectedTimelineRange] =
     useState<TimelineSelectedRange | null>(null)
+  const [pendingTimelineNote, setPendingTimelineNote] =
+    useState<TimelinePendingAnnotation | null>(null)
+  const [previewingRange, setPreviewingRange] = useState(false)
 
   useEffect(() => {
-    setMediaAspect(null)
-    setLiveAudioLevels(null)
     setUserUpperHeight(null)
     setSelectedTimelineRange(null)
+    setPendingTimelineNote(null)
+    setPreviewingRange(false)
   }, [outputId, versionId])
 
   useEffect(() => {
-    if (!timelineExpanded) setSelectedTimelineRange(null)
+    if (!timelineExpanded) {
+      setSelectedTimelineRange(null)
+      setPendingTimelineNote(null)
+      setPreviewingRange(false)
+      setExpandedTourOpen(false)
+    }
   }, [timelineExpanded])
+
+  // Stop range preview cleanly once playhead reaches the end of the selected span.
+  useEffect(() => {
+    if (!previewingRange || !pendingTimelineNote?.previewSpan) return
+    if (!isPlaying) {
+      setPreviewingRange(false)
+      return
+    }
+    if (currentTime >= pendingTimelineNote.previewSpan.end - 0.05) {
+      transportRef.current?.pause()
+      transportRef.current?.seek(pendingTimelineNote.previewSpan.end)
+      setPreviewingRange(false)
+    }
+  }, [previewingRange, pendingTimelineNote, isPlaying, currentTime])
+
+  // Single unified Escape handler for expanded timeline range/note (never clashes with voice dictation).
+  useEffect(() => {
+    if (!pendingTimelineNote && !selectedTimelineRange) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      if (document.querySelector(".ui-vr-pill")) return
+      if (pendingTimelineNote) {
+        setPendingTimelineNote(null)
+        setPreviewingRange(false)
+      } else if (selectedTimelineRange) {
+        setSelectedTimelineRange(null)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [pendingTimelineNote, selectedTimelineRange])
 
   useEffect(() => {
     const el = movieBodyRef.current
@@ -719,8 +854,30 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   }, [auth, tourAllowed, tourTargetReady])
 
   useEffect(() => {
-    if (!tourAllowed) setTourOpen(false)
+    if (!tourAllowed) {
+      setTourOpen(false)
+      setExpandedTourOpen(false)
+    }
   }, [tourAllowed])
+
+  // Progressive 1+1 Tour: Step 2 fires once the very first time the user expands the script/rhythm timeline.
+  useEffect(() => {
+    if (!tourAllowed || !timelineExpanded || tourOpen || !auth) return
+    let seenVersion: string | null = null
+    try {
+      seenVersion = window.localStorage.getItem(EXPANDED_TOUR_SEEN_KEY)
+    } catch {
+      return
+    }
+    if (!shouldAutoOpenTour(seenVersion, EXPANDED_TOUR_VERSION, auth.isAuthenticated, auth.loginOpen)) {
+      return
+    }
+    const timer = window.setTimeout(
+      () => setExpandedTourOpen(true),
+      prefersReducedMotion ? 120 : 440,
+    )
+    return () => window.clearTimeout(timer)
+  }, [auth, tourAllowed, timelineExpanded, tourOpen, prefersReducedMotion])
 
   const markAnnotateTourSeen = useCallback(() => {
     try {
@@ -730,16 +887,26 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     }
   }, [])
 
+  const markExpandedTourSeen = useCallback(() => {
+    try {
+      window.localStorage.setItem(EXPANDED_TOUR_SEEN_KEY, EXPANDED_TOUR_VERSION)
+    } catch {
+      // Ignore storage failures in private browsing
+    }
+  }, [])
+
   const tourSteps = useMemo<TourStep[]>(
     () =>
-      ANNOTATE_TOUR_STEPS.map((s) => ({
+      ANNOTATE_TOUR_STEPS.filter(
+        (s) => s.target !== '[data-tour="workbench-save-template"]' || Boolean(versionId),
+      ).map((s) => ({
         target: s.target,
         title: t(s.titleKey),
         description: t(s.descKey),
         side: s.side,
         align: s.align,
       })),
-    [t],
+    [t, versionId],
   )
 
   const seek = useCallback((seconds?: number) => {
@@ -830,6 +997,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         const { mention } = buildTimelineTargetMention(target, {
           targetId: citeTargetId,
           movieLabel: label,
+          timeline: semanticTimeline,
         })
         const ok = citeMention(mention, note)
         if (ok) toast.success(t("workbench.inspector.regionCited"))
@@ -838,12 +1006,13 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       const { metaLabel } = buildTimelineTargetMention(target, {
         targetId: "",
         movieLabel: label,
+        timeline: semanticTimeline,
       })
       const ok = citeText(note ? `${label} · ${metaLabel} ${note}` : `${label} · ${metaLabel}`)
       if (ok) toast.success(t("workbench.inspector.regionCited"))
       return ok
     },
-    [citeTargetId, citeMention, citeText, label, t],
+    [citeTargetId, citeMention, citeText, label, semanticTimeline, t],
   )
 
   const handleSendTimelineTargetDirect = useCallback(
@@ -853,23 +1022,57 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         const { mention } = buildTimelineTargetMention(target, {
           targetId: citeTargetId,
           movieLabel: label,
+          timeline: semanticTimeline,
         })
         return sendChatMessage(`@${mention.label} ${note}`, [mention])
       }
       const { metaLabel } = buildTimelineTargetMention(target, {
         targetId: "",
         movieLabel: label,
+        timeline: semanticTimeline,
       })
       return sendChatMessage(`${label} · ${metaLabel} ${note}`)
     },
-    [citeTargetId, label, sendChatMessage],
+    [citeTargetId, label, semanticTimeline, sendChatMessage],
   )
+
+  const handleOpenTimelineAnnotation = useCallback(
+    (
+      target: TimelineAnnotationTarget,
+      anchorRect?: ViewportAnchorRect | null,
+      previewSpan?: { start: number; end: number } | null,
+    ) => {
+      setPreviewingRange(false)
+      setPendingTimelineNote({
+        target,
+        metaLabel: formatPendingTargetMeta(target, semanticTimeline),
+        anchorRect: anchorRect ?? null,
+        previewSpan: previewSpan ?? null,
+      })
+    },
+    [semanticTimeline],
+  )
+
+  const handleTogglePreviewRange = useCallback(() => {
+    const span = pendingTimelineNote?.previewSpan
+    if (!span) return
+    if (previewingRange && isPlaying) {
+      transportRef.current?.pause()
+      setPreviewingRange(false)
+      return
+    }
+    if (transportRef.current) transportRef.current.seek(span.start)
+    else seek(span.start)
+    setPreviewingRange(true)
+    transportRef.current?.play()
+  }, [pendingTimelineNote, previewingRange, isPlaying, seek])
 
   const stage: MovieStageProps = {
     seekSeconds: seekTarget.seconds,
     seekNonce: seekTarget.nonce,
-    annotateTriggerNonce,
+    autoPlay: artifact.autoPlay,
     annotateTourId: "workbench-annotate",
+    timelineTourId: "workbench-timeline-expand",
     timelineExpanded,
     onToggleTimeline: () => setTimelineExpanded(!timelineExpanded),
     transportRef,
@@ -877,7 +1080,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     onDurationChange: setMediaDuration,
     onPlayingChange: setIsPlaying,
     onAspectChange: setMediaAspect,
-    onAudioLevels: setLiveAudioLevels,
     onCiteTime: handleCiteTime,
     onCiteRange: handleCiteRange,
   }
@@ -886,29 +1088,50 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const isPortrait = effectiveAspect < 0.9
   const isPortraitDesktop = !isMobile && isPortrait
   const isLandscapeDesktop = !isMobile && !isPortrait
-  const useVerticalSplit = timelineExpanded && isPortraitDesktop
+  const showScriptColumn = semanticTimeline.hasTranscript || (storyboardLoading && !activeStoryboard)
+  const expandedTourSteps = useMemo<TourStep[]>(
+    () =>
+      EXPANDED_TOUR_STEPS.filter(
+        (s) => s.target !== '[data-tour="workbench-expanded-script"]' || showScriptColumn,
+      ).map((s) => ({
+        target: s.target,
+        title: t(s.titleKey),
+        description: t(s.descKey),
+        side: isMobile ? "top" : s.side,
+        align: s.align,
+      })),
+    [t, isMobile, showScriptColumn],
+  )
+  const useVerticalSplit = timelineExpanded && isPortraitDesktop && showScriptColumn
   const useLandscapeDeck = timelineExpanded && isLandscapeDesktop
 
-  // Size the landscape top-right Program Monitor snugly to the video aspect so zero dead black void surrounds it,
-  // pulling the full-width Timeline directly up underneath and placing [Transcript | Active Craft] beside the video.
-  const landscapeMonitorWidth =
-    effectiveAspect < 1.25
-      ? Math.round(Math.max(320, Math.min(400, movieSize.width * 0.44)))
-      : Math.round(Math.max(380, Math.min(560, movieSize.width * 0.54)))
+  // Portrait 9:16: comfortable right monitor (~40–44% width) beside full-height script + rhythm deck.
+  const portraitMonitorWidth = Math.round(
+    Math.max(300, Math.min(400, movieSize.width * 0.42)),
+  )
+  // Landscape 16:9: compact snug video monitor (~45% width, <40% of previous container area)
+  // so zero giant black void surrounds the picture, giving both the left Script and bottom Rhythm Deck room to breathe.
+  const landscapeMonitorWidth = Math.round(
+    Math.max(320, Math.min(480, movieSize.width * 0.45)),
+  )
+  const idealLandscapeUpperHeight = showScriptColumn
+    ? (landscapeMonitorWidth - 24) / Math.max(1.0, effectiveAspect) + 76
+    : Math.min(movieSize.height * 0.56, (movieSize.width - 32) / Math.max(1.0, effectiveAspect) + 76)
   const autoUpperHeight = Math.round(
     Math.max(
-      268,
+      240,
       Math.min(
-        Math.min(392, Math.round(movieSize.height * 0.48)),
-        (landscapeMonitorWidth - 24) / Math.max(0.9, effectiveAspect) + 74,
+        Math.round(movieSize.height * 0.54),
+        Math.max(idealLandscapeUpperHeight + 56, Math.round(movieSize.height * 0.5)),
       ),
     ),
   )
-  const activeUpperHeight = userUpperHeight
-    ? Math.round(
-        Math.max(240, Math.min(Math.max(320, movieSize.height - 220), userUpperHeight)),
-      )
-    : autoUpperHeight
+  const activeUpperHeight =
+    userUpperHeight != null
+      ? Math.round(
+          Math.max(210, Math.min(Math.max(280, movieSize.height - 170), userUpperHeight)),
+        )
+      : autoUpperHeight
 
   const handleUpperResizePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -916,10 +1139,12 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       e.preventDefault()
       const startY = e.clientY
       const startHeight = activeUpperHeight
-      const maxH = Math.max(320, movieSize.height - 220)
+      const maxH = Math.max(280, movieSize.height - 170)
       setResizingUpper(true)
       const onMove = (ev: PointerEvent) => {
-        setUserUpperHeight(Math.round(Math.max(240, Math.min(maxH, startHeight + (ev.clientY - startY)))))
+        setUserUpperHeight(
+          Math.round(Math.max(210, Math.min(maxH, startHeight + (ev.clientY - startY)))),
+        )
       }
       const onUp = () => {
         setResizingUpper(false)
@@ -964,7 +1189,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       />
     ) : resolvedVersion && composition ? (
       <LiveDraftMovieStage
-        key={resolvedVersion.content_digest}
+        key={`${resolvedVersion.version_id}:${resolvedVersion.content_digest}`}
         {...stage}
         version={resolvedVersion}
         compositionId={composition.composition_id}
@@ -972,23 +1197,28 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       />
     ) : null
 
+  const timelineSeek = (seconds: number) => {
+    if (transportRef.current) transportRef.current.seek(seconds)
+    else seek(seconds)
+  }
+  const timelinePlay = () => transportRef.current?.play()
+  const timelinePause = () => transportRef.current?.pause()
+
   const timelineCommonProps = {
     data: semanticTimeline,
     loading: storyboardLoading && !activeStoryboard,
     currentSeconds: currentTime,
     playing: isPlaying,
-    stylePreset: resolvedVersion?.style_preset ?? null,
-    liveAudioLevels,
-    onSeek: (seconds: number) => {
-      if (transportRef.current) transportRef.current.seek(seconds)
-      else seek(seconds)
-    },
-    onPlay: () => transportRef.current?.play(),
-    onPause: () => transportRef.current?.pause(),
+    onSeek: timelineSeek,
+    onPlay: timelinePlay,
+    onPause: timelinePause,
     onCiteTarget: handleCiteTimelineTarget,
     onSendTargetDirect: sendChatMessage ? handleSendTimelineTargetDirect : undefined,
     selectedRange: selectedTimelineRange,
     onSelectedRangeChange: setSelectedTimelineRange,
+    onOpenAnnotation: handleOpenTimelineAnnotation,
+    tourId: "workbench-expanded-script",
+    rhythmTourId: "workbench-expanded-rhythm",
     onClose: () => setTimelineExpanded(false),
   }
 
@@ -1025,27 +1255,43 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
           ) : null}
         </div>
 
-        {videoUrl ? (
+        {videoUrl || versionId ? (
           <div className="flex shrink-0 items-center gap-1">
-            <a
-              href={videoUrl}
-              download
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={t("workbench.player.download")}
-              title={t("workbench.player.download")}
-              className="ui-icbc"
-              data-size="sm"
-              data-variant="ghost"
-            >
-              <Download className="size-3.5" />
-            </a>
-            <OutputShareAction
-              key={outputId}
-              outputId={outputId}
-              videoUrl={videoUrl}
-              compact
-            />
+            {versionId ? (
+              <PublishTemplateAction
+                compositionVersionId={versionId}
+                defaultName={label}
+                videoClipIds={resolvedVersion?.video_clip_ids ?? []}
+                linkedTemplate={linkedTemplate}
+                tourId="workbench-save-template"
+                onPublished={() => {
+                  void refresh()
+                }}
+              />
+            ) : null}
+            {videoUrl ? (
+              <>
+                <a
+                  href={videoUrl}
+                  download
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={t("workbench.player.download")}
+                  title={t("workbench.player.download")}
+                  className="ui-icbc"
+                  data-size="sm"
+                  data-variant="ghost"
+                >
+                  <Download className="size-3.5" />
+                </a>
+                <OutputShareAction
+                  key={outputId}
+                  outputId={outputId}
+                  videoUrl={videoUrl}
+                  compact
+                />
+              </>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -1057,21 +1303,18 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         }
         className={cn(
           "flex min-h-0 flex-1 overflow-hidden",
-          isPortraitDesktop ? "flex-row" : "flex-col",
+          useVerticalSplit ? "flex-row" : "flex-col",
         )}
       >
         <motion.div
           animate={
-            isPortraitDesktop
-              ? { height: "100%", width: useVerticalSplit ? 288 : "100%" }
-              : {
-                  width: "100%",
-                  height: useLandscapeDeck
-                    ? activeUpperHeight
-                    : timelineExpanded && isMobile
-                      ? "56%"
-                      : "100%",
-                }
+            useVerticalSplit
+              ? { height: "100%", width: portraitMonitorWidth }
+              : useLandscapeDeck
+                ? { width: "100%", height: activeUpperHeight }
+                : timelineExpanded && isMobile
+                  ? { width: "100%", height: "42%" }
+                  : { width: "100%", height: "auto" }
           }
           transition={
             resizingUpper || prefersReducedMotion
@@ -1080,31 +1323,57 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
           }
           style={resizingUpper && useLandscapeDeck ? { height: activeUpperHeight } : undefined}
           className={cn(
-            "flex min-h-0 shrink-0 flex-row overflow-hidden",
-            isPortraitDesktop &&
-              cn(
-                "order-2 border-l transition-colors duration-[420ms] ease-[var(--aui-ease)] motion-reduce:transition-none",
-                useVerticalSplit ? "border-subtle" : "border-transparent",
-              ),
+            "flex min-h-0 flex-row overflow-hidden",
+            useVerticalSplit
+              ? "order-2 shrink-0 border-l border-subtle"
+              : useLandscapeDeck || (timelineExpanded && isMobile)
+                ? "shrink-0"
+                : "min-h-0 flex-1",
           )}
         >
           <AnimatePresence initial={false}>
-            {useLandscapeDeck ? (
-              <SemanticTimelineDrawer
-                {...timelineCommonProps}
-                layout="inspector"
-              />
+            {useLandscapeDeck && showScriptColumn ? (
+              <motion.aside
+                key="landscape-human-script"
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -12 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
+                }
+                className="order-1 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-r border-subtle"
+              >
+                <HumanScriptPanel
+                  data={semanticTimeline}
+                  loading={storyboardLoading && !activeStoryboard}
+                  currentSeconds={currentTime}
+                  playing={isPlaying}
+                  selectedRange={selectedTimelineRange}
+                  onSelectedRangeChange={setSelectedTimelineRange}
+                  onSeek={timelineSeek}
+                  onPause={timelinePause}
+                  onOpenAnnotation={handleOpenTimelineAnnotation}
+                  tourId="workbench-expanded-script"
+                />
+              </motion.aside>
             ) : null}
           </AnimatePresence>
 
           <motion.div
-            animate={{ width: useLandscapeDeck ? landscapeMonitorWidth : "100%" }}
+            animate={{
+              width: useLandscapeDeck && showScriptColumn ? landscapeMonitorWidth : "100%",
+            }}
             transition={
               prefersReducedMotion
                 ? { duration: 0 }
                 : { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
             }
-            className="order-2 flex min-h-0 shrink-0 flex-col overflow-hidden"
+            className={cn(
+              "order-2 flex min-h-0 flex-col overflow-hidden",
+              useLandscapeDeck && showScriptColumn ? "shrink-0" : "min-w-0 flex-1",
+            )}
           >
             {movieStageNode}
           </motion.div>
@@ -1112,33 +1381,106 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
 
         <AnimatePresence initial={false}>
           {timelineExpanded ? (
-            <SemanticTimelineDrawer
-              {...timelineCommonProps}
-              layout={
-                useVerticalSplit
-                  ? "vertical-split"
-                  : useLandscapeDeck
-                    ? "deck-bottom"
-                    : "bottom"
-              }
-              onResizeUpperPointerDown={
-                useLandscapeDeck ? handleUpperResizePointerDown : undefined
-              }
-            />
+            useVerticalSplit ? (
+              <SemanticTimelineDrawer
+                key="portrait-script-console"
+                {...timelineCommonProps}
+                layout="vertical-split"
+              />
+            ) : isMobile ? (
+              <SemanticTimelineDrawer
+                key="mobile-script-console"
+                {...timelineCommonProps}
+                layout="mobile"
+              />
+            ) : (
+              <motion.div
+                key="desktop-rhythm-strip"
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.36, ease: [0.22, 1, 0.36, 1] }
+                }
+                className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              >
+                <RhythmXRayStrip
+                  data={semanticTimeline}
+                  loading={storyboardLoading && !activeStoryboard}
+                  currentSeconds={currentTime}
+                  selectedRange={selectedTimelineRange}
+                  onSelectedRangeChange={setSelectedTimelineRange}
+                  onSeek={timelineSeek}
+                  onPause={timelinePause}
+                  onOpenAnnotation={handleOpenTimelineAnnotation}
+                  stretch
+                  onResizePointerDown={
+                    useLandscapeDeck ? handleUpperResizePointerDown : undefined
+                  }
+                  tourId="workbench-expanded-rhythm"
+                  onClose={() => setTimelineExpanded(false)}
+                />
+              </motion.div>
+            )
           ) : null}
         </AnimatePresence>
       </div>
+
+      {/* Single unified floating Note Popover shared across Human Script & Rhythm X-Ray Strip */}
+      {pendingTimelineNote ? (
+        <RegionNotePopover
+          key={pendingTimelineNote.metaLabel}
+          viewportAnchor={pendingTimelineNote.anchorRect}
+          metaLabel={pendingTimelineNote.metaLabel}
+          dialogLabel={t("workbench.timeline.noteDialogLabel")}
+          placeholder={t("workbench.timeline.notePlaceholder")}
+          previewPlaying={previewingRange && isPlaying}
+          onTogglePreview={
+            pendingTimelineNote.previewSpan ? handleTogglePreviewRange : undefined
+          }
+          onAddToComposer={(note) => {
+            if (handleCiteTimelineTarget(pendingTimelineNote.target, note || undefined)) {
+              setPendingTimelineNote(null)
+              setPreviewingRange(false)
+              setSelectedTimelineRange(null)
+            }
+          }}
+          onSendDirect={
+            sendChatMessage
+              ? (note) => {
+                  if (handleSendTimelineTargetDirect(pendingTimelineNote.target, note)) {
+                    setPendingTimelineNote(null)
+                    setPreviewingRange(false)
+                    setSelectedTimelineRange(null)
+                  }
+                }
+              : undefined
+          }
+          onCancel={() => {
+            setPendingTimelineNote(null)
+            setPreviewingRange(false)
+          }}
+        />
+      ) : null}
 
       <Tour
         steps={tourSteps}
         open={tourOpen && tourAllowed}
         onOpenChange={setTourOpen}
-        doneLabel={t("workbench.tour.tryIt")}
-        onComplete={() => {
-          markAnnotateTourSeen()
-          setAnnotateTriggerNonce((n) => n + 1)
-        }}
+        doneLabel={t("workbench.tour.gotIt")}
+        onComplete={markAnnotateTourSeen}
         onSkip={markAnnotateTourSeen}
+      />
+
+      <Tour
+        steps={expandedTourSteps}
+        open={expandedTourOpen && tourAllowed && timelineExpanded}
+        onOpenChange={setExpandedTourOpen}
+        doneLabel={t("workbench.tour.gotIt")}
+        onComplete={markExpandedTourSeen}
+        onSkip={markExpandedTourSeen}
       />
     </div>
   )
@@ -1274,7 +1616,7 @@ function MarkdownArtifactView({
         </Button>
       </div>
       <div className="flex-1 overflow-y-auto px-7 pt-6 pb-12 thin-scroll">
-        <article className="ui-th-message ui-markdown max-w-none text-[14px] leading-[1.78] text-foreground [&_h1]:pr-20">
+        <article className="ui-th-message ui-markdown max-w-none text-sm leading-relaxed text-foreground [&_h1]:pr-20">
           {!hasLeadingH1 ? <h1>{title}</h1> : null}
           {subtitle && !content.includes(subtitle) ? (
             <p className="-mt-1 mb-2 text-xs text-muted-foreground">{subtitle}</p>
@@ -1433,6 +1775,7 @@ function FrameArtifactView({
   const { t } = useTranslation()
   const { projectId, citeMention, sendChatMessage } = useWorkbench()
   const imgRef = useRef<HTMLImageElement>(null)
+  const frameContainerRef = useRef<HTMLDivElement>(null)
   const [url, setUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [annotating, setAnnotating] = useState(false)
@@ -1469,6 +1812,7 @@ function FrameArtifactView({
     if (!annotating) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (document.querySelector(".ui-vr-pill")) return
         setAnnotating(false)
         setRegion(null)
       }
@@ -1573,7 +1917,7 @@ function FrameArtifactView({
             text={label}
           />
         ) : url ? (
-          <div className="relative flex max-h-full max-w-full items-center justify-center">
+          <div ref={frameContainerRef} className="relative flex max-h-full max-w-full items-center justify-center">
             <div className="relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-lg border border-subtle bg-muted">
               <img
                 ref={imgRef}
@@ -1607,6 +1951,7 @@ function FrameArtifactView({
               <RegionNotePopover
                 key={`${region.sourceRect.x}:${region.sourceRect.y}:${region.sourceRect.width}`}
                 anchor={region.normalizedRect}
+                anchorContainerRef={frameContainerRef}
                 metaLabel={`${Math.round(region.sourceRect.width)}×${Math.round(region.sourceRect.height)}`}
                 onAddToComposer={(note) => {
                   handleCiteRegion(region, note || undefined)
@@ -1730,10 +2075,10 @@ export function WorkbenchTabStrip({ className }: { className?: string }) {
             <div
               key={artifact.key}
               className={cn(
-                "group flex h-7 max-w-[180px] shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors",
+                "desktop-no-drag group flex h-7 max-w-[180px] shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors",
                 selected
-                  ? "border-border/70 bg-[var(--panel,var(--card))] font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
-                  : "border-transparent text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                  ? "border-subtle bg-card font-medium text-foreground shadow-resting"
+                  : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               <button
@@ -1767,7 +2112,7 @@ export function WorkbenchTabStrip({ className }: { className?: string }) {
           title={t("workbench.newTab")}
           aria-pressed={!activeArtifact}
           onClick={() => activateArtifact(null)}
-          className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+          className="desktop-no-drag grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
         >
           <Plus className="size-3.5" />
         </button>
@@ -1882,7 +2227,7 @@ function WorkbenchHome() {
   }))
 
   const row =
-    "flex min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left text-[13px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+    "flex min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
   const heading = "mb-1 flex items-center gap-2 px-2 text-xs font-medium text-muted-foreground"
 
   return (
@@ -1920,7 +2265,7 @@ function WorkbenchHome() {
         <section key={title}>
           <h2 className={heading}>
             {title}{" "}
-            <span className="rounded bg-muted px-1.5 text-[11px] tabular-nums">
+            <span className="rounded bg-muted px-1.5 text-xs tabular-nums">
               {matches.length}
             </span>
           </h2>
@@ -2118,7 +2463,7 @@ export function WorkbenchPane({
           <WorkbenchHome />
         ) : activeArtifact.kind === "movie" ? (
           <MovieArtifactView
-            key={activeArtifact.versionId ?? activeArtifact.key}
+            key={activeArtifact.key}
             artifact={activeArtifact}
           />
         ) : activeArtifact.kind === "markdown" ? (

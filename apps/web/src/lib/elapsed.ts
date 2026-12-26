@@ -14,19 +14,26 @@ export function useNow(live: boolean): number | null {
   return now
 }
 
-/** "1m 6s" / "45s" / "0.4s" / "1h 3m" — shared elapsed shorthand for work
- * segments. Sub-second operations show tenths (e.g. "0.2s", "0.8s") instead of
- * collapsing every fast tool into a misleading "1s". */
-export function formatElapsed(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return "0s"
+function activeLocale(explicit?: string): string {
+  if (explicit) return explicit.toLowerCase()
+  const reg = (globalThis as { __repurposerI18n?: { active?: { language?: string } } }).__repurposerI18n
+  return (reg?.active?.language || "en").toLowerCase()
+}
+
+/** Localized elapsed shorthand ("1m 6s" / "1分 6秒", "45s" / "45秒", "0.4s" / "0.4秒")
+ * shared by chat work segments. Follows active UI language unless `locale` is explicit. */
+export function formatElapsed(ms: number, locale?: string): string {
+  const zh = activeLocale(locale).startsWith("zh")
+  if (!Number.isFinite(ms) || ms <= 0) return zh ? "0秒" : "0s"
   if (ms < 1000) {
     const tenths = Math.max(1, Math.round(ms / 100))
-    return tenths >= 10 ? "1s" : `0.${tenths}s`
+    if (tenths >= 10) return zh ? "1秒" : "1s"
+    return zh ? `0.${tenths}秒` : `0.${tenths}s`
   }
   const s = Math.round(ms / 1000)
-  if (s < 60) return `${s}s`
+  if (s < 60) return zh ? `${s}秒` : `${s}s`
   const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m ${s % 60}s`
+  if (m < 60) return zh ? `${m}分 ${s % 60}秒` : `${m}m ${s % 60}s`
   const h = Math.floor(m / 60)
-  return `${h}h ${m % 60}m`
+  return zh ? `${h}小时 ${m % 60}分` : `${h}h ${m % 60}m`
 }

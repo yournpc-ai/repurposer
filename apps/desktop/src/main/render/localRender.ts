@@ -201,6 +201,22 @@ async function waitForHealth(endpoint: string, timeoutMs: number): Promise<boole
   return false
 }
 
+export function resolveDefaultWorkspaceRoot(startDir: string): string {
+  let cursor = resolve(startDir)
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (
+      existsSync(join(cursor, "apps", "render", "src", "server.ts")) ||
+      existsSync(join(cursor, "scratch", "ffmpeg-static"))
+    ) {
+      return cursor
+    }
+    const parent = dirname(cursor)
+    if (parent === cursor) break
+    cursor = parent
+  }
+  return resolve(startDir, "../../..")
+}
+
 export class LocalRenderService {
   private readonly dataDir: string
   private readonly resourcesPath: string
@@ -217,7 +233,7 @@ export class LocalRenderService {
     this.dataDir = options.dataDir
     this.resourcesPath = options.resourcesPath
     this.isPackaged = options.isPackaged
-    this.workspaceRoot = options.workspaceRoot ?? resolve(__dirname, "../../../..")
+    this.workspaceRoot = options.workspaceRoot ?? resolveDefaultWorkspaceRoot(__dirname)
     this.shellEnv = options.shellEnv
   }
 

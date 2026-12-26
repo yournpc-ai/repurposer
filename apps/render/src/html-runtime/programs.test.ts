@@ -552,9 +552,7 @@ test("offline Tailwind CSS v4 utilities and global theme tokens render exact pix
     duration_frames: 2,
     background: "#0B0F16",
     style: {
-      preset_id: "custom",
       theme: "dark",
-      backdrop_style: "clean",
       canvas_bg: "#0B0F16",
       surface_bg: "#161B26",
       ink: "#F5F5F7",
@@ -564,10 +562,6 @@ test("offline Tailwind CSS v4 utilities and global theme tokens render exact pix
       accent_secondary: "#38BDF8",
       accent_ink: "#FFFFFF",
       accent_text: "#FF5A36",
-      card_treatment: "minimal_hairline",
-      headline_treatment: "clean",
-      heading_weight: 700,
-      default_transition: "crossfade",
       caption_style: {
         color: "#FFFFFF",
         background: "#000000",

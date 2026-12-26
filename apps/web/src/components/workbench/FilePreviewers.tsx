@@ -293,13 +293,13 @@ function AudioAssetStage({
           <div className="w-full rounded-xl border border-subtle bg-muted px-3 py-2">
             <MediaTransportBar
               playing={playing}
-              playLabel={t("workbench.player.live.play")}
-              pauseLabel={t("workbench.player.live.pause")}
+              playLabel={t("workbench.player.play")}
+              pauseLabel={t("workbench.player.pause")}
               onTogglePlay={togglePlay}
               onPause={() => audioRef.current?.pause()}
               currentSeconds={currentTime}
               durationSeconds={duration}
-              sliderAriaLabel={t("workbench.player.live.seek")}
+              sliderAriaLabel={t("workbench.player.seek")}
               sliderMin={0}
               sliderMax={duration > 0 ? duration : 1}
               sliderStep={0.02}
@@ -342,6 +342,7 @@ function VideoAssetStage({
 }) {
   const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
+  const frameContainerRef = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -363,6 +364,7 @@ function VideoAssetStage({
     if (!annotating) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (document.querySelector(".ui-vr-pill")) return
         setAnnotating(false)
         setRegion(null)
       }
@@ -425,6 +427,7 @@ function VideoAssetStage({
           style={{ containerType: "size" }}
         >
           <div
+            ref={frameContainerRef}
             className="relative"
             style={{ width: `min(100cqw, ${100 * aspect}cqh)`, aspectRatio: aspect }}
           >
@@ -473,6 +476,7 @@ function VideoAssetStage({
               <RegionNotePopover
                 key={`${region.mediaTimeMs}:${region.sourceRect.x}:${region.sourceRect.y}`}
                 anchor={region.normalizedRect}
+                anchorContainerRef={frameContainerRef}
                 metaLabel={`${formatCitationTimestamp(region.mediaTimeMs / 1000)} · ${Math.round(region.sourceRect.width)}×${Math.round(region.sourceRect.height)}`}
                 onAddToComposer={(note) => {
                   onCiteRegion(region, note || undefined)
@@ -507,13 +511,13 @@ function VideoAssetStage({
       <div className="shrink-0 border-t border-subtle px-3.5 py-2.5">
         <MediaTransportBar
           playing={playing}
-          playLabel={t("workbench.player.live.play")}
-          pauseLabel={t("workbench.player.live.pause")}
+          playLabel={t("workbench.player.play")}
+          pauseLabel={t("workbench.player.pause")}
           onTogglePlay={togglePlay}
           onPause={() => videoRef.current?.pause()}
           currentSeconds={currentTime}
           durationSeconds={duration}
-          sliderAriaLabel={t("workbench.player.live.seek")}
+          sliderAriaLabel={t("workbench.player.seek")}
           sliderMin={0}
           sliderMax={duration > 0 ? duration : 1}
           sliderStep={0.02}
@@ -560,6 +564,7 @@ function ImageAssetStage({
 }) {
   const { t } = useTranslation()
   const imgRef = useRef<HTMLImageElement>(null)
+  const frameContainerRef = useRef<HTMLDivElement>(null)
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null)
   const [annotating, setAnnotating] = useState(false)
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
@@ -575,6 +580,7 @@ function ImageAssetStage({
     if (!annotating) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (document.querySelector(".ui-vr-pill")) return
         setAnnotating(false)
         setRegion(null)
       }
@@ -647,7 +653,7 @@ function ImageAssetStage({
         className="relative flex min-h-0 flex-1 items-center justify-center p-4"
         style={{ containerType: "size" }}
       >
-        <div className="relative flex max-h-full max-w-full items-center justify-center">
+        <div ref={frameContainerRef} className="relative flex max-h-full max-w-full items-center justify-center">
           <div className="relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-lg border border-subtle bg-muted">
             <img
               key={url}
@@ -688,6 +694,7 @@ function ImageAssetStage({
             <RegionNotePopover
               key={`${region.sourceRect.x}:${region.sourceRect.y}:${region.sourceRect.width}`}
               anchor={region.normalizedRect}
+              anchorContainerRef={frameContainerRef}
               metaLabel={`${Math.round(region.sourceRect.width)}×${Math.round(region.sourceRect.height)}`}
               onAddToComposer={(note) => {
                 onCiteRegion(region, note || undefined)

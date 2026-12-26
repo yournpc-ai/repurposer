@@ -15,7 +15,10 @@ from app.models.schemas import (
     seal_creative_state,
 )
 
-_URL_RE = re.compile(r"https?://[^\s<>\"'）】]+", re.IGNORECASE)
+_URL_RE = re.compile(
+    r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+",
+    re.IGNORECASE,
+)
 _PROMO_RE = re.compile(
     r"宣传片|宣传视频|品牌片|官网片|brand\s+(?:video|film)|promo(?:tional)?(?:\s+video|\s+film)?",
     re.IGNORECASE,
@@ -41,8 +44,10 @@ class SourceReadiness:
 def urls_from_text(text: str) -> list[str]:
     urls: list[str] = []
     for match in _URL_RE.finditer(text or ""):
-        url = match.group(0).rstrip(".,;:!?，。；！？")
-        if url not in urls:
+        url = match.group(0).rstrip(".,;:!?\"'")
+        while url.endswith(")") and url.count(")") > url.count("("):
+            url = url[:-1]
+        if url and url not in urls:
             urls.append(url)
     return urls
 
@@ -57,6 +62,19 @@ def canonical_url(url: str) -> str:
         host = host[4:]
     path = parts.path.rstrip("/") or "/"
     return urlunsplit((parts.scheme.lower(), host, path, parts.query, ""))
+
+
+def canonical_origin(url: str) -> str:
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return ""
+    host = parts.netloc.lower()
+    if host.startswith("www.") and host.count(".") >= 2:
+        host = host[4:]
+    if not parts.scheme or not host:
+        return ""
+    return f"{parts.scheme.lower()}://{host}"
 
 
 def infer_task_kind(user_text: str) -> str:

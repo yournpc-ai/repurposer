@@ -32,8 +32,89 @@ MAX_VIDEO_SHOTS_PER_TURN = 12
 MAX_ACTIVE_MEDIA_JOBS_PER_USER = 12
 MAX_ACTIVE_EXTRACT_SUBJECT_JOBS_PER_USER = 24
 MAX_ACTIVE_MEDIA_JOBS_GLOBAL = 64
+GPU_AUDIO_KINDS = ("generate_voice", "generate_music")
+GPU_AFFINITY_MAX_STREAK = 4
 VISUAL_KINDS = ("generate_image", "generate_video")
 KINDS = ("generate_voice", "generate_music", "extract_subject", *VISUAL_KINDS)
+
+
+def is_self_hosted_gpu_job(kind: str, request: dict | None) -> bool:
+    """Return True when a MediaJob targets our single self-hosted RTX 4090 (Qwen3-TTS or ACE-Step)."""
+    req = request if isinstance(request, dict) else {}
+    if kind == "generate_music":
+        return _resolve_music_backend(req) == "ace_step"
+    if kind == "generate_voice":
+        from app.providers.voice import QWEN_TTS_MODEL
+        from app.providers.voice_gen import qwen_tts_configured
+
+        return qwen_tts_configured() and req.get("tts_model") == QWEN_TTS_MODEL
+    return False
+
+
+def format_audio_queue_status(
+    *,
+    kind: str,
+    ahead: int,
+    eta_seconds: int,
+    zh: bool,
+    gpu: bool,
+) -> str:
+    if ahead <= 0:
+        if kind == "generate_voice":
+            return "正在排队生成旁白。" if zh else "Narration generation queued."
+        return "正在排队生成配乐。" if zh else "Music generation queued."
+    scope = "GPU 队列" if gpu else "队列"
+    label = "旁白" if kind == "generate_voice" else "配乐"
+    if zh:
+        return f"正在{scope}等待生成{label}（前方 {ahead} 个任务，预计约 {eta_seconds} 秒）。"
+    en_label = "narration" if kind == "generate_voice" else "music"
+    en_scope = "GPU queue" if gpu else "queue"
+    return f"Waiting in {en_scope} for {en_label} ({ahead} ahead, ~{eta_seconds}s)."
+
+
+async def compute_gpu_queue_progress(
+    db,
+    *,
+    job_id: UUID | None,
+    kind: str,
+    request: dict | None,
+    created_at=None,
+) -> dict[str, int | bool]:
+    """Compute live queue position and rough ETA for self-hosted 4090 audio jobs (zero extra tables)."""
+    gpu = is_self_hosted_gpu_job(kind, request)
+    kinds = GPU_AUDIO_KINDS if gpu else (kind,)
+    rows = (
+        await db.execute(
+            select(MediaJob.id, MediaJob.kind, MediaJob.status, MediaJob.request, MediaJob.created_at)
+            .where(
+                MediaJob.kind.in_(kinds),
+                (MediaJob.status == "queued")
+                | ((MediaJob.status == "running") & (MediaJob.lease_until > func.now())),
+            )
+            .order_by(MediaJob.created_at, MediaJob.id)
+        )
+    ).all()
+    ahead = 0
+    eta_s = 0
+    for row in rows:
+        if job_id is not None and row.id == job_id:
+            continue
+        if gpu and not is_self_hosted_gpu_job(row.kind, row.request):
+            continue
+        if not gpu and is_self_hosted_gpu_job(row.kind, row.request):
+            continue
+        if row.status == "running":
+            ahead += 1
+            eta_s += 10
+        elif created_at is None or (row.created_at is not None and (row.created_at, row.id) < (created_at, job_id or row.id)):
+            ahead += 1
+            eta_s += 14 if row.kind == "generate_voice" else 12
+    return {
+        "gpu": gpu,
+        "queue_ahead": ahead,
+        "queue_position": ahead + 1,
+        "estimated_wait_seconds": eta_s,
+    }
 
 
 def _uses_minimax_music(params: dict) -> bool:
@@ -76,6 +157,30 @@ def _resolve_music_backend(params: dict) -> str:
     return "programmatic"
 
 
+def _effective_voice_tts_model(
+    *,
+    requested_tts: str | None,
+    matched_row,
+    emotion: str | None,
+) -> str:
+    """Single source of truth for effective TTS model shared by media_quote and _voice execution."""
+    from app.providers.voice import QWEN_TTS_MODEL, tts_model
+
+    chosen_tts = tts_model(requested_tts)
+    is_rookie_voice = matched_row is not None and matched_row.provider == "rookie"
+    wants_expressive_emotion = bool(
+        emotion and str(emotion).strip().lower() not in {"", "neutral"}
+    )
+    has_own_reference = bool(
+        matched_row is not None and (matched_row.reference_audio_key or matched_row.preview_audio_key)
+    )
+    if is_rookie_voice:
+        return QWEN_TTS_MODEL
+    if chosen_tts == QWEN_TTS_MODEL and (not has_own_reference or wants_expressive_emotion):
+        return "speech-2.8-hd" if wants_expressive_emotion else "speech-2.8-turbo"
+    return chosen_tts
+
+
 class VoiceEstimate(PlanEstimate):
     # A rounded credit price does not say whether this is a cache-only quote.
     tts_characters: int = Field(ge=0, exclude=True)
@@ -99,21 +204,23 @@ async def media_quote(db, kind, params, *, project):
     if kind == "generate_voice":
         from app.pipeline.voices import resolve_voice_id
         from app.providers.llm.base import bind_media_models
-        from app.providers.voice import QWEN_TTS_MODEL, tts_model
+        from app.providers.voice import QWEN_TTS_MODEL
         from app.tools.video.narration import (
             narration_original_request_key,
             narration_original_quote_characters,
         )
 
-        chosen_tts = tts_model(params.get("tts_model"))
         resolved_voice, matched_row = await resolve_voice_id(
             db,
             voice_ref=str(params.get("voice_id") or "presenter_male"),
             owner_id=project.user_id,
             increment_use=False,
         )
-        if matched_row is not None and matched_row.provider == "rookie":
-            chosen_tts = QWEN_TTS_MODEL
+        chosen_tts = _effective_voice_tts_model(
+            requested_tts=params.get("tts_model"),
+            matched_row=matched_row,
+            emotion=params.get("emotion"),
+        )
         is_qwen = chosen_tts == QWEN_TTS_MODEL
         unit_key = (
             "qwen_tts_pieces"
@@ -240,6 +347,9 @@ async def enqueue_media(db, project, receipt, params, credits):
         raise ValueError("The media queue is full.")
     job_id = UUID(receipt.intent["editor_media"])
     await hold_media(db, user_id=project.user_id, job_id=job_id, credits=credits)
+    queue_meta: dict[str, int | bool] | None = None
+    if kind in GPU_AUDIO_KINDS:
+        queue_meta = await compute_gpu_queue_progress(db, job_id=job_id, kind=kind, request=params)
     db.add(
         MediaJob(
             id=job_id,
@@ -252,12 +362,34 @@ async def enqueue_media(db, project, receipt, params, credits):
             attempt=0,
         )
     )
-    receipt.intent = {**receipt.intent, "media_job": str(job_id), **({"media_status": "queued"} if kind in VISUAL_KINDS else {})}
-    receipt.content = (
-        "素材生成已排队。"
-        if (project.language or "").startswith("zh")
-        else "Media generation queued."
-    )
+    zh = (project.language or "").startswith("zh")
+    if kind in GPU_AUDIO_KINDS and queue_meta is not None:
+        receipt.intent = {
+            **receipt.intent,
+            "media_job": str(job_id),
+            "media_status": "queued",
+            "queue_ahead": int(queue_meta["queue_ahead"]),
+            "queue_position": int(queue_meta["queue_position"]),
+            "estimated_wait_seconds": int(queue_meta["estimated_wait_seconds"]),
+        }
+        receipt.content = format_audio_queue_status(
+            kind=kind,
+            ahead=int(queue_meta["queue_ahead"]),
+            eta_seconds=int(queue_meta["estimated_wait_seconds"]),
+            zh=zh,
+            gpu=bool(queue_meta["gpu"]),
+        )
+    else:
+        receipt.intent = {
+            **receipt.intent,
+            "media_job": str(job_id),
+            **({"media_status": "queued"} if kind in VISUAL_KINDS else {}),
+        }
+        receipt.content = (
+            "素材生成已排队。"
+            if zh
+            else "Media generation queued."
+        )
 
 
 def _authority(job_id, token):
@@ -330,6 +462,32 @@ async def cancel_media(db, project, job_id):
         )
 
 
+async def _recent_gpu_affinity_kind(db) -> str | None:
+    """Statelessly infer which GPU engine is warm (and still within its max streak) from Postgres."""
+    recent = (
+        await db.execute(
+            select(MediaJob.kind, MediaJob.request)
+            .where(
+                MediaJob.kind.in_(GPU_AUDIO_KINDS),
+                MediaJob.status == "succeeded",
+            )
+            .order_by(MediaJob.created_at.desc(), MediaJob.id.desc())
+            .limit(GPU_AFFINITY_MAX_STREAK + 2)
+        )
+    ).all()
+    gpu_kinds = [row.kind for row in recent if is_self_hosted_gpu_job(row.kind, row.request)]
+    if not gpu_kinds:
+        return None
+    hot = gpu_kinds[0]
+    streak = 0
+    for k in gpu_kinds:
+        if k == hot:
+            streak += 1
+        else:
+            break
+    return hot if streak < GPU_AFFINITY_MAX_STREAK else None
+
+
 async def claim_media(db, kind):
     if not await db.scalar(text("select pg_try_advisory_xact_lock(66063001)")):
         return None
@@ -343,19 +501,60 @@ async def claim_media(db, kind):
     capacity = 4 if kind in VISUAL_KINDS else 2
     if await db.scalar(select(func.count()).select_from(active.subquery())) >= capacity:
         return None
-    job = await db.scalar(
-        select(MediaJob)
-        .join(Project)
-        .where(
-            MediaJob.kind == kind,
-            *(() if kind in VISUAL_KINDS else (Project.user_id.not_in(active),)),
-            (MediaJob.status == "queued")
-            | ((MediaJob.status == "running") & (MediaJob.lease_until <= func.now())),
+
+    gpu_busy = False
+    preferred_gpu_kind: str | None = None
+    if kind in GPU_AUDIO_KINDS:
+        running_audio = (
+            await db.execute(
+                select(MediaJob.kind, MediaJob.request).where(
+                    MediaJob.kind.in_(GPU_AUDIO_KINDS),
+                    MediaJob.status == "running",
+                    MediaJob.lease_until > func.now(),
+                )
+            )
+        ).all()
+        gpu_busy = any(is_self_hosted_gpu_job(r.kind, r.request) for r in running_audio)
+        if not gpu_busy:
+            preferred_gpu_kind = await _recent_gpu_affinity_kind(db)
+            if preferred_gpu_kind and preferred_gpu_kind != kind:
+                # Only defer to the warm peer kind if it actually has a queued self-hosted GPU job waiting.
+                peer_queued = (
+                    await db.execute(
+                        select(MediaJob.kind, MediaJob.request)
+                        .where(
+                            MediaJob.kind == preferred_gpu_kind,
+                            (MediaJob.status == "queued")
+                            | ((MediaJob.status == "running") & (MediaJob.lease_until <= func.now())),
+                        )
+                        .limit(8)
+                    )
+                ).all()
+                if not any(is_self_hosted_gpu_job(r.kind, r.request) for r in peer_queued):
+                    preferred_gpu_kind = None
+
+    candidates = (
+        await db.scalars(
+            select(MediaJob)
+            .join(Project)
+            .where(
+                MediaJob.kind == kind,
+                *(() if kind in VISUAL_KINDS else (Project.user_id.not_in(active),)),
+                (MediaJob.status == "queued")
+                | ((MediaJob.status == "running") & (MediaJob.lease_until <= func.now())),
+            )
+            .order_by(MediaJob.created_at, MediaJob.id)
+            .with_for_update(of=MediaJob, skip_locked=True)
+            .limit(8 if kind in GPU_AUDIO_KINDS else 1)
         )
-        .order_by(MediaJob.created_at, MediaJob.id)
-        .with_for_update(of=MediaJob, skip_locked=True)
-        .limit(1)
-    )
+    ).all()
+    job = None
+    for cand in candidates:
+        cand_is_gpu = kind in GPU_AUDIO_KINDS and is_self_hosted_gpu_job(cand.kind, cand.request)
+        if cand_is_gpu and (gpu_busy or (preferred_gpu_kind and preferred_gpu_kind != kind)):
+            continue
+        job = cand
+        break
     if job is None:
         return None
     receipt = await db.get(Message, job.receipt_id, with_for_update=True)
@@ -375,13 +574,25 @@ async def claim_media(db, kind):
     job.status, job.claim_token, job.lease_until = "running", token, func.now() + LEASE
     job.attempt += 1
     zh = (project.language or "").startswith("zh")
-    receipt.content = (
-        ("正在生成旁白。" if zh else "Generating narration.")
-        if kind == "generate_voice"
-        else ("正在生成音乐。" if zh else "Generating music.")
-    )
-    if kind in VISUAL_KINDS:
-        receipt.intent = {**receipt.intent, "media_status": "running"}
+    is_gpu = kind in GPU_AUDIO_KINDS and is_self_hosted_gpu_job(kind, job.request)
+    if kind == "generate_voice":
+        receipt.content = (
+            ("正在生成旁白（Qwen3-TTS 1.7B）。" if is_gpu else "正在生成旁白。")
+            if zh
+            else ("Generating narration (Qwen3-TTS 1.7B)." if is_gpu else "Generating narration.")
+        )
+    elif kind == "generate_music":
+        receipt.content = (
+            ("正在生成配乐（ACE-Step 1.5）。" if is_gpu else "正在生成音乐。")
+            if zh
+            else ("Generating music (ACE-Step 1.5)." if is_gpu else "Generating music.")
+        )
+    if kind in VISUAL_KINDS or kind in GPU_AUDIO_KINDS:
+        receipt.intent = {
+            **receipt.intent,
+            "media_status": "running",
+            **({"queue_ahead": 0, "queue_position": 0, "estimated_wait_seconds": 0} if kind in GPU_AUDIO_KINDS else {}),
+        }
     if kind == "extract_subject":
         receipt.content = "正在提取人物前景。" if zh else "Extracting portrait foreground."
     if kind == "generate_video":
@@ -654,12 +865,11 @@ async def _record_video(db, job, project, receipt, data):
 async def _voice(job, project, token):
     from app.pipeline.voices import resolve_voice_id
     from app.providers.llm.base import bind_media_models
-    from app.providers.voice import QWEN_TTS_MODEL, tts_model
-    from app.tools.video.alignment_store import request_alignment
+    from app.providers.voice import DEFAULT_TTS_MODEL, QWEN_TTS_MODEL
+    from app.tools.video.alignment_store import freeze_provider_alignment, request_alignment
     from app.tools.video.preparation import snapshot_narration_original
 
     req = dict(job.request)
-    chosen_tts = tts_model(req.get("tts_model"))
     async with AsyncSessionLocal() as voice_db:
         receipt = await voice_db.get(Message, job.receipt_id)
         authorized = (receipt.intent or {}).get("tts_characters")
@@ -671,8 +881,11 @@ async def _voice(job, project, token):
         )
         if matched_row is not None:
             await voice_db.commit()
-    if matched_row is not None and matched_row.provider == "rookie":
-        chosen_tts = QWEN_TTS_MODEL
+    chosen_tts = _effective_voice_tts_model(
+        requested_tts=req.get("tts_model"),
+        matched_row=matched_row,
+        emotion=req.get("emotion"),
+    )
     is_qwen = chosen_tts == QWEN_TTS_MODEL
     unit_key = (
         "qwen_tts_pieces"
@@ -702,15 +915,34 @@ async def _voice(job, project, token):
         await db.commit()
     from app.editing.caption_timing import strip_pause_tags
     clean_align_text = strip_pause_tags(speech.text) or speech.text
-    alignment = await request_alignment(
-        owner_id=project.user_id, audio_snapshot_id=snapshot.id, text=clean_align_text
-    )
+    is_qwen_trace = (original.get("trace_id") or "").startswith("qwen:")
+    alignment = None
+    if is_qwen_trace and original.get("cues"):
+        try:
+            alignment = await freeze_provider_alignment(
+                owner_id=project.user_id,
+                audio_snapshot_id=snapshot.id,
+                text=clean_align_text,
+                cues=original["cues"],
+            )
+        except Exception as exc:
+            logger.warning("qwen_forced_alignment_fallback_to_whisper", error=str(exc))
+            alignment = None
+    if alignment is None:
+        alignment = await request_alignment(
+            owner_id=project.user_id, audio_snapshot_id=snapshot.id, text=clean_align_text
+        )
     generated = original.get("synthesis_execution_id") == str(job.id)
-    settled_units = (
-        {"qwen_tts_pieces": 1 if generated else 0}
-        if is_qwen
-        else {unit_key: original["usage_characters"] if generated else 0}
-    )
+    if is_qwen_trace:
+        settled_units = {"qwen_tts_pieces": 1 if generated else 0}
+    else:
+        eff_minimax = (
+            ("speech-2.8-hd" if speech.emotion else DEFAULT_TTS_MODEL)
+            if chosen_tts == QWEN_TTS_MODEL
+            else chosen_tts
+        )
+        eff_unit_key = "tts_chars_turbo" if eff_minimax == "speech-2.8-turbo" else "tts_chars_hd"
+        settled_units = {eff_unit_key: original["usage_characters"] if generated else 0}
     return {
         "audio_snapshot_id": str(snapshot.id),
         "audio_digest": snapshot.digest,
@@ -723,11 +955,11 @@ async def execute_media(job_id, token):
     from app.pipeline.errors import user_error_line
     from app.providers.voice import VoiceError
     from app.chat.editor_media import _record_audio, _record_image
-    from app.tools.music.score import GenerateMusicArgs, instrumental_score
+    from app.tools.music.score import GenerateMusicArgs
     from app.tools.video.music_preparation import (
         prepare_ace_step_music,
+        prepare_minimal_underscore_music,
         prepare_minimax_music,
-        prepare_programmatic_music,
     )
 
     beat = asyncio.create_task(_heartbeat(job_id, token))
@@ -772,10 +1004,9 @@ async def execute_media(job_id, token):
                         )
                         units = {"music_pieces": 1}
                     else:
-                        result = await prepare_programmatic_music(
+                        result = await prepare_minimal_underscore_music(
                             project=project,
-                            score=instrumental_score(args),
-                            name=args.name,
+                            args=args,
                             execution_id=str(job.id),
                         )
                         units = {}

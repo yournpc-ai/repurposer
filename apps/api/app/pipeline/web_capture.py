@@ -128,15 +128,27 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
         and raw_viewport.get("height")
         else None
     )
+    raw_depth = source_meta.get("capture_depth")
+    discovered_from = source_meta.get("discovered_from")
+    capture_depth = (
+        int(raw_depth)
+        if isinstance(raw_depth, int) and raw_depth >= 0
+        else (1 if discovered_from else 0)
+    )
+    parent_asset_id = source_meta.get("parent_asset_id")
+    collect_routes = capture_depth < settings.web_capture_max_depth
     if plan is not None and plan.capture_url != url:
         raise ValueError("web_page capture_url does not match its CapturePlan route")
     if plan is not None:
         outcome = await capture_shots(plan)
     else:
         async def _run_capture_page(target_url: str):
+            kwargs: dict[str, Any] = {}
             if requested_viewport is not None:
-                return await capture_page(target_url, viewport=requested_viewport)
-            return await capture_page(target_url)
+                kwargs["viewport"] = requested_viewport
+            if not collect_routes:
+                kwargs["collect_routes"] = False
+            return await capture_page(target_url, **kwargs)
 
         try:
             outcome = await _run_capture_page(url)
@@ -159,11 +171,16 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
 
     meta: dict = {
         "capture_url": url,
+        "capture_depth": capture_depth,
         "research": outcome.research.model_dump(),
         # The chain-head hash seat's mirror: content-addressing key stamped
         # from the capture's own text yield (期 1 前移 same law).
         "content_sha256": manifest_content_hash(outcome.text),
     }
+    if parent_asset_id:
+        meta["parent_asset_id"] = str(parent_asset_id)
+    if collect_routes and outcome.site_routes:
+        meta["site_routes"] = list(outcome.site_routes)
     if outcome.css_facts:
         meta["css_facts"] = outcome.css_facts
     if outcome.warnings:
@@ -182,10 +199,6 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
     origin = source_meta.get("origin")
     if origin is not None:
         meta["origin"] = origin
-    # B4 recursion gate: a discovered child's meta marker rides forward
-    # (this writeback REPLACES asset.meta wholesale), and its own discovery
-    # list never leaves the tool — 禁递归深挖.
-    discovered_from = (asset.meta or {}).get("discovered_from")
     if discovered_from:
         meta["discovered_from"] = discovered_from
     turn_id = (asset.meta or {}).get("turn_id")
@@ -479,13 +492,19 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
         url=url,
         chars=len(outcome.text),
         screenshot=bool(outcome.screenshot),
+        capture_depth=capture_depth,
+        site_routes=len(outcome.site_routes),
         discovered=len(outcome.discovered),
         warnings=outcome.warnings,
     )
     return ProcessResult(
         extracted_text=outcome.text,
         meta=meta,
-        # The spawn seat (process_asset) reads this; a discovered child
-        # never re-discovers (禁递归深挖 — the marker above is the gate).
-        discovered_urls=[] if discovered_from else outcome.discovered,
+        # Auto-spawning is opt-in (web_capture_auto_discover=False by default);
+        # normally the model picks routes explicitly from meta["site_routes"].
+        discovered_urls=(
+            outcome.discovered
+            if (settings.web_capture_auto_discover and not discovered_from and collect_routes)
+            else []
+        ),
     )

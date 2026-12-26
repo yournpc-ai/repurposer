@@ -86,7 +86,7 @@ function RunRow({ run, allowLive = true, paused, liveLabel }: {
         live={live}
         headerLabel={label}
         startedAtMs={live && !paused ? run.started_at_ms : undefined}
-        elapsedLabel={!live ? formatElapsed(run.elapsed_ms) : undefined}
+        elapsedLabel={!live ? formatElapsed(run.elapsed_ms, i18n?.language) : undefined}
         steps={run.calls.map((c) => {
           const isError = c.status !== "awaiting_approval" && (Boolean(c.error) || c.status === "failed")
           const rows = (
@@ -109,7 +109,7 @@ function RunRow({ run, allowLive = true, paused, liveLabel }: {
             label: state ? `${c.label} · ${state}` : c.key ? t(c.key, { defaultValue: c.label }) : c.label,
             kind: isError ? "error" : "step",
             status: c.status === "active" && live ? "running" : isError ? "error" : "done",
-            meta: c.duration_ms == null ? undefined : formatElapsed(c.duration_ms),
+            meta: c.duration_ms == null ? undefined : formatElapsed(c.duration_ms, i18n?.language),
             detail: rows.length > 0 ? (
               <dl className="space-y-1 text-xs">
                 {rows.map(([title, text]) => (
@@ -191,7 +191,7 @@ export function WorkFold({
   hydrated?: boolean
   restored?: Turn["work"]
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   // Stop also closes a journal manually opened while the final reply was streaming.
   const mode = !work.collapsed ? "live" : status === "stopped" ? "stopped" : "settled"
   const [expanded, setExpanded] = useState<typeof mode | null>(null)
@@ -209,7 +209,7 @@ export function WorkFold({
   )
   const plan = work.steps?.length ? <StepsPlanCard steps={work.steps} /> : null
   const label = work.collapsed
-    ? t("chat.activityFold.worked", { elapsed: formatElapsed(work.elapsed_ms) })
+    ? t("chat.activityFold.worked", { elapsed: formatElapsed(work.elapsed_ms, i18n?.language) })
     : undefined
   const hasDetails = work.items.length > 0 || Boolean(work.steps?.length)
   if (!hasDetails) {
@@ -221,7 +221,7 @@ export function WorkFold({
         headerLabel={
           live
             ? work.live_label || t("chat.thinking")
-            : t("chat.activityFold.worked", { elapsed: formatElapsed(work.elapsed_ms) })
+            : t("chat.activityFold.worked", { elapsed: formatElapsed(work.elapsed_ms, i18n?.language) })
         }
         steps={[]}
         startedAtMs={live && !paused ? work.started_at_ms : undefined}

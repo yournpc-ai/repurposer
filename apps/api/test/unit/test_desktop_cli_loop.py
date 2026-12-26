@@ -488,6 +488,7 @@ async def test_studio_mcp_orm_fixes():
     music = SimpleNamespace(
         id=uuid4(),
         title="Pulse",
+        summary="Driving electronic pulse",
         mood="upbeat",
         genre="electronic",
         bpm=120,
@@ -495,6 +496,7 @@ async def test_studio_mcp_orm_fixes():
         duration_seconds=90,
         instrumental=True,
         file_path="music/pulse.mp3",
+        meta={},
     )
     output = SimpleNamespace(
         id=uuid4(),

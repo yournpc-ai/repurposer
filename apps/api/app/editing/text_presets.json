@@ -1,11 +1,4 @@
 {
-  "captions": {
-    "institutional_dark": "clean",
-    "swiss_paper": "clean",
-    "vox_editorial": "label_strip",
-    "kinetic_anime": "outline",
-    "custom": "clean"
-  },
   "dark": {
     "clean": {
       "color": "#F8FAFC", "weight": 600,

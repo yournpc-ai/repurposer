@@ -382,8 +382,7 @@ async def prepare_ace_step_music(
     from app.editing.sources import register_snapshot
     from app.providers.music_gen import ACE_STEP_MODEL_ID, render_music
     from app.tools.music.loudness import measure_audio_acoustics
-    from app.tools.music.score import instrumental_score, synthesize_score
-    from app.tools.music.stems import sculpt_stems_to_wav
+    from app.tools.music.stems import sculpt_stems_to_mp3
     from app.tools.video.media_analysis import (
         AUDIO_ANALYZER_SET_VERSION,
         analyze_audio_bytes,
@@ -395,53 +394,35 @@ async def prepare_ace_step_music(
         or f"Modern restrained instrumental {args.style.replace('_', ' ')} film score, {args.bpm} BPM, clean open midrange, pure instrumental, no vocals"
     ).strip()
     keyscale = (args.keyscale or "").strip()
-    gen_mode = "harmony_cover" if getattr(args, "mode", "studio_auto") == "harmony_cover" else "studio_auto"
-    ref_bytes: bytes | None = None
-    if gen_mode == "harmony_cover":
-        ref_bytes = await asyncio.to_thread(synthesize_score, instrumental_score(args))
 
     rendered = await render_music(
         prompt=prompt,
         bpm=int(args.bpm),
         keyscale=keyscale,
-        duration_seconds=max(5.0, min(float(args.duration_seconds), 120.0)),
-        mode=gen_mode,
+        duration_seconds=max(5.0, min(float(args.duration_seconds), 90.0)),
         seed=int(getattr(args, "seed", -1)),
         instrumental=True,
-        reference_audio_bytes=ref_bytes,
         separate_stems=True,
         audio_format="mp3",
         stem_format="mp3",
     )
 
-    # If the Director specified per-act stem choreography or vacuum windows, sculpt
-    # deterministically from the separated stems right away while keeping raw stems cached.
+    # If the Director specified per-act stem choreography, sculpt deterministically
+    # from the separated stems right away while keeping raw stems cached permanently.
     acts = list(getattr(args, "acts", None) or [])
-    vacuums = list(getattr(args, "vacuum_windows", None) or [])
     arrangement_report: dict[str, Any] | None = None
     final_bytes = rendered.audio_bytes
     final_ext = rendered.audio_format
     final_mime = rendered.mime_type
-    if (acts or vacuums) and rendered.stems:
-        eff_acts = acts or [
-            # Preserve full master balance if only vacuum_windows were passed
-            __import__("app.tools.music.stems", fromlist=["MusicActSpec"]).MusicActSpec(
-                start_s=0.0,
-                end_s=max(1.0, rendered.duration_seconds),
-                drums=1.0,
-                bass=1.0,
-                melodic=1.0,
-            )
-        ]
+    if acts and rendered.stems:
         final_bytes, arrangement_report = await asyncio.to_thread(
-            sculpt_stems_to_wav,
+            sculpt_stems_to_mp3,
             rendered.stems,
-            eff_acts,
-            vacuum_windows=vacuums or None,
+            acts,
             mute_vocals=True,
         )
-        final_ext = "wav"
-        final_mime = "audio/wav"
+        final_ext = "mp3"
+        final_mime = "audio/mpeg"
 
     digest = hashlib.sha256(final_bytes).hexdigest()
     music_id = uuid5(
@@ -463,11 +444,11 @@ async def prepare_ace_step_music(
             "rms_db": rendered.stem_rms_db.get(stem_name),
         }
 
-    master_key = f"{lib_dir}/master.{final_ext}"
-    await storage.save(master_key, final_bytes, content_type=final_mime)
+    # Single content-addressed upload shared by both Music.file_path and SourceSnapshot.storage_key.
     snapshot_key, snapshot_digest = await store_source_bytes(
         final_bytes, f".{final_ext}", final_mime, directory=lib_dir
     )
+    master_key = snapshot_key
 
     identity = uuid5(music_id, f"ace-step-audio-profile-v1:{snapshot_digest}:{AUDIO_ANALYZER_SET_VERSION}")
     snapshot_id = source_snapshot_id(project.user_id, identity, "audio", snapshot_digest)
@@ -610,21 +591,193 @@ async def prepare_ace_step_music(
     }
 
 
+async def prepare_minimal_underscore_music(
+    *,
+    project,
+    args,
+    execution_id: str,
+) -> dict[str, Any]:
+    """Generate a 0-credit warm minimalist open-midrange stereo underscore (`minimal-underscore-v3`)."""
+    from app.editing.sources import register_snapshot
+    from app.tools.music.loudness import measure_audio_acoustics
+    from app.tools.music.score import synthesize_commercial_underscore_mp3
+    from app.tools.video.media_analysis import (
+        AUDIO_ANALYZER_SET_VERSION,
+        analyze_audio_bytes,
+        store_media_analysis,
+    )
+
+    prompt = (
+        args.prompt
+        or f"Minimalist restrained {args.style.replace('_', ' ')} underscore, {args.bpm} BPM, open midrange, pure instrumental"
+    ).strip()
+    dur_req = max(16, min(int(round(float(args.duration_seconds))), 90))
+    mp3_bytes, dur_s, synth_meta = await asyncio.to_thread(
+        synthesize_commercial_underscore_mp3,
+        prompt,
+        compatible_styles=list(args.compatible_styles or []),
+        duration_seconds=dur_req,
+    )
+    digest = hashlib.sha256(mp3_bytes).hexdigest()
+    music_id = uuid5(
+        NAMESPACE_URL,
+        f"minimal-underscore-v3:{project.user_id}:{project.id}:{execution_id}:{digest}",
+    )
+    lib_dir = storage.library_dir(project.user_id, music_id)
+    snapshot_key, snapshot_digest = await store_source_bytes(
+        mp3_bytes, ".mp3", "audio/mpeg", directory=lib_dir
+    )
+    identity = uuid5(
+        music_id, f"minimal-underscore-v3-profile:{snapshot_digest}:{AUDIO_ANALYZER_SET_VERSION}"
+    )
+    snapshot_id = source_snapshot_id(project.user_id, identity, "audio", snapshot_digest)
+    report = await asyncio.to_thread(
+        analyze_audio_bytes,
+        mp3_bytes,
+        snapshot_id=str(snapshot_id),
+        source_digest=snapshot_digest,
+    )
+    analysis_ref = await store_media_analysis(report, directory=lib_dir)
+    profile = await asyncio.to_thread(analyze_audio_profile, mp3_bytes)
+    acoustics = await asyncio.to_thread(measure_audio_acoustics, mp3_bytes)
+    actual_seconds = report.media_facts["decode"]["duration_seconds"]
+    duration_ticks = quantize_ticks(
+        Fraction(
+            report.media_facts["decode"]["sample_count"],
+            report.media_facts["sample_rate"],
+        ) * SOURCE_TIMEBASE
+    )
+    bpm = int(synth_meta.get("bpm") or args.bpm)
+    beats_sec = list(synth_meta.get("beats") or [])
+    beat_grid = {
+        "origin": "authored",
+        "bpm": bpm,
+        "beats": beats_sec,
+        "confidence": 1.0,
+    }
+    sections = list(synth_meta.get("sections") or [])
+
+    async with AsyncSessionLocal() as db:
+        music = Music(
+            id=music_id,
+            mood=args.mood or args.style.replace("_", "-"),
+            title=args.name,
+            ext="mp3",
+            file_path=snapshot_key,
+            size_bytes=len(mp3_bytes),
+            duration_seconds=max(1, round(actual_seconds or dur_s)),
+            prompt=prompt,
+            model="minimal-underscore-v3",
+            generation_id=execution_id,
+            is_public=False,
+            scope="user",
+            status="ready",
+            instrumental=True,
+            bpm=bpm,
+            tags=list(args.tags or []) or [args.style.replace("_", "-")],
+            compatible_styles=list(args.compatible_styles or []),
+            generated_by_user_id=project.user_id,
+            lufs=acoustics.get("lufs"),
+            meta={
+                "content_sha256": snapshot_digest,
+                "acoustics": acoustics,
+                "audio_profile": profile,
+                "origin": "minimal_underscore_v3",
+                "profile": synth_meta.get("profile"),
+                "texture_family": synth_meta.get("texture_family"),
+                "voice_friendly": True,
+                "beat_grid": beat_grid,
+                "sections": sections,
+                "analysis_ref": analysis_ref,
+            },
+        )
+        db.add(music)
+        snapshot = await register_snapshot(
+            db,
+            owner_id=project.user_id,
+            asset=None,
+            identity=identity,
+            origin_project_id=project.id,
+            kind="audio",
+            storage_key=snapshot_key,
+            digest=snapshot_digest,
+            duration_ticks=duration_ticks,
+            captured_at=datetime.now(UTC),
+            meta={
+                "acoustics": acoustics,
+                "audio_profile": profile,
+                "media": {
+                    "sample_rate": report.media_facts["sample_rate"],
+                    "channels": report.media_facts["channels"],
+                },
+                "origin": {
+                    "kind": "library_music",
+                    "media_job_id": execution_id,
+                    "model": "minimal-underscore-v3",
+                },
+                "music": {
+                    "music_id": str(music_id),
+                    "title": args.name,
+                    "lufs": acoustics.get("lufs"),
+                    "stems_available": False,
+                },
+                "sections": sections,
+                "beat_grid": beat_grid,
+                "analysis_ref": analysis_ref,
+            },
+        )
+        await db.commit()
+        await db.refresh(snapshot)
+
+    return {
+        "schema_version": 1,
+        "state": "fixed",
+        "execution": {"media_job_id": execution_id, "provider": "programmatic"},
+        "music": {
+            "music_id": str(music_id),
+            "title": args.name,
+            "mood": args.mood or args.style.replace("_", "-"),
+            "model": "minimal-underscore-v3",
+            "lufs": acoustics.get("lufs"),
+            "stems_available": False,
+            "sections": sections,
+            "is_public": False,
+        },
+        "snapshot": {"snapshot_id": str(snapshot.id), "digest": snapshot.digest},
+        "media": {
+            "storage_key": snapshot_key,
+            "digest": snapshot.digest,
+            "mime_type": "audio/mpeg",
+            "size_bytes": len(mp3_bytes),
+        },
+        "duration_ticks": duration_ticks,
+        "duration_seconds": actual_seconds,
+        "beat_grid": beat_grid,
+        "sections": sections,
+        "stems_available": False,
+        "analysis_ref": analysis_ref,
+        "analysis": report.model_dump(mode="json"),
+        "cache_hit": False,
+    }
+
+
 async def arrange_existing_music(
     *,
     project,
     music_id: UUID,
     acts: list,
-    vacuum_windows: list | None = None,
     mute_vocals: bool = True,
-    fade_out_seconds: float = 1.6,
+    fade_out_seconds: float | None = None,
     title: str | None = None,
+    source_start_s: float = 0.0,
+    target_duration_s: float | None = None,
 ) -> dict[str, Any]:
     """Re-arrange any library or generated Music track via cached or on-demand 0.35s HDemucs 4-stem separation."""
     from app.editing.sources import register_snapshot
     from app.providers.music_gen import separate_music_stems
+    from app.tools.music.beats import analyze_beat_grid
     from app.tools.music.loudness import measure_audio_acoustics
-    from app.tools.music.stems import sculpt_stems_to_wav
+    from app.tools.music.stems import sculpt_stems_to_mp3
     from app.tools.video.media_analysis import (
         AUDIO_ANALYZER_SET_VERSION,
         analyze_audio_bytes,
@@ -640,6 +793,11 @@ async def arrange_existing_music(
         music_title = title or f"{music.title} (Arranged)"
         music_ext = (music.ext or "mp3").lower().lstrip(".")
         music_path = music.file_path
+        music_bpm = getattr(music, "bpm", None)
+        music_keyscale = str(meta.get("keyscale") or "")
+        source_beat_grid = meta.get("beat_grid") if isinstance(meta.get("beat_grid"), dict) else None
+        is_shared_music = bool(music.is_public or music.generated_by_user_id is None)
+        is_owner = music.generated_by_user_id == project.user_id
 
     stems_bytes: dict[str, bytes] = {}
     if stems_meta:
@@ -655,7 +813,8 @@ async def arrange_existing_music(
         sep = await separate_music_stems(audio_bytes=raw_audio, input_ext=valid_ext, stem_format="mp3")
         stems_bytes = sep.stems
         separated_now = True
-        stem_dir = storage.library_dir(project.user_id, music_id)
+        # Store shared/platform track stems under the shared `music/` prefix so user prefixes never leak across tenants.
+        stem_dir = f"music/{music_id}" if is_shared_music else storage.library_dir(project.user_id, music_id)
         new_stems_meta: dict[str, dict[str, Any]] = {}
         for s_name, s_raw in stems_bytes.items():
             s_key = f"{stem_dir}/stems/{s_name}.{sep.stem_format}"
@@ -667,25 +826,31 @@ async def arrange_existing_music(
                 "rms_db": sep.stem_rms_db.get(s_name),
             }
         stems_meta = new_stems_meta
-        # Cache stems back onto the Music row when owned by this user (or platform music with meta write).
-        async with AsyncSessionLocal() as db:
-            row = await db.get(Music, music_id)
-            if row is not None:
-                row.meta = {**(row.meta or {}), "stems": stems_meta, "stems_available": True}
-                await db.commit()
+        if is_shared_music or is_owner:
+            async with AsyncSessionLocal() as db:
+                row = await db.get(Music, music_id)
+                if row is not None:
+                    row.meta = {**(row.meta or {}), "stems": stems_meta, "stems_available": True}
+                    await db.commit()
 
-    wav_bytes, arrangement_report = await asyncio.to_thread(
-        sculpt_stems_to_wav,
+    eff_fade_out = (
+        float(fade_out_seconds)
+        if fade_out_seconds is not None
+        else (0.0 if target_duration_s is not None else 1.6)
+    )
+    mp3_bytes, arrangement_report = await asyncio.to_thread(
+        sculpt_stems_to_mp3,
         stems_bytes,
         acts,
-        vacuum_windows=vacuum_windows,
         mute_vocals=mute_vocals,
-        fade_out_seconds=fade_out_seconds,
+        fade_out_seconds=eff_fade_out,
+        source_start_s=source_start_s,
+        target_duration_s=target_duration_s,
     )
-    arr_digest = hashlib.sha256(wav_bytes).hexdigest()
+    arr_digest = hashlib.sha256(mp3_bytes).hexdigest()
     out_dir = f"{storage.get_project_output_dir(project.id, project.user_id)}/arranged-music/{arr_digest[:16]}"
     snapshot_key, snapshot_digest = await store_source_bytes(
-        wav_bytes, ".wav", "audio/wav", directory=out_dir
+        mp3_bytes, ".mp3", "audio/mpeg", directory=out_dir
     )
     identity = uuid5(
         music_id, f"arranged-stems-v1:{snapshot_digest}:{AUDIO_ANALYZER_SET_VERSION}"
@@ -693,19 +858,50 @@ async def arrange_existing_music(
     snapshot_id = source_snapshot_id(project.user_id, identity, "audio", snapshot_digest)
     report = await asyncio.to_thread(
         analyze_audio_bytes,
-        wav_bytes,
+        mp3_bytes,
         snapshot_id=str(snapshot_id),
         source_digest=snapshot_digest,
     )
     analysis_ref = await store_media_analysis(report, directory=out_dir)
-    profile = await asyncio.to_thread(analyze_audio_profile, wav_bytes)
-    acoustics = await asyncio.to_thread(measure_audio_acoustics, wav_bytes)
+    profile = await asyncio.to_thread(analyze_audio_profile, mp3_bytes)
+    acoustics = await asyncio.to_thread(measure_audio_acoustics, mp3_bytes)
+    actual_dur_s = float(report.media_facts["decode"]["duration_seconds"])
     duration_ticks = quantize_ticks(
         Fraction(
             report.media_facts["decode"]["sample_count"],
             report.media_facts["sample_rate"],
         ) * SOURCE_TIMEBASE
     )
+
+    # Preserve beat_grid & BPM so _compile_rhythm, snap_cut, av_sync_deltas, and music_arc stay intact.
+    arranged_beat_grid: dict[str, Any] | None = None
+    ref_bpm = (
+        float(source_beat_grid["bpm"])
+        if isinstance(source_beat_grid, dict) and isinstance(source_beat_grid.get("bpm"), (int, float))
+        else (float(music_bpm) if music_bpm else None)
+    )
+    if source_beat_grid and source_start_s == 0.0 and target_duration_s is None:
+        arranged_beat_grid = dict(source_beat_grid)
+    else:
+        arranged_beat_grid = await asyncio.to_thread(
+            analyze_beat_grid, mp3_bytes, reference_bpm=ref_bpm
+        )
+        if arranged_beat_grid is None and source_beat_grid is not None:
+            raw_beats = source_beat_grid.get("beats") or []
+            tb = source_beat_grid.get("source_timebase")
+            shifted_beats = []
+            for b in raw_beats:
+                if not isinstance(b, (int, float)):
+                    continue
+                bs = float(b) / float(SOURCE_TIMEBASE) if tb == SOURCE_TIMEBASE else float(b)
+                rel = bs - source_start_s
+                if 0.0 <= rel < actual_dur_s:
+                    shifted_beats.append(round(rel, 3))
+            arranged_beat_grid = {
+                "bpm": ref_bpm,
+                "beats": shifted_beats,
+                "origin": source_beat_grid.get("origin") or "inherited",
+            }
 
     async with AsyncSessionLocal() as db:
         snapshot = await register_snapshot(
@@ -729,13 +925,17 @@ async def arrange_existing_music(
                 "origin": {
                     "kind": "arranged_music",
                     "music_id": str(music_id),
+                    "source_start_s": round(float(source_start_s), 4),
                 },
                 "music": {
                     "music_id": str(music_id),
                     "title": music_title,
                     "lufs": acoustics.get("lufs"),
+                    **({"bpm": int(round(ref_bpm))} if ref_bpm else {}),
+                    **({"keyscale": music_keyscale} if music_keyscale else {}),
                     "stems_available": True,
                 },
+                **({"beat_grid": arranged_beat_grid} if arranged_beat_grid else {}),
                 "sections": arrangement_report["acts"],
                 "arrangement": arrangement_report,
                 "analysis_ref": analysis_ref,
@@ -750,8 +950,9 @@ async def arrange_existing_music(
         "snapshot_id": str(snapshot.id),
         "digest": snapshot.digest,
         "title": music_title,
-        "duration_seconds": report.media_facts["decode"]["duration_seconds"],
+        "duration_seconds": actual_dur_s,
         "lufs": acoustics.get("lufs"),
+        **({"bpm": arranged_beat_grid.get("bpm")} if isinstance(arranged_beat_grid, dict) and arranged_beat_grid.get("bpm") else {}),
         "separated_now": separated_now,
         "stems_available": True,
         "arrangement": arrangement_report,
@@ -764,6 +965,7 @@ __all__ = [
     "arrange_existing_music",
     "cached_music_preparation",
     "prepare_ace_step_music",
+    "prepare_minimal_underscore_music",
     "prepare_minimax_music",
     "prepare_programmatic_music",
 ]

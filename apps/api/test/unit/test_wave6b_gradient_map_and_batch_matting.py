@@ -243,16 +243,19 @@ async def test_extract_subject_single_and_batch_and_zero_credit_quote():
         await media_quote(None, "extract_subject", {"items": batch_items + [{"source_id": str(uuid4())}]}, project=None)
 
 
-def test_configure_timeline_decoupled_from_style_preset_but_backend_compatible():
+def test_configure_timeline_decoupled_from_style_preset():
     fields = set(ConfigureTimelineArgs.model_fields.keys())
     assert "style_preset" not in fields
+    assert "backdrop_style" not in fields
     assert "update_transitions" not in fields
-    assert {"name", "aspect", "fps", "caption_font_id", "accent_color", "canvas_bg", "backdrop_style", "theme", "update_captions"} <= fields
+    assert {"name", "aspect", "fps", "caption_font_id", "accent_color", "canvas_bg", "theme", "update_captions"} <= fields
 
-    # Passing style_preset to LLM tool schema must be rejected
+    # Passing retired style_preset or backdrop_style to LLM tool schema must be rejected
     with pytest.raises(ValidationError):
         ConfigureTimelineArgs(style_preset="tech_saas")
+    with pytest.raises(ValidationError):
+        ConfigureTimelineArgs(backdrop_style="editorial_paper")
 
-    # Backend style deserialization/resolution still supports historical presets
-    tokens = resolve_style_tokens(CompositionStyle(preset_id="institutional_dark"))
-    assert tokens["preset_id"] == "institutional_dark"
+    tokens = resolve_style_tokens(CompositionStyle(theme="dark", canvas_bg="#0D0D0F", accent_color="#38BDF8"))
+    assert tokens["theme"] == "dark"
+    assert tokens["canvas_bg"] == "#0D0D0F"

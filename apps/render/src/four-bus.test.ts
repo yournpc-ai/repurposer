@@ -444,3 +444,61 @@ test("vacuum_windows carves exact full_vacuum, hard_stop_keep_tail, and lpf_dive
   assert.equal(measured.health.vacuum_windows_measured?.length, 3);
   assert.ok((measured.health.vacuum_windows_measured?.[0].drop_lu ?? 0) < -6);
 });
+
+test("zero-head-shift seamless loop preserves sample-0 beat phase and equal-power fades attenuate logarithmically", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-loop-phase-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  // 1) Impulse at sample 1000 in a 1s clip looped over 2.5s:
+  //    Peak #1 must land at exact sample 1000 (0ms head shift!), Peak #2 at 1000 + (48000 - 7200) = 41800.
+  const imp = await asset(dir, "music", "aevalsrc=if(eq(n\\,1000)\\,0.8\\,0):s=48000", 1);
+  const loopOut = path.join(dir, "loop-phase.m4a"), loopPcm = path.join(dir, "loop-phase.f32");
+  await mixFourBusAudio(
+    spec(120000, [{ ...imp.event, duration_samples: 120000, loop: true, ducking: false }]),
+    new Map([[imp.digest, imp.file]]),
+    loopOut,
+  );
+  await runFfmpeg(["-v", "error", "-i", loopOut, "-ac", "1", "-f", "f32le", loopPcm]);
+  const lpcm = await fs.readFile(loopPcm);
+  const findPeak = (from: number, to: number) => {
+    let best = 0, at = from;
+    for (let i = from; i < to; i++) {
+      const a = Math.abs(lpcm.readFloatLE(i * 4));
+      if (a > best) { best = a; at = i; }
+    }
+    return { at, best };
+  };
+  const p1 = findPeak(0, 20000);
+  const p2 = findPeak(35000, 50000);
+  t.diagnostic(`zero-shift loop peaks: p1=${p1.at} (expected 1000), p2=${p2.at} (expected 41800)`);
+  assert.ok(Math.abs(p1.at - 1000) <= 4, `expected first peak at sample 1000, got ${p1.at}`);
+  assert.ok(Math.abs(p2.at - 41800) <= 4, `expected second peak at sample 41800, got ${p2.at}`);
+
+  // 2) Equal-power qsin fade-in + iqsin logarithmic fade-out coexist cleanly with gain_automation.
+  const fadeDir = path.join(dir, "fade");
+  await fs.mkdir(fadeDir);
+  const tone = await asset(fadeDir, "music", "sine=f=440:r=48000", 4);
+  const fadeOutFile = path.join(dir, "eqfade.m4a"), fadePcm = path.join(dir, "eqfade.f32");
+  await mixFourBusAudio(
+    spec(4 * 48000, [{
+      ...tone.event,
+      ducking: false,
+      fade_in_samples: 48000,
+      fade_out_samples: 96000, // 2.0s..4.0s
+    }]),
+    new Map([[tone.digest, tone.file]]),
+    fadeOutFile,
+  );
+  await runFfmpeg(["-v", "error", "-i", fadeOutFile, "-ac", "1", "-f", "f32le", fadePcm]);
+  const fpcm = await fs.readFile(fadePcm);
+  const rms = (s0: number, s1: number) => {
+    let sum = 0;
+    const a = Math.round(s0 * 48000), b = Math.round(s1 * 48000);
+    for (let i = a; i < b; i++) sum += fpcm.readFloatLE(i * 4) ** 2;
+    return Math.sqrt(sum / Math.max(1, b - a));
+  };
+  const full = rms(1.2, 1.8);
+  const midFadeOut = rms(2.9, 3.1); // exact midpoint of 2s..4s fade-out
+  const ratioDb = 20 * Math.log10(midFadeOut / full);
+  t.diagnostic(`iqsin fade-out midpoint attenuation: ${ratioDb.toFixed(2)} dB (linear would be -6.0 dB)`);
+  assert.ok(ratioDb < -8.0, `expected logarithmic iqsin midpoint <-8 dB, got ${ratioDb.toFixed(2)} dB`);
+});

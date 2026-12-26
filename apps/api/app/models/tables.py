@@ -945,9 +945,6 @@ def index_library_audio(mapper, connection, row):
             row.languages,
             row.tone_tags,
             row.pacing,
-            row.compatible_styles,
-            row.use_for,
-            row.avoid,
         ]
     row.search_text = " ".join(
         " ".join(map(str, v)) if isinstance(v, list) else str(v)

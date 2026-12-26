@@ -46,7 +46,8 @@ export function applySoundTune(base: SoundGraph, input: SoundTune, seed: number)
   const peakWarpPow = warpPeak ? Math.log(0.5) / Math.log(targetPeak) : 1;
   const random = createPrng(seed ^ 0x9e3779b9);
   const jitter = () => (2 * random() - 1) * t.variation_pct;
-  const brightness = 2 ** (t.tone_pct / 50);
+  // Musical brightness curve (~0.53x..1.88x across -100..+100%) avoids metallic filter screech.
+  const brightness = 2 ** (t.tone_pct / 110);
   for (const l of graph.layers) {
     const pitch = 2 ** (t.pitch_st / 12 + jitter() * 0.45 / 1200);
     const color = brightness * (1 + jitter() * 0.0012);
@@ -80,8 +81,9 @@ export function applySoundTune(base: SoundGraph, input: SoundTune, seed: number)
       l.pan = { start: (l.pan?.start ?? 0) + pan, end: (l.pan?.end ?? l.pan?.start ?? 0) + pan };
     }
     const env = l.envelope;
-    if (env.attackMs <= 12) l.gain *= 2 ** (t.punch_pct / 150);
-    env.attackMs *= (env.attackMs <= 12 ? scale ** 0.35 : scale) * 2 ** (-t.punch_pct / 35);
+    // Clean transient shaping without synthetic clipping/overdrive distortion.
+    if (env.attackMs <= 16) l.gain *= 2 ** (t.punch_pct / 110);
+    env.attackMs *= (env.attackMs <= 16 ? scale ** 0.35 : scale) * 2 ** (-t.punch_pct / 45);
     for (const key of ["riseMs", "holdMs", "decayMs", "releaseMs"] as const) {
       if (env[key] !== undefined) env[key] *= scale;
     }
@@ -105,16 +107,15 @@ export function applySoundTune(base: SoundGraph, input: SoundTune, seed: number)
   }
   const space = t.space_pct / 100;
   if (graph.reverb || space > 0) {
-    const room = graph.reverb ?? { predelayMs: 4, decaySec: 0.42, dampHz: 3600, mix: 0 };
-    room.mix = space < 0 ? room.mix * (1 + space) : room.mix + (0.76 - room.mix) * space;
-    room.decaySec *= scale * 2 ** space;
+    const room = graph.reverb ?? { predelayMs: 4, decaySec: 0.38, dampHz: 3400, mix: 0 };
+    room.mix = space < 0 ? room.mix * (1 + space) : room.mix + (0.42 - room.mix) * space;
+    room.decaySec *= scale * 2 ** (space * 0.65);
     graph.reverb = room;
   }
-  graph.width = (graph.width ?? 1) * (1 + space);
-  if (graph.reflections) graph.reflections.amount *= 1 + space;
+  graph.width = clamp((graph.width ?? 1) * (1 + space * 0.5), 0.2, 1.5);
+  if (graph.reflections) graph.reflections.amount *= clamp(1 + space * 0.6, 0.2, 1.6);
   if (graph.lowpass) graph.lowpass = hz(graph.lowpass * brightness);
-  graph.tiltDb = t.tone_pct * 0.08;
-  graph.drive = (graph.drive ?? 0) + Math.max(0, t.punch_pct) / 125;
+  graph.tiltDb = t.tone_pct * 0.045;
   graph.volumeDb = t.volume_db;
   return graph;
 }

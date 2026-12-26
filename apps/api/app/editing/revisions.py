@@ -50,9 +50,7 @@ from app.editing.schemas import (
     VideoObject,
 )
 from app.editing.styles import (
-    BackdropStyle,
     CompositionStyle,
-    StylePresetId,
     contrast_ratio,
     pick_contrast_ink,
     relative_luminance,
@@ -253,16 +251,8 @@ def music_clips_for_window(
             raise ValueError("Only looping audio can extend past its recording duration.")
         source_end = source_start_ticks + needed_source_ticks
     object_id = f"obj_{id_stem}"
-    gain = build_audio_gain_animation(
-        object_id=object_id,
-        clip_start_ticks=start,
-        clip_end_ticks=end,
-        timebase=rate,
-        fps_num=settings.fps.num,
-        fps_den=settings.fps.den,
-        fade_in_seconds=fade_in_seconds,
-        fade_out_seconds=fade_out_seconds,
-    )
+    norm_fade_in = float(fade_in_seconds) if fade_in_seconds and fade_in_seconds > 0 else None
+    norm_fade_out = float(fade_out_seconds) if fade_out_seconds and fade_out_seconds > 0 else None
     return [
         Clip(
             clip_id=f"clp_{id_stem}",
@@ -282,8 +272,10 @@ def music_clips_for_window(
                 tone=tone,
                 duck_mode=duck_mode,
                 vacuum_windows=list(vacuum_windows or []),
+                fade_in_seconds=norm_fade_in,
+                fade_out_seconds=norm_fade_out,
             ),
-            animations=[Animation.model_validate(gain)] if gain else [],
+            animations=[],
         )
     ]
 
@@ -399,20 +391,8 @@ def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_i
                 "clips": [],
             },
         ))
-    gain_anim = (
-        build_audio_gain_animation(
-            object_id=object_id,
-            clip_start_ticks=start,
-            clip_end_ticks=end,
-            timebase=content.settings.timebase,
-            fps_num=content.settings.fps.num,
-            fps_den=content.settings.fps.den,
-            fade_in_seconds=fade_in_seconds,
-            fade_out_seconds=fade_out_seconds,
-        )
-        if (fade_in_seconds is not None or fade_out_seconds is not None)
-        else None
-    )
+    norm_fade_in = float(fade_in_seconds) if fade_in_seconds and fade_in_seconds > 0 else None
+    norm_fade_out = float(fade_out_seconds) if fade_out_seconds and fade_out_seconds > 0 else None
     clip_payload: dict[str, Any] = {
         "clip_id": clip_id,
         "range": {"start": start, "end": end},
@@ -435,8 +415,10 @@ def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_i
             tone=tone,
             duck_mode=duck_mode,
             vacuum_windows=list(vacuum_windows or []),
+            fade_in_seconds=norm_fade_in,
+            fade_out_seconds=norm_fade_out,
         ).model_dump(mode="json"),
-        "animations": [gain_anim] if gain_anim else [],
+        "animations": [],
     }
     if playback_rate != 1.0:
         clip_payload["playback_rate"] = playback_rate
@@ -487,13 +469,10 @@ def _overlay_layout(
 def composition_style_ops(
     content: CompositionContent,
     *,
-    preset_id: StylePresetId,
     accent_color: str | None = None,
     canvas_bg: str | None = None,
-    backdrop_style: BackdropStyle | None = None,
     theme: Literal["dark", "light"] | None = None,
     update_captions: bool = True,
-    update_transitions: bool = False,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to apply a first-class CompositionStyle.
 
@@ -503,10 +482,8 @@ def composition_style_ops(
       treatment only to derived captions when ``update_captions=True``.
     """
     new_style = CompositionStyle(
-        preset_id=preset_id,
         accent_color=accent_color,
         canvas_bg=canvas_bg,
-        backdrop_style=backdrop_style,
         theme=theme,
     )
     tokens = resolve_style_tokens(new_style)
@@ -519,9 +496,6 @@ def composition_style_ops(
         ops.append(SetSettings(op="set_settings", settings=new_settings))
 
     captions_updated = 0
-    independent_captions_preserved = 0
-    title_texts_contrast_adapted = 0
-    transitions_updated = 0
 
     if update_captions and content.timeline.subtitles is not None and content.timeline.subtitles.cues:
         sub_ops, _ = set_subtitles_ops(
@@ -532,29 +506,12 @@ def composition_style_ops(
         ops.extend(sub_ops)
         captions_updated = len(content.timeline.subtitles.cues)
 
-    if update_transitions:
-        target_kind = tokens["default_transition"]
-        for trn in content.timeline.transitions:
-            if trn.kind != target_kind:
-                ops.append(
-                    SetTransition(
-                        op="set_transition",
-                        transition=trn.model_copy(update={"kind": target_kind}),
-                    )
-                )
-                transitions_updated += 1
-
     summary: dict[str, Any] = {
         "style": new_style.model_dump(mode="json"),
-        "preset_id": new_style.preset_id,
         "canvas_bg": tokens["canvas_bg"],
         "theme": tokens["theme"],
-        "backdrop_style": tokens["backdrop_style"],
         "accent": tokens["accent"],
         "captions_updated": captions_updated,
-        "independent_captions_preserved": independent_captions_preserved,
-        "title_texts_contrast_adapted": title_texts_contrast_adapted,
-        "transitions_updated": transitions_updated,
     }
     return ops, summary
 
@@ -737,13 +694,10 @@ def _text_token(settings: VersionSettings, preset_id: TextStylePresetId) -> Text
         theme = "dark" if relative_luminance(settings.background) < 0.35 else "light"
     else:
         tokens = resolve_style_tokens(settings.style)
-        theme = tokens["theme"]
-        if tokens["preset_id"] == "custom":
-            # Custom canvases can contradict the requested UI theme.
-            if preset_id == "clean":
-                return tokens["caption_style"]
-            ink = pick_contrast_ink(tokens["canvas_bg"], dark_candidate="#000000")
-            theme = "dark" if ink == "#FFFFFF" else "light"
+        if preset_id == "clean":
+            return tokens["caption_style"]
+        ink = pick_contrast_ink(tokens["canvas_bg"], dark_candidate="#000000")
+        theme = "dark" if ink == "#FFFFFF" else "light"
     return resolve_text_preset_token(preset_id, theme)
 
 

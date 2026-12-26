@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -32,6 +32,7 @@ import { AUTH_PROTOCOL, DesktopAuth, type AuthSession } from "./auth/desktopAuth
 import { CommunityBrowserService } from "./browser/communityBrowser"
 import { COMMUNITY_PARTITION } from "./browser/communityBrowserHelpers"
 import { ExtensionBridgeServer } from "./browser/extensionBridge"
+import { getDesktopStrings, normalizeDesktopLocale, type DesktopLocale } from "./i18n"
 import * as v from "./ipc/validate"
 import { Ledger } from "./ledger/store"
 import { installAppMenu } from "./menu"
@@ -47,6 +48,7 @@ import {
   RECORDER_OVERLAY_PARTITION,
   formatElapsedClock,
 } from "./recorder/helpers"
+import { LocalRecordingsLibrary } from "./recorder/localLibrary"
 import { ScreenRecorderService } from "./recorder/service"
 import { isExternalWebUrl, isTrustedUrl, resolveShellConfig } from "./security"
 import { AgyAcpClient } from "./sessions/acpClient"
@@ -78,6 +80,7 @@ const ERR_ABORTED = -3
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
+let currentLocale: DesktopLocale = "en"
 let services: {
   ledger: Ledger
   runner: AgentRunner
@@ -95,6 +98,7 @@ let services: {
   ops: OpsService
   opsIpc: OpsIpcBridge
   localRender: LocalRenderService
+  localRecordings: LocalRecordingsLibrary
   recorder: ScreenRecorderService
 } | null = null
 const activeAutomationRuns = new Map<string, string>() // runId -> taskName
@@ -239,6 +243,8 @@ function createWindow(): BrowserWindow {
 
   win.once("ready-to-show", () => win.show())
   win.webContents.on("did-finish-load", () => {
+    const loadedUrl = win.webContents.getURL()
+    if (isTrustedUrl(loadedUrl, config)) void syncLocaleFromSessionCookie(loadedUrl)
     if (undeliveredSession && sendToPage(IPC.authSession, undeliveredSession)) undeliveredSession = null
   })
   win.webContents.on("did-fail-load", (_event, code, _desc, url, isMainFrame) => {
@@ -263,6 +269,70 @@ function createWindow(): BrowserWindow {
   return win
 }
 
+function loadInitialLocale(): DesktopLocale {
+  try {
+    const raw = JSON.parse(readFileSync(join(app.getPath("userData"), "locale.json"), "utf8")) as {
+      locale?: unknown
+    }
+    const saved = normalizeDesktopLocale(raw?.locale)
+    if (saved) return saved
+  } catch {
+    // Fall back to OS locale until the web app syncs `repurposer-lang`.
+  }
+  return normalizeDesktopLocale(app.getLocale()) ?? "en"
+}
+
+function refreshAppMenu(): void {
+  installAppMenu({
+    isMac: process.platform === "darwin",
+    isDev: !app.isPackaged,
+    locale: currentLocale,
+    onAction: (action: DesktopAppAction) => {
+      showWindow()
+      sendToPage(IPC.appAction, action)
+    },
+    onStartRecording: () => {
+      void services?.recorder.openOverlay()
+    },
+    onCloseWindow: () => {
+      mainWindow?.close()
+    },
+    onQuit: () => {
+      quitting = true
+      app.quit()
+    },
+  })
+}
+
+function setDesktopLocale(next: unknown): void {
+  const normalized = normalizeDesktopLocale(next)
+  if (!normalized || normalized === currentLocale) return
+  currentLocale = normalized
+  try {
+    writeFileSync(join(app.getPath("userData"), "locale.json"), JSON.stringify({ locale: normalized }), {
+      mode: 0o600,
+    })
+  } catch {
+    // Best-effort persistence.
+  }
+  refreshAppMenu()
+  updateTrayMenu()
+}
+
+async function syncLocaleFromSessionCookie(url: string): Promise<void> {
+  try {
+    const cookies = await session.defaultSession.cookies.get({ url, name: "repurposer-lang" })
+    if (cookies[0]?.value) setDesktopLocale(cookies[0].value)
+  } catch {
+    // Ignore cookie lookup failures.
+  }
+}
+
+function openLocalAssetsInApp(): void {
+  showWindow()
+  sendToPage(IPC.appAction, "open-assets-local" satisfies DesktopAppAction)
+}
+
 function showWindow(): void {
   if (!mainWindow) mainWindow = createWindow()
   if (mainWindow.isMinimized()) mainWindow.restore()
@@ -272,6 +342,7 @@ function showWindow(): void {
 
 function updateTrayMenu(): void {
   if (!tray) return
+  const t = getDesktopStrings(currentLocale).tray
   const runningNames = [...activeAutomationRuns.values()]
   const recState = services?.recorder.getState()
   const isMac = process.platform === "darwin"
@@ -283,14 +354,14 @@ function updateTrayMenu(): void {
       tray.setTitle(` ● ${clock}`)
       recorderItems.push(
         {
-          label: `■ 停止录制 (${clock})`,
+          label: t.stopRecording(clock),
           accelerator: RECORDER_GLOBAL_SHORTCUT,
           click: () => {
             void services?.recorder.stop()
           },
         },
         {
-          label: "取消录制（不保存）",
+          label: t.cancelRecording,
           click: () => {
             void services?.recorder.cancel()
           },
@@ -298,23 +369,23 @@ function updateTrayMenu(): void {
         { type: "separator" },
       )
     } else if (recState.status === "processing") {
-      tray.setTitle(" 保存录屏…")
+      tray.setTitle(t.savingTitle)
       recorderItems.push(
-        { label: "正在保存录屏 MP4…", enabled: false },
+        { label: t.savingMenuItem, enabled: false },
         { type: "separator" },
       )
     } else {
       tray.setTitle(recState.status === "countdown" && recState.countdownRemaining > 0 ? ` ${recState.countdownRemaining}s` : "")
       recorderItems.push(
         {
-          label: "● 开始录制屏幕…",
+          label: t.startRecording,
           accelerator: RECORDER_GLOBAL_SHORTCUT,
           click: () => {
             void services?.recorder.openOverlay()
           },
         },
         {
-          label: "录制 Rookie 窗口…",
+          label: t.recordRookieWindow,
           click: () => {
             void services?.recorder.openOverlay({ snapRookieWindow: true })
           },
@@ -322,7 +393,7 @@ function updateTrayMenu(): void {
         ...(recState.lastRecordingPath
           ? [
               {
-                label: `在访达中显示：${basename(recState.lastRecordingPath)}`,
+                label: t.showLastInFinder(basename(recState.lastRecordingPath)),
                 click: () => {
                   services?.recorder.revealLastRecording()
                 },
@@ -330,7 +401,13 @@ function updateTrayMenu(): void {
             ]
           : []),
         {
-          label: "打开录屏文件夹",
+          label: t.openLocalAssets,
+          click: () => {
+            openLocalAssetsInApp()
+          },
+        },
+        {
+          label: t.openRecordingsFolder,
           click: () => {
             services?.recorder.openOutputFolder()
           },
@@ -342,11 +419,12 @@ function updateTrayMenu(): void {
     tray.setTitle("")
   }
 
+  const runningSummary = `${runningNames.slice(0, 2).join(", ")}${runningNames.length > 2 ? ` +${runningNames.length - 2}` : ""}`
   const statusItems: Electron.MenuItemConstructorOptions[] =
     runningNames.length > 0
       ? [
           {
-            label: `Running: ${runningNames.slice(0, 2).join(", ")}${runningNames.length > 2 ? ` +${runningNames.length - 2}` : ""}`,
+            label: t.runningPrefix(runningSummary),
             enabled: false,
           },
           { type: "separator" },
@@ -355,18 +433,18 @@ function updateTrayMenu(): void {
 
   tray.setToolTip(
     recState?.status === "recording"
-      ? `Rookie — 正在录制 ${formatElapsedClock(recState.elapsedSeconds)}`
-      : runningNames.length > 0
-        ? `Rookie — Running ${runningNames[0]}`
+      ? t.tooltipRecording(formatElapsedClock(recState.elapsedSeconds))
+      : runningNames[0]
+        ? t.tooltipRunning(runningNames[0])
         : "Rookie",
   )
   tray.setContextMenu(
     Menu.buildFromTemplate([
       ...recorderItems,
       ...statusItems,
-      { label: "Open Rookie", click: showWindow },
+      { label: t.openRookie, click: showWindow },
       {
-        label: "Open Automations & Leads",
+        label: t.openAutomationsAndLeads,
         click: () => {
           showWindow()
           sendToPage(IPC.appAction, "open-automations" satisfies DesktopAppAction)
@@ -374,7 +452,7 @@ function updateTrayMenu(): void {
       },
       { type: "separator" },
       {
-        label: "Quit Rookie",
+        label: t.quitRookie,
         click: () => {
           quitting = true
           app.quit()
@@ -558,6 +636,9 @@ function registerIpc(): void {
   handle(IPC.renderGetStatus, () => svc().localRender.getStatus())
   handle(IPC.renderEnsureLocal, () => svc().localRender.ensureStarted())
   handle(IPC.renderStopLocal, () => svc().localRender.stop())
+  handle(IPC.appSetLocale, (locale) => {
+    setDesktopLocale(locale)
+  })
   handle(IPC.recorderGetState, () => svc().recorder.getState())
   handle(IPC.recorderOpenOverlay, (opts) => {
     const snap = Boolean(opts && typeof opts === "object" && (opts as { snapRookieWindow?: unknown }).snapRookieWindow)
@@ -567,6 +648,15 @@ function registerIpc(): void {
   handle(IPC.recorderCancel, () => svc().recorder.cancel())
   handle(IPC.recorderOpenFolder, () => svc().recorder.openOutputFolder())
   handle(IPC.recorderRevealLast, () => svc().recorder.revealLastRecording())
+  handle(IPC.recorderListRecordings, () => svc().recorder.listRecordings())
+  handle(IPC.recorderDeleteRecording, (filename) => {
+    if (typeof filename !== "string" || !filename.trim()) return false
+    return svc().recorder.deleteRecording(filename)
+  })
+  handle(IPC.recorderRevealRecording, (filename) => {
+    if (typeof filename !== "string" || !filename.trim()) return false
+    return svc().recorder.revealRecording(filename)
+  })
 }
 
 /** Send to the main window only while it shows a trusted Rookie page. */
@@ -796,14 +886,31 @@ function startServices(): void {
     isPackaged: app.isPackaged,
     shellEnv: () => (shellEnv ??= loginShellEnv()),
   })
-  const recordingsDir = join(app.getPath("movies"), "Rookie Recordings")
+  const recordingsDir = join(app.getPath("videos"), "Rookie Recordings")
+  mkdirSync(recordingsDir, { recursive: true })
+  try {
+    folders.add(recordingsDir)
+  } catch {
+    // Non-fatal if already present or unreadable.
+  }
+  const localRecordings = new LocalRecordingsLibrary({
+    outputDir: recordingsDir,
+    allowedOrigin: new URL(config.startUrl).origin,
+    resolveMediaTools: async () => {
+      const caps = await localRender.getCapabilities()
+      return { ffmpegPath: caps.ffmpegPath, ffprobePath: caps.ffprobePath }
+    },
+  })
   const recorder = new ScreenRecorderService({
     dataDir,
     outputDir: recordingsDir,
     overlayHtmlPath: RECORDER_OVERLAY_PAGE,
     overlayPreloadPath: RECORDER_OVERLAY_PRELOAD,
+    localLibrary: localRecordings,
+    getLocale: () => currentLocale,
     getMainWindow: () => mainWindow,
     showMainWindow: showWindow,
+    onOpenLocalAssets: openLocalAssetsInApp,
     resolveFfmpegPath: async () => (await localRender.getCapabilities()).ffmpegPath,
     onStateChanged: (state) => {
       if (!quitting) {
@@ -835,6 +942,7 @@ function startServices(): void {
     ops,
     opsIpc,
     localRender,
+    localRecordings,
     recorder,
   }
   scheduler.start()
@@ -853,12 +961,13 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shutdown === "pending") return
   shutdown = "pending"
-  const { tasks, scheduler, ledger, relay, relayCliExecutor, extensionBridge, browser, sessions, localRender, recorder } =
+  const { tasks, scheduler, ledger, relay, relayCliExecutor, extensionBridge, browser, sessions, localRender, localRecordings, recorder } =
     services
   globalShortcut.unregisterAll()
   scheduler.stop()
   browser.dispose()
   extensionBridge.dispose()
+  localRecordings.dispose()
   try {
     relayCliExecutor.dispose()
   } catch {
@@ -932,28 +1041,12 @@ if (!app.requestSingleInstanceLock()) {
     if (!app.userAgentFallback.includes("RookieDesktop/")) {
       app.userAgentFallback = `${app.userAgentFallback} ${desktopToken}`
     }
+    currentLocale = loadInitialLocale()
     lockDownSession()
     startServices()
     registerIpc()
     registerProtocol()
-    installAppMenu({
-      isMac: process.platform === "darwin",
-      isDev: !app.isPackaged,
-      onAction: (action: DesktopAppAction) => {
-        showWindow()
-        sendToPage(IPC.appAction, action)
-      },
-      onStartRecording: () => {
-        void services?.recorder.openOverlay()
-      },
-      onCloseWindow: () => {
-        mainWindow?.close()
-      },
-      onQuit: () => {
-        quitting = true
-        app.quit()
-      },
-    })
+    refreshAppMenu()
     createTray()
     if (process.platform === "darwin") {
       try {

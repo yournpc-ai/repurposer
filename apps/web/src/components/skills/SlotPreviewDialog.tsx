@@ -16,12 +16,14 @@ import {
   type SlotManifestItem,
   type SlotPreviewResponse,
 } from "@/lib/skills"
+import { fetchTemplateSlotPreview } from "@/lib/templates"
 import { cn } from "@/lib/utils"
 
 import { RenderedPreview } from "@/components/chat/video/preview/RenderedPreview"
 
 export interface SlotPreviewContentProps {
-  skillVersionId: string | null
+  skillVersionId?: string | null
+  templateId?: string | null
   active?: boolean
   /** Compact vertical stack for narrow split-pane workbench embedding. */
   embedded?: boolean
@@ -30,7 +32,8 @@ export interface SlotPreviewContentProps {
 }
 
 export function SlotPreviewContent({
-  skillVersionId,
+  skillVersionId = null,
+  templateId = null,
   active = true,
   embedded = false,
   onDataChange,
@@ -49,22 +52,23 @@ export function SlotPreviewContent({
     setMounted(true)
   }, [])
 
+  const targetKey = templateId ? `tpl:${templateId}` : skillVersionId ? `skill:${skillVersionId}` : null
+
   useEffect(() => {
     if (!active) return
     setLocale(i18n.language?.toLowerCase().startsWith("en") ? "en" : "zh")
-  }, [active, skillVersionId, i18n.language])
+  }, [active, targetKey, i18n.language])
 
   useEffect(() => {
-    if (!active || !skillVersionId) return
+    if (!active || (!templateId && !skillVersionId)) return
     const controller = new AbortController()
     setLoading(true)
     onLoadingChange?.(true)
     setError(null)
-    fetchSlotPreview(
-      skillVersionId,
-      { locale },
-      controller.signal,
-    )
+    const loader = templateId
+      ? fetchTemplateSlotPreview(templateId, { locale }, controller.signal)
+      : fetchSlotPreview(skillVersionId!, { locale }, controller.signal)
+    loader
       .then((response) => {
         setData(response)
         onDataChange?.(response)
@@ -78,7 +82,7 @@ export function SlotPreviewContent({
         onLoadingChange?.(false)
       })
     return () => controller.abort()
-  }, [active, skillVersionId, locale, reloadNonce, t, onDataChange, onLoadingChange])
+  }, [active, templateId, skillVersionId, locale, reloadNonce, t, onDataChange, onLoadingChange])
 
   const groupedByAct = useMemo(() => {
     const groups = new Map<number, { actIndex: number; blockId: string; items: SlotManifestItem[] }>()
@@ -145,7 +149,13 @@ export function SlotPreviewContent({
                 </Button>
               </div>
             ) : mounted && spec ? (
-              <RenderedPreview path={`/api/v1/skills/${skillVersionId}/slot-preview/media`} />
+              <RenderedPreview
+                path={
+                  templateId
+                    ? `/api/v1/templates/${encodeURIComponent(templateId)}/slot-preview/media`
+                    : `/api/v1/skills/${encodeURIComponent(skillVersionId ?? "")}/slot-preview/media`
+                }
+              />
             ) : (
               <Loading label={t("common.loading")} className="h-full w-full">
                 <Skeleton width="100%" height="100%" radius={0} />
@@ -167,11 +177,6 @@ export function SlotPreviewContent({
                 count: data?.slots.length ?? 0,
               })}
             </span>
-            {data?.style_preset ? (
-              <Badge tone="info" size="sm">
-                {t(`skills.picker.styles.${data.style_preset}`)}
-              </Badge>
-            ) : null}
           </div>
           <div className="thin-scroll flex-1 space-y-3 overflow-y-auto p-3">
             {groupedByAct.map((group) => (
@@ -249,14 +254,16 @@ export function SlotPreviewContent({
 export interface SlotPreviewDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  skillVersionId: string | null
+  skillVersionId?: string | null
+  templateId?: string | null
   skillName?: string
 }
 
 export function SlotPreviewDialog({
   open,
   onOpenChange,
-  skillVersionId,
+  skillVersionId = null,
+  templateId = null,
   skillName,
 }: SlotPreviewDialogProps) {
   const { t } = useTranslation()
@@ -321,6 +328,7 @@ export function SlotPreviewDialog({
     >
       <SlotPreviewContent
         skillVersionId={skillVersionId}
+        templateId={templateId}
         active={open}
         onDataChange={setData}
         onLoadingChange={setLoading}

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -59,9 +59,8 @@ class SearchVoicesArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str | None = Field(default=None, max_length=160)
     language: str | None = Field(default=None, max_length=32)
-    tone: str | None = Field(default=None, max_length=64)
-    pacing: str | None = Field(default=None, max_length=32)
-    style_preset: str | None = Field(default=None, max_length=64)
+    gender: Literal["male", "female"] | None = Field(default=None)
+    pacing: Literal["slow", "measured", "moderate", "brisk"] | None = Field(default=None)
     limit: int = Field(default=12, ge=1, le=20)
 
 
@@ -301,9 +300,8 @@ async def dispatch_editor_bridge(
             owner_id=owner,
             query=args.query,
             language=args.language,
-            tone=args.tone,
+            gender=args.gender,
             pacing=args.pacing,
-            style_preset=args.style_preset,
             limit=args.limit,
         )
         items = [
@@ -315,7 +313,11 @@ async def dispatch_editor_bridge(
                 "gender": v.gender,
                 "age_band": v.age_band,
                 "description": v.description,
-                "preview_url": storage.public_url(voice_key)
+                "preview_url": (
+                    f"/api/v1/voices/{v.id}/audio"
+                    if getattr(v, "scope", None) == "user"
+                    else storage.public_url(voice_key)
+                )
                 if (voice_key := getattr(v, "preview_audio_key", None) or getattr(v, "reference_audio_key", None))
                 else None,
             }

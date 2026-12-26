@@ -1,7 +1,11 @@
 import type * as ThreeNS from "three";
 import type { RoomEnvironment as RoomEnvironmentClass } from "three/examples/jsm/environments/RoomEnvironment.js";
 
-export type StudioEnvPreset = "studio" | "warm_gallery" | "obsidian_rim" | "daylight_softbox";
+export type StudioEnvPreset =
+  | "neutral_studio"
+  | "soft_daylight"
+  | "high_contrast_rim"
+  | "warm_tungsten";
 
 export type ProgramModelEntry = {
   url: string;
@@ -73,12 +77,12 @@ export function buildStudioEnv(
   THREE: typeof ThreeNS,
   RoomEnvironment: typeof RoomEnvironmentClass,
   renderer: unknown,
-  preset: StudioEnvPreset = "studio",
+  preset: StudioEnvPreset = "neutral_studio",
 ): ThreeNS.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer as ThreeNS.WebGLRenderer);
   let envScene: ThreeNS.Scene;
   let sigma = 0.04;
-  if (preset === "warm_gallery") {
+  if (preset === "warm_tungsten") {
     envScene = new THREE.Scene();
     envScene.background = new THREE.Color("#EFE7DA");
     envScene.add(createSoftboxPanel(THREE, 12, 12, "#FFF8EE", 2.2, [0, 8, 0]));
@@ -86,7 +90,7 @@ export function buildStudioEnv(
     envScene.add(createSoftboxPanel(THREE, 7, 5, "#DCE8FF", 1.3, [-7, 3, -4]));
     envScene.add(createSoftboxPanel(THREE, 10, 4, "#F5DFC8", 1.1, [0, -5, 4]));
     sigma = 0.06;
-  } else if (preset === "obsidian_rim") {
+  } else if (preset === "high_contrast_rim") {
     envScene = new THREE.Scene();
     envScene.background = new THREE.Color("#070A12");
     envScene.add(createSoftboxPanel(THREE, 1.4, 9, "#7CD4FF", 5.5, [-6.5, 2.5, -3.5]));
@@ -94,7 +98,7 @@ export function buildStudioEnv(
     envScene.add(createSoftboxPanel(THREE, 10, 2.2, "#B8D8FF", 2.8, [0, 7.5, 2.0]));
     envScene.add(createSoftboxPanel(THREE, 4, 3, "#FFAE70", 1.8, [5.0, 1.0, 6.0]));
     sigma = 0.03;
-  } else if (preset === "daylight_softbox") {
+  } else if (preset === "soft_daylight") {
     envScene = new THREE.Scene();
     envScene.background = new THREE.Color("#CFD6DF");
     envScene.add(createSoftboxPanel(THREE, 11, 11, "#FFFFFF", 3.2, [0, 8.5, 0]));

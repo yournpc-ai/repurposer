@@ -902,8 +902,8 @@ class AudioCriticAnswer(BaseModel):
     findings: list[AudioCriticFinding] = Field(default_factory=list, max_length=3)
 
 
-def _extract_compact_audio_m4a(video_bytes: bytes) -> bytes | None:
-    """Extract a compact 64 kbps stereo M4A audio track from MP4 bytes via ffmpeg."""
+def _extract_compact_audio_mp3(video_bytes: bytes) -> bytes | None:
+    """Extract a compact 64 kbps stereo MP3 audio track from MP4 bytes via ffmpeg."""
     if not video_bytes:
         return None
     ffmpeg = shutil.which("ffmpeg")
@@ -912,11 +912,11 @@ def _extract_compact_audio_m4a(video_bytes: bytes) -> bytes | None:
     try:
         with tempfile.TemporaryDirectory(prefix="rookie_audio_critic_") as tmpdir:
             src = Path(tmpdir) / "input.mp4"
-            dst = Path(tmpdir) / "audio.m4a"
+            dst = Path(tmpdir) / "audio.mp3"
             src.write_bytes(video_bytes)
             proc = subprocess.run(
                 [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                 "-i", str(src), "-vn", "-c:a", "aac", "-b:a", "64k", "-ac", "2", str(dst)],
+                 "-i", str(src), "-vn", "-c:a", "libmp3lame", "-b:a", "64k", "-ac", "2", str(dst)],
                 capture_output=True,
                 timeout=30,
                 check=False,
@@ -928,22 +928,29 @@ def _extract_compact_audio_m4a(video_bytes: bytes) -> bytes | None:
     return None
 
 
+_extract_compact_audio_m4a = _extract_compact_audio_mp3
+
+
 async def run_audio_critic(
-    audio_m4a: bytes,
+    audio_bytes: bytes,
     audio_health: dict[str, Any],
     requirements: str,
+    *,
+    audio_format: Literal["mp3", "m4a", "wav"] = "mp3",
+    raise_on_error: bool = False,
 ) -> list[dict[str, Any]]:
     """Optional lightweight audio-only listening critic when review_audio_provider is configured."""
+    import structlog
     from app.providers.llm import get_audio_review_client
 
     client = get_audio_review_client()
-    if client is None or not audio_m4a:
+    if client is None or not audio_bytes:
         return []
-    b64 = base64.b64encode(audio_m4a).decode("ascii")
+    b64 = base64.b64encode(audio_bytes).decode("ascii")
     prompt = (
         "You are an audio finishing critic listening to the film's mixed audio track. "
         "Report at most 3 concrete listening issues (voice masking, clipping, awkward silence, "
-        "SFX fatigue/oversaturation, harsh highs, bad ducking, or misaligned peaks). "
+        "SFX fatigue/oversaturation, harsh highs, bad ducking, abrupt ending, or misaligned peaks). "
         "Return strict JSON matching {findings: [{kind, category, observed, evidence, impact, suggestion, preserve, recheck_seconds}]}.\n"
         f"Deterministic audio_health: {json.dumps(audio_health, ensure_ascii=False)}\n"
         f"Requirements context: {requirements[:1200]}"
@@ -954,13 +961,22 @@ async def run_audio_critic(
             "role": "user",
             "content": [
                 {"type": "text", "text": prompt},
-                {"type": "input_audio", "input_audio": {"data": b64, "format": "m4a"}},
+                {"type": "input_audio", "input_audio": {"data": b64, "format": audio_format}},
             ],
         },
     ]
     try:
         ans = await client.generate(messages, AudioCriticAnswer, temperature=0.2, timeout_s=60.0)
-    except Exception:
+    except Exception as exc:
+        structlog.get_logger().warning(
+            "audio_critic_failed",
+            provider=getattr(client, "provider", None),
+            model=getattr(client, "model", None),
+            audio_format=audio_format,
+            error=str(exc),
+        )
+        if raise_on_error:
+            raise
         return []
     merged: list[dict[str, Any]] = []
     for item in ans.findings[:3]:
@@ -1542,10 +1558,14 @@ async def review_video(
         media.insert(0, review_video_input(fitted_video))
         index["VIDEO"] = {}
     media, style_scope = append_references(media, style_images, dossier, execution, spec, index)
+    reviewer_provider = getattr(video_reviewer.client, "provider", None)
+    reviewer_model = getattr(video_reviewer.client, "model", None)
     access = {
         **style_scope,
         "visual_evidence_mode": mode,
         "video_attached": attach_video,
+        **({"reviewer_provider": reviewer_provider} if isinstance(reviewer_provider, str) and reviewer_provider else {}),
+        **({"reviewer_model": reviewer_model} if isinstance(reviewer_model, str) and reviewer_model else {}),
         "audio_available_to_model": bool(
             attach_video
             and inspection.audio.decode_ok
@@ -1559,18 +1579,21 @@ async def review_video(
     from app.providers.llm import get_audio_review_client
 
     if not access["audio_available_to_model"] and inspection.audio.decode_ok and get_audio_review_client() is not None:
-        async def _run_output_audio_critic() -> list[dict[str, Any]]:
+        async def _run_output_audio_critic() -> tuple[str, list[dict[str, Any]]]:
             try:
-                m4a = await asyncio.to_thread(_extract_compact_audio_m4a, video)
-                if not m4a:
-                    return []
-                return await run_audio_critic(
-                    m4a,
+                mp3 = await asyncio.to_thread(_extract_compact_audio_mp3, video)
+                if not mp3:
+                    return "extract_failed", []
+                findings = await run_audio_critic(
+                    mp3,
                     inspection.audio.model_dump(mode="json"),
                     req_json,
+                    audio_format="mp3",
+                    raise_on_error=True,
                 )
+                return "ok", findings
             except Exception:
-                return []
+                return "error", []
 
         audio_critic_task = asyncio.create_task(_run_output_audio_critic())
     try:
@@ -1597,10 +1620,13 @@ async def review_video(
         raise ReviewAttemptFailed(previous_report=previous_report) from exc
     judgment = _judgment(answer, index, spec, access, dossier=dossier)
     if audio_critic_task is not None:
-        extra_audio = await audio_critic_task
+        critic_status, extra_audio = await audio_critic_task
+        judgment["evidence_scope"]["audio_critic_status"] = critic_status
+        if critic_status == "ok":
+            judgment["evidence_scope"]["audio_critic_ran"] = True
+            judgment["evidence_scope"]["audio_critic_findings_count"] = len(extra_audio)
         if extra_audio:
             judgment["findings"] = [*judgment["findings"], *extra_audio]
-            judgment["evidence_scope"]["audio_critic_ran"] = True
             if any(f["category"] == "correctness" for f in extra_audio):
                 judgment["verdict"] = "blocked"
             elif judgment["verdict"] == "ready" and any(f["category"] == "upgrade" for f in extra_audio):
@@ -1840,6 +1866,8 @@ async def run_preview_director_review(
     }
     video = any(m.type == MediaInputType.VIDEO for m in media)
     caps = getattr(video_reviewer.client, "capabilities", None)
+    reviewer_provider = getattr(video_reviewer.client, "provider", None)
+    reviewer_model = getattr(video_reviewer.client, "model", None)
     windows = evidence.get("windows") or []
     if video:
         # The preview plan never establishes which frames a video provider decoded.
@@ -1847,6 +1875,8 @@ async def run_preview_director_review(
     access = {
         "visual_evidence_mode": visual_evidence_mode,
         "video_attached": video,
+        **({"reviewer_provider": reviewer_provider} if isinstance(reviewer_provider, str) and reviewer_provider else {}),
+        **({"reviewer_model": reviewer_model} if isinstance(reviewer_model, str) and reviewer_model else {}),
         "picture_source": "saved_version_server_preview",
         "workbench_playback_verified": False,
         "audio_available_to_model": bool(video and evidence.get("video_has_audio_stream")
@@ -1919,18 +1949,21 @@ async def run_preview_director_review(
     ):
         raw_mp4 = _video_bytes_from_media(media)
         if raw_mp4:
-            async def _run_preview_audio_critic() -> list[dict[str, Any]]:
+            async def _run_preview_audio_critic() -> tuple[str, list[dict[str, Any]]]:
                 try:
-                    m4a = await asyncio.to_thread(_extract_compact_audio_m4a, raw_mp4)
-                    if not m4a:
-                        return []
-                    return await run_audio_critic(
-                        m4a,
+                    mp3 = await asyncio.to_thread(_extract_compact_audio_mp3, raw_mp4)
+                    if not mp3:
+                        return "extract_failed", []
+                    findings = await run_audio_critic(
+                        mp3,
                         diagnostics.get("audio_health") or {},
                         req_json,
+                        audio_format="mp3",
+                        raise_on_error=True,
                     )
+                    return "ok", findings
                 except Exception:
-                    return []
+                    return "error", []
 
             audio_critic_task = asyncio.create_task(_run_preview_audio_critic())
 
@@ -1960,10 +1993,13 @@ async def run_preview_director_review(
 
     judgment = _judgment(answer, index, spec, access, review_round=review_round, dossier=dossier)
     if audio_critic_task is not None:
-        extra_audio = await audio_critic_task
+        critic_status, extra_audio = await audio_critic_task
+        judgment["evidence_scope"]["audio_critic_status"] = critic_status
+        if critic_status == "ok":
+            judgment["evidence_scope"]["audio_critic_ran"] = True
+            judgment["evidence_scope"]["audio_critic_findings_count"] = len(extra_audio)
         if extra_audio:
             judgment["findings"] = [*judgment["findings"], *extra_audio]
-            judgment["evidence_scope"]["audio_critic_ran"] = True
             if any(f["category"] == "correctness" for f in extra_audio):
                 judgment["verdict"] = "blocked"
             elif review_round < 2 and judgment["verdict"] == "ready" and any(f["category"] == "upgrade" for f in extra_audio):

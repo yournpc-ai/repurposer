@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react"
+import { useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 import { Spinner } from "@/components/ui/spinner-clean"
 import {
@@ -41,6 +41,7 @@ export function RuntimeSelectionSurface({
   onTogglePlay,
   onPoint,
   onBox,
+  frameContainerRef,
   overlay,
   children,
 }: {
@@ -55,13 +56,16 @@ export function RuntimeSelectionSurface({
   onTogglePlay?: () => void
   onPoint: (point: RuntimePoint) => void
   onBox: (box: RuntimeBox) => void
+  /** Optional external ref synced to the fitted media frame for viewport-safe popover positioning. */
+  frameContainerRef?: RefObject<HTMLDivElement | null>
   /** Unclipped stage-level overlay (e.g. RegionNotePopover) rendered outside the rounded video frame. */
   overlay?: ReactNode
   children: ReactNode
 }) {
   const { t } = useTranslation()
   const stage = useRef<HTMLDivElement>(null)
-  const frameRef = useRef<HTMLDivElement>(null)
+  const internalFrameRef = useRef<HTMLDivElement>(null)
+  const frameRef = frameContainerRef ?? internalFrameRef
   const drag = useRef<{
     id: number
     start: RuntimePoint
