@@ -423,7 +423,7 @@ def test_curated_catalog_retired_holiday_tracks_and_trace_debug_hooks():
 
     moods = {entry["mood"] for entry in CURATED_MUSIC_CATALOG}
     assert moods.isdisjoint(RETIRED_CURATED_MOODS)
-    assert len(CURATED_MUSIC_CATALOG) >= 20
+    assert len(CURATED_MUSIC_CATALOG) == 16
     for entry in CURATED_MUSIC_CATALOG:
         secs = build_music_sections(entry, duration_seconds=entry["target_duration_seconds"])
         assert len(secs) >= 2, f"{entry['mood']} missing section metadata"

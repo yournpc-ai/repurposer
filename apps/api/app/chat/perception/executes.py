@@ -50,20 +50,22 @@ from app.tools.world import page_reading_for_url, write_page_reading
 
 MusicEnergy = Literal["calm", "medium", "energetic", "dramatic"]
 MusicTextureFamily = Literal[
-    "minimal_pulse",
-    "atmospheric_tech",
-    "kinetic_percussion",
     "chamber_piano",
     "warm_rhodes",
     "curious_pluck",
+    "acoustic_warm",
+    "minimal_pulse",
     "doc_tension",
-    "acoustic_lofi",
-    "city_pop",
-    "ambient_garage",
-    "cinematic_indie",
-    "live_band",
+    "atmospheric_ambient",
+    "east_minimal",
+    "minimal_groove",
     "indie_funk",
-    "neo_ink",
+    "city_pop",
+    "live_band",
+    "kinetic_percussion",
+    "sculptural_idm",
+    "dark_impact",
+    "cinematic_swell",
 ]
 VoiceGender = Literal["male", "female"]
 VoicePacing = Literal["slow", "measured", "moderate", "brisk"]
@@ -110,7 +112,7 @@ class SearchVoicesParams(BaseModel):
     language: str | None = Field(
         default=None,
         max_length=32,
-        description="目标配音语言代码（如 'zh', 'en', 'fr', 'de', 'es', 'it'）。",
+        description="可选配音语言代码（如 'zh', 'en', 'ja', 'ko', 'fr', 'de', 'es', 'it'）；平台音色全语种通用（声学质感与语种完全解耦），仅作筛选参考。",
     )
     gender: VoiceGender | None = Field(
         default=None,

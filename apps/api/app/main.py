@@ -26,6 +26,7 @@ from app.distribution.routes import router as distribution_router
 from app.memory.routes import personas_router
 from app.routers.catalog import router as catalog_router
 from app.pipeline.music import seed_default_music
+from app.pipeline.voices import seed_default_voices
 from app.pipeline.routes import (
     assets,
     library,
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI):
             await db.rollback()
             logger.error("curated_foley_sync_failed: %s", exc)
         await seed_default_music(db)
+        await seed_default_voices(db)
         await reconcile_configs(db)
     # Prefix-cache warmup (批3): fire-and-forget — seeds one backend pod per
     # chat agent, never blocks or fails startup (failures logged inside).

@@ -30,6 +30,7 @@ from app.pipeline.voices import (
     create_qwen_cloned_voice,
     design_and_save_voice,
     get_visible_voice,
+    resolve_voice_preview,
     search_voices,
 )
 from app.platform.billing import (
@@ -359,6 +360,7 @@ async def stream_voice_preview_audio(
     voice_id: UUID,
     db: DBDep,
     current_user: User | None = Depends(get_current_user),
+    lang: str | None = Query(default=None),
 ) -> Response:
     """Stream preview audio for a visible voiceprint with auth + scope check."""
     row = await get_visible_voice(
@@ -368,7 +370,7 @@ async def stream_voice_preview_audio(
     )
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice not found")
-    key = row.preview_audio_key or row.reference_audio_key
+    key, _, _ = resolve_voice_preview(row, lang if isinstance(lang, str) else None)
     if not key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice preview audio not found")
     # Never expose permanent public URLs for private owner-scoped voiceprints.

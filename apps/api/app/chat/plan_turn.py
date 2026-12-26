@@ -1125,7 +1125,7 @@ class PlanTurn:
 
 
     async def _hydrate_option_audio(
-        self, options: list, *, input_kind: str = "choice"
+        self, options: list, *, input_kind: str = "choice", preferred_language: str | None = None
     ) -> tuple[list, str | None]:
         """Enforce audio_ref isolation by input_kind and hydrate TOS preview metadata."""
         refs = [opt.audio_ref for opt in options if getattr(opt, "audio_ref", None) is not None]
@@ -1242,10 +1242,13 @@ class PlanTurn:
                 )
                 hydrated.append(opt.model_copy(update={"audio": preview}))
             else:
+                from app.pipeline.voices import resolve_voice_preview
+
                 voice = voice_by_id.get(ref.id)
                 if voice is None:
                     return [], f"audio_ref voice {ref.id} is not accessible; call search_voices first and pass a valid voice_id."
-                key = voice.preview_audio_key or voice.reference_audio_key
+                target_lang = getattr(ref, "language", None) or preferred_language
+                key, duration_seconds, peaks = resolve_voice_preview(voice, target_lang)
                 if not key:
                     url = None
                 elif getattr(voice, "scope", None) == "user":
@@ -1259,8 +1262,9 @@ class PlanTurn:
                     id=str(voice.id),
                     url=url,
                     title=voice.name,
+                    duration_seconds=duration_seconds,
                     start_seconds=0.0,
-                    peaks=None,
+                    peaks=peaks,
                 )
                 hydrated.append(opt.model_copy(update={"audio": preview}))
         return hydrated, None
@@ -1309,9 +1313,19 @@ class PlanTurn:
                     f"Provide 2–4 concrete option objects in `options` (each with id, label, value, description) "
                     f"including id='{item_rec}', then resubmit ask_user."
                 )
+        def _infer_audition_lang(question_text: str) -> str:
+            nar_val = getattr(getattr(merged_brief, "narration_language", None), "value", None)
+            if isinstance(nar_val, str) and nar_val.strip():
+                return nar_val.strip()
+            sample = f"{question_text or ''} {self.text or ''}"
+            cjk = sum(1 for ch in sample if "\u4e00" <= ch <= "\u9fff")
+            return "zh" if cjk >= 2 else "en"
+
         if params.options:
             hydrated_opts, audio_err = await self._hydrate_option_audio(
-                params.options, input_kind=params.input_kind
+                params.options,
+                input_kind=params.input_kind,
+                preferred_language=_infer_audition_lang(params.question),
             )
             if audio_err:
                 return audio_err
@@ -1337,7 +1351,9 @@ class PlanTurn:
             for item in group_items:
                 if item.options:
                     h_opts, audio_err = await self._hydrate_option_audio(
-                        item.options, input_kind=item.input_kind
+                        item.options,
+                        input_kind=item.input_kind,
+                        preferred_language=_infer_audition_lang(item.question),
                     )
                     if audio_err:
                         return audio_err

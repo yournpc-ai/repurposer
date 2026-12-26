@@ -270,18 +270,36 @@ async def test_audio_search_sql_removes_use_count_boost_and_adds_diversity_and_p
 
 
 def test_curated_music_catalog_metadata_contracts():
+    from app.catalog.curated_voices import CURATED_VOICE_CATALOG, MULTILINGUAL_VOICE_LANGUAGES, SYLAS_VOICE_ID, default_voice_id
+
     assert CURRENT_MUSIC_ANALYSIS_VERSION == 2
-    assert len(CURATED_MUSIC_CATALOG) >= 20
+    assert len(CURATED_MUSIC_CATALOG) == 16
+    vf_count = sum(1 for e in CURATED_MUSIC_CATALOG if e["voice_friendly"])
+    assert vf_count == 8
     for entry in CURATED_MUSIC_CATALOG:
         assert entry["texture_family"]
         assert isinstance(entry["voice_friendly"], bool)
+        stems = entry.get("stem_manifest") or {}
+        assert set(stems.keys()) == {"drums", "bass", "other", "vocals"}
+        assert "MIT" in entry["license"]
     by_mood = {e["mood"]: e for e in CURATED_MUSIC_CATALOG}
-    assert by_mood["promo-editorial-truth"]["texture_family"] == "minimal_pulse"
-    assert by_mood["promo-editorial-truth"]["voice_friendly"] is True
-    assert by_mood["explainer-vox-pluck"]["texture_family"] == "chamber_piano"
-    assert by_mood["explainer-minimal-rhodes"]["texture_family"] == "warm_rhodes"
-    assert by_mood["launch-band-drive"]["voice_friendly"] is False
-    assert by_mood["hook-showreel-15s"]["voice_friendly"] is False
+    assert by_mood["clean-signal-pulse"]["texture_family"] == "minimal_pulse"
+    assert by_mood["clean-signal-pulse"]["voice_friendly"] is True
+    assert by_mood["felt-piano-soliloquy"]["texture_family"] == "chamber_piano"
+    assert by_mood["velvet-rhodes-study"]["texture_family"] == "warm_rhodes"
+    assert by_mood["flagship-live-drive"]["voice_friendly"] is False
+    assert by_mood["sculptural-modular-idm"]["voice_friendly"] is False
+
+    # Multilingual decoupled voice library contract (10 voices, 5M/5F, zero scene pools)
+    assert len(CURATED_VOICE_CATALOG) == 10
+    assert sum(1 for v in CURATED_VOICE_CATALOG if v["gender"] == "male") == 5
+    assert sum(1 for v in CURATED_VOICE_CATALOG if v["gender"] == "female") == 5
+    assert default_voice_id("sylas-natural-male") == SYLAS_VOICE_ID
+    assert "zh" in MULTILINGUAL_VOICE_LANGUAGES and "en" in MULTILINGUAL_VOICE_LANGUAGES
+    for v in CURATED_VOICE_CATALOG:
+        assert set(v["previews"].keys()) == {"zh", "en"}
+        assert len(v["previews"]["zh"]["peaks"]) == 72
+        assert len(v["previews"]["en"]["peaks"]) == 72
 
 
 def test_all_36_curated_foley_manifest_entries_parse_and_analyze():

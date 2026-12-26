@@ -18,6 +18,12 @@ import structlog
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.curated_voices import (
+    CURATED_VOICE_CATALOG,
+    MULTILINGUAL_VOICE_LANGUAGES,
+    SYLAS_VOICE_ID,
+    default_voice_id,
+)
 from app.models.tables import Voice
 from app.providers import storage
 from app.providers import voice as voice_provider
@@ -26,12 +32,86 @@ logger = structlog.get_logger()
 
 VOICE_SCOPES = ("platform", "user")
 VOICE_STATUSES = ("ready", "curated", "archived")
-VOICE_SOURCE_KINDS = ("minimax_stock", "minimax_design", "minimax_clone", "qwen_clone")
+VOICE_SOURCE_KINDS = ("minimax_stock", "minimax_design", "minimax_clone", "qwen_clone", "rookie_curated")
 
 
 def voice_reference_key(voice_id: UUID) -> str:
-    """Object storage key for a voiceprint's permanent reference/preview audio."""
-    return f"voices/{voice_id}/reference.mp3"
+    """Object storage key for a voiceprint's permanent reference audio."""
+    return f"voices/{voice_id}/reference.wav"
+
+
+def _normalize_preview_lang(lang: str | None) -> str | None:
+    raw = (lang or "").strip().lower()
+    if not raw:
+        return None
+    if raw.startswith(("zh", "cmn", "chinese", "mandarin")):
+        return "zh"
+    if raw.startswith(("en", "english")):
+        return "en"
+    return raw.split("-", 1)[0]
+
+
+def resolve_voice_preview(
+    voice: Voice,
+    lang: str | None = None,
+) -> tuple[str | None, int | None, list[float] | None]:
+    """Resolve the best language-matched audition preview `(storage_key, duration_seconds, peaks)` for a Voice."""
+    import math
+
+    raw_meta = getattr(voice, "meta", None)
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    previews = meta.get("previews") if isinstance(meta.get("previews"), dict) else None
+    chosen: dict[str, Any] | None = None
+    if previews:
+        norm = _normalize_preview_lang(lang)
+        candidates: list[str] = []
+        if norm:
+            candidates.append(norm)
+            if norm != "zh" and "en" not in candidates:
+                candidates.append("en")
+        for fallback_lang in ("zh", "en"):
+            if fallback_lang not in candidates:
+                candidates.append(fallback_lang)
+        for cand in candidates:
+            entry = previews.get(cand)
+            if isinstance(entry, dict) and isinstance(entry.get("key"), str) and entry["key"].strip():
+                chosen = entry
+                break
+        if chosen is None:
+            for entry in previews.values():
+                if isinstance(entry, dict) and isinstance(entry.get("key"), str) and entry["key"].strip():
+                    chosen = entry
+                    break
+
+    if chosen is not None:
+        key = chosen["key"].strip()
+        raw_dur = chosen.get("duration_s") if chosen.get("duration_s") is not None else chosen.get("duration_seconds")
+        dur = (
+            max(1, int(round(float(raw_dur))))
+            if isinstance(raw_dur, (int, float)) and not isinstance(raw_dur, bool) and math.isfinite(float(raw_dur)) and float(raw_dur) >= 0.5
+            else None
+        )
+        raw_peaks = chosen.get("peaks") or chosen.get("waveform_peaks")
+    else:
+        key = voice.preview_audio_key or voice.reference_audio_key
+        raw_dur = meta.get("duration_seconds") if meta.get("duration_seconds") is not None else meta.get("sample_duration_s")
+        dur = (
+            max(1, int(round(float(raw_dur))))
+            if isinstance(raw_dur, (int, float)) and not isinstance(raw_dur, bool) and math.isfinite(float(raw_dur)) and float(raw_dur) >= 0.5
+            else None
+        )
+        raw_peaks = meta.get("waveform_peaks")
+
+    peaks = (
+        [
+            round(max(0.0, min(1.0, float(v))), 4)
+            for v in raw_peaks
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+        ][:72]
+        if isinstance(raw_peaks, list)
+        else []
+    )
+    return key, dur, (peaks or None)
 
 
 def _visibility_clause(owner_id: UUID | None):
@@ -558,16 +638,139 @@ async def synthesize_with_voice_resilience(
         return retried, new_voice_id
 
 
+async def seed_default_voices(db: AsyncSession) -> list[Voice]:
+    """Reconcile the curated multilingual platform voice library against object storage.
+
+    Idempotent and zero-GPU: verifies each voice's canonical ``voices/{id}/reference.wav``
+    in object storage when missing/changed, upserts platform rows with pure acoustic
+    metadata (zero ``use_for``/``compatible_styles`` scene pools) and language-matched
+    WYSIWYG audition previews (``meta["previews"]["zh"|"en"]``).
+    """
+    created: list[Voice] = []
+    changed = False
+
+    for entry in CURATED_VOICE_CATALOG:
+        slug = entry["slug"]
+        voice_id = default_voice_id(slug)
+        ref_key = voice_reference_key(voice_id)
+        previews = entry["previews"]
+        zh_key = previews["zh"]["key"]
+        row = await db.get(Voice, voice_id)
+
+        if row is None or row.reference_audio_key != ref_key:
+            try:
+                ref_exists = await storage.exists(ref_key)
+            except Exception as exc:  # noqa: BLE001 — degrade gracefully when storage is offline
+                logger.error("curated_voice_check_failed", slug=slug, key=ref_key, error=str(exc))
+                continue
+            if not ref_exists:
+                logger.warning("curated_voice_missing_object", slug=slug, key=ref_key)
+                continue
+
+        existing_meta = dict(row.meta) if (row is not None and isinstance(row.meta, dict)) else {}
+        next_meta: dict[str, Any] = {
+            **existing_meta,
+            "code": entry["code"],
+            "slug": slug,
+            "model": "qwen3-tts-1.7b",
+            "clone_mode": "x_vector",
+            "sample_duration_s": entry["ref_duration_s"],
+            "ref_sha256": entry["ref_sha256"],
+            "previews": {
+                lang: {
+                    "key": p["key"],
+                    "duration_s": p["duration_s"],
+                    "peaks": list(p["peaks"]),
+                }
+                for lang, p in previews.items()
+            },
+        }
+        provider_vid = f"rookie_{slug.replace('-', '_')}"
+        langs = list(MULTILINGUAL_VOICE_LANGUAGES)
+        tones = list(entry["tone_tags"])
+
+        if row is None:
+            row = Voice(
+                id=voice_id,
+                owner_id=None,
+                scope="platform",
+                status="curated",
+                source_kind="rookie_curated",
+                name=entry["name"],
+                description=entry["description"],
+                design_prompt=None,
+                languages=langs,
+                gender=entry["gender"],
+                age_band=entry["age_band"],
+                pacing=entry["pacing"],
+                tone_tags=tones,
+                compatible_styles=[],
+                use_for=[],
+                avoid=[],
+                provider="rookie",
+                provider_voice_id=provider_vid,
+                reference_audio_key=ref_key,
+                preview_audio_key=zh_key,
+                use_count=0,
+                is_favorite=False,
+                meta=next_meta,
+            )
+            db.add(row)
+            created.append(row)
+            changed = True
+            continue
+
+        updates: dict[str, Any] = {
+            "owner_id": None,
+            "scope": "platform",
+            "status": "curated",
+            "source_kind": "rookie_curated",
+            "name": entry["name"],
+            "description": entry["description"],
+            "design_prompt": None,
+            "languages": langs,
+            "gender": entry["gender"],
+            "age_band": entry["age_band"],
+            "pacing": entry["pacing"],
+            "tone_tags": tones,
+            "compatible_styles": [],
+            "use_for": [],
+            "avoid": [],
+            "provider": "rookie",
+            "provider_voice_id": provider_vid,
+            "reference_audio_key": ref_key,
+            "preview_audio_key": zh_key,
+            "meta": next_meta,
+        }
+        for field, value in updates.items():
+            if getattr(row, field) != value:
+                setattr(row, field, value)
+                changed = True
+
+    if changed:
+        await db.commit()
+        for row in created:
+            await db.refresh(row)
+        logger.info("curated_voices_reconciled", created=len(created))
+    return created
+
+
 __all__ = [
+    "CURATED_VOICE_CATALOG",
+    "MULTILINGUAL_VOICE_LANGUAGES",
+    "SYLAS_VOICE_ID",
     "VOICE_SCOPES",
     "VOICE_SOURCE_KINDS",
     "VOICE_STATUSES",
     "create_cloned_voice",
     "create_qwen_cloned_voice",
+    "default_voice_id",
     "design_and_save_voice",
     "get_visible_voice",
     "resolve_voice_id",
+    "resolve_voice_preview",
     "search_voices",
+    "seed_default_voices",
     "synthesize_with_voice_resilience",
     "voice_reference_key",
 ]

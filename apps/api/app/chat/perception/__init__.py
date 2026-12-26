@@ -80,7 +80,7 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
         PerceptionTool(
             name="search_voices",
             description=(
-                "按语种、性别、语速与纯声线质感检索永久音色样本库（所有音色均走 TTS 合成，按声音听感自由跨题材搭配，优先展示用户自有复刻声纹）。配音前先调用以优先复用已有 voice_id；需要用户试听比较时放在 ask_user 的独立 input_kind='voice'（slot='voice_requirements'）项中附 audio_ref={kind:'voice', id:voice_id}（严禁混入普通 choice 题），并保留「无旁白」等动作项；没有合适音色可先提声音方向，获准制作或明确单项委托后再设计音色。"
+                "按性别、语速与纯声线质感检索永久音色样本库（所有平台音色均走自托管 Qwen3-TTS-1.7B，声学质感与语种完全解耦、中/英/日/韩/欧多语种通用，按声音听感自由跨题材搭配；优先展示用户自有复刻声纹）。配音前先调用以优先复用已有 voice_id；需要用户试听比较时放在 ask_user 的独立 input_kind='voice'（slot='voice_requirements'）项中附 audio_ref={kind:'voice', id:voice_id, language:'zh'|'en'}（自动按目标语言播放同母带实录试听，严禁混入普通 choice 题），并保留「无旁白」等动作项；没有合适音色可先提声音方向，获准制作或明确单项委托后再设计音色。"
             ),
             params_model=SearchVoicesParams,
             execute=executes.search_voices,

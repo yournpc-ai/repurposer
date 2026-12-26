@@ -65,6 +65,7 @@ from app.config import settings  # noqa: E402
 from app.models.database import AsyncSessionLocal  # noqa: E402
 from app.models.tables import Base, Composition, CompositionVersion, Message  # noqa: E402 -- imports all current domain models
 from app.pipeline.music import seed_default_music  # noqa: E402
+from app.pipeline.voices import seed_default_voices  # noqa: E402
 from app.platform.configs import reconcile_configs  # noqa: E402
 from app.providers.storage import _get_s3_client  # noqa: E402
 
@@ -216,8 +217,9 @@ async def main() -> None:
                 await sync_builtin_catalog(db)
                 await db.commit()
                 await seed_default_music(db)
+                await seed_default_voices(db)
                 await reconcile_configs(db)
-                print("Platform seeds restored (builtin visual/SFX catalog, music rows, default configs).")
+                print("Platform seeds restored (builtin visual/SFX catalog, music rows, voice rows, default configs).")
         print()
 
     if do_storage:

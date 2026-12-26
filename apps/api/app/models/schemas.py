@@ -468,6 +468,11 @@ class OptionAudioRef(BaseModel):
 
     kind: Literal["music", "voice"]
     id: UUID
+    language: str | None = Field(
+        default=None,
+        max_length=16,
+        description="可选（仅 kind='voice'）：影片目标配音语种代码（如 'zh' / 'en'），服务端据此自动匹配该声线对应语种的 WYSIWYG 试听样本。",
+    )
 
 
 class OptionAudioPreview(BaseModel):

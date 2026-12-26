@@ -124,16 +124,16 @@ def test_synthesize_commercial_underscore_open_midrange_and_metadata(prompt, sty
 def test_curated_music_catalog_includes_new_explainer_slots():
     by_mood = {entry["mood"]: entry for entry in CURATED_MUSIC_CATALOG}
 
-    curiosity = by_mood["explainer-science-curiosity"]
+    curiosity = by_mood["curious-pizzicato-pulse"]
     assert curiosity["category"] == "explainer"
-    assert curiosity["reference_bpm"] == 108
+    assert curiosity["reference_bpm"] == 106
     assert curiosity["texture_family"] == "curious_pluck"
     assert curiosity["voice_friendly"] is True
     assert curiosity.get("section_specs")
 
-    tension = by_mood["explainer-doc-tension"]
+    tension = by_mood["low-strings-undercurrent"]
     assert tension["category"] == "explainer"
-    assert tension["reference_bpm"] == 92
+    assert tension["reference_bpm"] == 90
     assert tension["texture_family"] == "doc_tension"
     assert tension["voice_friendly"] is True
     assert tension.get("section_specs")

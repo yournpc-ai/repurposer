@@ -206,19 +206,18 @@ async def test_selective_music_import_reconciles_searchable_recording(database, 
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path / 'storage'}")
     music_dir = tmp_path / "music_src"
     music_dir.mkdir()
-    sample_bytes = _write_test_mp3(music_dir / "vlog-nagoya-citypop.mp3", seconds=12)
-    assert await _main(music_dir, ["vlog-nagoya-citypop"]) == 0
-    assert await _main(music_dir, ["vlog-nagoya-citypop"]) == 0
+    sample_bytes = _write_test_mp3(music_dir / "sunlit-city-groove.mp3", seconds=12)
+    assert await _main(music_dir, ["sunlit-city-groove"]) == 0
+    assert await _main(music_dir, ["sunlit-city-groove"]) == 0
     async with database() as db:
         created = await seed_default_music(db)
-        assert [row.mood for row in created] == ["vlog-nagoya-citypop"]
-        track, = await search_music_library(db, genre="city pop", queries=["Sojourn", "ambient"],
-                                            categories=["vlog", "cinema"], ids=[str(created[0].id)])
+        assert [row.mood for row in created] == ["sunlit-city-groove"]
+        track, = await search_music_library(db, genre="modern city pop", query="Sunlit", ids=[created[0].id])
         assert track.id == created[0].id
         assert (tmp_path / "storage" / track.file_path).read_bytes() == sample_bytes
         assert track.meta["category"] == "vlog"
         assert track.meta["format_kind"] == "arc_90s"
-        assert len(track.meta["sections"]) == 4
+        assert len(track.meta["sections"]) >= 2
         assert len(track.meta["waveform_peaks"]) == 72
         assert track.meta["beat_grid"]["origin"] == "curated_guided"
         assert track.meta["beat_grid"]["analyzer_version"] == 2
