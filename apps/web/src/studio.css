@@ -123,9 +123,15 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(576px, calc(100% - 48px));
+  width: min(620px, calc(100% - 48px));
   margin: 0 auto;
-  padding: clamp(40px, 8svh, 80px) 0 12px;
+  padding: clamp(32px, 6.5svh, 64px) 0 8px;
+}
+
+.ui-as-start--stage {
+  min-height: 100%;
+  justify-content: center;
+  padding: clamp(24px, 4svh, 48px) 0 clamp(20px, 3svh, 36px);
 }
 
 .ui-as-start__title {
@@ -140,10 +146,79 @@
 }
 
 .ui-as-start__composer { width: 100%; margin-top: 16px; }
+.ui-as-start--stage .ui-as-start__composer { margin-top: 0; }
+
+/* Flora-inspired 4-card sculptural fanned poster deck on /home */
+.home-fan-deck {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 244px;
+  width: min(640px, 100%);
+  margin: 22px auto 26px;
+}
+.home-fan-card {
+  width: 164px;
+  height: 214px;
+  margin-left: -24px;
+  box-shadow:
+    0 18px 40px rgb(0 0 0 / 28%),
+    inset 0 0 0 1px rgb(255 255 255 / 14%);
+  transform: translateY(var(--fan-y, 0px)) rotate(var(--fan-rot, 0deg));
+  transform-origin: center bottom;
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 240ms var(--aui-ease),
+    box-shadow 240ms var(--aui-ease);
+}
+.dark .home-fan-card {
+  box-shadow:
+    0 22px 46px rgb(0 0 0 / 56%),
+    inset 0 0 0 1px rgb(255 255 255 / 14%);
+}
+.home-fan-card:first-child { margin-left: 0; }
+.home-fan-card[data-fan-index="0"] { --fan-rot: -6.5deg; --fan-y: 13px; z-index: 1; }
+.home-fan-card[data-fan-index="1"] { --fan-rot: -2deg; --fan-y: 2px; z-index: 2; }
+.home-fan-card[data-fan-index="2"] { --fan-rot: 2.5deg; --fan-y: -5px; z-index: 3; }
+.home-fan-card[data-fan-index="3"] { --fan-rot: 6.5deg; --fan-y: 10px; z-index: 4; }
+
+.home-fan-deck:hover .home-fan-card:not(:hover):not([data-selected="true"]) {
+  filter: brightness(0.8) saturate(0.9);
+}
+.home-fan-card:is(:hover, :focus-visible) {
+  transform: translateY(calc(var(--fan-y, 0px) - 16px)) rotate(calc(var(--fan-rot, 0deg) * 0.35)) scale(1.055);
+  z-index: 20 !important;
+  box-shadow:
+    0 28px 58px rgb(0 0 0 / 48%),
+    0 0 0 1.5px rgb(255 255 255 / 34%);
+}
+.home-fan-card[data-selected="true"] {
+  transform: translateY(calc(var(--fan-y, 0px) - 12px)) rotate(calc(var(--fan-rot, 0deg) * 0.4)) scale(1.04);
+  z-index: 15;
+  box-shadow:
+    0 26px 54px rgb(0 0 0 / 52%),
+    0 0 0 2px var(--foreground);
+}
+.home-fan-card__caption {
+  background: linear-gradient(
+    to top,
+    rgb(0 0 0 / 72%) 0%,
+    rgb(0 0 0 / 28%) 52%,
+    transparent 100%
+  );
+  text-shadow: 0 1px 6px rgb(0 0 0 / 70%);
+}
 
 @media (max-width: 767px) {
   .ui-as-main { margin: 0; border: 0; border-radius: 0; }
-  .ui-as-start { width: min(576px, calc(100% - 32px)); padding: 40px 0 8px; }
+  .ui-as-start { width: min(620px, calc(100% - 32px)); padding: 40px 0 8px; }
+  .ui-as-start--stage { padding: 20px 0 16px; }
+  .home-fan-deck { height: 178px; margin: 16px auto 20px; }
+  .home-fan-card { width: 112px; height: 148px; margin-left: -20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-fan-card { transition: none; }
 }
 
 .home-gallery-categories[data-size="lg"][data-variant="tray"] {
@@ -158,18 +233,38 @@
   .home-gallery-categories[data-size="lg"][data-variant="tray"] { --ui-segc-h: 52px; }
 }
 
-/* A shared row height keeps every video in its native aspect ratio. */
-[data-demo-two-rows] > div {
-  --demo-row-height: 16.25rem;
-  --demo-overview-height: min(56.25cqw, 32svh, 15rem);
+.home-gallery-tabs {
+  background: color-mix(in srgb, var(--panel, var(--background)) 90%, transparent);
+  backdrop-filter: blur(12px);
 }
-[data-demo-row="portrait"] {
-  --demo-row-height: min(62svh, clamp(20rem, 50cqw, 28rem));
-  --demo-overview-height: min(38svh, 18rem);
+
+.demo-preview {
+  --demo-card-ring: rgb(0 0 0 / 8%);
+  --demo-card-ring-hover: rgb(0 0 0 / 18%);
+  transform: translateZ(0);
 }
-[data-demo-row="mixed"] {
-  --demo-row-height: min(56svh, clamp(18rem, 34cqw, 22rem));
-  --demo-overview-height: min(32svh, 15rem);
+.dark .demo-preview {
+  --demo-card-ring: rgb(255 255 255 / 9%);
+  --demo-card-ring-hover: rgb(255 255 255 / 22%);
+}
+.demo-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  box-shadow: inset 0 0 0 1px var(--demo-card-ring);
+  transition: box-shadow 180ms var(--aui-ease);
+}
+.demo-preview:is(:hover, :focus-within)::after {
+  box-shadow: inset 0 0 0 1px var(--demo-card-ring-hover);
+}
+.demo-preview__video {
+  transition: transform 320ms var(--aui-ease);
+}
+.demo-preview:is(:hover, :focus-within) .demo-preview__video {
+  transform: scale(1.02);
 }
 
 .demo-preview__action, .demo-preview__footer {
@@ -178,11 +273,10 @@
 }
 .demo-preview__footer {
   background: linear-gradient(to top,
-    rgb(0 0 0 / 50%),
-    rgb(0 0 0 / 44%) 22%,
-    rgb(0 0 0 / 28%) 45%,
-    rgb(0 0 0 / 12%) 65%,
-    rgb(0 0 0 / 3%) 84%,
+    rgb(0 0 0 / 56%),
+    rgb(0 0 0 / 46%) 24%,
+    rgb(0 0 0 / 28%) 48%,
+    rgb(0 0 0 / 10%) 72%,
     transparent);
   text-shadow: 0 1px 3px rgb(0 0 0 / 60%);
 }
@@ -204,7 +298,11 @@
   .demo-preview__footer .ui-icbc { pointer-events: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .demo-preview__action, .demo-preview__footer { transition: none; }
+  .demo-preview::after,
+  .demo-preview__video,
+  .demo-preview__action,
+  .demo-preview__footer { transition: none; }
+  .demo-preview:is(:hover, :focus-within) .demo-preview__video { transform: none; }
 }
 
 /* Agent Thread screen, transcript and composer owned by the project. */
@@ -618,7 +716,10 @@ html[data-desktop="true"] .ui-as-app--desktop .projects-page {
 }
 
 html[data-desktop="true"] .ui-as-start {
-  padding: clamp(28px, 6svh, 56px) 0 12px;
+  padding: clamp(24px, 5svh, 52px) 0 8px;
+}
+html[data-desktop="true"] .ui-as-start--stage {
+  padding: clamp(16px, 3svh, 36px) 0 clamp(16px, 2.5svh, 28px);
 }
 
 /* Monochrome thin scrubber for Workbench video & audio stages. */
@@ -750,38 +851,16 @@ html[data-desktop="true"] .ui-as-start {
   background: var(--inset);
 }
 
-/* Named Visual Craft & Motion Cue capsule (100% AffectUI card -> muted elevation) */
-.wb-craft-cue {
-  background: var(--card);
-  border: 1px solid var(--border);
-  color: var(--muted-foreground);
-  box-shadow: var(--shadow-card);
-  transition:
-    background-color 140ms var(--aui-ease),
-    border-color 140ms var(--aui-ease),
-    color 140ms var(--aui-ease);
-}
-.wb-craft-cue:hover {
-  background: var(--muted);
-  border-color: var(--border-strong);
-  color: var(--foreground);
-}
-.wb-craft-cue[data-active="true"] {
-  background: var(--muted);
-  border-color: color-mix(in srgb, var(--foreground) 34%, transparent);
-  color: var(--foreground);
-}
-
-.wb-keyframe-glint {
-  background: var(--foreground);
-}
-
 /* Story filmstrip contact-sheet framing & whisper AffectUI index tag */
 .wb-scene-frame {
   border: 1px solid var(--border);
+  background: var(--card);
+  padding: 3px;
+  transition: border-color 140ms ease-out;
 }
-.wb-scene-frame[data-active="true"] {
-  border-color: color-mix(in srgb, var(--foreground) 46%, transparent);
+.wb-scene-frame[data-active="true"],
+.wb-scene-frame[data-hovered="true"] {
+  border-color: var(--warning);
 }
 
 .wb-scene-chip {
@@ -814,12 +893,39 @@ html[data-desktop="true"] .ui-as-start {
   border-inline: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
 }
 
-/* Razor-sharp AffectUI monochrome laser playhead */
+/* Unified scene hover highlight spanning Ruler → Emotion Horizon (filmstrip uses crisp warm-gold frame border instead of tinted wash) */
+.wb-scene-hover-band {
+  background: color-mix(in srgb, var(--warning) 6%, transparent);
+  border-inline: 1px solid color-mix(in srgb, var(--warning) 26%, transparent);
+  border-top: 2px solid var(--warning);
+}
+
+/* Razor-sharp Warm Champagne Gold laser playhead matching Emotion tension arc */
 .wb-playhead-beam {
-  background: var(--aui-primary);
+  background: var(--warning);
 }
 .wb-playhead-cap {
-  background: var(--aui-primary);
+  background: var(--warning);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--warning) 44%, transparent);
+}
+
+/* Machined vertical 16-segment LED ladder (Right-hand 3-bus Voice / BGM / SFX dock) */
+.wb-mix-led-slot {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  transition: background-color 90ms ease-out, box-shadow 90ms ease-out;
+}
+.wb-mix-led-slot[data-lit="voice"] {
+  background: color-mix(in srgb, var(--foreground) var(--led-mix, 42%), transparent);
+}
+.wb-mix-led-slot[data-lit="music"] {
+  background: color-mix(in srgb, var(--warning) var(--led-mix, 54%), transparent);
+}
+.wb-mix-led-slot[data-lit="sfx"] {
+  background: color-mix(in srgb, var(--foreground) var(--led-mix, 46%), transparent);
+}
+.wb-mix-led-slot[data-lit="peak"] {
+  background: var(--warning);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--warning) 44%, transparent);
 }
 
 /* Precision top laser sweep while the Chat AI Agent is actively editing */
@@ -848,17 +954,109 @@ html[data-desktop="true"] .ui-as-start {
   animation: wb-live-scan-sweep 1.85s var(--aui-ease) infinite;
 }
 
-/* Opus Clip–style single continuous script canvas + GPU sliding word-tab indicator */
+/* Opus Clip–style single continuous script canvas + GPU sliding warm-amber word indicator */
 .wb-word-tab-pill {
   border-radius: 5px;
-  background: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  box-shadow: inset 0 0 0 1px var(--warning);
   transition:
     transform 210ms var(--aui-ease),
     width 210ms var(--aui-ease),
     height 210ms var(--aui-ease),
     opacity 140ms ease;
   will-change: transform, width;
+}
+
+.wb-word-range {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  box-shadow: inset 0 -1.5px 0 var(--warning);
+}
+
+.wb-word-pinned {
+  text-decoration: underline dotted var(--warning);
+  text-underline-offset: 4px;
+}
+
+/* Global Mention v2 — unified 24px single-line monochrome inline tokens */
+.wb-mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  max-width: min(260px, 100%);
+  margin: 1px 2px;
+  padding: 0 3px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 1;
+  vertical-align: middle;
+  user-select: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.wb-mention-chip:hover {
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, var(--card));
+}
+
+.wb-mention-chip__media {
+  width: 18px;
+  height: 16px;
+  border-radius: 3px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.wb-mention-chip__media[data-accent="warm"] {
+  color: var(--warning);
+}
+
+.wb-mention-chip__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.wb-mention-chip__badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: var(--background);
+  border: 1px solid var(--border-subtle);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-mention-chip__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  color: var(--foreground);
+  opacity: 0.72;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.wb-mention-chip__close:hover {
+  opacity: 1;
+  background: var(--accent);
 }
 
 .wb-word-tab-pill[data-instant="true"] {
@@ -869,36 +1067,14 @@ html[data-desktop="true"] .ui-as-start {
   mask-image: linear-gradient(to bottom, black 0, black calc(100% - 18px), transparent);
 }
 
-/* Tall Monochrome AffectUI Stereo Mastering Meter (pure platinum grayscale; --aui-danger strictly on peak clip) */
-.wb-meter-seg {
-  min-height: 2px;
-  width: 100%;
-  border-radius: 1px;
-  background: color-mix(in srgb, var(--foreground) 6%, transparent);
-  transition: background-color 80ms linear;
-}
-.wb-meter-seg[data-lit="true"][data-zone="nominal"] {
-  background: color-mix(in srgb, var(--foreground) 38%, transparent);
-}
-.wb-meter-seg[data-lit="true"][data-zone="warm"] {
-  background: color-mix(in srgb, var(--foreground) 72%, transparent);
-}
-.wb-meter-seg[data-lit="true"][data-zone="peak"] {
-  background: var(--aui-danger);
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .wb-word-tab-pill,
-  .wb-craft-cue {
+  .wb-word-tab-pill {
     transition: none;
   }
   .wb-live-scan {
     animation: none;
     width: 100%;
     opacity: 0.35;
-  }
-  .wb-meter-seg {
-    transition: none;
   }
 }
 

@@ -113,11 +113,19 @@ async def video_version_read(
         if words:
             read["words"] = words
     if include_waveforms:
+        from app.editing.director_score import build_director_score
+
         read["waveforms"] = {
             str(source_id): profile["envelope"] for source_id, fact in facts.items()
             if fact["owner_id"] == owner_id and (profile := fact["meta"].get("audio_profile"))
         }
         read["music_arc"] = _music_arc_projection(content, facts, owner_id)
+        read["director_score"] = build_director_score(
+            content,
+            payload,
+            creative_state=version.creative_state,
+            music_arc=read["music_arc"],
+        )
     read["is_current"] = composition.current_version_id == version.id
     read["current_version_id"] = str(composition.current_version_id)
     return read
@@ -262,6 +270,13 @@ def _music_arc_projection(
                     })
 
     sections.sort(key=lambda s: s["start_s"])
+    from app.editing.director_score import classify_stem_shift
+
+    for idx, sec in enumerate(sections):
+        prev_sec = sections[idx - 1] if idx > 0 else None
+        shift = classify_stem_shift(sec, prev_sec)
+        if shift:
+            sec["stem_shift"] = shift
     beats.sort()
     vacuum_windows.sort(key=lambda v: v["start_s"])
 

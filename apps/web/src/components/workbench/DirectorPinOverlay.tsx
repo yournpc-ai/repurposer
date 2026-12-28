@@ -30,12 +30,15 @@ export function SpatialDirectorPinsOverlay({
   currentSeconds,
   focusedPinKey,
   hidden = false,
+  interactive = true,
   onFocusPin,
 }: {
   pins: DirectorPin[]
   currentSeconds: number
   focusedPinKey?: string | null
   hidden?: boolean
+  /** When false (e.g. while drawing the next selection box), pins stay visible for visual composition without stealing drag gestures. */
+  interactive?: boolean
   onFocusPin?: (pin: DirectorPin) => void
 }) {
   if (hidden || pins.length === 0) return null
@@ -49,6 +52,7 @@ export function SpatialDirectorPinsOverlay({
   return (
     <div
       data-slot="spatial-director-pins"
+      data-interactive={interactive ? "true" : "false"}
       className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
     >
       {visible.map((pin) => {
@@ -75,13 +79,16 @@ export function SpatialDirectorPinsOverlay({
               data-pin-index={pin.index}
               title={tooltip}
               aria-label={tooltip}
+              tabIndex={interactive ? 0 : -1}
               onClick={(e) => {
+                if (!interactive) return
                 e.stopPropagation()
                 onFocusPin?.(pin)
               }}
               style={{ left: cx, top: cy }}
               className={cn(
-                "wb-micro-badge pointer-events-auto absolute flex size-5 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-background bg-foreground font-semibold text-background shadow-floating transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-ring",
+                "wb-micro-badge absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-background bg-foreground font-semibold text-background shadow-floating transition-transform focus-visible:outline-2 focus-visible:outline-ring",
+                interactive ? "pointer-events-auto cursor-pointer hover:scale-110" : "pointer-events-none opacity-85",
                 isFocused && "scale-110",
               )}
             >
@@ -103,24 +110,34 @@ export function SpatialDirectorPinsOverlay({
             }}
             className={cn(
               "pointer-events-none absolute rounded-sm border border-dashed border-foreground transition-opacity",
-              isFocused ? "opacity-100" : "opacity-80",
+              isFocused ? "opacity-100" : interactive ? "opacity-85" : "opacity-75",
             )}
           >
-            <button
-              type="button"
-              title={tooltip}
-              aria-label={tooltip}
-              onClick={(e) => {
-                e.stopPropagation()
-                onFocusPin?.(pin)
-              }}
-              className={cn(
-                "wb-micro-badge pointer-events-auto absolute -top-2.5 -left-2.5 flex size-5 cursor-pointer items-center justify-center rounded-full border border-background bg-foreground font-semibold text-background shadow-floating transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-ring",
-                isFocused && "scale-110",
-              )}
-            >
-              {pin.index}
-            </button>
+            <div className="absolute -top-2.5 -left-2.5 flex max-w-[180px] items-center gap-1">
+              <button
+                type="button"
+                title={tooltip}
+                aria-label={tooltip}
+                tabIndex={interactive ? 0 : -1}
+                onClick={(e) => {
+                  if (!interactive) return
+                  e.stopPropagation()
+                  onFocusPin?.(pin)
+                }}
+                className={cn(
+                  "wb-micro-badge flex size-5 shrink-0 items-center justify-center rounded-full border border-background bg-foreground font-semibold text-background shadow-floating transition-transform focus-visible:outline-2 focus-visible:outline-ring",
+                  interactive ? "pointer-events-auto cursor-pointer hover:scale-110" : "pointer-events-none",
+                  isFocused && "scale-110",
+                )}
+              >
+                {pin.index}
+              </button>
+              {pin.note ? (
+                <span className="wb-micro-badge pointer-events-none truncate rounded-sm border border-subtle bg-card px-1.5 py-0.5 text-foreground shadow-floating">
+                  {pin.note}
+                </span>
+              ) : null}
+            </div>
           </div>
         )
       })}

@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
+import { Tooltip } from "@/components/ui/tooltip-clean"
 import { Clock, Layers, Pause, Play, Scan, Volume2, VolumeX, X } from "@/components/ui/icons"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { formatMediaTimeMs, formatTimeRange } from "@/lib/mediaRegionSelection"
@@ -193,41 +194,46 @@ export function MediaTransportBar({
             <Button size="sm" variant="primary" onClick={handleCommitRange}>
               {hasRangeSpan ? t("workbench.player.citeRange") : t("workbench.player.citeTimeShort")}
             </Button>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              icon={<X className="size-3.5" />}
-              label={t("workbench.player.cancelRange")}
-              onClick={() => setRangeAnchor(null)}
-            />
+            <Tooltip content={t("workbench.player.cancelRange")} side="top" delay={250}>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                icon={<X className="size-3.5" />}
+                label={t("workbench.player.cancelRange")}
+                onClick={() => setRangeAnchor(null)}
+              />
+            </Tooltip>
           </div>
         </div>
       ) : null}
 
       <div className="flex items-center gap-1.5 sm:gap-2">
-        <IconButton
-          size="sm"
-          label={playing ? pauseLabel : playLabel}
-          icon={playing ? <Pause /> : <Play />}
-          disabled={playDisabled}
-          onClick={onTogglePlay}
-        />
+        <Tooltip content={playing ? pauseLabel : playLabel} side="top" delay={250}>
+          <IconButton
+            size="sm"
+            label={playing ? pauseLabel : playLabel}
+            icon={playing ? <Pause /> : <Play />}
+            disabled={playDisabled}
+            onClick={onTogglePlay}
+          />
+        </Tooltip>
 
         <div className="flex shrink-0 items-center text-xs tabular-nums text-muted-foreground">
           {onCiteTime ? (
-            <button
-              type="button"
-              disabled={sliderDisabled}
-              title={t("workbench.player.citeTime")}
-              aria-label={t("workbench.player.citeTime")}
-              onClick={() => {
-                onPause?.()
-                onCiteTime(Math.max(0, currentSeconds))
-              }}
-              className="rounded-sm px-1 py-0.5 text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45"
-            >
-              {formatClockSeconds(displayedCurrent)}
-            </button>
+            <Tooltip content={t("workbench.player.citeTime")} side="top" delay={250}>
+              <button
+                type="button"
+                disabled={sliderDisabled}
+                aria-label={t("workbench.player.citeTime")}
+                onClick={() => {
+                  onPause?.()
+                  onCiteTime(Math.max(0, currentSeconds))
+                }}
+                className="rounded-sm px-1 py-0.5 text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45"
+              >
+                {formatClockSeconds(displayedCurrent)}
+              </button>
+            </Tooltip>
           ) : (
             <span className="px-0.5 text-foreground">{formatClockSeconds(displayedCurrent)}</span>
           )}
@@ -346,52 +352,70 @@ export function MediaTransportBar({
         </div>
 
         {onToggleTimeline ? (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            icon={<Layers className="size-3.5" />}
-            label={t(timelineExpanded ? "workbench.timeline.collapse" : "workbench.timeline.expand")}
-            pressed={timelineExpanded}
-            disabled={sliderDisabled}
-            data-tour={timelineTourId}
-            onClick={onToggleTimeline}
-          />
+          <Tooltip
+            content={t(timelineExpanded ? "workbench.timeline.collapse" : "workbench.timeline.expand")}
+            side="top"
+            delay={250}
+          >
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon={<Layers className="size-3.5" />}
+              label={t(timelineExpanded ? "workbench.timeline.collapse" : "workbench.timeline.expand")}
+              pressed={timelineExpanded}
+              disabled={sliderDisabled}
+              data-tour={timelineTourId}
+              onClick={onToggleTimeline}
+            />
+          </Tooltip>
         ) : onCiteRange && durationSeconds > 0 ? (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            icon={<Clock className="size-3.5" />}
-            label={t("workbench.player.markRange")}
-            pressed={rangeAnchor !== null}
-            disabled={sliderDisabled}
-            onClick={handleToggleRange}
-          />
+          <Tooltip content={t("workbench.player.markRange")} side="top" delay={250}>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon={<Clock className="size-3.5" />}
+              label={t("workbench.player.markRange")}
+              pressed={rangeAnchor !== null}
+              disabled={sliderDisabled}
+              onClick={handleToggleRange}
+            />
+          </Tooltip>
         ) : null}
 
         {onToggleMute ? (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            icon={muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
-            label={t(muted ? "workbench.player.unmute" : "workbench.player.mute")}
-            onClick={onToggleMute}
-          />
+          <Tooltip
+            content={t(muted ? "workbench.player.unmute" : "workbench.player.mute")}
+            side="top"
+            delay={250}
+          >
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon={muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+              label={t(muted ? "workbench.player.unmute" : "workbench.player.mute")}
+              onClick={onToggleMute}
+            />
+          </Tooltip>
         ) : null}
 
         {onToggleAnnotate ? (
-          <Button
-            size="sm"
-            variant={annotating ? "primary" : "secondary"}
-            icon={<Scan className="size-3.5" />}
-            aria-label={t("workbench.player.live.annotate")}
-            title={t("workbench.player.live.annotate")}
-            aria-pressed={annotating}
-            disabled={annotateDisabled}
-            data-tour={annotateTourId}
-            onClick={onToggleAnnotate}
-          >
-            {t("workbench.player.live.annotateShort")}
-          </Button>
+          <Tooltip content={t("workbench.player.live.annotate")} side="top" delay={250}>
+            <Button
+              size="sm"
+              variant={annotating ? "primary" : "secondary"}
+              icon={<Scan className={cn("size-3.5", !annotating && "text-warning")} />}
+              aria-label={t("workbench.player.live.annotate")}
+              aria-pressed={annotating}
+              disabled={annotateDisabled}
+              data-tour={annotateTourId}
+              onClick={onToggleAnnotate}
+              className={cn(
+                !annotating && "border-strong font-medium text-foreground hover:border-warning",
+              )}
+            >
+              {t("workbench.player.live.annotateShort")}
+            </Button>
+          </Tooltip>
         ) : null}
       </div>
     </div>

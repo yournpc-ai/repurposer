@@ -33,7 +33,7 @@ import {
  *   · keyboard: 1–5 selects, ↑/↓ moves across rows and into the custom field, Esc folds to one line
  */
 
-export type DecisionKind = "decision" | "pick" | "approval" | "upload" | "music" | "voice";
+export type DecisionKind = "decision" | "pick" | "approval" | "upload" | "music" | "voice" | "look";
 
 export type DecisionBlock = {
   x: number;
@@ -54,6 +54,17 @@ export type DecisionAudio = {
   peaks?: number[] | null;
 };
 
+export type DecisionLook = {
+  id: string;
+  title: string;
+  title_zh?: string | null;
+  preview_url: string;
+  preview_aspect?: "16:9" | "3:2" | "4:3";
+  medium?: string | null;
+  polarity?: string | null;
+  palette_hexes?: string[] | null;
+};
+
 export type DecisionOption = {
   id: string;
   title: string;
@@ -63,6 +74,8 @@ export type DecisionOption = {
   recommended?: boolean;
   /** Optional inline audio preview (music track or voice sample) */
   audio?: DecisionAudio;
+  /** Optional curated visual look preview card (only rendered for kind='look') */
+  look?: DecisionLook;
   /** Optional right-side subtle icon (e.g. mic on inline voice-record option) */
   icon?: ReactNode;
   /** Explicit selection override for custom/action options backed by freeform text */
@@ -284,6 +297,7 @@ type Row = {
   summary?: string;
   recommended?: boolean;
   audio?: DecisionAudio;
+  look?: DecisionLook;
   icon?: ReactNode;
   selected?: boolean;
   onSelect?: () => void;
@@ -580,6 +594,8 @@ function DecisionBody({
   const qid = `ui-dcc-q-${useId().replace(/:/g, "")}`;
   const rows = rowsOf(d, L);
   const tiles = d.kind === "pick";
+  const isLookKind = d.kind === "look";
+  const hasLookCards = isLookKind && rows.some((r) => Boolean(r.look));
   const allowOwn = d.allowOwn !== false;
   const isLastPage = index >= count - 1;
   const isFirstPage = index <= 0;
@@ -838,8 +854,8 @@ function DecisionBody({
       e.preventDefault();
       return own.current?.focus();
     }
-    const nextKeys = tiles ? ["ArrowRight", "ArrowDown"] : ["ArrowDown"];
-    const prevKeys = tiles ? ["ArrowLeft", "ArrowUp"] : ["ArrowUp"];
+    const nextKeys = tiles || hasLookCards ? ["ArrowRight", "ArrowDown"] : ["ArrowDown"];
+    const prevKeys = tiles || hasLookCards ? ["ArrowLeft", "ArrowUp"] : ["ArrowUp"];
     if (nextKeys.includes(e.key)) {
       e.preventDefault();
       focusRow(Math.min(rows.length - 1, at + 1));
@@ -946,7 +962,163 @@ function DecisionBody({
 
         {d.content ? <div className="ui-dcc__custom mb-2">{d.content}</div> : null}
 
-        {rows.length > 0 && (
+        {rows.length > 0 && hasLookCards && (() => {
+          const indexed = rows.map((r, i) => ({ r, i }));
+          const lookEntries = indexed.filter(({ r }) => Boolean(r.look));
+          const actionEntries = indexed.filter(({ r }) => !r.look);
+          const lookCols = Math.max(2, Math.min(3, lookEntries.length));
+          return (
+            <div
+              className="ui-dcc__look-group"
+              role="listbox"
+              aria-labelledby={qid}
+            >
+              <div
+                className="ui-dcc__looks"
+                style={{ "--ui-dcc-look-cols": lookCols } as CSSProperties}
+              >
+                {lookEntries.map(({ r, i }) => {
+                  const look = r.look!;
+                  const isPicked = Boolean(r.selected) || (isBatch ? selectedOptionId === r.id : submitting && pickedRowId === r.id);
+                  const aspectValue =
+                    look.preview_aspect === "16:9"
+                      ? "16 / 9"
+                      : look.preview_aspect === "4:3"
+                        ? "4 / 3"
+                        : "3 / 2";
+                  const swatches = (look.palette_hexes ?? []).filter(Boolean).slice(0, 4);
+                  const activateRow = () => {
+                    if (r.onSelect) r.onSelect();
+                    else onAnswer(r.answer, r.id);
+                  };
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      role="option"
+                      disabled={submitting}
+                      className="ui-dcc__look-card"
+                      data-row={i}
+                      data-look-id={look.id}
+                      data-selected={isPicked ? "" : undefined}
+                      aria-selected={isPicked || i === at}
+                      aria-pressed={isBatch ? isPicked : undefined}
+                      aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
+                      tabIndex={i === at ? 0 : -1}
+                      onFocus={() => setAt(i)}
+                      onClick={activateRow}
+                    >
+                      <span className="ui-dcc__look-media" style={{ aspectRatio: aspectValue }}>
+                        <img
+                          src={look.preview_url}
+                          alt={r.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="ui-dcc__look-img"
+                        />
+                        {r.recommended && <span className="ui-dcc__tag ui-dcc__tag--tile">{L.recommended}</span>}
+                      </span>
+                      <span className="ui-dcc__look-body">
+                        <span className="ui-dcc__look-head">
+                          <span className="ui-dcc__key ui-dcc__num" aria-hidden="true">
+                            {i + 1}
+                          </span>
+                          <span className="ui-dcc__title" dir="auto">
+                            {r.title}
+                          </span>
+                          {submitting && !isBatch && pickedRowId === r.id ? (
+                            <Loader2 className="ui-dcc__check size-3.5 animate-spin" aria-hidden="true" />
+                          ) : isBatch && isPicked ? (
+                            <Check className="ui-dcc__check size-3.5" aria-hidden="true" />
+                          ) : null}
+                        </span>
+                        {r.summary ? (
+                          <span className="ui-dcc__summary ui-dcc__look-summary" dir="auto">
+                            {r.summary}
+                          </span>
+                        ) : null}
+                        {swatches.length > 0 ? (
+                          <span className="ui-dcc__swatches" aria-hidden="true">
+                            {swatches.map((hex) => (
+                              <span
+                                key={hex}
+                                className="ui-dcc__swatch"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {actionEntries.length > 0 && (
+                <div className="ui-dcc__rows">
+                  {actionEntries.map(({ r, i }) => {
+                    const isPicked = Boolean(r.selected) || (isBatch ? selectedOptionId === r.id : submitting && pickedRowId === r.id);
+                    const hasRowMeta = Boolean(
+                      r.recommended ||
+                        r.icon ||
+                        (submitting && !isBatch && pickedRowId === r.id) ||
+                        (isBatch && isPicked),
+                    );
+                    const activateRow = () => {
+                      if (r.onSelect) r.onSelect();
+                      else onAnswer(r.answer, r.id);
+                    };
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        role="option"
+                        disabled={submitting}
+                        className="ui-dcc__opt"
+                        data-row={i}
+                        data-selected={isPicked ? "" : undefined}
+                        aria-selected={isPicked || i === at}
+                        aria-pressed={isBatch ? isPicked : undefined}
+                        aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
+                        tabIndex={i === at ? 0 : -1}
+                        onFocus={() => setAt(i)}
+                        onClick={activateRow}
+                      >
+                        <span className="ui-dcc__row" data-has-meta={hasRowMeta ? "" : undefined}>
+                          <span className="ui-dcc__key ui-dcc__num" aria-hidden="true">
+                            {i + 1}
+                          </span>
+                          <span className="ui-dcc__text">
+                            <span className="ui-dcc__title" dir="auto">
+                              {r.title}
+                            </span>
+                            {r.summary && (
+                              <span className="ui-dcc__summary" dir="auto">
+                                {r.summary}
+                              </span>
+                            )}
+                          </span>
+                          {hasRowMeta ? (
+                            <span className="ui-dcc__meta">
+                              {r.recommended && <span className="ui-dcc__tag ui-dcc__tag--row">{L.recommended}</span>}
+                              {r.icon ? <span className="inline-flex items-center" aria-hidden="true">{r.icon}</span> : null}
+                              {submitting && !isBatch && pickedRowId === r.id ? (
+                                <Loader2 className="ui-dcc__check size-3.5 animate-spin" aria-hidden="true" />
+                              ) : isBatch && isPicked ? (
+                                <Check className="ui-dcc__check size-3.5" aria-hidden="true" />
+                              ) : null}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {rows.length > 0 && !hasLookCards && (
           <div
             className={tiles ? "ui-dcc__tiles" : "ui-dcc__rows"}
             role="listbox"
@@ -1580,6 +1752,108 @@ const css = /* css */ `
 .ui-dcc__audio-btn:active { transform: scale(0.94); }
 .ui-dcc__audio-btn:focus-visible { outline: 2px solid var(--ui-dcc-focus); outline-offset: 2px; }
 
+/* ----- look: curated visual world image cards + peer original option ----- */
+.ui-dcc__look-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ui-dcc__looks {
+  display: grid;
+  grid-template-columns: repeat(var(--ui-dcc-look-cols, 3), minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+.ui-dcc__look-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px;
+  border-radius: var(--aui-radius-lg, 10px);
+  color: var(--ui-dcc-ink);
+  transition: background-color 120ms ease, outline-color 120ms ease;
+}
+.ui-dcc__look-card:hover:not(:disabled),
+.ui-dcc__look-group:focus-within .ui-dcc__look-card[aria-selected="true"] {
+  background: var(--ui-dcc-fill);
+}
+.ui-dcc__look-card[data-selected] {
+  background: var(--ui-dcc-selected);
+  outline: 1.5px solid var(--ui-dcc-focus);
+  outline-offset: -1.5px;
+}
+.ui-dcc__look-card:focus-visible { outline: 2px solid var(--ui-dcc-focus); outline-offset: -2px; }
+.ui-dcc__look-media {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid var(--ui-dcc-line);
+  background: var(--ui-dcc-well);
+}
+.ui-dcc__look-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ui-dcc__look-card .ui-dcc__tag--tile {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--ui-dcc-card);
+  color: var(--ui-dcc-ink);
+  box-shadow: var(--ui-dcc-shadow);
+}
+.ui-dcc__look-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 2px 2px;
+}
+.ui-dcc__look-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ui-dcc__look-head .ui-dcc__key { width: 20px; height: 20px; margin-top: 0; font-size: 11px; }
+.ui-dcc__look-head .ui-dcc__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-dcc__look-summary {
+  display: -webkit-box;
+  margin-top: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.ui-dcc__swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+.ui-dcc__swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-dcc-line);
+  flex: none;
+}
+.ui-dcc__look-card:hover:not(:disabled) .ui-dcc__key,
+.ui-dcc__look-card[data-selected] .ui-dcc__key {
+  background: var(--ui-dcc-card);
+  color: var(--ui-dcc-ink);
+  box-shadow: var(--ui-dcc-shadow);
+}
+
 /* ----- pick: preview tiles ----- */
 .ui-dcc__tiles { display: grid; grid-template-columns: repeat(var(--ui-dcc-cols, 3), minmax(0, 1fr)); gap: 4px; }
 .ui-dcc__tile { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 4px; border-radius: var(--aui-radius-lg, 10px); color: var(--ui-dcc-ink); transition: background-color 120ms ease; }
@@ -1672,10 +1946,15 @@ const css = /* css */ `
 @container ui-dcc (max-width: 560px) {
   .ui-dcc__facts > div { grid-template-columns: 56px minmax(0, 1fr); }
   .ui-dcc__tiles[data-many] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ui-dcc__looks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ui-dcc__pager { gap: 0; }
 }
 @container ui-dcc (max-width: 420px) {
   .ui-dcc__tiles, .ui-dcc__tiles[data-many] { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .ui-dcc__looks { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ui-dcc__look-card { flex-direction: row; align-items: center; gap: 10px; padding: 6px; }
+  .ui-dcc__look-media { flex: none; width: 96px; }
+  .ui-dcc__look-body { flex: 1; padding: 0; }
   .ui-dcc__tile { flex-direction: row; align-items: center; gap: 10px; min-height: 44px; padding: 4px 6px; border-radius: calc(var(--aui-radius-sm, 5px) + 3px); }
   .ui-dcc__tile .ui-dcc__row { flex: 1; align-items: center; gap: 10px; padding: 0; }
   .ui-dcc__tile .ui-dcc__key { width: 22px; height: 22px; font-size: 12px; }

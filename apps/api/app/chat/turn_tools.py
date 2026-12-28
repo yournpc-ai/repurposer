@@ -287,7 +287,7 @@ _CATALOG_TOOL_KEYS: dict[str, tuple[str, str]] = {
 
 _CATALOG_TOOL_DESCRIPTIONS: dict[str, str] = {
     "search_sfx_library": (
-        "Search the permanent SFX & CC0 Foley catalog by keywords, categories, domain or sync_cue. Pass ANY returned dsp_* recipe OR foley_*/sample slug directly to insert_sfx."
+        "Search the permanent SFX & CC0 Foley catalog by keywords, categories, domain, sync_cue, or source_type ('recorded_foley' for authentic real-world physical/field recordings vs 'synthesized_dsp' for stylized UI/motion/cinematic design). Pass ANY returned dsp_* recipe OR foley_*/sample slug directly to insert_sfx."
     ),
 }
 
@@ -356,7 +356,9 @@ PLAN_TOOLS = [
         description=(
             "读完真实素材（或收到宽泛请求）后、落风格帧和写整稿前，只要用户尚未选定核心切口、情绪基调、叙事切口、品牌立场或听觉氛围——即使素材齐全或已给画幅、语种、时长等规格——也主动用 2–3 个具体有画面感的方案请用户定调（标 recommended_id 与跳过时的 default_path，完整交还决定用默认 inline=false 收尾）。"
             "若用户只给了宽泛大类且尚无具体素材（如「做个 AI 科普」），优先将「具体选题切口」与「视觉世界与美学气质」拆成两道独立 choice 题，选题未定前不强塞配乐与旁白试听。"
-            "视觉世界观向任意明暗、全色轮色相与不限维度的媒介画材完全开放，不按 2D/3D/实拍 技术载体分格凑数，也不预设首选或回避任何画风，只要求同组选项彼此拉开跨度；视觉/叙事方向放在普通 input_kind='choice' 题中，严禁混塞 audio_ref；当确需试听配乐或敲定旁白声线时，另开独立问题项 input_kind='music'（slot='music'）或 input_kind='voice'（slot='voice_requirements'，将是否配旁白与音色选择合为同一题），先调 search_music / search_voices 查库："
+            "视觉世界观向任意明暗、全色轮色相与不限维度的媒介画材完全开放，不按 2D/3D/实拍 技术载体分格凑数，也不预设首选或回避任何画风，只要求同组选项彼此拉开跨度；"
+            "需要帮用户看图定视觉世界时，先调 search_visual_looks 挑出 2–3 张明暗与媒介跨度拉开的策展参考，放到独立 input_kind='look' 题中（每张样卡附 look_ref: {id: look_id}），并在同一题平等并列一个无 look_ref 的「由导演为你原创全新视觉世界」动作项（总计 3–4 项，严禁与 audio_ref 混放，也不要把 look_ref 塞进普通 choice 题）；纯叙事/选题切口仍放在普通 input_kind='choice' 题中；"
+            "当确需试听配乐或敲定旁白声线时，另开独立问题项 input_kind='music'（slot='music'）或 input_kind='voice'（slot='voice_requirements'，将是否配旁白与音色选择合为同一题），先调 search_music / search_voices 查库："
             "music 题挑 2–3 首不同质感的现成试听曲（附 audio_ref: {kind: \"music\", id}），并按需并列「定制原创配乐（按分幕情绪由 generate_music 创作，项尾顺手注明正式制作时会消耗额外生成积分）」与「无配乐」动作项（总计 3–5 项，不因名额挤掉定制原创或无配乐）；"
             "voice 题挑 2–3 条音色质感对比鲜明的声音示例（附 audio_ref: {kind: \"voice\", id}），并保留「无旁白」动作项（总计 3–4 项，前端自动补录自己声音行）。"
             "也用于核实关键事实、补料与澄清冲突；仅中途确认、答完继续原轮时传 inline=true。"
@@ -468,7 +470,7 @@ PLAN_READ_TOOLS = [
     UPDATE_FOCUS_TOOL,
     UPDATE_STEPS_TOOL,
     *perception_chat_tools(
-        "search_music", "search_voices", "read_web_page", "search_web",
+        "search_visual_looks", "search_music", "search_voices", "read_web_page", "search_web",
     ),
     *_video_project_tools(),
 ]

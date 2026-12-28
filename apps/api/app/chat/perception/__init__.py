@@ -38,6 +38,7 @@ from app.chat.perception import executes
 from app.chat.perception.executes import (
     ReadWebPageParams,
     SearchMusicParams,
+    SearchVisualLooksParams,
     SearchVoicesParams,
     SearchWebParams,
 )
@@ -68,6 +69,17 @@ class PerceptionTool:
 PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
     entry.name: entry
     for entry in [
+        PerceptionTool(
+            name="search_visual_looks",
+            description=(
+                "按视觉气质、明暗极性（polarity）或媒介（medium）检索平台开放策展视觉参考库（零积分、跨全色轮，仅作灵感锚点而非封闭画风菜单）。"
+                "返回每个 Look 的 look_id 与可跨镜稳定复现的结构化 L1/L2 视觉配方（色板 hex、字体/字幕预设、color_grade/post_process 光学参数、材质构图与动效阻尼）。"
+                "用于在 ask_user 的独立 input_kind='look' 视觉世界题中附 look_ref={id: look_id} 展示 2–3 张带图样卡（同题必须平等保留无 look_ref 的「由导演为你原创全新视觉世界」项；不贴合题材时直接走原创），选定后将 look_id 贯通至 render_style_frames 与 DirectorLedger。"
+            ),
+            params_model=SearchVisualLooksParams,
+            execute=executes.search_visual_looks,
+            activity_key="chat.inspecting.looks",
+        ),
         PerceptionTool(
             name="search_music",
             description=(

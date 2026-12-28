@@ -73,7 +73,7 @@ export function ThreadComposer({
   const [dictating, setDictating] = useState(false)
   const [mentions, setMentions] = useState<ChatMention[]>([])
   const inputMirrorRef = useRef("")
-  const handleSendRef = useRef<() => Promise<void>>(async () => {})
+  const handleSendRef = useRef<(extra?: { mention: ChatMention; note?: string }) => Promise<void>>(async () => {})
   const handleEditorChange = useCallback(
     (text: string, ms: ChatMention[]) => {
       inputMirrorRef.current = text
@@ -113,8 +113,13 @@ export function ThreadComposer({
       const editor = editorRef.current
       if (!editor) return
       const trimmedNote = note?.trim()
-      if ((trimmedNote || mention.region) && editor.getSubmitText().trim()) {
-        editor.insertText("\n")
+      const existingText = editor.getSubmitText()
+      if (existingText.trim()) {
+        if (trimmedNote && editor.getMentions().length > 0) {
+          editor.insertText("\n")
+        } else if (!/[\s\n]$/.test(existingText)) {
+          editor.insertText(" ")
+        }
       }
       editor.insertMention(mention)
       if (trimmedNote) {
@@ -133,11 +138,16 @@ export function ThreadComposer({
       void handleSendRef.current()
       return true
     })
+    workbench.registerCiteAndSendHandler?.((mention, note) => {
+      void handleSendRef.current({ mention, note })
+      return true
+    })
     return () => {
       workbench.registerMentionHandler(null)
       workbench.registerTextHandler(null)
       workbench.registerRemoveMentionHandler?.(null)
       workbench.registerSubmitComposerHandler?.(null)
+      workbench.registerCiteAndSendHandler?.(null)
       workbench.setComposerDraft?.("", [])
     }
   }, [workbench])
@@ -177,8 +187,12 @@ export function ThreadComposer({
       assets: Array.from(mentionAssets.values(), (asset) => {
         const kind = assetTypeKind(asset.type)
         const name = asset.title || assetNames.get(asset.id)
-        return { id: asset.id, kind, name: name && name !== asset.id ? name : t(`mentions.fileType.${kind}`),
-          thumbnailUrl: kind === "image" ? asset.stream_url : null }
+        return {
+          id: asset.id,
+          kind,
+          name: name && name !== asset.id ? name : t(`mentions.fileType.${kind}`),
+          thumbnailUrl: kind === "image" ? asset.stream_url : null,
+        }
       }),
       outputs: [
         ...new Map(
@@ -188,13 +202,18 @@ export function ThreadComposer({
               label: o.name || t("chat.videoStoryboard.title"),
               chipLabel: o.name || t("chat.videoStoryboard.title"),
               kind: o.type,
+              thumbnailUrl: null as string | null,
             })),
-            ...chatOutputs.map((o) => ({
-              id: o.id,
-              label: outputMentionName(o, t(`chat.anchorCards.types.${o.type}`)),
-              chipLabel: outputMentionLabel(o, t(`chat.anchorCards.types.${o.type}`)),
-              kind: o.type,
-            })),
+            ...chatOutputs.map((o) => {
+              const payload = o.payload as { poster_url?: string; thumbnail_url?: string } | null
+              return {
+                id: o.id,
+                label: outputMentionName(o, t(`chat.anchorCards.types.${o.type}`)),
+                chipLabel: outputMentionLabel(o, t(`chat.anchorCards.types.${o.type}`)),
+                kind: o.type,
+                thumbnailUrl: payload?.poster_url ?? payload?.thumbnail_url ?? null,
+              }
+            }),
           ].map((o) => [o.id, o]),
         ).values(),
       ].filter((o) => currentOutputIds.has(o.id) && ["clip", "film", "video"].includes(o.kind)),
@@ -292,7 +311,7 @@ export function ThreadComposer({
     void uploadStaged(item.localId, item.file)
   }
 
-  const handleSend = async () => {
+  const handleSend = async (extra?: { mention: ChatMention; note?: string }) => {
     if (attaching) return
     if (staged.length > MAX_ATTACHMENTS_PER_TURN) {
       toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
@@ -305,20 +324,34 @@ export function ThreadComposer({
     const ready = staged.filter(
       (s): s is StagedUpload & { asset: ProjectAsset } => s.status === "done" && !!s.asset,
     )
-    if ((!input.trim() && !ready.length) || chatBusy || staged.some((s) => s.status === "uploading")) return
+    if (chatBusy || staged.some((s) => s.status === "uploading")) return
+    const editor = editorRef.current
+    if (extra && editor) {
+      const trimmedNote = extra.note?.trim()
+      if ((trimmedNote || extra.mention.region) && editor.getSubmitText().trim()) {
+        editor.insertText("\n")
+      }
+      editor.insertMention(extra.mention)
+      if (trimmedNote) {
+        editor.insertText(trimmedNote)
+      }
+    }
+    const liveText = (editor ? editor.getSubmitText() : input).trim()
+    const liveMentions = editor ? editor.getMentions() : mentions
+    if (!liveText && !ready.length) return
     const draft = {
-      text: input.trim(),
-      mentions,
+      text: liveText,
+      mentions: liveMentions,
       attachments: ready.map((s) =>
         chatAttachmentFromAsset(s.asset, { name: s.file.name, size: s.size ?? s.file.size }),
       ),
     }
-    editorRef.current?.clear()
+    editor?.clear()
     setStaged((prev) => prev.filter((s) => s.status !== "done"))
     if (!(await send(draft))) {
       if (!inputMirrorRef.current) {
-        editorRef.current?.insertText(draft.text)
-        for (const mention of mentions) editorRef.current?.insertMention(mention)
+        editor?.insertText(draft.text)
+        for (const mention of liveMentions) editor?.insertMention(mention)
       }
       setStaged((prev) => [...ready, ...prev])
     } else if (ready.length) {
@@ -362,7 +395,7 @@ export function ThreadComposer({
           (!input.trim() && !staged.some((s) => s.status === "done")) ||
           staged.some((s) => s.status !== "done" || !s.asset)
         ),
-        onClick: canStop ? handleStop : handleSend,
+        onClick: canStop ? handleStop : () => { void handleSend() },
         label: t(canStop ? "chat.stop" : "chat.send"),
       }}
     >

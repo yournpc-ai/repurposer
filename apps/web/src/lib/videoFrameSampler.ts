@@ -10,10 +10,50 @@ import type { TimelineScene } from "./semanticTimeline"
  * - Uses quantized 0.25s LRU cache so scrubbing back and forth is 0ms instant.
  */
 
-const MAX_SCENE_THUMBS = 14
-const FILMSTRIP_FRAME_COUNT = 24
-const MAX_SCRUB_CACHE = 72
+const MAX_SCENE_THUMBS = 20
+const PASS1_FRAME_COUNT = 18
+const PORTRAIT_DENSE_FRAMES = 44
+const LANDSCAPE_DENSE_FRAMES = 28
+const MAX_FILMSTRIP_FRAMES = 60
+const MAX_SCRUB_CACHE = 96
 const SCRUB_QUANTUM_S = 0.25
+const DIFF_W = 48
+const DIFF_H = 27
+const PIXEL_DIFF_LUMA = 16
+const LOCAL_CHANGE_RATIO = 0.018
+
+/**
+ * Fraction (0..1) of micro-pixels whose luminance changed significantly (>= 16/255).
+ * Unlike whole-frame mean diff, this reliably detects crisp thin-line chart growth,
+ * floating cards, and subtitles even on bright 85%-constant paper backgrounds.
+ */
+export function computeFrameVisualDelta(
+  prev: Uint8ClampedArray | null,
+  curr: Uint8ClampedArray,
+): number {
+  if (!prev || prev.length !== curr.length || curr.length === 0) return 1
+  let changed = 0
+  const count = curr.length / 4
+  for (let i = 0; i < curr.length; i += 4) {
+    const l1 = prev[i] * 0.299 + prev[i + 1] * 0.587 + prev[i + 2] * 0.114
+    const l2 = curr[i] * 0.299 + curr[i + 1] * 0.587 + curr[i + 2] * 0.114
+    if (Math.abs(l1 - l2) >= PIXEL_DIFF_LUMA) changed++
+  }
+  return changed / count
+}
+
+function sampleMicroFrame(
+  video: HTMLVideoElement,
+  ctx: CanvasRenderingContext2D | null,
+): Uint8ClampedArray | null {
+  if (!ctx || !video.videoWidth || !video.videoHeight) return null
+  try {
+    ctx.drawImage(video, 0, 0, DIFF_W, DIFF_H)
+    return ctx.getImageData(0, 0, DIFF_W, DIFF_H).data
+  } catch {
+    return null
+  }
+}
 
 function canSampleVideoFrames(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") return false
@@ -80,6 +120,8 @@ function waitForEvent(
 export interface FilmstripFrame {
   time: number
   url: string
+  /** Normalized visual change delta (0..1) relative to the preceding sampled frame. */
+  delta?: number
 }
 
 export interface VideoFilmstripHandle {
@@ -98,6 +140,7 @@ export function useVideoFilmstrip(
   videoUrl: string | null | undefined,
   scenes: TimelineScene[],
   enabled: boolean,
+  changeAnchorTimes?: readonly number[],
 ): VideoFilmstripHandle {
   const [sceneThumbs, setSceneThumbs] = useState<Record<string, string>>({})
   const [stripFrames, setStripFrames] = useState<FilmstripFrame[]>([])
@@ -110,6 +153,10 @@ export function useVideoFilmstrip(
         .map((s) => `${s.sceneId}:${s.start.toFixed(2)}:${s.end.toFixed(2)}`)
         .join("|"),
     [scenes],
+  )
+  const anchorKey = useMemo(
+    () => (changeAnchorTimes ?? []).slice(0, 48).map((t) => t.toFixed(2)).join(","),
+    [changeAnchorTimes],
   )
 
   const scrubCacheRef = useRef<Map<number, string>>(new Map())
@@ -158,48 +205,115 @@ export function useVideoFilmstrip(
           : targetScenes.at(-1)?.end ?? 0
       if (totalDuration <= 0) return
 
-      const targetWidth = video.videoWidth >= video.videoHeight ? 136 : 80
+      const isPortraitVideo = video.videoHeight > video.videoWidth
+      const targetWidth = isPortraitVideo ? 76 : 132
+      const diffCanvas = document.createElement("canvas")
+      diffCanvas.width = DIFF_W
+      diffCanvas.height = DIFF_H
+      const diffCtx = diffCanvas.getContext("2d", { willReadFrequently: true })
 
-      // Build continuous evenly-spaced sample points across the entire film so wide scenes show true multi-frame progression.
-      const frameCount = Math.min(FILMSTRIP_FRAME_COUNT, Math.max(12, Math.round(totalDuration / 1.35)))
-      const samplePoints: Array<{ time: number; sceneId?: string }> = []
-      for (let i = 0; i < frameCount; i++) {
-        const ratio = (i + 0.5) / frameCount
-        const t = Math.min(Math.max(0.18, totalDuration - 0.1), ratio * totalDuration)
-        const scene = targetScenes.find((s) => t >= s.start && t <= s.end)
-        samplePoints.push({ time: t, sceneId: scene?.sceneId })
+      const clampTime = (t: number) =>
+        Math.min(Math.max(0.12, totalDuration - 0.08), Math.max(0.12, t))
+      const sceneFor = (t: number) =>
+        targetScenes.find((s) => t >= s.start - 0.02 && t <= s.end + 0.02)
+
+      // Pass 1 (instant baseline): fast 18-frame skeleton + scene entrances so strip paints immediately.
+      const pass1Candidates: number[] = []
+      for (let i = 0; i < PASS1_FRAME_COUNT; i++) {
+        pass1Candidates.push(clampTime(((i + 0.5) / PASS1_FRAME_COUNT) * totalDuration))
       }
-      // Guarantee every scene gets at least one representative mid-body frame (avoiding dark fade-in edge frames).
       for (const scene of targetScenes) {
-        if (!samplePoints.some((p) => p.sceneId === scene.sceneId)) {
-          const span = Math.max(0, scene.end - scene.start)
-          const t = Math.min(
-            Math.max(0, totalDuration - 0.1),
-            scene.start + Math.min(1.2, Math.max(0.24, span * 0.45)),
-          )
-          samplePoints.push({ time: t, sceneId: scene.sceneId })
+        const span = Math.max(0, scene.end - scene.start)
+        pass1Candidates.push(clampTime(scene.start + Math.min(0.6, Math.max(0.15, span * 0.15))))
+      }
+      pass1Candidates.sort((a, b) => a - b)
+      const pass1Times: number[] = []
+      for (const t of pass1Candidates) {
+        if (!pass1Times.length || t - pass1Times[pass1Times.length - 1] >= 0.45) {
+          pass1Times.push(t)
         }
       }
-      samplePoints.sort((a, b) => a.time - b.time)
 
-      const collectedStrip: FilmstripFrame[] = []
-      for (const pt of samplePoints) {
+      const byTime = new Map<number, FilmstripFrame>()
+      const publishStrip = () => {
+        const sorted = Array.from(byTime.values()).sort((a, b) => a.time - b.time)
+        setStripFrames(sorted)
+      }
+
+      let prevMicro: Uint8ClampedArray | null = null
+      for (const t of pass1Times.slice(0, 22)) {
         if (abort.signal.aborted || scrubCorsBlockedRef.current) break
-        video.currentTime = pt.time
-        const seeked = await waitForEvent(video, "seeked", abort.signal, 1800)
+        video.currentTime = t
+        const seeked = await waitForEvent(video, "seeked", abort.signal, 1600)
         if (!seeked || abort.signal.aborted) continue
         const dataUrl = captureVideoFrame(video, targetWidth)
         if (!dataUrl) {
           scrubCorsBlockedRef.current = true
           break
         }
-        const bucket = Math.round(pt.time / SCRUB_QUANTUM_S) * SCRUB_QUANTUM_S
+        const micro = sampleMicroFrame(video, diffCtx)
+        const delta = micro ? computeFrameVisualDelta(prevMicro, micro) : 0.5
+        if (micro) prevMicro = micro
+        const bucket = Math.round(t / SCRUB_QUANTUM_S) * SCRUB_QUANTUM_S
         scrubCacheRef.current.set(bucket, dataUrl)
-        collectedStrip.push({ time: pt.time, url: dataUrl })
-        setStripFrames([...collectedStrip])
-        if (pt.sceneId) {
-          const sid = pt.sceneId
+        byTime.set(Math.round(t * 100), { time: t, url: dataUrl, delta })
+        publishStrip()
+        const sc = sceneFor(t)
+        if (sc) {
+          const sid = sc.sceneId
           setSceneThumbs((prev) => (prev[sid] ? prev : { ...prev, [sid]: dataUrl }))
+        }
+      }
+
+      // Pass 2 (background dense fill + local visual-change capture):
+      // Fill up to 44 portrait / 28 landscape aspect-accurate slots so every scene reads as a continuous
+      // celluloid filmstrip, plus keep any intermediate frame where local pixel change exceeds 1.8%.
+      if (!abort.signal.aborted && !scrubCorsBlockedRef.current && byTime.size < MAX_FILMSTRIP_FRAMES) {
+        const denseTarget = isPortraitVideo ? PORTRAIT_DENSE_FRAMES : LANDSCAPE_DENSE_FRAMES
+        const denseCandidates: number[] = []
+        for (let i = 0; i < denseTarget; i++) {
+          denseCandidates.push(clampTime(((i + 0.5) / denseTarget) * totalDuration))
+        }
+        for (const t of changeAnchorTimes ?? []) {
+          if (Number.isFinite(t) && t >= 0 && t <= totalDuration) {
+            denseCandidates.push(clampTime(t))
+          }
+        }
+        denseCandidates.sort((a, b) => a - b)
+
+        const minGapS = Math.max(0.28, (totalDuration / denseTarget) * 0.55)
+        let scanPrev: Uint8ClampedArray | null = null
+        let batchPending = 0
+        for (const ct of denseCandidates) {
+          if (abort.signal.aborted || scrubCorsBlockedRef.current || byTime.size >= MAX_FILMSTRIP_FRAMES) break
+          const alreadyNear = Array.from(byTime.values()).some((f) => Math.abs(f.time - ct) < minGapS)
+          if (alreadyNear) continue
+          video.currentTime = ct
+          const seeked = await waitForEvent(video, "seeked", abort.signal, 1400)
+          if (!seeked || abort.signal.aborted) continue
+          const micro = sampleMicroFrame(video, diffCtx)
+          if (!micro) {
+            scrubCorsBlockedRef.current = true
+            break
+          }
+          const delta = computeFrameVisualDelta(scanPrev, micro)
+          scanPrev = micro
+          const dataUrl = captureVideoFrame(video, targetWidth, 0.7)
+          if (!dataUrl) {
+            scrubCorsBlockedRef.current = true
+            break
+          }
+          const bucket = Math.round(ct / SCRUB_QUANTUM_S) * SCRUB_QUANTUM_S
+          scrubCacheRef.current.set(bucket, dataUrl)
+          byTime.set(Math.round(ct * 100), { time: ct, url: dataUrl, delta: Math.max(delta, LOCAL_CHANGE_RATIO) })
+          batchPending++
+          if (batchPending >= 3) {
+            batchPending = 0
+            publishStrip()
+          }
+        }
+        if (batchPending > 0 && !abort.signal.aborted) {
+          publishStrip()
         }
       }
     }
@@ -220,7 +334,7 @@ export function useVideoFilmstrip(
       video.load()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, videoUrl, sceneKey])
+  }, [enabled, videoUrl, sceneKey, anchorKey])
 
   const getNearestThumb = (seconds: number): string | null => {
     const bucket = Math.round(seconds / SCRUB_QUANTUM_S) * SCRUB_QUANTUM_S

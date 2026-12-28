@@ -126,6 +126,9 @@ def _clip_summary(
         summary["model"] = obj.model
         summary["voice_id"] = obj.voice_id
         summary["language"] = obj.language
+        summary["speed"] = obj.speed
+        if obj.emotion is not None:
+            summary["emotion"] = obj.emotion
         summary["gain_db"] = obj.gain_db
         summary["role"] = track_role
         if obj.alignment is not None:
@@ -136,6 +139,16 @@ def _clip_summary(
             summary["label"] = obj.label
     elif isinstance(obj, AudioObject):
         summary["gain_db"] = obj.gain_db
+        if obj.pitch_semitones:
+            summary["pitch_semitones"] = obj.pitch_semitones
+        if obj.tone != "none":
+            summary["tone"] = obj.tone
+        if obj.duck_mode is not None:
+            summary["duck_mode"] = obj.duck_mode
+        if obj.muted:
+            summary["muted"] = obj.muted
+        if obj.pan:
+            summary["pan"] = obj.pan
         summary["role"] = track_role
     return summary
 
@@ -338,15 +351,70 @@ def storyboard_payload(
         None,
     )
     music_summary: dict[str, Any] | None = None
-    if music_clip is not None:
+    music_mix: dict[str, Any] | None = None
+    if music_clip is not None and isinstance(music_clip.object, AudioObject):
         music_facts = source_facts.get(music_clip.source.snapshot_id) if music_clip.source else None
         music_meta = ((music_facts or {}).get("meta") or {}).get("music") or {}
         music_grid = ((music_facts or {}).get("meta") or {}).get("beat_grid") or {}
+        music_key = _clean_str(music_meta.get("key")) or _clean_str(music_grid.get("key")) or None
         music_summary = {
             "title": _clean_str(music_meta.get("title")) or None,
             "bpm": music_grid.get("bpm"),
             "duration_seconds": (music_clip.range.end - music_clip.range.start) / timebase,
         }
+        music_mix = {
+            **music_summary,
+            "key": music_key,
+            "gain_db": music_clip.object.gain_db,
+            "pitch_semitones": music_clip.object.pitch_semitones,
+            "tone": music_clip.object.tone,
+            "duck_mode": music_clip.object.duck_mode,
+        }
+
+    voice_clip = next(
+        (
+            c
+            for t in content.timeline.tracks
+            if t.role in {"dialogue", "voice"}
+            for c in t.clips
+            if isinstance(c.object, (SpeechObject, AudioObject))
+        ),
+        None,
+    )
+    voice_mix: dict[str, Any] | None = None
+    if voice_clip is not None:
+        vobj = voice_clip.object
+        if isinstance(vobj, SpeechObject):
+            voice_mix = {
+                "voice_id": vobj.voice_id,
+                "provider": vobj.provider,
+                "speed": vobj.speed,
+                "emotion": vobj.emotion,
+                "gain_db": vobj.gain_db,
+            }
+        elif isinstance(vobj, AudioObject):
+            voice_mix = {
+                "gain_db": vobj.gain_db,
+                "pitch_semitones": vobj.pitch_semitones,
+                "tone": vobj.tone,
+            }
+
+    sfx_mix: dict[str, Any] | None = None
+    if effect_clips:
+        first_sfx = effect_clips[0].object
+        if isinstance(first_sfx, AudioObject):
+            sfx_mix = {
+                "count": len(effect_clips),
+                "gain_db": first_sfx.gain_db,
+                "pitch_semitones": first_sfx.pitch_semitones,
+                "tone": first_sfx.tone,
+            }
+
+    audio_mix: dict[str, Any] = {
+        "voice": voice_mix,
+        "music": music_mix,
+        "sfx": sfx_mix,
+    }
 
     def _track_windows(roles: set[str]) -> list[list[float]]:
         spans = sorted(
@@ -387,6 +455,7 @@ def storyboard_payload(
         **({"camera": content.camera.model_dump(mode="json")} if content.camera else {}),
         "duration_seconds": timeline_duration(content) / timebase,
         "music": music_summary,
+        "audio_mix": audio_mix,
         "audio_windows": audio_windows,
         "sources": [
             {

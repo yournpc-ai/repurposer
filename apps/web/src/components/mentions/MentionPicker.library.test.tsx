@@ -115,7 +115,8 @@ it("mounts a cross-project video in ThreadComposer and sends only its new Asset 
   window.getSelection()!.collapse(editor.firstChild!, 5)
   fireEvent.input(editor)
   fireEvent.click(await screen.findByRole("option", { name: /Final cut/ }))
-  expect((await within(editor).findByText("@Final cut")).closest("[data-mention-id]")?.getAttribute("data-mention-id")).toBe("local")
+  expect((await within(editor).findByText("Final cut")).closest("[data-mention-id]")?.getAttribute("data-mention-id")).toBe("local")
+  expect(within(editor).getByText("0:21")).toBeTruthy()
   expect(apiFetch).toHaveBeenCalledWith("/api/v1/projects/current/assets/from-existing", {
     method: "POST", body: { source_kind: "output", source_id: "old-output" },
   })

@@ -125,7 +125,17 @@ class StyleFrameArgs(BaseModel):
         exclude_if=lambda v: v is None,
         description=(
             "Optional theme and palette for @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line). "
-            "Choose theme, canvas_bg, and accent_color organically from the film's own visual world; omit to inherit the current composition style."
+            "Choose theme, canvas_bg, and accent_color organically from the film's own visual world; omit to inherit look_id or the current composition style."
+        ),
+    )
+    look_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Optional curated look_id (from search_visual_looks / user's look choice) to automatically apply its "
+            "L1 palette, ColorGrade/PostProcess optics, and default subtitle typography onto the rendered style frame."
         ),
     )
     subtitle_lines: list[str] | None = Field(
@@ -151,6 +161,11 @@ class StyleFrameArgs(BaseModel):
             str(s) not in self.source for s in self.asset_ids
         ):
             raise ValueError("Use each listed image by its exact ID in the drawing.")
+        if self.look_id is not None:
+            from app.catalog.visual_looks import get_visual_look
+
+            if get_visual_look(self.look_id) is None:
+                raise ValueError(f"Unknown curated look_id '{self.look_id}'. Call search_visual_looks first.")
         return self
 
 
@@ -192,7 +207,14 @@ class StyleFrameItem(BaseModel):
     style: CompositionStyle | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
-        description="Optional per-frame theme/palette override; omit to inherit the batch style.",
+        description="Optional per-frame theme/palette override; omit to inherit the batch style or look_id.",
+    )
+    look_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description="Optional per-frame curated look_id override; omit to inherit the batch look_id.",
     )
     subtitle_lines: list[str] | None = Field(
         default=None,
@@ -216,6 +238,11 @@ class StyleFrameItem(BaseModel):
             str(s) not in self.source for s in self.asset_ids
         ):
             raise ValueError("Use each listed image by its exact ID in the drawing.")
+        if self.look_id is not None:
+            from app.catalog.visual_looks import get_visual_look
+
+            if get_visual_look(self.look_id) is None:
+                raise ValueError(f"Unknown curated look_id '{self.look_id}'. Call search_visual_looks first.")
         return self
 
 
@@ -229,7 +256,17 @@ class RenderStyleFramesArgs(BaseModel):
         exclude_if=lambda v: v is None,
         description=(
             "Shared theme and palette for @theme tokens (bg-bg, bg-surface, text-ink, text-muted, text-accent, border-line). "
-            "Choose theme, canvas_bg, and accent_color organically from the film's own visual world; omit to inherit the current composition style."
+            "Choose theme, canvas_bg, and accent_color organically from the film's own visual world; omit to inherit look_id or the current composition style."
+        ),
+    )
+    look_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Optional curated look_id (from search_visual_looks or the user's chosen look card). "
+            "When provided, automatically applies the Look's L1 palette, ColorGrade/PostProcess optics, and default subtitle typography across all frames in this batch."
         ),
     )
     subtitle_style: StyleFrameSubtitleStyle | None = Field(
@@ -259,6 +296,7 @@ class RenderStyleFramesArgs(BaseModel):
                 source=item.source,
                 asset_ids=item.asset_ids,
                 style=item.style if item.style is not None else self.style,
+                look_id=item.look_id if item.look_id is not None else self.look_id,
                 subtitle_lines=item.subtitle_lines,
                 subtitle_style=item.subtitle_style if item.subtitle_style is not None else self.subtitle_style,
             )
@@ -344,20 +382,34 @@ async def render_png_with_telemetry(args, images, work_id, opening_id, *, style=
     audit = await audited_program(
         ProgramArgs(source=args.source, asset_ids=args.asset_ids)
     )
+    from app.catalog.visual_looks import get_visual_look
+
+    curated_look = get_visual_look(getattr(args, "look_id", None))
     effective_style = style if style is not None else args.style
-    settings_kwargs = {"width": args.width, "height": args.height}
+    if effective_style is None and curated_look is not None:
+        effective_style = curated_look.to_composition_style()
+    settings_kwargs: dict = {"width": args.width, "height": args.height}
     if effective_style is not None:
         settings_kwargs["style"] = effective_style
         settings_kwargs["background"] = resolve_style_tokens(effective_style)["canvas_bg"]
+    if curated_look is not None:
+        look_grade = curated_look.recipe.optics.build_color_grade()
+        if look_grade is not None:
+            settings_kwargs["color_grade"] = look_grade
+        look_pp = curated_look.recipe.optics.build_post_process()
+        if look_pp is not None:
+            settings_kwargs["post_process"] = look_pp
     settings_for_frame = VersionSettings(**settings_kwargs)
     subtitle_track: SubtitleTrack | None = None
     cleaned_sub_lines = [line.strip() for line in (args.subtitle_lines or []) if line and line.strip()]
     if cleaned_sub_lines:
         sub_cfg = args.subtitle_style
+        default_sub_preset = curated_look.recipe.typography.subtitle_preset if curated_look else None
+        default_sub_font = curated_look.recipe.typography.subtitle_font if curated_look else None
         resolved_sub_style = resolve_subtitle_style(
             settings_for_frame,
-            preset_id=sub_cfg.preset_id if sub_cfg else None,
-            font_id=sub_cfg.font_id if sub_cfg else None,
+            preset_id=(sub_cfg.preset_id if sub_cfg and sub_cfg.preset_id is not None else default_sub_preset),
+            font_id=(sub_cfg.font_id if sub_cfg and sub_cfg.font_id is not None else default_sub_font),
             font_size=sub_cfg.font_size if sub_cfg else None,
             position=sub_cfg.position if sub_cfg else None,
             y_offset_px=sub_cfg.y_offset_px if sub_cfg else None,

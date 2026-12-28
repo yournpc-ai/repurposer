@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next"
 import {
   MENTION_REGISTRY,
   mentionTypeDef,
+  registerMentionMeta,
   type EntityMention,
   type MentionFileKind,
   type MentionContext,
@@ -112,7 +113,14 @@ export function MentionPicker({
         }
       }
     }
-    onSelect({ type, id, label: candidate.chipLabel ?? candidate.label })
+    const selected: EntityMention = { type, id, label: candidate.chipLabel ?? candidate.label }
+    registerMentionMeta(selected, {
+      kind: type === "output" ? "output" : candidate.kind,
+      thumbUrl: candidate.thumbnailUrl ?? null,
+      badge: candidate.badge ?? candidate.hint ?? null,
+      detailMeta: [candidate.projectTitle, candidate.hint].filter(Boolean).join(" · ") || null,
+    })
+    onSelect(selected)
   }, [attachingId, context, onSelect])
   const tabs: Tab[] = ["all", "project", "library"]
   if (context.outputs) tabs.push("output")
@@ -261,7 +269,11 @@ export function MentionPicker({
                         {candidate.projectTitle}
                       </span>
                     )}
-                    {candidate.hint && <span className="text-xs text-muted-foreground">{candidate.hint}</span>}
+                    {candidate.badge ? (
+                      <span className="wb-mention-chip__badge">{candidate.badge}</span>
+                    ) : candidate.hint ? (
+                      <span className="text-xs text-muted-foreground">{candidate.hint}</span>
+                    ) : null}
                     <kbd aria-hidden="true" className="mention-list__return">↵</kbd>
                   </button>
                 </Fragment>

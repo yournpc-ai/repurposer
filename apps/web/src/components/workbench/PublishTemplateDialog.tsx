@@ -20,6 +20,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select } from "@/components/ui/select-clean"
 import { TextArea } from "@/components/ui/text-area-clean"
 import { TextField } from "@/components/ui/text-field-clean"
+import { Tooltip } from "@/components/ui/tooltip-clean"
 import {
   createOrUpdateTemplate,
   TemplatePublishError,
@@ -252,15 +253,25 @@ export function PublishTemplateAction({
 
   return (
     <>
-      <Button
-        size="sm"
-        variant={isOverwrite ? "secondary" : "ghost"}
-        icon={<LayoutGrid className="size-3.5" />}
-        data-tour={tourId}
-        onClick={() => setOpen(true)}
+      <Tooltip
+        content={t(
+          isOverwrite
+            ? "workbench.templatePublish.updateTitle"
+            : "workbench.templatePublish.saveTitle",
+        )}
+        side="bottom"
+        delay={250}
       >
-        {triggerLabel}
-      </Button>
+        <Button
+          size="sm"
+          variant={isOverwrite ? "secondary" : "ghost"}
+          icon={<LayoutGrid className="size-3.5" />}
+          data-tour={tourId}
+          onClick={() => setOpen(true)}
+        >
+          {triggerLabel}
+        </Button>
+      </Tooltip>
 
       <Dialog
         open={open}

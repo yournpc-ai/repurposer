@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
+import { Tooltip } from "@/components/ui/tooltip-clean"
 import {
   Check,
   Copy,
@@ -119,24 +120,34 @@ export function OutputShareAction({
   return (
     <>
       {compact ? (
-        <IconButton
-          size="sm"
-          variant="ghost"
-          disabled={loading}
-          label={
+        <Tooltip
+          content={
             loading
               ? t("workbench.share.generating")
               : t("workbench.share.exportAction")
           }
-          icon={
-            loading ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Share2 className="size-3.5" />
-            )
-          }
-          onClick={handleTrigger}
-        />
+          side="bottom"
+          delay={250}
+        >
+          <IconButton
+            size="sm"
+            variant="ghost"
+            disabled={loading}
+            label={
+              loading
+                ? t("workbench.share.generating")
+                : t("workbench.share.exportAction")
+            }
+            icon={
+              loading ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Share2 className="size-3.5" />
+              )
+            }
+            onClick={handleTrigger}
+          />
+        </Tooltip>
       ) : (
         <Button
           size="sm"

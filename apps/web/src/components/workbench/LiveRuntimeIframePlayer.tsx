@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils"
 import type { DirectorPin } from "@/lib/directorPins"
 import { SpatialDirectorPinsOverlay } from "./DirectorPinOverlay"
 import { RuntimeSelectionSurface, type RuntimeCanvasAnnotation } from "./LiveRuntimeIframePlayer.selection"
-import { formatCitationTimestamp, MediaTransportBar, type TransportScrubPeek } from "./MediaTransportBar"
+import { formatClockSeconds, MediaTransportBar, type TransportScrubPeek } from "./MediaTransportBar"
 import { RegionNotePopover, type NormalizedAnchorBox } from "./RegionNotePopover"
 
 type Props = {
@@ -193,7 +193,7 @@ function PlayerMount({
       annotation: { kind: "box", box, label },
       mention: { type: "output", id: versionId, label, region },
       anchor: box,
-      metaLabel: `${formatCitationTimestamp(timeSeconds)} · ${Math.round(region.sourceRect.width)}×${Math.round(region.sourceRect.height)}`,
+      metaLabel: `${formatClockSeconds(timeSeconds)} · ${t("workbench.player.regionLabel")}`,
     })
     setAnnotating(true)
   })
@@ -214,7 +214,7 @@ function PlayerMount({
       annotation: { kind: "point", point, label },
       mention: { type: "output", id: versionId, label, region },
       anchor: { x: Math.max(0, point.x - 0.02), y: Math.max(0, point.y - 0.02), width: 0.04, height: 0.04 },
-      metaLabel: formatCitationTimestamp(timeSeconds),
+      metaLabel: `${formatClockSeconds(timeSeconds)} · ${t("workbench.player.regionLabel")}`,
     })
     setAnnotating(true)
   })
@@ -553,7 +553,7 @@ function PlayerMount({
                 pins={directorPins}
                 currentSeconds={frame / fpsRatio}
                 focusedPinKey={focusedPinKey}
-                hidden={annotating || Boolean(pendingSelection)}
+                interactive={!annotating && !pendingSelection}
                 onFocusPin={onFocusPin}
               />
               {pendingSelection ? (

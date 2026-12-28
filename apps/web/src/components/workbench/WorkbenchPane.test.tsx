@@ -907,8 +907,9 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(await screen.findByRole("region", { name: "workbench.timeline.stripLabel" })).toBeTruthy()
     await waitFor(() => {
       expect(container.querySelector('[data-slot="mastering-console"]')).toBeTruthy()
-      expect(container.querySelector('[data-slot="mastering-level-meter"]')).toBeTruthy()
+      expect(container.querySelector('[data-slot="bipolar-emotion-horizon"]')).toBeTruthy()
     })
+    expect(container.querySelector('[data-slot="mastering-level-meter"]')).toBeNull()
     expect(screen.queryByRole("meter")).toBeNull()
   })
 
@@ -1791,5 +1792,85 @@ describe("HTML version previews", () => {
     fireEvent.keyDown(window, { key: "Escape" })
     expect(container.querySelector('[data-slot="ab-wipe-overlay"]')).toBeNull()
     expect(container.querySelector("video:not([data-slot='ab-compare-video'])")).toBe(mainVideo)
+  })
+
+  it("keeps existing spatial pin ① visible while boxing ② and composes ① + ② on direct send", async () => {
+    const onCiteAndSend = vi.fn(() => true)
+    const comp = sampleWorkbench.compositions[0]
+    const data: WorkbenchData = {
+      ...sampleWorkbench,
+      compositions: [comp],
+      outputs: [exportFor("out-2", "ver-2")],
+    }
+
+    function ComposableSeed() {
+      const wb = useWorkbench()
+      useEffect(() => {
+        wb.registerCiteAndSendHandler?.(onCiteAndSend)
+        wb.setComposerDraft?.(
+          "@旗舰宣传片 · 240×120 (0:02.0, 240×120) 换成金色",
+          [
+            {
+              type: "output",
+              id: "out-2",
+              label: "旗舰宣传片 · 240×120",
+              region: {
+                coordinateSpace: "source_pixels",
+                mediaTimeMs: 2000,
+                normalizedRect: { x: 0.2, y: 0.2, width: 0.25, height: 0.2 },
+                viewportRect: { x: 60, y: 60, width: 80, height: 60 },
+                sourceRect: { x: 200, y: 200, width: 240, height: 120 },
+                sourceSize: { width: 1080, height: 1920 },
+              },
+            },
+          ],
+        )
+      }, [wb])
+      return null
+    }
+
+    const { container } = render(
+      <WorkbenchProvider projectId="compose-pins" initialData={data} defaultOpen>
+        <ComposableSeed />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+
+    const video = container.querySelector("video")!
+    Object.defineProperty(video, "videoWidth", { value: 1920, configurable: true })
+    Object.defineProperty(video, "videoHeight", { value: 1080, configurable: true })
+    Object.defineProperty(video, "currentTime", { value: 2.0, writable: true, configurable: true })
+    fireEvent.timeUpdate(video)
+
+    // Pin ① is visible on the frame with its note before starting box ②.
+    const pinsContainer = container.querySelector('[data-slot="spatial-director-pins"]')!
+    expect(pinsContainer).toBeTruthy()
+    expect(pinsContainer.getAttribute("data-interactive")).toBe("true")
+    expect(pinsContainer.textContent).toContain("换成金色")
+
+    // Drag box ② on the video -> pin ① stays visible (non-interactive) instead of vanishing!
+    const overlay = container.querySelector<HTMLElement>("[data-no-viewer-gesture]")!
+    vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 360))
+    fireEvent.pointerDown(overlay, { button: 0, pointerType: "mouse", pointerId: 3, clientX: 100, clientY: 200 })
+    fireEvent.pointerMove(overlay, { button: 0, pointerType: "mouse", pointerId: 3, clientX: 500, clientY: 320 })
+    fireEvent.pointerUp(overlay, { button: 0, pointerType: "mouse", pointerId: 3, clientX: 500, clientY: 320 })
+
+    expect(container.querySelector('[data-slot="spatial-director-pins"]')?.getAttribute("data-interactive")).toBe("false")
+    expect(container.querySelector('[data-slot="spatial-director-pin"][data-pin-index="1"]')).toBeTruthy()
+
+    // Direct send on box ② invokes the composable citeAndSendMention handler (composing ① + ②).
+    const input = screen.getByPlaceholderText("workbench.player.annotatePlaceholder")
+    fireEvent.change(input, { target: { value: "换成水面" } })
+    fireEvent.click(screen.getByRole("button", { name: "workbench.player.annotateSendDirect" }))
+
+    expect(onCiteAndSend).toHaveBeenCalledTimes(1)
+    expect(onCiteAndSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "output",
+        id: "out-2",
+        region: expect.objectContaining({ coordinateSpace: "source_pixels" }),
+      }),
+      "换成水面",
+    )
   })
 })

@@ -21,7 +21,7 @@ import { SITE_URL } from "@/lib/publicSite"
 
 const MCP_TITLE = "Rookie MCP Server — AI Video Editor for Claude Code, Codex & Cursor"
 const MCP_DESCRIPTION =
-  "Connect Claude Code, OpenAI Codex, or Cursor to Rookie via Streamable HTTP MCP. Edit cloud timelines with 50 zero-credit tools, capture 60fps web UIs, preview with audio, and review cuts in Studio."
+  "Drive Rookie's AI-native cloud video engine from Claude Code, Codex, or Cursor via Streamable HTTP MCP. 50 zero-credit tools for motion graphics, grading, four-bus audio, and 60fps web capture—no local Adobe or CapCut install required."
 
 const MCP_ENDPOINT = `${SITE_URL}/api/v1/mcp`
 const SKILL_URL = `${SITE_URL}/api/v1/agent/skill.md`
@@ -53,7 +53,7 @@ const TOOL_CATALOG: readonly ToolCatalogItem[] = [
     category: "capture",
     name: "rookie_search_music · sfx · voices",
     description: "Search built-in music, foley SFX, stock media, stickers, and narration voices.",
-    descriptionZh: "检索内置配乐、拟音音效、素材库、贴纸与旁白音色。",
+    descriptionZh: "检索内置配乐、音效、素材库、贴纸与旁白音色。",
   },
   {
     category: "timeline",
@@ -427,17 +427,22 @@ function McpPage() {
 
           <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
             {isZh
-              ? "把 Rookie 的云端时间线、60fps Playwright 网页录制、四轨混音与逐帧审片工作台直接接进你常用的 Coding Agent。直调时间线工具消耗 0 Rookie 积分，每一步都会返回可在 Studio 里播放微调的版本链接。"
-              : "Give your coding agent a real cloud timeline, 60fps Playwright web capture, four-bus audio mixing, and frame-accurate preview—without wrestling brittle FFmpeg filter graphs or spending Rookie credits on direct edits."}
+              ? "不同于拿 MCP 当胶水去盲操本地剪映、AE 或 PR，Rookie 本身就是内置 AE 级动效、3D 字体、零积分抠像、电影调色与四轨混音的 AI 原生云端引擎——无需安装任何本地专业软件。你可以在浏览器直接使用，也可以把这套原生引擎的 50 个零积分工具接进 Claude Code、Codex 或 Cursor。"
+              : "Unlike fragile MCP plugins that puppet local CapCut, Premiere, or After Effects installs, Rookie is an AI-native cloud engine with built-in motion graphics, 3D typography, matting, film grading, and four-bus audio. Use it standalone in Studio—or drive all 50 native timeline tools directly from Claude Code, Codex, or Cursor for zero Rookie credits."}
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <Button variant="primary" size="lg" onClick={handleOpenStudio}>
               {isZh ? "前往 Studio 获取 API 密钥" : "Get API key in Studio"}
             </Button>
+            <Link to="/compare/ai-native-vs-editor-plugins">
+              <Button variant="secondary" size="lg" iconRight={<ArrowUpRight className="size-3.5" />}>
+                {isZh ? "为什么选择 AI 原生引擎？" : "AI-native vs editor plugins"}
+              </Button>
+            </Link>
             <a href={SKILL_URL} target="_blank" rel="noopener noreferrer">
-              <Button variant="secondary" size="lg" iconRight={<ExternalLink className="size-3.5" />}>
-                {isZh ? "查看官方 skill.md" : "Read official skill.md"}
+              <Button variant="ghost" size="lg" iconRight={<ExternalLink className="size-3.5" />}>
+                {isZh ? "官方 skill.md" : "skill.md"}
               </Button>
             </a>
           </div>

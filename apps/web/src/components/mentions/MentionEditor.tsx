@@ -15,6 +15,7 @@ import {
 import {
   makeRuntimeObjectMention,
   mentionTypeDef,
+  resolveMentionVisual,
   type ChatMention,
   type EntityMention,
   type RuntimeObjectTarget,
@@ -25,7 +26,7 @@ import { formatMediaTimeMs, type MediaRegionSelection } from "@/lib/mediaRegionS
 import { cn } from "@/lib/utils"
 import { AnimatePresence } from "motion/react"
 import { MentionPicker } from "@/components/mentions/MentionPicker"
-import { MENTION_CHIP_CLASS_NAME, REGION_CHIP_CLASS_NAME, REGION_META_CLASS_NAME } from "@/components/mentions/MentionChip"
+import { MENTION_CHIP_CLASS_NAME, mentionGlyphSvg } from "@/components/mentions/MentionChip"
 import {
   SKILL_CHIP_CLASS_NAME,
   skillChipLabel,
@@ -75,6 +76,8 @@ export interface MentionEditorHandle {
   insertBrief: (template: string) => string
   selectFirstRequired: () => boolean
   getSubmitText: () => string
+  /** Read the current ordered list of structured @mentions directly from the live DOM. */
+  getMentions: () => ChatMention[]
   /** Select an occurrence of plain text (recipe prefill placeholders).
    * Returns whether the text was found. */
   selectText: (text: string, occurrence?: "first" | "last") => boolean
@@ -169,6 +172,31 @@ function readEditorText(el: HTMLElement | null, forSubmit = false): string {
   return Array.from(el?.childNodes ?? [], (node) => serializeNode(node, forSubmit)).join("").replace(/^\n/, "")
 }
 
+function readEditorMentions(el: HTMLElement | null): ChatMention[] {
+  if (!el) return []
+  return Array.from(
+    el.querySelectorAll<HTMLElement>(`[${MENTION_ATTR}]`),
+  ).flatMap<ChatMention>((node) => {
+    if (node.dataset.mentionType === "runtime_object") {
+      const target = readChipData<RuntimeObjectTarget>(node.dataset.mentionTarget)
+      const extra = readChipData<RuntimeObjectTarget[]>(node.dataset.additionalTargets)
+      return target && node.dataset.mentionLabel
+        ? [makeRuntimeObjectMention(target, node.dataset.mentionLabel, Array.isArray(extra) ? extra : [])]
+        : []
+    }
+    const region = readChipData<MediaRegionSelection>(node.dataset.mentionRegion)
+    return [{
+      type: node.dataset.mentionType as EntityMention["type"],
+      id: node.dataset.mentionId ?? "",
+      label: node.dataset.mentionLabel ?? "",
+      // Quote and region live only on their chip: deleting the chip removes
+      // the serialized text and every structured field in the same sync.
+      ...(node.dataset.mentionQuote ? { quote: node.dataset.mentionQuote } : {}),
+      ...(region ? { region } : {}),
+    }]
+  })
+}
+
 function readPlainTextNode(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ""
   if (!(node instanceof HTMLElement)) return ""
@@ -237,26 +265,7 @@ export function MentionEditor({
       el.innerHTML = ""
     }
     const text = readEditorText(el)
-    const mentions: ChatMention[] = Array.from(
-      el.querySelectorAll<HTMLElement>(`[${MENTION_ATTR}]`),
-    ).flatMap<ChatMention>((node) => {
-      if (node.dataset.mentionType === "runtime_object") {
-        const target = readChipData<RuntimeObjectTarget>(node.dataset.mentionTarget)
-        const extra = readChipData<RuntimeObjectTarget[]>(node.dataset.additionalTargets)
-        return target && node.dataset.mentionLabel
-          ? [makeRuntimeObjectMention(target, node.dataset.mentionLabel, Array.isArray(extra) ? extra : [])] : []
-      }
-      const region = readChipData<MediaRegionSelection>(node.dataset.mentionRegion)
-      return [{
-        type: node.dataset.mentionType as EntityMention["type"],
-        id: node.dataset.mentionId ?? "",
-        label: node.dataset.mentionLabel ?? "",
-        // Quote and region live only on their chip: deleting the chip removes
-        // the serialized text and every structured field in the same sync.
-        ...(node.dataset.mentionQuote ? { quote: node.dataset.mentionQuote } : {}),
-        ...(region ? { region } : {}),
-      }]
-    })
+    const mentions = readEditorMentions(el)
     onChange(text, mentions)
     if (selectedSkill && !el.querySelector(`[${SKILL_ATTR}]`)) {
       onSkillChange?.(null)
@@ -271,54 +280,91 @@ export function MentionEditor({
     if (editorRef.current?.textContent) syncNow()
   }, [adoptedInitialDraft, syncNow])
 
-  /** The inline chip node: `@label` in one contenteditable=false span.
-   * Text-only (no icon) — the @ prefix makes it self-describing in the
-   * sentence; deletion uses the editor's ordinary text-editing gestures. */
+  /** Unified 24px single-line Mention v2 inline token:
+   * micro thumbnail or type-specific SVG glyph + crisp human label + optional badge + × remove button. */
   const buildChip = useCallback(
     (mention: ChatMention): HTMLSpanElement => {
+      const visual = resolveMentionVisual(mention, mentionContext)
+      const isWarm = visual.kind === "region" || visual.kind === "script"
       const chip = document.createElement("span")
       chip.contentEditable = "false"
       chip.dataset.mentionType = mention.type
       chip.dataset.mentionId = mention.id
       chip.dataset.mentionLabel = mention.label
+      chip.dataset.mentionKind = visual.kind
       if (mention.type === "runtime_object") {
         chip.dataset.mentionTarget = JSON.stringify(mention.target)
         if (mention.additionalTargets) chip.dataset.additionalTargets = JSON.stringify(mention.additionalTargets)
       }
       if (mention.quote) chip.dataset.mentionQuote = mention.quote
       if (mention.region) chip.dataset.mentionRegion = JSON.stringify(mention.region)
-      chip.className = mention.region ? REGION_CHIP_CLASS_NAME : MENTION_CHIP_CLASS_NAME
+      chip.className = MENTION_CHIP_CLASS_NAME
+      chip.title = visual.tooltip
+
+      const media = document.createElement("span")
+      media.className = "wb-mention-chip__media"
+      if (isWarm) media.dataset.accent = "warm"
+      if (visual.thumbUrl) {
+        const img = document.createElement("img")
+        img.src = visual.thumbUrl
+        img.alt = ""
+        img.className = "h-full w-full object-cover"
+        media.appendChild(img)
+      } else {
+        media.innerHTML = mentionGlyphSvg(visual.kind)
+      }
+      chip.appendChild(media)
 
       const label = document.createElement("span")
-      label.textContent = `@${mention.label}`
-      label.className = mention.region ? "min-w-0 max-w-48 truncate" : "min-w-0 truncate"
-      label.title = mention.label
+      label.textContent = visual.shortLabel
+      label.className = "wb-mention-chip__label"
       chip.appendChild(label)
 
-      // 选区引用: the pinned passage shows as a muted snippet — the chip
-      // says WHICH PART, not just which product (display-truncated only;
-      // the dataset carries the full quote).
-      if (mention.quote) {
-        const quote = document.createElement("span")
-        const snippet = mention.quote.replace(/\s+/g, " ").trim()
-        quote.textContent = `“${snippet.length > 24 ? `${snippet.slice(0, 24)}…` : snippet}”`
-        quote.className = "text-muted-foreground"
-        chip.appendChild(quote)
+      if (visual.badge) {
+        const badge = document.createElement("span")
+        badge.textContent = visual.badge
+        badge.className = "wb-mention-chip__badge"
+        chip.appendChild(badge)
       }
-      if (mention.region) {
-        const region = document.createElement("span")
-        region.textContent = i18n.t("mentions.regionChip", {
-          time: formatMediaTimeMs(mention.region.mediaTimeMs),
-          width: mention.region.sourceRect.width,
-          height: mention.region.sourceRect.height,
-        })
-        region.className = REGION_META_CLASS_NAME
-        chip.appendChild(region)
-      }
+
+      const closeBtn = document.createElement("button")
+      closeBtn.type = "button"
+      closeBtn.tabIndex = -1
+      closeBtn.dataset.mentionRemove = "true"
+      closeBtn.setAttribute("aria-label", `${i18n.t("common.remove")} ${visual.shortLabel}`)
+      closeBtn.className = "wb-mention-chip__close"
+      closeBtn.textContent = "×"
+      closeBtn.addEventListener("mousedown", (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      closeBtn.addEventListener("click", (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        const parent = chip.parentElement
+        const nextSibling = chip.nextSibling
+        if (nextSibling?.nodeType === Node.TEXT_NODE && (nextSibling.textContent === "\u00A0" || nextSibling.textContent === " ")) {
+          nextSibling.remove()
+        }
+        chip.remove()
+        if (parent) {
+          // Clean up any orphaned leading <br> or empty block left behind when removing the first chip.
+          while (
+            parent.firstChild &&
+            ((parent.firstChild instanceof HTMLBRElement) ||
+              (parent.firstChild.nodeType === Node.TEXT_NODE && !(parent.firstChild.textContent ?? "").trim()))
+          ) {
+            parent.firstChild.remove()
+          }
+          normalizeEmpty(parent)
+        }
+        syncNow()
+      })
+      chip.appendChild(closeBtn)
 
       return chip
     },
-    [],
+    [mentionContext, syncNow],
   )
 
   const updatePicker = useCallback(() => {
@@ -385,7 +431,7 @@ export function MentionEditor({
           if (node.dataset.mentionType !== mention.type) return
           if (!def?.exclusive && node.dataset.mentionId !== mention.id) return
           // A second quoted passage or spatial region on the same target can refer to a different moment/area.
-          if (mention.type === "output" && mention.quote && node.dataset.mentionQuote &&
+          if (mention.quote && node.dataset.mentionQuote &&
               (node.dataset.mentionQuote !== mention.quote || node.dataset.mentionLabel !== mention.label)) return
           if ((mention.region || node.dataset.mentionRegion) &&
               (node.dataset.mentionRegion !== (mention.region ? JSON.stringify(mention.region) : undefined) || node.dataset.mentionLabel !== mention.label)) return
@@ -630,6 +676,7 @@ export function MentionEditor({
       insertBrief,
       selectFirstRequired,
       getSubmitText: () => readEditorText(editorRef.current, true),
+      getMentions: () => readEditorMentions(editorRef.current),
       selectText,
       clear,
       focus,

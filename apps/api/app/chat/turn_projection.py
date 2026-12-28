@@ -25,15 +25,23 @@ def question_pairs(question, answer):
         option_id = pick.get("option_id")
         if pick.get("kind") == "bail":
             option_id = question_item.get("recommended_id")
-        label = next((o["label"] for o in question_item.get("options", []) if o["id"] == option_id), None)
+        matched_opt = next((o for o in question_item.get("options", []) if o["id"] == option_id), None)
+        label = matched_opt["label"] if matched_opt else None
         upload_text = pick.get("text") if pick.get("kind") == "upload" else None
-        pairs.append(
-            {
-                "question": question_item["question"],
-                "answer": label or upload_text or pick.get("text") or question_item.get("default_path") or "",
-                "muted": pick.get("kind") == "bail",
-            }
-        )
+        muted = pick.get("kind") == "bail"
+        look_id = None
+        if not muted and isinstance(matched_opt, dict):
+            look_obj = matched_opt.get("look") or matched_opt.get("look_ref")
+            if isinstance(look_obj, dict) and isinstance(look_obj.get("id"), str) and look_obj["id"].strip():
+                look_id = look_obj["id"].strip()
+        pair = {
+            "question": question_item["question"],
+            "answer": label or upload_text or pick.get("text") or question_item.get("default_path") or "",
+            "muted": muted,
+        }
+        if look_id:
+            pair["look_id"] = look_id
+        pairs.append(pair)
     return pairs
 
 
@@ -66,6 +74,7 @@ _ACTIVE_LABELS = {
     "configure_timeline": ("正在设置时间线…", "Configuring timeline…"),
     "prepare_video_materials": ("正在整理素材…", "Preparing materials…"),
     "load_audio_profiles": ("正在读取音频节拍与气口…", "Loading audio profiles…"),
+    "search_visual_looks": ("正在检索视觉风格参考…", "Searching visual looks…"),
 }
 
 
@@ -116,6 +125,7 @@ _VERBS = (
     (("text", "subtitle", "caption"), "调整字幕", "Edit text"),
     (("trim", "split", "speed", "transition"), "剪辑节奏", "Trim and pace"),
     (("shape", "mask", "animate", "layer"), "精修画面", "Refine visuals"),
+    (("search_visual_looks",), "检索视觉风格", "Find visual looks"),
     (("search_music", "show_music_candidates"), "检索配乐", "Find music"),
     (("music", "sound", "sfx"), "处理配乐", "Work on audio"),
     (("search", "list", "read", "inspect", "probe", "prepare"), "解析素材", "Inspect material"),

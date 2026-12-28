@@ -43,6 +43,17 @@ export interface OptionAudioPreview {
   peaks?: number[] | null
 }
 
+export interface OptionLookPreview {
+  id: string
+  title: string
+  title_zh?: string | null
+  preview_url: string
+  preview_aspect?: "16:9" | "3:2" | "4:3"
+  medium?: string | null
+  polarity?: string | null
+  palette_hexes?: string[] | null
+}
+
 export interface UploadQuestionSpec {
   accept?: "image" | "video" | "audio" | "media"
   min_files?: number
@@ -54,9 +65,16 @@ export interface UploadQuestionSpec {
 export interface BriefQuestionItem {
   slot: string
   question: string
-  input_kind?: "choice" | "upload" | "music" | "voice"
+  input_kind?: "choice" | "upload" | "music" | "voice" | "look"
   upload?: UploadQuestionSpec | null
-  options?: { id: string; label: string; value: string | number | string[]; description?: string; audio?: OptionAudioPreview | null }[]
+  options?: {
+    id: string
+    label: string
+    value: string | number | string[]
+    description?: string
+    audio?: OptionAudioPreview | null
+    look?: OptionLookPreview | null
+  }[]
   recommended_id?: string | null
   allow_freeform?: boolean
   required?: boolean
@@ -192,9 +210,16 @@ export interface QuestionPayload {
   reference_images?: VisualPreviewBlock[]
   kind: "question"
   question: string
-  input_kind?: "choice" | "upload" | "music" | "voice"
+  input_kind?: "choice" | "upload" | "music" | "voice" | "look"
   upload?: UploadQuestionSpec | null
-  options?: { id: string; label: string; value?: string | null; description?: string; audio?: OptionAudioPreview | null }[]
+  options?: {
+    id: string
+    label: string
+    value?: string | null
+    description?: string
+    audio?: OptionAudioPreview | null
+    look?: OptionLookPreview | null
+  }[]
   allow_freeform?: boolean
   slot?: string | null
   default_path?: string

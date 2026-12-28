@@ -18,7 +18,7 @@ import {
   type DecisionOption,
 } from "@/components/ui/decision-card-clean"
 import { Dropzone, type DropzoneLabels, type UploadItem } from "@/components/ui/dropzone-clean"
-import { Mic } from "@/components/ui/icons"
+import { Mic, Sparkles } from "@/components/ui/icons"
 import { VoiceCloneRecorderCard, type ClonedVoiceResult } from "@/components/ui/voice-recorder-clean"
 import { uploadProjectAsset } from "@/lib/uploadAsset"
 import { VisualPreview } from "./video/VisualPreview"
@@ -26,6 +26,7 @@ import type {
   BriefAnswerItem,
   BriefQuestionItem,
   OptionAudioPreview,
+  OptionLookPreview,
   UploadQuestionSpec,
   VisualPreviewBlock,
 } from "./domainTypes"
@@ -38,6 +39,8 @@ export interface DockOption {
   description?: string
   /** Optional server-hydrated inline audio audition metadata (music or voice). */
   audio?: OptionAudioPreview | null
+  /** Optional server-hydrated curated visual look preview metadata (look). */
+  look?: OptionLookPreview | null
 }
 
 interface OptionDockProps {
@@ -47,7 +50,7 @@ interface OptionDockProps {
   mediaApproval?: boolean
   /** The question's human text (LLM-written user data, shown as-is). */
   question: string
-  inputKind?: "choice" | "upload" | "music" | "voice"
+  inputKind?: "choice" | "upload" | "music" | "voice" | "look"
   upload?: UploadQuestionSpec | null
   options: DockOption[]
   items?: BriefQuestionItem[]
@@ -75,8 +78,10 @@ const IMAGE_EXTS = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".avif", ".gif"]
 const VIDEO_EXTS = [".mp4", ".mov", ".webm", ".m4v"]
 const AUDIO_EXTS = [".mp3", ".wav", ".m4a", ".aac", ".ogg"]
 
-function decisionKindFor(inputKind?: "choice" | "upload" | "music" | "voice"): DecisionKind {
-  if (inputKind === "upload" || inputKind === "music" || inputKind === "voice") return inputKind
+function decisionKindFor(inputKind?: "choice" | "upload" | "music" | "voice" | "look"): DecisionKind {
+  if (inputKind === "upload" || inputKind === "music" || inputKind === "voice" || inputKind === "look") {
+    return inputKind
+  }
   return "decision"
 }
 
@@ -205,6 +210,7 @@ function buildVoiceOptionRows({
   options,
   recommendedId,
   allowAudio,
+  allowLook,
   allowRecordVoice,
   recorderOpen,
   recordedVoice,
@@ -217,6 +223,7 @@ function buildVoiceOptionRows({
   options: DockOption[]
   recommendedId?: string | null
   allowAudio: boolean
+  allowLook: boolean
   allowRecordVoice: boolean
   recorderOpen: boolean
   recordedVoice?: ClonedVoiceResult | null
@@ -226,13 +233,18 @@ function buildVoiceOptionRows({
   onVoiceSaved: (voice: ClonedVoiceResult) => void
   t: (key: string, opts?: Record<string, string>) => string
 }): DecisionOption[] {
-  const mapped: DecisionOption[] = options.map((option) => ({
-    id: option.id,
-    title: option.label,
-    summary: option.description,
-    recommended: recommendedId === option.id,
-    audio: allowAudio ? (option.audio ?? undefined) : undefined,
-  }))
+  const mapped: DecisionOption[] = options.map((option) => {
+    const hydratedLook = allowLook ? (option.look ?? undefined) : undefined
+    return {
+      id: option.id,
+      title: option.label,
+      summary: option.description,
+      recommended: recommendedId === option.id,
+      audio: allowAudio ? (option.audio ?? undefined) : undefined,
+      look: hydratedLook,
+      icon: allowLook && !hydratedLook ? <Sparkles className="size-3.5 text-muted-foreground" /> : undefined,
+    }
+  })
   if (!allowRecordVoice) return mapped
 
   const recorderPanel = recorderOpen ? (
@@ -302,6 +314,7 @@ function OptionForm({
   const decisionKind = decisionKindFor(inputKind)
   const isUploadQuestion = decisionKind === "upload"
   const allowAudio = decisionKind === "music" || decisionKind === "voice"
+  const allowLook = decisionKind === "look"
   const allowRecordVoice = decisionKind === "voice" && Boolean(onFreeform) && !freeformDisabled
 
   const handleUploadedChange = useCallback((ids: string[], uploading: boolean) => {
@@ -323,6 +336,7 @@ function OptionForm({
         options,
         recommendedId,
         allowAudio,
+        allowLook,
         allowRecordVoice,
         recorderOpen,
         recordedVoice: null,
@@ -335,7 +349,7 @@ function OptionForm({
         },
         t,
       }),
-    [allowAudio, allowRecordVoice, onFreeform, options, recommendedId, recorderOpen, t],
+    [allowAudio, allowLook, allowRecordVoice, onFreeform, options, recommendedId, recorderOpen, t],
   )
 
   const decisions = useMemo<Decision[]>(
@@ -450,6 +464,7 @@ function QuestionGroupForm(props: OptionDockProps) {
         const kind = decisionKindFor(item.input_kind)
         const isUpload = kind === "upload"
         const allowAudio = kind === "music" || kind === "voice"
+        const allowLook = kind === "look"
         const allowRecordVoice = kind === "voice" && item.allow_freeform !== false && !props.freeformDisabled
         const recordedEntry = recordedVoices[item.slot]
         const currentSlotAnswer = answers.find((entry) => entry.slot === item.slot)
@@ -462,6 +477,7 @@ function QuestionGroupForm(props: OptionDockProps) {
           options: item.options ?? [],
           recommendedId: item.recommended_id,
           allowAudio,
+          allowLook,
           allowRecordVoice,
           recorderOpen: openRecorderSlot === item.slot,
           recordedVoice: recordedEntry?.voice ?? null,

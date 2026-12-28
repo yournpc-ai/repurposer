@@ -106,7 +106,7 @@ async function enterAnnotate() {
 }
 
 async function commitPopover(note?: string) {
-  const input = await screen.findByPlaceholderText("Describe what to change here…")
+  const input = await screen.findByPlaceholderText("What feels off here…")
   await act(async () => {
     if (note) fireEvent.change(input, { target: { value: note } })
     fireEvent.keyDown(input, { key: "Enter" })
@@ -159,7 +159,7 @@ it("uses one unified annotate toggle, ignores the letterbox, and pins a pixel po
 
   await enterAnnotate()
   expect(overlay.dataset.runtimeSelection).toBe("annotate")
-  expect(screen.getByText("Click to pin or drag to select a region")).toBeTruthy()
+  expect(screen.getByText("Drag or click · Edit anywhere")).toBeTruthy()
 
   // Outside the 2:1 content rect (letterbox) is ignored.
   await tapPoint(overlay, 90, 70)

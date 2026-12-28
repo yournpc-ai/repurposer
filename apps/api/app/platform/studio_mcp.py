@@ -28,6 +28,7 @@ PROJECT_INFO = "rookie_project_info"
 LIST_SKILLS = "rookie_list_skills"
 READ_SKILL = "rookie_read_skill"
 SEARCH_MUSIC = "rookie_search_music"
+SEARCH_VISUAL_LOOKS = "rookie_search_visual_looks"
 SEARCH_STICKERS = "rookie_search_stickers"
 SEARCH_STOCK = "rookie_search_stock_media"
 LIST_OUTPUTS = "rookie_list_outputs"
@@ -59,6 +60,21 @@ class SearchMusicArgs(_Input):
     limit: int = Field(default=12, ge=1, le=20)
 
 
+class SearchVisualLooksArgs(_Input):
+    query: str = Field(default="", max_length=200)
+    polarity: Literal["dark", "light", "warm", "high_contrast"] | None = None
+    medium: Literal[
+        "editorial_print",
+        "retro_display",
+        "mixed_collage",
+        "cinema_film",
+        "studio_3d",
+        "minimal_graphic",
+        "handcrafted_doodle",
+    ] | None = None
+    limit: int = Field(default=8, ge=1, le=20)
+
+
 class SearchStickersArgs(_Input):
     query: str = Field(..., min_length=1, max_length=160)
     style: Literal["any", "illustrated", "doodle"] = "any"
@@ -81,6 +97,7 @@ INPUTS: dict[str, type[BaseModel]] = {
     LIST_SKILLS: ListSkillsArgs,
     READ_SKILL: ReadSkillArgs,
     SEARCH_MUSIC: SearchMusicArgs,
+    SEARCH_VISUAL_LOOKS: SearchVisualLooksArgs,
     SEARCH_STICKERS: SearchStickersArgs,
     SEARCH_STOCK: SearchStockArgs,
     LIST_OUTPUTS: ListOutputsArgs,
@@ -101,6 +118,10 @@ DESCRIPTIONS: dict[str, str] = {
     SEARCH_MUSIC: (
         "Search Rookie's permanent pure-instrumental music catalog by acoustic query, voice_friendly, "
         "energy, or BPM range. Returns music_id, BPM, energy, voice_friendly, stem status, and audio URLs. Zero credits."
+    ),
+    SEARCH_VISUAL_LOOKS: (
+        "Search Rookie's curated cross-spectrum visual look references (with structured hex palette, typography, "
+        "color_grade/post_process optics, composition & motion invariants, and DirectorLedger style_anchor). Zero credits."
     ),
     SEARCH_STICKERS: (
         "Search Rookie's sticker library and return metadata plus a numbered visual contact sheet "
@@ -273,6 +294,28 @@ async def search_music_catalog(db, owner: UUID, args: SearchMusicArgs) -> dict[s
     return {"tracks": items}
 
 
+def search_visual_looks_catalog(args: SearchVisualLooksArgs) -> dict[str, Any]:
+    from app.catalog.visual_looks import format_look_context_payload, search_visual_looks
+
+    looks = search_visual_looks(
+        query=args.query or None,
+        polarity=args.polarity,
+        medium=args.medium,
+        limit=args.limit,
+    )
+    return {
+        "looks": [
+            {
+                **format_look_context_payload(look),
+                "summary": look.summary,
+                "summary_zh": look.summary_zh,
+                "preview_url": look.preview_url,
+            }
+            for look in looks
+        ]
+    }
+
+
 async def search_stickers_tool(args: SearchStickersArgs) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     items, sheet_jpeg = await search_sticker_candidates(
         query=args.query,
@@ -368,6 +411,9 @@ async def dispatch_studio_tool(
     if name == SEARCH_MUSIC:
         assert isinstance(args, SearchMusicArgs)
         return await search_music_catalog(db, owner, args), []
+    if name == SEARCH_VISUAL_LOOKS:
+        assert isinstance(args, SearchVisualLooksArgs)
+        return search_visual_looks_catalog(args), []
     if name == SEARCH_STICKERS:
         assert isinstance(args, SearchStickersArgs)
         return await search_stickers_tool(args)

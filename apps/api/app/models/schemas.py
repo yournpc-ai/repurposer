@@ -489,6 +489,33 @@ class OptionAudioPreview(BaseModel):
     peaks: list[float] | None = None
 
 
+class OptionLookRef(BaseModel):
+    """Model-authored reference to a curated visual look ID returned by search_visual_looks."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: str = Field(
+        min_length=1,
+        max_length=64,
+        description="search_visual_looks 返回的 look_id。",
+    )
+
+
+class OptionLookPreview(BaseModel):
+    """Server-hydrated visual look preview payload emitted to the frontend QuestionDock."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    title: str
+    title_zh: str | None = None
+    preview_url: str
+    preview_aspect: Literal["16:9", "3:2", "4:3"] = "3:2"
+    medium: str | None = None
+    polarity: str | None = None
+    palette_hexes: list[str] | None = None
+
+
 class Option(BaseModel):
     """结构化问题中的一个选项。"""
 
@@ -512,6 +539,10 @@ class Option(BaseModel):
             if out.get("audio_ref") is None and "audio_ref" in out:
                 out = dict(out) if not changed else out
                 out.pop("audio_ref", None)
+                changed = True
+            if out.get("look_ref") is None and "look_ref" in out:
+                out = dict(out) if not changed else out
+                out.pop("look_ref", None)
                 changed = True
             raw_id = out.get("id")
             if isinstance(raw_id, (int, float)) and not isinstance(raw_id, bool):
@@ -538,6 +569,18 @@ class Option(BaseModel):
         ),
     )
     audio: SkipJsonSchema[OptionAudioPreview | None] = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+    )
+    look_ref: OptionLookRef | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "可选：仅允许在独立 input_kind='look' 的视觉世界题中使用，传入 search_visual_looks 返回的 look_id。"
+            "严禁混入普通 'choice'/'upload'/'music'/'voice' 题。同一 'look' 题内必须平等保留无 look_ref 的「由导演为你原创全新视觉世界」动作项。"
+        ),
+    )
+    look: SkipJsonSchema[OptionLookPreview | None] = Field(
         default=None,
         exclude_if=lambda v: v is None,
     )
@@ -637,11 +680,12 @@ class BriefQuestionItem(BaseModel):
 
     slot: TopicKey
     question: str = Field(min_length=1)
-    input_kind: Literal["choice", "upload", "music", "voice"] = Field(
+    input_kind: Literal["choice", "upload", "music", "voice", "look"] = Field(
         default="choice",
         description=(
-            "Question widget variant: 'choice' (default visual/narrative option cards + freeform; MUST NOT contain audio_ref), "
+            "Question widget variant: 'choice' (default narrative/direction option cards + freeform; MUST NOT contain audio_ref or look_ref), "
             "'upload' (inline multi-file Dropzone + optional fallback options), "
+            "'look' (dedicated visual-world picker: pick 2-3 contrasting curated looks from search_visual_looks with look_ref={id} alongside an equal non-look option for a director-crafted original visual world — total 3-4 options), "
             "'music' (dedicated music audition list: pick 2-3 contrasting audio_ref.kind='music' tracks alongside non-audio action options such as bespoke custom score / no music — total 3-5 options, never crowding out bespoke score or no music), "
             "or 'voice' (single unified narration & voice audition list: pick 2-3 contrasting voice samples with audio_ref.kind='voice' alongside an explicit no-narration option — total 3-4 options; the UI automatically appends a native 'use my own voice' recorder option row)."
         ),
@@ -857,7 +901,7 @@ class QuestionProposal(BaseModel):
     # has no silent dock).
     prose: str = ""
     question: str
-    input_kind: Literal["choice", "upload", "music", "voice"] = "choice"
+    input_kind: Literal["choice", "upload", "music", "voice", "look"] = "choice"
     upload: UploadQuestionSpec | None = None
     # Options (提问策略 ② mirror): 3 concrete one-word values sourced from the
     # user's persona / project context, TRANSLATED into the interface language
@@ -981,9 +1025,9 @@ class PlanAskArgs(BaseModel):
         max_length=1200,
         description="可选：展示在问题卡上方的 1–2 句简短发现与推荐开场白（使用用户语言）。若工具调用同轮正文留空，将展示此字段。",
     )
-    input_kind: Literal["choice", "upload", "music", "voice"] = Field(
+    input_kind: Literal["choice", "upload", "music", "voice", "look"] = Field(
         default="choice",
-        description="单题组件形态：choice（视觉/叙事选项，不混 audio_ref）、upload（文件上传）、music（配乐试听，仅 audio_ref.kind='music' 或纯动作选项）、voice（音色试听，仅 kind='voice' 或纯动作选项）。",
+        description="单题组件形态：choice（叙事/方向选项，不混 audio_ref/look_ref）、upload（文件上传）、look（视觉世界带图选卡，含 2–3 张 look_ref 策展样卡 + 平等的「导演原创全新视觉世界」动作项）、music（配乐试听，仅 audio_ref.kind='music' 或纯动作选项）、voice（音色试听，仅 kind='voice' 或纯动作选项）。",
     )
     upload: UploadQuestionSpec | None = Field(
         default=None,
@@ -991,7 +1035,7 @@ class PlanAskArgs(BaseModel):
     )
     options: list[Option] = Field(
         default_factory=list,
-        description="界面语言的具体选项（每项附一行理由）；audio_ref 仅用于独立 music/voice 题，可并列「定制原创配乐」「无配乐」「设计新音色」等动作项。可留空供自由输入。",
+        description="界面语言的具体选项（每项附一行理由）；look_ref 仅用于独立 look 题（并列「由导演为你原创全新视觉世界」项），audio_ref 仅用于独立 music/voice 题（并列「定制原创配乐」「无配乐」「设计新音色」等动作项）。可留空供自由输入。",
     )
     _index_items = field_validator("items", mode="before")(_index_topics)
 
@@ -2305,6 +2349,37 @@ class SceneMaterialPlan(BaseModel):
             "'quiet_breath' (earned unadorned stillness / sincere close)."
         ),
     )
+    story_role: Literal["hook", "setup", "tension", "turn", "breath", "climax", "payoff", "outro"] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional narrative role of this beat in the Story x Emotion arc.",
+    )
+    emotion_energy: int | None = Field(
+        default=None,
+        ge=1,
+        le=10,
+        exclude_if=lambda v: v is None,
+        description="Optional target emotional intensity (1=deep stillness, 10=peak climax) for LiveBench & audio-visual pacing alignment.",
+    )
+    breath_or_vacuum_s: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=5.0,
+        allow_inf_nan=False,
+        exclude_if=lambda v: v is None,
+        description="Optional intentional spoken breath pause or 0ms audio vacuum pocket duration in seconds.",
+    )
+    sound_role: Literal["pure_voice", "vocal_pocket", "build", "climax", "vacuum", "ambient"] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional engine-agnostic soundscape role for this beat.",
+    )
+    motion_beats: list[str] = Field(
+        default_factory=list,
+        max_length=8,
+        exclude_if=lambda v: not v,
+        description="Optional 2-4 concrete intra-beat visual/motion cues (plain language).",
+    )
     materials: str = Field(min_length=1, max_length=960, description="Concrete on-screen visual enactment/evolution (never a frozen still-photo slideshow), visual carrier, and sound/silence role.")
     transition: str | None = Field(default=None, max_length=240, description="Inter-scene audiovisual handoff (hard cut, J/L-cut overlap, scale_pop, mask wipe, kinetic cut, or luma_fade; avoid alpha crossfades across faces).")
 
@@ -2313,10 +2388,29 @@ class DirectorLedger(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     rhythm_axis: str = Field(min_length=1, max_length=640, description="System-level Story x Emotion dual arc: how cognitive progression and emotional tension drive beat-by-beat visual enactment, motion physics, and sound/silence breathing across the film.")
-    style_anchor: str = Field(min_length=1, max_length=640, description="Visual world decisions (palette, typography, lighting/texture) that hold across scenes.")
+    style_anchor: str = Field(min_length=1, max_length=640, description="Visual world decisions (palette, typography, lighting/texture, motion damping) that hold across scenes. When anchored to a Curated Look, preserve its hex palette, font pair, optics, and invariants here.")
+    look_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description="Optional curated look_id (from search_visual_looks) when this film is anchored to a Curated Look; omit for bespoke original visual worlds.",
+    )
     scene_material_plan: list[SceneMaterialPlan] = Field(min_length=1, max_length=64)
     reference_probe_summary: str | None = Field(default=None, max_length=800,
         description="Observed reference findings, including what needs additional footage. Omit without a probe.")
+
+    @field_validator("look_id")
+    @classmethod
+    def _validate_curated_look_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        from app.catalog.visual_looks import get_visual_look
+
+        look = get_visual_look(value)
+        if look is None:
+            raise ValueError(f"Unknown curated look_id '{value}'. Call search_visual_looks first.")
+        return look.look_id
 
 
 class ProposalRef(BaseModel):
@@ -2406,7 +2500,7 @@ class QuestionPayload(BaseModel):
 
     kind: Literal["question"]
     question: str = ""
-    input_kind: Literal["choice", "upload", "music", "voice"] = "choice"
+    input_kind: Literal["choice", "upload", "music", "voice", "look"] = "choice"
     upload: UploadQuestionSpec | None = None
     reference_images: list[QuoteReferenceImage] = Field(default_factory=list, max_length=8)
     options: list[Option] = Field(default_factory=list)

@@ -69,6 +69,38 @@ MusicTextureFamily = Literal[
 ]
 VoiceGender = Literal["male", "female"]
 VoicePacing = Literal["slow", "measured", "moderate", "brisk"]
+VisualLookPolarity = Literal["dark", "light", "warm", "high_contrast"]
+VisualLookMedium = Literal[
+    "editorial_print",
+    "retro_display",
+    "mixed_collage",
+    "cinema_film",
+    "studio_3d",
+    "minimal_graphic",
+    "handcrafted_doodle",
+]
+
+
+class SearchVisualLooksParams(BaseModel):
+    ids: list[str] = Field(
+        default_factory=list,
+        max_length=16,
+        description="按精确 look_id 读取指定策展视觉参考。",
+    )
+    query: str | None = Field(
+        default=None,
+        max_length=160,
+        description="自由视觉气质、色彩氛围、材质肌理或叙事题材关键词（中英文均可）；留空返回跨明暗与媒介的多样化参考样本。",
+    )
+    polarity: VisualLookPolarity | None = Field(
+        default=None,
+        description="可选明暗与色温极性筛选：dark / light / warm / high_contrast。",
+    )
+    medium: VisualLookMedium | None = Field(
+        default=None,
+        description="可选视觉媒介筛选：editorial_print / retro_display / mixed_collage / cinema_film / studio_3d / minimal_graphic / handcrafted_doodle。",
+    )
+    limit: int = Field(default=8, ge=1, le=20)
 
 
 class SearchMusicParams(BaseModel):
@@ -407,6 +439,63 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         summary = f" · {m.summary}" if m.summary else ""
         lines.append(
             f"- {badge} {title} (music_id={m.id}) | {duration}{bpm_str} · energy={m.energy}{vf_str}{fam_str}{lufs_str}{stems_str}{rec_str}{sec_str}{summary}"
+        )
+    return "\n".join(lines)
+
+
+async def search_visual_looks(db: AsyncSession, project: Project, params: SearchVisualLooksParams) -> str:
+    """Zero-credit curated visual look catalog lookup (symmetric with search_music / search_voices)."""
+    from app.catalog.visual_looks import (
+        format_look_style_anchor,
+        list_visual_looks,
+        search_visual_looks as query_visual_looks,
+    )
+
+    _ = (db, project)
+    query = (params.query or "").strip() or None
+    matches = query_visual_looks(
+        query=query,
+        polarity=params.polarity,
+        medium=params.medium,
+        ids=params.ids or None,
+        limit=params.limit,
+    )
+    if not matches:
+        all_looks = list_visual_looks()
+        mediums = ", ".join(sorted({item.medium for item in all_looks}))
+        return (
+            f"No curated look matches those filters. Available mediums: {mediums}. "
+            "Call with fewer/no filters to inspect the full curated look spectrum, or propose an original visual world directly."
+        )
+
+    has_filters = any((query, params.polarity, params.medium, params.ids))
+    header = (
+        f"Curated Visual Looks — {len(matches)} match(es)"
+        if has_filters
+        else f"Curated Visual Looks — {len(matches)} cross-spectrum reference look(s)"
+    )
+    lines = [
+        header
+        + " (pass look_ref={id: look_id} inside an ask_user item with input_kind='look' alongside an equal 'original visual world' option; "
+        + "once selected, pass look_id to render_style_frames and preserve its recipe in DirectorLedger.style_anchor):"
+    ]
+    for item in matches:
+        pal = item.recipe.palette
+        typo = item.recipe.typography
+        opt = item.recipe.optics
+        pp_bits = ", ".join(
+            f"{k}={v}" for k, v in opt.post_process.items() if v not in (None, 0, 0.0, "none")
+        ) or "none"
+        invariants = " ; ".join(item.recipe.cross_scene_invariants)
+        lines.append(
+            f"- {item.title_zh} / {item.title} (look_id={item.look_id}) | medium={item.medium} · polarity={item.polarity} · "
+            f"palette=[{pal.theme} bg={pal.canvas_bg} surface={pal.surface_bg} ink={pal.ink} accent={pal.accent}"
+            + (f"/{pal.accent_secondary}" if pal.accent_secondary else "")
+            + f"] · fonts=[display={typo.display_font}, body={typo.body_font}, subtitle={typo.subtitle_preset}/{typo.subtitle_font}] · "
+            + f"optics=[grade={opt.color_grade_preset or 'custom'}, post_process={pp_bits}] · "
+            + f"summary: {item.summary_zh} | composition: {item.recipe.material_and_composition} | "
+            + f"motion: {item.recipe.motion_damping} | invariants: {invariants} | "
+            + f"style_anchor: {format_look_style_anchor(item)}"
         )
     return "\n".join(lines)
 

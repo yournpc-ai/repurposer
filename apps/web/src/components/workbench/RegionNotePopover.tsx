@@ -14,8 +14,8 @@ import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
-import { Pause, Play, X } from "@/components/ui/icons"
-import { VoiceDictationControl } from "@/components/ui/voice-recorder-clean"
+import { Pause, Play, Scan, X } from "@/components/ui/icons"
+import { Tooltip } from "@/components/ui/tooltip-clean"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 
@@ -26,7 +26,7 @@ const VIEWPORT_MARGIN_PX = 12
 /** Subtle cinema-style inner corner brackets shown while explicit annotate mode is active. */
 export function ViewfinderCorners({ className }: { className?: string }) {
   const corner =
-    "pointer-events-none absolute size-3 border-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]"
+    "pointer-events-none absolute size-3.5 border-warning drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]"
   return (
     <div aria-hidden="true" data-slot="viewfinder-corners" className={cn("pointer-events-none absolute inset-2.5", className)}>
       <span className={cn(corner, "top-0 left-0 rounded-tl-[2px] border-t-[1.5px] border-l-[1.5px]")} />
@@ -37,7 +37,7 @@ export function ViewfinderCorners({ className }: { className?: string }) {
   )
 }
 
-/** High-contrast hint rendered on the outer stage perimeter so it never collides with media subtitles. */
+/** Smooth slide-in/out single-line hint on the stage perimeter so users discover direct frame box-select on hover. */
 export function AnnotateHintPill({
   visible,
   label,
@@ -48,13 +48,16 @@ export function AnnotateHintPill({
   return (
     <div
       aria-live="polite"
+      aria-hidden={!visible}
       data-slot="annotate-hint"
+      data-visible={visible ? "true" : "false"}
       className={cn(
-        "overlay-surface pointer-events-none absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center justify-center rounded-lg border border-subtle px-3 py-1.5 text-center text-xs text-foreground transition-all duration-150 ease-out motion-reduce:transition-none",
-        visible ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0",
+        "overlay-surface pointer-events-none absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center justify-center gap-1.5 rounded-full border border-strong px-3 py-1.5 text-center text-xs font-medium whitespace-nowrap text-foreground transition-all duration-200 ease-[var(--aui-ease)] motion-reduce:transition-none",
+        visible ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
       )}
     >
-      {label}
+      <Scan className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+      <span className="truncate">{label}</span>
     </div>
   )
 }
@@ -249,16 +252,6 @@ export function RegionNotePopover({
     }
   }
 
-  const handleDictatedText = (spoken: string) => {
-    setNote((prev) => {
-      const base = prev.trimEnd()
-      if (!base) return spoken
-      const needsSpace = !/[\u3000-\u30ff\u3400-\u9fff]$/.test(base) && !/^[\u3000-\u30ff\u3400-\u9fff]/.test(spoken)
-      return `${base}${needsSpace ? " " : ""}${spoken}`
-    })
-    requestAnimationFrame(() => inputRef.current?.focus())
-  }
-
   const usePortal = typeof document !== "undefined" && (isMobile || fixedStyle !== null)
 
   const content = (
@@ -273,75 +266,92 @@ export function RegionNotePopover({
       onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       className={cn(
-        "overlay-surface flex flex-col gap-2 rounded-lg border border-subtle p-2.5 text-popover-foreground",
+        "overlay-surface flex flex-col gap-2.5 rounded-xl border border-strong p-3 text-popover-foreground",
         isMobile
-          ? "fixed inset-x-3 bottom-3 z-50 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+          ? "fixed inset-x-3 bottom-3 z-50 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           : fixedStyle
             ? "z-50 max-w-[calc(100vw-1.5rem)]"
             : "absolute z-30 w-[316px] max-w-[min(316px,calc(100cqw-1rem))]",
         className,
       )}
     >
-      {/* Top quiet anchor strip + optional time-range loop preview + close */}
+      {/* Row 1: Flush-aligned anchor label + optional preview play + close */}
       {metaLabel || onTogglePreview ? (
         <div className="flex items-center justify-between gap-2">
-          <span className="min-w-0 flex-1 truncate text-xs tabular-nums text-muted-foreground">
-            {metaLabel}
-          </span>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {anchor ? (
+              <span
+                aria-hidden="true"
+                className="inline-flex size-4 shrink-0 items-center justify-center rounded border border-subtle bg-card text-warning"
+              >
+                <Scan className="size-2.5" />
+              </span>
+            ) : null}
+            <span className="min-w-0 truncate text-xs font-medium tabular-nums text-foreground">
+              {metaLabel}
+            </span>
+          </div>
           <div className="flex shrink-0 items-center gap-0.5">
             {onTogglePreview ? (
+              <Tooltip
+                content={t(previewPlaying ? "workbench.player.pause" : "workbench.timeline.previewRange")}
+                side="top"
+              >
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  icon={previewPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+                  label={t(previewPlaying ? "workbench.player.pause" : "workbench.timeline.previewRange")}
+                  onClick={onTogglePreview}
+                />
+              </Tooltip>
+            ) : null}
+            <Tooltip content={`${t("common.cancel")} (Esc)`} side="top">
               <IconButton
                 size="sm"
                 variant="ghost"
-                icon={previewPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-                label={t(previewPlaying ? "workbench.player.pause" : "workbench.timeline.previewRange")}
-                onClick={onTogglePreview}
+                icon={<X className="size-3.5" />}
+                label={t("common.cancel")}
+                onClick={onCancel}
               />
-            ) : null}
-            <IconButton
-              size="sm"
-              variant="ghost"
-              icon={<X className="size-3.5" />}
-              label={t("common.cancel")}
-              onClick={onCancel}
-            />
+            </Tooltip>
           </div>
         </div>
       ) : null}
 
-      {/* Clean input + embedded 0-credit voice dictation mic */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <input
-          ref={inputRef}
-          type="text"
-          value={note}
-          onChange={(e) => setNote(e.currentTarget.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={resolvedPlaceholder}
-          aria-label={resolvedPlaceholder}
-          className="h-10 min-w-[140px] flex-1 rounded-md border border-subtle bg-card px-2.5 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8 sm:text-xs"
-        />
-        <VoiceDictationControl
-          onTranscript={handleDictatedText}
-          className="shrink-0"
-        />
-      </div>
+      {/* Row 2: 100% full-width input (zero voice mic clutter, crisp 1px warm focus border) */}
+      <input
+        ref={inputRef}
+        type="text"
+        value={note}
+        onChange={(e) => setNote(e.currentTarget.value)}
+        onKeyDown={handleKeyDown}
+        placeholder={resolvedPlaceholder}
+        aria-label={resolvedPlaceholder}
+        className="h-9 w-full rounded-lg border border-subtle bg-card px-2.5 text-base text-foreground placeholder:text-muted-foreground transition-colors focus:border-warning focus:outline-none sm:h-8 sm:text-xs"
+      />
 
-      {/* Bottom Scheme A actions */}
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">
-          {t("workbench.player.annotateShortcutHint")}
-        </span>
-        <div className="flex shrink-0 items-center gap-1">
-          {onSendDirect && trimmed ? (
-            <Button size="sm" variant="ghost" onClick={() => onSendDirect(trimmed)}>
-              {t("workbench.player.annotateSendDirect")}
-            </Button>
-          ) : null}
-          <Button size="sm" variant="primary" onClick={() => onAddToComposer(trimmed)}>
-            {t("workbench.player.annotateAddToChat")}
+      {/* Row 3: Clean flush-right action buttons (keyboard Enter / ⌘↵ work silently without noisy keycaps) */}
+      <div className="flex items-center justify-end gap-1.5">
+        <Button
+          size="sm"
+          variant={onSendDirect && trimmed ? "secondary" : "primary"}
+          onClick={() => onAddToComposer(trimmed)}
+        >
+          {t("workbench.player.annotateAddToChat")}
+        </Button>
+        {onSendDirect ? (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!trimmed}
+            onClick={() => {
+              if (trimmed) onSendDirect(trimmed)
+            }}
+          >
+            {t("workbench.player.annotateSendDirect")}
           </Button>
-        </div>
+        ) : null}
       </div>
     </div>
   )

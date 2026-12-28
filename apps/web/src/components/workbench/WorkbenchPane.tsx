@@ -1,6 +1,8 @@
 "use client"
 
+import { useNavigate } from "@tanstack/react-router"
 import { streamdownPlugins } from "@/lib/streamdownMermaid"
+import { useDesktopShell } from "@/lib/desktop"
 import { OutputShareAction } from "./OutputShareDialog"
 import { PublishTemplateAction } from "./PublishTemplateDialog"
 import { StyleFrames } from "@/components/chat/video/StyleFrames"
@@ -57,6 +59,7 @@ import { Select } from "@/components/ui/select-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
 import { TextField } from "@/components/ui/text-field-clean"
+import { Tooltip } from "@/components/ui/tooltip-clean"
 import { Tour, type TourStep } from "@/components/ui/tour"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { apiFetch } from "@/lib/api"
@@ -67,7 +70,7 @@ import {
   formatTimeRange,
   type MediaRegionSelection,
 } from "@/lib/mediaRegionSelection"
-import type { ChatMention } from "@/lib/mentions"
+import { registerMentionMeta, type ChatMention } from "@/lib/mentions"
 import {
   canOpenTour,
   shouldAutoOpenTour,
@@ -108,6 +111,7 @@ import { DirectorPinTray, SpatialDirectorPinsOverlay } from "./DirectorPinOverla
 import { LiveRuntimeIframePlayer } from "./LiveRuntimeIframePlayer"
 import {
   formatCitationTimestamp,
+  formatClockSeconds,
   MediaTransportBar,
   type TransportScrubPeek,
 } from "./MediaTransportBar"
@@ -117,6 +121,7 @@ import {
   HumanScriptPanel,
   RhythmXRayStrip,
   SemanticTimelineDrawer,
+  VisualBeatSheetPanel,
   type TimelinePendingAnnotation,
   type TimelineSelectedRange,
 } from "./SemanticTimelineDrawer"
@@ -264,6 +269,34 @@ interface MovieStageProps {
   onCiteRange: (startSeconds: number, endSeconds: number) => void
 }
 
+/** Capture a compact 88×64 JPEG crop around the selected region for the Mention v2 inline thumbnail (zero network). */
+function captureRegionThumbUrl(
+  media: HTMLVideoElement | HTMLImageElement | null,
+  normalizedRect: { x: number; y: number; width: number; height: number },
+): string | undefined {
+  if (!media || typeof document === "undefined") return undefined
+  const naturalW = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth
+  const naturalH = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight
+  if (!naturalW || !naturalH) return undefined
+  try {
+    const padX = Math.max(0.08, normalizedRect.width * 0.25)
+    const padY = Math.max(0.08, normalizedRect.height * 0.25)
+    const sx = Math.max(0, (normalizedRect.x - padX) * naturalW)
+    const sy = Math.max(0, (normalizedRect.y - padY) * naturalH)
+    const sw = Math.min(naturalW - sx, Math.max(24, (normalizedRect.width + padX * 2) * naturalW))
+    const sh = Math.min(naturalH - sy, Math.max(24, (normalizedRect.height + padY * 2) * naturalH))
+    const canvas = document.createElement("canvas")
+    canvas.width = 88
+    canvas.height = 64
+    const ctx = canvas.getContext("2d")
+    if (!ctx) return undefined
+    ctx.drawImage(media, sx, sy, sw, sh, 0, 0, 88, 64)
+    return canvas.toDataURL("image/jpeg", 0.72)
+  } catch {
+    return undefined
+  }
+}
+
 function Mp4MovieStage({
   output,
   videoUrl,
@@ -320,7 +353,7 @@ function Mp4MovieStage({
   onExitSplitWipe?: () => void
 }) {
   const { t } = useTranslation()
-  const { citeMention, sendChatMessage } = useWorkbench()
+  const { citeMention, sendChatMessage, citeAndSendMention } = useWorkbench()
   const videoRef = useRef<HTMLVideoElement>(null)
   const prevVideoRef = useRef<HTMLVideoElement>(null)
   const frameContainerRef = useRef<HTMLDivElement>(null)
@@ -332,6 +365,7 @@ function Mp4MovieStage({
   const [annotating, setAnnotating] = useState(Boolean(selectRegion))
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
   const [draggingRegion, setDraggingRegion] = useState(false)
+  const [monitorHovered, setMonitorHovered] = useState(false)
   const [wipePct, setWipePct] = useState(50)
 
   const abVisible = Boolean(previousCut && (compareActive || splitWipeActive))
@@ -441,6 +475,28 @@ function Mp4MovieStage({
   }, [seekSeconds, seekNonce, initialSeekNonce, selectRegion, autoPlay, onTimeChange, attemptPlay])
 
   useEffect(() => {
+    if (!isPlaying) return
+    let rafId = 0
+    let lastPush = 0
+    const tick = (now: number) => {
+      const el = videoRef.current
+      if (el && !el.paused && !el.seeking) {
+        if (now - lastPush >= 40) {
+          const pending = pendingSeekRef.current
+          if (!pending || now > pending.until || Math.abs(el.currentTime - pending.target) <= 0.35) {
+            if (pending) pendingSeekRef.current = null
+            onTimeChange(el.currentTime)
+            lastPush = now
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(tick)
+    }
+    rafId = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [isPlaying, onTimeChange])
+
+  useEffect(() => {
     if (!annotating && !region) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -545,7 +601,10 @@ function Mp4MovieStage({
   }
 
   function handleAddToComposer(selected: MediaRegionSelection, note: string) {
-    if (citeMention(makeRegionMention(selected), note || undefined)) {
+    const mention = makeRegionMention(selected)
+    const thumbUrl = captureRegionThumbUrl(videoRef.current, selected.normalizedRect)
+    registerMentionMeta(mention, { kind: "region", thumbUrl: thumbUrl ?? null })
+    if (citeMention(mention, note || undefined)) {
       toast.success(t("workbench.inspector.regionCited"))
       setRegion(null)
       setAnnotating(false)
@@ -553,9 +612,13 @@ function Mp4MovieStage({
   }
 
   function handleSendDirect(selected: MediaRegionSelection, note: string) {
-    if (!sendChatMessage) return
     const mention = makeRegionMention(selected)
-    if (sendChatMessage(`@${mention.label} ${note}`, [mention])) {
+    const sent = citeAndSendMention
+      ? citeAndSendMention(mention, note)
+      : sendChatMessage
+        ? sendChatMessage(`@${mention.label} ${note}`, [mention])
+        : false
+    if (sent) {
       setRegion(null)
       setAnnotating(false)
     }
@@ -575,6 +638,10 @@ function Mp4MovieStage({
         >
           <div
             ref={frameContainerRef}
+            onPointerEnter={(e) => {
+              if (e.pointerType !== "touch") setMonitorHovered(true)
+            }}
+            onPointerLeave={() => setMonitorHovered(false)}
             className="relative shrink-0"
             style={{
               width: `min(100cqw, ${100 * aspect}cqh)`,
@@ -744,12 +811,13 @@ function Mp4MovieStage({
                 </div>
               ) : null}
 
-              {/* Spatial Director Pins (① ② ③) layered over the frame when playhead is near */}
+              {/* Spatial Director Pins (① ② ③) stay visible while drawing the next box for multi-pin composition */}
               <SpatialDirectorPinsOverlay
                 pins={directorPins}
                 currentSeconds={currentTime}
                 focusedPinKey={focusedPinKey}
-                hidden={annotating || Boolean(region) || abVisible}
+                hidden={abVisible}
+                interactive={!annotating && !region}
                 onFocusPin={onFocusPin}
               />
 
@@ -782,9 +850,9 @@ function Mp4MovieStage({
                 key={`${region.mediaTimeMs}:${region.sourceRect.x}:${region.sourceRect.y}`}
                 anchor={region.normalizedRect}
                 anchorContainerRef={frameContainerRef}
-                metaLabel={`${formatCitationTimestamp(region.mediaTimeMs / 1000)} · ${Math.round(region.sourceRect.width)}×${Math.round(region.sourceRect.height)}`}
+                metaLabel={`${formatClockSeconds(region.mediaTimeMs / 1000)} · ${t("workbench.player.regionLabel")}`}
                 onAddToComposer={(note) => handleAddToComposer(region, note)}
-                onSendDirect={sendChatMessage ? (note) => handleSendDirect(region, note) : undefined}
+                onSendDirect={citeAndSendMention || sendChatMessage ? (note) => handleSendDirect(region, note) : undefined}
                 onCancel={() => {
                   setRegion(null)
                   setAnnotating(false)
@@ -792,12 +860,10 @@ function Mp4MovieStage({
               />
             ) : null}
           </div>
-          {annotating && !region ? (
-            <AnnotateHintPill
-              visible={!draggingRegion}
-              label={t("chat.outputViewer.annotateHint")}
-            />
-          ) : null}
+          <AnnotateHintPill
+            visible={!monitorHovered && !region && !draggingRegion && !abVisible}
+            label={t("chat.outputViewer.annotateHint")}
+          />
         </div>
       </div>
 
@@ -881,7 +947,7 @@ function LiveDraftMovieStage({
   onReadyChange?: (ready: boolean) => void
 }) {
   const { t } = useTranslation()
-  const { projectId, citeMention, sendChatMessage, refresh } = useWorkbench()
+  const { projectId, citeMention, sendChatMessage, citeAndSendMention, refresh } = useWorkbench()
   const [initialStart] = useState(seekSeconds)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [loaded, setLoaded] = useState<{ bundle: HtmlRuntimePreview } | { error: string } | null>(null)
@@ -983,8 +1049,11 @@ function LiveDraftMovieStage({
       onAudioLevels={onAudioLevels}
       onCite={citeMention}
       onSendDirect={
-        sendChatMessage
-          ? (mention, note) => sendChatMessage(`@${mention.label} ${note}`, [mention])
+        citeAndSendMention || sendChatMessage
+          ? (mention, note) =>
+              citeAndSendMention
+                ? citeAndSendMention(mention, note)
+                : sendChatMessage!(`@${mention.label} ${note}`, [mention])
           : undefined
       }
       onCiteTime={onCiteTime}
@@ -1004,8 +1073,42 @@ function LiveDraftMovieStage({
   )
 }
 
+function SendToOpsAction({
+  projectId,
+  outputId,
+}: {
+  projectId: string
+  outputId: string
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  return (
+    <Tooltip content={t("workbench.player.sendToOps")} side="bottom" delay={250}>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="h-7 px-2 text-xs"
+        icon={<Layers className="size-3.5" />}
+        onClick={() => {
+          void navigate({
+            to: "/ops",
+            search: {
+              tab: "publish",
+              projectId,
+              outputId,
+            } as never,
+          })
+        }}
+      >
+        {t("workbench.player.sendToOps")}
+      </Button>
+    </Tooltip>
+  )
+}
+
 function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const { t } = useTranslation()
+  const { isDesktop } = useDesktopShell()
   const isMobile = useIsMobile()
   const prefersReducedMotion = Boolean(useReducedMotion())
   const auth = useContext(AuthContext)
@@ -1016,6 +1119,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     citeMention,
     citeText,
     sendChatMessage,
+    citeAndSendMention,
     composerDraft,
     removeComposerMention,
     submitComposer,
@@ -1065,6 +1169,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     useState<TimelineSelectedRange | null>(null)
   const [hoveredScriptSpan, setHoveredScriptSpan] =
     useState<{ start: number; end: number } | null>(null)
+  const [hoveredHorizonSeconds, setHoveredHorizonSeconds] = useState<number | null>(null)
+  const [visualBeatsOpen, setVisualBeatsOpen] = useState(true)
   const [pendingTimelineNote, setPendingTimelineNote] =
     useState<TimelinePendingAnnotation | null>(null)
   const [previewingRange, setPreviewingRange] = useState(false)
@@ -1087,6 +1193,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     setUserUpperHeight(null)
     setSelectedTimelineRange(null)
     setHoveredScriptSpan(null)
+    setHoveredHorizonSeconds(null)
+    setVisualBeatsOpen(true)
     setPendingTimelineNote(null)
     setPreviewingRange(false)
     setLiveAudioLevels(null)
@@ -1401,15 +1509,18 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
 
   const handleSendTimelineTargetDirect = useCallback(
     (target: TimelineAnnotationTarget, note: string): boolean => {
-      if (!sendChatMessage) return false
+      if (!citeAndSendMention && !sendChatMessage) return false
       if (citeTargetId) {
         const { mention } = buildTimelineTargetMention(target, {
           targetId: citeTargetId,
           movieLabel: label,
           timeline: semanticTimeline,
         })
-        return sendChatMessage(`@${mention.label} ${note}`, [mention])
+        return citeAndSendMention
+          ? citeAndSendMention(mention, note)
+          : sendChatMessage!(`@${mention.label} ${note}`, [mention])
       }
+      if (!sendChatMessage) return false
       const { metaLabel } = buildTimelineTargetMention(target, {
         targetId: "",
         movieLabel: label,
@@ -1417,7 +1528,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       })
       return sendChatMessage(`${label} · ${metaLabel} ${note}`)
     },
-    [citeTargetId, label, semanticTimeline, sendChatMessage],
+    [citeAndSendMention, citeTargetId, label, semanticTimeline, sendChatMessage],
   )
 
   const handleOpenTimelineAnnotation = useCallback(
@@ -1454,11 +1565,22 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const effectiveAspect = mediaAspect ?? initialAspect
   const isPortrait = effectiveAspect < 0.9
   const showScriptColumn = semanticTimeline.hasTranscript || (storyboardLoading && !activeStoryboard)
+  const showVisualBeatSheet = !showScriptColumn && semanticTimeline.directorBeats.length > 0 && visualBeatsOpen
+  const showRightColumn = showScriptColumn || showVisualBeatSheet
+
+  const changeAnchorTimes = useMemo(
+    () =>
+      semanticTimeline.choreographyNodes
+        .filter((n) => n.kind !== "vacuum")
+        .map((n) => n.atSeconds + 0.35),
+    [semanticTimeline.choreographyNodes],
+  )
 
   const filmstrip = useVideoFilmstrip(
     videoUrl,
     semanticTimeline.scenes,
     effectiveMode === "mp4" && Boolean(videoUrl),
+    changeAnchorTimes,
   )
 
   const handleScrubHoverSeconds = useCallback(
@@ -1601,40 +1723,40 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   )
 
   const monitorPad = 24
-  const minLowerDeckHeight = Math.max(228, Math.min(256, Math.round(movieSize.height * 0.31)))
+  const defaultLowerDeckHeight = Math.max(240, Math.round(movieSize.height * 0.4))
   const maxAutoLowerDeckHeight = Math.max(
-    minLowerDeckHeight,
-    Math.min(392, Math.round(movieSize.height * 0.48)),
+    defaultLowerDeckHeight,
+    Math.min(440, Math.round(movieSize.height * 0.45)),
   )
-  const landscapeScriptWidth = Math.round(
-    Math.max(296, Math.min(372, movieSize.width * 0.32)),
-  )
+  const landscapeRightWidth = showScriptColumn
+    ? Math.round(Math.max(296, Math.min(372, movieSize.width * 0.32)))
+    : Math.round(Math.max(256, Math.min(308, movieSize.width * 0.28)))
   const landscapeLeftWell = Math.max(
     280,
-    movieSize.width - (showScriptColumn ? landscapeScriptWidth : 0),
+    movieSize.width - (showRightColumn ? landscapeRightWidth : 0),
   )
   // Hug width-constrained landscape frames (e.g. 16:9) vertically so zero dead matte bands sit above/below the video;
-  // hug height-constrained portrait frames (e.g. 9:16) horizontally so zero dead side wings steal space from the Script panel.
+  // hug height-constrained portrait frames (e.g. 9:16) horizontally while giving the lower Director's Score a balanced 40% default.
   const aspectFittedUpperHeight = Math.round(
     (landscapeLeftWell - monitorPad) / Math.max(0.4, effectiveAspect) + monitorPad,
   )
-  const defaultUpperHeight = movieSize.height - minLowerDeckHeight
+  const defaultUpperHeight = Math.max(240, movieSize.height - defaultLowerDeckHeight)
   const minAutoUpperHeight = Math.max(240, movieSize.height - maxAutoLowerDeckHeight)
   const autoUpperHeight = Math.round(
     Math.max(
       minAutoUpperHeight,
-      Math.min(movieSize.height - 224, Math.min(defaultUpperHeight, aspectFittedUpperHeight)),
+      Math.min(movieSize.height - 172, Math.min(defaultUpperHeight, aspectFittedUpperHeight)),
     ),
   )
   const activeUpperHeight =
     userUpperHeight != null
       ? Math.round(
-          Math.max(220, Math.min(Math.max(260, movieSize.height - 220), userUpperHeight)),
+          Math.max(220, Math.min(Math.max(280, movieSize.height - 172), userUpperHeight)),
         )
       : autoUpperHeight
 
   const studioScriptWidth = useMemo(() => {
-    if (!showScriptColumn) return 0
+    if (!showRightColumn) return 0
     if (effectiveAspect < 0.95) {
       const fittedLeftWidth = Math.round(
         Math.max(
@@ -1649,8 +1771,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         Math.max(304, Math.min(movieSize.width - 252, movieSize.width - fittedLeftWidth)),
       )
     }
-    return landscapeScriptWidth
-  }, [showScriptColumn, effectiveAspect, activeUpperHeight, movieSize.width, landscapeScriptWidth])
+    return landscapeRightWidth
+  }, [showRightColumn, effectiveAspect, activeUpperHeight, movieSize.width, landscapeRightWidth])
 
   const handleUpperResizePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -1658,7 +1780,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       e.preventDefault()
       const startY = e.clientY
       const startHeight = activeUpperHeight
-      const maxH = Math.max(280, movieSize.height - 220)
+      const maxH = Math.max(280, movieSize.height - 172)
       setResizingUpper(true)
       const onMove = (ev: PointerEvent) => {
         setUserUpperHeight(
@@ -1738,7 +1860,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     onPlay: timelinePlay,
     onPause: timelinePause,
     onCiteTarget: handleCiteTimelineTarget,
-    onSendTargetDirect: sendChatMessage ? handleSendTimelineTargetDirect : undefined,
+    onSendTargetDirect: citeAndSendMention || sendChatMessage ? handleSendTimelineTargetDirect : undefined,
     selectedRange: selectedTimelineRange,
     onSelectedRangeChange: setSelectedTimelineRange,
     onOpenAnnotation: handleOpenTimelineAnnotation,
@@ -1837,66 +1959,68 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                 onFocus={() => setCompareWarmed(true)}
                 className="flex h-6 shrink-0 items-center overflow-hidden rounded-sm border border-subtle bg-muted select-none"
               >
-                <button
-                  type="button"
-                  data-slot="ab-hold-button"
-                  title={t("workbench.monitor.compareHoldHint")}
-                  onPointerDown={(e) => {
-                    if (e.pointerType === "mouse" && e.button !== 0) return
-                    e.currentTarget.setPointerCapture?.(e.pointerId)
-                    setCompareWarmed(true)
-                    setHoldingAB(true)
-                  }}
-                  onPointerUp={(e) => {
-                    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                      e.currentTarget.releasePointerCapture(e.pointerId)
-                    }
-                    setHoldingAB(false)
-                  }}
-                  onPointerCancel={() => setHoldingAB(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === " " || e.key === "Enter") {
-                      e.preventDefault()
+                <Tooltip content={t("workbench.monitor.compareHoldHint")} side="bottom" delay={250}>
+                  <button
+                    type="button"
+                    data-slot="ab-hold-button"
+                    onPointerDown={(e) => {
+                      if (e.pointerType === "mouse" && e.button !== 0) return
+                      e.currentTarget.setPointerCapture?.(e.pointerId)
+                      setCompareWarmed(true)
                       setHoldingAB(true)
-                    }
-                  }}
-                  onKeyUp={(e) => {
-                    if (e.key === " " || e.key === "Enter") setHoldingAB(false)
-                  }}
-                  onBlur={() => setHoldingAB(false)}
-                  className={cn(
-                    "flex h-full cursor-pointer items-center gap-1.5 px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                    holdingAB
-                      ? "bg-foreground text-background"
-                      : "text-foreground hover:bg-accent",
-                  )}
-                >
-                  <span>
-                    {previousCut.versionNumber != null
-                      ? t("workbench.monitor.compareHoldVersion", { version: previousCut.versionNumber })
-                      : t("workbench.monitor.compareHoldGeneric")}
-                  </span>
-                  <kbd className="wb-micro-badge hidden opacity-60 sm:inline">B</kbd>
-                </button>
+                    }}
+                    onPointerUp={(e) => {
+                      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId)
+                      }
+                      setHoldingAB(false)
+                    }}
+                    onPointerCancel={() => setHoldingAB(false)}
+                    onKeyDown={(e) => {
+                      if (e.key === " " || e.key === "Enter") {
+                        e.preventDefault()
+                        setHoldingAB(true)
+                      }
+                    }}
+                    onKeyUp={(e) => {
+                      if (e.key === " " || e.key === "Enter") setHoldingAB(false)
+                    }}
+                    onBlur={() => setHoldingAB(false)}
+                    className={cn(
+                      "flex h-full cursor-pointer items-center gap-1.5 px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                      holdingAB
+                        ? "bg-foreground text-background"
+                        : "text-foreground hover:bg-accent",
+                    )}
+                  >
+                    <span>
+                      {previousCut.versionNumber != null
+                        ? t("workbench.monitor.compareHoldVersion", { version: previousCut.versionNumber })
+                        : t("workbench.monitor.compareHoldGeneric")}
+                    </span>
+                    <kbd className="wb-micro-badge hidden opacity-60 sm:inline">B</kbd>
+                  </button>
+                </Tooltip>
                 <span aria-hidden="true" className="h-3.5 w-px bg-border-subtle" />
-                <button
-                  type="button"
-                  data-slot="ab-wipe-toggle"
-                  aria-pressed={splitWipeActive}
-                  title={t("workbench.monitor.compareSplitHint")}
-                  onClick={() => {
-                    setCompareWarmed(true)
-                    setSplitWipeActive((v) => !v)
-                  }}
-                  className={cn(
-                    "flex h-full cursor-pointer items-center px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                    splitWipeActive
-                      ? "bg-foreground text-background"
-                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                  )}
-                >
-                  {t("workbench.monitor.compareSplitToggle")}
-                </button>
+                <Tooltip content={t("workbench.monitor.compareSplitHint")} side="bottom" delay={250}>
+                  <button
+                    type="button"
+                    data-slot="ab-wipe-toggle"
+                    aria-pressed={splitWipeActive}
+                    onClick={() => {
+                      setCompareWarmed(true)
+                      setSplitWipeActive((v) => !v)
+                    }}
+                    className={cn(
+                      "flex h-full cursor-pointer items-center px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                      splitWipeActive
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                  >
+                    {t("workbench.monitor.compareSplitToggle")}
+                  </button>
+                </Tooltip>
               </div>
             ) : null}
             {versionId ? (
@@ -1913,25 +2037,32 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
             ) : null}
             {videoUrl ? (
               <>
-                <a
-                  href={videoUrl}
-                  download
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={t("workbench.player.download")}
-                  title={t("workbench.player.download")}
-                  className="ui-icbc"
-                  data-size="sm"
-                  data-variant="ghost"
-                >
-                  <Download className="size-3.5" />
-                </a>
+                <Tooltip content={t("workbench.player.download")} side="bottom" delay={250}>
+                  <a
+                    href={videoUrl}
+                    download
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={t("workbench.player.download")}
+                    className="ui-icbc"
+                    data-size="sm"
+                    data-variant="ghost"
+                  >
+                    <Download className="size-3.5" />
+                  </a>
+                </Tooltip>
                 <OutputShareAction
                   key={outputId}
                   outputId={outputId}
                   videoUrl={videoUrl}
                   compact
                 />
+                {isDesktop && outputId && workbench?.project.id ? (
+                  <SendToOpsAction
+                    projectId={workbench.project.id}
+                    outputId={outputId}
+                  />
+                ) : null}
               </>
             ) : null}
           </div>
@@ -1970,9 +2101,9 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
           </div>
 
           <AnimatePresence initial={false}>
-            {useStudioConsole && showScriptColumn ? (
+            {useStudioConsole && showRightColumn ? (
               <motion.aside
-                key="studio-human-script"
+                key={showScriptColumn ? "studio-human-script" : "studio-visual-beats"}
                 initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, width: 0 }}
                 animate={{ opacity: 1, width: studioScriptWidth }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, width: 0 }}
@@ -1983,22 +2114,35 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                 }
                 className="order-2 flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-subtle"
               >
-                <HumanScriptPanel
-                  data={semanticTimeline}
-                  loading={storyboardLoading && !activeStoryboard}
-                  currentSeconds={currentTime}
-                  playing={isPlaying}
-                  selectedRange={selectedTimelineRange}
-                  onSelectedRangeChange={setSelectedTimelineRange}
-                  onHoverSpanChange={setHoveredScriptSpan}
-                  onSeek={timelineSeek}
-                  onPause={timelinePause}
-                  onOpenAnnotation={handleOpenTimelineAnnotation}
-                  pins={directorPins}
-                  focusedPinKey={focusedPinKey}
-                  onFocusPin={handleFocusPin}
-                  tourId="workbench-expanded-script"
-                />
+                {showScriptColumn ? (
+                  <HumanScriptPanel
+                    data={semanticTimeline}
+                    loading={storyboardLoading && !activeStoryboard}
+                    currentSeconds={currentTime}
+                    playing={isPlaying}
+                    inspectSecondsOverride={hoveredHorizonSeconds}
+                    selectedRange={selectedTimelineRange}
+                    onSelectedRangeChange={setSelectedTimelineRange}
+                    onHoverSpanChange={setHoveredScriptSpan}
+                    onSeek={timelineSeek}
+                    onPause={timelinePause}
+                    onOpenAnnotation={handleOpenTimelineAnnotation}
+                    pins={directorPins}
+                    focusedPinKey={focusedPinKey}
+                    onFocusPin={handleFocusPin}
+                    tourId="workbench-expanded-script"
+                  />
+                ) : (
+                  <VisualBeatSheetPanel
+                    data={semanticTimeline}
+                    inspectSeconds={hoveredHorizonSeconds ?? currentTime}
+                    onSeek={timelineSeek}
+                    onPause={timelinePause}
+                    onHoverSpanChange={setHoveredScriptSpan}
+                    onOpenAnnotation={handleOpenTimelineAnnotation}
+                    onCollapse={() => setVisualBeatsOpen(false)}
+                  />
+                )}
               </motion.aside>
             ) : null}
           </AnimatePresence>
@@ -2035,7 +2179,10 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                   sceneThumbs={filmstrip.sceneThumbs}
                   stripFrames={filmstrip.stripFrames}
                   hoverThumb={filmstrip.hoverThumb}
-                  onHoverSecondsChange={filmstrip.requestHoverFrame}
+                  onHoverSecondsChange={(sec) => {
+                    setHoveredHorizonSeconds(sec)
+                    filmstrip.requestHoverFrame(sec)
+                  }}
                   isPortrait={isPortrait}
                   selectedRange={selectedTimelineRange}
                   onSelectedRangeChange={setSelectedTimelineRange}
@@ -2070,6 +2217,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                     onToggleAnnotate: () => transportRef.current?.toggleAnnotate?.(),
                     timelineTourId: "workbench-timeline-expand",
                     onToggleTimeline: () => setTimelineExpanded(!timelineExpanded),
+                    showBeatSheetButton: !showScriptColumn && semanticTimeline.directorBeats.length > 0 && !visualBeatsOpen,
+                    onShowBeatSheet: () => setVisualBeatsOpen(true),
                   }}
                   onResizePointerDown={handleUpperResizePointerDown}
                   tourId="workbench-expanded-rhythm"
@@ -2116,7 +2265,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
             }
           }}
           onSendDirect={
-            sendChatMessage
+            citeAndSendMention || sendChatMessage
               ? (note) => {
                   if (handleSendTimelineTargetDirect(pendingTimelineNote.target, note)) {
                     setPendingTimelineNote(null)
@@ -2129,6 +2278,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
           onCancel={() => {
             setPendingTimelineNote(null)
             setPreviewingRange(false)
+            setSelectedTimelineRange(null)
           }}
         />
       ) : null}
@@ -2441,7 +2591,7 @@ function FrameArtifactView({
   title?: string
 }) {
   const { t } = useTranslation()
-  const { projectId, citeMention, sendChatMessage } = useWorkbench()
+  const { projectId, citeMention, sendChatMessage, citeAndSendMention } = useWorkbench()
   const imgRef = useRef<HTMLImageElement>(null)
   const frameContainerRef = useRef<HTMLDivElement>(null)
   const [url, setUrl] = useState<string | null>(null)
@@ -2449,6 +2599,7 @@ function FrameArtifactView({
   const [annotating, setAnnotating] = useState(false)
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
   const [draggingRegion, setDraggingRegion] = useState(false)
+  const [frameHovered, setFrameHovered] = useState(false)
   const label = title?.trim() || t("mentions.types.proposal_frame")
 
   useEffect(() => {
@@ -2500,15 +2651,15 @@ function FrameArtifactView({
 
   const handleCiteRegion = useCallback(
     (selected: MediaRegionSelection, note?: string) => {
-      const ok = citeMention(
-        {
-          type: "proposal_frame",
-          id: snapshotId,
-          label: `${label} · ${formatRegionPixelTag(selected)}`,
-          region: selected,
-        },
-        note,
-      )
+      const mention: ChatMention = {
+        type: "proposal_frame",
+        id: snapshotId,
+        label: `${label} · ${formatRegionPixelTag(selected)}`,
+        region: selected,
+      }
+      const thumbUrl = captureRegionThumbUrl(imgRef.current, selected.normalizedRect)
+      registerMentionMeta(mention, { kind: "region", thumbUrl: thumbUrl ?? null })
+      const ok = citeMention(mention, note)
       if (ok) toast.success(t("workbench.inspector.regionCited"))
     },
     [citeMention, label, snapshotId, t],
@@ -2516,16 +2667,19 @@ function FrameArtifactView({
 
   const handleSendRegionDirect = useCallback(
     (selected: MediaRegionSelection, note: string) => {
-      if (!sendChatMessage) return
       const mention: ChatMention = {
         type: "proposal_frame",
         id: snapshotId,
         label: `${label} · ${formatRegionPixelTag(selected)}`,
         region: selected,
       }
-      sendChatMessage(`@${mention.label} ${note}`, [mention])
+      if (citeAndSendMention) {
+        citeAndSendMention(mention, note)
+      } else {
+        sendChatMessage?.(`@${mention.label} ${note}`, [mention])
+      }
     },
-    [label, sendChatMessage, snapshotId],
+    [citeAndSendMention, label, sendChatMessage, snapshotId],
   )
 
   return (
@@ -2585,7 +2739,14 @@ function FrameArtifactView({
             text={label}
           />
         ) : url ? (
-          <div ref={frameContainerRef} className="relative flex max-h-full max-w-full items-center justify-center">
+          <div
+            ref={frameContainerRef}
+            onPointerEnter={(e) => {
+              if (e.pointerType !== "touch") setFrameHovered(true)
+            }}
+            onPointerLeave={() => setFrameHovered(false)}
+            className="relative flex max-h-full max-w-full items-center justify-center"
+          >
             <div className="relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-lg border border-subtle bg-muted">
               <img
                 ref={imgRef}
@@ -2620,14 +2781,14 @@ function FrameArtifactView({
                 key={`${region.sourceRect.x}:${region.sourceRect.y}:${region.sourceRect.width}`}
                 anchor={region.normalizedRect}
                 anchorContainerRef={frameContainerRef}
-                metaLabel={`${Math.round(region.sourceRect.width)}×${Math.round(region.sourceRect.height)}`}
+                metaLabel={`${label} · ${t("workbench.player.regionLabel")}`}
                 onAddToComposer={(note) => {
                   handleCiteRegion(region, note || undefined)
                   setRegion(null)
                   setAnnotating(false)
                 }}
                 onSendDirect={
-                  sendChatMessage
+                  citeAndSendMention || sendChatMessage
                     ? (note) => {
                         handleSendRegionDirect(region, note)
                         setRegion(null)
@@ -2645,9 +2806,9 @@ function FrameArtifactView({
         ) : (
           <Spinner size={24} label={t("common.loading")} />
         )}
-        {url && annotating && !region ? (
+        {url ? (
           <AnnotateHintPill
-            visible={!draggingRegion}
+            visible={!frameHovered && !region && !draggingRegion}
             label={t("chat.outputViewer.annotateHint")}
           />
         ) : null}

@@ -486,6 +486,28 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             )
     if creative_state and creative_state.director_ledger:
         context["director_ledger"] = creative_state.director_ledger.model_dump(mode="json", exclude_none=True)
+    # Surface full L1/L2 recipe when the user selected a curated visual look (or ledger pinned one).
+    selected_look_id = (
+        creative_state.director_ledger.look_id
+        if creative_state and creative_state.director_ledger and creative_state.director_ledger.look_id
+        else None
+    )
+    if selected_look_id is None:
+        qa_sources = []
+        if review_for_scope := facts.get("creative_review"):
+            for entry in getattr(review_for_scope, "user_history", None) or ():
+                if isinstance(entry, dict):
+                    qa_sources.extend(entry.get("qa") or ())
+        for pair in reversed(qa_sources):
+            if isinstance(pair, dict) and not pair.get("muted") and pair.get("look_id"):
+                selected_look_id = str(pair["look_id"]).strip()
+                break
+    if selected_look_id:
+        from app.catalog.visual_looks import format_look_context_payload, get_visual_look
+
+        selected_look = get_visual_look(selected_look_id)
+        if selected_look is not None:
+            context["selected_visual_look"] = format_look_context_payload(selected_look)
     # Keep the live plan after the potentially long script and director ledger.
     if (current_steps := facts.get("current_steps")) and not context["delivery_completed"]:
         resumed = facts.get("resumed_from_interrupted")
@@ -538,6 +560,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                     "director_ledger": {
                         "rhythm_axis": ledger_obj.rhythm_axis,
                         "style_anchor": ledger_obj.style_anchor,
+                        **({"look_id": ledger_obj.look_id} if ledger_obj.look_id else {}),
                         "scene_count": len(ledger_obj.scene_material_plan),
                         "staging_modes": [
                             s.staging_mode

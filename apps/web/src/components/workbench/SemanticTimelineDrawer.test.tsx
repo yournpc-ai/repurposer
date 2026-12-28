@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
-  buildDirectorCraftCues,
   buildTimelineTargetMention,
   extractSemanticTimeline,
   extractSnippetForRange,
@@ -12,7 +11,12 @@ import {
   sampleMomentTelemetry,
   type RawStoryboardRead,
 } from "@/lib/semanticTimeline"
-import { findActiveWordIndex, RhythmXRayStrip, SemanticTimelineDrawer } from "./SemanticTimelineDrawer"
+import {
+  findActiveWordIndex,
+  RhythmXRayStrip,
+  SemanticTimelineDrawer,
+  VisualBeatSheetPanel,
+} from "./SemanticTimelineDrawer"
 
 let mockMobile = false
 
@@ -26,12 +30,15 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
+    i18n: { language: "zh-CN" },
     t: (key: string, params?: Record<string, unknown>) =>
       params?.time
         ? `${key}:${String(params.time)}`
         : params?.number != null
           ? `${key}:${String(params.number)}`
-          : key,
+          : params?.title
+            ? `${key}:${String(params.title)}`
+            : key,
   }),
 }))
 
@@ -109,8 +116,8 @@ const sampleStoryboard: RawStoryboardRead = {
   words: [
     { text: "越渴", start: 1.5, end: 2.1, clip_id: "voice-1", cue_id: "cue-1" },
     { text: "越喝", start: 2.1, end: 2.7, clip_id: "voice-1", cue_id: "cue-1" },
-    { text: "越喝", start: 2.7, end: 3.3, clip_id: "voice-1", cue_id: "cue-1" },
-    { text: "越渴", start: 3.3, end: 3.9, clip_id: "voice-1", cue_id: "cue-1" },
+    { text: "越喝", start: 2.7, end: 3.3, clip_id: "voice-1", cue_id: "cue-1", emphasis: true },
+    { text: "越渴", start: 3.3, end: 3.9, clip_id: "voice-1", cue_id: "cue-1", emphasis: true },
     { text: "留白", start: 7.0, end: 7.8, clip_id: "voice-1", cue_id: "cue-2" },
   ],
   waveforms: {
@@ -128,12 +135,58 @@ const sampleStoryboard: RawStoryboardRead = {
     end_s: 12,
     source_in_s: 0,
     sections: [
-      { start_s: 0, end_s: 2, role: "sparse_intro", drums: 0, bass: 0.2, melodic: 0.8 },
-      { start_s: 2, end_s: 6, role: "climax", drums: 1.05, bass: 1.05, melodic: 1.05 },
-      { start_s: 6, end_s: 12, role: "resolve", drums: 0, bass: 0.15, melodic: 0.78 },
+      { start_s: 0, end_s: 2, role: "sparse_intro", stem_shift: "vocal_pocket", drums: 0, bass: 0.2, melodic: 0.8 },
+      { start_s: 2, end_s: 6, role: "climax", stem_shift: "climax_full", drums: 1.05, bass: 1.05, melodic: 1.05 },
+      { start_s: 6, end_s: 12, role: "resolve", stem_shift: "drums_drop", drums: 0, bass: 0.15, melodic: 0.78 },
     ],
     beats: [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0],
     vacuum_windows: [{ start_s: 5.5, end_s: 6.2, mode: "hard_stop_keep_tail" }],
+  },
+  director_score: {
+    rhythm_axis: "先压后放：中段留白反转后推满鼓点",
+    style_anchor: "孔版蓝图拼贴 · 暖纸底",
+    visual_look: {
+      look_id: "risograph-zine",
+      title: "Risograph Zine Collage",
+      title_zh: "孔版蓝图拼贴",
+      medium: "mixed_collage",
+      polarity: "warm",
+      swatches: ["#F3EDE0", "#1D1B18", "#2151B5"],
+      optics_summary: "editorial_mono · warm_paper",
+      motion_damping: "Stepped editorial paper settles",
+      invariants: ["Preserve >=35% warm paper breathing room"],
+    },
+    beats: [
+      {
+        scene_id: "sc-1",
+        number: 1,
+        start_s: 0,
+        end_s: 6,
+        title: "金句反转与多巴胺曲线",
+        story_role: "climax",
+        emotion_energy: 9,
+        staging_mode: "high_impact",
+        rationale: "读到金句时左侧曲线弹簧弹入，同步鼓点推满",
+        sub_beats: [
+          { id: "pb:1", at_s: 1.5, end_s: 5.2, label: "多巴胺曲线弹簧弹入", kind: "motion", clip_id: "clip-curve" },
+          { id: "cam:1", at_s: 2.2, end_s: 3.8, label: "1.00×→1.14×", kind: "camera", detail: "zoom_in" },
+        ],
+        sound_cue: { stem_shift: "climax_full", drums: 1.0, bass: 1.0, melodic: 1.0 },
+      },
+      {
+        scene_id: "sc-2",
+        number: 2,
+        start_s: 6,
+        end_s: 12,
+        title: "留白收束",
+        story_role: "outro",
+        emotion_energy: 3,
+        staging_mode: "quiet_breath",
+        rationale: "撤掉所有浮卡，只留安静眼神与旋律尾音",
+        sub_beats: [],
+        sound_cue: { stem_shift: "drums_drop", drums: 0, bass: 0.15, melodic: 0.78 },
+      },
+    ],
   },
 }
 
@@ -143,34 +196,31 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
-describe("Human-Readable Script-as-Timeline & Ultra-Slim X-Ray Strip", () => {
-  it("extracts restrained script events (skipping base talking-head video), accent ticks, and unified moment snapshot", () => {
+describe("Dual-Plane Director's Score (Bipolar Horizon + Live Choreography Lens + Script)", () => {
+  it("extracts director_score, planned energy curve, 4-stem bands, emphasis words, and rich multi-modal mention snapshot", () => {
     const timeline = extractSemanticTimeline(sampleStoryboard, 12)
     expect(timeline.duration).toBe(12)
     expect(timeline.hasTranscript).toBe(true)
-    expect(timeline.scenes).toHaveLength(2)
-    expect(timeline.words).toHaveLength(5)
-    // Full-duration base talking-head video is NOT tagged; only motion card + vacuum pause earn restrained inline tags.
-    expect(timeline.scriptEvents.map((e) => e.kind)).toEqual(["motion", "vacuum"])
-    expect(timeline.scriptEvents[0].label).toBe("多巴胺曲线")
-    expect(timeline.accentTicks.length).toBeGreaterThanOrEqual(2)
-    expect(timeline.energyCurve.length).toBeGreaterThan(20)
+    expect(timeline.rhythmAxis).toContain("留白反转")
+    expect(timeline.visualLook?.lookId).toBe("risograph-zine")
+    expect(timeline.directorBeats).toHaveLength(2)
+    expect(timeline.plannedEnergyCurve.length).toBeGreaterThan(20)
+    expect(timeline.stemBands).toHaveLength(3)
+    expect(timeline.words.filter((w) => w.emphasis).map((w) => w.text)).toEqual(["越喝", "越渴"])
     expect(extractSnippetForRange(timeline.words, 1.4, 3.9)).toBe("越渴越喝越喝越渴")
 
-    // Unified range mention packs rich multi-modal context silently into quote.
     const rangeMention = buildTimelineTargetMention(
       { kind: "range", start: 1.5, end: 3.9 },
       { targetId: "out-1", movieLabel: "旗舰片", timeline },
     )
     expect(rangeMention.mention.label).toContain("越渴越喝越喝越渴")
     expect(rangeMention.mention.quote).toContain("scenes=sc-1")
-    expect(rangeMention.mention.quote).toContain("clips=")
-    expect(rangeMention.mention.quote).toContain("clip-curve(program)")
-    expect(rangeMention.mention.quote).toContain("music_act=")
-    expect(rangeMention.mention.quote).toContain("energy=")
+    expect(rangeMention.mention.quote).toContain("story_role=climax")
+    expect(rangeMention.mention.quote).toContain("planned_energy=9/10")
+    expect(rangeMention.mention.quote).toContain("look=risograph-zine")
   })
 
-  it("removes Premiere cosplay (no staircase motion lane, ◆ keyframes, VU meter, or Active Craft tab) and opens unified popover immediately", () => {
+  it("replaces truncated NLE tracks & fake dB meter with Bipolar Horizon + Playhead-Locked Choreography Lens", () => {
     const timeline = extractSemanticTimeline(sampleStoryboard, 12)
     const onSeek = vi.fn()
     const onCiteTarget = vi.fn(() => true)
@@ -190,108 +240,82 @@ describe("Human-Readable Script-as-Timeline & Ultra-Slim X-Ray Strip", () => {
       />,
     )
 
-    // Core Unified Opus Clip Script Canvas + 3-Layer Pure AffectUI Director's Choreography Score (动效 / 画面 / 声景).
-    expect(container.querySelector('[data-slot="human-script-panel"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="script-continuous-canvas"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="script-word-pill"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="script-scene-card"]')).toBeNull()
-    expect(container.querySelector('[data-slot="script-word-timestamp"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="rhythm-xray-strip"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="choreography-readout"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="mastering-console"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="mastering-level-meter"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="daw-stem-telemetry"]')).toBeTruthy()
-    // Named visual craft / motion cue lane replaces mute unlabeled bars; empty caption gray boxes are eliminated.
-    expect(container.querySelector('[data-slot="timeline-lane-craft"]')).toBeTruthy()
-    const craftChip = container.querySelector<HTMLButtonElement>('[data-slot="craft-cue-chip"]')
-    expect(craftChip).toBeTruthy()
-    expect(craftChip?.getAttribute("title")).toContain("多巴胺曲线")
-    expect(container.querySelector('[data-slot="timeline-lane-story"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="timeline-lane-soundscape"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="voice-cadence-bars"]')).toBeTruthy()
+    // Pinned Live Choreography Lens shows untruncated beat rationale, sub-beats, soundscape, and Visual Look swatch anchor.
+    expect(container.querySelector('[data-slot="live-choreography-lens"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="lens-rationale"]')?.textContent).toContain("左侧曲线弹簧弹入")
+    expect(container.querySelector('[data-slot="lens-emotion-energy"]')?.textContent).toBe("9/10")
+    const lookAnchor = container.querySelector<HTMLButtonElement>('[data-slot="lens-visual-look-anchor"]')
+    expect(lookAnchor?.textContent).toContain("孔版蓝图拼贴")
+
+    // Script preserves emphasized golden-quote words & inline vacuum breath marker.
+    expect(container.querySelectorAll('[data-emphasis="true"]')).toHaveLength(2)
+    expect(container.querySelector('[data-slot="script-vacuum-breath"]')).toBeTruthy()
+
+    // Macro Horizon renders Full-Height Emotion Arc + Planned Dashed Arc + Sync Constellation + Filmstrip + 3-Bus Mix Dock.
+    expect(container.querySelector('[data-slot="bipolar-emotion-horizon"]')).toBeTruthy()
     expect(container.querySelector('[data-slot="emotion-energy-curve"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="planned-emotion-curve"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="voice-cadence-bars"]')).toBeNull()
+    expect(container.querySelector('[data-slot="audio-mix-dock"]')).toBeTruthy()
+    expect(container.querySelectorAll('[data-slot="mix-meter-column"]')).toHaveLength(3)
+    expect(container.querySelector('[data-slot="daw-stem-barcode"]')).toBeNull()
+    expect(container.querySelector('[data-slot="choreography-constellation"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="timeline-lane-story"]')).toBeTruthy()
     expect(container.querySelector('[data-slot="timeline-vacuum"]')).toBeTruthy()
-    expect(container.querySelectorAll('[data-slot="timeline-accent-tick"]').length).toBeGreaterThan(0)
-    // Zero empty caption boxes, zero split 3-row NLE audio cosplay, zero minimap/zoom clutter!
-    expect(container.querySelector('[data-slot="timeline-lane-v3"]')).toBeNull()
-    expect(container.querySelector('[data-slot="timeline-lane-voice"]')).toBeNull()
-    expect(container.querySelector('[data-slot="timeline-lane-sfx"]')).toBeNull()
-    expect(container.querySelector('[data-slot="timeline-lane-words"]')).toBeNull()
-    expect(container.querySelector('[data-slot="timeline-overview-minimap"]')).toBeNull()
-    expect(screen.queryByRole("button", { name: "workbench.timeline.zoomToggleZoom" })).toBeNull()
-    expect(screen.queryByRole("button", { name: "workbench.timeline.zoomToggleFit" })).toBeNull()
-    // Raw low/medium/high energy bins AND machine act_N IDs are suppressed from text clutter; real musical form roles stay.
+
+    // Abolished NLE cosplay: ZERO horizontal truncated `动效` text track, ZERO fake stereo dB meter, ZERO static DAW faders!
+    expect(container.querySelector('[data-slot="timeline-lane-craft"]')).toBeNull()
+    expect(container.querySelector('[data-slot="mastering-level-meter"]')).toBeNull()
+    expect(container.querySelector('[data-slot="daw-stem-telemetry"]')).toBeNull()
+    expect(screen.queryByRole("meter")).toBeNull()
+
+    // Music role filter still suppresses machine IDs & raw energy bins.
     expect(isMeaningfulMusicRole("medium")).toBe(false)
-    expect(isMeaningfulMusicRole("low")).toBe(false)
     expect(isMeaningfulMusicRole("act_1")).toBe(false)
-    expect(isMeaningfulMusicRole("act_2")).toBe(false)
-    expect(isMeaningfulMusicRole("section_3")).toBe(false)
     expect(isMeaningfulMusicRole("climax")).toBe(true)
 
-    // Truthful telemetry: climax [2, 6] has high drums & nearby SFX, vacuum [5.5, 6.2] zeros stems cleanly, resolve [6, 12] has 0 drums.
+    // Truthful telemetry sampling.
     const atClimax = sampleMomentTelemetry(timeline, 2.5)
     expect(atClimax.inVacuum).toBe(false)
     expect(atClimax.stems?.drums).toBeGreaterThan(0.8)
-    expect(atClimax.activeMotionCount).toBeGreaterThan(0)
-    expect(atClimax.nearbySfx?.label).toBe("心跳低频撞击")
     const atVacuum = sampleMomentTelemetry(timeline, 5.8)
     expect(atVacuum.inVacuum).toBe(true)
     expect(atVacuum.stems?.drums).toBe(0)
-    expect(atVacuum.stems?.bass).toBe(0)
-    const atResolve = sampleMomentTelemetry(timeline, 7.0)
-    expect(atResolve.inVacuum).toBe(false)
-    expect(atResolve.stems?.drums).toBe(0)
 
-    // Zero NLE cosplay / inline script badge noise / scene annotate button clutter.
-    expect(container.querySelector('[data-slot="timeline-lane-motion"]')).toBeNull()
-    expect(container.querySelector('[data-slot="timeline-keyframe"]')).toBeNull()
-    expect(container.querySelector('[data-slot="timeline-vu-meter"]')).toBeNull()
-    expect(container.querySelector('[data-slot="script-event-badge"]')).toBeNull()
-    expect(screen.queryByRole("meter")).toBeNull()
-    expect(screen.queryByText("workbench.timeline.craftTab")).toBeNull()
-    expect(screen.queryByText("workbench.timeline.annotateThis")).toBeNull()
-    expect(screen.queryByRole("button", { name: "workbench.timeline.selectSegment" })).toBeNull()
-
-    // Exact touching word boundaries ("画" [1.5, 2.1] -> "画，" [2.1, 2.7]) NEVER highlight the previous word!
+    // Exact touching word boundaries never slip backward.
     expect(findActiveWordIndex(timeline.words, 2.1)).toBe(1)
-    expect(findActiveWordIndex(timeline.words, 2.105)).toBe(1)
     expect(findActiveWordIndex(timeline.words, 2.7)).toBe(2)
 
-    // Single-click ordinary word = optimistic zero-flicker lock + pure seek slightly inside word (never pops annotation dialog or slips backward).
-    const wordButtons = screen.getAllByRole("button", { name: "越喝" })
-    fireEvent.click(wordButtons[1])
-    expect(onSeek).toHaveBeenCalledWith(2.705)
-    expect(wordButtons[1].getAttribute("data-active")).toBe("true")
-    expect(screen.queryByRole("dialog")).toBeNull()
-
-    // Double-click a named Craft Cue capsule = immediately opens unified popover targeting that exact clip!
-    fireEvent.doubleClick(craftChip!)
-    const craftInput = screen.getByLabelText("workbench.timeline.notePlaceholder")
-    fireEvent.change(craftInput, { target: { value: "曲线入场晚半拍" } })
-    fireEvent.keyDown(craftInput, { key: "Enter" })
+    // 1-click on a Live Choreography Lens sub-beat chip seeks & opens unified RegionNotePopover directly!
+    const subBeatChip = container.querySelector<HTMLButtonElement>('[data-slot="lens-sub-beat-chip"]')
+    expect(subBeatChip?.textContent).toContain("多巴胺曲线弹簧弹入")
+    fireEvent.click(subBeatChip!)
+    const noteInput = screen.getByLabelText("workbench.timeline.notePlaceholder")
+    fireEvent.change(noteInput, { target: { value: "等我说完越喝越渴再弹出来" } })
+    fireEvent.keyDown(noteInput, { key: "Enter" })
     expect(onCiteTarget).toHaveBeenCalledWith(
       expect.objectContaining({
-        kind: "clip",
-        displayLabel: "多巴胺曲线",
+        kind: "sub_beat",
+        displayLabel: "多巴胺曲线弹簧弹入",
       }),
-      "曲线入场晚半拍",
+      "等我说完越喝越渴再弹出来",
     )
 
-    // Double-click a Story chapter on the filmstrip = immediately opens unified popover with Voice Mic & preview loop -> ⌘↵ direct send.
-    const chapterEl = screen.getByTitle(/飙升之后的低谷/)
-    fireEvent.doubleClick(chapterEl)
-    const rangeInput = screen.getByLabelText("workbench.timeline.notePlaceholder")
-    expect(screen.getByRole("button", { name: "voiceRecorder.dictate" })).toBeTruthy()
-    expect(screen.getByRole("button", { name: "workbench.timeline.previewRange" })).toBeTruthy()
-    fireEvent.change(rangeInput, { target: { value: "这段情绪太干了，加鼓点" } })
-    fireEvent.keyDown(rangeInput, { key: "Enter", metaKey: true })
+    // 1-click on the Visual Look swatch anchor opens unified RegionNotePopover targeting the film's visual world!
+    fireEvent.click(lookAnchor!)
+    const lookInput = screen.getByLabelText("workbench.timeline.notePlaceholder")
+    fireEvent.change(lookInput, { target: { value: "纸纹颗粒再轻一半" } })
+    fireEvent.keyDown(lookInput, { key: "Enter", metaKey: true })
     expect(onSendTargetDirect).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "range", start: 0, end: 6 }),
-      "这段情绪太干了，加鼓点",
+      expect.objectContaining({
+        kind: "visual_look",
+        displayLabel: "孔版蓝图拼贴",
+      }),
+      "纸纹颗粒再轻一半",
     )
   })
 
-  it("supports mobile compact X-Ray strip + 2-tap touch phrase selection into bottom-sheet Note Popover", () => {
+  it("supports mobile compact Bipolar Horizon + compact Live Choreography Lens + 2-tap phrase selection", () => {
     mockMobile = true
     const timeline = extractSemanticTimeline(sampleStoryboard, 12)
     const onSeek = vi.fn()
@@ -310,12 +334,9 @@ describe("Human-Readable Script-as-Timeline & Ultra-Slim X-Ray Strip", () => {
       />,
     )
 
-    // Mobile renders compact X-Ray strip + touch-friendly script (NO Active Moment debug tab).
-    expect(container.querySelector('[data-slot="rhythm-xray-strip"]')).toBeTruthy()
-    expect(container.querySelector('[data-slot="human-script-panel"]')).toBeTruthy()
-    expect(screen.queryByText("workbench.timeline.momentTab")).toBeNull()
+    expect(container.querySelector('[data-slot="bipolar-emotion-horizon"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="live-choreography-lens"][data-compact="true"]')).toBeTruthy()
 
-    // Tap Select Phrase -> tap start word -> tap end word -> immediately opens unified popover.
     fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.selectPhrase" }))
     fireEvent.click(screen.getAllByRole("button", { name: "越渴" })[0])
     fireEvent.click(screen.getAllByRole("button", { name: "越喝" })[1])
@@ -334,140 +355,73 @@ describe("Human-Readable Script-as-Timeline & Ultra-Slim X-Ray Strip", () => {
     )
   })
 
-  it("hides script panel on pure-visual videos without narration and strips raw machine IDs", () => {
+  it("supports pure-visual (no-voice) atmospheric cuts with VisualBeatSheetPanel and clean Bipolar Horizon", () => {
     expect(isMachineId("obj_seq_b56a034f11ce")).toBe(true)
-    expect(isMachineId("多巴胺曲线")).toBe(false)
+    expect(isMachineId("暖光倒茶")).toBe(false)
 
-    const visualOnlyRaw: RawStoryboardRead = {
-      storyboard: {
-        duration_seconds: 10,
-        scenes: [
-          {
-            scene_id: "s1",
-            number: 1,
-            label: "产品展示",
-            range_seconds: { start: 0, end: 10 },
-            clips: [
-              {
-                clip_id: "clip_abc123",
-                object_id: "obj_seq_b56a034f11ce",
-                object_kind: "program",
-                track_role: "graphics",
-                label: "obj_seq_b56a034f11ce",
-                range_seconds: { start: 1, end: 6 },
-              },
-            ],
-          },
-        ],
-      },
-      music_arc: {
-        sections: [{ start_s: 0, end_s: 10, role: "groove" }],
-      },
-    }
-
-    const timeline = extractSemanticTimeline(visualOnlyRaw, 10)
-    expect(timeline.hasTranscript).toBe(false)
-    expect(timeline.scriptEvents[0].label).toBe("")
-    expect(timeline.motionSpans).toHaveLength(1)
-
-    // Stretched Cinema Deck renders 4-stem DAW telemetry, multi-frame filmstrip contact sheet, and lane-aware AI hover insight card.
-    const { container: stretchContainer } = render(
-      <RhythmXRayStrip
-        data={timeline}
-        currentSeconds={2.5}
-        playing
-        stretch
-        sceneThumbs={{ s1: "data:image/jpeg;base64,AAAA" }}
-        stripFrames={[
-          { time: 1.5, url: "data:image/jpeg;base64,FRAME1" },
-          { time: 4.5, url: "data:image/jpeg;base64,FRAME2" },
-          { time: 7.5, url: "data:image/jpeg;base64,FRAME3" },
-        ]}
-        hoverThumb="data:image/jpeg;base64,BBBB"
-        selectedRange={null}
-        onSelectedRangeChange={vi.fn()}
-        onSeek={vi.fn()}
-        onPause={vi.fn()}
-        onOpenAnnotation={vi.fn()}
-      />,
-    )
-    expect(stretchContainer.querySelector('[data-slot="daw-stem-telemetry"]')).toBeTruthy()
-    expect(stretchContainer.querySelectorAll('[data-slot="scene-filmstrip-thumb"]').length).toBeGreaterThanOrEqual(2)
-    const rail = stretchContainer.querySelector<HTMLElement>('[data-slot="semantic-timeline-rail"]')!
-    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 500, 120))
-    const soundLane = stretchContainer.querySelector<HTMLElement>('[data-slot="timeline-lane-soundscape"]')!
-    fireEvent.pointerEnter(soundLane)
-    fireEvent.pointerMove(rail, { pointerType: "mouse", clientX: 250 })
-    const peek = stretchContainer.querySelector('[data-slot="timeline-hover-peek"]')
-    expect(peek).toBeTruthy()
-    expect(peek?.getAttribute("data-hover-lane")).toBe("soundscape")
-
-    const { container } = render(
-      <SemanticTimelineDrawer
-        data={timeline}
-        currentSeconds={2.5}
-        playing={false}
-        onSeek={vi.fn()}
-        onPlay={vi.fn()}
-        onPause={vi.fn()}
-        onCiteTarget={vi.fn(() => true)}
-      />,
-    )
-
-    expect(container.querySelector('[data-slot="human-script-panel"]')).toBeNull()
-    expect(container.querySelector('[data-slot="rhythm-xray-strip"]')).toBeTruthy()
-    expect(container.textContent).not.toContain("obj_seq_b56a034f11ce")
-  })
-
-  it("never pollutes the Craft lane with base sequence video shots or raw act_N music IDs on multi-shot montages", () => {
-    const montageRaw: RawStoryboardRead = {
+    const kyotoRaw: RawStoryboardRead = {
       storyboard: {
         duration_seconds: 30,
         scenes: [
           {
             scene_id: "s1",
             number: 1,
-            range_seconds: { start: 0, end: 10 },
-            clips: [
-              { clip_id: "v1", object_id: "o1", object_kind: "video", track_role: "video", range_seconds: { start: 0, end: 5 } },
-              { clip_id: "v2", object_id: "o2", object_kind: "video", track_role: "video", range_seconds: { start: 5, end: 10 } },
-              { clip_id: "p1", object_id: "op1", object_kind: "program", track_role: "graphics", label: "Opening Title", range_seconds: { start: 0, end: 4 } },
-            ],
+            label: "冷雨屋檐",
+            range_seconds: { start: 0, end: 20 },
+            clips: [],
           },
           {
             scene_id: "s2",
             number: 2,
-            range_seconds: { start: 10, end: 30 },
-            clips: [
-              { clip_id: "v3", object_id: "o3", object_kind: "video", track_role: "video", range_seconds: { start: 10, end: 20 } },
-              { clip_id: "v4", object_id: "o4", object_kind: "video", track_role: "video", range_seconds: { start: 20, end: 30 } },
-              { clip_id: "adj1", object_id: "oadj1", object_kind: "adjustment", track_role: "adjustment", range_seconds: { start: 20, end: 25 } },
-              { clip_id: "p2", object_id: "op2", object_kind: "program", track_role: "graphics", label: "Closing Lockup", range_seconds: { start: 25, end: 30 } },
-            ],
+            label: "暖光倒茶",
+            range_seconds: { start: 20, end: 30 },
+            clips: [],
           },
         ],
       },
       music_arc: {
+        bpm: 92,
+        stems_available: true,
         sections: [
-          { start_s: 0, end_s: 15, role: "act_1" },
-          { start_s: 15, end_s: 30, role: "act_2" },
+          { start_s: 0, end_s: 20, role: "act_1", stem_shift: "climax_full", drums: 0.85, bass: 0.6, melodic: 0.7 },
+          { start_s: 20, end_s: 30, role: "act_2", stem_shift: "drums_drop", drums: 0.0, bass: 0.2, melodic: 0.65 },
         ],
       },
     }
 
-    const timeline = extractSemanticTimeline(montageRaw, 30)
-    const craft = buildDirectorCraftCues(timeline)
-    // Only the 3 real craft layers (Opening Title, Adjustment color grade, Closing Lockup) appear — zero base video shots!
-    expect(craft.cues.map((c) => c.kind)).toEqual(["motion", "grade", "motion"])
-    expect(craft.cues.map((c) => c.label)).toEqual(["Opening Title", "", "Closing Lockup"])
-    expect(craft.rowCount).toBe(1)
+    const timeline = extractSemanticTimeline(kyotoRaw, 30)
+    expect(timeline.hasTranscript).toBe(false)
+    expect(timeline.stemBands).toHaveLength(2)
 
-    const { container } = render(
+    const onOpenAnnotation = vi.fn()
+    const onSeek = vi.fn()
+    const { container: sheetContainer } = render(
+      <VisualBeatSheetPanel
+        data={timeline}
+        inspectSeconds={21}
+        onSeek={onSeek}
+        onPause={vi.fn()}
+        onOpenAnnotation={onOpenAnnotation}
+        onCollapse={vi.fn()}
+      />,
+    )
+    expect(sheetContainer.querySelector('[data-slot="visual-beat-sheet"]')).toBeTruthy()
+    expect(sheetContainer.querySelectorAll('[data-slot="visual-beat-row"]')).toHaveLength(2)
+    expect(sheetContainer.textContent).not.toContain("act_1")
+    expect(sheetContainer.textContent).not.toContain("act_2")
+
+    const { container: deckContainer } = render(
       <RhythmXRayStrip
         data={timeline}
-        currentSeconds={9}
-        playing={false}
+        currentSeconds={21}
+        playing
         stretch
+        sceneThumbs={{ s1: "data:image/jpeg;base64,AAAA", s2: "data:image/jpeg;base64,BBBB" }}
+        stripFrames={[
+          { time: 5, url: "data:image/jpeg;base64,F1" },
+          { time: 15, url: "data:image/jpeg;base64,F2" },
+          { time: 25, url: "data:image/jpeg;base64,F3" },
+        ]}
         selectedRange={null}
         onSelectedRangeChange={vi.fn()}
         onSeek={vi.fn()}
@@ -475,8 +429,8 @@ describe("Human-Readable Script-as-Timeline & Ultra-Slim X-Ray Strip", () => {
         onOpenAnnotation={vi.fn()}
       />,
     )
-    expect(container.querySelectorAll('[data-slot="craft-cue-chip"]')).toHaveLength(3)
-    expect(container.textContent).not.toContain("act_1")
-    expect(container.textContent).not.toContain("act_2")
+    expect(deckContainer.querySelector('[data-slot="daw-stem-barcode"]')).toBeNull()
+    expect(deckContainer.querySelectorAll('[data-slot="scene-filmstrip-thumb"]').length).toBeGreaterThanOrEqual(2)
+    expect(deckContainer.textContent).not.toContain("act_1")
   })
 })

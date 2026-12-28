@@ -28,8 +28,13 @@ import {
 import type { FilmstripFrame } from "@/lib/videoFrameSampler"
 import { cn } from "@/lib/utils"
 import {
+  LiveChoreographyLens,
+  VisualBeatSheetPanel,
+  type LiveChoreographyLensProps,
+  type VisualBeatSheetPanelProps,
+} from "./ChoreographyLens"
+import {
   formatHardwareTimecode,
-  MasteringLevelMeter,
   RhythmXRayStrip,
   type RhythmXRayStripProps,
   type TimelineSelectedRange,
@@ -39,10 +44,13 @@ import { RegionNotePopover, type ViewportAnchorRect } from "./RegionNotePopover"
 
 export {
   formatHardwareTimecode,
-  MasteringLevelMeter,
+  LiveChoreographyLens,
   RhythmXRayStrip,
+  VisualBeatSheetPanel,
+  type LiveChoreographyLensProps,
   type RhythmXRayStripProps,
   type TimelineSelectedRange,
+  type VisualBeatSheetPanelProps,
 }
 
 const MIN_RANGE_SECONDS = 0.2
@@ -57,14 +65,31 @@ export interface TimelinePendingAnnotation {
   previewSpan?: { start: number; end: number } | null
 }
 
-function needsTrailingSpace(token: string, nextToken?: string): boolean {
+function keepsTogetherOnLine(token: string, nextToken?: string): boolean {
   if (!nextToken) return false
   if (/\s$/.test(token) || /^\s/.test(nextToken)) return false
-  const lastChar = token[token.length - 1]
-  const firstNext = nextToken[0]
+  const trimmed = token.trim()
+  const trimmedNext = nextToken.trim()
+  if (!trimmed || !trimmedNext) return false
+  const lastChar = trimmed[trimmed.length - 1]
+  const firstNext = trimmedNext[0]
   if (CJK_CHAR_RE.test(lastChar) || CJK_CHAR_RE.test(firstNext)) return false
-  if (/^[,.;:!?)\]}]/.test(firstNext)) return false
-  return true
+  if (/^[$¥€£([{“‘]$/.test(lastChar) || /[—–/-]$/.test(trimmed)) return true
+  if (/\d[,.]$/.test(trimmed) && /^\d/.test(trimmedNext)) return true
+  if (/^[,.;:!?)\]}”’%×°—–]/.test(firstNext) || /^['’][a-z]/i.test(trimmedNext)) return true
+  return false
+}
+
+function joinsTightly(token: string, nextToken?: string): boolean {
+  if (!nextToken) return false
+  if (/\s$/.test(token) || /^\s/.test(nextToken)) return false
+  const trimmed = token.trim()
+  const trimmedNext = nextToken.trim()
+  if (!trimmed || !trimmedNext) return false
+  const lastChar = trimmed[trimmed.length - 1]
+  const firstNext = trimmedNext[0]
+  if (CJK_CHAR_RE.test(lastChar) || CJK_CHAR_RE.test(firstNext)) return true
+  return keepsTogetherOnLine(trimmed, trimmedNext)
 }
 
 function rectFromElement(el: Element | null | undefined): ViewportAnchorRect | null {
@@ -126,12 +151,23 @@ export function formatPendingTargetMeta(
       return `${formatCitationTimestamp(Math.round(target.keyframe.atSeconds * 10) / 10)} · ${target.displayLabel || target.keyframe.property}`
     case "clip":
       return `${formatShortDisplayRange(target.clip.start, target.clip.end)} · ${target.displayLabel || target.clip.objectKind}`
+    case "sub_beat": {
+      const span =
+        target.subBeat.endSeconds - target.subBeat.atSeconds >= 0.25
+          ? formatShortDisplayRange(target.subBeat.atSeconds, target.subBeat.endSeconds)
+          : formatCitationTimestamp(Math.round(target.subBeat.atSeconds * 10) / 10)
+      return `${span} · ${target.displayLabel || target.subBeat.label}`
+    }
+    case "visual_look":
+      return target.displayLabel
     case "music_act":
       return `${formatShortDisplayRange(target.act.start, target.act.end)} · ${target.roleLabel}`
     case "vacuum":
       return `${formatShortDisplayRange(target.vacuum.start, target.vacuum.end)} · ${target.modeLabel}`
     case "sfx":
       return `${formatCitationTimestamp(Math.round(target.sfx.start * 10) / 10)} · ${target.displayLabel || "SFX"}`
+    case "audio_channel":
+      return `${formatClockSeconds(target.atSeconds)} · ${target.displayLabel}`
   }
 }
 
@@ -151,6 +187,8 @@ export interface HumanScriptPanelProps {
   ) => void
   /** Compact embedded mode when docked directly inside the unified landscape Cinema Deck. */
   embedded?: boolean
+  /** Optional hover time from the bottom Bipolar Horizon so the pinned Live Choreography Lens tracks scrub live. */
+  inspectSecondsOverride?: number | null
   /** Optional tour anchor applied on the script container for Progressive Tour Step 2. */
   tourId?: string
   /** Queued Composer Director Pins (① ② ③) anchored onto matching transcript spans. */
@@ -181,6 +219,7 @@ export function HumanScriptPanel({
   onPause,
   onOpenAnnotation,
   embedded = false,
+  inspectSecondsOverride = null,
   tourId,
   pins = [],
   focusedPinKey = null,
@@ -261,10 +300,17 @@ export function HumanScriptPanel({
       if (!flow || !el) return
       const flowRect = flow.getBoundingClientRect()
       const elRect = el.getBoundingClientRect()
-      const x = flowRect.width > 0 ? elRect.left - flowRect.left : el.offsetLeft
-      const y = flowRect.height > 0 ? elRect.top - flowRect.top : el.offsetTop
-      const w = elRect.width > 0 ? elRect.width : el.offsetWidth
-      const h = elRect.height > 0 ? elRect.height : el.offsetHeight
+      const rawX = flowRect.width > 0 ? elRect.left - flowRect.left : el.offsetLeft
+      const rawY = flowRect.height > 0 ? elRect.top - flowRect.top : el.offsetTop
+      const rawW = elRect.width > 0 ? elRect.width : el.offsetWidth
+      const rawH = elRect.height > 0 ? elRect.height : el.offsetHeight
+      // Optical pill breathing room (+3px left/right, -1px top/bottom) without altering paragraph word rhythm.
+      const padX = 3
+      const insetY = rawH >= 20 ? 1 : 0
+      const x = rawX - padX
+      const y = rawY + insetY
+      const w = rawW + padX * 2
+      const h = Math.max(0, rawH - insetY * 2)
       const instant = forceInstant || !hasPlacedPillRef.current || prefersReducedMotion
       hasPlacedPillRef.current = true
       setPillRect((prev) =>
@@ -441,6 +487,40 @@ export function HumanScriptPanel({
         ? data.words[displayWordIndex] ?? null
         : null
 
+  const lensSeconds =
+    inspectSecondsOverride ??
+    (hoveredWordIdx !== null && data.words[hoveredWordIdx]
+      ? data.words[hoveredWordIdx].start
+      : currentSeconds)
+
+  // Map real 0ms vacuum silence pockets & choreography cue nodes to the nearest spoken word boundary.
+  const vacuumBeforeWordIdx = useMemo(() => {
+    const map = new Map<number, (typeof data.vacuums)[number]>()
+    if (!data.vacuums.length || !data.words.length) return map
+    for (const vw of data.vacuums) {
+      const idx = data.words.findIndex((w) => w.start >= vw.start - 0.15)
+      if (idx >= 0 && !map.has(idx)) {
+        map.set(idx, vw)
+      }
+    }
+    return map
+  }, [data.vacuums, data.words])
+
+  const cueAnchorByWordIdx = useMemo(() => {
+    const map = new Map<number, { label: string; atSeconds: number; kind: string }>()
+    if (!data.choreographyNodes.length || !data.words.length) return map
+    for (const node of data.choreographyNodes) {
+      if (node.kind === "vacuum" || !node.label) continue
+      const idx = data.words.findIndex(
+        (w) => w.end >= node.atSeconds - 0.15 && w.start <= node.atSeconds + 0.45,
+      )
+      if (idx >= 0 && !map.has(idx)) {
+        map.set(idx, { label: node.label, atSeconds: node.atSeconds, kind: node.kind })
+      }
+    }
+    return map
+  }, [data.choreographyNodes, data.words])
+
   useEffect(() => {
     if (!onHoverSpanChange) return
     const word = hoveredWordIdx !== null ? data.words[hoveredWordIdx] ?? null : null
@@ -547,6 +627,18 @@ export function HumanScriptPanel({
         </div>
       </div>
 
+      {/* Pinned Playhead-Locked Live Choreography Lens (full untruncated Story × Motion × Sound × Visual Look) */}
+      {!loading ? (
+        <LiveChoreographyLens
+          data={data}
+          inspectSeconds={lensSeconds}
+          onSeek={onSeek}
+          onPause={onPause}
+          onOpenAnnotation={onOpenAnnotation}
+          compact={isMobile}
+        />
+      ) : null}
+
       {/* Unified Opus Clip–style continuous transcript canvas (no scene splits; every word is a zero-reflow tab) */}
       {loading ? (
         <div className="flex flex-1 items-center justify-center py-6">
@@ -596,129 +688,211 @@ export function HumanScriptPanel({
                   className="wb-word-tab-pill pointer-events-none absolute top-0 left-0 z-0"
                 />
 
-                {data.words.map((word, idx) => {
-                  const prevWord = idx > 0 ? data.words[idx - 1] : undefined
-                  const nextWord = data.words[idx + 1]?.text
-                  const isParagraphBreak =
-                    prevWord != null &&
-                    word.start - prevWord.end >= 0.85 &&
-                    /[。！？!?]$/.test(prevWord.text.trim())
-                  const isActive = idx === displayWordIndex
-                  const isSpoken = displayWordIndex >= 0 && idx < displayWordIndex
-                  const inRange =
-                    selectedRange != null &&
-                    word.end > selectedRange.start + 0.02 &&
-                    word.start < selectedRange.end - 0.02
-                  const anchoredPins = pinAnchorsByWordIdx.get(idx)
-                  const isPinnedSpan = pins.some(
-                    (p) =>
-                      word.end > p.startSeconds - 0.05 &&
-                      word.start < Math.max(p.endSeconds, p.startSeconds + 0.2) + 0.05,
-                  )
+                {(() => {
+                  const clusters: number[][] = []
+                  for (let i = 0; i < data.words.length; i++) {
+                    const prev = i > 0 ? data.words[i - 1] : undefined
+                    const curr = data.words[i]
+                    const isBreak =
+                      prev != null &&
+                      curr.start - prev.end >= 0.85 &&
+                      /[。！？!?]$/.test(prev.text.trim())
+                    const hasVacuum = vacuumBeforeWordIdx.has(i)
+                    if (
+                      clusters.length > 0 &&
+                      !isBreak &&
+                      !hasVacuum &&
+                      prev != null &&
+                      keepsTogetherOnLine(prev.text, curr.text)
+                    ) {
+                      clusters[clusters.length - 1].push(i)
+                    } else {
+                      clusters.push([i])
+                    }
+                  }
 
-                  return (
-                    <span key={`${idx}:${word.start}`} className="contents">
-                      {isParagraphBreak ? (
-                        <span aria-hidden="true" className="h-2 basis-full" />
-                      ) : null}
-                      <span className="z-10 inline-flex items-baseline">
-                        {anchoredPins?.map((pin) => (
-                          <button
-                            key={pin.key}
-                            type="button"
-                            data-slot="script-director-pin"
-                            data-pin-index={pin.index}
-                            title={
-                              pin.note
-                                ? `#${pin.index} · ${pin.note}`
-                                : `#${pin.index} · ${formatClockSeconds(pin.startSeconds)}`
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              onSeek(pin.startSeconds)
-                              onFocusPin?.(pin)
-                            }}
-                            className={cn(
-                              "wb-micro-badge mr-1 inline-flex size-4 shrink-0 translate-y-[-1px] cursor-pointer items-center justify-center rounded-full bg-foreground font-semibold text-background transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-ring",
-                              focusedPinKey === pin.key && "scale-110",
-                            )}
-                          >
-                            {pin.index}
-                          </button>
-                        ))}
-                        <button
-                          ref={(node) => {
-                            if (node) wordElsRef.current.set(idx, node)
-                            else wordElsRef.current.delete(idx)
-                          }}
-                          type="button"
-                          data-timeline-word-idx={idx}
-                          data-active={isActive ? "true" : "false"}
-                          onPointerDown={(e) => {
-                            if (e.pointerType === "mouse" && e.button === 0) {
-                              suppressWordClickRef.current = false
-                              wordDragRef.current = {
-                                anchorIdx: idx,
-                                dragged: false,
-                                latestRange: null,
-                                latestEl: e.currentTarget,
+                  return clusters.map((cluster) => {
+                    const firstIdx = cluster[0]
+                    const prevClusterWord = firstIdx > 0 ? data.words[firstIdx - 1] : undefined
+                    const firstWord = data.words[firstIdx]
+                    const isParagraphBreak =
+                      prevClusterWord != null &&
+                      firstWord.start - prevClusterWord.end >= 0.85 &&
+                      /[。！？!?]$/.test(prevClusterWord.text.trim())
+                    const leadingVacuum = vacuumBeforeWordIdx.get(firstIdx)
+
+                    const renderWordButton = (idx: number) => {
+                      const word = data.words[idx]
+                      const prevWord = idx > 0 ? data.words[idx - 1] : undefined
+                      const nextWord = data.words[idx + 1]?.text
+                      const isActive = idx === displayWordIndex
+                      const inRange =
+                        selectedRange != null &&
+                        word.end > selectedRange.start + 0.02 &&
+                        word.start < selectedRange.end - 0.02
+                      const anchoredPins = pinAnchorsByWordIdx.get(idx)
+                      const isPinnedSpan = pins.some(
+                        (p) =>
+                          word.end > p.startSeconds - 0.05 &&
+                          word.start < Math.max(p.endSeconds, p.startSeconds + 0.2) + 0.05,
+                      )
+                      const cueAnchor = cueAnchorByWordIdx.get(idx)
+
+                      return (
+                        <span key={`${idx}:${word.start}`} className="z-10 inline-flex items-baseline">
+                          {anchoredPins?.map((pin) => (
+                            <button
+                              key={pin.key}
+                              type="button"
+                              data-slot="script-director-pin"
+                              data-pin-index={pin.index}
+                              title={
+                                pin.note
+                                  ? `#${pin.index} · ${pin.note}`
+                                  : `#${pin.index} · ${formatClockSeconds(pin.startSeconds)}`
                               }
-                            } else if (e.pointerType !== "mouse") {
-                              longPressFiredRef.current = false
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onSeek(pin.startSeconds)
+                                onFocusPin?.(pin)
+                              }}
+                              className={cn(
+                                "wb-micro-badge mr-1 inline-flex size-4 shrink-0 translate-y-[-1px] cursor-pointer items-center justify-center rounded-full bg-foreground font-semibold text-background transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-ring",
+                                focusedPinKey === pin.key && "scale-110",
+                              )}
+                            >
+                              {pin.index}
+                            </button>
+                          ))}
+                          {cueAnchor ? (
+                            <span
+                              aria-hidden="true"
+                              data-slot="script-cue-anchor"
+                              title={cueAnchor.label}
+                              className={cn(
+                                "mr-1 inline-block size-1 shrink-0 translate-y-[-2px] rotate-45 transition-all",
+                                isActive
+                                  ? "bg-warning opacity-100"
+                                  : "bg-foreground opacity-20",
+                              )}
+                            />
+                          ) : null}
+                          <button
+                            ref={(node) => {
+                              if (node) wordElsRef.current.set(idx, node)
+                              else wordElsRef.current.delete(idx)
+                            }}
+                            type="button"
+                            data-timeline-word-idx={idx}
+                            data-active={isActive ? "true" : "false"}
+                            data-emphasis={word.emphasis ? "true" : "false"}
+                            onPointerDown={(e) => {
+                              if (e.pointerType === "mouse" && e.button === 0) {
+                                suppressWordClickRef.current = false
+                                wordDragRef.current = {
+                                  anchorIdx: idx,
+                                  dragged: false,
+                                  latestRange: null,
+                                  latestEl: e.currentTarget,
+                                }
+                              } else if (e.pointerType !== "mouse") {
+                                longPressFiredRef.current = false
+                                if (longPressTimerRef.current !== null) {
+                                  window.clearTimeout(longPressTimerRef.current)
+                                }
+                                longPressTimerRef.current = window.setTimeout(() => {
+                                  longPressFiredRef.current = true
+                                  onPause()
+                                  onSeek(wordSeekTime(word))
+                                  setPhraseSelectMode(true)
+                                  setWordRangeAnchor(idx)
+                                }, LONG_PRESS_MS)
+                              }
+                            }}
+                            onPointerUp={() => {
                               if (longPressTimerRef.current !== null) {
                                 window.clearTimeout(longPressTimerRef.current)
+                                longPressTimerRef.current = null
                               }
-                              longPressTimerRef.current = window.setTimeout(() => {
-                                longPressFiredRef.current = true
-                                onPause()
-                                onSeek(wordSeekTime(word))
-                                setPhraseSelectMode(true)
-                                setWordRangeAnchor(idx)
-                              }, LONG_PRESS_MS)
-                            }
-                          }}
-                          onPointerUp={() => {
-                            if (longPressTimerRef.current !== null) {
-                              window.clearTimeout(longPressTimerRef.current)
-                              longPressTimerRef.current = null
-                            }
-                          }}
-                          onPointerCancel={() => {
-                            if (longPressTimerRef.current !== null) {
-                              window.clearTimeout(longPressTimerRef.current)
-                              longPressTimerRef.current = null
-                            }
-                          }}
-                          onPointerEnter={(e) => {
-                            setHoveredWordIdx(idx)
-                            const wd = wordDragRef.current
-                            if (wd && wd.anchorIdx !== idx) {
-                              wd.dragged = true
-                              wd.latestEl = e.currentTarget
-                              wd.latestRange = commitWordSpan(wd.anchorIdx, idx, false)
-                            }
-                          }}
-                          onClick={(e) => handleWordClick(word, idx, e.shiftKey, e.currentTarget)}
-                          className={cn(
-                            "cursor-pointer rounded-sm px-0.5 py-0.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring",
-                            needsTrailingSpace(word.text, nextWord) && "mr-1",
-                            isActive
-                              ? "font-medium text-foreground"
-                              : inRange
-                                ? "bg-accent text-foreground underline decoration-foreground underline-offset-4"
+                            }}
+                            onPointerCancel={() => {
+                              if (longPressTimerRef.current !== null) {
+                                window.clearTimeout(longPressTimerRef.current)
+                                longPressTimerRef.current = null
+                              }
+                            }}
+                            onPointerEnter={(e) => {
+                              setHoveredWordIdx(idx)
+                              const wd = wordDragRef.current
+                              if (wd && wd.anchorIdx !== idx) {
+                                wd.dragged = true
+                                wd.latestEl = e.currentTarget
+                                wd.latestRange = commitWordSpan(wd.anchorIdx, idx, false)
+                              }
+                            }}
+                            onClick={(e) => handleWordClick(word, idx, e.shiftKey, e.currentTarget)}
+                            className={cn(
+                              "cursor-pointer rounded-sm py-0.5 transition-colors duration-150 focus:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-warning",
+                              prevWord && joinsTightly(prevWord.text, word.text) ? "pl-0" : "pl-0.5",
+                              joinsTightly(word.text, nextWord) ? "pr-0" : nextWord ? "pr-0.5 mr-1" : "pr-0.5",
+                              word.emphasis
+                                ? "font-semibold text-foreground"
+                                : "text-muted-foreground hover:text-foreground",
+                              inRange
+                                ? "wb-word-range text-foreground"
                                 : isPinnedSpan
-                                  ? "text-foreground underline decoration-border-strong decoration-dotted underline-offset-4 hover:bg-accent"
-                                  : isSpoken
-                                    ? "text-foreground opacity-90 hover:bg-accent"
-                                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                          )}
-                        >
-                          {word.text}
-                        </button>
+                                  ? "wb-word-pinned hover:bg-accent"
+                                  : isActive
+                                    ? ""
+                                    : "hover:bg-accent",
+                            )}
+                          >
+                            {word.text}
+                          </button>
+                        </span>
+                      )
+                    }
+
+                    return (
+                      <span key={`cluster:${firstIdx}:${firstWord.start}`} className="contents">
+                        {isParagraphBreak ? (
+                          <span aria-hidden="true" className="h-2 basis-full" />
+                        ) : null}
+                        {leadingVacuum ? (
+                          <button
+                            type="button"
+                            data-slot="script-vacuum-breath"
+                            title={t("workbench.timeline.vacuumBreathHint")}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onPause()
+                              onSeek(leadingVacuum.start)
+                              onOpenAnnotation(
+                                {
+                                  kind: "vacuum",
+                                  vacuum: leadingVacuum,
+                                  modeLabel: t("workbench.timeline.vacuumTitle"),
+                                },
+                                rectFromElement(e.currentTarget),
+                                { start: leadingVacuum.start, end: leadingVacuum.end },
+                              )
+                            }}
+                            className="wb-micro-badge z-10 mx-1 inline-flex cursor-pointer items-center rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                          >
+                            {`${(leadingVacuum.end - leadingVacuum.start).toFixed(1)}s ${t("workbench.timeline.vacuumBadge")}`}
+                          </button>
+                        ) : null}
+                        {cluster.length > 1 ? (
+                          <span className="inline-flex items-baseline whitespace-nowrap">
+                            {cluster.map(renderWordButton)}
+                          </span>
+                        ) : (
+                          renderWordButton(firstIdx)
+                        )}
                       </span>
-                    </span>
-                  )
-                })}
+                    )
+                  })
+                })()}
             </div>
           ) : fallbackNarration ? (
             <p className="text-sm leading-6 whitespace-pre-wrap text-muted-foreground">

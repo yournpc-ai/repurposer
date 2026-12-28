@@ -182,6 +182,10 @@ export interface WorkbenchContextValue {
   removeComposerMention?: (index: number) => boolean
   registerSubmitComposerHandler?: (handler: (() => boolean) | null) => void
   submitComposer?: () => boolean
+  /** Register an atomic handler that composes a new mention+note with any existing Composer draft and sends them together. */
+  registerCiteAndSendHandler?: (handler: ((mention: ChatMention, note?: string) => boolean) | null) => void
+  /** Append a mention+note to any queued Composer pins and send the entire composed batch in one turn. */
+  citeAndSendMention?: (mention: ChatMention, note?: string) => boolean
   /** Register the active Chat composer mention-injection handler. */
   registerMentionHandler: (handler: ((mention: ChatMention, note?: string) => void) | null) => void
   /** Register a chat-message send handler (e.g. approving a director script or sending an inline annotation). */
@@ -488,6 +492,25 @@ export function WorkbenchProvider({
     const handler = submitComposerHandlerRef.current
     if (!handler) return false
     return handler()
+  }, [])
+  const citeAndSendHandlerRef = useRef<((mention: ChatMention, note?: string) => boolean) | null>(null)
+  const registerCiteAndSendHandler = useCallback(
+    (handler: ((mention: ChatMention, note?: string) => boolean) | null) => {
+      citeAndSendHandlerRef.current = handler
+    },
+    [],
+  )
+  const citeAndSendMention = useCallback((mention: ChatMention, note?: string): boolean => {
+    if (citeAndSendHandlerRef.current) {
+      const ok = citeAndSendHandlerRef.current(mention, note)
+      if (ok && mobileRef.current) setIsOpen(false)
+      return ok
+    }
+    if (!sendHandlerRef.current) return false
+    const trimmed = note?.trim()
+    sendHandlerRef.current(trimmed ? `@${mention.label} ${trimmed}` : `@${mention.label}`, [mention])
+    if (mobileRef.current) setIsOpen(false)
+    return true
   }, [])
   const setLiveActivity = useCallback((next: WorkbenchLiveActivity | null) => {
     setLiveActivityState((prev) => {
@@ -1030,6 +1053,8 @@ export function WorkbenchProvider({
       removeComposerMention,
       registerSubmitComposerHandler,
       submitComposer,
+      registerCiteAndSendHandler,
+      citeAndSendMention,
       registerMentionHandler,
       registerTextHandler,
       registerSendHandler,
@@ -1057,6 +1082,8 @@ export function WorkbenchProvider({
       removeComposerMention,
       registerSubmitComposerHandler,
       submitComposer,
+      registerCiteAndSendHandler,
+      citeAndSendMention,
       openArtifacts,
       activeArtifact,
       openArtifact,

@@ -27,6 +27,7 @@ from app.editing.schemas import (
     Animation,
     AnimatableProperty,
     AudioDuckMode,
+    AudioFadeCurve,
     AudioTone,
     AudioVacuumWindow,
     SpringParams,
@@ -53,6 +54,7 @@ from app.editing.schemas import (
     VoiceEmotion,
 )
 from app.editing.fonts import FontId
+from app.editing.safe_zones import SafeZoneProfileId
 from app.editing.motion_presets import MOTION_PRESET_DESCRIPTION, MotionPresetId, SpeedRampPresetId
 from app.editing.styles import resolve_style_tokens
 from app.editing.text_presets import TextBackgroundMode, TextStylePresetId
@@ -227,6 +229,23 @@ class InsertAudioArgs(OnsetWindow):
     preserve_pitch: bool = Field(default=True)
     fade_in_seconds: float | None = Field(default=None, ge=0, le=10)
     fade_out_seconds: float | None = Field(default=None, ge=0, le=10)
+    fade_in_curve: AudioFadeCurve | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional fade-in curve ('equal_power' [default], 'log', 's_curve', 'linear', 'exp').",
+    )
+    fade_out_curve: AudioFadeCurve | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Optional fade-out curve ('log' [default smooth fade to silence], 'equal_power' [constant-power overlap/crossfade], 's_curve', 'linear', 'exp').",
+    )
+    tail_reverb_ms: int | None = Field(
+        default=None,
+        ge=100,
+        le=2500,
+        exclude_if=lambda v: not v,
+        description="Optional warm damped release reverb tail extending past clip end (100–2500 ms) so sustained strings/synths decay organically into silence or the next scene.",
+    )
 
 
 class CropBoxArg(BaseModel):
@@ -342,7 +361,22 @@ _EditParent = Annotated[str, Field(max_length=64, description="Follow a visual c
 _BlurAmount = Annotated[float, Field(ge=0, le=1, description="Velocity blur during fast moves. Try 0.35–0.7, or 0 for sharp motion.")]
 
 
+class ProgramBeatArg(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    at_s: float = Field(ge=0.0, allow_inf_nan=False, description="Beat offset in seconds relative to clip start.")
+    label: str = Field(min_length=1, max_length=80, description="Plain-language motion/visual action at this beat.")
+    kind: Literal["motion", "reveal", "accent", "camera", "transition"] = "motion"
+    trigger_word: str | None = Field(default=None, min_length=1, max_length=32, exclude_if=lambda v: v is None)
+
+
 class InsertProgramArgs(ProgramArgs):
+    beats: list[ProgramBeatArg] | None = Field(
+        default=None,
+        max_length=12,
+        exclude_if=lambda v: not v,
+        description="Optional 2-4 plain-language choreography beats inside this ProgramObject (offset from clip start) for LiveBench Director's Score.",
+    )
     z: float | None = Field(default=None, ge=-10000.0, le=10000.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional 3D stage depth offset in px (+ closer to camera, - further back; enables true preserve-3d parallax).")
     blur_px: float | None = Field(default=None, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v is None, description="Optional 2D Gaussian blur in px (0..60) over this entire layer (animatable via filter.blur). Blurs every pixel in the layer—including any subject still in the frame—with no background inpainting.")
     rotate_x: float | None = Field(default=None, ge=-180, le=180, exclude_if=lambda v: v is None, description="Pitch in degrees. Mutually exclusive with corner_pin.")
@@ -432,7 +466,7 @@ class InsertVisualArgs(OnsetWindow, _SpatialLayer):
     width_ratio: SkipJsonSchema[float] = Field(default=0.25, gt=0.05, le=1, allow_inf_nan=False)
     layout_preset: VisualLayoutPreset | None = Field(
         default=None,
-        description="Layout preset: fullscreen, pip_circle_tr/tl/br/bl (exact pixel square circle with head-shoulder crop & subtle 2px ring; pass border_width=0 for borderless), pip_soft_tr/tl/br/bl (borderless radial-feathered circle blending organically into canvas), pip_top_right/left, pip_bottom_right/left, split_left/right/top/bottom, or custom. Span one continuous overlay clip across consecutive B-roll beats for flicker-free steady PiP; layer an extract_subject live cutout over a circular backdrop for break-frame PiP.",
+        description="Layout preset: fullscreen, pip_circle_tr/tl/br/bl (exact pixel square circle with head-shoulder crop & subtle 2px ring — pass original live video so the speaker keeps their natural background; pass border_width=0 for borderless), pip_soft_tr/tl/br/bl (borderless radial-feathered circle blending original video organically into canvas), pip_top_right/left, pip_bottom_right/left, split_left/right/top/bottom, or custom. Span one continuous overlay clip across consecutive B-roll beats for flicker-free steady PiP; use transparent extract_subject cutouts as frameless composited layers directly over scenes (or over a circular backdrop for break-frame PiP).",
     )
     box: CanvasBoxArg | None = Field(default=None, description="Canvas px or explicit '%' strings. Overrides layout_preset.")
     match_clip_id: str | None = Field(
@@ -1568,11 +1602,27 @@ class EditAudioClipArgs(BaseModel):
         default=None, ge=0.0, le=10.0, allow_inf_nan=False,
         description="Smooth audio fade-out duration into clip end (0 removes fade-out).",
     )
+    fade_in_curve: AudioFadeCurve | None = Field(
+        default=None,
+        description="Fade-in curve shape ('equal_power', 'log', 's_curve', 'linear', 'exp').",
+    )
+    fade_out_curve: AudioFadeCurve | None = Field(
+        default=None,
+        description="Fade-out curve shape ('equal_power', 'log', 's_curve', 'linear', 'exp').",
+    )
+    tail_reverb_ms: int | None = Field(
+        default=None,
+        ge=0,
+        le=2500,
+        description="Warm release reverb tail past clip end in ms (100–2500 ms; pass 0 to clear).",
+    )
 
     @model_validator(mode="after")
     def check_change(self):
         if self.clear_vacuum_windows and self.vacuum_windows is not None:
             raise ValueError("Provide either vacuum_windows or clear_vacuum_windows=True, not both.")
+        if self.tail_reverb_ms is not None and 0 < self.tail_reverb_ms < 100:
+            raise ValueError("tail_reverb_ms must be 0 (clear) or between 100 and 2500 ms.")
         if all(
             v is None
             for v in (
@@ -1587,6 +1637,9 @@ class EditAudioClipArgs(BaseModel):
                 self.vacuum_windows,
                 self.fade_in_seconds,
                 self.fade_out_seconds,
+                self.fade_in_curve,
+                self.fade_out_curve,
+                self.tail_reverb_ms,
             )
         ) and not self.clear_vacuum_windows:
             raise ValueError("Provide at least one audio property, vacuum_windows, or fade to edit.")
@@ -1603,16 +1656,16 @@ _TRANSITION_DESCRIPTION = (
 
 class TransitionPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    from_clip_id: str = Field(min_length=1, max_length=64, description="Outgoing visual clip_id.")
-    to_clip_id: str = Field(min_length=1, max_length=64, description="Incoming visual clip_id meeting from_clip_id at the cut (same or cross visual track).")
-    kind: TransitionKind = Field(default="crossfade", description="Transition kind.")
+    from_clip_id: str = Field(min_length=1, max_length=64, description="Outgoing visual or audio clip_id.")
+    to_clip_id: str = Field(min_length=1, max_length=64, description="Incoming visual or audio clip_id meeting from_clip_id at the cut.")
+    kind: TransitionKind = Field(default="crossfade", description="Transition kind (for audio clip pairs, use 'crossfade' for equal-power audio crossfade).")
     duration_seconds: float = Field(default=0.4, ge=0.1, le=2.0, allow_inf_nan=False)
 
 
 class SetTransitionArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    from_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Outgoing visual clip_id (same or cross visual track as long as clips meet at the cut).")
-    to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Incoming visual clip_id meeting from_clip_id at the cut.")
+    from_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Outgoing visual or audio clip_id (same or cross track as long as clips meet at the cut).")
+    to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Incoming visual or audio clip_id meeting from_clip_id at the cut.")
     kind: TransitionKind = Field(
         default="crossfade",
         description=_TRANSITION_DESCRIPTION,
@@ -1659,6 +1712,14 @@ class ConfigureTimelineArgs(BaseModel):
                     "use 24 for cinematic/brand storytelling; use 30 only when matching 30fps live footage or requested by the user.",
     )
     caption_font_id: FontId | None = None
+    safe_zone_profile: SafeZoneProfileId | None = Field(
+        default=None,
+        description=(
+            "Optional safe-zone profile for vertical framing, subtitle placement, and ctx.safeArea: "
+            "'auto' (default channel-neutral portrait feed margin), 'clean' (full-bleed edge-to-edge canvas with no platform HUD chrome—ideal for Instagram Feed, web showcase, or gallery playback), "
+            "or a specific platform ('tiktok', 'instagram_reels', 'youtube_shorts', 'douyin', 'xiaohongshu', 'channels')."
+        ),
+    )
     accent_color: str | None = Field(
         default=None,
         pattern=r"^#[0-9a-fA-F]{6}$",
@@ -1673,10 +1734,86 @@ class ConfigureTimelineArgs(BaseModel):
         default=None,
         description="Optional light/dark polarity override.",
     )
+    look_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="Optional curated look_id (from search_visual_looks) to deterministically seed timeline palette, ColorGrade, PostProcessStack, and default caption_font_id matching approved style frames.",
+    )
     update_captions: bool = Field(
         default=True,
         description="When true (default), update derived captions to match the timeline's caption tokens while preserving independent user-edited captions and non-caption text.",
     )
+
+    @model_validator(mode="after")
+    def _validate_look_id(self) -> "ConfigureTimelineArgs":
+        if self.look_id is not None:
+            from app.catalog.visual_looks import get_visual_look
+
+            if get_visual_look(self.look_id) is None:
+                raise ValueError(f"Unknown curated look_id '{self.look_id}'. Call search_visual_looks first.")
+        return self
+
+
+def _build_configure_timeline_ops(
+    content: Any,
+    args: ConfigureTimelineArgs,
+    *,
+    composition_name: str | None = None,
+    previous_settings_name: str | None = None,
+    has_previous: bool = False,
+) -> tuple[list[Any], dict[str, Any]]:
+    from app.catalog.visual_looks import get_visual_look
+    from app.editing.edits import SetSettings
+    from app.editing.revisions import composition_style_ops
+    from app.editing.schemas import Fps
+
+    ops: list[Any] = []
+    extra: dict[str, Any] = {}
+    settings = content.settings
+    look = get_visual_look(args.look_id) if args.look_id else None
+    style_fields = {"accent_color", "canvas_bg", "theme"}
+    requested_style = args.model_fields_set & (style_fields | {"update_captions"})
+    if requested_style == {"canvas_bg"} and args.canvas_bg == settings.background:
+        requested_style.clear()
+    if look is not None or requested_style:
+        style = settings.style.model_dump(exclude_none=True) if settings.style else {"canvas_bg": settings.background}
+        if look is not None:
+            style.update(look.to_composition_style().model_dump(exclude_none=True))
+        style.update(args.model_dump(include=style_fields, exclude_none=True))
+        ops, summary = composition_style_ops(content, **style, update_captions=args.update_captions)
+        extra.update(style=summary["style"], style_summary=summary)
+        if ops and isinstance(ops[0], SetSettings):
+            settings = ops.pop(0).settings
+    updates = args.model_dump(include={"name", "caption_font_id", "safe_zone_profile"}, exclude_none=True)
+    if look is not None:
+        if "caption_font_id" not in updates:
+            updates["caption_font_id"] = look.recipe.typography.subtitle_font
+        look_grade = look.recipe.optics.build_color_grade()
+        if look_grade is not None:
+            updates["color_grade"] = look_grade
+        look_pp = look.recipe.optics.build_post_process()
+        if look_pp is not None:
+            updates["post_process"] = look_pp
+        extra["look_id"] = look.look_id
+    same_unversioned_name = (previous_settings_name is None if has_previous else args.name == composition_name)
+    if same_unversioned_name and settings.name is None:
+        updates.pop("name", None)
+    if args.aspect:
+        width, height = {
+            "16:9": (1920, 1080),
+            "9:16": (1080, 1920),
+            "1:1": (1080, 1080),
+            "3:4": (1080, 1440),
+        }[args.aspect]
+        updates.update(width=width, height=height)
+    if args.fps:
+        updates["fps"] = Fps(num=args.fps)
+    settings = settings.model_copy(update=updates)
+    if settings != content.settings:
+        ops.insert(0, SetSettings(op="set_settings", settings=settings))
+    extra["settings"] = settings.model_dump(mode="json")
+    return ops, extra
 
 
 class SubtitleCueInput(BaseModel):
@@ -2109,12 +2246,12 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_audio",
-        "Place continuous audio tracks (role='dialogue', 'music', or 'ambience') from a fixed snapshot or library music_id. 'music' and 'ambience' default to seamless looping and automatic four-bus ducking (gain_db=0 baseline), with start_section / align_section_at choreography. Use insert_sfx for discrete SFX/Foley cues.",
+        "Place continuous audio tracks (role='dialogue', 'music', or 'ambience') from a fixed snapshot or library music_id. 'music' and 'ambience' support seamless looping, automatic multi-lane overlapping clips, selectable fade_in_curve/fade_out_curve ('equal_power', 'log', 's_curve', 'linear', 'exp'), tail_reverb_ms natural release tails, automatic four-bus ducking (gain_db=0 baseline), and start_section / align_section_at choreography. Use insert_sfx for discrete SFX/Foley cues.",
         TrackEdit[InsertAudioArgs], "insertAudio",
     ),
     _editor_tool(
         "edit_audio_clip",
-        "Update gain_db, muted, loop, pan, pitch_semitones, tone, duck_mode, replace source_id, and/or set fade_in_seconds / fade_out_seconds on existing audio clips (routine speech ducking is automatic via four-bus-v2).",
+        "Update gain_db, muted, loop, pan, pitch_semitones, tone, duck_mode, replace source_id, fade_in_seconds/fade_out_seconds, fade_in_curve/fade_out_curve ('equal_power', 'log', 's_curve', 'linear', 'exp'), tail_reverb_ms (natural release reverb tail), and/or vacuum_windows on existing audio clips (routine speech ducking is automatic via four-bus-v2).",
         TrackEdit[EditAudioClipArgs], "editAudioClip",
     ),
     _editor_tool(
@@ -2129,7 +2266,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "configure_timeline",
-        "Configure project name, aspect, fps, and direct atomic visual tone (canvas_bg, accent_color, theme, caption_font_id). Omitted settings are preserved.",
+        "Configure project name, aspect, fps, optional safe_zone_profile ('auto', 'clean', 'tiktok', 'instagram_reels', 'youtube_shorts', 'douyin', 'xiaohongshu', 'channels'), and direct atomic visual tone (canvas_bg, accent_color, theme, caption_font_id). Omitted settings are preserved.",
         ConfigureTimelineArgs, "configureTimeline",
     ),
     _editor_tool(
@@ -2139,7 +2276,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_transition",
-        "Add or update centered transitions (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice) between two clips meeting at a cut (same or cross visual track). For overlay stage entrances/exits without an outgoing clip, use enter/exit on insert_program or insert_visual.",
+        "Add or update centered transitions (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice) between two adjacent visual clips, OR equal-power audio crossfade (kind='crossfade') between two adjacent audio/music clips meeting at a cut. For overlay stage entrances/exits without an outgoing clip, use enter/exit on insert_program or insert_visual.",
         SetTransitionArgs, "setTransition",
     ),
     _editor_tool(
@@ -2149,7 +2286,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "extract_subject",
-        "Zero-credit local foreground cutout (MODNet portrait / IS-Net salient object, single or batch items[1..16]) returning alpha PNG (at_seconds, ideal for break-frame style frames or freeze callouts) or silent WebM starting at 0.0s (start_seconds/end_seconds, auto-handled as 0.0s/muted/contain by insert_visual), plus subject_bbox. Supports tight_crop=true and output_style='silhouette' (+ silhouette_color/outline_px). Physical boundary: no background inpainting; soft hair/glasses retain slight original-bg spill, so composite over matching-exposure footage or graphic stages.",
+        "Zero-credit local foreground cutout (MODNet portrait / IS-Net salient object, single or batch items[1..16]) returning alpha PNG (at_seconds, ideal for break-frame style frames or freeze callouts) or silent WebM starting at 0.0s (start_seconds/end_seconds, auto-handled as 0.0s/muted/contain by insert_visual), plus measured subject_bbox coordinates so background graphics and typography can stage cleanly around or behind the subject. Supports tight_crop=true and output_style='silhouette' (+ silhouette_color/outline_px). Physical boundary: no background inpainting; soft hair/glasses retain slight original-bg spill, so composite over matching-exposure footage or graphic stages.",
         ExtractSubjectArgs, "extractSubject",
     ),
     _editor_tool(
@@ -2886,7 +3023,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         if not effective_loop and source_end > snapshot.duration_ticks:
             raise ValueError("Only looping audio (music/ambience or loop=true) can extend beyond its recording duration.")
         track = None
-        if role in {"effect", "sfx", "foley", "ambience"}:
+        if role in {"music", "effect", "sfx", "foley", "ambience"}:
             def _overlaps(t):
                 return any(c.range.start < end and start < c.range.end for c in t.clips)
 
@@ -2929,6 +3066,9 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 source_ticks=snapshot.duration_ticks, id_stem=identity.hex, gain_db=args.gain_db,
                 fade_in_seconds=default_fade_in if args.fade_in_seconds is None else args.fade_in_seconds,
                 fade_out_seconds=default_fade_out if args.fade_out_seconds is None else args.fade_out_seconds,
+                fade_in_curve=args.fade_in_curve,
+                fade_out_curve=args.fade_out_curve,
+                tail_reverb_ms=args.tail_reverb_ms,
                 source_start_ticks=source_start,
                 loop=True,
                 pan=args.pan,
@@ -2953,6 +3093,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 source_start=source_start, source_end=min(snapshot.duration_ticks, source_end),
                 gain_db=args.gain_db,
                 fade_in_seconds=args.fade_in_seconds, fade_out_seconds=args.fade_out_seconds,
+                fade_in_curve=args.fade_in_curve, fade_out_curve=args.fade_out_curve,
+                tail_reverb_ms=args.tail_reverb_ms,
                 loop=effective_loop, pan=args.pan, pitch_semitones=args.pitch_semitones,
                 tone=args.tone, duck_mode=args.duck_mode,
                 vacuum_windows=args.vacuum_windows,
@@ -3235,7 +3377,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         if target is None or target.object.kind != "audio":
             raise ValueError("Select an existing audio clip to edit.")
         obj_patch: dict[str, Any] = {}
-        for field_name in ("gain_db", "muted", "loop", "pan", "pitch_semitones", "tone", "duck_mode"):
+        for field_name in ("gain_db", "muted", "loop", "pan", "pitch_semitones", "tone", "duck_mode", "fade_in_curve", "fade_out_curve"):
             val = getattr(args, field_name)
             if val is not None:
                 obj_patch[field_name] = val
@@ -3243,6 +3385,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             obj_patch["fade_in_seconds"] = float(args.fade_in_seconds) if args.fade_in_seconds > 0 else None
         if args.fade_out_seconds is not None:
             obj_patch["fade_out_seconds"] = float(args.fade_out_seconds) if args.fade_out_seconds > 0 else None
+        if args.tail_reverb_ms is not None:
+            obj_patch["tail_reverb_ms"] = int(args.tail_reverb_ms) if args.tail_reverb_ms > 0 else None
         if args.clear_vacuum_windows:
             obj_patch["vacuum_windows"] = []
         elif args.vacuum_windows is not None:
@@ -3751,6 +3895,12 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
                 raise ValueError(f"Duplicate program video_slot name {slot.name!r}.")
             seen_slot_names.add(slot.name)
             parsed_slots.append(ProgramVideoSlot.model_validate(slot.model_dump()))
+        from app.editing.schemas import ProgramBeat
+
+        parsed_beats = [
+            ProgramBeat.model_validate(b.model_dump(exclude_none=True))
+            for b in (getattr(item, "beats", None) or [])
+        ]
         obj = ProgramObject(
             kind="program",
             object_id=object_id,
@@ -3760,6 +3910,7 @@ async def _stage_program(content, item, identity, *, replay, skip_match_ids=()):
             asset_ids=[str(sid) for sid in (item.asset_ids or [])],
             video_slots=parsed_slots,
             template_vars=dict(item.template_vars or {}),
+            beats=parsed_beats,
             layout=layout or LayoutBox(x=0, y=0, width=settings.width, height=settings.height),
             transform=prog_transform,
             opacity=item.opacity if item.opacity is not None else 1.0,
@@ -3993,10 +4144,10 @@ async def edit_clip(
             to_rng = snapped_ranges.get(to_c.clip_id, to_c.range)
             delta = to_rng.start - from_end
             if delta != 0 and abs(delta) <= snap_tol and to_rng.end > from_end:
-                # Close sub-2-frame rounding gaps between adjacent visual clips (same or cross-track).
+                # Close sub-2-frame rounding gaps between adjacent visual or audio clips.
                 from_track = next((t for t in content.timeline.tracks if any(c.clip_id == from_c.clip_id for c in t.clips)), None)
                 to_track = next((t for t in content.timeline.tracks if any(c.clip_id == to_c.clip_id for c in t.clips)), None)
-                if from_track is not None and to_track is not None and from_track.kind == "visual" and to_track.kind == "visual":
+                if from_track is not None and to_track is not None and from_track.kind == to_track.kind and from_track.kind in {"visual", "audio"}:
                     new_to_rng = TimeRange(start=from_end, end=to_rng.end)
                     snapped_ranges[to_c.clip_id] = new_to_rng
                     snap_update: dict[str, Any] = {"range": new_to_rng}
@@ -4259,40 +4410,15 @@ async def edit_clip(
             for c in added_clips
         ]
     elif isinstance(args, ConfigureTimelineArgs):
-        from app.editing.edits import SetSettings
-        from app.editing.revisions import composition_style_ops
-        from app.editing.schemas import Fps
-
-        settings = content.settings
-        style_fields = {"accent_color", "canvas_bg", "theme"}
-        requested_style = args.model_fields_set & (style_fields | {"update_captions"})
-        if requested_style == {"canvas_bg"} and args.canvas_bg == settings.background:
-            requested_style.clear()
-        if requested_style:
-            style = settings.style.model_dump(exclude_none=True) if settings.style else {"canvas_bg": settings.background}
-            style.update(args.model_dump(include=style_fields, exclude_none=True))
-            ops, summary = composition_style_ops(content, **style, update_captions=args.update_captions)
-            extra.update(style=summary["style"], style_summary=summary)
-            if ops and isinstance(ops[0], SetSettings):
-                settings = ops.pop(0).settings
-        updates = args.model_dump(include={"name", "caption_font_id"}, exclude_none=True)
-        same_unversioned_name = (previous.settings.get("name") is None if previous else args.name == composition.name)
-        if same_unversioned_name and settings.name is None:
-            updates.pop("name", None)
-        if args.aspect:
-            width, height = {
-                "16:9": (1920, 1080),
-                "9:16": (1080, 1920),
-                "1:1": (1080, 1080),
-                "3:4": (1080, 1440),
-            }[args.aspect]
-            updates.update(width=width, height=height)
-        if args.fps:
-            updates["fps"] = Fps(num=args.fps)
-        settings = settings.model_copy(update=updates)
-        if settings != content.settings:
-            ops.insert(0, SetSettings(op="set_settings", settings=settings))
-        extra["settings"] = settings.model_dump(mode="json")
+        cfg_ops, cfg_extra = _build_configure_timeline_ops(
+            content,
+            args,
+            composition_name=composition.name,
+            previous_settings_name=previous.settings.get("name") if previous else None,
+            has_previous=previous is not None,
+        )
+        ops.extend(cfg_ops)
+        extra.update(cfg_extra)
     elif isinstance(args, SetSequenceArgs):
         if previous:
             candidate = content_of(previous)
@@ -5820,6 +5946,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     "inspect_timeline",
                     "inspect_clip",
                     "insert_sfx",
+                    "arrange_music",
                     "extract_subject",
                     "export_video",
                     "generate_voice",
@@ -6077,8 +6204,11 @@ async def execute_editor(turn, name, args, *, statements=()):
                 if target_clip is not None:
                     from app.editing.timing import output_ticks_to_source_ticks
 
-                    await db.expire_all()
-                    new_snap = await db.get(SourceSnapshot, UUID(arranged["snapshot_id"]))
+                    new_snap = await db.get(
+                        SourceSnapshot,
+                        UUID(arranged["snapshot_id"]),
+                        populate_existing=True,
+                    )
                     if new_snap is None:
                         raise ValueError("Arranged audio snapshot was not found.")
                     arr_ops: list[Op] = []
@@ -6108,15 +6238,15 @@ async def execute_editor(turn, name, args, *, statements=()):
                             **update_kwargs,
                         )
                     )
-                    saved = await apply_composition_edits(
+                    _, saved, _ = await apply_composition_edits(
                         db,
-                        composition=composition,
-                        base_version=version,
+                        owner_id=turn.project.user_id,
+                        composition_id=composition.id,
+                        base_version_id=version.id,
+                        base_digest=version.content_digest,
                         ops=arr_ops,
-                        summary=f"Arrange music stems on {target_clip.clip_id}",
-                        actor_id=turn.user_id,
+                        commit=True,
                     )
-                    await db.commit()
                     new_base = {
                         "composition_id": str(composition.id),
                         "composition_version_id": str(saved.id),
@@ -6131,7 +6261,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                         "version_id": str(saved.id),
                         "applied": [
                             *recent.get("applied", [])[-11:],
-                            {"tool": "arrange_music", "version": saved.version_number, "clip_id": target_clip.clip_id},
+                            {"tool": "arrange_music", "version": saved.version, "clip_id": target_clip.clip_id},
                         ],
                     }
                     turn._inspected_version = str(saved.id)
@@ -6145,7 +6275,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                             ids.update(previous[2])
                         turn._batch_commit = (group, new_base, ids)
                     arranged["replaced_clip_id"] = target_clip.clip_id
-                    arranged["version"] = saved.version_number
+                    arranged["version"] = saved.version
                     arranged["composition_version_id"] = str(saved.id)
                     return ToolObservation(json.dumps(arranged, ensure_ascii=False), version_saved=True)
                 return ToolObservation(json.dumps(arranged, ensure_ascii=False))

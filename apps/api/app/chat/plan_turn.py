@@ -1132,7 +1132,7 @@ class PlanTurn:
         if refs and input_kind not in {"music", "voice"}:
             return (
                 [],
-                "Do not mix audio_ref into a normal 'choice' or 'upload' question. "
+                "Do not mix audio_ref into a normal 'choice', 'upload', or 'look' question. "
                 "Keep visual/narrative direction separate, and put music or voice audition "
                 "in its own dedicated item with input_kind='music' (or input_kind='voice').",
             )
@@ -1269,6 +1269,49 @@ class PlanTurn:
                 hydrated.append(opt.model_copy(update={"audio": preview}))
         return hydrated, None
 
+    def _hydrate_option_looks(
+        self, options: list, *, input_kind: str = "choice"
+    ) -> tuple[list, str | None]:
+        """Enforce look_ref isolation by input_kind and hydrate curated visual look previews."""
+        refs = [opt.look_ref for opt in options if getattr(opt, "look_ref", None) is not None]
+        if refs and input_kind != "look":
+            return (
+                [],
+                "Do not mix look_ref into a 'choice', 'upload', 'music', or 'voice' question. "
+                "Put visual look cards in their own dedicated item with input_kind='look' "
+                "(alongside an equal non-look option for a director-crafted original visual world).",
+            )
+        if not refs:
+            return options, None
+        from app.catalog.visual_looks import get_visual_look
+        from app.models.schemas import OptionLookPreview
+
+        hydrated = []
+        for opt in options:
+            ref = getattr(opt, "look_ref", None)
+            if ref is None:
+                hydrated.append(opt)
+                continue
+            look = get_visual_look(ref.id)
+            if look is None:
+                return (
+                    [],
+                    f"look_ref '{ref.id}' is not a valid curated look_id; "
+                    "call search_visual_looks first and pass a valid look_id.",
+                )
+            preview = OptionLookPreview(
+                id=look.look_id,
+                title=look.title,
+                title_zh=look.title_zh,
+                preview_url=look.preview_url,
+                preview_aspect=look.preview_aspect,
+                medium=look.medium,
+                polarity=look.polarity,
+                palette_hexes=look.recipe.palette.swatches(),
+            )
+            hydrated.append(opt.model_copy(update={"look": preview}))
+        return hydrated, None
+
     async def _ask_user(self, params: PlanAskArgs, prose: str) -> str | None:
         """Dock one clarification interaction through the ask_user machinery."""
         if _DOCUMENT_TARGET.search(prose):
@@ -1300,12 +1343,16 @@ class PlanTurn:
             item_kind = getattr(item, "input_kind", "choice")
             item_rec = (getattr(item, "recommended_id", None) or "").strip()
             item_label = getattr(item, "slot", None) or f"question_{idx}"
-            if item_kind in ("music", "voice") and not item_options:
+            if item_kind in ("music", "voice", "look") and not item_options:
+                ref_hint = (
+                    "look_ref={id: '...'} for curated looks, plus an equal non-look option for a director-crafted original visual world"
+                    if item_kind == "look"
+                    else f"audio_ref={{kind: '{item_kind}', id: '...'}} for library tracks, plus optional non-audio actions like custom score / no music"
+                )
                 return (
                     f"Question '{item_label}' has input_kind='{item_kind}' but passed empty options=[]. "
                     f"Provide 2–4 concrete option objects in `options` (each with id, label, value, description, "
-                    f"and audio_ref={{kind: '{item_kind}', id: '...'}} for library tracks, plus optional non-audio "
-                    f"actions like custom score / no music), then resubmit ask_user."
+                    f"and {ref_hint}), then resubmit ask_user."
                 )
             if item_rec and not item_options:
                 return (
@@ -1329,6 +1376,12 @@ class PlanTurn:
             )
             if audio_err:
                 return audio_err
+            hydrated_opts, look_err = self._hydrate_option_looks(
+                hydrated_opts,
+                input_kind=params.input_kind,
+            )
+            if look_err:
+                return look_err
             params = params.model_copy(update={"options": hydrated_opts})
         from app.models.schemas import BRIEF_QUESTION_SLOTS
         group_items = []
@@ -1357,6 +1410,12 @@ class PlanTurn:
                     )
                     if audio_err:
                         return audio_err
+                    h_opts, look_err = self._hydrate_option_looks(
+                        h_opts,
+                        input_kind=item.input_kind,
+                    )
+                    if look_err:
+                        return look_err
                     item = item.model_copy(update={"options": h_opts})
                 hydrated_group.append(item)
             group_items = hydrated_group

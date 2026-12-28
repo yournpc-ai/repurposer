@@ -39,7 +39,8 @@ def model_history_rows(rows: list[Message]) -> list[Message]:
 def _qa_line(pair):
     if pair.get("muted"):
         return f"[Skipped, delegated to director, no approval] {pair['question']}"
-    return f"{pair['question']} {pair['answer']}"
+    look_tag = f" [look_id={pair['look_id']}]" if pair.get("look_id") else ""
+    return f"{pair['question']} {pair['answer']}{look_tag}"
 
 
 def visible_attachments(row):

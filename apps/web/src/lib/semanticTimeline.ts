@@ -24,6 +24,13 @@ export interface RawStoryboardClip {
   label?: string
   text?: string
   snapshot_id?: string
+  gain_db?: number
+  pitch_semitones?: number
+  tone?: string
+  duck_mode?: string | null
+  speed?: number
+  emotion?: string | null
+  voice_id?: string | null
   range_seconds?: { start?: number; end?: number }
   source_range_seconds?: { start?: number; end?: number }
   animations?: RawStoryboardAnimation[]
@@ -71,10 +78,100 @@ export interface RawMusicActSection {
   label?: string
   name?: string
   energy?: string
+  stem_shift?: string
   drums?: number
   bass?: number
   melodic?: number
   stems?: { drums?: number; bass?: number; melodic?: number }
+}
+
+export interface RawDirectorVisualLook {
+  look_id?: string
+  title?: string
+  title_zh?: string
+  medium?: string
+  polarity?: string
+  swatches?: string[]
+  optics_summary?: string
+  motion_damping?: string
+  invariants?: string[]
+}
+
+export interface RawDirectorSubBeat {
+  id?: string
+  at_s?: number
+  end_s?: number
+  label?: string
+  kind?: string
+  clip_id?: string
+  trigger_word?: string
+  detail?: string
+}
+
+export interface RawDirectorBeat {
+  scene_id?: string
+  number?: number
+  start_s?: number
+  end_s?: number
+  title?: string
+  story_role?: string
+  emotion_energy?: number
+  staging_mode?: string
+  breath_or_vacuum_s?: number
+  sound_role?: string
+  rationale?: string
+  transition_after?: string | null
+  sub_beats?: RawDirectorSubBeat[]
+  sound_cue?: {
+    stem_shift?: string
+    role?: string
+    drums?: number
+    bass?: number
+    melodic?: number
+    vacuums?: Array<{ start_s?: number; end_s?: number; mode?: string }>
+    sfx?: Array<{ clip_id?: string; at_s?: number; label?: string }>
+  }
+}
+
+export interface RawDirectorScore {
+  rhythm_axis?: string | null
+  style_anchor?: string | null
+  visual_look?: RawDirectorVisualLook | null
+  subtitles_summary?: {
+    preset?: string
+    karaoke?: boolean
+    cue_count?: number
+    bilingual?: boolean
+  } | null
+  camera_moves?: Array<{
+    id?: string
+    at_s?: number
+    end_s?: number
+    property?: string
+    kind?: string
+    detail?: string
+  }>
+  beats?: RawDirectorBeat[]
+}
+
+export interface RawCreativeState {
+  director_ledger?: {
+    rhythm_axis?: string
+    style_anchor?: string
+    look_id?: string
+    scene_material_plan?: Array<{
+      scene?: string
+      time_window?: string
+      staging_mode?: string
+      story_role?: string
+      emotion_energy?: number
+      breath_or_vacuum_s?: number
+      sound_role?: string
+      motion_beats?: string[]
+      materials?: string
+      transition?: string
+    }>
+  } | null
 }
 
 export interface RawMusicArc {
@@ -106,7 +203,42 @@ export interface RawStoryboardRead {
   storyboard?: {
     duration_seconds?: number
     scenes?: RawStoryboardScene[]
-    music?: { title?: string | null; bpm?: number | null; duration_seconds?: number } | null
+    music?: {
+      title?: string | null
+      bpm?: number | null
+      key?: string | null
+      gain_db?: number | null
+      pitch_semitones?: number | null
+      tone?: string | null
+      duck_mode?: string | null
+      duration_seconds?: number
+    } | null
+    audio_mix?: {
+      voice?: {
+        voice_id?: string | null
+        provider?: string | null
+        speed?: number | null
+        emotion?: string | null
+        gain_db?: number | null
+        pitch_semitones?: number | null
+        tone?: string | null
+      } | null
+      music?: {
+        title?: string | null
+        bpm?: number | null
+        key?: string | null
+        gain_db?: number | null
+        pitch_semitones?: number | null
+        tone?: string | null
+        duck_mode?: string | null
+      } | null
+      sfx?: {
+        count?: number
+        gain_db?: number | null
+        pitch_semitones?: number | null
+        tone?: string | null
+      } | null
+    } | null
     audio_windows?: {
       voice?: [number, number][]
       music?: [number, number][]
@@ -116,11 +248,13 @@ export interface RawStoryboardRead {
   }
   duration_seconds?: number
   scenes?: RawStoryboardScene[]
-  words?: Array<{ text?: string; start?: number; end?: number; clip_id?: string; cue_id?: string }>
+  words?: Array<{ text?: string; start?: number; end?: number; clip_id?: string; cue_id?: string; emphasis?: boolean }>
   dialogue?: Record<string, string>
   script_pictures?: Record<string, string>
   waveforms?: Record<string, RawWaveformEnvelope>
   music_arc?: RawMusicArc | null
+  creative_state?: RawCreativeState | null
+  director_score?: RawDirectorScore | null
 }
 
 export interface TimelineWord {
@@ -129,6 +263,71 @@ export interface TimelineWord {
   end: number
   clipId?: string
   cueId?: string
+  emphasis?: boolean
+}
+
+export interface TimelineVisualLook {
+  lookId: string
+  title: string
+  titleZh: string
+  medium: string
+  polarity: string
+  swatches: string[]
+  opticsSummary: string
+  motionDamping: string
+  invariants: string[]
+}
+
+export type SubBeatKind = "motion" | "reveal" | "accent" | "overlay" | "camera" | "grade" | "cutaway" | "j_cut" | "l_cut" | "transition"
+
+export interface TimelineSubBeat {
+  id: string
+  atSeconds: number
+  endSeconds: number
+  label: string
+  kind: SubBeatKind
+  clipId?: string
+  triggerWord?: string
+  detail?: string
+}
+
+export interface TimelineDirectorBeat {
+  sceneId: string
+  number: number
+  start: number
+  end: number
+  title: string
+  storyRole: string | null
+  emotionEnergy: number | null
+  stagingMode: string | null
+  breathOrVacuumS: number | null
+  soundRole: string | null
+  rationale: string
+  transitionAfter: string | null
+  subBeats: TimelineSubBeat[]
+  stemShift: string | null
+  drums?: number
+  bass?: number
+  melodic?: number
+}
+
+export interface TimelineChoreographyNode {
+  id: string
+  atSeconds: number
+  endSeconds: number
+  kind: "motion" | "overlay" | "camera" | "grade" | "vacuum" | "sfx"
+  label: string
+  clipId?: string
+}
+
+export interface TimelineStemBand {
+  start: number
+  end: number
+  drums: number
+  bass: number
+  melodic: number
+  stemShift: string | null
+  role: string
 }
 
 export interface TimelineKeyframe {
@@ -199,6 +398,7 @@ export interface TimelineMusicAct {
   start: number
   end: number
   role: string
+  stemShift?: string | null
   energy: number
   drums?: number
   bass?: number
@@ -271,11 +471,70 @@ export interface DirectorCraftCue {
   stackedLabels: string[]
 }
 
+export interface TimelineAudioMix {
+  voice: {
+    voiceId?: string | null
+    speed?: number | null
+    emotion?: string | null
+    gainDb?: number | null
+    pitchSemitones?: number | null
+    tone?: string | null
+  } | null
+  music: {
+    title?: string | null
+    bpm?: number | null
+    key?: string | null
+    gainDb?: number | null
+    pitchSemitones?: number | null
+    tone?: string | null
+    duckMode?: string | null
+  } | null
+  sfx: {
+    count: number
+    gainDb?: number | null
+    pitchSemitones?: number | null
+    tone?: string | null
+  } | null
+}
+
+export interface TimelineCurveAnchor {
+  id: string
+  kind: "peak" | "flat"
+  atSeconds: number
+  start: number
+  end: number
+  /** Normalized 0.0–10.0 emotional tension score at this anchor. */
+  score: number
+  /** Optional negative delta when planned Director emotion arc exceeds measured tension (e.g. -2.4). */
+  deficit?: number | null
+}
+
+export interface TimelineSignalComponents {
+  story: number[]
+  motion: number[]
+  music: number[]
+  voice: number[]
+}
+
+export type TensionBand = "vacuum" | "climax" | "build" | "flat" | "calm" | "outro"
+
 /** Deterministic moment-level telemetry sampled truthfully at any timestamp. */
 export interface MomentTelemetry {
   voice: number
   music: number
   sfx: number
+  /** Real 0.0–10.0 multimodal tension score sampled from the 5-signal Emotion curve. */
+  tensionScore: number
+  tensionBand: TensionBand
+  /** Real per-signal normalized levels [0..1] for the live 4-channel spine breakdown. */
+  components: {
+    story: number
+    motion: number
+    music: number
+    voice: number
+  }
+  /** Real local speaking pace (words or CJK tokens per second in ±1.5s window). */
+  voicePaceWps: number | null
   stems: { drums: number; bass: number; melodic: number } | null
   inVacuum: boolean
   activeVacuum: TimelineVacuum | null
@@ -314,10 +573,33 @@ export interface SemanticTimelineData {
   voiceCurve: number[]
   /** Truthfully sampled [0..1] music/DAW tension contour carved by real vacuums (empty when no music exists). */
   musicCurve: number[]
+  /** Optional planned emotional tension curve [0..1] derived from DirectorLedger beat emotion_energy (1..10). */
+  plannedEnergyCurve: number[]
+  /** Per-signal normalized [0..1] component curves powering the real-time 4-channel spine breakdown. */
+  signalComponents: TimelineSignalComponents
+  /** Restrained structural curve anchors (global climax peak & contiguous flat zone when meaningful). */
+  curveAnchors: TimelineCurveAnchor[]
+  /** Real per-bus acoustic mix settings (gain_db, pitch, tone, duck_mode, voice speed/emotion). */
+  audioMix: TimelineAudioMix
+  /** Whole-film Story × Emotion dual arc from DirectorLedger. */
+  rhythmAxis: string | null
+  /** Whole-film visual world style anchor from DirectorLedger. */
+  styleAnchor: string | null
+  /** Resolved Curated Visual Look anchor when the cut is bound to a look_id. */
+  visualLook: TimelineVisualLook | null
+  /** Unified Director's Score beats (Story × Emotion × Sub-Beats × Soundscape per beat). */
+  directorBeats: TimelineDirectorBeat[]
+  /** De-duplicated vertical choreography sync markers for Horizon top seam & Script margin anchors. */
+  choreographyNodes: TimelineChoreographyNode[]
+  /** Contiguous 4-stem bands for the 3px monochrome DAW micro-barcode under the Bipolar Horizon. */
+  stemBands: TimelineStemBand[]
   /** Restrained, de-duplicated editorial markers (B-roll / floating cards / vacuum stops) for the script stream. */
   scriptEvents: TimelineScriptEvent[]
   /** Read-only rhythm accent ticks along the bottom edge of the slim Emotion X-Ray strip. */
   accentTicks: TimelineAccentTick[]
+  /** Optional high-resolution (25Hz) raw RMS waveform map & aligned tracks for live Mix Dock metering. */
+  rawWaveforms?: Readonly<Record<string, RawWaveformEnvelope>>
+  alignedAudioTracks?: readonly AlignedAudioTrack[]
 }
 
 const ROLE_ENERGY: Record<string, number> = {
@@ -442,10 +724,16 @@ function sampleEnvelopeAt(
 ): number | null {
   if (!envelope?.rms || envelope.rms.length === 0) return null
   const step = typeof envelope.step_s === "number" && envelope.step_s > 0 ? envelope.step_s : 0.04
-  const idx = Math.floor(sourceSecond / step)
-  if (idx < 0 || idx >= envelope.rms.length) return null
-  const val = envelope.rms[idx]
-  return typeof val === "number" && Number.isFinite(val) ? clamp(val, 0, 1) : null
+  const exact = sourceSecond / step
+  const i0 = Math.floor(exact)
+  if (i0 < 0 || i0 >= envelope.rms.length) return null
+  const i1 = Math.min(envelope.rms.length - 1, i0 + 1)
+  const frac = exact - i0
+  const v0 = envelope.rms[i0]
+  const v1 = envelope.rms[i1]
+  if (typeof v0 !== "number" || !Number.isFinite(v0)) return null
+  const interp = typeof v1 === "number" && Number.isFinite(v1) ? v0 + (v1 - v0) * frac : v0
+  return clamp(interp, 0, 1)
 }
 
 interface AlignedAudioTrack {
@@ -594,8 +882,15 @@ export function sampleMomentTelemetry(
 ): MomentTelemetry {
   const duration = Math.max(0, data.duration)
   const ratio = duration > 0 ? clamp(seconds / duration, 0, 0.9999) : 0
-  const sampleAt = (curve: number[]) =>
-    curve.length > 0 ? curve[Math.min(curve.length - 1, Math.floor(ratio * curve.length))] : 0
+  const sampleAt = (curve: number[]) => {
+    if (curve.length === 0) return 0
+    if (curve.length === 1) return curve[0]
+    const exact = ratio * (curve.length - 1)
+    const i0 = Math.floor(exact)
+    const i1 = Math.min(curve.length - 1, i0 + 1)
+    const f = exact - i0
+    return curve[i0] + (curve[i1] - curve[i0]) * f
+  }
 
   const activeVacuum =
     data.vacuums.find((v) => seconds >= v.start && seconds <= v.end) ?? null
@@ -604,9 +899,70 @@ export function sampleMomentTelemetry(
   const activeScene =
     data.scenes.find((s) => seconds >= s.start && seconds <= s.end) ?? null
 
-  const voice = sampleAt(data.voiceCurve)
-  const musicRaw = data.musicCurve.length > 0 ? sampleAt(data.musicCurve) : 0
-  const music = activeVacuum ? musicRaw * 0.12 : musicRaw
+  // 1) High-resolution (25Hz) real RMS voice metering -> syllable envelope fallback -> voiceCurve
+  let voice = 0
+  let usedRawVoice = false
+  if (data.alignedAudioTracks?.length && data.rawWaveforms) {
+    for (const tr of data.alignedAudioTracks) {
+      if (tr.role !== "voice") continue
+      if (seconds >= tr.start && seconds <= tr.end) {
+        const s = sampleEnvelopeAt(data.rawWaveforms[tr.snapshotId], tr.sourceIn + (seconds - tr.start))
+        if (s !== null) {
+          usedRawVoice = true
+          voice = Math.max(voice, clamp(Math.pow(s, 0.65) * 1.15, 0, 1))
+        }
+      }
+    }
+  }
+  if (!usedRawVoice) {
+    if (data.words.length > 0) {
+      const activeWord = data.words.find((w) => seconds >= w.start && seconds <= w.end)
+      if (activeWord) {
+        const span = Math.max(0.06, activeWord.end - activeWord.start)
+        const pos = clamp((seconds - activeWord.start) / span, 0, 1)
+        const arch = Math.sin(pos * Math.PI)
+        const base = activeWord.emphasis ? 0.48 : 0.3
+        const peak = activeWord.emphasis ? 0.96 : 0.78
+        voice = clamp(base + arch * (peak - base), 0, 1)
+      } else {
+        voice = 0
+      }
+    } else {
+      voice = sampleAt(data.voiceCurve)
+    }
+  }
+
+  // 2) High-resolution (25Hz) real RMS music metering -> beat-pulsed musicCurve / act fallback
+  let musicRaw = 0
+  let usedRawMusic = false
+  if (data.alignedAudioTracks?.length && data.rawWaveforms) {
+    for (const tr of data.alignedAudioTracks) {
+      if (tr.role !== "music") continue
+      if (seconds >= tr.start && seconds <= tr.end) {
+        const s = sampleEnvelopeAt(data.rawWaveforms[tr.snapshotId], tr.sourceIn + (seconds - tr.start))
+        if (s !== null) {
+          usedRawMusic = true
+          musicRaw = Math.max(musicRaw, clamp(Math.pow(s, 0.68) * 1.12, 0, 1))
+        }
+      }
+    }
+  }
+  if (!usedRawMusic) {
+    musicRaw = data.musicCurve.length > 0 ? sampleAt(data.musicCurve) : activeAct?.energy ?? 0
+    if (musicRaw > 0.04 && data.beats.length > 0 && !activeVacuum) {
+      let beatPulse = 0
+      for (const b of data.beats) {
+        const dt = seconds - b
+        if (dt >= 0 && dt <= 0.35) {
+          const p = Math.exp(-dt * 8.5)
+          if (p > beatPulse) beatPulse = p
+        }
+      }
+      const drumWeight = activeAct?.drums ?? 0.65
+      musicRaw = clamp(musicRaw * (0.76 + 0.38 * beatPulse * (0.4 + drumWeight * 0.6)), 0, 1)
+    }
+  }
+  const music = activeVacuum ? musicRaw * 0.08 : musicRaw
 
   // Sharp realistic attack/decay envelope around real SFX impact timestamps.
   let sfx = 0
@@ -638,10 +994,55 @@ export function sampleMomentTelemetry(
     (m) => seconds >= m.start - 0.03 && seconds <= m.end + 0.03,
   )
 
+  const energySample =
+    data.energyCurve.length > 0
+      ? sampleAt(data.energyCurve)
+      : data.musicCurve.length > 0
+        ? sampleAt(data.musicCurve)
+        : Math.max(voice, music, sfx)
+  const tensionRaw = activeVacuum ? Math.min(energySample, 0.12) : energySample
+  const tensionScore = Math.round(clamp(tensionRaw * 10, 0.2, 10) * 10) / 10
+  const inFlatAnchor = data.curveAnchors.some(
+    (a) => a.kind === "flat" && seconds >= a.start && seconds <= a.end,
+  )
+  const isOutroTail = duration >= 6 && ratio >= 0.86
+  const isInterior = duration >= 6 && ratio > 0.12 && ratio < 0.86
+  const tensionBand: TensionBand = activeVacuum
+    ? "vacuum"
+    : tensionScore >= 7.5
+      ? "climax"
+      : tensionScore >= 5.2
+        ? "build"
+        : isOutroTail
+          ? "outro"
+          : inFlatAnchor || (isInterior && tensionScore <= 3.8)
+            ? "flat"
+            : "calm"
+
+  let voicePaceWps: number | null = null
+  if (data.words.length > 0) {
+    const winStart = Math.max(0, seconds - 1.5)
+    const winEnd = Math.min(duration || seconds + 1.5, seconds + 1.5)
+    const span = Math.max(0.5, winEnd - winStart)
+    const count = data.words.filter((w) => w.end >= winStart && w.start <= winEnd).length
+    if (count > 0) {
+      voicePaceWps = Math.round((count / span) * 10) / 10
+    }
+  }
+
   return {
     voice,
     music,
     sfx: clamp(sfx, 0, 1),
+    tensionScore,
+    tensionBand,
+    components: {
+      story: activeVacuum ? 0 : sampleAt(data.signalComponents.story),
+      motion: activeVacuum ? 0 : sampleAt(data.signalComponents.motion),
+      music: activeVacuum ? 0 : sampleAt(data.signalComponents.music) || music,
+      voice: activeVacuum ? 0 : sampleAt(data.signalComponents.voice) || voice,
+    },
+    voicePaceWps,
     stems,
     inVacuum: Boolean(activeVacuum),
     activeVacuum,
@@ -653,6 +1054,135 @@ export function sampleMomentTelemetry(
   }
 }
 
+/**
+ * Derive at most 2 restrained structural anchors from the 5-signal Emotion curve:
+ * - Global peak (when dynamic contrast is real: peak >= 0.65 & peak - median >= 0.12)
+ * - Longest contiguous interior flat pocket (>= 3.5s, >= 12% of cut, outside explicit vacuums)
+ */
+function buildCurveAnchors(
+  duration: number,
+  energyCurve: number[],
+  vacuums: TimelineVacuum[],
+  plannedEnergyCurve: number[] = [],
+): TimelineCurveAnchor[] {
+  if (duration < 6 || energyCurve.length < 16) return []
+  const n = energyCurve.length
+  const sorted = [...energyCurve].sort((a, b) => a - b)
+  const median = sorted[Math.floor(n / 2)]
+
+  let peakIdx = 0
+  let peakVal = -1
+  for (let i = 0; i < n; i++) {
+    if (energyCurve[i] > peakVal) {
+      peakVal = energyCurve[i]
+      peakIdx = i
+    }
+  }
+
+  const anchors: TimelineCurveAnchor[] = []
+  const peakTime = ((peakIdx + 0.5) / n) * duration
+  if (peakVal >= 0.65 && peakVal - median >= 0.12) {
+    anchors.push({
+      id: "anchor:peak",
+      kind: "peak",
+      atSeconds: peakTime,
+      start: Math.max(0, peakTime - 0.8),
+      end: Math.min(duration, peakTime + 0.8),
+      score: Math.round(clamp(peakVal * 10, 0.5, 10) * 10) / 10,
+    })
+  }
+
+  // Find longest contiguous interior flat span (excluding first/last 6% and explicit audio vacuums)
+  const minBins = Math.max(4, Math.ceil((Math.max(3.5, duration * 0.12) / duration) * n))
+  const edgeSkip = Math.max(2, Math.floor(n * 0.06))
+  let bestLo = -1
+  let bestHi = -1
+  let runStart = -1
+
+  const flushRun = (endIdx: number) => {
+    if (runStart < 0) return
+    const len = endIdx - runStart
+    if (len >= minBins && len > bestHi - bestLo) {
+      let loVal = 1
+      let hiVal = 0
+      for (let j = runStart; j < endIdx; j++) {
+        if (energyCurve[j] < loVal) loVal = energyCurve[j]
+        if (energyCurve[j] > hiVal) hiVal = energyCurve[j]
+      }
+      if (hiVal - loVal <= 0.22) {
+        bestLo = runStart
+        bestHi = endIdx
+      }
+    }
+    runStart = -1
+  }
+
+  for (let i = edgeSkip; i < n - edgeSkip; i++) {
+    const t = ((i + 0.5) / n) * duration
+    const inVac = vacuums.some((v) => t >= v.start - 0.15 && t <= v.end + 0.15)
+    const isLowFlat = !inVac && energyCurve[i] <= 0.52 && energyCurve[i] <= Math.max(0.48, median + 0.04)
+    if (isLowFlat) {
+      if (runStart < 0) runStart = i
+    } else {
+      flushRun(i)
+    }
+  }
+  flushRun(n - edgeSkip)
+
+  if (bestLo >= 0 && bestHi > bestLo) {
+    const start = (bestLo / n) * duration
+    const end = (bestHi / n) * duration
+    const mid = (start + end) / 2
+    let avg = 0
+    for (let j = bestLo; j < bestHi; j++) avg += energyCurve[j]
+    avg /= bestHi - bestLo
+    let deficit: number | null = null
+    if (plannedEnergyCurve.length >= 2) {
+      const pIdx = clamp(Math.floor((mid / duration) * plannedEnergyCurve.length), 0, plannedEnergyCurve.length - 1)
+      const plannedAtMid = plannedEnergyCurve[pIdx]
+      if (plannedAtMid - avg >= 0.12) {
+        deficit = -Math.round((plannedAtMid - avg) * 100) / 10
+      }
+    }
+    const collidesWithPeak = anchors.some((a) => Math.abs(a.atSeconds - mid) / duration < 0.12)
+    if (!collidesWithPeak) {
+      anchors.push({
+        id: "anchor:flat",
+        kind: "flat",
+        atSeconds: mid,
+        start,
+        end,
+        score: Math.round(clamp(avg * 10, 0.5, 10) * 10) / 10,
+        deficit,
+      })
+    }
+  }
+
+  return anchors
+}
+
+const STORY_ROLE_ENERGY_PRIOR: Record<string, number> = {
+  hook: 0.68,
+  setup: 0.42,
+  build: 0.58,
+  escalation: 0.72,
+  tension: 0.74,
+  turn: 0.78,
+  reveal: 0.88,
+  payoff: 0.9,
+  climax: 0.96,
+  vacuum: 0.12,
+  breath: 0.16,
+  resolution: 0.44,
+  outro: 0.36,
+  echo: 0.34,
+}
+
+/**
+ * 5-signal Story × Motion × Music/SFX × Voice × Vacuum multimodal emotion tension curve.
+ * Never hallucinates energy when a channel is absent; only fuses genuine signals present in the cut
+ * while letting real 0ms Audio Vacuums slice down to the floor and preserving dynamic contrast.
+ */
 function buildEnergyCurve(
   duration: number,
   waveforms: Record<string, RawWaveformEnvelope> | undefined,
@@ -663,79 +1193,189 @@ function buildEnergyCurve(
   sfxHits: TimelineSfxHit[],
   voiceWindows: [number, number][],
   musicWindows: [number, number][],
+  directorBeats: TimelineDirectorBeat[] = [],
+  choreographyNodes: TimelineChoreographyNode[] = [],
+  keyframes: TimelineKeyframe[] = [],
+  scenes: TimelineScene[] = [],
   bins = 120,
-): number[] {
-  if (duration <= 0) return []
+): { curve: number[]; components: TimelineSignalComponents } {
+  const emptyComponents: TimelineSignalComponents = { story: [], motion: [], music: [], voice: [] }
+  if (duration <= 0) return { curve: [], components: emptyComponents }
   const usableTracks = alignedTracks.filter((tr) => waveforms?.[tr.snapshotId]?.rms?.length)
+  const motionNodes = choreographyNodes.filter((n) => n.kind !== "vacuum")
   const hasRealSignals = Boolean(
     usableTracks.length ||
       musicActs.length ||
       words.length ||
       sfxHits.length ||
       voiceWindows.length ||
-      musicWindows.length,
+      musicWindows.length ||
+      directorBeats.some((b) => b.emotionEnergy != null || Boolean(b.storyRole)) ||
+      motionNodes.length ||
+      keyframes.length ||
+      scenes.length > 1,
   )
-  if (!hasRealSignals) return []
+  if (!hasRealSignals) return { curve: [], components: emptyComponents }
 
   const raw: number[] = []
+  const rawStory: number[] = []
+  const rawMotion: number[] = []
+  const rawMusic: number[] = []
+  const rawVoice: number[] = []
   let maxVal = 0
   const binHalf = Math.max(0.25, duration / bins)
+  const cutBoundaries = scenes.slice(1).map((s) => s.start)
 
   for (let i = 0; i < bins; i++) {
     const t = ((i + 0.5) / bins) * duration
-    let level = 0
 
+    // 1) Story Tension: Director's Score beat emotion_energy / story_role + golden-quote word emphasis
+    let storyScore = 0
+    const activeBeat = directorBeats.find((b) => t >= b.start && t <= b.end)
+    if (activeBeat) {
+      if (typeof activeBeat.emotionEnergy === "number") {
+        storyScore = clamp(activeBeat.emotionEnergy / 10, 0.1, 1)
+      } else if (activeBeat.storyRole) {
+        const key = activeBeat.storyRole.trim().toLowerCase()
+        storyScore = STORY_ROLE_ENERGY_PRIOR[key] ?? 0.48
+      }
+    }
+    if (words.some((w) => w.emphasis && t >= w.start - 0.45 && t <= w.end + 0.45)) {
+      storyScore = Math.max(storyScore, 0.86)
+    }
+
+    // 2) Motion & Cut Choreography: ProgramObject sub-beats, keyframes, cut pace & transition impulse
+    let motionScore = 0
+    let localMotionHits = 0
+    for (const node of motionNodes) {
+      if (t >= node.atSeconds - 0.55 && t <= Math.max(node.endSeconds, node.atSeconds) + 0.55) {
+        localMotionHits += 1
+      }
+    }
+    for (const kf of keyframes) {
+      if (Math.abs(kf.atSeconds - t) <= 0.65) {
+        localMotionHits += 1
+      }
+    }
+    if (localMotionHits > 0) {
+      motionScore = clamp(0.38 + (localMotionHits - 1) * 0.18, 0.38, 0.94)
+    }
+    if (scenes.length > 1) {
+      const activeScene = scenes.find((s) => t >= s.start && t <= s.end)
+      if (activeScene) {
+        const span = Math.max(0.4, activeScene.end - activeScene.start)
+        if (span < 3.6) {
+          motionScore = Math.max(motionScore, clamp((3.8 - span) / 3.2, 0.18, 0.62))
+        }
+      }
+      if (cutBoundaries.some((cut) => Math.abs(cut - t) <= Math.max(0.32, binHalf))) {
+        motionScore = clamp(Math.max(motionScore + 0.22, 0.58), 0, 0.95)
+      }
+    }
+
+    // 3) Music & Soundscape: real decoded RMS waveform -> music acts -> music windows
+    let musicScore = 0
     for (const tr of usableTracks) {
+      if (tr.role === "voice") continue
       if (t >= tr.start && t <= tr.end) {
         const srcT = tr.sourceIn + (t - tr.start)
         const sampled = sampleEnvelopeAt(waveforms?.[tr.snapshotId], srcT)
-        if (sampled !== null) level = Math.max(level, sampled * tr.weight)
+        if (sampled !== null) musicScore = Math.max(musicScore, sampled * tr.weight)
       }
     }
-
-    if (level === 0 && musicActs.length > 0) {
+    if (musicScore === 0 && musicActs.length > 0) {
       const act = musicActs.find((a) => t >= a.start && t <= a.end)
-      if (act) level = act.energy
+      if (act) musicScore = clamp(act.energy, 0.08, 1)
+    }
+    if (musicScore === 0 && musicWindows.some(([a, b]) => t >= a && t <= b)) {
+      musicScore = 0.34
     }
 
-    if (level === 0 && words.length > 0) {
-      const localWords = words.filter((w) => w.end >= t - binHalf * 1.4 && w.start <= t + binHalf * 1.4)
+    // 4) Voice Cadence & Delivery: real voice waveform / word density & speaking bursts
+    let voiceScore = 0
+    for (const tr of usableTracks) {
+      if (tr.role !== "voice") continue
+      if (t >= tr.start && t <= tr.end) {
+        const srcT = tr.sourceIn + (t - tr.start)
+        const sampled = sampleEnvelopeAt(waveforms?.[tr.snapshotId], srcT)
+        if (sampled !== null) voiceScore = Math.max(voiceScore, sampled * tr.weight)
+      }
+    }
+    if (voiceScore === 0 && words.length > 0) {
+      const localWords = words.filter(
+        (w) => w.end >= t - binHalf * 1.4 && w.start <= t + binHalf * 1.4,
+      )
       if (localWords.length > 0) {
         const speaking = words.some((w) => t >= w.start - 0.05 && t <= w.end + 0.05)
         const density = clamp(localWords.length / 4.5, 0.2, 0.85)
-        level = speaking ? Math.max(0.35, density) : density * 0.45
+        voiceScore = speaking ? Math.max(0.36, density) : density * 0.45
       } else if (voiceWindows.some(([a, b]) => t >= a && t <= b)) {
-        level = 0.22
-      } else if (musicWindows.some(([a, b]) => t >= a && t <= b)) {
-        level = 0.28
+        voiceScore = 0.24
       }
-    } else if (level === 0 && (voiceWindows.length > 0 || musicWindows.length > 0)) {
-      if (voiceWindows.some(([a, b]) => t >= a && t <= b)) level = 0.42
-      else if (musicWindows.some(([a, b]) => t >= a && t <= b)) level = 0.3
+    } else if (voiceScore === 0 && voiceWindows.some(([a, b]) => t >= a && t <= b)) {
+      voiceScore = 0.42
     }
 
-    if (sfxHits.some((s) => Math.abs(s.start - t) <= binHalf * 0.9)) {
-      level = Math.max(level, 0.88)
+    // Fuse active channels with balanced weights (Story 0.34, Motion 0.24, Music 0.28, Voice 0.14)
+    let weightedSum = 0
+    let weightTotal = 0
+    if (storyScore > 0) {
+      weightedSum += storyScore * 0.34
+      weightTotal += 0.34
+    }
+    if (motionScore > 0) {
+      weightedSum += motionScore * 0.24
+      weightTotal += 0.24
+    }
+    if (musicScore > 0) {
+      weightedSum += musicScore * 0.28
+      weightTotal += 0.28
+    }
+    if (voiceScore > 0) {
+      weightedSum += voiceScore * 0.14
+      weightTotal += 0.14
+    }
+    let level = weightTotal > 0 ? weightedSum / weightTotal : 0
+
+    // 5) Real SFX / Foley Transients + 0ms Audio Vacuum Carve
+    if (sfxHits.some((s) => Math.abs(s.start - t) <= binHalf * 1.05)) {
+      level = Math.max(level, 0.9)
+    }
+    const inVac = vacuums.some((v) => t >= v.start && t <= v.end)
+    if (inVac) {
+      level *= 0.1
     }
 
-    if (vacuums.some((v) => t >= v.start && t <= v.end)) {
-      level *= 0.14
-    }
-
+    rawStory.push(inVac ? 0 : storyScore)
+    rawMotion.push(inVac ? 0 : motionScore)
+    rawMusic.push(inVac ? 0 : musicScore)
+    rawVoice.push(inVac ? 0 : voiceScore)
     raw.push(level)
     if (level > maxVal) maxVal = level
   }
 
-  if (maxVal <= 0.001) return []
-  return raw.map((_, i) => {
-    const a = raw[Math.max(0, i - 2)]
-    const b = raw[Math.max(0, i - 1)]
-    const c = raw[i]
-    const d = raw[Math.min(raw.length - 1, i + 1)]
-    const e = raw[Math.min(raw.length - 1, i + 2)]
-    const smoothed = a * 0.1 + b * 0.2 + c * 0.4 + d * 0.2 + e * 0.1
-    return clamp(smoothed / maxVal, 0.04, 1)
-  })
+  if (maxVal <= 0.001) return { curve: [], components: emptyComponents }
+  const normBase = Math.max(maxVal, 0.78)
+  const smooth5 = (arr: number[], scale = 1, floor = 0) =>
+    arr.map((_, i) => {
+      const a = arr[Math.max(0, i - 2)]
+      const b = arr[Math.max(0, i - 1)]
+      const c = arr[i]
+      const d = arr[Math.min(arr.length - 1, i + 1)]
+      const e = arr[Math.min(arr.length - 1, i + 2)]
+      const smoothed = a * 0.1 + b * 0.2 + c * 0.4 + d * 0.2 + e * 0.1
+      return clamp(smoothed / scale, floor, 1)
+    })
+
+  return {
+    curve: smooth5(raw, normBase, 0.04),
+    components: {
+      story: smooth5(rawStory, 1, 0),
+      motion: smooth5(rawMotion, 1, 0),
+      music: smooth5(rawMusic, 1, 0),
+      voice: smooth5(rawVoice, 1, 0),
+    },
+  }
 }
 
 function clusterClipKeyframes(items: TimelineKeyframe[]): TimelineKeyframe[] {
@@ -1525,7 +2165,7 @@ export function extractSemanticTimeline(
 
   const words: TimelineWord[] = (raw?.words ?? [])
     .filter(
-      (w): w is { text: string; start: number; end: number; clip_id?: string; cue_id?: string } =>
+      (w): w is { text: string; start: number; end: number; clip_id?: string; cue_id?: string; emphasis?: boolean } =>
         typeof w.text === "string" &&
         w.text.trim().length > 0 &&
         typeof w.start === "number" &&
@@ -1538,6 +2178,7 @@ export function extractSemanticTimeline(
       end: Math.max(w.start, w.end),
       clipId: w.clip_id,
       cueId: w.cue_id,
+      emphasis: Boolean(w.emphasis) || undefined,
     }))
     .sort((a, b) => a.start - b.start)
 
@@ -1608,6 +2249,7 @@ export function extractSemanticTimeline(
         start: Math.max(0, start),
         end: Math.max(start, end),
         role,
+        stemShift: typeof sec.stem_shift === "string" ? sec.stem_shift : null,
         energy: derivedEnergy,
         drums,
         bass,
@@ -1640,17 +2282,6 @@ export function extractSemanticTimeline(
     (w): w is [number, number] => Array.isArray(w) && w.length === 2 && w[1] > w[0],
   )
 
-  const energyCurve = buildEnergyCurve(
-    duration,
-    raw?.waveforms,
-    alignedAudioTracks,
-    musicActs,
-    vacuums,
-    words,
-    sfxHits,
-    voiceWindows,
-    musicWindows,
-  )
   const voiceCurve = buildVoiceCurve(
     duration,
     raw?.waveforms,
@@ -1673,6 +2304,268 @@ export function extractSemanticTimeline(
   const phrases = buildTimelinePhrases(words, scenes)
   const hasTranscript = words.length > 0 || scenes.some((s) => Boolean(s.narration))
 
+  const rawScore = raw?.director_score
+  const rawLedger = raw?.creative_state?.director_ledger
+  const rhythmAxis =
+    (typeof rawScore?.rhythm_axis === "string" && rawScore.rhythm_axis.trim()) ||
+    (typeof rawLedger?.rhythm_axis === "string" && rawLedger.rhythm_axis.trim()) ||
+    null
+  const styleAnchor =
+    (typeof rawScore?.style_anchor === "string" && rawScore.style_anchor.trim()) ||
+    (typeof rawLedger?.style_anchor === "string" && rawLedger.style_anchor.trim()) ||
+    null
+  const rawLook = rawScore?.visual_look
+  const visualLook: TimelineVisualLook | null =
+    rawLook?.look_id && rawLook.title
+      ? {
+          lookId: rawLook.look_id,
+          title: rawLook.title,
+          titleZh: rawLook.title_zh || rawLook.title,
+          medium: rawLook.medium || "",
+          polarity: rawLook.polarity || "",
+          swatches: Array.isArray(rawLook.swatches) ? rawLook.swatches.filter((s): s is string => typeof s === "string") : [],
+          opticsSummary: rawLook.optics_summary || "",
+          motionDamping: rawLook.motion_damping || "",
+          invariants: Array.isArray(rawLook.invariants) ? rawLook.invariants.filter((s): s is string => typeof s === "string") : [],
+        }
+      : null
+
+  const validSubBeatKinds = new Set<SubBeatKind>([
+    "motion", "reveal", "accent", "overlay", "camera", "grade", "cutaway", "j_cut", "l_cut", "transition",
+  ])
+  const toSubBeatKind = (rawKind?: string): SubBeatKind =>
+    rawKind && validSubBeatKinds.has(rawKind as SubBeatKind) ? (rawKind as SubBeatKind) : "motion"
+
+  let directorBeats: TimelineDirectorBeat[] = []
+  if (rawScore?.beats && rawScore.beats.length > 0) {
+    directorBeats = rawScore.beats.map((b, idx) => {
+      const start = Math.max(0, typeof b.start_s === "number" ? b.start_s : 0)
+      const end = Math.max(start, typeof b.end_s === "number" ? b.end_s : start)
+      const subBeats: TimelineSubBeat[] = (b.sub_beats ?? [])
+        .filter((sb) => typeof sb.label === "string" && sb.label.trim().length > 0 && !isMachineId(sb.label))
+        .map((sb, sbIdx) => ({
+          id: sb.id || `sb:${idx}:${sbIdx}`,
+          atSeconds: Math.max(0, typeof sb.at_s === "number" ? sb.at_s : start),
+          endSeconds: Math.max(
+            typeof sb.at_s === "number" ? sb.at_s : start,
+            typeof sb.end_s === "number" ? sb.end_s : end,
+          ),
+          label: sb.label!.trim(),
+          kind: toSubBeatKind(sb.kind),
+          clipId: sb.clip_id,
+          triggerWord: sb.trigger_word,
+          detail: sb.detail,
+        }))
+      return {
+        sceneId: b.scene_id || `scene-${idx + 1}`,
+        number: typeof b.number === "number" ? b.number : idx + 1,
+        start,
+        end,
+        title: (b.title || "").trim(),
+        storyRole: typeof b.story_role === "string" ? b.story_role : null,
+        emotionEnergy: typeof b.emotion_energy === "number" ? clamp(Math.round(b.emotion_energy), 1, 10) : null,
+        stagingMode: typeof b.staging_mode === "string" ? b.staging_mode : null,
+        breathOrVacuumS: typeof b.breath_or_vacuum_s === "number" ? b.breath_or_vacuum_s : null,
+        soundRole: typeof b.sound_role === "string" ? b.sound_role : null,
+        rationale: (b.rationale || "").trim(),
+        transitionAfter: b.transition_after ?? null,
+        subBeats,
+        stemShift: typeof b.sound_cue?.stem_shift === "string" ? b.sound_cue.stem_shift : null,
+        drums: typeof b.sound_cue?.drums === "number" ? b.sound_cue.drums : undefined,
+        bass: typeof b.sound_cue?.bass === "number" ? b.sound_cue.bass : undefined,
+        melodic: typeof b.sound_cue?.melodic === "number" ? b.sound_cue.melodic : undefined,
+      }
+    })
+  } else {
+    // Graceful synthesis from existing scenes + visualClips + DirectorLedger + musicActs for legacy/fixture payloads.
+    const ledgerPlans = rawLedger?.scene_material_plan ?? []
+    directorBeats = scenes.map((sc, idx) => {
+      const plan = ledgerPlans.length === scenes.length ? ledgerPlans[idx] : undefined
+      const overlappingClips = visualClips.filter(
+        (c) =>
+          c.end > sc.start + 0.05 &&
+          c.start < sc.end - 0.05 &&
+          c.objectKind !== "text" &&
+          c.trackRole !== "caption" &&
+          c.trackRole !== "title" &&
+          !(c.objectKind === "video" && c.trackRole !== "overlay" && duration > 4 && c.end - c.start >= duration * 0.85),
+      )
+      const subBeats: TimelineSubBeat[] = overlappingClips
+        .filter((c) => Boolean(c.label) || c.objectKind === "adjustment")
+        .map((c) => ({
+          id: `syn:${c.clipId}`,
+          atSeconds: c.start,
+          endSeconds: c.end,
+          label: c.label,
+          kind:
+            c.objectKind === "adjustment" || c.trackRole === "adjustment"
+              ? "grade"
+              : c.objectKind === "program"
+                ? "motion"
+                : c.trackRole === "overlay" || c.objectKind === "image"
+                  ? "overlay"
+                  : "cutaway",
+          clipId: c.clipId,
+        }))
+      const mid = (sc.start + sc.end) / 2
+      const act = musicActs.find((a) => mid >= a.start && mid <= a.end) ?? null
+      return {
+        sceneId: sc.sceneId,
+        number: sc.number,
+        start: sc.start,
+        end: sc.end,
+        title: (plan?.scene || sc.label || sc.intent || "").trim(),
+        storyRole: typeof plan?.story_role === "string" ? plan.story_role : null,
+        emotionEnergy: typeof plan?.emotion_energy === "number" ? clamp(Math.round(plan.emotion_energy), 1, 10) : null,
+        stagingMode: typeof plan?.staging_mode === "string" ? plan.staging_mode : null,
+        breathOrVacuumS: typeof plan?.breath_or_vacuum_s === "number" ? plan.breath_or_vacuum_s : null,
+        soundRole: typeof plan?.sound_role === "string" ? plan.sound_role : null,
+        rationale: (plan?.materials || sc.visualDescription || sc.intent || "").trim(),
+        transitionAfter: sc.transitionAfter,
+        subBeats,
+        stemShift: act?.stemShift ?? null,
+        drums: act?.drums,
+        bass: act?.bass,
+        melodic: act?.melodic,
+      }
+    })
+  }
+
+  // Build planned emotional tension curve [0..1] only when >=2 beats carry explicit emotion_energy.
+  const energizedBeats = directorBeats.filter((b) => typeof b.emotionEnergy === "number" && b.end > b.start)
+  const plannedEnergyCurve: number[] = []
+  if (duration > 0 && energizedBeats.length >= 2) {
+    const bins = 96
+    for (let i = 0; i < bins; i++) {
+      const t = ((i + 0.5) / bins) * duration
+      const match = energizedBeats.find((b) => t >= b.start && t <= b.end) ?? energizedBeats[0]
+      plannedEnergyCurve.push(clamp((match.emotionEnergy ?? 5) / 10, 0.08, 1))
+    }
+  }
+
+  // Contiguous 4-stem micro-barcode bands (only when genuine stem levels exist).
+  const stemBands: TimelineStemBand[] = musicActs
+    .filter((a) => typeof a.drums === "number" || typeof a.bass === "number" || typeof a.melodic === "number")
+    .map((a) => ({
+      start: a.start,
+      end: a.end,
+      drums: clamp(a.drums ?? 0, 0, 1),
+      bass: clamp(a.bass ?? 0, 0, 1),
+      melodic: clamp(a.melodic ?? 0, 0, 1),
+      stemShift: a.stemShift ?? null,
+      role: a.role,
+    }))
+
+  // De-duplicated choreography constellation markers for the Horizon seam & Script margin anchors.
+  const rawNodes: TimelineChoreographyNode[] = []
+  for (const beat of directorBeats) {
+    for (const sb of beat.subBeats) {
+      const mappedKind: TimelineChoreographyNode["kind"] =
+        sb.kind === "camera"
+          ? "camera"
+          : sb.kind === "grade"
+            ? "grade"
+            : sb.kind === "overlay" || sb.kind === "cutaway"
+              ? "overlay"
+              : "motion"
+      rawNodes.push({
+        id: sb.id,
+        atSeconds: sb.atSeconds,
+        endSeconds: sb.endSeconds,
+        kind: mappedKind,
+        label: sb.label,
+        clipId: sb.clipId,
+      })
+    }
+  }
+  for (const vw of vacuums) {
+    rawNodes.push({
+      id: `node-vac:${vw.start.toFixed(2)}`,
+      atSeconds: vw.start,
+      endSeconds: vw.end,
+      kind: "vacuum",
+      label: vw.mode,
+    })
+  }
+  rawNodes.sort((a, b) => a.atSeconds - b.atSeconds)
+  const choreographyNodes: TimelineChoreographyNode[] = []
+  for (const node of rawNodes) {
+    const prev = choreographyNodes[choreographyNodes.length - 1]
+    if (prev && Math.abs(node.atSeconds - prev.atSeconds) < 0.25 && prev.kind === node.kind) {
+      continue
+    }
+    choreographyNodes.push(node)
+  }
+
+  const { curve: energyCurve, components: signalComponents } = buildEnergyCurve(
+    duration,
+    raw?.waveforms,
+    alignedAudioTracks,
+    musicActs,
+    vacuums,
+    words,
+    sfxHits,
+    voiceWindows,
+    musicWindows,
+    directorBeats,
+    choreographyNodes,
+    keyframes,
+    scenes,
+  )
+  const curveAnchors = buildCurveAnchors(duration, energyCurve, vacuums, plannedEnergyCurve)
+
+  const rawMix = sb?.audio_mix
+  const rawClipList = Array.from(clipById.values())
+  const firstVoiceClip = rawClipList.find(
+    (c) => c.track_role === "dialogue" || c.track_role === "voice" || c.object_kind === "speech",
+  )
+  const firstMusicClip = rawClipList.find((c) => c.track_role === "music")
+  const firstSfxClip = rawClipList.find(
+    (c) => c.track_role === "effect" || c.track_role === "sfx" || c.track_role === "ambience",
+  )
+
+  const audioMix: TimelineAudioMix = {
+    voice:
+      rawMix?.voice || firstVoiceClip || voiceWindows.length > 0 || words.length > 0
+        ? {
+            voiceId: rawMix?.voice?.voice_id ?? firstVoiceClip?.voice_id ?? null,
+            speed: rawMix?.voice?.speed ?? firstVoiceClip?.speed ?? null,
+            emotion: rawMix?.voice?.emotion ?? firstVoiceClip?.emotion ?? null,
+            gainDb: rawMix?.voice?.gain_db ?? firstVoiceClip?.gain_db ?? null,
+            pitchSemitones: rawMix?.voice?.pitch_semitones ?? firstVoiceClip?.pitch_semitones ?? null,
+            tone: rawMix?.voice?.tone ?? firstVoiceClip?.tone ?? null,
+          }
+        : null,
+    music:
+      rawMix?.music || sb?.music || firstMusicClip || musicActs.length > 0 || musicWindows.length > 0
+        ? {
+            title: rawMix?.music?.title ?? musicArc?.title ?? sb?.music?.title ?? null,
+            bpm:
+              typeof (rawMix?.music?.bpm ?? musicArc?.bpm ?? sb?.music?.bpm) === "number"
+                ? Math.round((rawMix?.music?.bpm ?? musicArc?.bpm ?? sb?.music?.bpm) as number)
+                : null,
+            key: rawMix?.music?.key ?? sb?.music?.key ?? null,
+            gainDb: rawMix?.music?.gain_db ?? sb?.music?.gain_db ?? firstMusicClip?.gain_db ?? null,
+            pitchSemitones:
+              rawMix?.music?.pitch_semitones ??
+              sb?.music?.pitch_semitones ??
+              firstMusicClip?.pitch_semitones ??
+              null,
+            tone: rawMix?.music?.tone ?? sb?.music?.tone ?? firstMusicClip?.tone ?? null,
+            duckMode: rawMix?.music?.duck_mode ?? sb?.music?.duck_mode ?? firstMusicClip?.duck_mode ?? null,
+          }
+        : null,
+    sfx:
+      rawMix?.sfx || firstSfxClip || sfxHits.length > 0
+        ? {
+            count: rawMix?.sfx?.count ?? sfxHits.length,
+            gainDb: rawMix?.sfx?.gain_db ?? firstSfxClip?.gain_db ?? null,
+            pitchSemitones: rawMix?.sfx?.pitch_semitones ?? firstSfxClip?.pitch_semitones ?? null,
+            tone: rawMix?.sfx?.tone ?? firstSfxClip?.tone ?? null,
+          }
+        : null,
+  }
+
   return {
     duration,
     scenes,
@@ -1694,8 +2587,20 @@ export function extractSemanticTimeline(
     energyCurve,
     voiceCurve,
     musicCurve,
+    plannedEnergyCurve,
+    signalComponents,
+    curveAnchors,
+    audioMix,
+    rhythmAxis,
+    styleAnchor,
+    visualLook,
+    directorBeats,
+    choreographyNodes,
+    stemBands,
     scriptEvents,
     accentTicks,
+    rawWaveforms: raw?.waveforms,
+    alignedAudioTracks,
   }
 }
 
@@ -1705,9 +2610,18 @@ export type TimelineAnnotationTarget =
   | { kind: "word"; word: TimelineWord }
   | { kind: "keyframe"; keyframe: TimelineKeyframe; displayLabel?: string }
   | { kind: "clip"; clip: TimelineVisualClip; displayLabel?: string }
+  | { kind: "sub_beat"; subBeat: TimelineSubBeat; displayLabel?: string }
+  | { kind: "visual_look"; look: TimelineVisualLook | null; styleAnchor?: string | null; displayLabel: string }
   | { kind: "music_act"; act: TimelineMusicAct; roleLabel: string }
   | { kind: "vacuum"; vacuum: TimelineVacuum; modeLabel: string }
   | { kind: "sfx"; sfx: TimelineSfxHit; displayLabel?: string }
+  | {
+      kind: "audio_channel"
+      channel: "voice" | "music" | "sfx"
+      atSeconds: number
+      displayLabel: string
+      settingsSummary?: string
+    }
 
 function averageEnergyForSpan(data: SemanticTimelineData, start: number, end: number): number | null {
   if (!data.energyCurve.length || data.duration <= 0) return null
@@ -1760,15 +2674,26 @@ function buildUnifiedMomentSnapshot(
     )
   }
 
+  const overlappingBeat = data.directorBeats.find((b) => b.end > start + 0.05 && b.start < end - 0.05)
+  if (overlappingBeat?.storyRole) {
+    parts.push(`story_role=${overlappingBeat.storyRole}`)
+  }
+  if (overlappingBeat?.emotionEnergy != null) {
+    parts.push(`planned_energy=${overlappingBeat.emotionEnergy}/10`)
+  }
+
   const act = data.musicActs.find((a) => a.end > start + 0.05 && a.start < end - 0.05)
   if (act) {
-    parts.push(`music_act=${act.role}`)
+    parts.push(`music_act=${act.stemShift || act.role}`)
   }
 
   const avgEnergy = averageEnergyForSpan(data, start, end)
   if (avgEnergy !== null) {
     const band = avgEnergy < 0.3 ? "low" : avgEnergy > 0.7 ? "high" : "mid"
     parts.push(`energy=${avgEnergy.toFixed(2)}(${band})`)
+  }
+  if (data.visualLook) {
+    parts.push(`look=${data.visualLook.lookId}`)
   }
 
   const spanVacuums = data.vacuums.filter((v) => v.end > start && v.start < end)
@@ -1881,6 +2806,37 @@ export function buildTimelineTargetMention(
         metaLabel: `${span} · ${name}`,
       }
     }
+    case "sub_beat": {
+      const sb = target.subBeat
+      const span =
+        sb.endSeconds - sb.atSeconds >= 0.25
+          ? formatTimeRange(sb.atSeconds, sb.endSeconds)
+          : formatCompactStamp(sb.atSeconds)
+      const name = target.displayLabel || sb.label || sb.kind
+      const snapshot = buildUnifiedMomentSnapshot(timeline, sb.atSeconds, Math.max(sb.endSeconds, sb.atSeconds + 0.5))
+      return {
+        mention: {
+          type: "output",
+          id: targetId,
+          label: `${movieLabel} · ${span} · ${name}`,
+          quote: `[choreography kind=${sb.kind}${sb.clipId ? ` clip=${sb.clipId}` : ""} label="${name}" time=${span}]${snapshot}`.slice(0, 480),
+        },
+        metaLabel: `${span} · ${name}`,
+      }
+    }
+    case "visual_look": {
+      const name = target.displayLabel
+      const lookTag = target.look ? `look=${target.look.lookId} title="${target.look.title}"` : "look=custom"
+      return {
+        mention: {
+          type: "output",
+          id: targetId,
+          label: `${movieLabel} · ${name}`,
+          quote: `[visual_world ${lookTag}${target.styleAnchor ? ` anchor="${target.styleAnchor.slice(0, 140)}"` : ""}]`.slice(0, 480),
+        },
+        metaLabel: name,
+      }
+    }
     case "music_act": {
       const span = formatTimeRange(target.act.start, target.act.end)
       return {
@@ -1916,6 +2872,24 @@ export function buildTimelineTargetMention(
           quote: `[sfx clip=${target.sfx.clipId} label="${name}" time=${stamp}]`,
         },
         metaLabel: `${stamp} · ${name}`,
+      }
+    }
+    case "audio_channel": {
+      const stamp = formatCompactStamp(target.atSeconds)
+      const snapshot = buildUnifiedMomentSnapshot(
+        timeline,
+        Math.max(0, target.atSeconds - 0.8),
+        target.atSeconds + 1.2,
+      )
+      const extra = target.settingsSummary ? ` ${target.settingsSummary}` : ""
+      return {
+        mention: {
+          type: "output",
+          id: targetId,
+          label: `${movieLabel} · ${stamp} · ${target.displayLabel}`,
+          quote: `[audio_channel=${target.channel} time=${stamp}${extra}]${snapshot}`.slice(0, 480),
+        },
+        metaLabel: `${stamp} · ${target.displayLabel}`,
       }
     }
   }

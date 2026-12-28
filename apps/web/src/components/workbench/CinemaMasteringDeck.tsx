@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react"
 import { useTranslation } from "react-i18next"
@@ -14,30 +15,29 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import {
-  Film,
-  Image as ImageIcon,
   Layers,
-  Music2,
   Pause,
   Play,
   Scan,
-  SlidersHorizontal,
-  Sparkles,
   Volume2,
   VolumeX,
   X,
 } from "@/components/ui/icons"
 import { Spinner } from "@/components/ui/spinner-clean"
+import { Tooltip } from "@/components/ui/tooltip-clean"
+import {
+  monotoneXArea,
+  monotoneXPath,
+  relaxLabels1D,
+  resampleCurve,
+  type Point2D,
+} from "@/lib/d3TimelineMath"
 import type { DirectorPin } from "@/lib/directorPins"
 import type { FourBusLevels } from "@/lib/fourBusWebAudio"
 import { formatTimeRange } from "@/lib/mediaRegionSelection"
 import {
-  buildDirectorCraftCues,
   extractSnippetForRange,
-  isMeaningfulMusicRole,
   sampleMomentTelemetry,
-  type CraftCueKind,
-  type DirectorCraftCue,
   type SemanticTimelineData,
   type TimelineAnnotationTarget,
 } from "@/lib/semanticTimeline"
@@ -48,7 +48,6 @@ import type { ViewportAnchorRect } from "./RegionNotePopover"
 
 const DRAG_THRESHOLD_PX = 6
 const MIN_RANGE_SECONDS = 0.2
-const METER_SEGMENTS = 26
 
 export interface TimelineSelectedRange {
   start: number
@@ -84,23 +83,119 @@ function computeRulerTicks(duration: number, railWidth: number): { majors: numbe
   return { majors, step }
 }
 
-function buildCurvePaths(curve: number[]): { line: string; area: string } | null {
+function buildUpperCurvePaths(
+  curve: number[],
+  baselineY: number,
+  maxPeakHeight: number,
+): { line: string; area: string; points: Point2D[]; floorPoints: Point2D[] } | null {
   if (curve.length < 2) return null
-  const pts = curve.map((v, i) => {
-    const x = (i / (curve.length - 1)) * 100
-    const y = 30 - clamp(v, 0, 1) * 24
-    return [x, y] as const
-  })
-  let line = `M${pts[0][0].toFixed(2)},${pts[0][1].toFixed(2)}`
-  for (let i = 1; i < pts.length - 1; i++) {
-    const midX = ((pts[i][0] + pts[i + 1][0]) / 2).toFixed(2)
-    const midY = ((pts[i][1] + pts[i + 1][1]) / 2).toFixed(2)
-    line += ` Q${pts[i][0].toFixed(2)},${pts[i][1].toFixed(2)} ${midX},${midY}`
+  const points: Point2D[] = curve.map((v, i) => [
+    (i / (curve.length - 1)) * 100,
+    baselineY - clamp(v, 0, 1) * maxPeakHeight,
+  ])
+  const floorPoints: Point2D[] = curve.map((_, i) => [
+    (i / (curve.length - 1)) * 100,
+    baselineY,
+  ])
+  const line = monotoneXPath(points)
+  const area = monotoneXArea(points, floorPoints)
+  return { line, area, points, floorPoints }
+}
+
+/** Synthesize or consume real 16-bin FFT spectrum for the Mix Dock hover spectral profile. */
+function resolveSpectralBins(
+  channel: "voice" | "music" | "sfx",
+  level: number,
+  liveBins: readonly number[] | undefined,
+  opts: {
+    inVacuum?: boolean
+    tone?: string | null
+    stems?: { drums: number; bass: number; melodic: number } | null
+  },
+): number[] {
+  if (liveBins && liveBins.length >= 4) {
+    return resampleCurve(
+      liveBins.map((v) => clamp(v, 0.02, 1)),
+      16,
+    )
   }
-  const last = pts[pts.length - 1]
-  line += ` L${last[0].toFixed(2)},${last[1].toFixed(2)}`
-  const area = `${line} L100,32 L0,32 Z`
-  return { line, area }
+  const out = new Array<number>(16)
+  const effectiveLevel = opts.inVacuum ? 0.02 : clamp(level, 0, 1)
+  const tone = opts.tone ?? "none"
+  const bassBoost = opts.stems ? 0.45 + opts.stems.bass * 0.55 : 0.78
+  const midBoost = opts.stems ? 0.35 + opts.stems.melodic * 0.55 : 0.55
+  for (let i = 0; i < 16; i++) {
+    const f = i / 15
+    const bassBell = Math.exp(-Math.pow((f - 0.14) / 0.18, 2))
+    const midBell = Math.exp(-Math.pow((f - 0.48) / 0.19, 2))
+    const airBell = Math.exp(-Math.pow((f - 0.84) / 0.2, 2))
+    let shape = 0.2
+    if (channel === "voice") {
+      shape = 0.14 * bassBell + 0.94 * midBell + 0.32 * airBell
+    } else if (channel === "music") {
+      const mFactor = tone === "muffled" ? 0.22 : tone === "crisp" ? 0.78 : tone === "telephone" ? 0.92 : 0.52
+      const aFactor = tone === "muffled" ? 0.12 : tone === "crisp" ? 0.86 : 0.48
+      shape = bassBoost * bassBell + midBoost * mFactor * midBell + aFactor * airBell
+    } else {
+      shape = 0.35 * bassBell + 0.65 * midBell + 0.92 * airBell
+    }
+    out[i] = clamp(effectiveLevel * shape + 0.02, 0.02, 0.96)
+  }
+  return out
+}
+
+function MiniSpectralProfile({
+  bins,
+  voiceRefBins,
+  lowLabel,
+  vocalLabel,
+  highLabel,
+}: {
+  bins: readonly number[]
+  voiceRefBins?: readonly number[] | null
+  lowLabel: string
+  vocalLabel: string
+  highLabel: string
+}) {
+  const w = 196
+  const h = 44
+  const floorY = h - 4
+  const xOf = (i: number) => (i / Math.max(1, bins.length - 1)) * w
+  const yOf = (v: number) => floorY - clamp(v, 0, 1) * (floorY - 5)
+  const pts: Point2D[] = bins.map((v, i) => [xOf(i), yOf(v)])
+  const floorPts: Point2D[] = bins.map((_, i) => [xOf(i), floorY])
+  const line = monotoneXPath(pts)
+  const area = monotoneXArea(pts, floorPts)
+  const refLine =
+    voiceRefBins && voiceRefBins.length >= 2
+      ? monotoneXPath(voiceRefBins.map((v, i) => [xOf(i), yOf(v)] as Point2D))
+      : null
+  const vocalX0 = xOf(4)
+  const vocalW = xOf(10) - vocalX0
+
+  return (
+    <div data-slot="mix-spectral-profile" className="mt-1.5 space-y-1">
+      <svg
+        aria-hidden="true"
+        viewBox={`0 0 ${w} ${h}`}
+        className="block h-11 w-[196px] overflow-visible rounded-xs border border-current/15 bg-current/[0.04]"
+      >
+        <rect x={vocalX0} y={0} width={vocalW} height={floorY} fill="currentColor" fillOpacity="0.07" />
+        <line x1={vocalX0} y1={0} x2={vocalX0} y2={floorY} stroke="currentColor" strokeOpacity="0.2" strokeDasharray="2 2" />
+        <line x1={xOf(10)} y1={0} x2={xOf(10)} y2={floorY} stroke="currentColor" strokeOpacity="0.2" strokeDasharray="2 2" />
+        {refLine ? (
+          <path d={refLine} fill="none" stroke="currentColor" strokeOpacity="0.38" strokeWidth="1" strokeDasharray="2.5 2" />
+        ) : null}
+        <path d={area} fill="currentColor" fillOpacity="0.16" />
+        <path d={line} fill="none" stroke="currentColor" strokeOpacity="0.9" strokeWidth="1.4" />
+      </svg>
+      <div className="flex justify-between text-[10px] opacity-65">
+        <span>{lowLabel}</span>
+        <span>{vocalLabel}</span>
+        <span>{highLabel}</span>
+      </div>
+    </div>
+  )
 }
 
 /** Precision hardware timecode (`00:19.4`). */
@@ -110,112 +205,6 @@ export function formatHardwareTimecode(seconds: number): string {
   const secs = Math.floor(seconds % 60)
   const tenths = Math.floor((seconds - Math.floor(seconds)) * 10)
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`
-}
-
-function CraftKindGlyph({ kind, className }: { kind: CraftCueKind; className?: string }) {
-  switch (kind) {
-    case "motion":
-      return <Sparkles className={className} />
-    case "overlay":
-      return <ImageIcon className={className} />
-    case "grade":
-      return <SlidersHorizontal className={className} />
-    case "cutaway":
-      return <Film className={className} />
-  }
-}
-
-/**
- * Pure AffectUI monochrome stereo mastering meter.
- * Driven 100% by real combined voice + music + SFX audio energy; drops completely quiet in vacuum silence.
- */
-export function MasteringLevelMeter({
-  voiceLevel,
-  musicLevel,
-  sfxLevel,
-  inVacuum,
-  active,
-}: {
-  voiceLevel: number
-  musicLevel: number
-  sfxLevel: number
-  inVacuum: boolean
-  active: boolean
-}) {
-  const { t } = useTranslation()
-  const leftRaw = clamp(Math.max(voiceLevel * 0.96, musicLevel * 0.88, sfxLevel * 0.92), 0, 1)
-  const rightRaw = clamp(Math.max(voiceLevel * 0.92, musicLevel * 0.95, sfxLevel * 0.86), 0, 1)
-  const scale = inVacuum ? 0 : active ? 1 : 0.72
-  const channels = [
-    { id: "l", level: clamp(leftRaw * scale, 0, 1) },
-    { id: "r", level: clamp(rightRaw * scale, 0, 1) },
-  ]
-
-  return (
-    <div
-      data-slot="mastering-level-meter"
-      aria-label={t("workbench.timeline.vuMeter")}
-      title={t("workbench.timeline.vuMeter")}
-      className="flex w-7 shrink-0 flex-col justify-between rounded-md border border-subtle bg-background px-1.5 py-2 select-none"
-    >
-      <div className="grid flex-1 grid-cols-2 gap-1">
-        {channels.map((ch) => {
-          const litCount = Math.round(ch.level * METER_SEGMENTS)
-          return (
-            <div key={ch.id} className="flex flex-col justify-between gap-[2px]">
-              {Array.from({ length: METER_SEGMENTS }, (_, rowIdx) => {
-                const levelFromBottom = METER_SEGMENTS - rowIdx
-                const lit = levelFromBottom <= litCount
-                const ratio = levelFromBottom / METER_SEGMENTS
-                const zone = ratio > 0.9 ? "peak" : ratio > 0.7 ? "warm" : "nominal"
-                return (
-                  <span
-                    key={rowIdx}
-                    className="wb-meter-seg flex-1"
-                    data-lit={lit ? "true" : "false"}
-                    data-zone={zone}
-                  />
-                )
-              })}
-            </div>
-          )
-        })}
-      </div>
-      <span className="wb-micro-badge mt-1.5 text-center text-muted-foreground opacity-55">dB</span>
-    </div>
-  )
-}
-
-function DawStemFaders({
-  stems,
-}: {
-  stems: { drums: number; bass: number; melodic: number }
-}) {
-  const { t } = useTranslation()
-  return (
-    <div
-      data-slot="daw-stem-telemetry"
-      className="hidden items-center gap-2.5 rounded-sm border border-subtle bg-card px-2 py-0.5 lg:flex"
-    >
-      {(
-        [
-          { key: "drums", label: t("workbench.timeline.stemDrums"), value: stems.drums },
-          { key: "bass", label: t("workbench.timeline.stemBass"), value: stems.bass },
-          { key: "melodic", label: t("workbench.timeline.stemMelodic"), value: stems.melodic },
-        ] as const
-      ).map((stem) => (
-        <div key={stem.key} className="flex items-center gap-1.5" title={stem.label}>
-          <span className="wb-micro-badge text-muted-foreground">{stem.label}</span>
-          <span className="relative h-1 w-6 overflow-hidden rounded-full bg-muted">
-            <span
-              style={{ width: `${Math.round(clamp(stem.value, 0, 1) * 100)}%` }}
-              className="absolute inset-y-0 left-0 rounded-full bg-foreground opacity-75 transition-[width] duration-150"
-            />
-          </span>
-        </div>
-      ))}
-    </div>
-  )
 }
 
 export interface UnifiedTransportSpineProps {
@@ -232,6 +221,9 @@ export interface UnifiedTransportSpineProps {
   onToggleAnnotate: () => void
   timelineTourId?: string
   onToggleTimeline: () => void
+  /** Optional toggle to re-open the collapsible Visual Beat Sheet on no-voice films. */
+  showBeatSheetButton?: boolean
+  onShowBeatSheet?: () => void
 }
 
 export interface RhythmXRayStripProps {
@@ -239,23 +231,23 @@ export interface RhythmXRayStripProps {
   loading?: boolean
   currentSeconds: number
   playing?: boolean
-  /** Real-time 4-bus live WebAudio levels (when in Live Draft mode). */
+  /** Kept for interface stability with Live Draft callers. */
   liveAudioLevels?: FourBusLevels | null
   /** True while the Chat AI agent is actively editing this composition. */
   liveEditing?: boolean
   /** Sampled scene keyframe thumbnails keyed by `scene.sceneId`. */
   sceneThumbs?: Readonly<Record<string, string>>
-  /** Optional continuous filmstrip frames. */
+  /** Continuous multi-frame filmstrip frames (up to 24). */
   stripFrames?: readonly FilmstripFrame[]
   /** Decoded live hover frame thumbnail for the currently hovered second. */
   hoverThumb?: string | null
-  /** Callback to request a decoded hover frame thumbnail. */
+  /** Callback when pointer scrubs over the horizon (drives hover frame + Live Choreography Lens). */
   onHoverSecondsChange?: (seconds: number | null) => void
   /** Portrait 9:16 aspect hint for crisp hover-peek aspect ratio. */
   isPortrait?: boolean
   selectedRange: TimelineSelectedRange | null
   onSelectedRangeChange: (next: TimelineSelectedRange | null) => void
-  /** Live cross-hover word window from HumanScriptPanel so users see what motion/cut/sound aligns to any word. */
+  /** Live cross-hover word/beat window from right panel so Horizon illuminates its exact vertical slice. */
   highlightedSpan?: { start: number; end: number } | null
   onSeek: (seconds: number) => void
   onPause: () => void
@@ -264,15 +256,15 @@ export interface RhythmXRayStripProps {
     anchorRect?: ViewportAnchorRect | null,
     previewSpan?: { start: number; end: number } | null,
   ) => void
-  /** Compact mobile strip variant (slim touch scrub + tap-to-seek). */
+  /** Compact mobile strip variant (slim touch scrub + bipolar micro-horizon). */
   compact?: boolean
-  /** Full desktop choreography score mode. */
+  /** Full desktop Dual-Plane Macro Horizon mode. */
   stretch?: boolean
-  /** Unified full-width Studio transport spine (merges transport controls + live choreography readout). */
+  /** Unified 36px Studio transport spine. */
   transportSpine?: UnifiedTransportSpineProps
   /** True when horizontal sweep-to-annotate is prioritized (e.g. pure-visual cuts without script). */
   allowRangeDrag?: boolean
-  /** Optional horizontal resize handler for desktop top edge. */
+  /** Optional vertical resize handler for desktop top seam. */
   onResizePointerDown?: (e: ReactPointerEvent<HTMLDivElement>) => void
   /** Queued Composer Director Pins (① ② ③) anchored along the top ruler. */
   pins?: DirectorPin[]
@@ -285,12 +277,13 @@ export interface RhythmXRayStripProps {
 }
 
 /**
- * Pure AffectUI Director's Choreography Score (3 synchronized layers):
- * 1. `动效` (Visual Craft & Motion Cues): Named AffectUI capsules revealing WHAT motion/overlays/grading actually did
- *    + keyframe diamonds; click to seek, double-click to annotate that exact craft clip.
- * 2. `画面` (Story Cuts Filmstrip): Real full-color sampled frames (the sole color anchor) + cut seams & transitions.
- * 3. `声景` (Unified Monochrome Soundscape & Emotion Score): Voice cadence waveform + music emotion curve + act labels
- *    + machined vacuum `留白` cutouts + sharp SFX transient needles, aligned 1:1 beneath every motion cue & cut.
+ * Dual-Plane Director's Score — Macro Horizon (Pure AffectUI Monochrome + Sole True-Color Contact Sheet):
+ * - Zero horizontal truncated `动效` text boxes (all choreography semantics live untruncated in `LiveChoreographyLens`).
+ * - Zero fake stereo `dB` meter or decorative telemetry counters.
+ * - Band 1: Bipolar 「情绪↑ × 人声↓」 Acoustic Horizon (Music/Emotion Tension & dashed Planned Arc ABOVE 0-axis;
+ *   Spoken Voice Cadence mirror bars BELOW 0-axis so they never collide; machined 0ms vacuum notches; SFX needles;
+ *   plus 3×2px monochrome 4-Stem micro-barcode when stems exist).
+ * - Band 2: Top-edge geometric Sync Constellation (`◆/○/▽`) + 24-frame True-Color Contact Sheet.
  */
 export function RhythmXRayStrip({
   data,
@@ -324,16 +317,19 @@ export function RhythmXRayStrip({
 }: RhythmXRayStripProps) {
   const { t } = useTranslation()
   const gradientId = useId()
+  const hatchId = useId()
+  const clipPlannedId = useId()
+  const clipActualId = useId()
   const duration = Math.max(0, data.duration)
   const [railWidth, setRailWidth] = useState(640)
+  const [horizonHeight, setHorizonHeight] = useState(88)
   const [hoverSeconds, setHoverSeconds] = useState<number | null>(null)
-  const [hoverLane, setHoverLane] = useState<"craft" | "story" | "soundscape" | null>(null)
-  const [hoveredCueId, setHoveredCueId] = useState<string | null>(null)
   const [hoverX, setHoverX] = useState<number>(0)
   const [isDragging, setIsDragging] = useState(false)
 
   const stripRef = useRef<HTMLElement>(null)
   const railRef = useRef<HTMLDivElement>(null)
+  const horizonRef = useRef<HTMLDivElement>(null)
   const rangeBoxRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{
     pointerId: number
@@ -344,21 +340,123 @@ export function RhythmXRayStrip({
 
   useEffect(() => {
     const el = railRef.current
-    if (!el) return
+    const hEl = horizonRef.current
+    if (!el && !hEl) return
     const sync = () => {
-      if (el.clientWidth > 0) setRailWidth(el.clientWidth)
+      if (el && el.clientWidth > 0) setRailWidth(el.clientWidth)
+      if (hEl && hEl.clientHeight > 0) setHorizonHeight(hEl.clientHeight)
     }
     sync()
     if (typeof ResizeObserver === "undefined") return
     const ro = new ResizeObserver(sync)
-    ro.observe(el)
+    if (el) ro.observe(el)
+    if (hEl) ro.observe(hEl)
     return () => ro.disconnect()
   }, [])
 
-  const craft = useMemo(() => buildDirectorCraftCues(data), [data])
-  const primaryCurve = data.musicCurve.length >= 2 ? data.musicCurve : data.energyCurve
-  const curvePaths = useMemo(() => buildCurvePaths(primaryCurve), [primaryCurve])
-  const hasVoice = data.voiceCurve.length > 0
+  const hasMusic = data.musicCurve.length >= 2
+
+  // Full-height Emotion Horizon geometry inside viewBox 0..100 x 0..36:
+  // Emotion Tension Mountain owns 100% of Band 1 (live Voice/Music/SFX meters live cleanly in the right Mix Dock).
+  const zeroAxisY = 35
+  const maxPeakHeight = 29
+
+  // Upper mountain renders the 5-signal Story × Motion × Music/SFX × Voice × Vacuum Emotion Tension curve (MonotoneX).
+  const upperCurve =
+    data.energyCurve.length >= 2 ? data.energyCurve : hasMusic ? data.musicCurve : []
+  const upperPaths = useMemo(
+    () => buildUpperCurvePaths(upperCurve, zeroAxisY, maxPeakHeight),
+    [upperCurve, zeroAxisY, maxPeakHeight],
+  )
+  const alignedPlannedCurve = useMemo(
+    () =>
+      upperCurve.length >= 2 && data.plannedEnergyCurve.length >= 2
+        ? resampleCurve(data.plannedEnergyCurve, upperCurve.length)
+        : data.plannedEnergyCurve,
+    [upperCurve.length, data.plannedEnergyCurve],
+  )
+  const plannedPaths = useMemo(
+    () => buildUpperCurvePaths(alignedPlannedCurve, zeroAxisY, maxPeakHeight),
+    [alignedPlannedCurve, zeroAxisY, maxPeakHeight],
+  )
+  const differencePaths = useMemo(() => {
+    if (!upperPaths || !plannedPaths || upperPaths.points.length !== plannedPaths.points.length) {
+      return null
+    }
+    return {
+      diffBand: monotoneXArea(plannedPaths.points, upperPaths.points),
+      plannedAboveFloor: plannedPaths.area,
+      actualAboveFloor: upperPaths.area,
+    }
+  }, [upperPaths, plannedPaths])
+
+  // D3 1D synchronous collision-free label placement (Peak + Flat + Prominent Vacuum) with exact curve leader dots.
+  const relaxedAnchors = useMemo(() => {
+    if (compact || duration <= 0 || railWidth <= 0) return []
+    const sampleYRatio = (sec: number) => {
+      if (upperCurve.length < 2) return 0.5
+      const idx = clamp(
+        Math.round((sec / duration) * (upperCurve.length - 1)),
+        0,
+        upperCurve.length - 1,
+      )
+      const val = upperCurve[idx]
+      return (zeroAxisY - clamp(val, 0, 1) * maxPeakHeight) / 36
+    }
+
+    type AnchorNode = {
+      id: string
+      kind: "peak" | "flat" | "vacuum"
+      atSeconds: number
+      start: number
+      end: number
+      label: string
+      targetX: number
+      curveY: number
+      width: number
+    }
+    const rawNodes: AnchorNode[] = []
+    for (const anchor of data.curveAnchors) {
+      const label =
+        anchor.kind === "peak"
+          ? t("workbench.timeline.anchorPeak", { score: anchor.score.toFixed(1) })
+          : anchor.deficit != null
+            ? t("workbench.timeline.anchorFlatDeficit", { delta: anchor.deficit.toFixed(1) })
+            : t("workbench.timeline.anchorFlat")
+      rawNodes.push({
+        id: anchor.id,
+        kind: anchor.kind,
+        atSeconds: anchor.atSeconds,
+        start: anchor.start,
+        end: anchor.end,
+        label,
+        targetX: (anchor.atSeconds / duration) * railWidth,
+        curveY: sampleYRatio(anchor.atSeconds) * horizonHeight,
+        width: anchor.kind === "peak" ? 78 : anchor.deficit != null ? 98 : 88,
+      })
+    }
+
+    const bestVac = [...data.vacuums]
+      .filter((v) => v.end - v.start >= 0.2)
+      .sort((a, b) => b.end - b.start - (a.end - a.start))[0]
+    if (bestVac) {
+      const mid = (bestVac.start + bestVac.end) / 2
+      const secSpan = Math.round((bestVac.end - bestVac.start) * 10) / 10
+      rawNodes.push({
+        id: `anchor:vac:${bestVac.start.toFixed(2)}`,
+        kind: "vacuum",
+        atSeconds: mid,
+        start: bestVac.start,
+        end: bestVac.end,
+        label: t("workbench.timeline.anchorVacuum", { seconds: secSpan.toFixed(1) }),
+        targetX: (mid / duration) * railWidth,
+        curveY: sampleYRatio(mid) * horizonHeight,
+        width: 70,
+      })
+    }
+
+    return relaxLabels1D(rawNodes, 0, railWidth, 8, 36)
+  }, [compact, data.curveAnchors, data.vacuums, duration, horizonHeight, maxPeakHeight, railWidth, t, upperCurve, zeroAxisY])
 
   const ruler = useMemo(
     () => (compact ? { majors: [], step: 5 } : computeRulerTicks(duration, railWidth)),
@@ -379,28 +477,6 @@ export function RhythmXRayStrip({
     return out
   }, [compact, duration, ruler.step])
 
-  const roleLabel = useCallback(
-    (role: string) => t(`workbench.timeline.actRoles.${role}`, { defaultValue: role }),
-    [t],
-  )
-
-  const craftLabelOf = useCallback(
-    (cue: DirectorCraftCue): string => {
-      if (cue.label) return cue.label
-      switch (cue.kind) {
-        case "motion":
-          return t("workbench.timeline.craftFallbackMotion")
-        case "overlay":
-          return t("workbench.timeline.craftFallbackOverlay")
-        case "grade":
-          return t("workbench.timeline.craftFallbackGrade")
-        case "cutaway":
-          return t("workbench.timeline.craftFallbackCutaway")
-      }
-    },
-    [t],
-  )
-
   const inspectSeconds =
     hoverSeconds ??
     (highlightedSpan ? (highlightedSpan.start + highlightedSpan.end) / 2 : currentSeconds)
@@ -409,50 +485,12 @@ export function RhythmXRayStrip({
     () => sampleMomentTelemetry(data, inspectSeconds),
     [data, inspectSeconds],
   )
-  const activeCraftCues = useMemo(
-    () =>
-      craft.cues.filter(
-        (cue) => inspectSeconds >= cue.start - 0.03 && inspectSeconds <= cue.end + 0.03,
-      ),
-    [craft.cues, inspectSeconds],
-  )
-  const primaryActiveCue = activeCraftCues[0] ?? null
-
   const hoveredScene = telemetry.activeScene
-  const hoveredAct =
-    telemetry.activeAct && isMeaningfulMusicRole(telemetry.activeAct.role)
-      ? telemetry.activeAct
-      : null
-  const hoveredSnippet = useMemo(() => {
-    if (hoverSeconds === null) return undefined
-    return extractSnippetForRange(
-      data.words,
-      Math.max(0, hoverSeconds - 0.7),
-      Math.min(duration, hoverSeconds + 1.1),
-      26,
-    )
-  }, [data.words, hoverSeconds, duration])
-
-  const liveVoice =
-    liveAudioLevels && playing ? liveAudioLevels.voice.rms : telemetry.voice
-  const liveMusic =
-    liveAudioLevels && playing ? liveAudioLevels.music.rms : telemetry.music
-  const liveSfx =
-    liveAudioLevels && playing
-      ? Math.max(
-          liveAudioLevels.sfx.rms,
-          liveAudioLevels.sfx.transient ?? 0,
-          liveAudioLevels.foley.rms,
-        )
-      : telemetry.sfx
 
   const updateHover = (next: number | null, clientX?: number) => {
     setHoverSeconds(next)
     onHoverSecondsChange?.(next)
-    if (next === null) {
-      setHoverLane(null)
-      setHoveredCueId(null)
-    } else if (clientX !== undefined && stripRef.current) {
+    if (next !== null && clientX !== undefined && stripRef.current) {
       const rect = stripRef.current.getBoundingClientRect()
       setHoverX(clientX - rect.left)
     }
@@ -476,14 +514,17 @@ export function RhythmXRayStrip({
     return { left, top: r.top, width, height: r.height }
   }
 
-  const commitRangeWithSnippet = (start: number, end: number): TimelineSelectedRange => {
-    const a = clamp(Math.min(start, end), 0, duration)
-    const b = clamp(Math.max(start, end), Math.min(duration, a + MIN_RANGE_SECONDS), duration)
-    const snippet = extractSnippetForRange(data.words, a, b, 32)
-    const next: TimelineSelectedRange = { start: a, end: b, snippet }
-    onSelectedRangeChange(next)
-    return next
-  }
+  const commitRangeWithSnippet = useCallback(
+    (start: number, end: number): TimelineSelectedRange => {
+      const a = clamp(Math.min(start, end), 0, duration)
+      const b = clamp(Math.max(start, end), Math.min(duration, a + MIN_RANGE_SECONDS), duration)
+      const snippet = extractSnippetForRange(data.words, a, b, 32)
+      const next: TimelineSelectedRange = { start: a, end: b, snippet }
+      onSelectedRangeChange(next)
+      return next
+    },
+    [duration, data.words, onSelectedRangeChange],
+  )
 
   const handleRailPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (duration <= 0 || (event.pointerType === "mouse" && event.button !== 0)) return
@@ -551,7 +592,7 @@ export function RhythmXRayStrip({
     }
   }
 
-  const peekCardWidth = isPortrait ? 216 : 256
+  const peekCardWidth = isPortrait ? 132 : 176
   const stripWidth = stripRef.current?.clientWidth ?? railWidth
   const peekLeft = clamp(
     hoverX - peekCardWidth / 2,
@@ -560,63 +601,147 @@ export function RhythmXRayStrip({
   )
   const resolvedHoverThumb =
     hoverThumb ?? (hoveredScene && sceneThumbs ? sceneThumbs[hoveredScene.sceneId] ?? null : null)
-  const playheadRatio = duration > 0 ? clamp(currentSeconds / duration, 0, 1) : 0
-  const sfxTotal = Math.max(
-    data.sfxHits.length,
-    data.accentTicks.filter((a) => a.kind === "sfx").length,
+
+  const useLiveBuses = Boolean(liveAudioLevels?.separated && playing)
+  const liveVoiceLevel = clamp(
+    useLiveBuses ? liveAudioLevels!.voice.rms : telemetry.voice,
+    0,
+    1,
   )
-  const showCraftLane = craft.cues.length > 0
-  const craftTwoRows = craft.rowCount === 2
+  const liveMusicLevel = telemetry.inVacuum
+    ? 0
+    : clamp(useLiveBuses ? liveAudioLevels!.music.rms : telemetry.music, 0, 1)
+  const liveSfxLevel = clamp(
+    useLiveBuses
+      ? Math.max(
+          liveAudioLevels!.sfx.rms,
+          liveAudioLevels!.foley.rms,
+          liveAudioLevels!.sfx.transient ?? 0,
+        )
+      : telemetry.sfx,
+    0,
+    1,
+  )
 
-  const inspectedCue =
-    (hoveredCueId ? craft.cues.find((c) => c.id === hoveredCueId) : null) ?? primaryActiveCue
+  const mixChannels = useMemo(() => {
+    const formatDb = (db: number) => `${db > 0 ? "+" : ""}${Math.round(db * 10) / 10}`
+    const formatSt = (st: number) => `${st > 0 ? "+" : ""}${Math.round(st * 10) / 10}`
 
-  const activeInsightLane: "craft" | "story" | "soundscape" =
-    hoverLane ?? (inspectedCue ? "craft" : "story")
-
-  const vacuumRationale = (mode?: string | null): string => {
-    switch (mode) {
-      case "full_vacuum":
-        return t("workbench.timeline.vacuumRationaleFull")
-      case "lpf_dive":
-        return t("workbench.timeline.vacuumRationaleDive")
-      default:
-        return t("workbench.timeline.vacuumRationaleTail")
+    // Voice diagnostics (100% real fields from storyboard audio_mix + live telemetry)
+    const voiceDetails: string[] = []
+    const vMix = data.audioMix.voice
+    if (vMix?.voiceId) voiceDetails.push(vMix.voiceId)
+    if (typeof vMix?.speed === "number" && vMix.speed !== 1) {
+      voiceDetails.push(t("workbench.timeline.mixSpeed", { speed: vMix.speed.toFixed(1) }))
     }
-  }
+    if (vMix?.emotion) voiceDetails.push(vMix.emotion)
+    if (typeof vMix?.gainDb === "number") {
+      voiceDetails.push(t("workbench.timeline.mixGain", { db: formatDb(vMix.gainDb) }))
+    }
+    if (telemetry.voicePaceWps !== null) {
+      voiceDetails.push(t("workbench.timeline.mixPace", { wps: telemetry.voicePaceWps.toFixed(1) }))
+    }
+    voiceDetails.push(t("workbench.timeline.mixLevel", { pct: Math.round(liveVoiceLevel * 100) }))
 
-  const stemArrangementSummary = useMemo(() => {
-    if (!telemetry.stems) return null
-    const { drums, bass, melodic } = telemetry.stems
-    if (telemetry.inVacuum) return null
-    if (drums < 0.18 && melodic > 0.35) return t("workbench.timeline.stemIdeaPocket")
-    if (drums >= 0.72) return t("workbench.timeline.stemIdeaClimax")
-    if (drums < 0.45 && (melodic > 0.2 || bass > 0.2)) return t("workbench.timeline.stemIdeaBed")
-    return t("workbench.timeline.stemIdeaBalanced")
-  }, [telemetry.stems, telemetry.inVacuum, t])
+    // Music diagnostics (100% real track, BPM, key, gain_db, pitch_semitones, tone, duck_mode, DAW 4-stems)
+    const musicDetails: string[] = []
+    const mMix = data.audioMix.music
+    const musicHeader = [
+      mMix?.title || data.musicTitle,
+      (mMix?.bpm ?? data.bpm) ? `${mMix?.bpm ?? data.bpm} BPM` : null,
+      mMix?.key ? t("workbench.timeline.mixKey", { key: mMix.key }) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ")
+    if (musicHeader) musicDetails.push(musicHeader)
+    const musicParams: string[] = []
+    if (typeof mMix?.gainDb === "number") {
+      musicParams.push(t("workbench.timeline.mixGain", { db: formatDb(mMix.gainDb) }))
+    }
+    if (typeof mMix?.pitchSemitones === "number" && mMix.pitchSemitones !== 0) {
+      musicParams.push(t("workbench.timeline.mixPitch", { st: formatSt(mMix.pitchSemitones) }))
+    }
+    if (mMix?.tone && mMix.tone !== "none") {
+      musicParams.push(t("workbench.timeline.mixTone", { tone: mMix.tone }))
+    }
+    if (mMix?.duckMode) {
+      musicParams.push(t("workbench.timeline.mixDuck", { mode: mMix.duckMode }))
+    }
+    if (musicParams.length > 0) musicDetails.push(musicParams.join(" · "))
+    if (telemetry.inVacuum) {
+      musicDetails.push(t("workbench.timeline.mixVacuumActive"))
+    } else if (telemetry.stems) {
+      musicDetails.push(
+        `${t("workbench.timeline.stemDrums")} ${Math.round(telemetry.stems.drums * 100)}% · ${t("workbench.timeline.stemBass")} ${Math.round(telemetry.stems.bass * 100)}% · ${t("workbench.timeline.stemMelodic")} ${Math.round(telemetry.stems.melodic * 100)}%`,
+      )
+    }
+    musicDetails.push(t("workbench.timeline.mixLevel", { pct: Math.round(liveMusicLevel * 100) }))
 
-  const handleCraftCueDoubleClick = (
-    cue: DirectorCraftCue,
-    el: HTMLButtonElement,
-  ) => {
-    const displayLabel = craftLabelOf(cue)
-    onPause()
-    onSeek(cue.start)
-    commitRangeWithSnippet(cue.start, cue.end)
-    if (cue.clip) {
-      onOpenAnnotation(
-        { kind: "clip", clip: cue.clip, displayLabel },
-        rectFromElement(el) ?? rangeViewportRect(cue.start, cue.end),
-        { start: cue.start, end: cue.end },
+    // SFX diagnostics (nearest real hit + gain/pitch/tone)
+    const sfxDetails: string[] = []
+    const sMix = data.audioMix.sfx
+    if (telemetry.nearbySfx) {
+      sfxDetails.push(
+        `${formatClockSeconds(telemetry.nearbySfx.start)} · ${telemetry.nearbySfx.label || t("workbench.timeline.sfxHitFallback")}`,
       )
     } else {
-      onOpenAnnotation(
-        { kind: "range", start: cue.start, end: cue.end, snippet: displayLabel },
-        rectFromElement(el) ?? rangeViewportRect(cue.start, cue.end),
-        { start: cue.start, end: cue.end },
-      )
+      sfxDetails.push(t("workbench.timeline.mixNoSfx"))
     }
-  }
+    const sfxParams: string[] = []
+    if (typeof sMix?.gainDb === "number") {
+      sfxParams.push(t("workbench.timeline.mixGain", { db: formatDb(sMix.gainDb) }))
+    }
+    if (typeof sMix?.pitchSemitones === "number" && sMix.pitchSemitones !== 0) {
+      sfxParams.push(t("workbench.timeline.mixPitch", { st: formatSt(sMix.pitchSemitones) }))
+    }
+    if (sMix?.tone && sMix.tone !== "none") {
+      sfxParams.push(t("workbench.timeline.mixTone", { tone: sMix.tone }))
+    }
+    if (sfxParams.length > 0) sfxDetails.push(sfxParams.join(" · "))
+    sfxDetails.push(t("workbench.timeline.mixLevel", { pct: Math.round(liveSfxLevel * 100) }))
+
+    return [
+      {
+        id: "voice" as const,
+        label: t("workbench.timeline.trackVoice"),
+        level: liveVoiceLevel,
+        isWarm: false,
+        vacuum: false,
+        details: voiceDetails,
+        summaryForMention: voiceDetails.join("; "),
+      },
+      {
+        id: "music" as const,
+        label: t("workbench.timeline.trackMusic"),
+        level: liveMusicLevel,
+        isWarm: true,
+        vacuum: telemetry.inVacuum,
+        details: musicDetails,
+        summaryForMention: musicDetails.join("; "),
+      },
+      {
+        id: "sfx" as const,
+        label: t("workbench.timeline.trackSfx"),
+        level: liveSfxLevel,
+        isWarm: false,
+        vacuum: false,
+        details: sfxDetails,
+        summaryForMention: sfxDetails.join("; "),
+      },
+    ]
+  }, [
+    data.audioMix,
+    data.bpm,
+    data.musicTitle,
+    liveMusicLevel,
+    liveSfxLevel,
+    liveVoiceLevel,
+    t,
+    telemetry.inVacuum,
+    telemetry.nearbySfx,
+    telemetry.stems,
+    telemetry.voicePaceWps,
+  ])
 
   return (
     <section
@@ -650,215 +775,62 @@ export function RhythmXRayStrip({
         />
       ) : null}
 
-      {/* Track-Aware AffectUI Director Insight Hover Card (explains AI editing rationale for 动效 / 画面 / 声景) */}
-      {!compact && hoverSeconds !== null && !isDragging && duration > 0 ? (
+      {/* Minimal Frame-Scrub Micro-Peek (decoded frame + timecode; full untruncated choreography updates live in right Lens) */}
+      {!compact && hoverSeconds !== null && !isDragging && duration > 0 && resolvedHoverThumb ? (
         <div
           aria-hidden="true"
           data-slot="timeline-hover-peek"
-          data-hover-lane={activeInsightLane}
           style={{ left: `${peekLeft}px`, width: `${peekCardWidth}px` }}
           className="overlay-surface pointer-events-none absolute bottom-full z-40 mb-2 overflow-hidden rounded-lg border border-subtle shadow-floating"
         >
-          {/* Context header showing which choreography layer & timestamp is being inspected */}
-          <div className="flex items-center justify-between gap-2 border-b border-subtle bg-muted px-2.5 py-1.5">
-            <span className="wb-micro-badge inline-flex items-center gap-1 text-foreground">
-              {activeInsightLane === "craft" ? (
-                <Sparkles className="size-3 shrink-0 opacity-75" />
-              ) : activeInsightLane === "soundscape" ? (
-                <Volume2 className="size-3 shrink-0 opacity-75" />
-              ) : (
-                <Film className="size-3 shrink-0 opacity-75" />
-              )}
-              <span>
-                {activeInsightLane === "craft"
-                  ? t("workbench.timeline.insightCraft")
-                  : activeInsightLane === "soundscape"
-                    ? t("workbench.timeline.insightSound")
-                    : t("workbench.timeline.insightStory")}
-              </span>
-            </span>
-            <span className="wb-meta-num text-muted-foreground">
-              {formatHardwareTimecode(hoverSeconds)}
-              {hoveredScene ? ` · #${String(hoveredScene.number).padStart(2, "0")}` : ""}
-            </span>
-          </div>
-
-          {/* Decoded frame preview on Story & Craft hovers (omitted on Soundscape for focused audio rationale) */}
-          {activeInsightLane !== "soundscape" && resolvedHoverThumb ? (
-            <div
-              className={cn(
-                "relative w-full overflow-hidden border-b border-subtle bg-black",
-                activeInsightLane === "craft"
-                  ? "h-20"
-                  : isPortrait
-                    ? "h-28"
-                    : "aspect-video",
-              )}
-            >
-              <img src={resolvedHoverThumb} alt="" className="h-full w-full object-contain" />
-            </div>
-          ) : null}
-
-          <div className="space-y-1.5 px-2.5 py-2 text-xs">
-            {activeInsightLane === "craft" ? (
-              <>
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="truncate font-medium text-foreground">
-                    {inspectedCue
-                      ? craftLabelOf(inspectedCue)
-                      : hoveredScene?.label || t("workbench.timeline.craftFallbackMotion")}
-                  </span>
-                  {inspectedCue ? (
-                    <span className="wb-micro-badge shrink-0 rounded-xs border border-subtle bg-card px-1.5 py-0.5 text-muted-foreground">
-                      {inspectedCue.kind === "grade"
-                        ? t("workbench.timeline.craftFallbackGrade")
-                        : inspectedCue.kind === "overlay"
-                          ? t("workbench.timeline.craftFallbackOverlay")
-                          : inspectedCue.kind === "cutaway"
-                            ? t("workbench.timeline.craftFallbackCutaway")
-                            : t("workbench.timeline.craftFallbackMotion")}
-                    </span>
-                  ) : null}
-                </div>
-                {inspectedCue && (inspectedCue.hasSpring || inspectedCue.properties.length > 0) ? (
-                  <p className="wb-meta-num text-muted-foreground">
-                    {inspectedCue.hasSpring ? `${t("workbench.timeline.motionSpring")} · ` : ""}
-                    {inspectedCue.properties.join(" / ")}
-                  </p>
-                ) : null}
-                {hoveredScene?.visualDescription ||
-                (hoveredScene?.intent &&
-                  (!inspectedCue || hoveredScene.intent !== craftLabelOf(inspectedCue))) ? (
-                  <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
-                    {hoveredScene.visualDescription || hoveredScene.intent}
-                  </p>
-                ) : null}
-                {inspectedCue && inspectedCue.stackedLabels.length > 0 ? (
-                  <p className="wb-meta-num truncate text-muted-foreground opacity-80">
-                    +{inspectedCue.stackedLabels.join(" · ")}
-                  </p>
-                ) : null}
-                <p className="wb-micro-badge pt-0.5 text-muted-foreground opacity-65">
-                  {t("workbench.timeline.insightCraftHint")}
-                </p>
-              </>
-            ) : activeInsightLane === "soundscape" ? (
-              <>
-                {telemetry.inVacuum ? (
-                  <div className="space-y-1">
-                    <span className="wb-micro-badge inline-flex rounded-sm bg-foreground px-1.5 py-0.5 text-background">
-                      {t("workbench.timeline.vacuumTitle")}
-                    </span>
-                    <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
-                      {vacuumRationale(telemetry.activeVacuum?.mode)}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {hoveredAct || data.bpm ? (
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="truncate font-medium text-foreground">
-                          {hoveredAct
-                            ? roleLabel(hoveredAct.role)
-                            : t("workbench.timeline.trackSoundscape")}
-                        </span>
-                        {data.bpm ? (
-                          <span className="wb-meta-num shrink-0 text-muted-foreground">
-                            {data.bpm} BPM
-                          </span>
-                        ) : null}
-                      </div>
-                    ) : null}
-                    {stemArrangementSummary ? (
-                      <p className="text-xs leading-snug text-muted-foreground">
-                        {stemArrangementSummary}
-                      </p>
-                    ) : null}
-                  </div>
-                )}
-
-                {telemetry.nearbySfx ? (
-                  <div className="flex items-center gap-1.5 rounded-sm border border-subtle bg-card px-2 py-1">
-                    <Volume2 className="size-3 shrink-0 text-foreground opacity-75" />
-                    <span className="truncate text-xs text-foreground">
-                      {telemetry.nearbySfx.label || t("workbench.timeline.sfxHitFallback")}
-                    </span>
-                  </div>
-                ) : null}
-
-                {hoveredSnippet ? (
-                  <p className="truncate text-xs text-muted-foreground">「{hoveredSnippet}」</p>
-                ) : null}
-
-                <p className="wb-micro-badge pt-0.5 text-muted-foreground opacity-65">
-                  {t("workbench.timeline.insightSoundHint")}
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="truncate font-medium text-foreground">
-                    {hoveredScene
-                      ? hoveredScene.label ||
-                        t("workbench.timeline.sceneFallback", { number: hoveredScene.number })
-                      : t("workbench.timeline.fullClip")}
-                  </span>
-                  {hoveredScene?.transitionAfter ? (
-                    <span className="wb-micro-badge shrink-0 rounded-xs border border-subtle bg-card px-1.5 py-0.5 text-muted-foreground">
-                      {hoveredScene.transitionAfter}
-                    </span>
-                  ) : null}
-                </div>
-                {hoveredScene?.visualDescription ||
-                (hoveredScene?.intent && hoveredScene.intent !== hoveredScene.label) ? (
-                  <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
-                    {hoveredScene.visualDescription || hoveredScene.intent}
-                  </p>
-                ) : null}
-                {hoveredSnippet ? (
-                  <p className="truncate text-xs text-muted-foreground">「{hoveredSnippet}」</p>
-                ) : null}
-                <p className="wb-micro-badge pt-0.5 text-muted-foreground opacity-65">
-                  {t("workbench.timeline.insightStoryHint")}
-                </p>
-              </>
+          <div
+            className={cn(
+              "relative w-full overflow-hidden bg-black",
+              isPortrait ? "h-28" : "aspect-video",
             )}
+          >
+            <img src={resolvedHoverThumb} alt="" className="h-full w-full object-contain" />
+            <span className="wb-micro-badge absolute bottom-1.5 left-1.5 rounded-xs bg-foreground px-1.5 py-0.5 text-background">
+              {formatHardwareTimecode(hoverSeconds)}
+            </span>
           </div>
         </div>
       ) : null}
 
-      {/* Unified Full-Width AffectUI Studio Transport & Live Choreography Spine (Swiss-grid aligned to track column below) */}
+      {/* Razor-Clean 36px Unified Studio Transport Spine (zero duplicated Act titles or decorative counters) */}
       {!compact ? (
         <div
           data-slot={transportSpine ? "studio-transport-spine" : "mastering-header"}
-          className={cn(
-            "flex shrink-0 items-center justify-between gap-3 border-b border-subtle bg-background px-4 text-xs text-muted-foreground",
-            transportSpine ? "h-10" : "h-8",
-          )}
+          className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-subtle bg-background px-3.5 text-xs text-muted-foreground"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {transportSpine ? (
-              <div className="flex w-10 shrink-0 items-center">
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  className="-ml-1.5"
-                  disabled={transportSpine.playDisabled}
-                  icon={playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-                  label={playing ? transportSpine.pauseLabel : transportSpine.playLabel}
-                  onClick={transportSpine.onTogglePlay}
-                />
+              <div className="flex w-7 shrink-0 items-center">
+                <Tooltip
+                  content={playing ? transportSpine.pauseLabel : transportSpine.playLabel}
+                  side="top"
+                  delay={250}
+                >
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    className="-ml-1.5"
+                    disabled={transportSpine.playDisabled}
+                    icon={playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+                    label={playing ? transportSpine.pauseLabel : transportSpine.playLabel}
+                    onClick={transportSpine.onTogglePlay}
+                  />
+                </Tooltip>
               </div>
             ) : (
-              <div aria-hidden="true" className="w-10 shrink-0" />
+              <div aria-hidden="true" className="w-7 shrink-0" />
             )}
 
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              {transportSpine?.onCiteTime ? (
+            {transportSpine?.onCiteTime ? (
+              <Tooltip content={t("workbench.player.citeTime")} side="top" delay={250}>
                 <button
                   type="button"
                   aria-label={t("workbench.player.citeTime")}
-                  title={t("workbench.player.citeTime")}
                   onClick={() => {
                     onPause()
                     transportSpine.onCiteTime?.(Math.max(0, currentSeconds))
@@ -869,143 +841,183 @@ export function RhythmXRayStrip({
                     {formatHardwareTimecode(inspectSeconds)}
                   </span>
                   {duration > 0 ? (
-                    <span className="text-muted-foreground opacity-75">
+                    <span className="text-muted-foreground opacity-70">
                       / {formatClockSeconds(duration)}
                     </span>
                   ) : null}
                 </button>
-              ) : (
-                <span className="shrink-0 rounded-sm border border-subtle bg-card px-2 py-0.5 text-xs font-medium tabular-nums text-foreground">
-                  {formatHardwareTimecode(inspectSeconds)}
-                </span>
-              )}
+              </Tooltip>
+            ) : (
+              <span className="shrink-0 rounded-sm border border-subtle bg-card px-2 py-0.5 text-xs font-medium tabular-nums text-foreground">
+                {formatHardwareTimecode(inspectSeconds)}
+              </span>
+            )}
 
-              {/* Live Choreography Readout: Scene · Active Craft/Motion · Vacuum / SFX / Music Act */}
-              <div
-                data-slot="choreography-readout"
-                className="hidden min-w-0 flex-1 items-center gap-1.5 overflow-hidden sm:flex"
-              >
-              {hoveredScene ? (
-                <span className="min-w-0 truncate text-xs text-foreground">
-                  {hoveredScene.label ||
-                    t("workbench.timeline.sceneFallback", { number: hoveredScene.number })}
-                </span>
-              ) : null}
+            {/* Two-Ends-Aligned Spine Readout: Left Live Emotion Tension | Right 4-Signal Real-Time Breakdown */}
+            <div
+              data-slot="choreography-readout"
+              className="hidden min-w-0 flex-1 items-center justify-between gap-3 overflow-hidden sm:flex"
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                {duration > 0 && (upperCurve.length >= 2 || telemetry.inVacuum) ? (
+                  <span
+                    data-slot="live-tension-readout"
+                    className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums"
+                  >
+                    <span className="font-medium text-warning">
+                      {t("workbench.timeline.tensionReadout", {
+                        score: telemetry.tensionScore.toFixed(1),
+                      })}
+                    </span>
+                    {telemetry.inVacuum ? (
+                      <span className="wb-micro-badge shrink-0 rounded-xs bg-foreground px-1.5 py-0.5 text-background">
+                        {t("workbench.timeline.vacuumBadge")}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        · {t(`workbench.timeline.tensionBands.${telemetry.tensionBand}`)}
+                      </span>
+                    )}
+                  </span>
+                ) : null}
+              </div>
 
-              {primaryActiveCue &&
-              (!hoveredScene || craftLabelOf(primaryActiveCue) !== hoveredScene.label) ? (
-                <span className="wb-micro-badge hidden shrink-0 max-w-44 items-center gap-1 rounded-sm border border-subtle bg-muted px-1.5 py-1 text-foreground md:inline-flex">
-                  <CraftKindGlyph kind={primaryActiveCue.kind} className="size-2.5 shrink-0 opacity-75" />
-                  <span className="truncate">{craftLabelOf(primaryActiveCue)}</span>
-                  {activeCraftCues.length > 1 ? (
-                    <span className="shrink-0 opacity-65">+{activeCraftCues.length - 1}</span>
-                  ) : null}
-                </span>
+              {duration > 0 && upperCurve.length >= 2 ? (
+                <div
+                  data-slot="spine-signal-breakdown"
+                  className="hidden shrink-0 items-center gap-2.5 pr-1 text-xs tabular-nums text-muted-foreground lg:flex"
+                >
+                  <span>
+                    {t("workbench.timeline.sigStory")}{" "}
+                    <strong className="font-medium text-warning">
+                      {Math.round(telemetry.components.story * 100)}%
+                    </strong>
+                  </span>
+                  <span>
+                    {t("workbench.timeline.sigMotion")}{" "}
+                    <strong className="font-medium text-foreground">
+                      {Math.round(telemetry.components.motion * 100)}%
+                    </strong>
+                  </span>
+                  <span>
+                    {t("workbench.timeline.sigMusic")}{" "}
+                    <strong className="font-medium text-foreground">
+                      {Math.round(telemetry.components.music * 100)}%
+                    </strong>
+                  </span>
+                  <span>
+                    {t("workbench.timeline.sigVoice")}{" "}
+                    <strong className="font-medium text-foreground">
+                      {Math.round(telemetry.components.voice * 100)}%
+                    </strong>
+                  </span>
+                </div>
               ) : null}
-
-              {telemetry.inVacuum ? (
-                <span className="wb-micro-badge shrink-0 rounded-sm bg-foreground px-1.5 py-1 text-background">
-                  {t("workbench.timeline.vacuumBadge")}
-                </span>
-              ) : telemetry.nearbySfx?.label ? (
-                <span className="wb-micro-badge hidden shrink-0 max-w-28 items-center gap-1 rounded-sm border border-subtle bg-card px-1.5 py-1 text-muted-foreground lg:inline-flex">
-                  <Volume2 className="size-2.5 shrink-0 opacity-70" />
-                  <span className="truncate">{telemetry.nearbySfx.label}</span>
-                </span>
-              ) : hoveredAct ? (
-                <span className="wb-micro-badge hidden shrink-0 items-center gap-1 text-muted-foreground opacity-80 lg:inline-flex">
-                  <Music2 className="size-2.5 shrink-0 opacity-70" />
-                  <span>{roleLabel(hoveredAct.role)}</span>
-                </span>
-              ) : null}
-            </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="wb-meta-num hidden items-center gap-2 text-muted-foreground opacity-80 xl:flex">
-              {craft.totalCraftCount > 0 ? (
-                <span>{t("workbench.timeline.craftCount", { count: craft.totalCraftCount })}</span>
-              ) : null}
-              {craft.totalCraftCount > 0 && sfxTotal > 0 ? (
-                <span aria-hidden="true" className="opacity-45">·</span>
-              ) : null}
-              {sfxTotal > 0 ? (
-                <span>{t("workbench.timeline.sfxCount", { count: sfxTotal })}</span>
-              ) : null}
-              {data.bpm ? (
-                <>
-                  <span aria-hidden="true" className="opacity-45">·</span>
-                  <span>{data.bpm} BPM</span>
-                </>
-              ) : null}
-            </div>
-            {telemetry.stems ? <DawStemFaders stems={telemetry.stems} /> : null}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {data.bpm ? (
+              <span className="wb-meta-num hidden text-muted-foreground opacity-70 md:inline">
+                {data.bpm} BPM
+              </span>
+            ) : null}
+
+            {transportSpine?.showBeatSheetButton && transportSpine.onShowBeatSheet ? (
+              <Tooltip content={t("workbench.timeline.visualBeatsTitle")} side="top" delay={250}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={transportSpine.onShowBeatSheet}
+                >
+                  {t("workbench.timeline.visualBeatsTitle")}
+                </Button>
+              </Tooltip>
+            ) : null}
 
             {transportSpine ? (
               <>
-                {craft.totalCraftCount > 0 || sfxTotal > 0 || data.bpm || telemetry.stems ? (
-                  <span
-                    aria-hidden="true"
-                    className="mx-0.5 hidden h-3.5 w-px bg-border-subtle xl:inline-block"
+                <Tooltip content={t("workbench.timeline.collapse")} side="top" delay={250}>
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    icon={<Layers className="size-3.5" />}
+                    label={t("workbench.timeline.collapse")}
+                    pressed
+                    data-tour={transportSpine.timelineTourId}
+                    onClick={transportSpine.onToggleTimeline}
                   />
-                ) : null}
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  icon={<Layers className="size-3.5" />}
-                  label={t("workbench.timeline.collapse")}
-                  pressed
-                  data-tour={transportSpine.timelineTourId}
-                  onClick={transportSpine.onToggleTimeline}
-                />
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  icon={
-                    transportSpine.muted ? (
-                      <VolumeX className="size-3.5" />
-                    ) : (
-                      <Volume2 className="size-3.5" />
-                    )
-                  }
-                  label={t(
+                </Tooltip>
+                <Tooltip
+                  content={t(
                     transportSpine.muted ? "workbench.player.unmute" : "workbench.player.mute",
                   )}
-                  onClick={transportSpine.onToggleMute}
-                />
-                <Button
-                  size="sm"
-                  variant={transportSpine.annotating ? "primary" : "secondary"}
-                  disabled={transportSpine.annotateDisabled}
-                  icon={<Scan className="size-3.5" />}
-                  aria-label={t("workbench.player.live.annotate")}
-                  title={t("workbench.player.live.annotate")}
-                  aria-pressed={transportSpine.annotating}
-                  data-tour={transportSpine.annotateTourId}
-                  onClick={transportSpine.onToggleAnnotate}
+                  side="top"
+                  delay={250}
                 >
-                  {t("workbench.player.live.annotateShort")}
-                </Button>
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    icon={
+                      transportSpine.muted ? (
+                        <VolumeX className="size-3.5" />
+                      ) : (
+                        <Volume2 className="size-3.5" />
+                      )
+                    }
+                    label={t(
+                      transportSpine.muted ? "workbench.player.unmute" : "workbench.player.mute",
+                    )}
+                    onClick={transportSpine.onToggleMute}
+                  />
+                </Tooltip>
+                <Tooltip content={t("workbench.player.live.annotate")} side="top" delay={250}>
+                  <Button
+                    size="sm"
+                    variant={transportSpine.annotating ? "primary" : "secondary"}
+                    disabled={transportSpine.annotateDisabled}
+                    icon={
+                      <Scan
+                        className={cn(
+                          "size-3.5",
+                          !transportSpine.annotating && "text-warning",
+                        )}
+                      />
+                    }
+                    aria-label={t("workbench.player.live.annotate")}
+                    aria-pressed={transportSpine.annotating}
+                    data-tour={transportSpine.annotateTourId}
+                    onClick={transportSpine.onToggleAnnotate}
+                    className={cn(
+                      !transportSpine.annotating &&
+                        "border-strong font-medium text-foreground hover:border-warning",
+                    )}
+                  >
+                    {t("workbench.player.live.annotateShort")}
+                  </Button>
+                </Tooltip>
               </>
             ) : onClose ? (
-              <IconButton
-                size="sm"
-                variant="ghost"
-                icon={<X className="size-3.5" />}
-                label={t("workbench.timeline.collapse")}
-                onClick={onClose}
-              />
+              <Tooltip content={t("workbench.timeline.collapse")} side="top" delay={250}>
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<X className="size-3.5" />}
+                  label={t("workbench.timeline.collapse")}
+                  onClick={onClose}
+                />
+              </Tooltip>
             ) : null}
           </div>
         </div>
       ) : null}
 
       {loading ? (
-        <div className={cn("flex items-center justify-center", stretch ? "flex-1" : "h-16")}>
+        <div className={cn("flex items-center justify-center", stretch ? "flex-1" : "h-14")}>
           <Spinner size={14} label={t("common.loading")} />
         </div>
       ) : compact ? (
+        /* Compact Mobile Bipolar Micro-Horizon */
         <div className="px-3 py-2">
           <div
             ref={railRef}
@@ -1016,47 +1028,29 @@ export function RhythmXRayStrip({
             className="relative flex cursor-pointer flex-col gap-1 select-none"
           >
             <div
-              data-slot="timeline-lane-story"
-              className="relative h-4 w-full overflow-hidden rounded-sm bg-background"
+              data-slot="bipolar-emotion-horizon"
+              className="wb-soundscape-well relative h-9 w-full overflow-hidden rounded-sm text-foreground"
             >
-              {data.scenes.map((scene) => {
-                const isActive = currentSeconds >= scene.start && currentSeconds <= scene.end
-                return (
-                  <div
-                    key={scene.sceneId}
-                    style={{
-                      left: pct(scene.start, duration),
-                      width: pct(scene.end - scene.start, duration),
-                    }}
-                    className={cn(
-                      "wb-micro-badge absolute inset-y-0 flex items-center border-r border-subtle px-1",
-                      isActive ? "bg-card text-foreground" : "text-muted-foreground opacity-65",
-                    )}
-                  >
-                    {String(scene.number).padStart(2, "0")}
-                  </div>
-                )
-              })}
-            </div>
-            <div
-              data-slot="timeline-lane-soundscape"
-              className="wb-soundscape-well relative h-7 w-full overflow-hidden rounded-sm text-foreground"
-            >
-              {curvePaths ? (
+              <span
+                aria-hidden="true"
+                style={{ top: `${(zeroAxisY / 36) * 100}%` }}
+                className="pointer-events-none absolute inset-x-0 h-px bg-border-strong opacity-60"
+              />
+              {upperPaths ? (
                 <svg
                   aria-hidden="true"
                   data-slot="emotion-energy-curve"
-                  viewBox="0 0 100 32"
+                  viewBox="0 0 100 36"
                   preserveAspectRatio="none"
-                  className="pointer-events-none absolute inset-0 h-full w-full"
+                  className="pointer-events-none absolute inset-0 h-full w-full text-warning"
                 >
-                  <path d={curvePaths.area} fill="currentColor" opacity="0.14" />
+                  <path d={upperPaths.area} fill="currentColor" opacity="0.18" />
                   <path
-                    d={curvePaths.line}
+                    d={upperPaths.line}
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="1.25"
-                    opacity="0.55"
+                    strokeWidth="1.2"
+                    opacity="0.78"
                     vectorEffect="non-scaling-stroke"
                   />
                 </svg>
@@ -1073,43 +1067,37 @@ export function RhythmXRayStrip({
           </div>
         </div>
       ) : (
-        /* 3-Layer Pure AffectUI Director's Choreography Score: 动效 / 画面 — 声景 + Monochrome Stereo dB Meter */
+        /* Dual-Plane Macro Horizon: Band 1 Bipolar Emotion↑ × Voice↓ + 4-Stem Micro-Barcode | Band 2 Constellation + True-Color Contact Sheet */
         <div
           data-slot="mastering-console"
-          className="flex min-h-0 flex-1 items-stretch gap-3 px-4 py-2.5"
+          className="flex min-h-0 flex-1 items-stretch gap-2.5 px-3.5 py-2"
         >
-          {/* Plain Human Track Labels — flush-left Swiss-grid aligned with Play button above */}
-          <div
-            aria-hidden="true"
-            className="wb-track-label flex w-10 shrink-0 flex-col text-left whitespace-nowrap text-muted-foreground opacity-80 select-none"
-          >
-            <div className="h-5 shrink-0" />
-            <div className="flex min-h-0 flex-[10] flex-col justify-center gap-1.5 py-1.5">
-              {showCraftLane ? (
+          {/* Minimal 28px Swiss Axis Labels (align cleanly with Play button above) */}
+          <div className="wb-track-label flex w-7 shrink-0 flex-col text-left whitespace-nowrap text-muted-foreground select-none">
+            <div className="h-4.5 shrink-0" />
+            <div className="flex min-h-0 flex-[9] items-center">
+              <Tooltip
+                content={t("workbench.timeline.emotionAxisTooltip")}
+                side="right"
+                delay={180}
+              >
                 <span
-                  className={cn(
-                    "flex items-center justify-start whitespace-nowrap",
-                    craftTwoRows
-                      ? "min-h-11 flex-[4.4] max-h-20"
-                      : "min-h-7 flex-[3.2] max-h-12",
-                  )}
+                  tabIndex={0}
+                  className="cursor-help leading-none opacity-75 underline decoration-dotted underline-offset-4 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none"
                 >
-                  {t("workbench.timeline.trackMotion")}
+                  {t("workbench.timeline.axisEmotion")}
                 </span>
-              ) : null}
-              <span className="flex min-h-11 flex-[5.6] max-h-24 items-center justify-start whitespace-nowrap">
-                {t("workbench.timeline.trackVisual")}
-              </span>
+              </Tooltip>
             </div>
-            <div className="h-px shrink-0" />
-            <div className="flex min-h-0 flex-[8] flex-col justify-center py-1.5">
-              <span className="flex min-h-12 flex-1 max-h-28 items-center justify-start whitespace-nowrap">
-                {t("workbench.timeline.trackSoundscape")}
+            <div className="h-2 shrink-0" />
+            <div className="flex min-h-0 flex-[11] items-center">
+              <span aria-hidden="true" className="opacity-70">
+                {t("workbench.timeline.trackVisual")}
               </span>
             </div>
           </div>
 
-          {/* Center 3-Layer Synchronized Choreography Canvas */}
+          {/* Synchronized Full-Width Horizon Canvas */}
           <div
             ref={railRef}
             data-slot="semantic-timeline-rail"
@@ -1122,9 +1110,9 @@ export function RhythmXRayStrip({
               allowRangeDrag ? "cursor-crosshair" : "cursor-pointer",
             )}
           >
-            {/* Subtle vertical time-grid hairlines */}
+            {/* Precision Time Grid Hairlines */}
             {duration > 0 && ruler.majors.length > 1 ? (
-              <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-5 bottom-0">
+              <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-4.5 bottom-0">
                 {ruler.majors.slice(1).map((tick) => (
                   <span
                     key={`grid:${tick}`}
@@ -1135,13 +1123,13 @@ export function RhythmXRayStrip({
               </div>
             ) : null}
 
-            {/* ── TOP PRECISION TIMECODE RULER + REAL BEAT DOTS ── */}
-            <div className="relative h-5 shrink-0 border-b border-subtle">
+            {/* ── TOP TIMECODE RULER + REAL BEAT DOTS ── */}
+            <div className="relative h-4.5 shrink-0 border-b border-subtle">
               {subTicks.map((st, idx) => (
                 <span
                   key={`sub:${idx}`}
                   style={{ left: pct(st, duration) }}
-                  className="pointer-events-none absolute bottom-0 h-1 w-px bg-border-strong opacity-45"
+                  className="pointer-events-none absolute bottom-0 h-1 w-px bg-border-strong opacity-40"
                 />
               ))}
               {ruler.majors.map((tick) => (
@@ -1150,7 +1138,7 @@ export function RhythmXRayStrip({
                   style={{ left: pct(tick, duration) }}
                   className="pointer-events-none absolute inset-y-0 flex flex-col justify-between"
                 >
-                  <span className="wb-meta-num pl-1 text-muted-foreground opacity-70">
+                  <span className="wb-meta-num pl-1 text-muted-foreground opacity-65">
                     {formatClockSeconds(tick)}
                   </span>
                   <span className="h-1.5 w-px bg-border-strong opacity-75" />
@@ -1166,397 +1154,408 @@ export function RhythmXRayStrip({
               ))}
             </div>
 
-            {/* ── UPPER VISUAL CHOREOGRAPHY (Named Craft/Motion Cues + Real-Frame Story Filmstrip) ── */}
-            <div className="relative flex min-h-0 flex-[10] flex-col justify-center gap-1.5 py-1.5">
-              {/* Layer 1 · 动效: Named AffectUI Craft & Motion Cue Capsules (reveals WHAT motion did!) */}
-              {showCraftLane ? (
-                <div
-                  data-slot="timeline-lane-craft"
-                  onPointerEnter={() => setHoverLane("craft")}
-                  onPointerLeave={() => setHoveredCueId(null)}
-                  className={cn(
-                    "relative w-full overflow-hidden",
-                    craftTwoRows
-                      ? "min-h-11 flex-[4.4] max-h-20"
-                      : "min-h-7 flex-[3.2] max-h-12",
-                  )}
-                >
-                  {duration > 0
-                    ? craft.cues.map((cue) => {
-                        const isActive =
-                          inspectSeconds >= cue.start - 0.03 && inspectSeconds <= cue.end + 0.03
-                        const inSelection =
-                          selectedRange != null &&
-                          cue.end > selectedRange.start + 0.02 &&
-                          cue.start < selectedRange.end - 0.02
-                        const labelText = craftLabelOf(cue)
-                        const cueWidthPx = ((cue.end - cue.start) / duration) * railWidth
-                        const showGlyph = cueWidthPx >= 24
-                        const showText = cueWidthPx >= 46
-                        const propSuffix =
-                          cue.properties.length > 0 ? ` · ${cue.properties.join("/")}` : ""
-                        const stackSuffix =
-                          cue.stackedLabels.length > 0
-                            ? ` (+${cue.stackedLabels.join(", ")})`
-                            : ""
-                        const topStyle = craftTwoRows
-                          ? cue.row === 0
-                            ? "0%"
-                            : "calc(50% + 2px)"
-                          : "0%"
-                        const heightStyle = craftTwoRows ? "calc(50% - 2px)" : "100%"
-
-                        return (
-                          <button
-                            key={cue.id}
-                            type="button"
-                            data-slot="craft-cue-chip"
-                            data-timeline-handle="true"
-                            data-active={isActive || inSelection ? "true" : "false"}
-                            title={`${labelText}${propSuffix}${stackSuffix} (${formatTimeRange(cue.start, cue.end)})`}
-                            onPointerEnter={() => {
-                              setHoverLane("craft")
-                              setHoveredCueId(cue.id)
-                            }}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              onSeek(cue.start)
-                            }}
-                            onDoubleClick={(e) => {
-                              e.stopPropagation()
-                              handleCraftCueDoubleClick(cue, e.currentTarget)
-                            }}
-                            style={{
-                              left: pct(cue.start, duration),
-                              width: `max(10px, calc(${pct(cue.end - cue.start, duration)} - 2px))`,
-                              top: topStyle,
-                              height: heightStyle,
-                            }}
-                            className="wb-craft-cue absolute flex cursor-pointer items-center gap-1 overflow-hidden rounded-sm px-1.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
-                          >
-                            {showGlyph ? (
-                              <CraftKindGlyph
-                                kind={cue.kind}
-                                className="size-3 shrink-0 opacity-65"
-                              />
-                            ) : null}
-                            {showText ? (
-                              <span className="wb-meta-num min-w-0 flex-1 truncate">
-                                {labelText}
-                              </span>
-                            ) : null}
-                            {showText && cue.stackedLabels.length > 0 ? (
-                              <span className="wb-micro-badge shrink-0 rounded-xs bg-background px-1 py-0.5 text-muted-foreground">
-                                +{cue.stackedLabels.length}
-                              </span>
-                            ) : null}
-                            {cue.keyframeTimes.map((kfTime, idx) => {
-                              const span = Math.max(0.05, cue.end - cue.start)
-                              const relPct = clamp(((kfTime - cue.start) / span) * 100, 4, 96)
-                              return (
-                                <span
-                                  key={`kf:${idx}`}
-                                  aria-hidden="true"
-                                  style={{ left: `${relPct}%` }}
-                                  className="wb-keyframe-glint pointer-events-none absolute bottom-0.5 size-[3.5px] -translate-x-1/2 rotate-45 opacity-75"
-                                />
-                              )
-                            })}
-                          </button>
-                        )
-                      })
-                    : null}
-                </div>
-              ) : null}
-
-              {/* Layer 2 · 画面: Continuous Multi-Frame Story Contact Sheet (sole natural color anchor + transition markers) */}
+            {/* ── BAND 1: FULL-HEIGHT 5-SIGNAL D3 MONOTONEX DIFFERENCE HORIZON + 1D FORCE ANCHORS ── */}
+            <div className="relative flex min-h-0 flex-[9] flex-col gap-1 pt-1">
               <div
-                data-slot="timeline-lane-story"
-                onPointerEnter={() => setHoverLane("story")}
-                className="relative min-h-11 w-full flex-[5.6] max-h-24 overflow-hidden"
+                ref={horizonRef}
+                data-slot="bipolar-emotion-horizon"
+                className="wb-soundscape-well relative min-h-14 w-full flex-1 overflow-hidden rounded-md text-foreground"
               >
-                {data.scenes.length > 0 && duration > 0 ? (
-                  data.scenes.map((scene, sceneIdx) => {
-                    const isActive =
-                      inspectSeconds >= scene.start && inspectSeconds <= scene.end
-                    const thumbUrl = sceneThumbs ? sceneThumbs[scene.sceneId] : undefined
-                    const title =
-                      scene.label ||
-                      t("workbench.timeline.sceneFallback", { number: scene.number })
-                    const clipWidthPx = ((scene.end - scene.start) / duration) * railWidth
-                    const showNumberBadge = isActive || clipWidthPx >= 26
-                    // Avoid duplicating the exact same title when the Craft Cue directly above already prints it.
-                    const craftRepeatsTitle =
-                      Boolean(scene.label) &&
-                      craft.cues.some(
-                        (c) =>
-                          c.label === scene.label &&
-                          c.end > scene.start + 0.1 &&
-                          c.start < scene.end - 0.1,
-                      )
-                    const showTitleOverlay =
-                      clipWidthPx >= 116 && Boolean(scene.label) && !craftRepeatsTitle
-                    const hasTransition =
-                      Boolean(scene.transitionAfter) && sceneIdx < data.scenes.length - 1
-                    const sceneFrames = (stripFrames ?? []).filter(
-                      (f) => f.time >= scene.start - 0.05 && f.time <= scene.end + 0.05,
-                    )
-                    const maxTiles = Math.max(
-                      1,
-                      Math.min(5, Math.round(clipWidthPx / (isPortrait ? 38 : 64))),
-                    )
-                    const tiledFrames: FilmstripFrame[] =
-                      sceneFrames.length <= maxTiles
-                        ? sceneFrames
-                        : Array.from({ length: maxTiles }, (_, idx) => {
-                            const pick = Math.min(
-                              sceneFrames.length - 1,
-                              Math.floor((idx * sceneFrames.length) / maxTiles),
-                            )
-                            return sceneFrames[pick]
-                          })
-                    return (
-                      <div key={scene.sceneId} className="contents">
-                        <div
-                          title={`${String(scene.number).padStart(2, "0")} ${title} (${formatTimeRange(scene.start, scene.end)})`}
-                          onDoubleClick={(e) => {
-                            e.stopPropagation()
-                            const nextRange = commitRangeWithSnippet(scene.start, scene.end)
-                            onPause()
-                            onSeek(scene.start)
-                            onOpenAnnotation(
-                              { kind: "range", ...nextRange, snippet: nextRange.snippet || title },
-                              rangeViewportRect(nextRange.start, nextRange.end),
-                              { start: nextRange.start, end: nextRange.end },
-                            )
-                          }}
-                          data-active={isActive ? "true" : "false"}
-                          style={{
-                            left: pct(scene.start, duration),
-                            width: `max(6px, calc(${pct(scene.end - scene.start, duration)} - 2px))`,
-                          }}
-                          className={cn(
-                            "wb-scene-frame absolute inset-y-0 overflow-hidden rounded-[4px] bg-card transition-opacity",
-                            isActive ? "opacity-100" : "opacity-85 hover:opacity-100",
-                          )}
-                        >
-                          {tiledFrames.length >= 2 ? (
-                            <div className="flex h-full w-full">
-                              {tiledFrames.map((frame, fIdx) => (
-                                <img
-                                  key={`${scene.sceneId}:f:${fIdx}`}
-                                  src={frame.url}
-                                  alt=""
-                                  data-slot="scene-filmstrip-thumb"
-                                  className="h-full min-w-0 flex-1 object-cover"
-                                />
-                              ))}
-                            </div>
-                          ) : tiledFrames.length === 1 || thumbUrl ? (
-                            <img
-                              src={tiledFrames[0]?.url ?? thumbUrl}
-                              alt=""
-                              data-slot="scene-filmstrip-thumb"
-                              className="h-full w-full object-cover"
-                            />
-                          ) : null}
-                          {showNumberBadge ? (
-                            <span
-                              data-active={isActive ? "true" : "false"}
-                              className="wb-scene-chip wb-micro-badge pointer-events-none absolute bottom-1 left-1 inline-flex max-w-[calc(100%-8px)] items-center gap-1 rounded-xs px-1 py-0.5"
-                            >
-                              <span className="shrink-0">
-                                {String(scene.number).padStart(2, "0")}
-                              </span>
-                              {showTitleOverlay ? (
-                                <span className="truncate opacity-85">{scene.label}</span>
-                              ) : null}
-                            </span>
-                          ) : null}
-                        </div>
-                        {hasTransition ? (
-                          <span
-                            aria-hidden="true"
-                            title={scene.transitionAfter ?? undefined}
-                            style={{ left: pct(scene.end, duration) }}
-                            className="pointer-events-none absolute top-1/2 z-10 size-1.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-background bg-foreground opacity-70"
-                          />
-                        ) : null}
-                      </div>
-                    )
-                  })
-                ) : (
-                  <div className="wb-micro-badge flex h-full items-center px-2 text-muted-foreground">
-                    01
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* ── CRISP 1PX VISUAL / AUDIO HORIZON DIVIDER ── */}
-            <div aria-hidden="true" className="h-px w-full shrink-0 bg-border-subtle" />
-
-            {/* ── LAYER 3 · 声景: UNIFIED PURE AFFECTUI MONOCHROME SOUNDSCAPE & EMOTION SCORE ── */}
-            <div
-              onPointerEnter={() => setHoverLane("soundscape")}
-              className="relative flex min-h-0 flex-[8] flex-col justify-center py-1.5"
-            >
-              <div
-                data-slot="timeline-lane-soundscape"
-                className="wb-soundscape-well relative min-h-12 w-full flex-1 max-h-28 overflow-hidden rounded-sm text-foreground"
-              >
-                {/* 1. Music & Emotion Tension Arc (soft grayscale mountain + contour) */}
-                {curvePaths ? (
+                {/* MonotoneX Emotion Arc + Intent-vs-Actual Difference Horizon (diagonal hatch deficit + warm surplus) */}
+                {upperPaths ? (
                   <svg
                     aria-hidden="true"
                     data-slot="emotion-energy-curve"
-                    viewBox="0 0 100 32"
+                    viewBox="0 0 100 36"
                     preserveAspectRatio="none"
-                    className="pointer-events-none absolute inset-0 h-full w-full"
+                    className="pointer-events-none absolute inset-0 h-full w-full text-warning"
                   >
                     <defs>
                       <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="currentColor" stopOpacity="0.16" />
-                        <stop offset="100%" stopColor="currentColor" stopOpacity="0.02" />
+                        <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
+                        <stop offset="100%" stopColor="currentColor" stopOpacity="0.01" />
                       </linearGradient>
+                      <pattern id={hatchId} width="2.2" height="2.2" patternTransform="rotate(-45)" patternUnits="userSpaceOnUse">
+                        <line x1="0" y1="0" x2="0" y2="2.2" stroke="var(--foreground)" strokeOpacity="0.28" strokeWidth="0.45" />
+                      </pattern>
+                      {differencePaths ? (
+                        <>
+                          <clipPath id={clipPlannedId}>
+                            <path d={differencePaths.plannedAboveFloor} />
+                          </clipPath>
+                          <clipPath id={clipActualId}>
+                            <path d={differencePaths.actualAboveFloor} />
+                          </clipPath>
+                        </>
+                      ) : null}
                     </defs>
-                    <path d={curvePaths.area} fill={`url(#${gradientId})`} />
+                    {differencePaths ? (
+                      <>
+                        <g data-slot="emotion-difference-deficit" clipPath={`url(#${clipPlannedId})`}>
+                          <path d={differencePaths.diffBand} fill={`url(#${hatchId})`} />
+                        </g>
+                        <g clipPath={`url(#${clipActualId})`}>
+                          <path d={differencePaths.diffBand} fill="currentColor" fillOpacity="0.14" />
+                        </g>
+                      </>
+                    ) : null}
+                    <path d={upperPaths.area} fill={`url(#${gradientId})`} />
                     <path
-                      d={curvePaths.line}
+                      d={upperPaths.line}
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.15"
-                      opacity="0.38"
+                      strokeWidth="1.4"
+                      opacity="0.86"
                       vectorEffect="non-scaling-stroke"
                     />
                   </svg>
                 ) : null}
 
-                {/* Subtle musical act role markers along the top ceiling when wide enough */}
-                {duration > 0
-                  ? data.musicActs.map((act, idx) => {
-                      if (!isMeaningfulMusicRole(act.role)) return null
-                      const ratio = (act.end - act.start) / duration
-                      if (ratio < 0.09) return null
-                      return (
-                        <span
-                          key={`act:${idx}:${act.start}`}
-                          aria-hidden="true"
-                          style={{ left: pct(act.start, duration) }}
-                          className="wb-micro-badge pointer-events-none absolute top-1 z-10 px-1.5 text-muted-foreground opacity-65"
-                        >
-                          {roleLabel(act.role)}
-                        </span>
-                      )
-                    })
-                  : null}
-
-                {/* 2. Centerline Spoken Voice Cadence Waveform (shows speech density vs pauses) */}
-                {hasVoice ? (
+                {/* Upper Overlay: Planned Director Emotion Arc (dashed 1px — reveals Intent vs Reality gaps) */}
+                {plannedPaths ? (
                   <svg
                     aria-hidden="true"
-                    data-slot="voice-cadence-bars"
-                    viewBox="0 0 120 32"
+                    data-slot="planned-emotion-curve"
+                    viewBox="0 0 100 36"
                     preserveAspectRatio="none"
-                    className="pointer-events-none absolute inset-0 h-full w-full"
+                    className="pointer-events-none absolute inset-0 h-full w-full text-foreground"
                   >
-                    {data.voiceCurve.map((val, idx) => {
-                      if (val <= 0.04) return null
-                      const h = Math.max(2.5, clamp(val, 0, 1) * 19)
-                      const barRatio = idx / Math.max(1, data.voiceCurve.length - 1)
-                      const passed = barRatio <= playheadRatio
-                      return (
-                        <rect
-                          key={idx}
-                          x={idx + 0.22}
-                          y={16 - h / 2}
-                          width={0.52}
-                          height={h}
-                          rx={0.22}
-                          fill="currentColor"
-                          opacity={passed ? 0.78 : 0.3}
-                        />
-                      )
-                    })}
+                    <path
+                      d={plannedPaths.line}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1"
+                      strokeDasharray="3 2.5"
+                      opacity="0.42"
+                      vectorEffect="non-scaling-stroke"
+                    />
                   </svg>
                 ) : null}
 
-                {/* 3. Real 0ms Audio Vacuum Silence Windows (machined hatch slicing the acoustic field) */}
+                {/* Real 0ms Audio Vacuum Windows (machined hatch slicing the emotion mountain cleanly) */}
                 {duration > 0
-                  ? data.vacuums.map((vw, idx) => {
-                      const wideEnough = (vw.end - vw.start) / duration >= 0.035
-                      return (
-                        <span
-                          key={`vw:${vw.start}:${idx}`}
-                          aria-hidden="true"
-                          data-slot="timeline-vacuum"
-                          style={{
-                            left: pct(vw.start, duration),
-                            width: `max(6px, ${pct(vw.end - vw.start, duration)})`,
-                          }}
-                          className="wb-vacuum-hatch pointer-events-none absolute inset-y-0 z-10 flex items-center justify-center border-x border-dashed border-strong bg-inset"
-                        >
-                          {wideEnough ? (
-                            <span className="wb-micro-badge rounded-xs bg-card px-1 py-0.5 text-muted-foreground">
-                              {t("workbench.timeline.vacuumBadge")}
-                            </span>
-                          ) : null}
-                        </span>
-                      )
-                    })
+                  ? data.vacuums.map((vw, idx) => (
+                      <span
+                        key={`vw:${vw.start}:${idx}`}
+                        aria-hidden="true"
+                        data-slot="timeline-vacuum"
+                        style={{
+                          left: pct(vw.start, duration),
+                          width: `max(6px, ${pct(vw.end - vw.start, duration)})`,
+                          height: `${(zeroAxisY / 36) * 100}%`,
+                        }}
+                        className="wb-vacuum-hatch pointer-events-none absolute top-0 z-10 border-x border-dashed border-strong bg-inset"
+                      />
+                    ))
                   : null}
 
-                {/* 4. Precision SFX & Foley Transient Ticks (highlight when playhead or hover aligns) */}
+                {/* Unified Scene Hover Band strictly on Emotion Horizon (Filmstrip uses crisp warm-gold frame border) */}
+                {hoverSeconds !== null && hoveredScene && !selectedRange && duration > 0 ? (
+                  <div
+                    aria-hidden="true"
+                    data-slot="timeline-scene-hover-band"
+                    style={{
+                      left: pct(hoveredScene.start, duration),
+                      width: `max(6px, calc(${pct(hoveredScene.end - hoveredScene.start, duration)} - 2px))`,
+                    }}
+                    className="wb-scene-hover-band pointer-events-none absolute inset-y-0 z-10"
+                  />
+                ) : null}
+
+                {/* D3 1D Force-Relaxed Anchors + Crisp 1px Leader Lines & Curve Dots */}
+                {relaxedAnchors.length > 0 ? (
+                  <div
+                    data-slot="curve-anchor-layer"
+                    className="pointer-events-none absolute inset-0 z-20"
+                  >
+                    <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
+                      {relaxedAnchors.map((node) => {
+                        const isPeak = node.kind === "peak"
+                        const pillBottom = 22
+                        const targetY = clamp(node.curveY, pillBottom + 4, Math.max(pillBottom + 4, horizonHeight - 4))
+                        return (
+                          <g key={`ldr:${node.id}`}>
+                            <line
+                              x1={node.x}
+                              y1={pillBottom}
+                              x2={node.targetX}
+                              y2={targetY - 2}
+                              stroke={isPeak ? "var(--warning)" : "var(--foreground)"}
+                              strokeOpacity={isPeak ? 0.72 : 0.34}
+                              strokeWidth={1}
+                              strokeDasharray={node.kind === "vacuum" ? "2 2" : undefined}
+                            />
+                            <circle
+                              cx={node.targetX}
+                              cy={targetY}
+                              r={2.2}
+                              fill={isPeak ? "var(--warning)" : "var(--foreground)"}
+                            />
+                          </g>
+                        )
+                      })}
+                    </svg>
+                    {relaxedAnchors.map((node) => {
+                      if (node.kind === "peak") {
+                        return (
+                          <button
+                            key={node.id}
+                            type="button"
+                            data-timeline-handle="true"
+                            data-slot="curve-anchor-peak"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onSeek(node.atSeconds)
+                            }}
+                            style={{ left: `${node.x}px` }}
+                            className="wb-micro-badge pointer-events-auto absolute top-1 -translate-x-1/2 cursor-pointer whitespace-nowrap rounded-sm border border-warning bg-card px-1.5 py-0.5 text-warning shadow-resting"
+                          >
+                            {node.label}
+                          </button>
+                        )
+                      }
+                      if (node.kind === "vacuum") {
+                        return (
+                          <button
+                            key={node.id}
+                            type="button"
+                            data-timeline-handle="true"
+                            data-slot="curve-anchor-vacuum"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onSeek(node.atSeconds)
+                            }}
+                            style={{ left: `${node.x}px` }}
+                            className="wb-micro-badge pointer-events-auto absolute top-1 -translate-x-1/2 cursor-pointer whitespace-nowrap rounded-sm border border-subtle bg-background px-1.5 py-0.5 text-muted-foreground transition-colors hover:border-strong hover:text-foreground"
+                          >
+                            {node.label}
+                          </button>
+                        )
+                      }
+                      return (
+                        <Tooltip
+                          key={node.id}
+                          content={t("workbench.timeline.anchorFlatTooltip")}
+                          side="top"
+                          delay={180}
+                        >
+                          <button
+                            type="button"
+                            data-timeline-handle="true"
+                            data-slot="curve-anchor-flat"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              const nextRange = commitRangeWithSnippet(node.start, node.end)
+                              onPause()
+                              onSeek(node.start)
+                              onOpenAnnotation(
+                                { kind: "range", ...nextRange },
+                                rangeViewportRect(nextRange.start, nextRange.end),
+                                { start: nextRange.start, end: nextRange.end },
+                              )
+                            }}
+                            style={{ left: `${node.x}px` }}
+                            className="wb-micro-badge pointer-events-auto absolute top-1 -translate-x-1/2 cursor-pointer whitespace-nowrap rounded-sm border border-subtle bg-card px-1.5 py-0.5 text-muted-foreground transition-colors hover:border-warning hover:text-foreground"
+                          >
+                            {node.label}
+                          </button>
+                        </Tooltip>
+                      )
+                    })}
+                  </div>
+                ) : null}
+
+                {/* Sharp SFX & Foley Transient Needles standing cleanly on the 0-axis */}
                 {duration > 0
-                  ? data.sfxHits.map((sfx) => {
-                      const near = Math.abs(inspectSeconds - sfx.start) <= 0.35
+                  ? (data.sfxHits.length > 0
+                      ? data.sfxHits.map((s) => ({ id: `sfx:${s.clipId}`, at: s.start, label: s.label }))
+                      : data.accentTicks
+                          .filter((tk) => tk.kind === "sfx")
+                          .map((tk) => ({ id: tk.id, at: tk.atSeconds, label: tk.label }))
+                    ).map((hit) => {
+                      const near = Math.abs(inspectSeconds - hit.at) <= 0.35
                       return (
                         <span
-                          key={`sfx:${sfx.clipId}`}
+                          key={hit.id}
                           aria-hidden="true"
                           data-slot="timeline-accent-tick"
                           data-tick-kind="sfx"
-                          title={sfx.label || undefined}
-                          style={{ left: pct(sfx.start, duration) }}
+                          title={hit.label || undefined}
+                          style={{
+                            left: pct(hit.at, duration),
+                            bottom: `${((36 - zeroAxisY) / 36) * 100}%`,
+                          }}
                           className={cn(
-                            "pointer-events-none absolute bottom-0 z-15 flex h-2.5 -translate-x-1/2 flex-col items-center transition-opacity",
-                            near ? "opacity-100" : "opacity-45",
+                            "pointer-events-none absolute z-15 flex h-2.5 -translate-x-1/2 flex-col items-center transition-opacity",
+                            near ? "opacity-100" : "opacity-50",
                           )}
                         >
-                          <span className="size-[2.5px] rounded-full bg-foreground" />
-                          <span className="w-px flex-1 bg-foreground opacity-70" />
+                          <span
+                            className={cn(
+                              "size-[2.5px] rounded-full",
+                              near ? "bg-warning" : "bg-foreground",
+                            )}
+                          />
+                          <span className="w-px flex-1 bg-foreground opacity-75" />
                         </span>
                       )
                     })
-                  : null}
-                {duration > 0 && data.sfxHits.length === 0
-                  ? data.accentTicks
-                      .filter((tk) => tk.kind === "sfx")
-                      .map((tick) => {
-                        const near = Math.abs(inspectSeconds - tick.atSeconds) <= 0.35
-                        return (
-                          <span
-                            key={tick.id}
-                            aria-hidden="true"
-                            data-slot="timeline-accent-tick"
-                            data-tick-kind="sfx"
-                            style={{ left: pct(tick.atSeconds, duration) }}
-                            className={cn(
-                              "pointer-events-none absolute bottom-0 z-15 flex h-2.5 -translate-x-1/2 flex-col items-center transition-opacity",
-                              near ? "opacity-100" : "opacity-45",
-                            )}
-                          >
-                            <span className="size-[2.5px] rounded-full bg-foreground" />
-                            <span className="w-px flex-1 bg-foreground opacity-70" />
-                          </span>
-                        )
-                      })
                   : null}
               </div>
             </div>
 
-            {/* Cross-Hover Word-Sync Veil (illuminates matching Craft + Cut + Soundscape when hovering words in Script) */}
+            {/* ── TOP-EDGE SYNC CONSTELLATION SEAM (◆ Motion · ○ Overlay/Grade · ▽ Camera — zero truncated text!) ── */}
+            <div
+              aria-hidden="true"
+              data-slot="choreography-constellation"
+              className="relative h-2 shrink-0"
+            >
+              {duration > 0
+                ? data.choreographyNodes
+                    .filter((n) => n.kind !== "vacuum")
+                    .slice(0, 64)
+                    .map((node) => {
+                      const near = Math.abs(inspectSeconds - node.atSeconds) <= 0.45
+                      return (
+                        <span
+                          key={node.id}
+                          data-slot="choreography-node"
+                          data-node-kind={node.kind}
+                          style={{ left: pct(node.atSeconds, duration) }}
+                          className={cn(
+                            "pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 bg-foreground transition-opacity",
+                            node.kind === "motion"
+                              ? "size-[3.5px] rotate-45"
+                              : node.kind === "camera"
+                                ? "h-[4px] w-[1.5px] rounded-full"
+                                : "size-[3.5px] rounded-full",
+                            near ? "opacity-95" : "opacity-35",
+                          )}
+                        />
+                      )
+                    })
+                : null}
+            </div>
+
+            {/* ── BAND 2: TRUE-COLOR CINEMA CONTACT SHEET (sole natural color anchor) ── */}
+            <div
+              data-slot="timeline-lane-story"
+              className="relative min-h-12 w-full flex-[11] max-h-28 overflow-hidden"
+            >
+              {data.scenes.length > 0 && duration > 0 ? (
+                data.scenes.map((scene, sceneIdx) => {
+                  const isActive =
+                    inspectSeconds >= scene.start && inspectSeconds <= scene.end
+                  const thumbUrl = sceneThumbs ? sceneThumbs[scene.sceneId] : undefined
+                  const title =
+                    scene.label ||
+                    t("workbench.timeline.sceneFallback", { number: scene.number })
+                  const clipWidthPx = ((scene.end - scene.start) / duration) * railWidth
+                  const showNumberBadge = isActive || clipWidthPx >= 26
+                  const hasTransition =
+                    Boolean(scene.transitionAfter) && sceneIdx < data.scenes.length - 1
+                  const sceneFrames = (stripFrames ?? []).filter(
+                    (f) => f.time >= scene.start - 0.05 && f.time <= scene.end + 0.05,
+                  )
+                  const maxTiles = Math.max(
+                    1,
+                    Math.min(18, Math.round(clipWidthPx / (isPortrait ? 30 : 62))),
+                  )
+                  const tiledFrames: FilmstripFrame[] = (() => {
+                    if (sceneFrames.length <= maxTiles) return sceneFrames
+                    // Bucket across the scene span and pick the highest visual-change frame inside each bucket.
+                    const picked: FilmstripFrame[] = []
+                    for (let b = 0; b < maxTiles; b++) {
+                      const lo = Math.floor((b * sceneFrames.length) / maxTiles)
+                      const hi = Math.max(lo + 1, Math.floor(((b + 1) * sceneFrames.length) / maxTiles))
+                      let best = sceneFrames[lo]
+                      for (let j = lo + 1; j < hi && j < sceneFrames.length; j++) {
+                        if ((sceneFrames[j].delta ?? 0) > (best.delta ?? 0)) {
+                          best = sceneFrames[j]
+                        }
+                      }
+                      picked.push(best)
+                    }
+                    return picked
+                  })()
+                  return (
+                    <div key={scene.sceneId} className="contents">
+                      <div
+                        title={`${String(scene.number).padStart(2, "0")} ${title} (${formatTimeRange(scene.start, scene.end)})`}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation()
+                          const nextRange = commitRangeWithSnippet(scene.start, scene.end)
+                          onPause()
+                          onSeek(scene.start)
+                          onOpenAnnotation(
+                            { kind: "range", ...nextRange, snippet: nextRange.snippet || title },
+                            rangeViewportRect(nextRange.start, nextRange.end),
+                            { start: nextRange.start, end: nextRange.end },
+                          )
+                        }}
+                        data-active={isActive ? "true" : "false"}
+                        data-hovered={
+                          hoverSeconds !== null && hoveredScene?.sceneId === scene.sceneId
+                            ? "true"
+                            : "false"
+                        }
+                        style={{
+                          left: pct(scene.start, duration),
+                          width: `max(6px, calc(${pct(scene.end - scene.start, duration)} - 3px))`,
+                        }}
+                        className="wb-scene-frame absolute inset-y-0 overflow-hidden rounded-md"
+                      >
+                        {tiledFrames.length >= 2 ? (
+                          <div className="flex h-full w-full gap-[2px] overflow-hidden rounded-[3px]">
+                            {tiledFrames.map((frame, fIdx) => (
+                              <img
+                                key={`${scene.sceneId}:f:${fIdx}`}
+                                src={frame.url}
+                                alt=""
+                                data-slot="scene-filmstrip-thumb"
+                                className="h-full min-w-0 flex-1 rounded-[2px] object-cover"
+                              />
+                            ))}
+                          </div>
+                        ) : tiledFrames.length === 1 || thumbUrl ? (
+                          <img
+                            src={tiledFrames[0]?.url ?? thumbUrl}
+                            alt=""
+                            data-slot="scene-filmstrip-thumb"
+                            className="h-full w-full rounded-[3px] object-cover"
+                          />
+                        ) : null}
+                        {showNumberBadge ? (
+                          <span
+                            data-active={isActive ? "true" : "false"}
+                            className="wb-scene-chip wb-micro-badge pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center rounded-xs px-1 py-0.5"
+                          >
+                            {String(scene.number).padStart(2, "0")}
+                          </span>
+                        ) : null}
+                      </div>
+                      {hasTransition ? (
+                        <span
+                          aria-hidden="true"
+                          title={scene.transitionAfter ?? undefined}
+                          style={{ left: pct(scene.end, duration) }}
+                          className="pointer-events-none absolute top-1/2 z-10 size-1.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-background bg-foreground opacity-70"
+                        />
+                      ) : null}
+                    </div>
+                  )
+                })
+              ) : (
+                <div className="wb-micro-badge flex h-full items-center px-2 text-muted-foreground">
+                  01
+                </div>
+              )}
+            </div>
+
+            {/* Cross-Hover Word/Beat Sync Veil */}
             {highlightedSpan && !selectedRange && duration > 0 ? (
               <div
                 aria-hidden="true"
@@ -1565,11 +1564,11 @@ export function RhythmXRayStrip({
                   left: pct(highlightedSpan.start, duration),
                   width: `max(4px, ${pct(highlightedSpan.end - highlightedSpan.start, duration)})`,
                 }}
-                className="wb-word-sync-veil pointer-events-none absolute top-5 bottom-0 z-15"
+                className="wb-word-sync-veil pointer-events-none absolute top-4.5 bottom-0 z-15"
               />
             ) : null}
 
-            {/* Active Selection Veil (from Script phrase drag or direct sweep) */}
+            {/* Active Selection Veil */}
             {selectedRange && duration > 0 ? (
               <div
                 ref={rangeBoxRef}
@@ -1578,7 +1577,7 @@ export function RhythmXRayStrip({
                   left: pct(selectedRange.start, duration),
                   width: pct(selectedRange.end - selectedRange.start, duration),
                 }}
-                className="wb-range-veil pointer-events-none absolute top-5 bottom-0 z-20 rounded-b-sm"
+                className="wb-range-veil pointer-events-none absolute top-4.5 bottom-0 z-20 rounded-b-sm"
               />
             ) : null}
 
@@ -1609,7 +1608,7 @@ export function RhythmXRayStrip({
                             width: pct(pin.endSeconds - pin.startSeconds, duration),
                           }}
                           className={cn(
-                            "pointer-events-none absolute top-5 h-0.5 bg-foreground",
+                            "pointer-events-none absolute top-4.5 h-0.5 bg-foreground",
                             isFocused ? "opacity-90" : "opacity-45",
                           )}
                         />
@@ -1618,7 +1617,7 @@ export function RhythmXRayStrip({
                         aria-hidden="true"
                         style={{ left: pct(pin.startSeconds, duration) }}
                         className={cn(
-                          "pointer-events-none absolute top-5 bottom-0 w-px -translate-x-1/2 border-l border-dashed border-foreground",
+                          "pointer-events-none absolute top-4.5 bottom-0 w-px -translate-x-1/2 border-l border-dashed border-foreground",
                           isFocused ? "opacity-80" : "opacity-35",
                         )}
                       />
@@ -1637,7 +1636,7 @@ export function RhythmXRayStrip({
                         }}
                         style={{ left: pct(pin.startSeconds, duration) }}
                         className={cn(
-                          "wb-micro-badge pointer-events-auto absolute top-0.5 flex size-4 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-background bg-foreground font-semibold text-background shadow-resting transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-ring",
+                          "wb-micro-badge pointer-events-auto absolute top-0 flex size-4 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-background bg-foreground font-semibold text-background shadow-resting transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-ring",
                           isFocused && "scale-110",
                         )}
                       >
@@ -1648,36 +1647,165 @@ export function RhythmXRayStrip({
                 })
               : null}
 
-            {/* Razor-Sharp AffectUI Monochrome Playhead */}
+            {/* Razor-Sharp Monochrome Playhead */}
             {duration > 0 ? (
               <div
                 aria-hidden="true"
                 data-slot="timeline-playhead"
                 style={{ left: pct(currentSeconds, duration) }}
-                className="wb-playhead-beam pointer-events-none absolute top-3.5 bottom-0 z-30 w-px -translate-x-1/2"
+                className="wb-playhead-beam pointer-events-none absolute top-3 bottom-0 z-30 w-px -translate-x-1/2"
               >
                 <span className="wb-playhead-cap absolute -top-0.5 left-1/2 h-1.5 w-2 -translate-x-1/2 rounded-xs" />
               </div>
             ) : null}
 
-            {/* Full-Height Vertical Choreography Alignment Hairline on Hover */}
+            {/* Full-Height Vertical Sync Laser on Hover */}
             {hoverSeconds !== null && duration > 0 ? (
               <div
                 aria-hidden="true"
                 style={{ left: pct(hoverSeconds, duration) }}
-                className="pointer-events-none absolute top-5 bottom-0 z-20 w-px bg-foreground opacity-28"
+                className="pointer-events-none absolute top-4.5 bottom-0 z-20 w-px bg-foreground opacity-28"
               />
             ) : null}
           </div>
 
-          {/* Far-Right Pure Monochrome AffectUI Stereo Mastering Meter */}
-          <MasteringLevelMeter
-            voiceLevel={liveVoice}
-            musicLevel={liveMusic}
-            sfxLevel={liveSfx}
-            inVacuum={telemetry.inVacuum}
-            active={playing || hoverSeconds !== null}
-          />
+          {/* ── RIGHT-HAND 3-COLUMN REAL-TIME VERTICAL AUDIO MIX DOCK (VOX / BGM / SFX) ── */}
+          <aside
+            aria-label={t("workbench.timeline.mixDockTitle")}
+            data-slot="audio-mix-dock"
+            className="hidden w-[88px] shrink-0 flex-col border-l border-subtle pl-2.5 select-none sm:flex"
+          >
+            <div className="flex h-4.5 shrink-0 items-center justify-between border-b border-subtle">
+              <span className="wb-meta-num text-muted-foreground opacity-65">
+                {t("workbench.timeline.mixDockTitle")}
+              </span>
+              {telemetry.inVacuum ? (
+                <span className="wb-micro-badge text-warning">
+                  {t("workbench.timeline.vacuumBadge")}
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-1.5 grid min-h-0 flex-1 grid-cols-3 gap-1.5">
+              {mixChannels.map((ch) => {
+                const heightPct = ch.vacuum ? 0 : Math.round(clamp(ch.level, 0, 1) * 100)
+                const busLiveBins = useLiveBuses
+                  ? ch.id === "voice"
+                    ? liveAudioLevels?.voice.bins
+                    : ch.id === "music"
+                      ? liveAudioLevels?.music.bins
+                      : liveAudioLevels?.sfx.bins
+                  : undefined
+                const spectralBins = resolveSpectralBins(ch.id, ch.level, busLiveBins, {
+                  inVacuum: ch.vacuum,
+                  tone:
+                    ch.id === "music"
+                      ? data.audioMix.music?.tone
+                      : ch.id === "voice"
+                        ? data.audioMix.voice?.tone
+                        : data.audioMix.sfx?.tone,
+                  stems: ch.id === "music" ? telemetry.stems : null,
+                })
+                const voiceRefBins =
+                  ch.id === "music"
+                    ? resolveSpectralBins(
+                        "voice",
+                        liveVoiceLevel,
+                        useLiveBuses ? liveAudioLevels?.voice.bins : undefined,
+                        { inVacuum: telemetry.inVacuum },
+                      )
+                    : null
+                const tipContent = (
+                  <div className="space-y-1 text-left">
+                    <div className="font-semibold">
+                      {ch.label} · {formatClockSeconds(inspectSeconds)}
+                    </div>
+                    {ch.details.map((line, idx) => (
+                      <div key={idx} className="font-normal opacity-80">
+                        {line}
+                      </div>
+                    ))}
+                    <MiniSpectralProfile
+                      bins={spectralBins}
+                      voiceRefBins={voiceRefBins}
+                      lowLabel={t("workbench.timeline.spectralLow")}
+                      vocalLabel={t("workbench.timeline.spectralVocal")}
+                      highLabel={t("workbench.timeline.spectralHigh")}
+                    />
+                    <div className="pt-0.5 font-medium opacity-95">
+                      {t("workbench.timeline.mixClickHint", { channel: ch.label })}
+                    </div>
+                  </div>
+                )
+                return (
+                  <Tooltip key={ch.id} content={tipContent} side="left" delay={140}>
+                    <button
+                      type="button"
+                      data-slot="mix-meter-column"
+                      data-channel={ch.id}
+                      aria-label={`${ch.label} ${heightPct}%`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onPause()
+                        onOpenAnnotation(
+                          {
+                            kind: "audio_channel",
+                            channel: ch.id,
+                            atSeconds: inspectSeconds,
+                            displayLabel: ch.label,
+                            settingsSummary: ch.summaryForMention,
+                          },
+                          rectFromElement(e.currentTarget),
+                          null,
+                        )
+                      }}
+                      className="group flex min-h-0 flex-col items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring rounded-xs"
+                    >
+                      <div
+                        className={cn(
+                          "relative flex w-3 min-h-0 flex-1 flex-col-reverse justify-between gap-[2px] rounded-[3px] px-[1px] py-[2px] transition-opacity",
+                          ch.vacuum ? "overflow-hidden border border-dashed border-strong" : "",
+                        )}
+                      >
+                        {ch.vacuum ? (
+                          <span
+                            aria-hidden="true"
+                            className="wb-vacuum-hatch pointer-events-none absolute inset-0 opacity-85"
+                          />
+                        ) : (
+                          Array.from({ length: 16 }).map((_, segIdx) => {
+                            const litCount = heightPct > 0 ? Math.max(1, Math.round((heightPct / 100) * 16)) : 0
+                            const isLit = segIdx < litCount
+                            const isPeakCap = isLit && segIdx === litCount - 1 && (ch.isWarm || ch.id === "sfx") && litCount >= 3
+                            const mixPct = ch.isWarm
+                              ? Math.round(34 + (segIdx / 15) * 58)
+                              : Math.round(24 + (segIdx / 15) * 52)
+                            return (
+                              <span
+                                key={segIdx}
+                                aria-hidden="true"
+                                data-lit={
+                                  !isLit ? undefined : isPeakCap ? "peak" : ch.id
+                                }
+                                style={
+                                  isLit && !isPeakCap
+                                    ? ({ "--led-mix": `${mixPct}%` } as CSSProperties)
+                                    : undefined
+                                }
+                                className="wb-mix-led-slot block min-h-[2px] w-full flex-1 rounded-[1px]"
+                              />
+                            )
+                          })
+                        )}
+                      </div>
+                      <span className="wb-micro-badge leading-none text-muted-foreground transition-colors group-hover:text-foreground">
+                        {ch.label}
+                      </span>
+                    </button>
+                  </Tooltip>
+                )
+              })}
+            </div>
+          </aside>
         </div>
       )}
     </section>

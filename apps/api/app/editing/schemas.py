@@ -30,6 +30,7 @@ from app.editing.color_grades import ColorGrade
 from app.editing.post_process import PostProcessStack
 from app.editing.fonts import FONT_ID, FONT_SET_DIGEST, LAYOUT_VERSION, SEGMENTATION_VERSION
 from app.editing.primitives import PathData
+from app.editing.safe_zones import SafeZoneProfileId
 from app.editing.styles import CompositionStyle
 from app.editing.fonts import FontId
 from app.editing.text_presets import TextBackgroundMode
@@ -82,6 +83,7 @@ class VersionSettings(BaseModel):
     background: str = Field(default="#000000", pattern=r"^#[0-9a-fA-F]{6}$")
     name: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
     caption_font_id: FontId | None = Field(default=None, exclude_if=lambda v: v is None)
+    safe_zone_profile: SafeZoneProfileId | None = Field(default=None, exclude_if=lambda v: v is None)
     style: CompositionStyle | None = Field(default=None, exclude_if=lambda v: v is None)
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
     post_process: PostProcessStack | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -621,6 +623,17 @@ def validate_template_vars_map(value: dict[str, str] | None) -> dict[str, str]:
     return cleaned
 
 
+class ProgramBeat(BaseModel):
+    """Optional human-readable intra-clip choreography beat inside a ProgramObject."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    at_s: float = Field(ge=0.0, allow_inf_nan=False, description="Beat offset in seconds relative to clip start.")
+    label: str = Field(min_length=1, max_length=80, description="Plain-language choreography action at this beat.")
+    kind: Literal["motion", "reveal", "accent", "camera", "transition"] = "motion"
+    trigger_word: str | None = Field(default=None, min_length=1, max_length=32, exclude_if=lambda v: v is None)
+
+
 class ProgramObject(BaseModel):
     """First-class unified HTML stage clip (DOM/CSS/Tailwind v4/SVG/D3/Canvas2D/WebGL Three.js)."""
 
@@ -634,6 +647,7 @@ class ProgramObject(BaseModel):
     asset_ids: list[str] = Field(default_factory=list, max_length=24, exclude_if=lambda v: not v)
     video_slots: list[ProgramVideoSlot] = Field(default_factory=list, max_length=6, exclude_if=lambda v: not v)
     template_vars: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    beats: list[ProgramBeat] = Field(default_factory=list, max_length=12, exclude_if=lambda v: not v)
     layout: LayoutBox
     transform: Transform = Transform()
     opacity: float = _OPACITY
@@ -671,6 +685,7 @@ class NarrationAlignmentRef(BaseModel):
 
 AudioTone = Literal["none", "muffled", "telephone", "warm", "crisp"]
 AudioDuckMode = Literal["auto", "none"]
+AudioFadeCurve = Literal["equal_power", "log", "s_curve", "linear", "exp"]
 AudioVacuumMode = Literal["hard_stop_keep_tail", "full_vacuum", "lpf_dive"]
 
 
@@ -721,6 +736,14 @@ class AudioObject(BaseModel):
         ge=0.0,
         le=10.0,
         allow_inf_nan=False,
+        exclude_if=lambda v: not v,
+    )
+    fade_in_curve: AudioFadeCurve | None = Field(default=None, exclude_if=lambda v: v is None)
+    fade_out_curve: AudioFadeCurve | None = Field(default=None, exclude_if=lambda v: v is None)
+    tail_reverb_ms: int | None = Field(
+        default=None,
+        ge=100,
+        le=2500,
         exclude_if=lambda v: not v,
     )
     alignment: NarrationAlignmentRef | None = Field(default=None, exclude_if=lambda value: value is None)

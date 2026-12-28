@@ -66,6 +66,51 @@ def _distribute_tokens(tokens: list[str], start_s: float, end_s: float, *, cue_i
     return out
 
 
+def _extract_emphasis_mask(raw_line: str) -> tuple[str, list[bool]]:
+    """Return normalized primary text and per-character emphasis flags from **keyword** spans."""
+    primary = strip_pause_tags(raw_line).split("\n", 1)[0]
+    chars: list[str] = []
+    flags: list[bool] = []
+    in_bold = False
+    i = 0
+    n = len(primary)
+    while i < n:
+        if i + 1 < n and primary[i] == "*" and primary[i + 1] == "*":
+            in_bold = not in_bold
+            i += 2
+            continue
+        norm_ch = _normalize_compare(primary[i])
+        if norm_ch:
+            for ch in norm_ch:
+                chars.append(ch)
+                flags.append(in_bold)
+        i += 1
+    return "".join(chars), flags
+
+
+def _apply_emphasis_flags(tokens: list[dict[str, Any]], raw_cue_text: str) -> list[dict[str, Any]]:
+    """Mark tokens falling inside **keyword** spans with ``emphasis: True`` without altering non-emphasized tokens."""
+    if "**" not in raw_cue_text or not tokens:
+        return tokens
+    norm_line, flags = _extract_emphasis_mask(raw_cue_text)
+    if not norm_line or not any(flags):
+        return tokens
+    cursor = 0
+    total = len(norm_line)
+    for item in tokens:
+        tok_norm = _normalize_compare(item.get("text") or "")
+        if not tok_norm:
+            continue
+        idx = norm_line.find(tok_norm, cursor)
+        if idx < 0:
+            continue
+        end_idx = min(total, idx + len(tok_norm))
+        if any(flags[idx:end_idx]):
+            item["emphasis"] = True
+        cursor = end_idx
+    return tokens
+
+
 def subtitle_words_from_content(content: CompositionContent) -> list[dict[str, Any]]:
     """Extract proofread word-level timeline from composition subtitles (priority 1 truth source)."""
     subtitles = content.timeline.subtitles
@@ -106,11 +151,11 @@ def subtitle_words_from_content(content: CompositionContent) -> list[dict[str, A
                             "cue_id": cue.cue_id,
                         })
                 if phrase:
-                    result.extend(phrase)
+                    result.extend(_apply_emphasis_flags(phrase, cue.text))
                     continue
         # Cue was proofread/edited or lacks per-word timings: align cleaned caption text cleanly across the cue span.
         tokens = _tokenize_for_timeline(clean_text)
-        result.extend(_distribute_tokens(tokens, cue.start_s, cue.end_s, cue_id=cue.cue_id))
+        result.extend(_apply_emphasis_flags(_distribute_tokens(tokens, cue.start_s, cue.end_s, cue_id=cue.cue_id), cue.text))
     return sorted(result, key=lambda item: item["start"])
 
 
