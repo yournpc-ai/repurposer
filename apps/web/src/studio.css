@@ -1064,7 +1064,8 @@ html[data-desktop="true"] .ui-as-start--stage {
 }
 
 .wb-script-scroll {
-  mask-image: linear-gradient(to bottom, black 0, black calc(100% - 18px), transparent);
+  scroll-padding-top: 16px;
+  scroll-padding-bottom: 44px;
 }
 
 @media (prefers-reduced-motion: reduce) {

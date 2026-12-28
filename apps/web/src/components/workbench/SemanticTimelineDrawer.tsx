@@ -351,28 +351,49 @@ export function HumanScriptPanel({
     }
   }, [])
 
-  // Auto-follow the active word only while playing AND the user hasn't manually scrolled away.
+  // Keep the active word comfortably inside the scroll viewport (never pinned to the bottom edge).
+  const scrollWordIntoComfortZone = useCallback(
+    (el: HTMLElement, forceCenter = false) => {
+      const behavior: ScrollBehavior = prefersReducedMotion ? "auto" : "smooth"
+      const vp = scrollViewportRef.current
+      if (vp && typeof vp.scrollTo === "function") {
+        const vpRect = vp.getBoundingClientRect()
+        const elRect = el.getBoundingClientRect()
+        if (vpRect.height > 0) {
+          const relTop = elRect.top - vpRect.top
+          const relBottom = elRect.bottom - vpRect.top
+          const topComfort = 14
+          const bottomComfort = Math.min(44, Math.max(24, vpRect.height * 0.28))
+          if (forceCenter || relTop < topComfort || relBottom > vpRect.height - bottomComfort) {
+            const targetTop = Math.max(0, vp.scrollTop + relTop - vpRect.height * 0.34)
+            vp.scrollTo({ top: targetTop, behavior })
+          }
+          return
+        }
+      }
+      if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "center", behavior })
+      }
+    },
+    [prefersReducedMotion],
+  )
+
+  // Auto-follow the active word during playback and timeline seeks unless the user scrolled away manually.
   useEffect(() => {
-    if (!playing || displayWordIndex < 0 || userScrolledAway) return
+    if (displayWordIndex < 0 || userScrolledAway) return
     const el = wordElsRef.current.get(displayWordIndex)
-    if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({
-        block: "nearest",
-        behavior: prefersReducedMotion ? "auto" : "smooth",
-      })
+    if (el) {
+      scrollWordIntoComfortZone(el, false)
     }
-  }, [playing, displayWordIndex, userScrolledAway, prefersReducedMotion])
+  }, [playing, displayWordIndex, userScrolledAway, scrollWordIntoComfortZone])
 
   const snapBackToPlayhead = useCallback(() => {
     setUserScrolledAway(false)
     const el = wordElsRef.current.get(displayWordIndex)
-    if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({
-        block: "center",
-        behavior: prefersReducedMotion ? "auto" : "smooth",
-      })
+    if (el) {
+      scrollWordIntoComfortZone(el, true)
     }
-  }, [displayWordIndex, prefersReducedMotion])
+  }, [displayWordIndex, scrollWordIntoComfortZone])
 
   const fallbackNarration = useMemo(
     () =>
