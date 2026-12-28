@@ -183,6 +183,12 @@ def composition_words(
                 clean_text = _clean_caption_line(clip.object.text)
                 tokens = _tokenize_for_timeline(clean_text)
                 result.extend(_distribute_tokens(tokens, clip_start, clip_end, clip_id=clip.clip_id))
+            elif fact and fact["owner_id"] == owner_id:
+                transcript_text = (fact.get("meta") or {}).get("transcript")
+                if isinstance(transcript_text, str) and transcript_text.strip():
+                    clean_text = _clean_caption_line(transcript_text)
+                    tokens = _tokenize_for_timeline(clean_text)
+                    result.extend(_distribute_tokens(tokens, clip_start, clip_end, clip_id=clip.clip_id))
 
     return sorted(result, key=lambda item: item["start"])
 
@@ -216,7 +222,10 @@ async def output_words(db, owner_id, spec):
     clips = [
         clip for track in (spec or {}).get("tracks", []) for clip in track["clips"]
         if (clip.get("source") or {}).get("digest")
-        and (track["role"] == "dialogue" or (clip["object"]["kind"] == "video" and not clip["object"].get("muted")))
+        and (
+            track.get("role") in {"dialogue", "voice"}
+            or (clip["object"]["kind"] == "video" and not clip["object"].get("muted"))
+        )
     ]
     if not clips:
         return []
@@ -238,6 +247,12 @@ async def output_words(db, owner_id, spec):
             if not words:
                 words = [(w["word"], w["start"], w["end"]) for w in meta.get("words") or []
                          if w.get("word") and isinstance(w.get("start"), (int, float)) and isinstance(w.get("end"), (int, float))]
+            if not words and isinstance(meta.get("transcript"), str) and meta["transcript"].strip():
+                dur_s = (duration or 0) / SOURCE_TIMEBASE
+                if dur_s > 0:
+                    clean_text = _clean_caption_line(meta["transcript"])
+                    dist = _distribute_tokens(_tokenize_for_timeline(clean_text), 0.0, dur_s)
+                    words = [(item["text"], item["start"], item["end"]) for item in dist]
             if words:
                 by_digest[digest] = words
 

@@ -62,6 +62,8 @@ export interface MentionEditorHandle {
    * exclusive type replaces its previous chip. */
   insertMention: (mention: ChatMention) => void
   removeAssetMention: (id: string) => void
+  /** Remove the mention chip at a specific DOM order index and resync state. */
+  removeMentionAt: (index: number) => void
   /** Insert plain text at the end ("\n" becomes a line break). */
   insertText: (text: string) => void
   /** Replace non-chip plain text while preserving existing @mention and skill chips. */
@@ -609,6 +611,18 @@ export function MentionEditor({
         editorRef.current?.querySelectorAll<HTMLElement>('[data-mention-type="asset"]').forEach(node => {
           if (node.dataset.mentionId === id) node.remove()
         })
+        syncNow()
+      },
+      removeMentionAt(index) {
+        const el = editorRef.current
+        if (!el || index < 0) return
+        const target = el.querySelectorAll<HTMLElement>(`[${MENTION_ATTR}]`)[index]
+        if (!target) return
+        const next = target.nextSibling
+        if (next && next.nodeType === Node.TEXT_NODE && next.textContent === "\u00A0") {
+          next.remove()
+        }
+        target.remove()
         syncNow()
       },
       insertText,

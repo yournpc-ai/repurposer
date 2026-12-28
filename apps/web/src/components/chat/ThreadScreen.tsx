@@ -25,7 +25,10 @@ import {
 } from "@/lib/reasoningEffort"
 import { handoffConversationBusy, notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, transferConversationBusy, type MessageFeedbackSummary } from "@/lib/workbench"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
+import {
+  useOptionalWorkbench,
+  type WorkbenchLiveDomain,
+} from "@/components/workbench/WorkbenchContext"
 import { Button } from "@/components/ui/button-clean"
 import type { ChatOutputEntry } from "@/lib/types"
 import { ChatOutputViewer } from "./ChatOutputViewer"
@@ -493,6 +496,58 @@ export function ThreadScreen({
 
   const isBusyRef = useRef(false)
   isBusyRef.current = busy || active
+
+  // Beam live AI working telemetry from the active chat turn straight to the right Workbench stage.
+  const setWorkbenchLiveActivity = workbench?.setLiveActivity
+  useEffect(() => {
+    if (!setWorkbenchLiveActivity) return
+    const isWorking = busy || active
+    if (!isWorking) {
+      setWorkbenchLiveActivity(null)
+      return
+    }
+    const items = latest?.work?.items ?? []
+    let rawLabel = latest?.work?.live_label?.trim() || ""
+    let rawKey = ""
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i]
+      if (item.kind === "action_run" && (item.status === "running" || item.status === "thinking")) {
+        const runningCall = [...item.calls].reverse().find((c) => c.status === "running")
+        rawLabel = runningCall?.label || item.active_label || item.summary || rawLabel
+        rawKey = runningCall?.key || ""
+        break
+      }
+    }
+    if (!rawLabel) {
+      const inProgressStep = latest?.work?.steps?.find((s) => s.status === "in_progress")
+      if (inProgressStep?.title) rawLabel = inProgressStep.title
+    }
+    const haystack = `${rawKey} ${rawLabel}`.toLowerCase()
+    const domain: WorkbenchLiveDomain = /music|arrange_music|配乐|曲|bgm|stem|音乐/.test(haystack)
+      ? "music"
+      : /voice|narration|tts|旁白|配音|语音|音色/.test(haystack)
+        ? "voice"
+        : /subtitle|caption|字幕/.test(haystack)
+          ? "subtitles"
+          : /export|render|导出|成片|渲染/.test(haystack)
+            ? "export"
+            : /review|审片|检查/.test(haystack)
+              ? "review"
+              : /animate|program|keyframe|motion|动效|关键帧/.test(haystack)
+                ? "motion"
+                : /visual|image|frame|scene|画面|风格帧|素材|镜头/.test(haystack)
+                  ? "visual"
+                  : "general"
+    setWorkbenchLiveActivity({
+      active: true,
+      label: rawLabel || t("workbench.monitor.liveEditing"),
+      domain,
+    })
+  }, [busy, active, latest, setWorkbenchLiveActivity, t])
+
+  useEffect(() => () => {
+    setWorkbenchLiveActivity?.(null)
+  }, [setWorkbenchLiveActivity])
 
   useEffect(() => () => {
     live.current?.abort()

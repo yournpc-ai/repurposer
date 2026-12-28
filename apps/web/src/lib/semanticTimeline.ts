@@ -48,6 +48,7 @@ export interface RawStoryboardScene {
   start_seconds?: number
   end_seconds?: number
   range_seconds?: { start?: number; end?: number }
+  visual_highlights?: string[]
   transition_after?: string | null
   sfx_count?: number
   clips?: RawStoryboardClip[]
@@ -117,6 +118,7 @@ export interface RawStoryboardRead {
   scenes?: RawStoryboardScene[]
   words?: Array<{ text?: string; start?: number; end?: number; clip_id?: string; cue_id?: string }>
   dialogue?: Record<string, string>
+  script_pictures?: Record<string, string>
   waveforms?: Record<string, RawWaveformEnvelope>
   music_arc?: RawMusicArc | null
 }
@@ -164,11 +166,33 @@ export interface TimelineScene {
   number: number
   label: string
   intent: string
+  visualDescription: string
+  visualHighlights: string[]
   narration: string
   start: number
   end: number
   transitionAfter: string | null
   sfxCount: number
+}
+
+/** Natural phrase/subtitle cue group aligned strictly to exact timeline [start, end] seconds. */
+export interface TimelinePhrase {
+  id: string
+  start: number
+  end: number
+  text: string
+  words: TimelineWord[]
+  wordIndices: number[]
+}
+
+/** Adaptive pixel-aware word/micro-phrase cell so timeline word chips never clip into unreadable stubs. */
+export interface AdaptiveWordCell {
+  id: string
+  start: number
+  end: number
+  text: string
+  firstWordIndex: number
+  lastWordIndex: number
 }
 
 export interface TimelineMusicAct {
@@ -217,13 +241,62 @@ export interface TimelineAccentTick {
   label: string
 }
 
+/** Compact read-only AE programmatic motion / overlay span for the Cinema Deck top micro-rail. */
+export interface TimelineMotionSpan {
+  clipId: string
+  label: string
+  objectKind: string
+  start: number
+  end: number
+  keyframeCount: number
+}
+
+export type CraftCueKind = "motion" | "overlay" | "grade" | "cutaway"
+
+/** Human-readable visual craft / motion choreography cue rendered in the AffectUI Director's Score. */
+export interface DirectorCraftCue {
+  id: string
+  clipId: string | null
+  objectId: string | null
+  clip: TimelineVisualClip | null
+  kind: CraftCueKind
+  /** Human-readable label (empty only when UI should fall back to localized kind label). */
+  label: string
+  start: number
+  end: number
+  row: 0 | 1
+  keyframeTimes: number[]
+  properties: string[]
+  hasSpring: boolean
+  stackedLabels: string[]
+}
+
+/** Deterministic moment-level telemetry sampled truthfully at any timestamp. */
+export interface MomentTelemetry {
+  voice: number
+  music: number
+  sfx: number
+  stems: { drums: number; bass: number; melodic: number } | null
+  inVacuum: boolean
+  activeVacuum: TimelineVacuum | null
+  activeAct: TimelineMusicAct | null
+  activeScene: TimelineScene | null
+  nearbySfx: TimelineSfxHit | null
+  activeMotionCount: number
+  activeMotionLabels: string[]
+}
+
 export interface SemanticTimelineData {
   duration: number
   scenes: TimelineScene[]
   words: TimelineWord[]
+  /** Natural phrase/cue blocks derived from words (or scene narration fallback) aligned 1:1 on the horizontal timeline. */
+  phrases: TimelinePhrase[]
   /** True when the cut contains spoken transcript or narration (pure-visual cuts hide the left script column). */
   hasTranscript: boolean
   visualClips: TimelineVisualClip[]
+  /** Programmatic AE motion & short animated overlay spans (excluding full-film base tracks). */
+  motionSpans: TimelineMotionSpan[]
   keyframes: TimelineKeyframe[]
   sfxHits: TimelineSfxHit[]
   musicActs: TimelineMusicAct[]
@@ -235,8 +308,12 @@ export interface SemanticTimelineData {
   /** Voice & music active windows from storyboard audio_windows / clips. */
   voiceWindows: [number, number][]
   musicWindows: [number, number][]
-  /** Truthfully sampled [0..1] emotion/energy contour from real waveforms, DAW acts, or speech cadence. */
+  /** Truthfully sampled [0..1] overall emotion/energy contour from real waveforms, DAW acts, or speech cadence. */
   energyCurve: number[]
+  /** Truthfully sampled [0..1] spoken voice density contour (empty when no voice/words exist). */
+  voiceCurve: number[]
+  /** Truthfully sampled [0..1] music/DAW tension contour carved by real vacuums (empty when no music exists). */
+  musicCurve: number[]
   /** Restrained, de-duplicated editorial markers (B-roll / floating cards / vacuum stops) for the script stream. */
   scriptEvents: TimelineScriptEvent[]
   /** Read-only rhythm accent ticks along the bottom edge of the slim Emotion X-Ray strip. */
@@ -373,10 +450,207 @@ function sampleEnvelopeAt(
 
 interface AlignedAudioTrack {
   snapshotId: string
+  role: "music" | "voice"
   start: number
   end: number
   sourceIn: number
   weight: number
+}
+
+function normalizeCurve(raw: number[], smooth = true): number[] {
+  let maxVal = 0
+  for (const v of raw) {
+    if (v > maxVal) maxVal = v
+  }
+  if (maxVal <= 0.001) return []
+  if (!smooth) {
+    return raw.map((v) => clamp(v / maxVal, 0, 1))
+  }
+  return raw.map((_, i) => {
+    const a = raw[Math.max(0, i - 2)]
+    const b = raw[Math.max(0, i - 1)]
+    const c = raw[i]
+    const d = raw[Math.min(raw.length - 1, i + 1)]
+    const e = raw[Math.min(raw.length - 1, i + 2)]
+    const smoothed = a * 0.1 + b * 0.2 + c * 0.4 + d * 0.2 + e * 0.1
+    return clamp(smoothed / maxVal, 0.04, 1)
+  })
+}
+
+function buildVoiceCurve(
+  duration: number,
+  waveforms: Record<string, RawWaveformEnvelope> | undefined,
+  alignedTracks: AlignedAudioTrack[],
+  words: TimelineWord[],
+  voiceWindows: [number, number][],
+  bins = 120,
+): number[] {
+  if (duration <= 0) return []
+  const voiceTracks = alignedTracks.filter(
+    (tr) => tr.role === "voice" && waveforms?.[tr.snapshotId]?.rms?.length,
+  )
+  if (!voiceTracks.length && !words.length && !voiceWindows.length) return []
+
+  const raw: number[] = []
+  const binHalf = Math.max(0.18, duration / bins)
+  for (let i = 0; i < bins; i++) {
+    const t = ((i + 0.5) / bins) * duration
+    let level = 0
+    for (const tr of voiceTracks) {
+      if (t >= tr.start && t <= tr.end) {
+        const sampled = sampleEnvelopeAt(waveforms?.[tr.snapshotId], tr.sourceIn + (t - tr.start))
+        if (sampled !== null) level = Math.max(level, sampled)
+      }
+    }
+    if (level === 0 && words.length > 0) {
+      const speaking = words.some((w) => t >= w.start - 0.03 && t <= w.end + 0.03)
+      if (speaking) {
+        const local = words.filter((w) => w.end >= t - binHalf * 1.1 && w.start <= t + binHalf * 1.1)
+        level = clamp(0.32 + local.length * 0.14, 0.32, 0.92)
+      }
+    } else if (level === 0 && voiceWindows.length > 0) {
+      if (voiceWindows.some(([a, b]) => t >= a && t <= b)) level = 0.48
+    }
+    raw.push(level)
+  }
+  return normalizeCurve(raw, false)
+}
+
+function buildMusicCurve(
+  duration: number,
+  waveforms: Record<string, RawWaveformEnvelope> | undefined,
+  alignedTracks: AlignedAudioTrack[],
+  musicActs: TimelineMusicAct[],
+  vacuums: TimelineVacuum[],
+  musicWindows: [number, number][],
+  bins = 120,
+): number[] {
+  if (duration <= 0) return []
+  const musicTracks = alignedTracks.filter(
+    (tr) => tr.role === "music" && waveforms?.[tr.snapshotId]?.rms?.length,
+  )
+  if (!musicTracks.length && !musicActs.length && !musicWindows.length) return []
+
+  const raw: number[] = []
+  for (let i = 0; i < bins; i++) {
+    const t = ((i + 0.5) / bins) * duration
+    let level = 0
+    for (const tr of musicTracks) {
+      if (t >= tr.start && t <= tr.end) {
+        const sampled = sampleEnvelopeAt(waveforms?.[tr.snapshotId], tr.sourceIn + (t - tr.start))
+        if (sampled !== null) level = Math.max(level, sampled)
+      }
+    }
+    if (level === 0 && musicActs.length > 0) {
+      const act = musicActs.find((a) => t >= a.start && t <= a.end)
+      if (act) level = act.energy
+    }
+    if (level === 0 && musicWindows.some(([a, b]) => t >= a && t <= b)) {
+      level = 0.34
+    }
+    if (vacuums.some((v) => t >= v.start && t <= v.end)) {
+      level *= 0.08
+    }
+    raw.push(level)
+  }
+  return normalizeCurve(raw, true)
+}
+
+function buildMotionSpans(
+  visualClips: TimelineVisualClip[],
+  duration: number,
+): TimelineMotionSpan[] {
+  const spans: TimelineMotionSpan[] = []
+  for (const clip of visualClips) {
+    const span = clip.end - clip.start
+    if (span < 0.12) continue
+    if (clip.objectKind === "text" || clip.trackRole === "caption" || clip.trackRole === "title") {
+      continue
+    }
+    const isProgram = clip.objectKind === "program"
+    const isAnimatedOverlay =
+      (clip.trackRole === "overlay" || clip.keyframes.length > 0) &&
+      !(duration > 4 && span >= duration * 0.85)
+    if (!isProgram && !isAnimatedOverlay) continue
+    spans.push({
+      clipId: clip.clipId,
+      label: clip.label,
+      objectKind: clip.objectKind,
+      start: clip.start,
+      end: clip.end,
+      keyframeCount: clip.keyframes.length,
+    })
+  }
+  return spans.sort((a, b) => a.start - b.start || a.end - b.end)
+}
+
+/**
+ * Sample truthful moment-level audio/DAW/motion telemetry at `seconds`.
+ * Uses real waveform curves, DAW stem faders, SFX hit timestamps, and active visual clips—never fake sine waves.
+ */
+export function sampleMomentTelemetry(
+  data: SemanticTimelineData,
+  seconds: number,
+): MomentTelemetry {
+  const duration = Math.max(0, data.duration)
+  const ratio = duration > 0 ? clamp(seconds / duration, 0, 0.9999) : 0
+  const sampleAt = (curve: number[]) =>
+    curve.length > 0 ? curve[Math.min(curve.length - 1, Math.floor(ratio * curve.length))] : 0
+
+  const activeVacuum =
+    data.vacuums.find((v) => seconds >= v.start && seconds <= v.end) ?? null
+  const activeAct =
+    data.musicActs.find((a) => seconds >= a.start && seconds <= a.end) ?? null
+  const activeScene =
+    data.scenes.find((s) => seconds >= s.start && seconds <= s.end) ?? null
+
+  const voice = sampleAt(data.voiceCurve)
+  const musicRaw = data.musicCurve.length > 0 ? sampleAt(data.musicCurve) : 0
+  const music = activeVacuum ? musicRaw * 0.12 : musicRaw
+
+  // Sharp realistic attack/decay envelope around real SFX impact timestamps.
+  let sfx = 0
+  let nearbySfx: TimelineSfxHit | null = null
+  let bestSfxDist = 0.55
+  for (const hit of data.sfxHits) {
+    const dt = seconds - hit.start
+    if (dt >= -0.04 && dt <= 0.45) {
+      const pulse = dt < 0 ? 1 + dt / 0.04 : Math.exp(-dt * 5.2)
+      if (pulse > sfx) sfx = pulse
+    }
+    const dist = Math.abs(seconds - hit.start)
+    if (dist < bestSfxDist) {
+      bestSfxDist = dist
+      nearbySfx = hit
+    }
+  }
+
+  let stems: { drums: number; bass: number; melodic: number } | null = null
+  if (activeAct || data.stemsAvailable || data.musicActs.length > 0) {
+    const baseEnergy = activeAct?.energy ?? music
+    const drums = activeVacuum ? 0 : clamp(activeAct?.drums ?? baseEnergy * 0.92, 0, 1)
+    const bass = activeVacuum ? 0 : clamp(activeAct?.bass ?? baseEnergy * 0.78, 0, 1)
+    const melodic = activeVacuum ? 0 : clamp(activeAct?.melodic ?? baseEnergy * 0.84, 0, 1)
+    stems = { drums, bass, melodic }
+  }
+
+  const activeMotions = data.motionSpans.filter(
+    (m) => seconds >= m.start - 0.03 && seconds <= m.end + 0.03,
+  )
+
+  return {
+    voice,
+    music,
+    sfx: clamp(sfx, 0, 1),
+    stems,
+    inVacuum: Boolean(activeVacuum),
+    activeVacuum,
+    activeAct,
+    activeScene,
+    nearbySfx,
+    activeMotionCount: activeMotions.length,
+    activeMotionLabels: activeMotions.map((m) => m.label).filter(Boolean).slice(0, 3),
+  }
 }
 
 function buildEnergyCurve(
@@ -641,6 +915,448 @@ function buildAccentTicks(
   return merged
 }
 
+function estimateTextPx(text: string): number {
+  let width = 8
+  for (const ch of text) {
+    width += CJK_CHAR_RE.test(ch) ? 12.5 : 7.2
+  }
+  return width
+}
+
+/**
+ * Group consecutive words only when an individual word slot is narrower than its rendered width,
+ * so the horizontal word-level time track always displays crisp, legible tokens aligned 1:1 to exact time
+ * and unfurls smoothly down to individual words as the user widens/zooms the lens.
+ */
+export function buildAdaptiveWordCells(
+  words: TimelineWord[],
+  duration: number,
+  trackWidthPx: number,
+): AdaptiveWordCell[] {
+  if (!words.length || duration <= 0 || trackWidthPx <= 0) return []
+  const pxPerSec = trackWidthPx / duration
+  const cells: AdaptiveWordCell[] = []
+  let acc: { words: TimelineWord[]; firstIdx: number; lastIdx: number } | null = null
+
+  const flush = () => {
+    if (!acc || acc.words.length === 0) return
+    const first = acc.words[0]
+    const last = acc.words[acc.words.length - 1]
+    cells.push({
+      id: `wc:${acc.firstIdx}-${acc.lastIdx}:${first.start.toFixed(2)}`,
+      start: first.start,
+      end: Math.max(first.start + 0.08, last.end),
+      text: joinTimelineWords(acc.words),
+      firstWordIndex: acc.firstIdx,
+      lastWordIndex: acc.lastIdx,
+    })
+    acc = null
+  }
+
+  words.forEach((word, idx) => {
+    if (!acc) {
+      acc = { words: [word], firstIdx: idx, lastIdx: idx }
+      return
+    }
+    const prev = acc.words[acc.words.length - 1]
+    const gap = word.start - prev.end
+    const cueChanged = Boolean(word.cueId && prev.cueId && word.cueId !== prev.cueId)
+    const endsSentence = /[。！？!?]$/.test(prev.text.trim())
+    const currentText = joinTimelineWords(acc.words)
+    const currentSlotPx = Math.max(0.05, prev.end - acc.words[0].start) * pxPerSec
+    const nextSlotPx = Math.max(0.05, word.end - word.start) * pxPerSec
+    const currentFits = currentSlotPx >= estimateTextPx(currentText)
+    const nextFits = nextSlotPx >= estimateTextPx(word.text)
+
+    if (
+      cueChanged ||
+      gap >= 0.36 ||
+      endsSentence ||
+      (currentFits && nextFits) ||
+      acc.words.length >= 10
+    ) {
+      flush()
+      acc = { words: [word], firstIdx: idx, lastIdx: idx }
+    } else {
+      acc.words.push(word)
+      acc.lastIdx = idx
+    }
+  })
+  flush()
+  return cells
+}
+
+const GENERIC_HIGHLIGHT_TAGS = new Set([
+  "motion_graphics",
+  "web_capture",
+  "generated_visual",
+  "image_clip",
+  "video_clip",
+])
+
+/**
+ * Derive named, human-readable Visual Craft & Motion Choreography Cues for the AffectUI Director's Score.
+ * Surfaces WHAT AI motion/overlays/color grading actually did (ProgramObject labels, keyframes, overlays, grades)
+ * packed cleanly into at most 2 non-overlapping rows so every label stays legible and aligned to Story & Soundscape.
+ */
+export function buildDirectorCraftCues(data: SemanticTimelineData): {
+  cues: DirectorCraftCue[]
+  rowCount: 1 | 2
+  totalCraftCount: number
+} {
+  const duration = Math.max(0, data.duration)
+  if (duration <= 0) return { cues: [], rowCount: 1, totalCraftCount: 0 }
+
+  type RawCue = Omit<DirectorCraftCue, "row" | "stackedLabels">
+  const candidates: RawCue[] = []
+  const seenClipIds = new Set<string>()
+
+  const findHostScene = (start: number, end: number) => {
+    const mid = (start + end) / 2
+    return (
+      data.scenes.find((s) => mid >= s.start && mid <= s.end) ??
+      data.scenes.find((s) => s.end > start && s.start < end) ??
+      null
+    )
+  }
+
+  const kindPriority: Record<CraftCueKind, number> = {
+    motion: 0,
+    overlay: 1,
+    cutaway: 2,
+    grade: 3,
+  }
+
+  for (const clip of data.visualClips) {
+    if (seenClipIds.has(clip.clipId)) continue
+    const span = clip.end - clip.start
+    if (span < 0.12) continue
+    // Subtitle/caption bars are intentionally omitted (full script lives cleanly in HumanScriptPanel).
+    if (clip.objectKind === "text" || clip.trackRole === "caption" || clip.trackRole === "title") {
+      continue
+    }
+    // Skip base sequence video clips on the primary video track (they ARE the `画面` Story Filmstrip, not craft overlays).
+    // Only surface a video clip as a craft cue when it lives on an overlay track or sits simultaneously on top of a longer base video.
+    if (clip.objectKind === "video" && clip.trackRole !== "overlay") {
+      const sitsOverBaseVideo = data.visualClips.some(
+        (other) =>
+          other.clipId !== clip.clipId &&
+          other.objectKind === "video" &&
+          other.trackRole === "video" &&
+          other.start <= clip.start + 0.1 &&
+          other.end >= clip.end - 0.1 &&
+          other.end - other.start > span * 1.1,
+      )
+      if (!sitsOverBaseVideo) continue
+    }
+    // Skip static base slideshow images on the primary video track unless animated or layered over base footage.
+    if (
+      clip.objectKind === "image" &&
+      clip.trackRole === "video" &&
+      clip.keyframes.length === 0
+    ) {
+      const sitsOverBaseVideo = data.visualClips.some(
+        (other) =>
+          other.clipId !== clip.clipId &&
+          other.objectKind === "video" &&
+          other.trackRole === "video" &&
+          other.start <= clip.start + 0.1 &&
+          other.end >= clip.end - 0.1,
+      )
+      if (!sitsOverBaseVideo) continue
+    }
+
+    const kind: CraftCueKind =
+      clip.objectKind === "adjustment" || clip.trackRole === "adjustment"
+        ? "grade"
+        : clip.objectKind === "program"
+          ? "motion"
+          : clip.objectKind === "image" || clip.trackRole === "overlay"
+            ? "overlay"
+            : "cutaway"
+
+    const hostScene = findHostScene(clip.start, clip.end)
+    const sceneHighlight = hostScene?.visualHighlights.find((h) => !GENERIC_HIGHLIGHT_TAGS.has(h))
+    const resolvedLabel =
+      clip.label ||
+      (kind === "motion" ? sceneHighlight || hostScene?.label || hostScene?.intent || "" : "")
+
+    const props: string[] = []
+    let hasSpring = false
+    for (const kf of clip.keyframes) {
+      if (kf.easing === "spring") hasSpring = true
+      for (const p of kf.properties) {
+        if (p && !props.includes(p)) props.push(p)
+      }
+    }
+
+    seenClipIds.add(clip.clipId)
+    candidates.push({
+      id: `craft:${clip.clipId}`,
+      clipId: clip.clipId,
+      objectId: clip.objectId,
+      clip,
+      kind,
+      label: resolvedLabel,
+      start: Math.max(0, Math.min(duration, clip.start)),
+      end: Math.max(Math.min(duration, clip.start + 0.12), Math.min(duration, clip.end)),
+      keyframeTimes: clip.keyframes.map((kf) => kf.atSeconds),
+      properties: props.slice(0, 3),
+      hasSpring,
+    })
+  }
+
+  // Fallback ONLY when storyboard carries real scene-level visual highlights distinct from scene labels (never duplicate bare scene titles as fake motion bars).
+  if (candidates.length === 0 && data.scenes.length > 0) {
+    for (const scene of data.scenes) {
+      if (scene.end - scene.start < 0.3) continue
+      const highlight = scene.visualHighlights.find(
+        (h) => !GENERIC_HIGHLIGHT_TAGS.has(h) && h !== scene.label && h !== scene.intent,
+      )
+      if (!highlight) continue
+      const keyframeTimes = data.keyframes
+        .filter((kf) => kf.atSeconds >= scene.start - 0.05 && kf.atSeconds <= scene.end + 0.05)
+        .map((kf) => kf.atSeconds)
+      candidates.push({
+        id: `craft-sc:${scene.sceneId}`,
+        clipId: null,
+        objectId: null,
+        clip: null,
+        kind: "motion",
+        label: highlight,
+        start: Math.max(0, scene.start),
+        end: Math.min(duration, scene.end),
+        keyframeTimes,
+        properties: [],
+        hasSpring: false,
+      })
+    }
+  }
+
+  // Sort by start, then highest-priority craft kind, then shorter focused overlays ahead of long scene beds.
+  candidates.sort(
+    (a, b) =>
+      a.start - b.start ||
+      kindPriority[a.kind] - kindPriority[b.kind] ||
+      (a.end - a.start) - (b.end - b.start),
+  )
+
+  const rowEnd: [number, number] = [-1, -1]
+  const placed: DirectorCraftCue[] = []
+  let usedSecondRow = false
+
+  for (const cand of candidates) {
+    const fitsRow0 = cand.start >= rowEnd[0] - 0.08
+    const fitsRow1 = cand.start >= rowEnd[1] - 0.08
+    if (fitsRow0) {
+      placed.push({ ...cand, row: 0, stackedLabels: [] })
+      rowEnd[0] = Math.max(rowEnd[0], cand.end)
+    } else if (fitsRow1) {
+      usedSecondRow = true
+      placed.push({ ...cand, row: 1, stackedLabels: [] })
+      rowEnd[1] = Math.max(rowEnd[1], cand.end)
+    } else {
+      // Collapse 3rd+ simultaneous layer cleanly into the overlapping cue's stacked badge (+N) instead of crowding.
+      const host = [...placed]
+        .reverse()
+        .find((p) => p.end > cand.start && p.start < cand.end)
+      if (host && cand.label && !host.stackedLabels.includes(cand.label) && cand.label !== host.label) {
+        host.stackedLabels.push(cand.label)
+      }
+    }
+  }
+
+  return {
+    cues: placed,
+    rowCount: usedSecondRow ? 2 : 1,
+    totalCraftCount: candidates.length,
+  }
+}
+
+export interface VisualSkylineBlock {
+  id: string
+  start: number
+  end: number
+  kind: "motion" | "cutaway" | "overlay" | "caption"
+  keyframeTimes: number[]
+}
+
+/**
+ * Derive 100% truthful architectural V2 (motion/graphics/cutaways) and V3 (overlays/caption cadence)
+ * skyline blocks from real composition data for the read-only Cinema Mastering Console.
+ * Zero truncated text, zero invented decoration.
+ */
+export function buildVisualSkyline(data: SemanticTimelineData): {
+  v2: VisualSkylineBlock[]
+  v3: VisualSkylineBlock[]
+  layerCount: number
+} {
+  const duration = Math.max(0, data.duration)
+  if (duration <= 0) return { v2: [], v3: [], layerCount: 0 }
+
+  const v2Raw: VisualSkylineBlock[] = []
+  const v3Raw: VisualSkylineBlock[] = []
+
+  const seenSpanKeys = new Set<string>()
+  const pushUnique = (
+    target: VisualSkylineBlock[],
+    block: Omit<VisualSkylineBlock, "keyframeTimes">,
+  ) => {
+    const start = Math.max(0, Math.min(duration, block.start))
+    const end = Math.max(start + 0.12, Math.min(duration, block.end))
+    const key = `${block.kind}:${start.toFixed(2)}:${end.toFixed(2)}`
+    if (seenSpanKeys.has(key)) return
+    seenSpanKeys.add(key)
+    const keyframeTimes = data.keyframes
+      .filter((kf) => kf.atSeconds >= start - 0.05 && kf.atSeconds <= end + 0.05)
+      .map((kf) => kf.atSeconds)
+    target.push({ ...block, start, end, keyframeTimes })
+  }
+
+  // Real programmatic motion, images, and non-base video cutaways populate V2 (overflowing into V3 when simultaneous).
+  const sortedClips = [...data.visualClips].sort((a, b) => a.start - b.start || b.end - a.end)
+  const v2EndCursor = { t: -1 }
+  for (const clip of sortedClips) {
+    const span = clip.end - clip.start
+    if (span < 0.12) continue
+    // Skip full-film base background video (represented by V1 filmstrip).
+    if (clip.objectKind === "video" && duration > 4 && span >= duration * 0.85) continue
+
+    if (clip.objectKind === "text" || clip.trackRole === "caption" || clip.trackRole === "title") {
+      pushUnique(v3Raw, { id: `v3:${clip.clipId}`, start: clip.start, end: clip.end, kind: "caption" })
+      continue
+    }
+
+    const blockKind: VisualSkylineBlock["kind"] =
+      clip.objectKind === "program"
+        ? "motion"
+        : clip.trackRole === "overlay"
+          ? "overlay"
+          : "cutaway"
+
+    if (clip.start >= v2EndCursor.t - 0.06) {
+      pushUnique(v2Raw, { id: `v2:${clip.clipId}`, start: clip.start, end: clip.end, kind: blockKind })
+      v2EndCursor.t = Math.max(v2EndCursor.t, clip.end)
+    } else {
+      pushUnique(v3Raw, { id: `v3:${clip.clipId}`, start: clip.start, end: clip.end, kind: "overlay" })
+    }
+  }
+
+  // Fallback for V2 when storyboard carries motionSpans or per-scene visual transitions without raw clip rows.
+  if (v2Raw.length === 0 && data.motionSpans.length > 0) {
+    for (const ms of data.motionSpans) {
+      pushUnique(v2Raw, {
+        id: `v2-ms:${ms.clipId}`,
+        start: ms.start,
+        end: ms.end,
+        kind: ms.objectKind === "program" ? "motion" : "cutaway",
+      })
+    }
+  }
+  if (v2Raw.length === 0 && data.scenes.length > 0) {
+    // Represent real scene visual direction blocks as architectural V2 segments with crisp 0.12s edit breathing gaps.
+    for (const scene of data.scenes) {
+      if (scene.end - scene.start < 0.3) continue
+      pushUnique(v2Raw, {
+        id: `v2-sc:${scene.sceneId}`,
+        start: scene.start + 0.05,
+        end: Math.max(scene.start + 0.25, scene.end - 0.08),
+        kind: "motion",
+      })
+    }
+  }
+
+  // Populate V3 with real proofread subtitle/phrase cadence bars when no explicit text/overlay clips filled it.
+  if (v3Raw.length === 0 && data.phrases.length > 0) {
+    for (const phrase of data.phrases) {
+      pushUnique(v3Raw, {
+        id: `v3-ph:${phrase.id}`,
+        start: phrase.start,
+        end: phrase.end,
+        kind: "caption",
+      })
+    }
+  }
+
+  const realLayers =
+    1 + // V1 filmstrip
+    (v2Raw.length > 0 ? 1 : 0) +
+    (v3Raw.length > 0 ? 1 : 0) +
+    (data.hasTranscript || data.voiceCurve.some((v) => v > 0.08) ? 1 : 0) +
+    (data.musicCurve.some((v) => v > 0.08) ? 1 : 0) +
+    (data.sfxHits.length > 0 || data.accentTicks.length > 0 ? 1 : 0)
+
+  return { v2: v2Raw, v3: v3Raw, layerCount: realLayers }
+}
+
+const GENERIC_ENERGY_ROLES = new Set(["low", "medium", "high", "groove", "default", "section", "act"])
+const MACHINE_ACT_ROLE_RE = /^(act|section|part|seg|segment|bar|beat|clip|chunk|phase)[_\s-]?\d+$/i
+
+/** True when a music act role expresses musical form (intro/build/climax/resolve) rather than raw RMS bins or act_N IDs. */
+export function isMeaningfulMusicRole(role: string | null | undefined): boolean {
+  if (!role) return false
+  const norm = role.trim().toLowerCase()
+  return Boolean(norm && !GENERIC_ENERGY_ROLES.has(norm) && !MACHINE_ACT_ROLE_RE.test(norm))
+}
+
+function buildTimelinePhrases(words: TimelineWord[], scenes: TimelineScene[]): TimelinePhrase[] {
+  if (words.length > 0) {
+    const groups: TimelinePhrase[] = []
+    let bucket: { words: TimelineWord[]; indices: number[] } | null = null
+
+    const flush = () => {
+      if (!bucket || bucket.words.length === 0) return
+      const first = bucket.words[0]
+      const last = bucket.words[bucket.words.length - 1]
+      groups.push({
+        id: `phrase:${groups.length}:${first.start.toFixed(2)}`,
+        start: first.start,
+        end: Math.max(first.start + 0.15, last.end),
+        text: joinTimelineWords(bucket.words),
+        words: bucket.words,
+        wordIndices: bucket.indices,
+      })
+      bucket = null
+    }
+
+    words.forEach((word, idx) => {
+      if (!bucket) {
+        bucket = { words: [word], indices: [idx] }
+        return
+      }
+      const prev = bucket.words[bucket.words.length - 1]
+      const gap = word.start - prev.end
+      const sameCue = Boolean(word.cueId && prev.cueId && word.cueId === prev.cueId)
+      const cueChanged = Boolean(word.cueId && prev.cueId && word.cueId !== prev.cueId)
+      const endsSentence = /[。！？!?]$/.test(prev.text.trim())
+      const span = word.end - bucket.words[0].start
+      const shouldSplit =
+        cueChanged ||
+        (!sameCue && (gap >= 0.42 || endsSentence || span >= 4.2 || bucket.words.length >= 16))
+      if (shouldSplit) {
+        flush()
+        bucket = { words: [word], indices: [idx] }
+      } else {
+        bucket.words.push(word)
+        bucket.indices.push(idx)
+      }
+    })
+    flush()
+    return groups
+  }
+
+  return scenes
+    .filter((s) => Boolean(s.narration && s.end > s.start))
+    .map((s) => ({
+      id: `phrase-scene:${s.sceneId}`,
+      start: s.start,
+      end: s.end,
+      text: s.narration,
+      words: [],
+      wordIndices: [],
+    }))
+}
+
 export function extractSemanticTimeline(
   raw: RawStoryboardRead | null | undefined,
   fallbackDuration: number,
@@ -648,6 +1364,7 @@ export function extractSemanticTimeline(
   const sb = raw?.storyboard
   const rawScenes = sb?.scenes ?? raw?.scenes ?? []
   const dialogueMap = raw?.dialogue ?? {}
+  const pictureMap = raw?.script_pictures ?? {}
 
   let cursor = 0
   const scenes: TimelineScene[] = []
@@ -672,11 +1389,22 @@ export function extractSemanticTimeline(
       (typeof scene.narration === "string" && scene.narration.trim()) ||
       (typeof dialogueMap[sceneId] === "string" && dialogueMap[sceneId].trim()) ||
       ""
+    const visualDescription =
+      (typeof scene.visual_description === "string" && scene.visual_description.trim()) ||
+      (typeof pictureMap[sceneId] === "string" && pictureMap[sceneId].trim()) ||
+      ""
+    const visualHighlights = Array.isArray(scene.visual_highlights)
+      ? scene.visual_highlights
+          .filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+          .map((h) => h.trim())
+      : []
     scenes.push({
       sceneId,
       number: typeof scene.number === "number" ? scene.number : idx + 1,
       label: (scene.label || scene.intent || "").trim(),
       intent: (scene.intent || "").trim(),
+      visualDescription,
+      visualHighlights,
       narration,
       start: Math.max(0, start),
       end: Math.max(start, end),
@@ -725,9 +1453,9 @@ export function extractSemanticTimeline(
 
     if (snapshotId && end > start) {
       if (trackRole === "music") {
-        alignedAudioTracks.push({ snapshotId, start, end, sourceIn, weight: 1.0 })
+        alignedAudioTracks.push({ snapshotId, role: "music", start, end, sourceIn, weight: 1.0 })
       } else if (trackRole === "dialogue" || trackRole === "voice" || objectKind === "video") {
-        alignedAudioTracks.push({ snapshotId, start, end, sourceIn, weight: 0.9 })
+        alignedAudioTracks.push({ snapshotId, role: "voice", start, end, sourceIn, weight: 0.9 })
       }
     }
 
@@ -828,6 +1556,7 @@ export function extractSemanticTimeline(
     ) {
       alignedAudioTracks.push({
         snapshotId: mc.snapshot_id,
+        role: "music",
         start: mc.start_s,
         end: mc.end_s,
         sourceIn: mc.source_in_s ?? 0,
@@ -844,6 +1573,7 @@ export function extractSemanticTimeline(
     ) {
       alignedAudioTracks.push({
         snapshotId: vc.snapshot_id,
+        role: "voice",
         start: vc.start_s,
         end: vc.end_s,
         sourceIn: vc.source_in_s ?? 0,
@@ -921,17 +1651,36 @@ export function extractSemanticTimeline(
     voiceWindows,
     musicWindows,
   )
+  const voiceCurve = buildVoiceCurve(
+    duration,
+    raw?.waveforms,
+    alignedAudioTracks,
+    words,
+    voiceWindows,
+  )
+  const musicCurve = buildMusicCurve(
+    duration,
+    raw?.waveforms,
+    alignedAudioTracks,
+    musicActs,
+    vacuums,
+    musicWindows,
+  )
+  const motionSpans = buildMotionSpans(visualClips, duration)
 
   const scriptEvents = buildScriptEvents(visualClips, vacuums, duration)
   const accentTicks = buildAccentTicks(scriptEvents, keyframes, sfxHits)
+  const phrases = buildTimelinePhrases(words, scenes)
   const hasTranscript = words.length > 0 || scenes.some((s) => Boolean(s.narration))
 
   return {
     duration,
     scenes,
     words,
+    phrases,
     hasTranscript,
     visualClips,
+    motionSpans,
     keyframes,
     sfxHits,
     musicActs,
@@ -943,6 +1692,8 @@ export function extractSemanticTimeline(
     voiceWindows,
     musicWindows,
     energyCurve,
+    voiceCurve,
+    musicCurve,
     scriptEvents,
     accentTicks,
   }

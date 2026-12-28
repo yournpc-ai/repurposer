@@ -285,7 +285,7 @@ export function RegionNotePopover({
       {/* Top quiet anchor strip + optional time-range loop preview + close */}
       {metaLabel || onTogglePreview ? (
         <div className="flex items-center justify-between gap-2">
-          <span className="min-w-0 flex-1 truncate font-mono text-xs tabular-nums text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate text-xs tabular-nums text-muted-foreground">
             {metaLabel}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">

@@ -125,6 +125,22 @@ export function scriptDocument(block: DirectorScriptBlock): RegisteredMarkdownDo
   }
 }
 
+export type WorkbenchLiveDomain =
+  | "visual"
+  | "motion"
+  | "music"
+  | "voice"
+  | "subtitles"
+  | "export"
+  | "review"
+  | "general"
+
+export interface WorkbenchLiveActivity {
+  active: boolean
+  label: string
+  domain: WorkbenchLiveDomain
+}
+
 export interface WorkbenchContextValue {
   projectId: string
   workbench: WorkbenchData | null
@@ -156,6 +172,16 @@ export interface WorkbenchContextValue {
   /** True when the Movie timeline drawer is expanded and pushes the desktop pane wider. */
   paneExpanded: boolean
   setPaneExpanded: (expanded: boolean) => void
+  /** Real-time active AI editing status pushed from the active Chat turn or background jobs. */
+  liveActivity?: WorkbenchLiveActivity | null
+  setLiveActivity?: (activity: WorkbenchLiveActivity | null) => void
+  /** Live composer draft snapshot for bidirectional Director Pins (① ② ③) on the Workbench. */
+  composerDraft?: { text: string; mentions: ChatMention[] }
+  setComposerDraft?: (text: string, mentions: ChatMention[]) => void
+  registerRemoveMentionHandler?: (handler: ((index: number) => void) | null) => void
+  removeComposerMention?: (index: number) => boolean
+  registerSubmitComposerHandler?: (handler: (() => boolean) | null) => void
+  submitComposer?: () => boolean
   /** Register the active Chat composer mention-injection handler. */
   registerMentionHandler: (handler: ((mention: ChatMention, note?: string) => void) | null) => void
   /** Register a chat-message send handler (e.g. approving a director script or sending an inline annotation). */
@@ -418,6 +444,66 @@ export function WorkbenchProvider({
   const [isOpen, setIsOpen] = useState(defaultOpen)
   const [paneWidth, setPaneWidth] = useState(480)
   const [paneExpanded, setPaneExpanded] = useState(false)
+  const [liveActivityState, setLiveActivityState] = useState<WorkbenchLiveActivity | null>(null)
+  const [composerDraft, setComposerDraftState] = useState<{ text: string; mentions: ChatMention[] }>({
+    text: "",
+    mentions: [],
+  })
+  const setComposerDraft = useCallback((text: string, mentions: ChatMention[]) => {
+    setComposerDraftState((prev) =>
+      prev.text === text &&
+      prev.mentions.length === mentions.length &&
+      prev.mentions.every(
+        (m, i) =>
+          m.type === mentions[i]?.type &&
+          m.id === mentions[i]?.id &&
+          m.label === mentions[i]?.label &&
+          m.quote === mentions[i]?.quote,
+      )
+        ? prev
+        : { text, mentions },
+    )
+  }, [])
+  const removeMentionHandlerRef = useRef<((index: number) => void) | null>(null)
+  const registerRemoveMentionHandler = useCallback(
+    (handler: ((index: number) => void) | null) => {
+      removeMentionHandlerRef.current = handler
+    },
+    [],
+  )
+  const removeComposerMention = useCallback((index: number): boolean => {
+    const handler = removeMentionHandlerRef.current
+    if (!handler) return false
+    handler(index)
+    return true
+  }, [])
+  const submitComposerHandlerRef = useRef<(() => boolean) | null>(null)
+  const registerSubmitComposerHandler = useCallback(
+    (handler: (() => boolean) | null) => {
+      submitComposerHandlerRef.current = handler
+    },
+    [],
+  )
+  const submitComposer = useCallback((): boolean => {
+    const handler = submitComposerHandlerRef.current
+    if (!handler) return false
+    return handler()
+  }, [])
+  const setLiveActivity = useCallback((next: WorkbenchLiveActivity | null) => {
+    setLiveActivityState((prev) => {
+      if (!prev && !next) return prev
+      if (
+        prev &&
+        next &&
+        prev.active === next.active &&
+        prev.label === next.label &&
+        prev.domain === next.domain
+      ) {
+        return prev
+      }
+      return next
+    })
+  }, [])
   const [{ items: openArtifacts, active: activeArtifactKey }, setTabs] = useState<Tabs>(() => {
     const primary = defaultOpen ? pickPrimaryArtifact(initialData) : null
     return { items: primary ? [primary] : [], active: primary?.key ?? null }
@@ -887,6 +973,27 @@ export function WorkbenchProvider({
       ? activeArtifact.skillVersionId
       : selectedSkillVersionId
 
+  const effectiveLiveActivity = useMemo<WorkbenchLiveActivity | null>(() => {
+    if (liveActivityState?.active) return liveActivityState
+    const job = workbench?.active_jobs?.[0]
+    if (!job) return null
+    const domain: WorkbenchLiveDomain =
+      job.kind === "music"
+        ? "music"
+        : job.kind === "voice"
+          ? "voice"
+          : job.kind === "export"
+            ? "export"
+            : job.kind === "image"
+              ? "visual"
+              : "general"
+    return {
+      active: true,
+      label: job.label_key ? t(job.label_key, { defaultValue: job.kind }) : job.kind,
+      domain,
+    }
+  }, [liveActivityState, workbench?.active_jobs, t])
+
   const value = useMemo<WorkbenchContextValue>(
     () => ({
       projectId,
@@ -915,6 +1022,14 @@ export function WorkbenchProvider({
       setPaneWidth,
       paneExpanded,
       setPaneExpanded,
+      liveActivity: effectiveLiveActivity,
+      setLiveActivity,
+      composerDraft,
+      setComposerDraft,
+      registerRemoveMentionHandler,
+      removeComposerMention,
+      registerSubmitComposerHandler,
+      submitComposer,
       registerMentionHandler,
       registerTextHandler,
       registerSendHandler,
@@ -934,6 +1049,14 @@ export function WorkbenchProvider({
       isOpen,
       paneWidth,
       paneExpanded,
+      effectiveLiveActivity,
+      setLiveActivity,
+      composerDraft,
+      setComposerDraft,
+      registerRemoveMentionHandler,
+      removeComposerMention,
+      registerSubmitComposerHandler,
+      submitComposer,
       openArtifacts,
       activeArtifact,
       openArtifact,

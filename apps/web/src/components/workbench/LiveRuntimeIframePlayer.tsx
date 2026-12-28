@@ -19,8 +19,10 @@ import {
 } from "@/lib/rookieRuntimeBridge"
 import type { HtmlRuntimePreview } from "@/lib/workbench"
 import { cn } from "@/lib/utils"
+import type { DirectorPin } from "@/lib/directorPins"
+import { SpatialDirectorPinsOverlay } from "./DirectorPinOverlay"
 import { RuntimeSelectionSurface, type RuntimeCanvasAnnotation } from "./LiveRuntimeIframePlayer.selection"
-import { formatCitationTimestamp, MediaTransportBar } from "./MediaTransportBar"
+import { formatCitationTimestamp, MediaTransportBar, type TransportScrubPeek } from "./MediaTransportBar"
 import { RegionNotePopover, type NormalizedAnchorBox } from "./RegionNotePopover"
 
 type Props = {
@@ -46,7 +48,22 @@ type Props = {
   onCiteRange?: (startSeconds: number, endSeconds: number) => void
   timelineExpanded?: boolean
   onToggleTimeline?: () => void
-  transportRef?: MutableRefObject<{ seek: (seconds: number) => void; play: () => void; pause: () => void } | null>
+  /** When true (desktop expanded Studio Console), transport controls live in the full-width Studio spine. */
+  hideTransport?: boolean
+  onMutedChange?: (muted: boolean) => void
+  onAnnotatingChange?: (annotating: boolean) => void
+  scrubPeek?: TransportScrubPeek
+  directorPins?: DirectorPin[]
+  focusedPinKey?: string | null
+  onFocusPin?: (pin: DirectorPin) => void
+  transportRef?: MutableRefObject<{
+    seek: (seconds: number) => void
+    play: () => void
+    pause: () => void
+    togglePlay?: () => void
+    toggleMute?: () => void
+    toggleAnnotate?: () => void
+  } | null>
   errorFallback?: ReactNode
 }
 
@@ -107,6 +124,13 @@ function PlayerMount({
   onCiteRange,
   timelineExpanded,
   onToggleTimeline,
+  hideTransport = false,
+  onMutedChange,
+  onAnnotatingChange,
+  scrubPeek,
+  directorPins = [],
+  focusedPinKey = null,
+  onFocusPin,
   transportRef,
   errorFallback,
 }: Props) {
@@ -144,6 +168,8 @@ function PlayerMount({
   const reportReadyChange = useEffectEvent((isReady: boolean) => onReadyChange?.(isReady))
   const reportTimeChange = useEffectEvent((seconds: number) => onTimeChange?.(seconds))
   const reportPlayingChange = useEffectEvent((isPlaying: boolean) => onPlayingChange?.(isPlaying))
+  const reportMutedChange = useEffectEvent((isMuted: boolean) => onMutedChange?.(isMuted))
+  const reportAnnotatingChange = useEffectEvent((isAnnotating: boolean) => onAnnotatingChange?.(isAnnotating))
   const reportAudioLevels = useEffectEvent((levels: FourBusLevels | null) => onAudioLevels?.(levels))
 
   const openBoxPopover = useEffectEvent((box: RuntimeBox, at: number) => {
@@ -231,6 +257,14 @@ function PlayerMount({
   useEffect(() => {
     reportPlayingChange(playing)
   }, [playing])
+
+  useEffect(() => {
+    reportMutedChange(muted)
+  }, [muted])
+
+  useEffect(() => {
+    reportAnnotatingChange(annotating)
+  }, [annotating])
 
   const lastSeekNonceRef = useRef<number | null>(null)
   const lastAutoPlayNonceRef = useRef<number | null>(null)
@@ -427,11 +461,31 @@ function PlayerMount({
         if (!audioFailed) controls.current?.play()
       },
       pause: () => controls.current?.pause(),
+      togglePlay: () => {
+        if (audioFailed || !ready) return
+        if (playing) controls.current?.pause()
+        else controls.current?.play()
+      },
+      toggleMute: () => {
+        setMuted((prev) => {
+          const next = !prev
+          mutedRef.current = next
+          controls.current?.setMuted(next)
+          return next
+        })
+      },
+      toggleAnnotate: () => {
+        if (!ready) return
+        controls.current?.pause()
+        setAnnotating((current) => !current)
+        setPendingSelection(null)
+        setAnnotation(null)
+      },
     }
     return () => {
       transportRef.current = null
     }
-  }, [transportRef, manifest.duration_frames, fpsRatio, audioFailed])
+  }, [transportRef, manifest.duration_frames, fpsRatio, audioFailed, ready, playing])
 
   if (failed) return errorFallback ?? <p role="alert" className="p-4 text-sm text-muted-foreground">{t(loadError)}</p>
 
@@ -477,8 +531,8 @@ function PlayerMount({
     <div className="flex min-h-0 flex-1 flex-col">
       <div
         className={cn(
-          "flex min-h-0 flex-1 flex-col transition-[padding] duration-[420ms] ease-[var(--aui-ease)] motion-reduce:transition-none",
-          timelineExpanded ? "p-3" : "p-3 sm:p-4",
+          "wb-monitor-matte flex min-h-0 flex-1 flex-col transition-[padding] duration-[420ms] ease-[var(--aui-ease)] motion-reduce:transition-none",
+          timelineExpanded ? "p-2.5 sm:p-3" : "p-3 sm:p-4",
         )}
       >
         <RuntimeSelectionSurface
@@ -494,20 +548,29 @@ function PlayerMount({
           onPoint={p => controls.current?.select(p)}
           onBox={b => controls.current?.select(b)}
           overlay={
-            pendingSelection ? (
-              <RegionNotePopover
-                key={pendingSelection.mention.label}
-                anchor={pendingSelection.anchor}
-                anchorContainerRef={frameContainerRef}
-                metaLabel={pendingSelection.metaLabel}
-                onAddToComposer={handleAddToComposer}
-                onSendDirect={onSendDirect ? handleSendDirect : undefined}
-                onCancel={() => {
-                  setPendingSelection(null)
-                  setAnnotating(false)
-                }}
+            <>
+              <SpatialDirectorPinsOverlay
+                pins={directorPins}
+                currentSeconds={frame / fpsRatio}
+                focusedPinKey={focusedPinKey}
+                hidden={annotating || Boolean(pendingSelection)}
+                onFocusPin={onFocusPin}
               />
-            ) : null
+              {pendingSelection ? (
+                <RegionNotePopover
+                  key={pendingSelection.mention.label}
+                  anchor={pendingSelection.anchor}
+                  anchorContainerRef={frameContainerRef}
+                  metaLabel={pendingSelection.metaLabel}
+                  onAddToComposer={handleAddToComposer}
+                  onSendDirect={onSendDirect ? handleSendDirect : undefined}
+                  onCancel={() => {
+                    setPendingSelection(null)
+                    setAnnotating(false)
+                  }}
+                />
+              ) : null}
+            </>
           }
         >
           <iframe
@@ -521,48 +584,55 @@ function PlayerMount({
         </RuntimeSelectionSurface>
       </div>
 
-      <div className="shrink-0 border-t border-subtle px-3.5 py-2.5">
-        <MediaTransportBar
-          playing={playing}
-          playLabel={t("workbench.player.live.play")}
-          pauseLabel={t("workbench.player.live.pause")}
-          playDisabled={!ready || audioFailed}
-          onTogglePlay={togglePlay}
-          onPause={() => controls.current?.pause()}
-          currentSeconds={frame / fpsRatio}
-          durationSeconds={durationSeconds}
-          sliderAriaLabel={t("workbench.player.live.seek")}
-          sliderMin={0}
-          sliderMax={manifest.duration_frames - 1}
-          sliderStep={1}
-          sliderValue={frame}
-          sliderDisabled={!ready}
-          onSliderChange={(nextFrame) => controls.current?.seek(nextFrame)}
-          cutMarkers={cutMarkers}
-          resetKey={`${versionId}:${manifest.provenance.content_digest}`}
-          onCiteTime={onCiteTime}
-          onCiteRange={onCiteRange}
-          timelineExpanded={timelineExpanded}
-          timelineTourId={timelineTourId}
-          onToggleTimeline={onToggleTimeline}
-          muted={muted}
-          onToggleMute={toggleMute}
-          annotating={annotating}
-          annotateDisabled={!ready}
-          annotateTourId={annotateTourId}
-          onToggleAnnotate={() => {
-            controls.current?.pause()
-            setAnnotating(current => !current)
-            setPendingSelection(null)
-            setAnnotation(null)
-          }}
-        />
-        {audioFailed && (
-          <p role="alert" className="mt-1.5 text-xs text-muted-foreground">
-            {t(audioError)}
-          </p>
-        )}
-      </div>
+      {!hideTransport ? (
+        <div className="shrink-0 border-t border-subtle px-3.5 py-2.5">
+          <MediaTransportBar
+            playing={playing}
+            playLabel={t("workbench.player.live.play")}
+            pauseLabel={t("workbench.player.live.pause")}
+            playDisabled={!ready || audioFailed}
+            onTogglePlay={togglePlay}
+            onPause={() => controls.current?.pause()}
+            currentSeconds={frame / fpsRatio}
+            durationSeconds={durationSeconds}
+            sliderAriaLabel={t("workbench.player.live.seek")}
+            sliderMin={0}
+            sliderMax={manifest.duration_frames - 1}
+            sliderStep={1}
+            sliderValue={frame}
+            sliderDisabled={!ready}
+            onSliderChange={(nextFrame) => controls.current?.seek(nextFrame)}
+            cutMarkers={cutMarkers}
+            resetKey={`${versionId}:${manifest.provenance.content_digest}`}
+            onCiteTime={onCiteTime}
+            onCiteRange={onCiteRange}
+            timelineExpanded={timelineExpanded}
+            timelineTourId={timelineTourId}
+            onToggleTimeline={onToggleTimeline}
+            muted={muted}
+            onToggleMute={toggleMute}
+            scrubPeek={scrubPeek}
+            annotating={annotating}
+            annotateDisabled={!ready}
+            annotateTourId={annotateTourId}
+            onToggleAnnotate={() => {
+              controls.current?.pause()
+              setAnnotating(current => !current)
+              setPendingSelection(null)
+              setAnnotation(null)
+            }}
+          />
+          {audioFailed && (
+            <p role="alert" className="mt-1.5 text-xs text-muted-foreground">
+              {t(audioError)}
+            </p>
+          )}
+        </div>
+      ) : audioFailed ? (
+        <p role="alert" className="shrink-0 border-t border-subtle px-3.5 py-1.5 text-xs text-muted-foreground">
+          {t(audioError)}
+        </p>
+      ) : null}
     </div>
   )
 }

@@ -73,11 +73,16 @@ export function ThreadComposer({
   const [dictating, setDictating] = useState(false)
   const [mentions, setMentions] = useState<ChatMention[]>([])
   const inputMirrorRef = useRef("")
-  const handleEditorChange = useCallback((text: string, ms: ChatMention[]) => {
-    inputMirrorRef.current = text
-    setInput(text)
-    setMentions(ms)
-  }, [])
+  const handleSendRef = useRef<() => Promise<void>>(async () => {})
+  const handleEditorChange = useCallback(
+    (text: string, ms: ChatMention[]) => {
+      inputMirrorRef.current = text
+      setInput(text)
+      setMentions(ms)
+      workbench?.setComposerDraft?.(text, ms)
+    },
+    [workbench],
+  )
 
   const [staged, setStaged] = useState<StagedUpload[]>([])
 
@@ -121,9 +126,19 @@ export function ThreadComposer({
       editorRef.current?.insertText(text)
       requestAnimationFrame(() => editorRef.current?.focus())
     })
+    workbench.registerRemoveMentionHandler?.((index) => {
+      editorRef.current?.removeMentionAt(index)
+    })
+    workbench.registerSubmitComposerHandler?.(() => {
+      void handleSendRef.current()
+      return true
+    })
     return () => {
       workbench.registerMentionHandler(null)
       workbench.registerTextHandler(null)
+      workbench.registerRemoveMentionHandler?.(null)
+      workbench.registerSubmitComposerHandler?.(null)
+      workbench.setComposerDraft?.("", [])
     }
   }, [workbench])
   useEffect(() => {
@@ -310,6 +325,7 @@ export function ThreadComposer({
       void fetchAssets()
     }
   }
+  handleSendRef.current = handleSend
   const inputBody = (
     <ThreadComposerBody
       onFiles={pickFiles}

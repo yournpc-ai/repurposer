@@ -695,4 +695,212 @@ html[data-desktop="true"] .ui-as-start {
   }
 }
 
+/* ── LiveBench · Pure AffectUI Monochrome Studio Choreography Console ─────── */
+
+/* Unified Inter Variable tabular precision micro-typography (zero wide uppercase monospace) */
+.wb-meta-num {
+  font-family: var(--font-sans);
+  font-size: 0.6875rem;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.005em;
+  line-height: 1;
+}
+
+.wb-track-label {
+  font-family: var(--font-sans);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+}
+
+.wb-micro-badge {
+  font-family: var(--font-sans);
+  font-size: 0.625rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+
+/* Subtle reference-monitor dot table surrounding the video canvas */
+.wb-monitor-matte {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--foreground) 5.5%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+}
+
+/* Machined diagonal hatch for real DAW audio vacuum silence pockets */
+.wb-vacuum-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--foreground) 12%, transparent) 0,
+    color-mix(in srgb, var(--foreground) 12%, transparent) 1.5px,
+    transparent 1.5px,
+    transparent 5.5px
+  );
+}
+
+/* AffectUI recessed deck canvas (--inset: #111113 dark / #f8f8f8 light) */
+.wb-deck-surface {
+  background: var(--inset);
+}
+
+/* Named Visual Craft & Motion Cue capsule (100% AffectUI card -> muted elevation) */
+.wb-craft-cue {
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--muted-foreground);
+  box-shadow: var(--shadow-card);
+  transition:
+    background-color 140ms var(--aui-ease),
+    border-color 140ms var(--aui-ease),
+    color 140ms var(--aui-ease);
+}
+.wb-craft-cue:hover {
+  background: var(--muted);
+  border-color: var(--border-strong);
+  color: var(--foreground);
+}
+.wb-craft-cue[data-active="true"] {
+  background: var(--muted);
+  border-color: color-mix(in srgb, var(--foreground) 34%, transparent);
+  color: var(--foreground);
+}
+
+.wb-keyframe-glint {
+  background: var(--foreground);
+}
+
+/* Story filmstrip contact-sheet framing & whisper AffectUI index tag */
+.wb-scene-frame {
+  border: 1px solid var(--border);
+}
+.wb-scene-frame[data-active="true"] {
+  border-color: color-mix(in srgb, var(--foreground) 46%, transparent);
+}
+
+.wb-scene-chip {
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+}
+.wb-scene-chip[data-active="true"] {
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+  border-color: transparent;
+}
+
+/* Unified AffectUI monochrome Soundscape & Emotion oscilloscope well */
+.wb-soundscape-well {
+  background: color-mix(in srgb, var(--card) 58%, var(--inset));
+  border: 1px solid var(--border-subtle);
+}
+
+/* Translucent AffectUI selection veil across all 3 choreography layers */
+.wb-range-veil {
+  background: color-mix(in srgb, var(--foreground) 6.5%, transparent);
+  border-inline: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent);
+  border-top: 2px solid var(--aui-primary);
+}
+
+/* Subtle cross-hover word-sync veil when hovering words in the Script panel */
+.wb-word-sync-veil {
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  border-inline: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
+}
+
+/* Razor-sharp AffectUI monochrome laser playhead */
+.wb-playhead-beam {
+  background: var(--aui-primary);
+}
+.wb-playhead-cap {
+  background: var(--aui-primary);
+}
+
+/* Precision top laser sweep while the Chat AI Agent is actively editing */
+@keyframes wb-live-scan-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.wb-live-scan {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 1.5px;
+  width: 38%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--foreground) 80%, transparent) 50%,
+    transparent 100%
+  );
+  animation: wb-live-scan-sweep 1.85s var(--aui-ease) infinite;
+}
+
+/* Opus Clip–style single continuous script canvas + GPU sliding word-tab indicator */
+.wb-word-tab-pill {
+  border-radius: 5px;
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  transition:
+    transform 210ms var(--aui-ease),
+    width 210ms var(--aui-ease),
+    height 210ms var(--aui-ease),
+    opacity 140ms ease;
+  will-change: transform, width;
+}
+
+.wb-word-tab-pill[data-instant="true"] {
+  transition: none;
+}
+
+.wb-script-scroll {
+  mask-image: linear-gradient(to bottom, black 0, black calc(100% - 18px), transparent);
+}
+
+/* Tall Monochrome AffectUI Stereo Mastering Meter (pure platinum grayscale; --aui-danger strictly on peak clip) */
+.wb-meter-seg {
+  min-height: 2px;
+  width: 100%;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  transition: background-color 80ms linear;
+}
+.wb-meter-seg[data-lit="true"][data-zone="nominal"] {
+  background: color-mix(in srgb, var(--foreground) 38%, transparent);
+}
+.wb-meter-seg[data-lit="true"][data-zone="warm"] {
+  background: color-mix(in srgb, var(--foreground) 72%, transparent);
+}
+.wb-meter-seg[data-lit="true"][data-zone="peak"] {
+  background: var(--aui-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-word-tab-pill,
+  .wb-craft-cue {
+    transition: none;
+  }
+  .wb-live-scan {
+    animation: none;
+    width: 100%;
+    opacity: 0.35;
+  }
+  .wb-meter-seg {
+    transition: none;
+  }
+}
+
+
 

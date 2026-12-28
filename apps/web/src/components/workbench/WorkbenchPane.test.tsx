@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect } from "react"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -894,15 +895,20 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(screen.getByRole("button", { name: "workbench.player.citeTime" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "workbench.timeline.expand" })).toBeTruthy()
 
-    // Portrait 9:16 video switches into vertical-split layout on expand without remounting the <video> element,
-    // showing Human Script + slim X-Ray strip (zero VU meter / Premiere cosplay).
+    // Portrait 9:16 and Landscape 16:9 share the exact same unified 3-zone studio-console layout on expand
+    // (Left 68% Hero Monitor + Right 32% Editorial Script + Bottom Full-Film Cinema Mastering Console)
+    // without remounting the <video> element (only the inner video aspect adapts).
     Object.defineProperty(video, "videoWidth", { configurable: true, value: 1080 })
     Object.defineProperty(video, "videoHeight", { configurable: true, value: 1920 })
     fireEvent.loadedMetadata(video!)
     fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
-    expect(container.querySelector('[data-movie-layout="vertical-split"]')).toBeTruthy()
+    expect(container.querySelector('[data-movie-layout="studio-console"]')).toBeTruthy()
     expect(container.querySelector("video")).toBe(video)
     expect(await screen.findByRole("region", { name: "workbench.timeline.stripLabel" })).toBeTruthy()
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="mastering-console"]')).toBeTruthy()
+      expect(container.querySelector('[data-slot="mastering-level-meter"]')).toBeTruthy()
+    })
     expect(screen.queryByRole("meter")).toBeNull()
   })
 
@@ -925,14 +931,57 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
     expect(await screen.findByRole("region", { name: "workbench.timeline.stripLabel" })).toBeTruthy()
 
-    // AI finishes an edit and publishes ver-3 -> timeline must STAY expanded!
+    // AI finishes an edit and publishes ver-3 -> timeline must STAY expanded and show transient updated badge!
     rerender(
-      <WorkbenchProvider projectId="proj-persist" initialData={makeData("ver-3", "out-3")} defaultOpen>
+      <WorkbenchProvider
+        projectId="proj-persist"
+        initialData={{
+          ...makeData("ver-3", "out-3"),
+          compositions: [
+            {
+              ...base,
+              current_version_id: "ver-3",
+              versions: [
+                { ...base.versions[0], version_id: "ver-3", version: 3, content_digest: "3".repeat(64) },
+                base.versions[1],
+              ],
+            },
+          ],
+          active_jobs: [],
+        }}
+        defaultOpen
+      >
         <WorkbenchPane />
       </WorkbenchProvider>,
     )
     expect(container.querySelector('[data-slot="rhythm-xray-strip"]')).toBeTruthy()
     expect(container.querySelector("video")?.getAttribute("src")).toBe("/out-3.mp4")
+    expect(container.querySelector('[data-slot="workbench-updated-badge"]')).toBeTruthy()
+
+    // While an AI job is active, the reference monitor lights up the live activity indicator.
+    rerender(
+      <WorkbenchProvider
+        projectId="proj-persist"
+        initialData={{
+          ...makeData("ver-3", "out-3"),
+          active_jobs: [
+            {
+              job_id: "job-1",
+              kind: "music",
+              status: "running",
+              conversation_id: null,
+              receipt_id: null,
+              target_version_id: "ver-3",
+              created_at: null,
+            },
+          ],
+        }}
+        defaultOpen
+      >
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    expect(container.querySelector('[data-slot="workbench-live-activity"]')).toBeTruthy()
   })
 
   it("supports unified click-to-pin and drag-to-box annotation with inline note popover on the MP4 stage", async () => {
@@ -1583,5 +1632,164 @@ describe("HTML version previews", () => {
       id: "glb-1",
       label: "product-hero.glb",
     })
+  })
+
+  it("renders bidirectional Director Pins (① ② ③) synced with Composer across monitor, script, timeline, and dock", async () => {
+    const onRemove = vi.fn()
+    const onSubmit = vi.fn(() => true)
+
+    const comp = sampleWorkbench.compositions[0]
+    const data: WorkbenchData = {
+      ...sampleWorkbench,
+      compositions: [comp],
+      outputs: [exportFor("out-2", "ver-2")],
+    }
+
+    function ComposerBridgeSeed() {
+      const wb = useWorkbench()
+      useEffect(() => {
+        wb.registerRemoveMentionHandler?.(onRemove)
+        wb.registerSubmitComposerHandler?.(onSubmit)
+        wb.setComposerDraft?.(
+          "@旗舰宣传片 · 240×120 (0:02.0, 240×120) 标题再大一号\n@旗舰宣传片 · 0:04–0:07 「金句」 鼓点顶起来",
+          [
+            {
+              type: "output",
+              id: "out-2",
+              label: "旗舰宣传片 · 240×120",
+              region: {
+                coordinateSpace: "source_pixels",
+                mediaTimeMs: 2000,
+                normalizedRect: { x: 0.2, y: 0.25, width: 0.3, height: 0.2 },
+                viewportRect: { x: 60, y: 80, width: 90, height: 60 },
+                sourceRect: { x: 200, y: 200, width: 240, height: 120 },
+                sourceSize: { width: 1080, height: 1920 },
+              },
+            },
+            {
+              type: "output",
+              id: "out-2",
+              label: "旗舰宣传片 · 0:04–0:07 「金句」",
+              quote: "[time=0:04–0:07] 金句",
+            },
+          ],
+        )
+      }, [wb])
+      return null
+    }
+
+    const { container } = render(
+      <WorkbenchProvider projectId="pins-1" initialData={data} defaultOpen>
+        <ComposerBridgeSeed />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+
+    // Quiet Director Pin Tray renders both queued pins with ① and ②
+    const tray = await screen.findByText("workbench.pins.queuedCount:2")
+    expect(tray).toBeTruthy()
+    expect(container.querySelectorAll('[data-slot="director-pin-chip"]')).toHaveLength(2)
+
+    // Clicking pin #1 seeks <video> to 2.0s and reveals the spatial ghost box on the monitor!
+    const video = container.querySelector("video")!
+    const pinChips = container.querySelectorAll<HTMLElement>('[data-slot="director-pin-chip"]')
+    fireEvent.click(within(pinChips[0]).getAllByRole("button")[0])
+    expect(video.currentTime).toBeCloseTo(2, 1)
+    expect(container.querySelector('[data-slot="spatial-director-pin"]')).toBeTruthy()
+
+    // Expand timeline -> both pins render directly along the Cinema Mastering Console horizon once storyboard loads!
+    fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-slot="timeline-director-pin"]')).toHaveLength(2)
+    })
+
+    // Unified full-width Studio Transport Spine replaces the upper MediaTransportBar (zero duplicate timecode/annotate controls, zero <video> remount).
+    expect(container.querySelector('[data-slot="studio-transport-spine"]')).toBeTruthy()
+    expect(container.querySelector("video")).toBe(video)
+    expect(screen.getAllByRole("button", { name: "workbench.player.live.annotate" })).toHaveLength(1)
+    expect(screen.getAllByRole("button", { name: "workbench.player.citeTime" })).toHaveLength(1)
+
+    // Removing pin #2 forwards exact composerIndex=1 to MentionEditor!
+    const removeButtons = screen.getAllByRole("button", { name: "workbench.pins.removePin" })
+    expect(removeButtons).toHaveLength(2)
+    fireEvent.click(removeButtons[1])
+    expect(onRemove).toHaveBeenCalledWith(1)
+
+    // Clicking "Send to Rookie" triggers Composer submission directly.
+    fireEvent.click(screen.getByRole("button", { name: "workbench.pins.executeAll" }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+
+  it("supports zero-unmount Instant A/B Hold-to-Compare (pointer & B hotkey) and interactive Split-Screen Wipe when a previous rendered cut exists", () => {
+    const comp = sampleWorkbench.compositions[0]
+    const data: WorkbenchData = {
+      ...sampleWorkbench,
+      compositions: [
+        {
+          ...comp,
+          current_version_id: "ver-3",
+          versions: [
+            { ...comp.versions[0], version_id: "ver-3", version: 3, content_digest: "3".repeat(64) },
+            { ...comp.versions[0], version_id: "ver-2", version: 2, content_digest: "2".repeat(64), is_head: false },
+          ],
+        },
+      ],
+      outputs: [exportFor("out-3", "ver-3"), exportFor("out-2", "ver-2")],
+    }
+
+    const { container } = render(
+      <WorkbenchProvider projectId="ab-1" initialData={data} defaultOpen>
+        <input aria-label="typing-box" />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+
+    const mainVideo = container.querySelector<HTMLVideoElement>("video:not([data-slot='ab-compare-video'])")!
+    expect(mainVideo).toBeTruthy()
+    // Zero idle bandwidth/DOM overhead: sibling previous-cut video stays unmounted until hovered or triggered.
+    expect(container.querySelectorAll("video")).toHaveLength(1)
+
+    // Hold button -> lazy-mounts sibling video, shows previous cut HUD, and swaps audio without remounting main <video>.
+    const holdBtn = container.querySelector<HTMLButtonElement>('[data-slot="ab-hold-button"]')!
+    fireEvent.pointerDown(holdBtn, { pointerId: 1, button: 0, pointerType: "mouse" })
+    const prevVideo = container.querySelector<HTMLVideoElement>('video[data-slot="ab-compare-video"]')!
+    expect(prevVideo).toBeTruthy()
+    expect(prevVideo.getAttribute("src")).toContain("out-2.mp4")
+    expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeTruthy()
+    expect(mainVideo.muted).toBe(true)
+    expect(prevVideo.muted).toBe(false)
+    expect(container.querySelector("video:not([data-slot='ab-compare-video'])")).toBe(mainVideo)
+
+    fireEvent.pointerUp(holdBtn, { pointerId: 1 })
+    expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeNull()
+    expect(mainVideo.muted).toBe(false)
+    expect(prevVideo.muted).toBe(true)
+
+    // Holding keyboard 'B' outside inputs activates A/B; typing 'b' inside an <input> does NOT!
+    const input = screen.getByLabelText("typing-box")
+    input.focus()
+    fireEvent.keyDown(input, { key: "b" })
+    expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeNull()
+
+    input.blur()
+    fireEvent.keyDown(window, { key: "b" })
+    expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeTruthy()
+    fireEvent.keyUp(window, { key: "b" })
+    expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeNull()
+
+    // Toggle Split-Screen Wipe -> shows interactive divider slider & updates clip-path via keyboard arrows.
+    const splitBtn = container.querySelector<HTMLButtonElement>('[data-slot="ab-wipe-toggle"]')!
+    fireEvent.click(splitBtn)
+    expect(container.querySelector('[data-slot="ab-wipe-overlay"]')).toBeTruthy()
+    const slider = screen.getByRole("slider", { name: "workbench.monitor.compareWipeHandle" })
+    expect(slider.getAttribute("aria-valuenow")).toBe("50")
+    fireEvent.keyDown(slider, { key: "ArrowRight" })
+    expect(slider.getAttribute("aria-valuenow")).toBe("55")
+    expect(prevVideo.style.clipPath).toBe("inset(0 45% 0 0)")
+
+    // Escape exits Split-Screen Wipe cleanly without unmounting <video>.
+    fireEvent.keyDown(window, { key: "Escape" })
+    expect(container.querySelector('[data-slot="ab-wipe-overlay"]')).toBeNull()
+    expect(container.querySelector("video:not([data-slot='ab-compare-video'])")).toBe(mainVideo)
   })
 })

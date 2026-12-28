@@ -23,11 +23,14 @@ import {
 } from "react"
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   FileText,
   Film,
   Image as ImageIcon,
+  Layers,
   MessageSquarePlus,
   Mic,
   Music2,
@@ -89,11 +92,25 @@ import {
 import {
   buildTimelineTargetMention,
   extractSemanticTimeline,
+  extractSnippetForRange,
   type RawStoryboardRead,
   type TimelineAnnotationTarget,
 } from "@/lib/semanticTimeline"
+import type { FourBusLevels } from "@/lib/fourBusWebAudio"
+import {
+  extractDirectorPins,
+  resolvePreviousComparableCut,
+  type ComparablePreviousCut,
+  type DirectorPin,
+} from "@/lib/directorPins"
+import { useVideoFilmstrip } from "@/lib/videoFrameSampler"
+import { DirectorPinTray, SpatialDirectorPinsOverlay } from "./DirectorPinOverlay"
 import { LiveRuntimeIframePlayer } from "./LiveRuntimeIframePlayer"
-import { formatCitationTimestamp, MediaTransportBar } from "./MediaTransportBar"
+import {
+  formatCitationTimestamp,
+  MediaTransportBar,
+  type TransportScrubPeek,
+} from "./MediaTransportBar"
 import { AnnotateHintPill, RegionNotePopover, type ViewportAnchorRect } from "./RegionNotePopover"
 import {
   formatPendingTargetMeta,
@@ -216,6 +233,9 @@ interface MovieStageTransport {
   seek: (seconds: number) => void
   play: () => void
   pause: () => void
+  togglePlay?: () => void
+  toggleMute?: () => void
+  toggleAnnotate?: () => void
 }
 
 interface MovieStageProps {
@@ -226,12 +246,20 @@ interface MovieStageProps {
   annotateTourId?: string
   timelineTourId?: string
   timelineExpanded?: boolean
+  hideTransport?: boolean
   onToggleTimeline?: () => void
+  onMutedChange?: (muted: boolean) => void
+  onAnnotatingChange?: (annotating: boolean) => void
+  scrubPeek?: TransportScrubPeek
+  directorPins?: DirectorPin[]
+  focusedPinKey?: string | null
+  onFocusPin?: (pin: DirectorPin) => void
   transportRef?: MutableRefObject<MovieStageTransport | null>
   onTimeChange: (seconds: number) => void
   onDurationChange: (seconds: number) => void
   onPlayingChange: (playing: boolean) => void
   onAspectChange?: (aspect: number) => void
+  onAudioLevels?: (levels: FourBusLevels | null) => void
   onCiteTime: (seconds: number) => void
   onCiteRange: (startSeconds: number, endSeconds: number) => void
 }
@@ -246,6 +274,15 @@ function Mp4MovieStage({
   isPlaying,
   initialAspect,
   cutMarkers,
+  previousCut = null,
+  currentVersionNumber = null,
+  compareWarmed = false,
+  compareActive = false,
+  splitWipeActive = false,
+  onExitSplitWipe,
+  directorPins = [],
+  focusedPinKey = null,
+  onFocusPin,
   seekSeconds,
   seekNonce,
   autoPlay,
@@ -253,7 +290,11 @@ function Mp4MovieStage({
   annotateTourId,
   timelineTourId,
   timelineExpanded,
+  hideTransport = false,
   onToggleTimeline,
+  onMutedChange,
+  onAnnotatingChange,
+  scrubPeek,
   transportRef,
   onTimeChange,
   onDurationChange,
@@ -271,11 +312,19 @@ function Mp4MovieStage({
   isPlaying: boolean
   initialAspect: number
   cutMarkers: number[]
+  previousCut?: ComparablePreviousCut | null
+  currentVersionNumber?: number | null
+  compareWarmed?: boolean
+  compareActive?: boolean
+  splitWipeActive?: boolean
+  onExitSplitWipe?: () => void
 }) {
   const { t } = useTranslation()
   const { citeMention, sendChatMessage } = useWorkbench()
   const videoRef = useRef<HTMLVideoElement>(null)
+  const prevVideoRef = useRef<HTMLVideoElement>(null)
   const frameContainerRef = useRef<HTMLDivElement>(null)
+  const pendingSeekRef = useRef<{ target: number; until: number } | null>(null)
   const posterUrl = resolveOutputPosterUrl(output)
   const [corsFallback, setCorsFallback] = useState(false)
   const [muted, setMuted] = useState(false)
@@ -283,6 +332,50 @@ function Mp4MovieStage({
   const [annotating, setAnnotating] = useState(Boolean(selectRegion))
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
   const [draggingRegion, setDraggingRegion] = useState(false)
+  const [wipePct, setWipePct] = useState(50)
+
+  const abVisible = Boolean(previousCut && (compareActive || splitWipeActive))
+
+  useEffect(() => {
+    setWipePct(50)
+  }, [previousCut?.output.id])
+
+  // Lockstep video/audio sync for Instant A/B Hold-to-Compare & Split-Screen Wipe without remounting the main <video>.
+  useEffect(() => {
+    const main = videoRef.current
+    const prev = prevVideoRef.current
+    if (!main) return
+    if (!previousCut || !prev) {
+      main.muted = muted
+      return
+    }
+    main.muted = compareActive ? true : muted
+    prev.muted = compareActive ? muted : true
+    if (compareActive || splitWipeActive) {
+      const prevDur =
+        Number.isFinite(prev.duration) && prev.duration > 0 ? prev.duration : main.currentTime
+      const target = Math.max(0, Math.min(prevDur, main.currentTime))
+      if (Math.abs(prev.currentTime - target) > 0.16) {
+        prev.currentTime = target
+      }
+      if (!main.paused && prev.paused) {
+        const p = prev.play?.()
+        if (p && typeof p.catch === "function") void p.catch(() => {})
+      } else if (main.paused && !prev.paused) {
+        prev.pause?.()
+      }
+    } else if (!prev.paused) {
+      prev.pause?.()
+    }
+  }, [previousCut, compareActive, splitWipeActive, muted, isPlaying, currentTime])
+
+  const updateWipeFromClientX = useCallback((clientX: number) => {
+    const el = frameContainerRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0) return
+    setWipePct(Math.max(5, Math.min(95, ((clientX - rect.left) / rect.width) * 100)))
+  }, [])
 
   useEffect(() => {
     setAspect(initialAspect)
@@ -360,27 +453,6 @@ function Mp4MovieStage({
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [annotating, region])
 
-  useEffect(() => {
-    if (!transportRef) return
-    transportRef.current = {
-      seek: (seconds: number) => {
-        if (videoRef.current) videoRef.current.currentTime = Math.max(0, seconds)
-        onTimeChange(Math.max(0, seconds))
-      },
-      play: () => {
-        setAnnotating(false)
-        setRegion(null)
-        void videoRef.current?.play().catch(() => {})
-      },
-      pause: () => {
-        videoRef.current?.pause()
-      },
-    }
-    return () => {
-      transportRef.current = null
-    }
-  }, [transportRef, onTimeChange])
-
   const togglePlay = useCallback(() => {
     const el = videoRef.current
     if (!el) return
@@ -394,18 +466,74 @@ function Mp4MovieStage({
   }, [])
 
   const toggleMute = useCallback(() => {
-    const el = videoRef.current
-    if (!el) return
-    el.muted = !el.muted
-    setMuted(el.muted)
-  }, [])
+    setMuted((prevMuted) => {
+      const nextMuted = !prevMuted
+      const main = videoRef.current
+      const prev = prevVideoRef.current
+      if (main) main.muted = compareActive ? true : nextMuted
+      if (prev) prev.muted = compareActive ? nextMuted : true
+      return nextMuted
+    })
+  }, [compareActive])
 
-  function handleToggleAnnotate() {
+  const handleToggleAnnotate = useCallback(() => {
     const el = videoRef.current
     if (el && !el.paused) el.pause()
+    onExitSplitWipe?.()
     setAnnotating((current) => !current)
     setRegion(null)
-  }
+  }, [onExitSplitWipe])
+
+  useEffect(() => {
+    onMutedChange?.(muted)
+  }, [muted, onMutedChange])
+
+  useEffect(() => {
+    onAnnotatingChange?.(annotating)
+  }, [annotating, onAnnotatingChange])
+
+  useEffect(() => {
+    if (!transportRef) return
+    transportRef.current = {
+      seek: (seconds: number) => {
+        const clamped = Math.max(0, seconds)
+        pendingSeekRef.current = { target: clamped, until: performance.now() + 450 }
+        if (videoRef.current) videoRef.current.currentTime = clamped
+        if (prevVideoRef.current && previousCut && (compareActive || splitWipeActive)) {
+          const prevDur =
+            Number.isFinite(prevVideoRef.current.duration) && prevVideoRef.current.duration > 0
+              ? prevVideoRef.current.duration
+              : clamped
+          prevVideoRef.current.currentTime = Math.min(prevDur, clamped)
+        }
+        onTimeChange(clamped)
+      },
+      play: () => {
+        setAnnotating(false)
+        setRegion(null)
+        void videoRef.current?.play().catch(() => {})
+      },
+      pause: () => {
+        videoRef.current?.pause()
+        prevVideoRef.current?.pause()
+      },
+      togglePlay,
+      toggleMute,
+      toggleAnnotate: handleToggleAnnotate,
+    }
+    return () => {
+      transportRef.current = null
+    }
+  }, [
+    transportRef,
+    onTimeChange,
+    previousCut,
+    compareActive,
+    splitWipeActive,
+    togglePlay,
+    toggleMute,
+    handleToggleAnnotate,
+  ])
 
   function makeRegionMention(selected: MediaRegionSelection): ChatMention {
     return {
@@ -437,8 +565,8 @@ function Mp4MovieStage({
     <div className="flex min-h-0 flex-1 flex-col">
       <div
         className={cn(
-          "flex min-h-0 flex-1 flex-col transition-[padding] duration-[420ms] ease-[var(--aui-ease)] motion-reduce:transition-none",
-          timelineExpanded ? "p-3" : "p-3 sm:p-4",
+          "wb-monitor-matte flex min-h-0 flex-1 flex-col transition-[padding] duration-[420ms] ease-[var(--aui-ease)] motion-reduce:transition-none",
+          timelineExpanded ? "p-2.5 sm:p-3" : "p-4 sm:p-5",
         )}
       >
         <div
@@ -453,7 +581,7 @@ function Mp4MovieStage({
               aspectRatio: aspect,
             }}
           >
-            <div className="relative h-full w-full shrink-0 overflow-hidden rounded-lg border border-subtle bg-black">
+            <div className="relative h-full w-full shrink-0 overflow-hidden rounded-lg border border-subtle bg-black shadow-resting">
               <video
                 key={`${output.id}:${corsFallback ? "nocors" : "cors"}`}
                 ref={videoRef}
@@ -489,30 +617,165 @@ function Mp4MovieStage({
                 }}
                 onPause={() => onPlayingChange(false)}
                 onEnded={() => onPlayingChange(false)}
-                onTimeUpdate={(e) => onTimeChange(e.currentTarget.currentTime)}
+                onSeeked={(e) => {
+                  pendingSeekRef.current = null
+                  onTimeChange(e.currentTarget.currentTime)
+                }}
+                onTimeUpdate={(e) => {
+                  const el = e.currentTarget
+                  if (el.seeking) return
+                  const pending = pendingSeekRef.current
+                  if (pending) {
+                    if (performance.now() > pending.until || Math.abs(el.currentTime - pending.target) <= 0.35) {
+                      pendingSeekRef.current = null
+                    } else {
+                      return
+                    }
+                  }
+                  onTimeChange(el.currentTime)
+                }}
                 className="h-full w-full cursor-pointer object-contain"
               />
-              <MediaRegionSelectionOverlay
-                mediaRef={videoRef}
-                allowDirectDrag
-                hideDefaultControls
-                onClickTogglePlay={togglePlay}
-                onDraggingChange={setDraggingRegion}
-                control={{
-                  enabled: annotating,
-                  value: region,
-                  onChange: (next) => {
-                    setRegion(next)
-                    if (next) setAnnotating(true)
-                  },
-                  onReselect: () => setRegion(null),
-                  onCancel: () => {
-                    setRegion(null)
-                    setAnnotating(false)
-                  },
-                  onDone: () => {},
-                }}
+              {/* Lazy-warmed sibling previous-cut video for zero-unmount Instant A/B Hold & Split-Wipe */}
+              {previousCut && (compareWarmed || compareActive || splitWipeActive) ? (
+                <video
+                  ref={prevVideoRef}
+                  data-slot="ab-compare-video"
+                  src={previousCut.videoUrl}
+                  preload="metadata"
+                  playsInline
+                  muted
+                  aria-hidden={!abVisible}
+                  onLoadedMetadata={(e) => {
+                    const main = videoRef.current
+                    if (main && (compareActive || splitWipeActive)) {
+                      const d = e.currentTarget.duration
+                      e.currentTarget.currentTime =
+                        Number.isFinite(d) && d > 0 ? Math.min(d, main.currentTime) : main.currentTime
+                    }
+                  }}
+                  style={
+                    splitWipeActive && !compareActive
+                      ? { clipPath: `inset(0 ${100 - wipePct}% 0 0)` }
+                      : undefined
+                  }
+                  className={cn(
+                    "pointer-events-none absolute inset-0 h-full w-full object-contain",
+                    abVisible ? "z-10 opacity-100" : "z-0 opacity-0",
+                  )}
+                />
+              ) : null}
+
+              {/* Instant A/B Hold HUD badge */}
+              {previousCut && compareActive ? (
+                <div
+                  data-slot="ab-compare-hud"
+                  className="wb-meta-num pointer-events-none absolute top-2.5 left-2.5 z-30 rounded-sm bg-foreground px-2 py-1 font-medium text-background shadow-floating"
+                >
+                  {previousCut.versionNumber != null
+                    ? t("workbench.monitor.comparePrevBadgeVersion", { version: previousCut.versionNumber })
+                    : t("workbench.monitor.comparePrevBadge")}
+                </div>
+              ) : null}
+
+              {/* Interactive A/B Split-Screen Wipe Curtain */}
+              {previousCut && splitWipeActive && !compareActive ? (
+                <div
+                  data-slot="ab-wipe-overlay"
+                  className="pointer-events-none absolute inset-0 z-30 select-none"
+                >
+                  <span
+                    data-slot="ab-wipe-prev-tag"
+                    className="wb-meta-num pointer-events-none absolute top-2.5 left-2.5 rounded-sm bg-foreground px-2 py-1 font-medium text-background shadow-floating"
+                  >
+                    {previousCut.versionNumber != null
+                      ? t("workbench.monitor.comparePrevBadgeVersion", { version: previousCut.versionNumber })
+                      : t("workbench.monitor.comparePrevBadge")}
+                  </span>
+                  <span
+                    data-slot="ab-wipe-curr-tag"
+                    className="wb-meta-num pointer-events-none absolute top-2.5 right-2.5 rounded-sm border border-subtle bg-card px-2 py-1 font-medium text-foreground shadow-floating"
+                  >
+                    {currentVersionNumber != null
+                      ? t("workbench.monitor.compareCurrBadgeVersion", { version: currentVersionNumber })
+                      : t("workbench.monitor.compareCurrBadge")}
+                  </span>
+                  <div
+                    role="slider"
+                    tabIndex={0}
+                    data-slot="ab-wipe-handle"
+                    aria-label={t("workbench.monitor.compareWipeHandle")}
+                    aria-valuemin={5}
+                    aria-valuemax={95}
+                    aria-valuenow={Math.round(wipePct)}
+                    style={{ left: `${wipePct}%` }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation()
+                      e.preventDefault()
+                      e.currentTarget.setPointerCapture?.(e.pointerId)
+                      updateWipeFromClientX(e.clientX)
+                    }}
+                    onPointerMove={(e) => {
+                      if (e.buttons === 0 && e.pointerType === "mouse") return
+                      updateWipeFromClientX(e.clientX)
+                    }}
+                    onPointerUp={(e) => {
+                      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId)
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowLeft") {
+                        e.preventDefault()
+                        setWipePct((v) => Math.max(5, v - 5))
+                      } else if (e.key === "ArrowRight") {
+                        e.preventDefault()
+                        setWipePct((v) => Math.min(95, v + 5))
+                      }
+                    }}
+                    className="pointer-events-auto absolute inset-y-0 w-6 -translate-x-1/2 cursor-ew-resize focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    <span className="pointer-events-none absolute inset-y-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-foreground shadow-floating" />
+                    <span className="pointer-events-none absolute top-1/2 left-1/2 flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-background bg-foreground text-background shadow-floating">
+                      <ChevronLeft className="size-3 -mr-0.5" />
+                      <ChevronRight className="size-3 -ml-0.5" />
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Spatial Director Pins (① ② ③) layered over the frame when playhead is near */}
+              <SpatialDirectorPinsOverlay
+                pins={directorPins}
+                currentSeconds={currentTime}
+                focusedPinKey={focusedPinKey}
+                hidden={annotating || Boolean(region) || abVisible}
+                onFocusPin={onFocusPin}
               />
+
+              {!abVisible ? (
+                <MediaRegionSelectionOverlay
+                  mediaRef={videoRef}
+                  allowDirectDrag
+                  hideDefaultControls
+                  onClickTogglePlay={togglePlay}
+                  onDraggingChange={setDraggingRegion}
+                  control={{
+                    enabled: annotating,
+                    value: region,
+                    onChange: (next) => {
+                      setRegion(next)
+                      if (next) setAnnotating(true)
+                    },
+                    onReselect: () => setRegion(null),
+                    onCancel: () => {
+                      setRegion(null)
+                      setAnnotating(false)
+                    },
+                    onDone: () => {},
+                  }}
+                />
+              ) : null}
             </div>
             {region ? (
               <RegionNotePopover
@@ -538,38 +801,49 @@ function Mp4MovieStage({
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-subtle px-3.5 py-2.5">
-        <MediaTransportBar
-          playing={isPlaying}
-          playLabel={t("workbench.player.play")}
-          pauseLabel={t("workbench.player.pause")}
-          onTogglePlay={togglePlay}
-          onPause={() => videoRef.current?.pause()}
-          currentSeconds={currentTime}
-          durationSeconds={effectiveDuration}
-          sliderAriaLabel={t("workbench.player.seek")}
-          sliderMin={0}
-          sliderMax={effectiveDuration > 0 ? effectiveDuration : 1}
-          sliderStep={0.02}
-          sliderValue={Math.min(currentTime, effectiveDuration > 0 ? effectiveDuration : 1)}
-          onSliderChange={(seconds) => {
-            if (videoRef.current) videoRef.current.currentTime = seconds
-            onTimeChange(seconds)
-          }}
-          cutMarkers={cutMarkers}
-          resetKey={output.id}
-          onCiteTime={onCiteTime}
-          onCiteRange={onCiteRange}
-          timelineExpanded={timelineExpanded}
-          timelineTourId={timelineTourId}
-          onToggleTimeline={onToggleTimeline}
-          annotating={annotating}
-          annotateTourId={annotateTourId}
-          onToggleAnnotate={handleToggleAnnotate}
-          muted={muted}
-          onToggleMute={toggleMute}
-        />
-      </div>
+      {!hideTransport ? (
+        <div className="shrink-0 border-t border-subtle px-3.5 py-2.5">
+          <MediaTransportBar
+            playing={isPlaying}
+            playLabel={t("workbench.player.play")}
+            pauseLabel={t("workbench.player.pause")}
+            onTogglePlay={togglePlay}
+            onPause={() => videoRef.current?.pause()}
+            currentSeconds={currentTime}
+            durationSeconds={effectiveDuration}
+            sliderAriaLabel={t("workbench.player.seek")}
+            sliderMin={0}
+            sliderMax={effectiveDuration > 0 ? effectiveDuration : 1}
+            sliderStep={0.02}
+            sliderValue={Math.min(currentTime, effectiveDuration > 0 ? effectiveDuration : 1)}
+            onSliderChange={(seconds) => {
+              pendingSeekRef.current = { target: seconds, until: performance.now() + 450 }
+              if (videoRef.current) videoRef.current.currentTime = seconds
+              if (prevVideoRef.current && previousCut && (compareActive || splitWipeActive)) {
+                const prevDur =
+                  Number.isFinite(prevVideoRef.current.duration) && prevVideoRef.current.duration > 0
+                    ? prevVideoRef.current.duration
+                    : seconds
+                prevVideoRef.current.currentTime = Math.min(prevDur, seconds)
+              }
+              onTimeChange(seconds)
+            }}
+            cutMarkers={cutMarkers}
+            resetKey={output.id}
+            onCiteTime={onCiteTime}
+            onCiteRange={onCiteRange}
+            timelineExpanded={timelineExpanded}
+            timelineTourId={timelineTourId}
+            onToggleTimeline={onToggleTimeline}
+            annotating={annotating}
+            annotateTourId={annotateTourId}
+            onToggleAnnotate={handleToggleAnnotate}
+            muted={muted}
+            onToggleMute={toggleMute}
+            scrubPeek={scrubPeek}
+          />
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -584,13 +858,21 @@ function LiveDraftMovieStage({
   annotateTourId,
   timelineTourId,
   timelineExpanded,
+  hideTransport,
   onToggleTimeline,
+  onMutedChange,
+  onAnnotatingChange,
+  scrubPeek,
+  directorPins,
+  focusedPinKey,
+  onFocusPin,
   transportRef,
   onReadyChange,
   onTimeChange,
   onDurationChange,
   onPlayingChange,
   onAspectChange,
+  onAudioLevels,
   onCiteTime,
   onCiteRange,
 }: MovieStageProps & {
@@ -698,6 +980,7 @@ function LiveDraftMovieStage({
       onReadyChange={onReadyChange}
       onTimeChange={onTimeChange}
       onPlayingChange={onPlayingChange}
+      onAudioLevels={onAudioLevels}
       onCite={citeMention}
       onSendDirect={
         sendChatMessage
@@ -707,7 +990,14 @@ function LiveDraftMovieStage({
       onCiteTime={onCiteTime}
       onCiteRange={onCiteRange}
       timelineExpanded={timelineExpanded}
+      hideTransport={hideTransport}
       onToggleTimeline={onToggleTimeline}
+      onMutedChange={onMutedChange}
+      onAnnotatingChange={onAnnotatingChange}
+      scrubPeek={scrubPeek}
+      directorPins={directorPins}
+      focusedPinKey={focusedPinKey}
+      onFocusPin={onFocusPin}
       transportRef={transportRef}
       errorFallback={retry}
     />
@@ -726,8 +1016,12 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     citeMention,
     citeText,
     sendChatMessage,
+    composerDraft,
+    removeComposerMention,
+    submitComposer,
     paneExpanded: timelineExpanded,
     setPaneExpanded: setTimelineExpanded,
+    liveActivity,
   } = useWorkbench()
   const {
     composition,
@@ -755,6 +1049,10 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const [mediaAspect, setMediaAspect] = useState<number | null>(null)
   const [isPlaying, setIsPlaying] = useState(false)
   const [liveReady, setLiveReady] = useState(false)
+  const [liveAudioLevels, setLiveAudioLevels] = useState<FourBusLevels | null>(null)
+  const [scrubHoverSeconds, setScrubHoverSeconds] = useState<number | null>(null)
+  const [justUpdatedVersion, setJustUpdatedVersion] = useState<number | null>(null)
+  const prevVersionRef = useRef<number | null>(resolvedVersion?.version ?? null)
   const [tourOpen, setTourOpen] = useState(false)
   const [expandedTourOpen, setExpandedTourOpen] = useState(false)
   const [seekTarget, setSeekTarget] = useState({ seconds: artifact.seekSeconds, nonce: 0 })
@@ -765,16 +1063,102 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const [resizingUpper, setResizingUpper] = useState(false)
   const [selectedTimelineRange, setSelectedTimelineRange] =
     useState<TimelineSelectedRange | null>(null)
+  const [hoveredScriptSpan, setHoveredScriptSpan] =
+    useState<{ start: number; end: number } | null>(null)
   const [pendingTimelineNote, setPendingTimelineNote] =
     useState<TimelinePendingAnnotation | null>(null)
   const [previewingRange, setPreviewingRange] = useState(false)
+  const [holdingAB, setHoldingAB] = useState(false)
+  const [splitWipeActive, setSplitWipeActive] = useState(false)
+  const [compareWarmed, setCompareWarmed] = useState(false)
+  const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null)
+  const [stageMuted, setStageMuted] = useState(false)
+  const [stageAnnotating, setStageAnnotating] = useState(false)
+
+  const previousCut = useMemo(
+    () =>
+      effectiveMode === "mp4"
+        ? resolvePreviousComparableCut(workbench, composition, resolvedVersion, resolvedOutput)
+        : null,
+    [effectiveMode, workbench, composition, resolvedVersion, resolvedOutput],
+  )
 
   useEffect(() => {
     setUserUpperHeight(null)
     setSelectedTimelineRange(null)
+    setHoveredScriptSpan(null)
     setPendingTimelineNote(null)
     setPreviewingRange(false)
+    setLiveAudioLevels(null)
+    setHoldingAB(false)
+    setSplitWipeActive(false)
+    setCompareWarmed(false)
+    setFocusedPinKey(null)
+    setStageMuted(false)
+    setStageAnnotating(false)
   }, [outputId, versionId])
+
+  // Hold 'B' anywhere outside text inputs to instantaneously compare previous cut video + audio.
+  useEffect(() => {
+    if (!previousCut || effectiveMode !== "mp4") {
+      setHoldingAB(false)
+      setSplitWipeActive(false)
+      return
+    }
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false
+      const tag = target.tagName
+      return (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target.isContentEditable ||
+        Boolean(target.closest('[contenteditable="true"]'))
+      )
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key === "Escape" && splitWipeActive) {
+        if (document.querySelector(".ui-vr-pill")) return
+        setSplitWipeActive(false)
+        return
+      }
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+      if (isEditable(event.target)) return
+      if (document.querySelector('dialog[open], [role="dialog"]')) return
+      if (event.key.toLowerCase() === "b") {
+        setCompareWarmed(true)
+        setHoldingAB(true)
+      }
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "b") setHoldingAB(false)
+    }
+    const onBlur = () => setHoldingAB(false)
+    window.addEventListener("keydown", onKeyDown)
+    window.addEventListener("keyup", onKeyUp)
+    window.addEventListener("blur", onBlur)
+    return () => {
+      window.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("keyup", onKeyUp)
+      window.removeEventListener("blur", onBlur)
+    }
+  }, [previousCut, effectiveMode, splitWipeActive])
+
+  useEffect(() => {
+    const nextVer = resolvedVersion?.version ?? null
+    if (
+      nextVer !== null &&
+      prevVersionRef.current !== null &&
+      nextVer > prevVersionRef.current
+    ) {
+      setJustUpdatedVersion(nextVer)
+      const timer = window.setTimeout(() => setJustUpdatedVersion(null), 4200)
+      prevVersionRef.current = nextVer
+      return () => window.clearTimeout(timer)
+    }
+    prevVersionRef.current = nextVer
+  }, [resolvedVersion?.version])
 
   useEffect(() => {
     if (!timelineExpanded) {
@@ -1067,6 +1451,116 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     transportRef.current?.play()
   }, [pendingTimelineNote, previewingRange, isPlaying, seek])
 
+  const effectiveAspect = mediaAspect ?? initialAspect
+  const isPortrait = effectiveAspect < 0.9
+  const showScriptColumn = semanticTimeline.hasTranscript || (storyboardLoading && !activeStoryboard)
+
+  const filmstrip = useVideoFilmstrip(
+    videoUrl,
+    semanticTimeline.scenes,
+    effectiveMode === "mp4" && Boolean(videoUrl),
+  )
+
+  const handleScrubHoverSeconds = useCallback(
+    (seconds: number | null) => {
+      setScrubHoverSeconds(seconds)
+      filmstrip.requestHoverFrame(seconds)
+    },
+    [filmstrip],
+  )
+
+  const collapsedScrubPeek = useMemo<TransportScrubPeek>(() => {
+    const scene =
+      scrubHoverSeconds !== null
+        ? semanticTimeline.scenes.find(
+            (s) => scrubHoverSeconds >= s.start && scrubHoverSeconds <= s.end,
+          )
+        : null
+    const snippet =
+      scrubHoverSeconds !== null
+        ? extractSnippetForRange(
+            semanticTimeline.words,
+            Math.max(0, scrubHoverSeconds - 0.6),
+            Math.min(effectiveDuration, scrubHoverSeconds + 1.0),
+            24,
+          )
+        : undefined
+    return {
+      thumb:
+        scrubHoverSeconds !== null
+          ? filmstrip.hoverThumb ?? filmstrip.getNearestThumb(scrubHoverSeconds)
+          : null,
+      sceneLabel: scene
+        ? scene.label || t("workbench.timeline.sceneFallback", { number: scene.number })
+        : null,
+      snippet: snippet ?? null,
+      isPortrait,
+      onHoverSecondsChange: handleScrubHoverSeconds,
+    }
+  }, [
+    scrubHoverSeconds,
+    semanticTimeline.scenes,
+    semanticTimeline.words,
+    effectiveDuration,
+    filmstrip,
+    isPortrait,
+    handleScrubHoverSeconds,
+    t,
+  ])
+
+  const timelineSeek = useCallback(
+    (seconds: number) => {
+      if (transportRef.current) transportRef.current.seek(seconds)
+      else seek(seconds)
+    },
+    [seek],
+  )
+  const timelinePlay = useCallback(() => transportRef.current?.play(), [])
+  const timelinePause = useCallback(() => transportRef.current?.pause(), [])
+
+  const directorPins = useMemo(
+    () =>
+      extractDirectorPins(composerDraft?.mentions ?? [], composerDraft?.text ?? "", {
+        outputId: outputId ?? resolvedOutput?.id ?? null,
+        versionId: versionId ?? null,
+        compositionId: composition?.composition_id ?? artifact.compositionId ?? null,
+        duration: effectiveDuration,
+      }),
+    [
+      composerDraft?.mentions,
+      composerDraft?.text,
+      outputId,
+      resolvedOutput?.id,
+      versionId,
+      composition?.composition_id,
+      artifact.compositionId,
+      effectiveDuration,
+    ],
+  )
+
+  useEffect(() => {
+    if (focusedPinKey && !directorPins.some((p) => p.key === focusedPinKey)) {
+      setFocusedPinKey(null)
+    }
+  }, [focusedPinKey, directorPins])
+
+  const handleFocusPin = useCallback(
+    (pin: DirectorPin) => {
+      setSplitWipeActive(false)
+      setHoldingAB(false)
+      setFocusedPinKey(pin.key)
+      timelineSeek(pin.startSeconds)
+    },
+    [timelineSeek],
+  )
+
+  // One unified 3-zone Studio Console across ALL desktop aspect ratios (9:16, 16:9, 1:1, 4:5):
+  // Top-Left Hero Reference Monitor (~64%, anchored so expand/collapse never jumps the video!)
+  // + Top-Right Full-Bleed Opus Clip Script (~36%, 308–412px; sole place text appears; auto-hides on pure-visual cuts)
+  // + Unified Full-Width 40px Studio Transport Spine (zero duplicate transport bar)
+  // + Bottom Full-Width Cinema Mastering Console (~256–288px full-film architectural visual feast).
+  const useStudioConsole = timelineExpanded && !isMobile
+
   const stage: MovieStageProps = {
     seekSeconds: seekTarget.seconds,
     seekNonce: seekTarget.nonce,
@@ -1074,21 +1568,24 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     annotateTourId: "workbench-annotate",
     timelineTourId: "workbench-timeline-expand",
     timelineExpanded,
+    hideTransport: useStudioConsole,
     onToggleTimeline: () => setTimelineExpanded(!timelineExpanded),
+    onMutedChange: setStageMuted,
+    onAnnotatingChange: setStageAnnotating,
+    scrubPeek: collapsedScrubPeek,
+    directorPins,
+    focusedPinKey,
+    onFocusPin: handleFocusPin,
     transportRef,
     onTimeChange: setCurrentTime,
     onDurationChange: setMediaDuration,
     onPlayingChange: setIsPlaying,
     onAspectChange: setMediaAspect,
+    onAudioLevels: setLiveAudioLevels,
     onCiteTime: handleCiteTime,
     onCiteRange: handleCiteRange,
   }
 
-  const effectiveAspect = mediaAspect ?? initialAspect
-  const isPortrait = effectiveAspect < 0.9
-  const isPortraitDesktop = !isMobile && isPortrait
-  const isLandscapeDesktop = !isMobile && !isPortrait
-  const showScriptColumn = semanticTimeline.hasTranscript || (storyboardLoading && !activeStoryboard)
   const expandedTourSteps = useMemo<TourStep[]>(
     () =>
       EXPANDED_TOUR_STEPS.filter(
@@ -1097,41 +1594,63 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         target: s.target,
         title: t(s.titleKey),
         description: t(s.descKey),
-        side: isMobile ? "top" : s.side,
+        side: !isMobile && s.target === '[data-tour="workbench-expanded-script"]' ? "left" : "top",
         align: s.align,
       })),
     [t, isMobile, showScriptColumn],
   )
-  const useVerticalSplit = timelineExpanded && isPortraitDesktop && showScriptColumn
-  const useLandscapeDeck = timelineExpanded && isLandscapeDesktop
 
-  // Portrait 9:16: comfortable right monitor (~40–44% width) beside full-height script + rhythm deck.
-  const portraitMonitorWidth = Math.round(
-    Math.max(300, Math.min(400, movieSize.width * 0.42)),
+  const monitorPad = 24
+  const minLowerDeckHeight = Math.max(228, Math.min(256, Math.round(movieSize.height * 0.31)))
+  const maxAutoLowerDeckHeight = Math.max(
+    minLowerDeckHeight,
+    Math.min(392, Math.round(movieSize.height * 0.48)),
   )
-  // Landscape 16:9: compact snug video monitor (~45% width, <40% of previous container area)
-  // so zero giant black void surrounds the picture, giving both the left Script and bottom Rhythm Deck room to breathe.
-  const landscapeMonitorWidth = Math.round(
-    Math.max(320, Math.min(480, movieSize.width * 0.45)),
+  const landscapeScriptWidth = Math.round(
+    Math.max(296, Math.min(372, movieSize.width * 0.32)),
   )
-  const idealLandscapeUpperHeight = showScriptColumn
-    ? (landscapeMonitorWidth - 24) / Math.max(1.0, effectiveAspect) + 76
-    : Math.min(movieSize.height * 0.56, (movieSize.width - 32) / Math.max(1.0, effectiveAspect) + 76)
+  const landscapeLeftWell = Math.max(
+    280,
+    movieSize.width - (showScriptColumn ? landscapeScriptWidth : 0),
+  )
+  // Hug width-constrained landscape frames (e.g. 16:9) vertically so zero dead matte bands sit above/below the video;
+  // hug height-constrained portrait frames (e.g. 9:16) horizontally so zero dead side wings steal space from the Script panel.
+  const aspectFittedUpperHeight = Math.round(
+    (landscapeLeftWell - monitorPad) / Math.max(0.4, effectiveAspect) + monitorPad,
+  )
+  const defaultUpperHeight = movieSize.height - minLowerDeckHeight
+  const minAutoUpperHeight = Math.max(240, movieSize.height - maxAutoLowerDeckHeight)
   const autoUpperHeight = Math.round(
     Math.max(
-      240,
-      Math.min(
-        Math.round(movieSize.height * 0.54),
-        Math.max(idealLandscapeUpperHeight + 56, Math.round(movieSize.height * 0.5)),
-      ),
+      minAutoUpperHeight,
+      Math.min(movieSize.height - 224, Math.min(defaultUpperHeight, aspectFittedUpperHeight)),
     ),
   )
   const activeUpperHeight =
     userUpperHeight != null
       ? Math.round(
-          Math.max(210, Math.min(Math.max(280, movieSize.height - 170), userUpperHeight)),
+          Math.max(220, Math.min(Math.max(260, movieSize.height - 220), userUpperHeight)),
         )
       : autoUpperHeight
+
+  const studioScriptWidth = useMemo(() => {
+    if (!showScriptColumn) return 0
+    if (effectiveAspect < 0.95) {
+      const fittedLeftWidth = Math.round(
+        Math.max(
+          252,
+          Math.min(
+            movieSize.width * 0.56,
+            (activeUpperHeight - monitorPad) * effectiveAspect + monitorPad + 4,
+          ),
+        ),
+      )
+      return Math.round(
+        Math.max(304, Math.min(movieSize.width - 252, movieSize.width - fittedLeftWidth)),
+      )
+    }
+    return landscapeScriptWidth
+  }, [showScriptColumn, effectiveAspect, activeUpperHeight, movieSize.width, landscapeScriptWidth])
 
   const handleUpperResizePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -1139,11 +1658,11 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       e.preventDefault()
       const startY = e.clientY
       const startHeight = activeUpperHeight
-      const maxH = Math.max(280, movieSize.height - 170)
+      const maxH = Math.max(280, movieSize.height - 220)
       setResizingUpper(true)
       const onMove = (ev: PointerEvent) => {
         setUserUpperHeight(
-          Math.round(Math.max(210, Math.min(maxH, startHeight + (ev.clientY - startY)))),
+          Math.round(Math.max(220, Math.min(maxH, startHeight + (ev.clientY - startY)))),
         )
       }
       const onUp = () => {
@@ -1186,6 +1705,12 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         isPlaying={isPlaying}
         initialAspect={initialAspect}
         cutMarkers={cutMarkers}
+        previousCut={previousCut}
+        currentVersionNumber={resolvedVersion?.version ?? null}
+        compareWarmed={compareWarmed}
+        compareActive={holdingAB}
+        splitWipeActive={splitWipeActive}
+        onExitSplitWipe={() => setSplitWipeActive(false)}
       />
     ) : resolvedVersion && composition ? (
       <LiveDraftMovieStage
@@ -1197,18 +1722,18 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       />
     ) : null
 
-  const timelineSeek = (seconds: number) => {
-    if (transportRef.current) transportRef.current.seek(seconds)
-    else seek(seconds)
-  }
-  const timelinePlay = () => transportRef.current?.play()
-  const timelinePause = () => transportRef.current?.pause()
-
   const timelineCommonProps = {
     data: semanticTimeline,
     loading: storyboardLoading && !activeStoryboard,
     currentSeconds: currentTime,
     playing: isPlaying,
+    liveAudioLevels: effectiveMode === "live" ? liveAudioLevels : null,
+    liveEditing: Boolean(liveActivity?.active),
+    sceneThumbs: filmstrip.sceneThumbs,
+    stripFrames: filmstrip.stripFrames,
+    hoverThumb: filmstrip.hoverThumb,
+    onHoverSecondsChange: filmstrip.requestHoverFrame,
+    isPortrait,
     onSeek: timelineSeek,
     onPlay: timelinePlay,
     onPause: timelinePause,
@@ -1217,21 +1742,61 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     selectedRange: selectedTimelineRange,
     onSelectedRangeChange: setSelectedTimelineRange,
     onOpenAnnotation: handleOpenTimelineAnnotation,
+    pins: directorPins,
+    focusedPinKey,
+    onFocusPin: handleFocusPin,
     tourId: "workbench-expanded-script",
     rhythmTourId: "workbench-expanded-rhythm",
     onClose: () => setTimelineExpanded(false),
   }
 
+  const resolutionSpec =
+    resolvedVersion?.width && resolvedVersion?.height
+      ? `${resolvedVersion.width}×${resolvedVersion.height}`
+      : null
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-subtle px-3.5 text-xs text-muted-foreground">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Leica / Teenage Engineering Reference Monitor Top Bar */}
+      <div className="relative flex h-9 shrink-0 items-center justify-between gap-2 border-b border-subtle px-3.5 text-xs text-muted-foreground">
+        {liveActivity?.active ? (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-px overflow-hidden">
+            <span className="wb-live-scan" />
+          </div>
+        ) : null}
+
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate">
-            {effectiveMode === "mp4"
-              ? t("workbench.player.outputMode")
-              : t("workbench.player.draftMode")}
+          {/* Live hardware status LED + Mode + Version */}
+          <span className="flex shrink-0 items-center gap-1.5 text-foreground">
+            <span
+              aria-hidden="true"
+              className={cn(
+                "size-1.5 shrink-0 rounded-full",
+                liveActivity?.active ? "bg-success animate-pulse motion-reduce:animate-none" : "bg-foreground opacity-75",
+              )}
+            />
+            <span className="font-medium">
+              {effectiveMode === "mp4"
+                ? t("workbench.player.outputMode")
+                : t("workbench.player.draftMode")}
+            </span>
           </span>
-          {effectiveMode === "mp4" && hasNewerDraft && head ? (
+
+          {liveActivity?.active ? (
+            <span
+              data-slot="workbench-live-activity"
+              className="flex min-w-0 items-center gap-1.5 rounded-sm border border-subtle bg-muted px-2 py-0.5 text-xs text-foreground"
+            >
+              <span className="truncate">{liveActivity.label}</span>
+            </span>
+          ) : justUpdatedVersion !== null ? (
+            <span
+              data-slot="workbench-updated-badge"
+              className="wb-micro-badge shrink-0 rounded-sm bg-foreground px-1.5 py-0.5 text-background"
+            >
+              {t("workbench.monitor.updatedToVersion", { version: justUpdatedVersion })}
+            </span>
+          ) : effectiveMode === "mp4" && hasNewerDraft && head ? (
             <>
               <span aria-hidden="true" className="text-muted-foreground/40">·</span>
               <span className="truncate">{t("workbench.player.newerDraftAvailable")}</span>
@@ -1252,11 +1817,88 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                 {t("workbench.player.switchToDraft")}
               </button>
             </>
-          ) : null}
+          ) : (
+            <div className="wb-meta-num hidden min-w-0 items-center gap-2 text-muted-foreground opacity-75 xl:flex">
+              {resolutionSpec ? <span>{resolutionSpec}</span> : null}
+              {resolutionSpec && semanticTimeline.bpm ? (
+                <span aria-hidden="true" className="opacity-45">·</span>
+              ) : null}
+              {semanticTimeline.bpm ? <span>{semanticTimeline.bpm} BPM</span> : null}
+            </div>
+          )}
         </div>
 
         {videoUrl || versionId ? (
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {effectiveMode === "mp4" && previousCut ? (
+              <div
+                data-slot="ab-compare-control"
+                onPointerEnter={() => setCompareWarmed(true)}
+                onFocus={() => setCompareWarmed(true)}
+                className="flex h-6 shrink-0 items-center overflow-hidden rounded-sm border border-subtle bg-muted select-none"
+              >
+                <button
+                  type="button"
+                  data-slot="ab-hold-button"
+                  title={t("workbench.monitor.compareHoldHint")}
+                  onPointerDown={(e) => {
+                    if (e.pointerType === "mouse" && e.button !== 0) return
+                    e.currentTarget.setPointerCapture?.(e.pointerId)
+                    setCompareWarmed(true)
+                    setHoldingAB(true)
+                  }}
+                  onPointerUp={(e) => {
+                    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId)
+                    }
+                    setHoldingAB(false)
+                  }}
+                  onPointerCancel={() => setHoldingAB(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === " " || e.key === "Enter") {
+                      e.preventDefault()
+                      setHoldingAB(true)
+                    }
+                  }}
+                  onKeyUp={(e) => {
+                    if (e.key === " " || e.key === "Enter") setHoldingAB(false)
+                  }}
+                  onBlur={() => setHoldingAB(false)}
+                  className={cn(
+                    "flex h-full cursor-pointer items-center gap-1.5 px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    holdingAB
+                      ? "bg-foreground text-background"
+                      : "text-foreground hover:bg-accent",
+                  )}
+                >
+                  <span>
+                    {previousCut.versionNumber != null
+                      ? t("workbench.monitor.compareHoldVersion", { version: previousCut.versionNumber })
+                      : t("workbench.monitor.compareHoldGeneric")}
+                  </span>
+                  <kbd className="wb-micro-badge hidden opacity-60 sm:inline">B</kbd>
+                </button>
+                <span aria-hidden="true" className="h-3.5 w-px bg-border-subtle" />
+                <button
+                  type="button"
+                  data-slot="ab-wipe-toggle"
+                  aria-pressed={splitWipeActive}
+                  title={t("workbench.monitor.compareSplitHint")}
+                  onClick={() => {
+                    setCompareWarmed(true)
+                    setSplitWipeActive((v) => !v)
+                  }}
+                  className={cn(
+                    "flex h-full cursor-pointer items-center px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    splitWipeActive
+                      ? "bg-foreground text-background"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  {t("workbench.monitor.compareSplitToggle")}
+                </button>
+              </div>
+            ) : null}
             {versionId ? (
               <PublishTemplateAction
                 compositionVersionId={versionId}
@@ -1298,52 +1940,48 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
 
       <div
         ref={movieBodyRef}
-        data-movie-layout={
-          useVerticalSplit ? "vertical-split" : useLandscapeDeck ? "landscape-deck" : "stacked"
-        }
-        className={cn(
-          "flex min-h-0 flex-1 overflow-hidden",
-          useVerticalSplit ? "flex-row" : "flex-col",
-        )}
+        data-movie-layout={useStudioConsole ? "studio-console" : "stacked"}
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
         <motion.div
           animate={
-            useVerticalSplit
-              ? { height: "100%", width: portraitMonitorWidth }
-              : useLandscapeDeck
-                ? { width: "100%", height: activeUpperHeight }
-                : timelineExpanded && isMobile
-                  ? { width: "100%", height: "42%" }
-                  : { width: "100%", height: "auto" }
+            useStudioConsole
+              ? { width: "100%", height: activeUpperHeight }
+              : timelineExpanded && isMobile
+                ? { width: "100%", height: "42%" }
+                : { width: "100%", height: "auto" }
           }
           transition={
             resizingUpper || prefersReducedMotion
               ? { duration: 0 }
               : { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
           }
-          style={resizingUpper && useLandscapeDeck ? { height: activeUpperHeight } : undefined}
+          style={resizingUpper && useStudioConsole ? { height: activeUpperHeight } : undefined}
           className={cn(
             "flex min-h-0 flex-row overflow-hidden",
-            useVerticalSplit
-              ? "order-2 shrink-0 border-l border-subtle"
-              : useLandscapeDeck || (timelineExpanded && isMobile)
-                ? "shrink-0"
-                : "min-h-0 flex-1",
+            useStudioConsole || (timelineExpanded && isMobile)
+              ? "shrink-0"
+              : "min-h-0 flex-1",
           )}
         >
+          {/* Hero Reference Monitor stays anchored on the left (68% expanded / 100% collapsed — zero jump!) */}
+          <div className="order-1 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {movieStageNode}
+          </div>
+
           <AnimatePresence initial={false}>
-            {useLandscapeDeck && showScriptColumn ? (
+            {useStudioConsole && showScriptColumn ? (
               <motion.aside
-                key="landscape-human-script"
-                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, x: -12 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -12 }}
+                key="studio-human-script"
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, width: 0 }}
+                animate={{ opacity: 1, width: studioScriptWidth }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, width: 0 }}
                 transition={
-                  prefersReducedMotion
+                  resizingUpper || prefersReducedMotion
                     ? { duration: 0 }
                     : { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
                 }
-                className="order-1 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-r border-subtle"
+                className="order-2 flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-subtle"
               >
                 <HumanScriptPanel
                   data={semanticTimeline}
@@ -1352,42 +1990,23 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                   playing={isPlaying}
                   selectedRange={selectedTimelineRange}
                   onSelectedRangeChange={setSelectedTimelineRange}
+                  onHoverSpanChange={setHoveredScriptSpan}
                   onSeek={timelineSeek}
                   onPause={timelinePause}
                   onOpenAnnotation={handleOpenTimelineAnnotation}
+                  pins={directorPins}
+                  focusedPinKey={focusedPinKey}
+                  onFocusPin={handleFocusPin}
                   tourId="workbench-expanded-script"
                 />
               </motion.aside>
             ) : null}
           </AnimatePresence>
-
-          <motion.div
-            animate={{
-              width: useLandscapeDeck && showScriptColumn ? landscapeMonitorWidth : "100%",
-            }}
-            transition={
-              prefersReducedMotion
-                ? { duration: 0 }
-                : { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
-            }
-            className={cn(
-              "order-2 flex min-h-0 flex-col overflow-hidden",
-              useLandscapeDeck && showScriptColumn ? "shrink-0" : "min-w-0 flex-1",
-            )}
-          >
-            {movieStageNode}
-          </motion.div>
         </motion.div>
 
         <AnimatePresence initial={false}>
           {timelineExpanded ? (
-            useVerticalSplit ? (
-              <SemanticTimelineDrawer
-                key="portrait-script-console"
-                {...timelineCommonProps}
-                layout="vertical-split"
-              />
-            ) : isMobile ? (
+            isMobile ? (
               <SemanticTimelineDrawer
                 key="mobile-script-console"
                 {...timelineCommonProps}
@@ -1395,7 +2014,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
               />
             ) : (
               <motion.div
-                key="desktop-rhythm-strip"
+                key="desktop-cinema-deck"
                 initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
@@ -1410,23 +2029,72 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                   data={semanticTimeline}
                   loading={storyboardLoading && !activeStoryboard}
                   currentSeconds={currentTime}
+                  playing={isPlaying}
+                  liveAudioLevels={effectiveMode === "live" ? liveAudioLevels : null}
+                  liveEditing={Boolean(liveActivity?.active)}
+                  sceneThumbs={filmstrip.sceneThumbs}
+                  stripFrames={filmstrip.stripFrames}
+                  hoverThumb={filmstrip.hoverThumb}
+                  onHoverSecondsChange={filmstrip.requestHoverFrame}
+                  isPortrait={isPortrait}
                   selectedRange={selectedTimelineRange}
                   onSelectedRangeChange={setSelectedTimelineRange}
+                  highlightedSpan={hoveredScriptSpan}
                   onSeek={timelineSeek}
                   onPause={timelinePause}
                   onOpenAnnotation={handleOpenTimelineAnnotation}
+                  pins={directorPins}
+                  focusedPinKey={focusedPinKey}
+                  onFocusPin={handleFocusPin}
+                  allowRangeDrag={!showScriptColumn}
                   stretch
-                  onResizePointerDown={
-                    useLandscapeDeck ? handleUpperResizePointerDown : undefined
-                  }
+                  transportSpine={{
+                    playLabel: t(
+                      effectiveMode === "mp4"
+                        ? "workbench.player.play"
+                        : "workbench.player.live.play",
+                    ),
+                    pauseLabel: t(
+                      effectiveMode === "mp4"
+                        ? "workbench.player.pause"
+                        : "workbench.player.live.pause",
+                    ),
+                    playDisabled: effectiveMode === "live" && !liveReady,
+                    onTogglePlay: () => transportRef.current?.togglePlay?.(),
+                    onCiteTime: handleCiteTime,
+                    muted: stageMuted,
+                    onToggleMute: () => transportRef.current?.toggleMute?.(),
+                    annotating: stageAnnotating,
+                    annotateDisabled: effectiveMode === "live" && !liveReady,
+                    annotateTourId: "workbench-annotate",
+                    onToggleAnnotate: () => transportRef.current?.toggleAnnotate?.(),
+                    timelineTourId: "workbench-timeline-expand",
+                    onToggleTimeline: () => setTimelineExpanded(!timelineExpanded),
+                  }}
+                  onResizePointerDown={handleUpperResizePointerDown}
                   tourId="workbench-expanded-rhythm"
-                  onClose={() => setTimelineExpanded(false)}
                 />
               </motion.div>
             )
           ) : null}
         </AnimatePresence>
       </div>
+
+      {/* Quiet monochrome Director Pin Stack dock (visible ONLY when Composer holds pins for this cut) */}
+      <DirectorPinTray
+        pins={directorPins}
+        focusedPinKey={focusedPinKey}
+        busy={Boolean(liveActivity?.active)}
+        canSubmit={Boolean(submitComposer || sendChatMessage)}
+        onSelectPin={handleFocusPin}
+        onRemovePin={removeComposerMention}
+        onSubmitAll={() => {
+          const submitted = submitComposer?.()
+          if (!submitted && sendChatMessage && composerDraft?.text.trim()) {
+            sendChatMessage(composerDraft.text.trim(), composerDraft.mentions)
+          }
+        }}
+      />
 
       {/* Single unified floating Note Popover shared across Human Script & Rhythm X-Ray Strip */}
       {pendingTimelineNote ? (

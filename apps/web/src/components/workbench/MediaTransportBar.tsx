@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, type CSSProperties } from "react"
+import { useEffect, useRef, useState, type CSSProperties } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button-clean"
@@ -26,6 +26,14 @@ export function formatCitationTimestamp(seconds: number): string {
   return formatMediaTimeMs(Math.max(0, seconds) * 1000)
     .replace(/^0/, "")
     .replace(/\.?0+$/, "")
+}
+
+export interface TransportScrubPeek {
+  thumb?: string | null
+  sceneLabel?: string | null
+  snippet?: string | null
+  isPortrait?: boolean
+  onHoverSecondsChange?: (seconds: number | null) => void
 }
 
 export interface MediaTransportBarProps {
@@ -59,6 +67,8 @@ export interface MediaTransportBarProps {
   onToggleAnnotate?: () => void
   muted?: boolean
   onToggleMute?: () => void
+  /** Optional live frame-scrub peek telemetry shown on desktop hover over the collapsed scrubber. */
+  scrubPeek?: TransportScrubPeek
   /** Set to "muted" when hosted inside a `bg-muted` well so nested surfaces invert to `bg-card`. */
   surface?: "card" | "muted"
   className?: string
@@ -93,6 +103,7 @@ export function MediaTransportBar({
   onToggleAnnotate,
   muted,
   onToggleMute,
+  scrubPeek,
   surface = "card",
   className,
 }: MediaTransportBarProps) {
@@ -100,10 +111,13 @@ export function MediaTransportBar({
   const isMobile = useIsMobile()
   const prefersReducedMotion = Boolean(useReducedMotion())
   const [rangeAnchor, setRangeAnchor] = useState<number | null>(null)
+  const [hoverScrub, setHoverScrub] = useState<{ seconds: number; x: number; width: number } | null>(null)
+  const scrubberWrapRef = useRef<HTMLDivElement>(null)
   const hideInlineScrubber = timelineExpanded && !isMobile
 
   useEffect(() => {
     setRangeAnchor(null)
+    setHoverScrub(null)
   }, [resetKey])
 
   useEffect(() => {
@@ -164,7 +178,7 @@ export function MediaTransportBar({
           )}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 font-mono text-xs tabular-nums text-foreground">
+            <span className="shrink-0 text-xs tabular-nums text-foreground">
               {hasRangeSpan
                 ? formatTimeRange(rangeStart, rangeEnd)
                 : formatCitationTimestamp(rangeStart)}
@@ -199,7 +213,7 @@ export function MediaTransportBar({
           onClick={onTogglePlay}
         />
 
-        <div className="flex shrink-0 items-center font-mono text-xs tabular-nums text-muted-foreground">
+        <div className="flex shrink-0 items-center text-xs tabular-nums text-muted-foreground">
           {onCiteTime ? (
             <button
               type="button"
@@ -256,18 +270,76 @@ export function MediaTransportBar({
                   />
                 ) : null}
 
-                <input
-                  aria-label={sliderAriaLabel}
-                  type="range"
-                  min={sliderMin}
-                  max={sliderMax}
-                  step={sliderStep}
-                  value={sliderValue}
-                  disabled={sliderDisabled}
-                  onChange={(event) => onSliderChange(event.currentTarget.valueAsNumber)}
-                  style={{ "--played": `${playedRatio * 100}%` } as CSSProperties}
-                  className="wb-seek relative z-10 min-w-0 flex-1"
-                />
+                <div
+                  ref={scrubberWrapRef}
+                  onPointerMove={(e) => {
+                    if (e.pointerType !== "mouse" || sliderDisabled || durationSeconds <= 0) return
+                    const rect = e.currentTarget.getBoundingClientRect()
+                    if (rect.width <= 0) return
+                    const relX = Math.max(0, Math.min(rect.width, e.clientX - rect.left))
+                    const sec = (relX / rect.width) * durationSeconds
+                    setHoverScrub({ seconds: sec, x: relX, width: rect.width })
+                    scrubPeek?.onHoverSecondsChange?.(sec)
+                  }}
+                  onPointerLeave={() => {
+                    setHoverScrub(null)
+                    scrubPeek?.onHoverSecondsChange?.(null)
+                  }}
+                  className="relative flex min-w-0 flex-1 items-center"
+                >
+                  {!isMobile && hoverScrub && durationSeconds > 0 ? (
+                    <div
+                      aria-hidden="true"
+                      data-slot="scrubber-hover-peek"
+                      style={{
+                        left: `${Math.max(
+                          0,
+                          Math.min(
+                            Math.max(0, hoverScrub.width - (scrubPeek?.isPortrait ? 124 : 168)),
+                            hoverScrub.x - (scrubPeek?.isPortrait ? 62 : 84),
+                          ),
+                        )}px`,
+                        width: `${scrubPeek?.isPortrait ? 124 : 168}px`,
+                      }}
+                      className="overlay-surface pointer-events-none absolute bottom-full z-40 mb-2.5 overflow-hidden rounded-lg border border-subtle shadow-floating"
+                    >
+                      {scrubPeek?.thumb ? (
+                        <div className={cn("relative w-full overflow-hidden bg-black", scrubPeek.isPortrait ? "h-28" : "aspect-video")}>
+                          <img src={scrubPeek.thumb} alt="" className="h-full w-full object-contain" />
+                          <span className="wb-micro-badge absolute top-1 left-1 rounded-sm bg-foreground px-1.5 py-0.5 text-background">
+                            {formatCitationTimestamp(hoverScrub.seconds)}
+                          </span>
+                        </div>
+                      ) : null}
+                      <div className="space-y-0.5 px-2 py-1 text-xs">
+                        {!scrubPeek?.thumb ? (
+                          <div className="font-medium tabular-nums text-foreground">
+                            {formatCitationTimestamp(hoverScrub.seconds)}
+                          </div>
+                        ) : null}
+                        {scrubPeek?.sceneLabel ? (
+                          <div className="truncate font-medium text-foreground">{scrubPeek.sceneLabel}</div>
+                        ) : null}
+                        {scrubPeek?.snippet ? (
+                          <div className="truncate text-muted-foreground">「{scrubPeek.snippet}」</div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <input
+                    aria-label={sliderAriaLabel}
+                    type="range"
+                    min={sliderMin}
+                    max={sliderMax}
+                    step={sliderStep}
+                    value={sliderValue}
+                    disabled={sliderDisabled}
+                    onChange={(event) => onSliderChange(event.currentTarget.valueAsNumber)}
+                    style={{ "--played": `${playedRatio * 100}%` } as CSSProperties}
+                    className="wb-seek relative z-10 min-w-0 flex-1"
+                  />
+                </div>
               </motion.div>
             ) : null}
           </AnimatePresence>
