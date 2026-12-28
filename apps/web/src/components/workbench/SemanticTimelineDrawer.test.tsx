@@ -240,10 +240,12 @@ describe("Dual-Plane Director's Score (Bipolar Horizon + Live Choreography Lens 
       />,
     )
 
-    // Pinned Live Choreography Lens shows untruncated beat rationale, sub-beats, soundscape, and Visual Look swatch anchor.
+    // Pinned Live Choreography Lens shows clean Act title + untruncated rationale + Visual Look swatch anchor
+    // without duplicating spine tension/sound or rendering noisy raw sub-beat buttons.
     expect(container.querySelector('[data-slot="live-choreography-lens"]')).toBeTruthy()
     expect(container.querySelector('[data-slot="lens-rationale"]')?.textContent).toContain("左侧曲线弹簧弹入")
-    expect(container.querySelector('[data-slot="lens-emotion-energy"]')?.textContent).toBe("9/10")
+    expect(container.querySelector('[data-slot="lens-emotion-energy"]')).toBeNull()
+    expect(container.querySelector('[data-slot="lens-sub-beat-chip"]')).toBeNull()
     const lookAnchor = container.querySelector<HTMLButtonElement>('[data-slot="lens-visual-look-anchor"]')
     expect(lookAnchor?.textContent).toContain("孔版蓝图拼贴")
 
@@ -285,21 +287,6 @@ describe("Dual-Plane Director's Score (Bipolar Horizon + Live Choreography Lens 
     // Exact touching word boundaries never slip backward.
     expect(findActiveWordIndex(timeline.words, 2.1)).toBe(1)
     expect(findActiveWordIndex(timeline.words, 2.7)).toBe(2)
-
-    // 1-click on a Live Choreography Lens sub-beat chip seeks & opens unified RegionNotePopover directly!
-    const subBeatChip = container.querySelector<HTMLButtonElement>('[data-slot="lens-sub-beat-chip"]')
-    expect(subBeatChip?.textContent).toContain("多巴胺曲线弹簧弹入")
-    fireEvent.click(subBeatChip!)
-    const noteInput = screen.getByLabelText("workbench.timeline.notePlaceholder")
-    fireEvent.change(noteInput, { target: { value: "等我说完越喝越渴再弹出来" } })
-    fireEvent.keyDown(noteInput, { key: "Enter" })
-    expect(onCiteTarget).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "sub_beat",
-        displayLabel: "多巴胺曲线弹簧弹入",
-      }),
-      "等我说完越喝越渴再弹出来",
-    )
 
     // 1-click on the Visual Look swatch anchor opens unified RegionNotePopover targeting the film's visual world!
     fireEvent.click(lookAnchor!)

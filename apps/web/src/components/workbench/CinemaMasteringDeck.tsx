@@ -882,10 +882,10 @@ export function RhythmXRayStrip({
                 ) : null}
               </div>
 
-              {duration > 0 && upperCurve.length >= 2 && railWidth >= 680 ? (
+              {duration > 0 && upperCurve.length >= 2 && railWidth >= 460 ? (
                 <div
                   data-slot="spine-signal-breakdown"
-                  className="flex shrink-0 items-center gap-2.5 pr-1 text-xs tabular-nums text-muted-foreground"
+                  className="flex shrink-0 items-center gap-2.5 border-r border-subtle pr-3 text-xs tabular-nums text-muted-foreground"
                 >
                   <span>
                     {t("workbench.timeline.sigStory")}{" "}
@@ -917,12 +917,6 @@ export function RhythmXRayStrip({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {data.bpm ? (
-              <span className="wb-meta-num hidden text-muted-foreground opacity-70 md:inline">
-                {data.bpm} BPM
-              </span>
-            ) : null}
-
             {transportSpine?.showBeatSheetButton && transportSpine.onShowBeatSheet ? (
               <Tooltip content={t("workbench.timeline.visualBeatsTitle")} side="top" delay={250}>
                 <Button

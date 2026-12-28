@@ -13,7 +13,6 @@ import {
   Sparkles,
   X,
 } from "@/components/ui/icons"
-import { formatTimeRange } from "@/lib/mediaRegionSelection"
 import {
   isMeaningfulMusicRole,
   sampleMomentTelemetry,
@@ -87,42 +86,19 @@ function isDuplicateOfBeatTitle(subBeatLabel: string, beatTitle: string): boolea
 function isGranularSubBeat(sb: TimelineSubBeat, beat: TimelineDirectorBeat): boolean {
   if (sb.id.startsWith("syn:")) return false
   const label = (sb.label || "").trim()
-  if (/^(?:act|scene)\s*\d+/i.test(label) || /^第\s*\d+\s*[幕场]/.test(label)) return false
+  if (
+    /^(?:act|scene)\s*(?:\d+|[ivx]+)\b/i.test(label) ||
+    /^第\s*\d+\s*[幕场]/.test(label) ||
+    /\d+\.\d+s\.\.\d+\.\d+s/.test(label) ||
+    /\btiming\s*\(/i.test(label)
+  ) {
+    return false
+  }
   const beatSpan = Math.max(0, beat.end - beat.start)
   const sbSpan = Math.max(0, sb.endSeconds - sb.atSeconds)
   if (beatSpan > 0.5 && sbSpan >= beatSpan * 0.8) return false
   if (label && beat.title && isDuplicateOfBeatTitle(label, beat.title)) return false
   return true
-}
-
-function deriveStoryRoleKey(
-  beat: TimelineDirectorBeat | null,
-  allBeats: TimelineDirectorBeat[],
-  tensionScore: number,
-  inVacuum: boolean,
-  duration: number,
-  curveAnchors: SemanticTimelineData["curveAnchors"],
-): string | null {
-  if (!beat) return null
-  if (beat.storyRole) return beat.storyRole
-  if (inVacuum) return "breath"
-  const peakAnchor = curveAnchors.find((a) => a.kind === "peak")
-  if (
-    peakAnchor &&
-    peakAnchor.atSeconds >= beat.start - 0.1 &&
-    peakAnchor.atSeconds <= beat.end + 0.1
-  ) {
-    return "climax"
-  }
-  const idx = allBeats.findIndex((b) => b.sceneId === beat.sceneId)
-  if (idx === 0) return tensionScore >= 6.2 ? "hook" : "setup"
-  if (allBeats.length >= 2 && idx === allBeats.length - 1) {
-    return tensionScore >= 7.2 ? "payoff" : "outro"
-  }
-  if (tensionScore >= 7.5) return "climax"
-  if (tensionScore >= 5.8) return idx === allBeats.length - 2 ? "turn" : "tension"
-  if (duration > 0 && beat.start / duration >= 0.78) return "outro"
-  return "setup"
 }
 
 export interface LiveChoreographyLensProps {
@@ -165,33 +141,6 @@ export function LiveChoreographyLens({
     () => sampleMomentTelemetry(data, inspectSeconds),
     [data, inspectSeconds],
   )
-
-  const derivedRoleKey = useMemo(
-    () =>
-      deriveStoryRoleKey(
-        activeBeat,
-        data.directorBeats,
-        telemetry.tensionScore,
-        telemetry.inVacuum,
-        data.duration,
-        data.curveAnchors,
-      ),
-    [
-      activeBeat,
-      data.directorBeats,
-      telemetry.tensionScore,
-      telemetry.inVacuum,
-      data.duration,
-      data.curveAnchors,
-    ],
-  )
-
-  const storyRoleLabel = derivedRoleKey
-    ? t(`workbench.timeline.storyRoles.${derivedRoleKey}`, { defaultValue: derivedRoleKey })
-    : null
-
-  const beatTensionScore =
-    activeBeat?.emotionEnergy != null ? activeBeat.emotionEnergy : telemetry.tensionScore
 
   const stemShiftKey = activeBeat?.stemShift ?? telemetry.activeAct?.stemShift ?? null
   const soundShiftLabel = useMemo(() => {
@@ -374,7 +323,7 @@ export function LiveChoreographyLens({
         className,
       )}
     >
-      {/* Row 1: Story Beat Identity + Role/Energy + Optional Visual Look Swatch Anchor */}
+      {/* Row 1: Story Beat Identity + Optional Visual Look Swatch Anchor (Tension & Audio live on Spine/Mix Dock — zero duplication) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {activeBeat ? (
@@ -388,27 +337,6 @@ export function LiveChoreographyLens({
                 ? t("workbench.timeline.sceneFallback", { number: activeBeat.number })
                 : t("workbench.timeline.lensTitle"))}
           </span>
-          {storyRoleLabel ? (
-            <span className="wb-micro-badge shrink-0 rounded-xs border border-subtle bg-card px-1.5 py-0.5 text-muted-foreground">
-              {storyRoleLabel}
-            </span>
-          ) : null}
-          {activeBeat && data.energyCurve.length > 0 ? (
-            <span
-              data-slot="lens-emotion-energy"
-              className="wb-micro-badge shrink-0 font-medium tabular-nums text-warning"
-            >
-              {Number.isInteger(beatTensionScore) ? beatTensionScore : beatTensionScore.toFixed(1)}/10
-            </span>
-          ) : null}
-          {soundShiftLabel ? (
-            <span
-              data-slot="lens-sound-cue"
-              className="wb-micro-badge hidden shrink-0 text-muted-foreground opacity-75 sm:inline"
-            >
-              · {soundShiftLabel}
-            </span>
-          ) : null}
         </div>
 
         {data.visualLook && lookTitle ? (
@@ -455,36 +383,6 @@ export function LiveChoreographyLens({
         >
           {activeBeat.rationale}
         </p>
-      ) : null}
-
-      {/* Row 3: Shown ONLY when genuine authored granular sub-beats exist (zero duplicate Act buttons or redundant sound buttons) */}
-      {visibleSubBeats.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1 pt-0.5">
-          {visibleSubBeats.map((sb) => {
-            const isNow =
-              inspectSeconds >= sb.atSeconds - 0.05 && inspectSeconds <= sb.endSeconds + 0.05
-            const label = formatSubBeatLabel(sb)
-            return (
-              <button
-                key={sb.id}
-                type="button"
-                data-slot="lens-sub-beat-chip"
-                data-active={isNow ? "true" : "false"}
-                title={`${label} (${formatTimeRange(sb.atSeconds, sb.endSeconds)}) · ${t("workbench.timeline.lensChipHint")}`}
-                onClick={(e) => handleSubBeatClick(sb, e.currentTarget)}
-                className={cn(
-                  "flex max-w-full cursor-pointer items-center gap-1 rounded-sm border px-1.5 py-0.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                  isNow
-                    ? "border-strong bg-muted text-foreground"
-                    : "border-subtle bg-card text-muted-foreground hover:border-strong hover:text-foreground",
-                )}
-              >
-                <SubBeatGlyph kind={sb.kind} className="size-3 shrink-0 opacity-75" />
-                <span className="max-w-44 truncate">{label}</span>
-              </button>
-            )
-          })}
-        </div>
       ) : null}
     </div>
   )
