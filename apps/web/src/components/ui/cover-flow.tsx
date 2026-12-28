@@ -207,7 +207,7 @@ export function CoverFlow({
     const updateScale = () => {
       const width = el.clientWidth
       if (!width) return
-      const next = Math.min(1, Math.max(0.45, (width * effectiveMaxWidthRatio) / itemWidth))
+      const next = Math.min(1, Math.max(0.32, (width * effectiveMaxWidthRatio) / itemWidth))
       setScale(prev => (Math.abs(prev - next) < 0.005 ? prev : next))
     }
     updateScale()
@@ -483,9 +483,12 @@ const css = /* css */ `
   --ui-cf-focus: rgba(23, 23, 23, 0.25);
   --ui-cf-ease: cubic-bezier(0.22, 1, 0.36, 1);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   width: 100%;
+  max-width: 100%;
   min-width: 0;
+  overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -618,8 +621,11 @@ const css = /* css */ `
   position: relative;
   z-index: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
   margin-top: calc(var(--ui-cf-h) * -0.05);
 }
 .ui-cf:not([data-reflection]) .ui-cf__footer { margin-top: 10px; }
@@ -627,9 +633,11 @@ const css = /* css */ `
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  gap: 10px;
   width: 100%;
+  min-width: 0;
   min-height: 36px;
+  overflow: hidden;
 }
 .ui-cf__counter {
   color: var(--ui-cf-muted);
@@ -669,11 +677,13 @@ const css = /* css */ `
 
 .ui-cf__caption {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: min(380px, 70%);
+  max-width: min(380px, calc(100% - 76px));
   text-align: center;
 }
-.ui-cf__caption-in { animation: ui-cf-in 380ms var(--ui-cf-ease) both; }
+.ui-cf__caption-in { min-width: 0; overflow: hidden; animation: ui-cf-in 380ms var(--ui-cf-ease) both; }
 .ui-cf__caption-in[data-dir="prev"] { animation-name: ui-cf-in-prev; }
 .ui-cf__title {
   color: var(--ui-cf-ink);

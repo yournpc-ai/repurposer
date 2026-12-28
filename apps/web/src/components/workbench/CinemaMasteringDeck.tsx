@@ -801,9 +801,9 @@ export function RhythmXRayStrip({
       {!compact ? (
         <div
           data-slot={transportSpine ? "studio-transport-spine" : "mastering-header"}
-          className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-subtle bg-background px-3.5 text-xs text-muted-foreground"
+          className="flex h-9 shrink-0 items-center justify-between gap-3 overflow-hidden border-b border-subtle bg-background px-3.5 text-xs text-muted-foreground"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
             {transportSpine ? (
               <div className="flex w-7 shrink-0 items-center">
                 <Tooltip
@@ -882,10 +882,10 @@ export function RhythmXRayStrip({
                 ) : null}
               </div>
 
-              {duration > 0 && upperCurve.length >= 2 ? (
+              {duration > 0 && upperCurve.length >= 2 && railWidth >= 680 ? (
                 <div
                   data-slot="spine-signal-breakdown"
-                  className="hidden shrink-0 items-center gap-2.5 pr-1 text-xs tabular-nums text-muted-foreground lg:flex"
+                  className="flex shrink-0 items-center gap-2.5 pr-1 text-xs tabular-nums text-muted-foreground"
                 >
                   <span>
                     {t("workbench.timeline.sigStory")}{" "}

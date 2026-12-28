@@ -551,7 +551,7 @@ export function VisualBeatSheetPanel({
 
       <div
         onPointerLeave={() => onHoverSpanChange?.(null)}
-        className="wb-script-scroll flex-1 overflow-y-auto thin-scroll"
+        className="wb-script-scroll min-h-0 flex-1 overflow-y-auto pb-10 thin-scroll"
       >
         {data.directorBeats.map((beat) => {
           const isActive =

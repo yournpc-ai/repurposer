@@ -247,7 +247,7 @@ function StyleFrameDeck({ frames, surface, projectId }: {
   return (
     <figure
       ref={figureRef}
-      className="my-4 min-w-0"
+      className="my-4 w-full max-w-full min-w-0 overflow-hidden"
       data-style-frame={surface}
       data-style-frame-deck="true"
     >

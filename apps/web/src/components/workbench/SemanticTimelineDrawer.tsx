@@ -665,8 +665,8 @@ export function HumanScriptPanel({
           }}
           data-slot="script-continuous-canvas"
           className={cn(
-            "wb-script-scroll flex-1 overflow-y-auto thin-scroll",
-            embedded ? "px-3.5 pt-2 pb-4" : "px-4 pt-2.5 pb-5",
+            "wb-script-scroll min-h-0 flex-1 overflow-y-auto thin-scroll",
+            embedded ? "px-3.5 pt-2 pb-10" : "px-4 pt-2.5 pb-12",
           )}
         >
           {data.words.length > 0 ? (

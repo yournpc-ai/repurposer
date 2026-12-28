@@ -859,11 +859,11 @@ function Mp4MovieStage({
                 }}
               />
             ) : null}
+            <AnnotateHintPill
+              visible={!monitorHovered && !region && !draggingRegion && !abVisible}
+              label={t("chat.outputViewer.annotateHint")}
+            />
           </div>
-          <AnnotateHintPill
-            visible={!monitorHovered && !region && !draggingRegion && !abVisible}
-            label={t("chat.outputViewer.annotateHint")}
-          />
         </div>
       </div>
 
