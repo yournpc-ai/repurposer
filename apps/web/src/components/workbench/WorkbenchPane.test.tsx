@@ -1750,8 +1750,9 @@ describe("HTML version previews", () => {
     // Zero idle bandwidth/DOM overhead: sibling previous-cut video stays unmounted until hovered or triggered.
     expect(container.querySelectorAll("video")).toHaveLength(1)
 
-    // Hold button removed in favor of a single clean Compare split toggle + silent B-key shortcut.
+    // Header stays completely clutter-free: no permanent Hold vN or Compare vN buttons.
     expect(container.querySelector('[data-slot="ab-hold-button"]')).toBeNull()
+    expect(container.querySelector('[data-slot="ab-wipe-toggle"]')).toBeNull()
 
     // Holding keyboard 'B' outside inputs activates A/B without remounting main <video>; typing 'b' inside an <input> does NOT!
     const input = screen.getByLabelText("typing-box")
@@ -1773,21 +1774,6 @@ describe("HTML version previews", () => {
     expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeNull()
     expect(mainVideo.muted).toBe(false)
     expect(prevVideo.muted).toBe(true)
-
-    // Toggle Split-Screen Wipe -> shows interactive divider slider & updates clip-path via keyboard arrows.
-    const splitBtn = container.querySelector<HTMLButtonElement>('[data-slot="ab-wipe-toggle"]')!
-    fireEvent.click(splitBtn)
-    expect(container.querySelector('[data-slot="ab-wipe-overlay"]')).toBeTruthy()
-    const slider = screen.getByRole("slider", { name: "workbench.monitor.compareWipeHandle" })
-    expect(slider.getAttribute("aria-valuenow")).toBe("50")
-    fireEvent.keyDown(slider, { key: "ArrowRight" })
-    expect(slider.getAttribute("aria-valuenow")).toBe("55")
-    expect(prevVideo.style.clipPath).toBe("inset(0 45% 0 0)")
-
-    // Escape exits Split-Screen Wipe cleanly without unmounting <video>.
-    fireEvent.keyDown(window, { key: "Escape" })
-    expect(container.querySelector('[data-slot="ab-wipe-overlay"]')).toBeNull()
-    expect(container.querySelector("video:not([data-slot='ab-compare-video'])")).toBe(mainVideo)
   })
 
   it("keeps existing spatial pin ① visible while boxing ② and composes ① + ② on direct send", async () => {

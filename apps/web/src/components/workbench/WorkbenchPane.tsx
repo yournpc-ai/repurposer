@@ -36,7 +36,6 @@ import {
   MessageSquarePlus,
   Mic,
   Music2,
-  PanelLeft,
   Plus,
   RefreshCw,
   Scan,
@@ -1176,7 +1175,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     useState<TimelinePendingAnnotation | null>(null)
   const [previewingRange, setPreviewingRange] = useState(false)
   const [holdingAB, setHoldingAB] = useState(false)
-  const [splitWipeActive, setSplitWipeActive] = useState(false)
   const [compareWarmed, setCompareWarmed] = useState(false)
   const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null)
   const [stageMuted, setStageMuted] = useState(false)
@@ -1200,7 +1198,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     setPreviewingRange(false)
     setLiveAudioLevels(null)
     setHoldingAB(false)
-    setSplitWipeActive(false)
     setCompareWarmed(false)
     setFocusedPinKey(null)
     setStageMuted(false)
@@ -1211,7 +1208,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   useEffect(() => {
     if (!previousCut || effectiveMode !== "mp4") {
       setHoldingAB(false)
-      setSplitWipeActive(false)
       return
     }
     const isEditable = (target: EventTarget | null) => {
@@ -1227,11 +1223,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return
-      if (event.key === "Escape" && splitWipeActive) {
-        if (document.querySelector(".ui-vr-pill")) return
-        setSplitWipeActive(false)
-        return
-      }
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
       if (isEditable(event.target)) return
       if (document.querySelector('dialog[open], [role="dialog"]')) return
@@ -1252,7 +1243,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       window.removeEventListener("keyup", onKeyUp)
       window.removeEventListener("blur", onBlur)
     }
-  }, [previousCut, effectiveMode, splitWipeActive])
+  }, [previousCut, effectiveMode])
 
   useEffect(() => {
     const nextVer = resolvedVersion?.version ?? null
@@ -1669,7 +1660,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
 
   const handleFocusPin = useCallback(
     (pin: DirectorPin) => {
-      setSplitWipeActive(false)
       setHoldingAB(false)
       setFocusedPinKey(pin.key)
       timelineSeek(pin.startSeconds)
@@ -1832,8 +1822,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         currentVersionNumber={resolvedVersion?.version ?? null}
         compareWarmed={compareWarmed}
         compareActive={holdingAB}
-        splitWipeActive={splitWipeActive}
-        onExitSplitWipe={() => setSplitWipeActive(false)}
       />
     ) : resolvedVersion && composition ? (
       <LiveDraftMovieStage
@@ -1953,29 +1941,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
 
         {videoUrl || versionId ? (
           <div className="flex shrink-0 items-center gap-1">
-            {effectiveMode === "mp4" && previousCut ? (
-              <Tooltip content={t("workbench.monitor.compareSplitHint")} side="bottom" delay={250}>
-                <Button
-                  size="sm"
-                  variant={splitWipeActive ? "secondary" : "ghost"}
-                  icon={<PanelLeft className="size-3.5" />}
-                  data-slot="ab-wipe-toggle"
-                  aria-pressed={splitWipeActive}
-                  onPointerEnter={() => setCompareWarmed(true)}
-                  onFocus={() => setCompareWarmed(true)}
-                  onClick={() => {
-                    setCompareWarmed(true)
-                    setSplitWipeActive((v) => !v)
-                  }}
-                >
-                  {previousCut.versionNumber != null
-                    ? t("workbench.monitor.compareSplitVersion", {
-                        version: previousCut.versionNumber,
-                      })
-                    : t("workbench.monitor.compareSplitGeneric")}
-                </Button>
-              </Tooltip>
-            ) : null}
             {versionId ? (
               <PublishTemplateAction
                 compositionVersionId={versionId}
@@ -1990,7 +1955,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
             ) : null}
             {videoUrl ? (
               <>
-                {versionId || (effectiveMode === "mp4" && previousCut) ? (
+                {versionId ? (
                   <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-border-subtle" />
                 ) : null}
                 <div className="flex items-center gap-0.5">
