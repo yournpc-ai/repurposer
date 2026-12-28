@@ -264,7 +264,7 @@ export function PublishTemplateAction({
       >
         <Button
           size="sm"
-          variant={isOverwrite ? "secondary" : "ghost"}
+          variant="ghost"
           icon={<LayoutGrid className="size-3.5" />}
           data-tour={tourId}
           onClick={() => setOpen(true)}

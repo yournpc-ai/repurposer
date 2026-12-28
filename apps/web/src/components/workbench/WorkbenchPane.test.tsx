@@ -1750,9 +1750,17 @@ describe("HTML version previews", () => {
     // Zero idle bandwidth/DOM overhead: sibling previous-cut video stays unmounted until hovered or triggered.
     expect(container.querySelectorAll("video")).toHaveLength(1)
 
-    // Hold button -> lazy-mounts sibling video, shows previous cut HUD, and swaps audio without remounting main <video>.
-    const holdBtn = container.querySelector<HTMLButtonElement>('[data-slot="ab-hold-button"]')!
-    fireEvent.pointerDown(holdBtn, { pointerId: 1, button: 0, pointerType: "mouse" })
+    // Hold button removed in favor of a single clean Compare split toggle + silent B-key shortcut.
+    expect(container.querySelector('[data-slot="ab-hold-button"]')).toBeNull()
+
+    // Holding keyboard 'B' outside inputs activates A/B without remounting main <video>; typing 'b' inside an <input> does NOT!
+    const input = screen.getByLabelText("typing-box")
+    input.focus()
+    fireEvent.keyDown(input, { key: "b" })
+    expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeNull()
+
+    input.blur()
+    fireEvent.keyDown(window, { key: "b" })
     const prevVideo = container.querySelector<HTMLVideoElement>('video[data-slot="ab-compare-video"]')!
     expect(prevVideo).toBeTruthy()
     expect(prevVideo.getAttribute("src")).toContain("out-2.mp4")
@@ -1761,22 +1769,10 @@ describe("HTML version previews", () => {
     expect(prevVideo.muted).toBe(false)
     expect(container.querySelector("video:not([data-slot='ab-compare-video'])")).toBe(mainVideo)
 
-    fireEvent.pointerUp(holdBtn, { pointerId: 1 })
+    fireEvent.keyUp(window, { key: "b" })
     expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeNull()
     expect(mainVideo.muted).toBe(false)
     expect(prevVideo.muted).toBe(true)
-
-    // Holding keyboard 'B' outside inputs activates A/B; typing 'b' inside an <input> does NOT!
-    const input = screen.getByLabelText("typing-box")
-    input.focus()
-    fireEvent.keyDown(input, { key: "b" })
-    expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeNull()
-
-    input.blur()
-    fireEvent.keyDown(window, { key: "b" })
-    expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeTruthy()
-    fireEvent.keyUp(window, { key: "b" })
-    expect(container.querySelector('[data-slot="ab-compare-hud"]')).toBeNull()
 
     // Toggle Split-Screen Wipe -> shows interactive divider slider & updates clip-path via keyboard arrows.
     const splitBtn = container.querySelector<HTMLButtonElement>('[data-slot="ab-wipe-toggle"]')!

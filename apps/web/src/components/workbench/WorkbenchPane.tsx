@@ -36,6 +36,7 @@ import {
   MessageSquarePlus,
   Mic,
   Music2,
+  PanelLeft,
   Plus,
   RefreshCw,
   Scan,
@@ -1951,77 +1952,29 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         </div>
 
         {videoUrl || versionId ? (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
             {effectiveMode === "mp4" && previousCut ? (
-              <div
-                data-slot="ab-compare-control"
-                onPointerEnter={() => setCompareWarmed(true)}
-                onFocus={() => setCompareWarmed(true)}
-                className="flex h-6 shrink-0 items-center overflow-hidden rounded-sm border border-subtle bg-muted select-none"
-              >
-                <Tooltip content={t("workbench.monitor.compareHoldHint")} side="bottom" delay={250}>
-                  <button
-                    type="button"
-                    data-slot="ab-hold-button"
-                    onPointerDown={(e) => {
-                      if (e.pointerType === "mouse" && e.button !== 0) return
-                      e.currentTarget.setPointerCapture?.(e.pointerId)
-                      setCompareWarmed(true)
-                      setHoldingAB(true)
-                    }}
-                    onPointerUp={(e) => {
-                      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                        e.currentTarget.releasePointerCapture(e.pointerId)
-                      }
-                      setHoldingAB(false)
-                    }}
-                    onPointerCancel={() => setHoldingAB(false)}
-                    onKeyDown={(e) => {
-                      if (e.key === " " || e.key === "Enter") {
-                        e.preventDefault()
-                        setHoldingAB(true)
-                      }
-                    }}
-                    onKeyUp={(e) => {
-                      if (e.key === " " || e.key === "Enter") setHoldingAB(false)
-                    }}
-                    onBlur={() => setHoldingAB(false)}
-                    className={cn(
-                      "flex h-full cursor-pointer items-center gap-1.5 px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                      holdingAB
-                        ? "bg-foreground text-background"
-                        : "text-foreground hover:bg-accent",
-                    )}
-                  >
-                    <span>
-                      {previousCut.versionNumber != null
-                        ? t("workbench.monitor.compareHoldVersion", { version: previousCut.versionNumber })
-                        : t("workbench.monitor.compareHoldGeneric")}
-                    </span>
-                    <kbd className="wb-micro-badge hidden opacity-60 sm:inline">B</kbd>
-                  </button>
-                </Tooltip>
-                <span aria-hidden="true" className="h-3.5 w-px bg-border-subtle" />
-                <Tooltip content={t("workbench.monitor.compareSplitHint")} side="bottom" delay={250}>
-                  <button
-                    type="button"
-                    data-slot="ab-wipe-toggle"
-                    aria-pressed={splitWipeActive}
-                    onClick={() => {
-                      setCompareWarmed(true)
-                      setSplitWipeActive((v) => !v)
-                    }}
-                    className={cn(
-                      "flex h-full cursor-pointer items-center px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                      splitWipeActive
-                        ? "bg-foreground text-background"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                    )}
-                  >
-                    {t("workbench.monitor.compareSplitToggle")}
-                  </button>
-                </Tooltip>
-              </div>
+              <Tooltip content={t("workbench.monitor.compareSplitHint")} side="bottom" delay={250}>
+                <Button
+                  size="sm"
+                  variant={splitWipeActive ? "secondary" : "ghost"}
+                  icon={<PanelLeft className="size-3.5" />}
+                  data-slot="ab-wipe-toggle"
+                  aria-pressed={splitWipeActive}
+                  onPointerEnter={() => setCompareWarmed(true)}
+                  onFocus={() => setCompareWarmed(true)}
+                  onClick={() => {
+                    setCompareWarmed(true)
+                    setSplitWipeActive((v) => !v)
+                  }}
+                >
+                  {previousCut.versionNumber != null
+                    ? t("workbench.monitor.compareSplitVersion", {
+                        version: previousCut.versionNumber,
+                      })
+                    : t("workbench.monitor.compareSplitGeneric")}
+                </Button>
+              </Tooltip>
             ) : null}
             {versionId ? (
               <PublishTemplateAction
@@ -2037,31 +1990,39 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
             ) : null}
             {videoUrl ? (
               <>
-                <Tooltip content={t("workbench.player.download")} side="bottom" delay={250}>
-                  <a
-                    href={videoUrl}
-                    download
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={t("workbench.player.download")}
-                    className="ui-icbc"
-                    data-size="sm"
-                    data-variant="ghost"
-                  >
-                    <Download className="size-3.5" />
-                  </a>
-                </Tooltip>
-                <OutputShareAction
-                  key={outputId}
-                  outputId={outputId}
-                  videoUrl={videoUrl}
-                  compact
-                />
-                {isDesktop && outputId && workbench?.project.id ? (
-                  <SendToOpsAction
-                    projectId={workbench.project.id}
+                {versionId || (effectiveMode === "mp4" && previousCut) ? (
+                  <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-border-subtle" />
+                ) : null}
+                <div className="flex items-center gap-0.5">
+                  <Tooltip content={t("workbench.player.download")} side="bottom" delay={250}>
+                    <a
+                      href={videoUrl}
+                      download
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={t("workbench.player.download")}
+                      className="ui-icbc"
+                      data-size="sm"
+                      data-variant="ghost"
+                    >
+                      <Download className="size-3.5" />
+                    </a>
+                  </Tooltip>
+                  <OutputShareAction
+                    key={outputId}
                     outputId={outputId}
+                    videoUrl={videoUrl}
+                    compact
                   />
+                </div>
+                {isDesktop && outputId && workbench?.project.id ? (
+                  <>
+                    <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-border-subtle" />
+                    <SendToOpsAction
+                      projectId={workbench.project.id}
+                      outputId={outputId}
+                    />
+                  </>
                 ) : null}
               </>
             ) : null}
