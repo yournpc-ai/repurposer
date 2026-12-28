@@ -671,25 +671,31 @@ export function HumanScriptPanel({
         </div>
       ) : (
         <div
-          ref={scrollViewportRef}
-          onWheel={() => {
-            if (playing) setUserScrolledAway(true)
-          }}
-          onTouchMove={() => {
-            if (playing) setUserScrolledAway(true)
-          }}
-          onPointerUp={finishWordDrag}
-          onPointerLeave={() => {
-            setHoveredWordIdx(null)
-            if (wordDragRef.current?.dragged) finishWordDrag()
-            else wordDragRef.current = null
-          }}
-          data-slot="script-continuous-canvas"
           className={cn(
-            "wb-script-scroll min-h-0 flex-1 overflow-y-auto thin-scroll",
-            embedded ? "px-3.5 pt-2 pb-10" : "px-4 pt-2.5 pb-12",
+            "flex min-h-0 flex-1 flex-col overflow-hidden",
+            embedded ? "pt-2 pb-3" : "pt-3 pb-4",
           )}
         >
+          <div
+            ref={scrollViewportRef}
+            onWheel={() => {
+              if (playing) setUserScrolledAway(true)
+            }}
+            onTouchMove={() => {
+              if (playing) setUserScrolledAway(true)
+            }}
+            onPointerUp={finishWordDrag}
+            onPointerLeave={() => {
+              setHoveredWordIdx(null)
+              if (wordDragRef.current?.dragged) finishWordDrag()
+              else wordDragRef.current = null
+            }}
+            data-slot="script-continuous-canvas"
+            className={cn(
+              "wb-script-scroll min-h-0 flex-1 overflow-y-auto thin-scroll",
+              embedded ? "px-3.5 pt-2 pb-5" : "px-4 pt-2 pb-6",
+            )}
+          >
           {data.words.length > 0 ? (
             <div
               ref={flowRef}
@@ -920,11 +926,12 @@ export function HumanScriptPanel({
               {fallbackNarration}
             </p>
           ) : null}
+          </div>
         </div>
       )}
 
       {userScrolledAway && playing ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center">
+        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
           <Button
             size="sm"
             variant="secondary"

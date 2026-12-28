@@ -1064,8 +1064,22 @@ html[data-desktop="true"] .ui-as-start--stage {
 }
 
 .wb-script-scroll {
-  scroll-padding-top: 16px;
+  scroll-padding-top: 20px;
   scroll-padding-bottom: 44px;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 10px,
+    black calc(100% - 10px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 10px,
+    black calc(100% - 10px),
+    transparent 100%
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {

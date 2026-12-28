@@ -549,10 +549,11 @@ export function VisualBeatSheetPanel({
         onOpenAnnotation={onOpenAnnotation}
       />
 
-      <div
-        onPointerLeave={() => onHoverSpanChange?.(null)}
-        className="wb-script-scroll min-h-0 flex-1 overflow-y-auto pb-10 thin-scroll"
-      >
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-1.5 pb-3">
+        <div
+          onPointerLeave={() => onHoverSpanChange?.(null)}
+          className="wb-script-scroll min-h-0 flex-1 overflow-y-auto pt-1 pb-4 thin-scroll"
+        >
         {data.directorBeats.map((beat) => {
           const isActive =
             inspectSeconds >= beat.start - 0.02 && inspectSeconds <= beat.end + 0.02
@@ -649,6 +650,7 @@ export function VisualBeatSheetPanel({
             </div>
           )
         })}
+        </div>
       </div>
     </div>
   )
