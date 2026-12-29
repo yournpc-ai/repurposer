@@ -26,6 +26,7 @@ import {
 import { Spinner } from "@/components/ui/spinner-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import {
+  CINEMA_BIPOLAR_PALETTE,
   monotoneXArea,
   monotoneXPath,
   relaxLabels1D,
@@ -48,6 +49,46 @@ import type { ViewportAnchorRect } from "./RegionNotePopover"
 
 const DRAG_THRESHOLD_PX = 6
 const MIN_RANGE_SECONDS = 0.2
+const MIX_LED_SEGMENTS = 28
+
+/** Multi-stop studio PPM gradient anchored to canonical `--cinema-cool` (#4f8fa6) & `--aui-warning` (#efb44c). */
+function mixLedGradientColor(channel: "voice" | "music" | "sfx", ratio: number): string {
+  const u = clamp(ratio, 0, 1)
+  const { cool, warm } = CINEMA_BIPOLAR_PALETTE.dark
+  const stops: ReadonlyArray<[number, number, number, number]> =
+    channel === "music"
+      ? [
+          [0.0, 96, 66, 26],
+          [0.36, 178, 128, 48],
+          [0.72, warm[0], warm[1], warm[2]],
+          [1.0, 255, 240, 204],
+        ]
+      : channel === "voice"
+        ? [
+            [0.0, 28, 54, 68],
+            [0.42, cool[0], cool[1], cool[2]],
+            [0.78, 134, 190, 210],
+            [1.0, 224, 240, 246],
+          ]
+        : [
+            [0.0, 74, 86, 100],
+            [0.45, 166, 178, 192],
+            [0.78, warm[0], warm[1], warm[2]],
+            [1.0, 255, 242, 210],
+          ]
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i]
+    const b = stops[i + 1]
+    if (u <= b[0] || i === stops.length - 2) {
+      const f = clamp((u - a[0]) / Math.max(1e-5, b[0] - a[0]), 0, 1)
+      const r = Math.round(a[1] + (b[1] - a[1]) * f)
+      const g = Math.round(a[2] + (b[2] - a[2]) * f)
+      const bl = Math.round(a[3] + (b[3] - a[3]) * f)
+      return `rgb(${r}, ${g}, ${bl})`
+    }
+  }
+  return CINEMA_BIPOLAR_PALETTE.dark.warmHex
+}
 
 export interface TimelineSelectedRange {
   start: number
@@ -179,8 +220,9 @@ function MiniSpectralProfile({
       <svg
         aria-hidden="true"
         viewBox={`0 0 ${w} ${h}`}
-        className="block h-11 w-[196px] overflow-visible rounded-xs border border-current/15 bg-current/[0.04]"
+        className="block h-11 w-[196px] overflow-visible rounded-xs border border-subtle"
       >
+        <rect x={0} y={0} width={w} height={h} fill="currentColor" fillOpacity="0.04" />
         <rect x={vocalX0} y={0} width={vocalW} height={floorY} fill="currentColor" fillOpacity="0.07" />
         <line x1={vocalX0} y1={0} x2={vocalX0} y2={floorY} stroke="currentColor" strokeOpacity="0.2" strokeDasharray="2 2" />
         <line x1={xOf(10)} y1={0} x2={xOf(10)} y2={floorY} stroke="currentColor" strokeOpacity="0.2" strokeDasharray="2 2" />
@@ -190,7 +232,7 @@ function MiniSpectralProfile({
         <path d={area} fill="currentColor" fillOpacity="0.16" />
         <path d={line} fill="none" stroke="currentColor" strokeOpacity="0.9" strokeWidth="1.4" />
       </svg>
-      <div className="flex justify-between text-[10px] opacity-65">
+      <div className="flex justify-between text-xs opacity-65">
         <span>{lowLabel}</span>
         <span>{vocalLabel}</span>
         <span>{highLabel}</span>
@@ -318,6 +360,7 @@ export function RhythmXRayStrip({
 }: RhythmXRayStripProps) {
   const { t } = useTranslation()
   const gradientId = useId()
+  const strokeGradId = useId()
   const hatchId = useId()
   const clipPlannedId = useId()
   const clipActualId = useId()
@@ -383,6 +426,26 @@ export function RhythmXRayStrip({
         : data.plannedEnergyCurve,
     [upperCurve.length, data.plannedEnergyCurve],
   )
+  const valenceGradientStops = useMemo(() => {
+    const samples = data.affectiveModel.measuredSamples
+    if (!samples || samples.length < 2 || duration <= 0) return null
+    const stopCount = Math.min(18, samples.length)
+    const stops: Array<{ offset: string; color: string }> = []
+    for (let i = 0; i < stopCount; i++) {
+      const idx = Math.round((i / Math.max(1, stopCount - 1)) * (samples.length - 1))
+      const s = samples[idx]
+      const pctPos = clamp(s.t / duration, 0, 1) * 100
+      // Map valence [-0.45 .. +0.45] smoothly from canonical `--cinema-cool` (#4f8fa6) -> `--aui-warning` (#efb44c)
+      const u = clamp((s.valence + 0.45) / 0.9, 0, 1)
+      const { cool, warm } = CINEMA_BIPOLAR_PALETTE.dark
+      const r = Math.round(cool[0] + (warm[0] - cool[0]) * u)
+      const g = Math.round(cool[1] + (warm[1] - cool[1]) * u)
+      const b = Math.round(cool[2] + (warm[2] - cool[2]) * u)
+      stops.push({ offset: `${pctPos.toFixed(1)}%`, color: `rgb(${r}, ${g}, ${b})` })
+    }
+    return stops
+  }, [data.affectiveModel.measuredSamples, duration])
+
   const plannedPaths = useMemo(
     () => buildUpperCurvePaths(alignedPlannedCurve, svgW, zeroAxisY, maxPeakHeight),
     [alignedPlannedCurve, svgW, zeroAxisY, maxPeakHeight],
@@ -502,12 +565,14 @@ export function RhythmXRayStrip({
         return { seconds: rawSec, snapped: null }
       }
       const SNAP_RADIUS_PX = 8
+      const NODE_SNAP_RADIUS_PX = 4
       const pxPerSec = railWidth / duration
       let best: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx"; score: number } | null = null
       for (const target of snapTargets) {
         const distPx = Math.abs(target.atSeconds - rawSec) * pxPerSec
-        if (distPx <= SNAP_RADIUS_PX) {
-          // Favor curve anchors & cuts over dense micro-nodes when overlapping inside the 8px magnet zone.
+        const limitPx = target.kind === "node" ? NODE_SNAP_RADIUS_PX : SNAP_RADIUS_PX
+        if (distPx <= limitPx) {
+          // Favor curve anchors, vacuums & cuts over dense micro-nodes inside the magnet zone.
           const score = distPx - target.priority * 1.35
           if (!best || score < best.score) {
             best = { atSeconds: target.atSeconds, kind: target.kind, score }
@@ -702,6 +767,66 @@ export function RhythmXRayStrip({
     1,
   )
 
+  // Broadcast PPM peak-hold indicator (tracks transient peaks cleanly during playback, instant when scrubbing)
+  const peakStateRef = useRef<{
+    voice: { val: number; holdUntil: number }
+    music: { val: number; holdUntil: number }
+    sfx: { val: number; holdUntil: number }
+  }>({
+    voice: { val: 0, holdUntil: 0 },
+    music: { val: 0, holdUntil: 0 },
+    sfx: { val: 0, holdUntil: 0 },
+  })
+  const [peakHold, setPeakHold] = useState<{ voice: number; music: number; sfx: number }>({
+    voice: 0,
+    music: 0,
+    sfx: 0,
+  })
+  const liveLevelsRef = useRef({ voice: 0, music: 0, sfx: 0 })
+  liveLevelsRef.current = { voice: liveVoiceLevel, music: liveMusicLevel, sfx: liveSfxLevel }
+
+  useEffect(() => {
+    if (playing) return
+    peakStateRef.current = {
+      voice: { val: liveVoiceLevel, holdUntil: 0 },
+      music: { val: liveMusicLevel, holdUntil: 0 },
+      sfx: { val: liveSfxLevel, holdUntil: 0 },
+    }
+    setPeakHold({ voice: liveVoiceLevel, music: liveMusicLevel, sfx: liveSfxLevel })
+  }, [playing, liveVoiceLevel, liveMusicLevel, liveSfxLevel])
+
+  useEffect(() => {
+    if (!playing) return
+    let rafId = 0
+    let lastTs = performance.now()
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000))
+      lastTs = now
+      const cur = liveLevelsRef.current
+      const st = peakStateRef.current
+      let changed = false
+      for (const key of ["voice", "music", "sfx"] as const) {
+        const lvl = cur[key]
+        const prev = st[key]
+        if (lvl >= prev.val) {
+          if (Math.abs(lvl - prev.val) > 0.004) changed = true
+          prev.val = lvl
+          prev.holdUntil = now + 220
+        } else if (now > prev.holdUntil && prev.val > lvl) {
+          const nextVal = Math.max(lvl, prev.val - dt * 0.45)
+          if (Math.abs(nextVal - prev.val) > 0.004) changed = true
+          prev.val = nextVal
+        }
+      }
+      if (changed) {
+        setPeakHold({ voice: st.voice.val, music: st.music.val, sfx: st.sfx.val })
+      }
+      rafId = window.requestAnimationFrame(tick)
+    }
+    rafId = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [playing])
+
   const mixChannels = useMemo(() => {
     const formatDb = (db: number) => `${db > 0 ? "+" : ""}${Math.round(db * 10) / 10}`
     const formatSt = (st: number) => `${st > 0 ? "+" : ""}${Math.round(st * 10) / 10}`
@@ -895,6 +1020,7 @@ export function RhythmXRayStrip({
                     variant="ghost"
                     className="-ml-1.5"
                     disabled={transportSpine.playDisabled}
+                    title=""
                     icon={playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
                     label={playing ? transportSpine.pauseLabel : transportSpine.playLabel}
                     onClick={transportSpine.onTogglePlay}
@@ -990,6 +1116,19 @@ export function RhythmXRayStrip({
                       {Math.round(telemetry.components.voice * 100)}%
                     </strong>
                   </span>
+                  {telemetry.clarity !== null ? (
+                    <span>
+                      {t("workbench.timeline.sigClarity")}{" "}
+                      <strong
+                        className={cn(
+                          "font-medium",
+                          telemetry.clarity < 0.45 ? "text-warning" : "text-foreground",
+                        )}
+                      >
+                        {Math.round(telemetry.clarity * 100)}%
+                      </strong>
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -1014,6 +1153,7 @@ export function RhythmXRayStrip({
                   <IconButton
                     size="sm"
                     variant="ghost"
+                    title=""
                     icon={<Layers className="size-3.5" />}
                     label={t("workbench.timeline.collapse")}
                     pressed
@@ -1031,6 +1171,7 @@ export function RhythmXRayStrip({
                   <IconButton
                     size="sm"
                     variant="ghost"
+                    title=""
                     icon={
                       transportSpine.muted ? (
                         <VolumeX className="size-3.5" />
@@ -1075,6 +1216,7 @@ export function RhythmXRayStrip({
                 <IconButton
                   size="sm"
                   variant="ghost"
+                  title=""
                   icon={<X className="size-3.5" />}
                   label={t("workbench.timeline.collapse")}
                   onClick={onClose}
@@ -1147,7 +1289,7 @@ export function RhythmXRayStrip({
           {/* Minimal 28px Swiss Axis Labels (align cleanly with Play button above) */}
           <div className="wb-track-label flex w-7 shrink-0 flex-col text-left whitespace-nowrap text-muted-foreground select-none">
             <div className="h-4.5 shrink-0" />
-            <div className="flex min-h-0 flex-[9] items-center">
+            <div className="flex min-h-0 flex-1 items-center">
               <Tooltip
                 content={t("workbench.timeline.emotionAxisTooltip")}
                 side="right"
@@ -1162,7 +1304,7 @@ export function RhythmXRayStrip({
               </Tooltip>
             </div>
             <div className="h-2 shrink-0" />
-            <div className="flex min-h-0 flex-[11] items-center">
+            <div className="flex h-[48px] shrink-0 items-center">
               <span aria-hidden="true" className="opacity-70">
                 {t("workbench.timeline.trackVisual")}
               </span>
@@ -1244,9 +1386,17 @@ export function RhythmXRayStrip({
                   >
                     <defs>
                       <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
+                        <stop offset="0%" stopColor="currentColor" stopOpacity="0.28" />
+                        <stop offset="55%" stopColor="currentColor" stopOpacity="0.09" />
                         <stop offset="100%" stopColor="currentColor" stopOpacity="0.01" />
                       </linearGradient>
+                      {valenceGradientStops ? (
+                        <linearGradient id={strokeGradId} x1="0%" y1="0%" x2="100%" y2="0%">
+                          {valenceGradientStops.map((st, idx) => (
+                            <stop key={`vs:${idx}`} offset={st.offset} stopColor={st.color} />
+                          ))}
+                        </linearGradient>
+                      ) : null}
                       <pattern
                         id={hatchId}
                         width="7"
@@ -1260,7 +1410,7 @@ export function RhythmXRayStrip({
                           x2="0"
                           y2="7"
                           stroke="var(--foreground)"
-                          strokeOpacity="0.28"
+                          strokeOpacity="0.26"
                           strokeWidth="1.15"
                         />
                       </pattern>
@@ -1281,7 +1431,7 @@ export function RhythmXRayStrip({
                           <path d={differencePaths.diffBand} fill={`url(#${hatchId})`} />
                         </g>
                         <g clipPath={`url(#${clipActualId})`}>
-                          <path d={differencePaths.diffBand} fill="currentColor" fillOpacity="0.14" />
+                          <path d={differencePaths.diffBand} fill="currentColor" fillOpacity="0.16" />
                         </g>
                       </>
                     ) : null}
@@ -1289,9 +1439,9 @@ export function RhythmXRayStrip({
                     <path
                       d={upperPaths.line}
                       fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      opacity="0.88"
+                      stroke={valenceGradientStops ? `url(#${strokeGradId})` : "currentColor"}
+                      strokeWidth="1.85"
+                      opacity="0.96"
                     />
                   </svg>
                 ) : null}
@@ -1333,17 +1483,38 @@ export function RhythmXRayStrip({
                     ))
                   : null}
 
-                {/* Unified Scene Hover Band strictly on Emotion Horizon (Filmstrip uses crisp warm-gold frame border) */}
+                {/* Unified Scene Hover Spotlight + Side Focus-Dimming Veils on Emotion Horizon */}
                 {hoverSeconds !== null && hoveredScene && !selectedRange && duration > 0 ? (
-                  <div
-                    aria-hidden="true"
-                    data-slot="timeline-scene-hover-band"
-                    style={{
-                      left: pct(hoveredScene.start, duration),
-                      width: `max(6px, calc(${pct(hoveredScene.end - hoveredScene.start, duration)} - 2px))`,
-                    }}
-                    className="wb-scene-hover-band pointer-events-none absolute inset-y-0 z-10"
-                  />
+                  <>
+                    {hoveredScene.start > 0.05 ? (
+                      <div
+                        aria-hidden="true"
+                        data-slot="timeline-focus-dim-left"
+                        style={{ left: 0, width: pct(hoveredScene.start, duration) }}
+                        className="wb-focus-dim-veil pointer-events-none absolute inset-y-0 z-10"
+                      />
+                    ) : null}
+                    {hoveredScene.end < duration - 0.05 ? (
+                      <div
+                        aria-hidden="true"
+                        data-slot="timeline-focus-dim-right"
+                        style={{
+                          left: pct(hoveredScene.end, duration),
+                          width: pct(duration - hoveredScene.end, duration),
+                        }}
+                        className="wb-focus-dim-veil pointer-events-none absolute inset-y-0 z-10"
+                      />
+                    ) : null}
+                    <div
+                      aria-hidden="true"
+                      data-slot="timeline-scene-hover-band"
+                      style={{
+                        left: pct(hoveredScene.start, duration),
+                        width: `max(6px, calc(${pct(hoveredScene.end - hoveredScene.start, duration)} - 2px))`,
+                      }}
+                      className="wb-scene-hover-band pointer-events-none absolute inset-y-0 z-10"
+                    />
+                  </>
                 ) : null}
 
                 {/* D3 1D Force-Relaxed Anchors + Crisp 1px Leader Lines & Curve Dots */}
@@ -1474,7 +1645,6 @@ export function RhythmXRayStrip({
                           aria-hidden="true"
                           data-slot="timeline-accent-tick"
                           data-tick-kind="sfx"
-                          title={hit.label || undefined}
                           style={{
                             left: pct(hit.at, duration),
                             bottom: `${((svgH - zeroAxisY) / svgH) * 100}%`,
@@ -1535,10 +1705,10 @@ export function RhythmXRayStrip({
                 : null}
             </div>
 
-            {/* ── BAND 2: TRUE-COLOR CINEMA CONTACT SHEET (sole natural color anchor) ── */}
+            {/* ── BAND 2: DENSE SINGLE-ROW HORIZONTAL FILMSTRIP ── */}
             <div
               data-slot="timeline-lane-story"
-              className="relative min-h-12 w-full flex-[11] max-h-28 overflow-hidden"
+              className="relative h-[48px] min-h-[44px] max-h-[54px] w-full shrink-0 overflow-hidden"
             >
               {data.scenes.length > 0 && duration > 0 ? (
                 data.scenes.map((scene, sceneIdx) => {
@@ -1555,31 +1725,27 @@ export function RhythmXRayStrip({
                   const sceneFrames = (stripFrames ?? []).filter(
                     (f) => f.time >= scene.start - 0.05 && f.time <= scene.end + 0.05,
                   )
-                  const maxTiles = Math.max(
-                    1,
-                    Math.min(18, Math.round(clipWidthPx / (isPortrait ? 30 : 62))),
-                  )
+                  // Dense single-row horizontal filmstrip (Premiere/DaVinci style): pack distinct chronological
+                  // frames side-by-side left-to-right in ONE ribbon with zero vertical stacking.
+                  const targetTileW = isPortrait ? 18 : 26
+                  const maxTiles = Math.max(1, Math.min(28, Math.round(clipWidthPx / targetTileW)))
                   const tiledFrames: FilmstripFrame[] = (() => {
+                    if (sceneFrames.length === 0) return []
                     if (sceneFrames.length <= maxTiles) return sceneFrames
-                    // Bucket across the scene span and pick the highest visual-change frame inside each bucket.
                     const picked: FilmstripFrame[] = []
                     for (let b = 0; b < maxTiles; b++) {
-                      const lo = Math.floor((b * sceneFrames.length) / maxTiles)
-                      const hi = Math.max(lo + 1, Math.floor(((b + 1) * sceneFrames.length) / maxTiles))
-                      let best = sceneFrames[lo]
-                      for (let j = lo + 1; j < hi && j < sceneFrames.length; j++) {
-                        if ((sceneFrames[j].delta ?? 0) > (best.delta ?? 0)) {
-                          best = sceneFrames[j]
-                        }
-                      }
-                      picked.push(best)
+                      const idx = Math.min(
+                        sceneFrames.length - 1,
+                        Math.floor(((b + 0.5) / maxTiles) * sceneFrames.length),
+                      )
+                      picked.push(sceneFrames[idx])
                     }
                     return picked
                   })()
                   return (
                     <div key={scene.sceneId} className="contents">
                       <div
-                        title={`${String(scene.number).padStart(2, "0")} ${title} (${formatTimeRange(scene.start, scene.end)})`}
+                        aria-label={`${String(scene.number).padStart(2, "0")} ${title} (${formatTimeRange(scene.start, scene.end)})`}
                         onDoubleClick={(e) => {
                           e.stopPropagation()
                           const nextRange = commitRangeWithSnippet(scene.start, scene.end)
@@ -1601,17 +1767,23 @@ export function RhythmXRayStrip({
                           left: pct(scene.start, duration),
                           width: `max(6px, calc(${pct(scene.end - scene.start, duration)} - 3px))`,
                         }}
-                        className="wb-scene-frame absolute inset-y-0 overflow-hidden rounded-md"
+                        className={cn(
+                          "wb-scene-frame absolute inset-y-0 overflow-hidden rounded-md transition-opacity duration-150",
+                          hoverSeconds !== null &&
+                            hoveredScene &&
+                            hoveredScene.sceneId !== scene.sceneId &&
+                            "opacity-35",
+                        )}
                       >
                         {tiledFrames.length >= 2 ? (
-                          <div className="flex h-full w-full gap-[2px] overflow-hidden rounded-[3px]">
+                          <div className="flex h-full w-full flex-nowrap gap-0 overflow-hidden rounded-[3px]">
                             {tiledFrames.map((frame, fIdx) => (
                               <img
                                 key={`${scene.sceneId}:f:${fIdx}`}
                                 src={frame.url}
                                 alt=""
                                 data-slot="scene-filmstrip-thumb"
-                                className="h-full min-w-0 flex-1 rounded-[2px] object-cover"
+                                className="h-full min-w-0 flex-1 border-r border-black/45 object-cover object-center last:border-r-0"
                               />
                             ))}
                           </div>
@@ -1620,13 +1792,13 @@ export function RhythmXRayStrip({
                             src={tiledFrames[0]?.url ?? thumbUrl}
                             alt=""
                             data-slot="scene-filmstrip-thumb"
-                            className="h-full w-full rounded-[3px] object-cover"
+                            className="h-full w-full rounded-[3px] object-cover object-center"
                           />
                         ) : null}
                         {showNumberBadge ? (
                           <span
                             data-active={isActive ? "true" : "false"}
-                            className="wb-scene-chip wb-micro-badge pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center rounded-xs px-1 py-0.5"
+                            className="wb-scene-chip wb-micro-badge pointer-events-none absolute bottom-1 left-1 inline-flex items-center rounded-xs px-1 py-0.5"
                           >
                             {String(scene.number).padStart(2, "0")}
                           </span>
@@ -1635,7 +1807,6 @@ export function RhythmXRayStrip({
                       {hasTransition ? (
                         <span
                           aria-hidden="true"
-                          title={scene.transitionAfter ?? undefined}
                           style={{ left: pct(scene.end, duration) }}
                           className="pointer-events-none absolute top-1/2 z-10 size-1.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-background bg-foreground opacity-70"
                         />
@@ -1721,7 +1892,6 @@ export function RhythmXRayStrip({
                         data-slot="timeline-director-pin"
                         data-pin-index={pin.index}
                         data-timeline-handle="true"
-                        title={pinTip}
                         aria-label={pinTip}
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
@@ -1768,141 +1938,193 @@ export function RhythmXRayStrip({
             ) : null}
           </div>
 
-          {/* ── RIGHT-HAND 3-COLUMN REAL-TIME VERTICAL AUDIO MIX DOCK (VOX / BGM / SFX) ── */}
+          {/* ── RIGHT-HAND 3-COLUMN MASTERING PPM AUDIO MIX DOCK (VOX / BGM / SFX · 28-SEG GRADIENT + PEAK HOLD) ── */}
           <aside
             aria-label={t("workbench.timeline.mixDockTitle")}
             data-slot="audio-mix-dock"
-            className="hidden w-[88px] shrink-0 flex-col border-l border-subtle pl-2.5 select-none sm:flex"
+            className="hidden w-[108px] shrink-0 flex-col border-l border-subtle pl-2.5 select-none sm:flex"
           >
-            <div className="flex h-4.5 shrink-0 items-center justify-between border-b border-subtle">
-              <span className="wb-meta-num text-muted-foreground opacity-65">
+            <div className="flex h-4.5 shrink-0 items-start justify-center gap-1.5 border-b border-subtle pl-[22px] pt-[1px]">
+              <span className="wb-meta-num leading-none text-muted-foreground opacity-65">
                 {t("workbench.timeline.mixDockTitle")}
               </span>
               {telemetry.inVacuum ? (
-                <span className="wb-micro-badge text-warning">
+                <span className="wb-micro-badge leading-none text-warning">
                   {t("workbench.timeline.vacuumBadge")}
                 </span>
               ) : null}
             </div>
-            <div className="mt-1.5 grid min-h-0 flex-1 grid-cols-3 gap-1.5">
-              {mixChannels.map((ch) => {
-                const heightPct = ch.vacuum ? 0 : Math.round(clamp(ch.level, 0, 1) * 100)
-                const busLiveBins = useLiveBuses
-                  ? ch.id === "voice"
-                    ? liveAudioLevels?.voice.bins
-                    : ch.id === "music"
-                      ? liveAudioLevels?.music.bins
-                      : liveAudioLevels?.sfx.bins
-                  : undefined
-                const spectralBins = resolveSpectralBins(ch.id, ch.level, busLiveBins, {
-                  inVacuum: ch.vacuum,
-                  tone:
-                    ch.id === "music"
-                      ? data.audioMix.music?.tone
-                      : ch.id === "voice"
-                        ? data.audioMix.voice?.tone
-                        : data.audioMix.sfx?.tone,
-                  stems: ch.id === "music" ? telemetry.stems : null,
-                })
-                const voiceRefBins =
-                  ch.id === "music"
-                    ? resolveSpectralBins(
-                        "voice",
-                        liveVoiceLevel,
-                        useLiveBuses ? liveAudioLevels?.voice.bins : undefined,
-                        { inVacuum: telemetry.inVacuum },
-                      )
-                    : null
-                const tipContent = (
-                  <div className="space-y-1 text-left">
-                    <div className="font-semibold">
-                      {ch.label} · {formatClockSeconds(inspectSeconds)}
-                    </div>
-                    {ch.details.map((line, idx) => (
-                      <div key={idx} className="font-normal opacity-80">
-                        {line}
-                      </div>
-                    ))}
-                    <MiniSpectralProfile
-                      bins={spectralBins}
-                      voiceRefBins={voiceRefBins}
-                      lowLabel={t("workbench.timeline.spectralLow")}
-                      vocalLabel={t("workbench.timeline.spectralVocal")}
-                      highLabel={t("workbench.timeline.spectralHigh")}
-                    />
-                    <div className="pt-0.5 font-medium opacity-95">
-                      {t("workbench.timeline.mixClickHint", { channel: ch.label })}
-                    </div>
-                  </div>
-                )
-                return (
-                  <Tooltip key={ch.id} content={tipContent} side="left" delay={140}>
-                    <button
-                      type="button"
-                      data-slot="mix-meter-column"
-                      data-channel={ch.id}
-                      aria-label={`${ch.label} ${heightPct}%`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onPause()
-                        onOpenAnnotation(
-                          {
-                            kind: "audio_channel",
-                            channel: ch.id,
-                            atSeconds: inspectSeconds,
-                            displayLabel: ch.label,
-                            settingsSummary: ch.summaryForMention,
-                          },
-                          rectFromElement(e.currentTarget),
-                          null,
+            <div className="relative mt-1.5 flex min-h-0 flex-1 items-stretch gap-1">
+              {/* Calibrated dB reference scale gutter (0 / -6 / -18 / -36 dB) pixel-aligned with LED bars */}
+              <div
+                aria-hidden="true"
+                className="relative mb-[17px] w-[18px] shrink-0 text-right font-mono text-[8.5px] leading-none tabular-nums text-muted-foreground opacity-45"
+              >
+                <span className="absolute top-0 right-0">0</span>
+                <span className="absolute top-[25%] right-0 -translate-y-1/2">-6</span>
+                <span className="absolute top-[62%] right-0 -translate-y-1/2">-18</span>
+                <span className="absolute right-0 bottom-0">-36</span>
+              </div>
+
+              <div className="relative grid min-h-0 flex-1 grid-cols-3 gap-1.5">
+                {/* Whisper-subtle -6 dB studio headroom reference hairline aligned pixel-exact with -6 tick */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 bottom-[17px] z-10"
+                >
+                  <span
+                    style={{ top: "25%" }}
+                    className="absolute inset-x-0 h-px bg-foreground opacity-[0.09]"
+                  />
+                </div>
+                {mixChannels.map((ch) => {
+                  const heightPct = ch.vacuum ? 0 : Math.round(clamp(ch.level, 0, 1) * 100)
+                  const peakPct = ch.vacuum ? 0 : Math.round(clamp(peakHold[ch.id], 0, 1) * 100)
+                  const litCount =
+                    heightPct > 0
+                      ? Math.max(1, Math.round((heightPct / 100) * MIX_LED_SEGMENTS))
+                      : 0
+                  const peakIdx =
+                    peakPct > 0
+                      ? Math.min(
+                          MIX_LED_SEGMENTS - 1,
+                          Math.max(0, Math.round((peakPct / 100) * MIX_LED_SEGMENTS) - 1),
                         )
-                      }}
-                      className="group flex min-h-0 flex-col items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring rounded-xs"
-                    >
-                      <div
-                        className={cn(
-                          "relative flex w-3 min-h-0 flex-1 flex-col-reverse justify-between gap-[2px] rounded-[3px] px-[1px] py-[2px] transition-opacity",
-                          ch.vacuum ? "overflow-hidden border border-dashed border-strong" : "",
-                        )}
-                      >
-                        {ch.vacuum ? (
-                          <span
-                            aria-hidden="true"
-                            className="wb-vacuum-hatch pointer-events-none absolute inset-0 opacity-85"
-                          />
-                        ) : (
-                          Array.from({ length: 16 }).map((_, segIdx) => {
-                            const litCount = heightPct > 0 ? Math.max(1, Math.round((heightPct / 100) * 16)) : 0
-                            const isLit = segIdx < litCount
-                            const isPeakCap = isLit && segIdx === litCount - 1 && (ch.isWarm || ch.id === "sfx") && litCount >= 3
-                            const mixPct = ch.isWarm
-                              ? Math.round(34 + (segIdx / 15) * 58)
-                              : Math.round(24 + (segIdx / 15) * 52)
-                            return (
-                              <span
-                                key={segIdx}
-                                aria-hidden="true"
-                                data-lit={
-                                  !isLit ? undefined : isPeakCap ? "peak" : ch.id
-                                }
-                                style={
-                                  isLit && !isPeakCap
-                                    ? ({ "--led-mix": `${mixPct}%` } as CSSProperties)
-                                    : undefined
-                                }
-                                className="wb-mix-led-slot block min-h-[2px] w-full flex-1 rounded-[1px]"
-                              />
-                            )
-                          })
-                        )}
+                      : -1
+                  const busLiveBins = useLiveBuses
+                    ? ch.id === "voice"
+                      ? liveAudioLevels?.voice.bins
+                      : ch.id === "music"
+                        ? liveAudioLevels?.music.bins
+                        : liveAudioLevels?.sfx.bins
+                    : undefined
+                  const spectralBins = resolveSpectralBins(ch.id, ch.level, busLiveBins, {
+                    inVacuum: ch.vacuum,
+                    tone:
+                      ch.id === "music"
+                        ? data.audioMix.music?.tone
+                        : ch.id === "voice"
+                          ? data.audioMix.voice?.tone
+                          : data.audioMix.sfx?.tone,
+                    stems: ch.id === "music" ? telemetry.stems : null,
+                  })
+                  const voiceRefBins =
+                    ch.id === "music"
+                      ? resolveSpectralBins(
+                          "voice",
+                          liveVoiceLevel,
+                          useLiveBuses ? liveAudioLevels?.voice.bins : undefined,
+                          { inVacuum: telemetry.inVacuum },
+                        )
+                      : null
+                  const tipContent = (
+                    <div className="space-y-1 text-left">
+                      <div className="font-semibold">
+                        {ch.label} · {formatClockSeconds(inspectSeconds)}
                       </div>
-                      <span className="wb-micro-badge leading-none text-muted-foreground transition-colors group-hover:text-foreground">
-                        {ch.label}
-                      </span>
-                    </button>
-                  </Tooltip>
-                )
-              })}
+                      {ch.details.map((line, idx) => (
+                        <div key={idx} className="font-normal opacity-80">
+                          {line}
+                        </div>
+                      ))}
+                      <MiniSpectralProfile
+                        bins={spectralBins}
+                        voiceRefBins={voiceRefBins}
+                        lowLabel={t("workbench.timeline.spectralLow")}
+                        vocalLabel={t("workbench.timeline.spectralVocal")}
+                        highLabel={t("workbench.timeline.spectralHigh")}
+                      />
+                      <div className="pt-0.5 font-medium opacity-95">
+                        {t("workbench.timeline.mixClickHint", { channel: ch.label })}
+                      </div>
+                    </div>
+                  )
+                  return (
+                    <Tooltip key={ch.id} content={tipContent} side="left" delay={140}>
+                      <button
+                        type="button"
+                        data-slot="mix-meter-column"
+                        data-channel={ch.id}
+                        aria-label={`${ch.label} ${heightPct}%`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onPause()
+                          onOpenAnnotation(
+                            {
+                              kind: "audio_channel",
+                              channel: ch.id,
+                              atSeconds: inspectSeconds,
+                              displayLabel: ch.label,
+                              settingsSummary: ch.summaryForMention,
+                            },
+                            rectFromElement(e.currentTarget),
+                            null,
+                          )
+                        }}
+                        className="group flex min-h-0 flex-col items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring rounded-xs"
+                      >
+                        <div
+                          className={cn(
+                            "relative flex w-3.5 min-h-0 flex-1 flex-col-reverse justify-between gap-[1.5px] rounded-[3px] px-[1px] py-[1.5px] transition-opacity",
+                            ch.vacuum ? "overflow-hidden border border-dashed border-strong" : "",
+                          )}
+                        >
+                          {ch.vacuum ? (
+                            <span
+                              aria-hidden="true"
+                              className="wb-vacuum-hatch pointer-events-none absolute inset-0 opacity-85"
+                            />
+                          ) : (
+                            Array.from({ length: MIX_LED_SEGMENTS }).map((_, segIdx) => {
+                              const u = segIdx / (MIX_LED_SEGMENTS - 1)
+                              const isLit = segIdx < litCount
+                              const isTopLit = isLit && segIdx === litCount - 1 && litCount >= 2
+                              const isPeakHold =
+                                !isLit && peakIdx >= 2 && segIdx === peakIdx
+                              const color = mixLedGradientColor(ch.id, u)
+                              const litStyle: CSSProperties | undefined = isLit
+                                ? {
+                                    backgroundColor: color,
+                                    opacity: isTopLit ? 1 : 0.78 + u * 0.22,
+                                    boxShadow: isTopLit
+                                      ? `0 0 6px ${color.replace("rgb(", "rgba(").replace(")", ", 0.45)")}`
+                                      : undefined,
+                                  }
+                                : isPeakHold
+                                  ? {
+                                      backgroundColor: color,
+                                      opacity: 0.95,
+                                      boxShadow: `0 0 5px ${color.replace("rgb(", "rgba(").replace(")", ", 0.55)")}`,
+                                    }
+                                  : undefined
+                              return (
+                                <span
+                                  key={segIdx}
+                                  aria-hidden="true"
+                                  data-lit={
+                                    isPeakHold
+                                      ? "peak"
+                                      : !isLit
+                                        ? undefined
+                                        : isTopLit
+                                          ? "peak"
+                                          : ch.id
+                                  }
+                                  style={litStyle}
+                                  className="wb-mix-led-slot block min-h-[1.5px] w-full flex-1 rounded-[1px]"
+                                />
+                              )
+                            })
+                          )}
+                        </div>
+                        <span className="wb-micro-badge leading-none text-muted-foreground transition-colors group-hover:text-foreground">
+                          {ch.label}
+                        </span>
+                      </button>
+                    </Tooltip>
+                  )
+                })}
+              </div>
             </div>
           </aside>
         </div>

@@ -436,8 +436,9 @@ CURATED_VISUAL_LOOKS: tuple[CuratedLook, ...] = (
                 },
             ),
             material_and_composition=(
-                "Stage real product UI, 3D .glb hardware, or sculptural Three.js geometry inside an obsidian studio cyclorama "
-                "using ctx.createStudioEnv(renderer, 'obsidian_rim'); sculpt silhouette separation with directional rim light and camera.z depth."
+                "Stage real product UI, 3D .glb hardware, or sculptural 3D geometry inside an obsidian studio cyclorama "
+                "using async WebGPU + TSL (ctx.libs.THREE_WEBGPU, await ctx.getWebGPURenderer, ctx.libs.TSL, ctx.createStudioEnv(renderer, 'obsidian_rim')) "
+                "and ctx.theme (background, accent, accentSecondary, toneCool, toneWarm); sculpt silhouette separation with directional rim light and camera.z depth."
             ),
             motion_damping=(
                 "Weighted cinema-rig inertia (cubic ease-in-out camera push-ins and slow orbital arcs, 0.7–1.2s); "

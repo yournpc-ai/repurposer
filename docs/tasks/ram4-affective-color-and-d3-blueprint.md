@@ -1,7 +1,7 @@
 # RAM-4 情绪叙事模型 × L1 OKLCH 电影色彩管线 × D3 电影蓝图（`#1 #2 #3`）工程与产品合同
 
-> **状态**：P0 + P0.5 已交付并完成 60fps 实片闭环验收（2026-12-29 · 基线衔接 `49696729` / `c363b63c` / `f9ce2255` / `f2d001ec`）
-> **定位**：确立 Rookie 跨「编导过稿 → 制片落轨 → 预览审片 → LiveBench 返修」全链路的统一情绪叙事物理语言、电影级 OKLCH 确定性色彩管线与 D3 双平面蓝图可视化契约。
+> **状态**：P0 + P0.5 + P1 + 真片端到端验收与可视化定稿已全量交付（2026-12-30 · 实测 1080p@60fps 样片 `Carbon: Graphite vs Diamond` 全链路闭环验证）
+> **定位**：确立 Rookie 跨「编导过稿 → 制片落轨 → 预览审片 → LiveBench 返修」全链路的统一情绪叙事物理语言、L1 确定性反 PPT / 色域传感器、电影级 OKLCH 色彩管线与 D3 双平面蓝图可视化契约。
 > **关联文档**：[Chat 架构](../CHAT_ARCHITECTURE.md) · [Agent 架构](../AGENT_ARCHITECTURE.md) · [视频编辑与局部预览](../VIDEO_EDITOR.md) · [UI 视觉规范](../UI_GUIDELINES.md) · [下一代引擎主规划](nextgen-video-engine-and-creation-plan.md)
 
 ---
@@ -16,7 +16,7 @@
 | --- | --- | --- | --- |
 | **Russell (1980)** *A Circumplex Model of Affect* | 连续二维情绪流形 `Valence ∈ [-1, +1]`（冷暖极性）× `Arousal ∈ [0, 1]`（唤醒张力），替代一维张力标量与粗糙离散标签 | 不引入第 3 轴 `Dominance`（90% 被 `Arousal × 景别/故事角色` 吸收，避免 LLM 填写噪声） | `affective_analysis.py`、`schemas.py`、`DirectorAffectiveBlueprint.tsx` |
 | **Reagan et al. (2016)** *The emotional arcs of stories are dominated by six basic shapes* (EPJ Data Science) | 对 `Valence(t)` 归一化序列做余弦模板匹配，宏观诊断 6 种经典叙事弧（`Man in a Hole` / `Cinderella` / `Rags to Riches` / `Icarus` / `Tragedy` / `Oedipus`） | 新增 **`steady` 豁免态**：对低方差静谧片/纪录片/治愈 Vlog 明确豁免，绝不强逼所有片子戏剧反转 | `affective_analysis.py`（`classify_narrative_arc`）、`semanticTimeline.ts` |
-| **Foote (2000)** *Automatic Audio Segmentation Using a Measure of Audio Novelty* (ICME) | **24×24 自相似矩阵（SSM）+ 高斯加权 Checkerboard Novelty 卷积核**，确定性检出真实物理转折点、中段水时长僵滞块与首尾呼应 | **沉为 L1 隐形后台传感器**（`< 2ms` 纯 NumPy），不强行把高认知门槛的矩阵常驻在剪辑主台，只输出大白话诊断与锚点 | `affective_analysis.py`（`compute_ssm_structure`）、`preview.py`、`review.py` |
+| **Foote (2000)** *Automatic Audio Segmentation Using a Measure of Audio Novelty* (ICME) | **24×24 自相似矩阵（SSM）+ 高斯加权 Checkerboard Novelty 卷积核**，确定性检出真实物理转折点、中段水时长僵滞块与首尾呼应 | 后端 `< 2ms` 纯 NumPy 确定性产出，并在 LiveBench `情绪蓝图` 左翼演化为**高对比感知热力 24×24 结构矩阵**（替代与下方弧线重复的 360° 节奏环）：配 `p12→p98` 自动拉伸 + `gamma 1.65`、十字聚焦压暗（`100% / 68% / 22%`）、顶/左 5px 显著度加权真实电影色彩条与 `createPortal` 人话即时解读浮卡 | `affective_analysis.py`（`compute_ssm_structure`）、`preview.py`、`DirectorAffectiveBlueprint.tsx` |
 | **James Cutting et al. (2010–2016)** 电影节奏与 $1/f$ 粉红噪声动力学 | 镜头时长、明度与视觉运动量的有层次快慢交替决定沉浸感；连续无变化死静与持续过密均破坏观感 | 提炼为轻量 L1 衍生不变量 `Cognitive Rhythm R(t)` 与非收尾僵滞/静帧检测，不设死板硬红线 | `preview.py`、`affective_analysis.py` |
 | **Björn Ottosson (2020)** *A Perceptual Color Space for Image Processing (OKLab / OKLCH)* | 在感知均匀的 OKLab/OKLCH 空间计算帧明度/色温/彩度并派生全片色板，实现 **Tinted Neutrals（微倾中性灰）** 与等明度谐和色 | 彻底淘汰 sRGB 纯黑白线性混色（`mix_hex` 易产生死灰与脏二次色），Python 与 TS 逐字节同构 | `apps/api/app/editing/styles.py`、`packages/video-spec/src/styles.ts`、`tailwind.ts` |
 
@@ -30,7 +30,7 @@
 | **`VideoMaster`** (IEEE VIS 2026) & **`DataMagic / DVSpec`** (Xie et al., arXiv:2606.20388 / 2609.33403) | 声明式叙事中间态（`VideoSpec` / `DVSpec`）与 **Narration-Indexed Triggering（词轴语义锚定）** | 将极简可选结构化节拍 `arc_beats` 提前沉入编导稿 `DirectorDocument`，过稿后由 `freeze_director_ledger` 无缝继承，并与 `SubtitleTrack` 词轴协同 | `schemas.py`、`plan_turn.py`、`video_turn_seats.py` |
 | **`AIM-Bench`** (arXiv:2604.10454, 2026.04) & **`C-MET`** (CVPR / arXiv:2604.09455) | 证明细粒度情感控制必须依托 **连续 Valence-Arousal 空间** 与底层视觉/声学连续特征，而非离散情感标签（`happy`/`sad`） | **彻底与任何单一 TTS（如 Qwen/MiniMax）专有 `emotion` 枚举解耦**；用连续物理特征与 OKLCH 双极 `@theme` 槽（`tone_cool`/`tone_warm`）落地 | `styles.py`、`tailwind.ts`、`affective_analysis.py` |
 | **`VIVA / Edit-GRPO`** (Cong et al., arXiv:2512.16906, CVPR 2026) & **`Unified Agentic Video Editing`** (Nath et al., arXiv:2609.12769, NeurIPS 2026) | 群组相对奖励（指令忠实度 + 时序连贯性）优于绝对打分；信息覆盖度（Narrative Coverage）与情绪唤醒度（Engagement）正交 | 所有情绪诊断一律采用**相对导演自身意图的偏差评估（Relative-to-Intent Delta）**，并将认知密度 $R(t)$ 与情绪唤醒 $A(t)$ 解耦观测，杜绝 Goodhart 过拟合 | `director_score.py`、`reviewer.j2`、`affective_analysis.py` |
-| **`Doki`** (arXiv:2603.09072, 2026.03) & **`Rewriting Video`** (Wang et al., arXiv:2601.08565, ACM IUI 2026) | **Text-Native Document Interface**：将文稿文档本身变为控制成片与情绪蓝图的一等工作面 | 将 **`DirectorAffectiveBlueprint`** 首选落位在编导稿 `MarkdownArtifactView` `<StyleFrames />` 正下方，与分幕正文双向定位，过稿前即可检视全局情绪弧 | `WorkbenchPane.tsx`、`DirectorAffectiveBlueprint.tsx` |
+| **`Doki`** (arXiv:2603.09072, 2026.03) & **`Rewriting Video`** (Wang et al., arXiv:2601.08565, ACM IUI 2026) | **Text-Native Document Interface**：将文稿文档本身变为控制成片与情绪蓝图的一等工作面 | 编导稿 `MarkdownArtifactView` 严守**纯规划态隔离**：顶部仅嵌约 `110px` 极简「横向叙事弧线导读条」（零实测曲线、零“未达预期”告警、零冗余 Mermaid 流程图），点击幕点平滑滚动定位至正文对应分幕；成片复盘蓝图统一收口在 LiveBench 右侧 | `WorkbenchPane.tsx`、`DirectorAffectiveBlueprint.tsx` |
 | **AV Congruence & Cognitive Load (2025–2026)** | 音画情感极性冲突或高信息率无停顿会拉高外源认知负荷；转折前短时留白 + 瞬态声画同步（Surprise）是最低成本注意力锚 | 落地为 `valence_clash` 软提示、`pacing_overload` 观测与 `vacuum_windows` 视觉切口，且允许反讽/黑色幽默等刻意反差不阻断导出 | `affective_analysis.py`、`CinemaMasteringDeck.tsx`、`DirectorAffectiveBlueprint.tsx` |
 
 ---
@@ -43,7 +43,7 @@
 | --- | --- | --- | --- |
 | **核心轴 1（导演可控）** | **Arousal（唤醒度 / 张力）** $a(t)$ | `[0, 1]`（界面映射 `0.0–10.0`）：静谧低缓 ↔ 紧绷高燃；融合运动量、音轨/瞬态能量、切镜节奏与**纯物理叙事驱动力 `story`（口播信息流 + SSM/切点转折脉冲 + 实测效价跃迁，零 Plan 污染）** | 规划态来自 `arc_beats` / `emotion_energy`；实测态由 L1 `director_score.py` 统一计算并向前端同源透出 `arousal` 与 `story` |
 | **核心轴 2（导演可控）** | **Valence（效价 / 冷暖极性）** $v(t)$ | `[-1, +1]`：`-1` 冷压/悬疑/冲突/警示 ↔ `0` 冷静阐释/留白 ↔ `+1` 暖燃/明朗/释怀/赞叹 | 规划态来自 `arc_beats` / `emotion_valence`；实测态来自 L1 OKLab 色彩极性、光影反差与声学动态 |
-| **衍生不变量 1（纯 L1）** | **Cognitive Rhythm** $R(t)$ | `[0, 1]`：由词速（WPM）、切点频率、画面运动能量与 `0ms` 留白呼吸共同推导的认知负荷节奏，识别「信息过载」与「中段发呆」 | 仅由 L1 引擎实测计算，**绝不暴露给 LLM 手填** |
+| **衍生不变量 1（纯 L1）** | **Cognitive Rhythm** $R(t)$ / **Clarity（呼吸）** $1 - R(t)$ | `[0, 1]`：由词速（WPM）、切点频率、画面运动能量、画布文字块密度与 `0ms` 留白呼吸共同推导的认知负荷节奏，识别「画布抢旁白（PPT 感）」与「中段发呆」；在 LiveBench 中脊直出第 5 维 **`呼吸` / `Clarity`** 百分比（`< 45%` 暖金轻提示） | 仅由 L1 引擎实测计算，**绝不暴露给 LLM 手填** |
 | **衍生不变量 2（纯 L1）** | **Cross-Modal Sync** $C(t)$ | `[0, 1]`：衡量视觉切点/动效峰值与配乐 Onset、音效瞬态、口播关键词重音及真空窗的跨模态咬合度 | 仅由 L1 引擎实测计算，**绝不暴露给 LLM 手填** |
 
 ### 2.1 Reagan 六大经典情绪弧型与 `steady` 豁免
@@ -65,21 +65,24 @@ L1 蓝图体检与结构诊断以 Kurt Vonnegut / Reagan 六种基础情绪弧�
 
 Rookie 不依赖 LLM 自我汇报「结构好不好」，而是在 L1 层运行确定性、零额外 Token 成本的隐形结构传感器：
 
-### 3.1 算法机制
-1. **统一时间重采样**：将规划态 `arc_beats` 或实测态 60 帧 OKLab 视觉序列 + 4-Stem 音频能量 + 词速/切点曲线，按整片时长均匀归并至 **24 个标准化时间格**；
-2. **24×24 RAM-4 自相似矩阵（SSM）**：在每个时间格构建归一化 RAM-4 特征向量，计算两两相似度矩阵 $S \in \mathbb{R}^{24 \times 24}$；
-3. **Foote Checkerboard Novelty**：沿 $S$ 主对角线滑动高斯加权棋盘格核，得到宏观新颖度曲线 $N(t)$，确定性定位：
-   - **真实幕间转折点**（$N(t)$ 局部极大值）；
-   - **长时僵滞 / 视觉死水区块**（非对角高自相似方块且非 `steady` 豁免）；
-   - **Plan vs Actual 2D 偏差矢量**（每幕预期 $(\hat{a}_k, \hat{v}_k)$ 与实测 $(a_k, v_k)$ 之间的有向位移 $\Delta \vec{e}_k = (a_k - \hat{a}_k,\, v_k - \hat{v}_k)$）。
+### 3.1 算法机制与实测精度补强
+1. **统一时间重采样 + 显著度加权真实电影色带**：将 60 帧真实解码帧转为 OKLab 序列，并以显著度加权 RGB 均值（$w = 0.12 + 0.88 \cdot \text{clip}(L,0,1) + 3.2 \cdot C$）替代旧 `np.median` 生成 `barcode_hex`，彻底解决深黑曜石影棚暗场片色带退化成全黑 `#000000` 的盲区（纯黑帧仍精确输出 `#000000`）；
+2. **短时真空中点注入**：在 `director_score.py` 统一合并 `vacuum_windows` 与静音乐段（`role="silent"` / `stem_shift="silence"` / 全分轨 `<= 0.05`），当短时留白（如 `0.5s` 金句真空）落在 60 帧稀疏采样间隔之间时，自动在真空中点确定性注入 `in_vacuum: True`、`arousal <= 0.12`、`story: 0.0` 样本，确保前后端与 `review_video` 精准捕捉每一拍呼吸；
+3. **24×24 RAM-4 自相似矩阵（SSM）+ Foote Checkerboard Novelty**：将 60 帧 OKLab 视觉序列 + 4-Stem/12-bin Chroma 声学特征 + 词速/切点曲线归并至 24 个标准化时间格，计算相似度矩阵 $S \in \mathbb{R}^{24 \times 24}$ 并沿主对角线卷积高斯棋盘格核，确定性定位真实幕间转折点（`◆`）、长时僵滞块与首尾呼应（`bookend_echo`）；
+4. **L1 确定性反 PPT / 认知负荷传感器**（零 Prompt 禁令，纯 DOM/像素物理测量）：
+   - `cdp-renderer.ts` 扩展 `DomTelemetry` 实测 `canvas_text_block_count`、`canvas_text_x_center`、`has_subtitle_text` 与 `subtitle_copy_duplication`（Latin 4-gram / CJK 6-char 与底部字幕复读检测）；
+   - `preview.py`（`summarize_dom_telemetry`）确定性检出 `canvas_text_overload`（`>36` 词或 `>22` 词且 `>=5` 块）、`canvas_competes_with_narration`（口播字幕在场时画布同时堆砌 `>16` 词且 `>=4` 块，无字幕纯标题卡豁免）与 `subtitle_copy_duplication`；
+   - `style_frames.py` 在 `submit_proposal` 过稿前执行跨帧批检 `_detect_repeated_layout_template`（`>=3` 帧且 `>=50%` 帧将多块文字栈锁死在同一侧时回传 `batch_telemetry` 提醒）；
+   - `reviewer.j2` 审片意见上限由 `3` 扩至 `5` 条，上述指标一律归 `upgrade` 软建议、绝不阻塞导出；
+5. **具体物理归因与无截断分镜**：`diagnostics[].cause_hint` 输出精确物理归因（动量 %、叙事推进 %、画面/配乐效价、认知负荷 %）并经前端中文化呈现；`_clean(value, 640)` 按词/标点边界安全截断，根治长分镜说明半词截断。
 
 ### 3.2 三处消费出口
 
 | 出口 | 触发时机 | 消费内容与作用 |
 | --- | --- | --- |
-| **1. `submit_proposal` 0ms 体检** | 编导稿呈交瞬间（零渲染、零网络） | 读取 `DirectorDocument.arc_beats`（若有），0ms 识别弧型轮廓、极端平坦区或转折扎堆，向内部遥测与编导稿蓝图输出轻量结构画像 |
-| **2. `preview()` → `review_video()` 软建议** | 首次整片预览与独立审片 | 整片预览采集 60 帧真实 OKLab 色彩序列、`affective_structure`（SSM + Foote 新颖度 + 弧型匹配）与 `color_telemetry`，作为只读客观事实递交审片官参考 |
-| **3. LiveBench 锚点与偏差矢量** | 桌面/移动端审片与返修 | 投影为 `#1` 星盘幕切点、`#2` 相空间 Plan→Actual 偏差矢量与 `#3` 地平线防碰撞结构锚点，用户点击即携 2D 坐标注入 `@mention` 精准返修 |
+| **1. `submit_proposal` 0ms 体检 + `render_style_frames` 批检** | 编导稿呈交前/瞬间（零视频渲染） | 风格帧期回报 `color_telemetry` 与 `repeated_layout_template`；过稿瞬间 0ms 识别 `arc_beats` 弧型轮廓与 `steady` 豁免，编导稿顶部仅呈纯规划态极简横向导读条 |
+| **2. `preview()` → `review_video()` 软建议** | 首次整片预览与独立审片（≤5 条 finding） | 整片预览采集 60 帧 OKLab 序列、`affective_structure`（SSM + Foote 新颖度）、`color_telemetry`、`dom_telemetry`（防 PPT / 复读）与 `affective_model`（含 `causal_shift`），仅作 `upgrade` 软建议 |
+| **3. LiveBench 可视化与 2D 返修闭环** | 桌面/移动端成片审片与返修 | 投影为 `#1` 24×24 热力结构矩阵、`#2` 玻璃等高情绪象限（Plan→Actual 偏差矢量）与 `#3` 5 维情绪地平线 + 单排胶片带 + 28 格母带 PPM 声场表；点击任意元素携 2D 坐标与多模态快照注入 `@mention` 精准返修 |
 
 ### 3.3 四条代码化架构护栏
 
@@ -123,31 +126,31 @@ Rookie 不依赖 LLM 自我汇报「结构好不好」，而是在 L1 层运行�
 
 ```mermaid
 flowchart TD
-    subgraph Pre["1. Pre-Approval · 编导稿情绪蓝图与风格帧色域体检"]
-        SF["render_style_frames(look_id?, style?)<br/>并发 5 帧 + L1 color_telemetry 色域审计"]
+    subgraph Pre["1. Pre-Approval · 编导稿纯规划导读条与风格帧体检"]
+        SF["render_style_frames(look_id?, style?)<br/>并发 5 帧 + L1 color_telemetry + repeated_layout_template"]
         SP["submit_proposal(document + 可选 arc_beats)<br/>0ms RAM-4 蓝图体检 (Reagan 6 弧 + steady 豁免)"]
-        DOC["编导稿 Tab · MarkdownArtifactView<br/>StyleFrames 下方嵌入可收折 DirectorAffectiveBlueprint<br/>(#1 360° DNA 星盘 + #2 Russell 2D 相空间)"]
+        DOC["编导稿 Tab · MarkdownArtifactView<br/>顶部约 110px 纯规划态横向叙事弧线导读条<br/>(零实测污染 · 零未达预期告警 · 自动去冗余 Mermaid)"]
         SF --> SP --> DOC
     end
 
     subgraph Prod["2. Production · OKLCH 确定性色彩与 DAW 联动"]
-        FL["freeze_director_ledger<br/>自动继承 arc_beats -> emotion_valence"]
+        FL["freeze_director_ledger<br/>自动继承 arc_beats -> emotion_valence & causal_shift"]
         CT["configure_timeline(look_id?, accent_secondary?)<br/>无损 CuratedLook 色彩 + OKLCH Tinted Neutrals<br/>+ 本片专属 tone_cool / tone_warm @theme 注入"]
         ED["四原语批量落轨 + 4-Stem / DAW 音频编排"]
         DOC -->|自然批准开工| FL --> CT --> ED
     end
 
-    subgraph Sense["3. L1 Telemetry · 60 帧 OKLab 与 24x24 Foote SSM 实测"]
-        PV["整片 preview()<br/>采样 60 帧真实 MovieBarcode + OKLab 序列"]
-        SSM["L1 隐形传感器<br/>24x24 RAM-4 SSM + Foote Checkerboard Novelty<br/>+ color_telemetry (4 条代码化护栏)"]
-        RV["review_video<br/>客观事实仅归 upgrade 软建议 · 永不误判 blocked"]
+    subgraph Sense["3. L1 Telemetry · 60 帧 OKLab、24x24 Foote SSM 与反 PPT 实测"]
+        PV["整片 preview()<br/>60 帧显著度加权 MovieBarcode + 12-bin Chroma + DOM 防 PPT 遥测"]
+        SSM["L1 物理传感器<br/>24x24 RAM-4 SSM + Foote Novelty + 短时真空中点注入<br/>+ canvas_competes_with_narration / subtitle_copy_duplication"]
+        RV["review_video (findings ≤ 5)<br/>客观事实仅归 upgrade 软建议 · 永不误判 blocked"]
         ED --> PV --> SSM --> RV
     end
 
-    subgraph Bench["4. Review & LiveBench · #1 #2 #3 双落位与 2D 返修闭环"]
-        LB1["右上语义栏分段切换: 文稿 | 情绪蓝图 (无口播: 节拍 | 情绪蓝图)<br/>#1 360° 电影 DNA 星盘 + #2 Russell 2D 相空间与 d3-contour 等高线"]
-        LB3["下区 CinemaMasteringDeck<br/>#3 真像素 45° 斜纹差值地平线 + 幕中心 MonotoneX 平滑预期曲线<br/>(Plan/Actual 严格解耦 · 旧片零伪造计划线)"]
-        MEN["点击幕号 / 偏差矢量 / 地平线锚点<br/>携带 2D (Arousal, Valence) 偏差快照注入 @mention"]
+    subgraph Bench["4. Review & LiveBench · 四图统一聚焦压暗与 2D 返修闭环"]
+        LB1["右上语义栏: 文稿 | 情绪蓝图 (无口播: 节拍 | 情绪蓝图)<br/>#1 24×24 热力结构矩阵 + #2 玻璃等高情绪象限 + 节奏建议<br/>(卡片外露单行图例 + 十字聚焦压暗 + Portal 视口防裁切人话浮卡)"]
+        LB3["下区 CinemaMasteringDeck<br/>5 维中脊(故事·动效·配乐·人声·呼吸) + #3 45°斜纹情绪地平线<br/>+ 单排密集横向胶片带 + 28 格母带 PPM 声场表(dB刻度+Peak-Hold)"]
+        MEN["点击幕点 / 矩阵格 / 地平线锚点 / 声场柱<br/>携带 2D (Arousal, Valence) 与多模态快照注入 @mention"]
         SSM --> LB1
         SSM --> LB3
         LB1 --> MEN
@@ -155,6 +158,22 @@ flowchart TD
         MEN -->|精准局部返修| ED
     end
 ```
+
+---
+
+## 6.5 LiveBench 与编导稿全量可视化面板规范（定稿）
+
+全站色彩统一锚定 [styles.css](../../apps/web/src/styles.css) 源头单源 token（Dark `--aui-warning / --cinema-warm: #efb44c`、`--cinema-cool: #4f8fa6`；Light `#a86b14` / `#2e6a80`；TS 侧由 [d3TimelineMath.ts](../../apps/web/src/lib/d3TimelineMath.ts) `CINEMA_BIPOLAR_PALETTE` 1:1 镜像），暗色全局 Tooltip 统一为黑曜石 `#141518`（`1px` `white/14%` 描边），工作台全面禁绝原生浏览器灰色 `title=` 弹窗：
+
+| 面板 / 组件 | 落位与状态 | 视觉形态与核心数据 | 交互与防误导机制 |
+| --- | --- | --- | --- |
+| **横向叙事弧线导读条** (`DirectorAffectiveBlueprint mode="document"`) | 编导稿 Tab 顶部（仅 `arc_beats >= 2`） | 约 `110px` 高单条横向 `MonotoneX` 规划张力曲线 + `01..0N` 幕节点 + 规划留白虚线 + 弧型/幕数/总时长 | **100% 纯规划态**（不拉取成片 `storyboard`，永不显示实测与“未达预期”）；自动剥离正文旧版冗余 `mermaid` 流程图；点击节点平滑滚动定位至正文对应幕 |
+| **#1 24×24 结构矩阵** (`DirectorAffectiveBlueprint` 左翼) | LiveBench 成片右侧 `情绪蓝图` | 24×24 RAM-4 自相似热力方阵（`p12→p98` + `gamma 1.65`，冷钢蓝→香槟金→柔光象牙）+ 顶/左 5px 显著度加权 OKLab 主色条 + Foote 转折菱形 `◆` + 首尾呼应虚线框 + 底部单行图例 + 右上实时摘要（`首尾呼应 XX%` / 悬停 `tA ↔ tB · XX%`） | **十字聚焦压暗**（悬停格与镜像格 `100%`，同行/列 `68%`，其余 `22%`，同步高亮对应主色条）；左侧 `createPortal` 视口防裁切人话解读浮卡；点击任意格/色条直接跳播 |
+| **#2 情绪象限 Mood Map** (`DirectorAffectiveBlueprint` 右翼) | LiveBench 成片右侧 `情绪蓝图` | 清晰十字直角坐标轴（`↑ 张力 0/5/10` × 冷暖调性）+ 4 个无重复象限名（`紧绷 / 高燃 / 沉静 / 舒缓`）+ 纯净无填充玻璃等高线 + 低饱和细线轨迹 + 规划虚圆 `◌` → 实测实圆 `●` + 碰撞散开 `01..0N` 标号 + 底部单行图例 + 右上实时总结（常态 `偏沉静 · X.X/10`，悬停 `Act NN · plan → actual`） | 悬停某幕自动压暗其余幕（`28%`）凸显单幕落差；左侧 `createPortal` 人话浮卡直给结论（如「实测低于编导预期」）；点击任意幕节点直接发起带 2D 坐标的修订批注 |
+| **节奏建议 Pacing Notes** (`DirectorAffectiveBlueprint` 下区) | LiveBench 成片右侧 `情绪蓝图` 底部 | 中英双语具体物理归因卡片（标注 `整幕均值 9.0 → 2.7`，区分整幕均值与地平线单点极值） | 点击直接定位该幕并弹出修订批注框 |
+| **#3 情绪主轴 + 5 维中脊** (`CinemaMasteringDeck`) | LiveBench 展开态底部左侧主区 | 36px 播控脊（左：`情绪张力 X.X/10 · 阶段`，右 5 维：`故事 · 动效 · 配乐 · 人声 · 呼吸`，`呼吸 < 45%` 暖金轻提示）+ 真像素 `railWidth × horizonHeight` 45° 斜纹缺口情绪曲线 + 3 类防碰撞结构锚点 + 8px 磁力吸附 | 鼠标移入某幕时左右两侧自动覆上 `.wb-focus-dim-veil` 聚焦暗幕，突出当前幕预期/实测/斜纹缺口；点击锚点或横拖选段直发批注 |
+| **单排密集横向胶片带** (`CinemaMasteringDeck` Band 2) | LiveBench 底部主轴下方 | `h-[48px]` 单排 `flex-nowrap` 密集横向胶片条（`videoFrameSampler` 108 横 / 84 竖帧采样池，单格 `26px` 横 / `18px` 竖，零纵向堆叠）+ 上沿同步星座图 | 悬停某幕时非悬停幕同步压暗至 `35%`；双击整幕直发批注 |
+| **28 格母带 PPM 声场表** (`CinemaMasteringDeck` 右侧) | LiveBench 底部右下角 `声场 / MIX` | 居中「声场」标题 + 左侧 `0 / -6 / -18 / -36 dB` 刻度与像素对齐 `-6 dB` 细线 + `人声 / 配乐 / 音效` 3 柱 28 格多段渐变 LED 阶梯 + 播放态 Broadcast Peak-Hold 峰值保持浮标 | 悬停弹出含 16 段 `MonotoneX` 对数频谱与人声区参照线的暗色诊断卡；单击带声场快照发起批注 |
 
 ---
 
@@ -180,7 +199,7 @@ flowchart TD
 | **P0** | 极简 LLM 接口纪律 | 0 新工具、仅 3 个可选字段（`arc_beats` / `emotion_valence` / `accent_secondary`）、0 条 `video_editor.j2` 禁令 | **已交付** |
 | **P0** | D3 Cinema Blueprint (`#1 #2 #3`) 与 LiveBench 收口 | 编导稿 Tab 可收折 `DirectorAffectiveBlueprint`、LiveBench 右侧 `文稿 \| 情绪蓝图` 双联蓝图（`d3-contour` / `d3-shape`）、2D 偏差矢量 `@mention`、问题 A/B 修复与 Plan-Actual 剥离、Studio 三层色彩边界契约、`49696729` 顶栏/文稿/编排镜收口 | **已交付** |
 | **P0.5** | Story 因果脊柱 + 纯物理 `Story` 融入 `Arc` + `review_video` 闭环 + LiveBench 精修 | ① 吸收 `StoryEngine` (arXiv:2609.33627) 与 *Quantifying Information Gain in Narrative Stimuli* (OpenReview 2025/2026) 思想，在 `DirectorBeatOutline` / `SceneMaterialPlan` 增设可选字段 `causal_shift`（“但是/因此”状态跃迁），补齐 `Story × Emotion` 的叙事因果半边；② 后端 `director_score.py` 计算纯物理 `story_drive`（口播信息流 + SSM/切点转折脉冲 + 实测效价跃迁，零 Plan 污染）并直接并入实测 `Arc`（`arousal`）与 `measured_samples[].story`，前端 `buildEnergyCurve` 彻底移除 `plannedBeats` 实现左右读数严格同源；③ `review_video`（`video_turn_seats.py` + `reviewer.j2`）正式接入 `affective_model` 实测诊断与 `HIVE` 观众视角盲测，实测高潮塌陷或冷暖脱节且与视频观感一致时首审判 `needs_polish`（绝不乱 `blocked`）；④ 彻底删除 `/render-mp4` 超时静默退回静帧盲审及废弃 `review_proxy`，`render_timeout_seconds` 提至 `28800s`（8 小时）并取消 Render HTTP 超时兜底 60fps 影视级渲染，且 `review_video ↔ export_video` 命中 `scene-cache` 增量缓存；⑤ `programs.py` 补全 `ctx.libs.TSL` 原语清单并明示 `WebGPURenderer + TSL` 与 `WebGPUPathTracer` 能力边界；⑥ 修复双语字幕齐平与克制高亮、框选胶囊仅在 `Select` 模式顶部显现、8px 像素级时间轴磁力吸附、按真实 L1 标尺标定的 `★ 峰值` + `偏平 · 差值` + `留白` 三锚点、Retina 高清接触表（`384×216`）、创作者化蓝图精简文案、右侧面板默认加宽（`38% · 360–460px`）及竖向拖拽分割条 | **已交付** |
-| **P1** | 声学调性维度升维 | 12-bin Chroma 调性/大小调轮廓分析，为纯器乐与配乐高潮提供更精准的听觉 `Valence` 物理信号 | **规划中** |
-| **P1** | 风格帧效价色温先验 | `render_style_frames` 按各幕 `arc_beats` 效价自动微调冷暖色温与光学反差，强化过稿前多帧戏剧张力 | **规划中** |
-| **P1** | 公开分享页 Film DNA 海报 | 在公开分享路由 `v.$token` 生成可下载的 **Film DNA** 电影基因海报卡片（融合 360° MovieBarcode 星盘 + 情绪签名 + 制片规格） | **规划中** |
-| **P1** | 跨幕伏笔 `Arc Diagram` | 在编导稿蓝图与 LiveBench 情绪蓝图叠加伏笔/呼应弧线（`Arc Diagram`），可视化呈现「开场铺设 → 终局回收」的叙事闭环 | **规划中** |
+| **P1** | 声学调性维度升维 | 12-bin Chroma 调性/大小调轮廓分析（纯 NumPy `<15ms`，干净配乐 `audio_profile` 优先 + 成片 MP4 音轨回落），为纯器乐与配乐高潮提供真实的听觉 `Valence` 物理信号 | **已交付** |
+| **P1** | 架构审查 Batch 1 全链路加固 | ① 修复 `run_preview_director_review` 与 Mode 2 `review_video` 透传 `affective_model`（含 `causal_shift`）并严格以 `steady`-豁免 `ssm_summary` 覆盖原始未豁免结构；② 统一 `in_vacuum` 后端 `arousal` 削减、`motion_norm` 与前端中脊口径、2D `@mention` 统一 `0–10` 标尺及地平线区间均值差；③ `story_drive` 升级为有/无口播自适应权重 + 变化率主导；④ JS `ctx.theme` 全量透出 `accentSecondary`/`toneCool`/`toneWarm`/`line`，并明确 `WebGPURenderer+TSL` vs `WebGPUPathTracer`（0.5× 导出预算）选型边界；⑤ 激活 `sync_miss` / `breath_unfulfilled` 哨兵并允许 `arrange_music` 缺省从 `DirectorLedger`/`arc_beats` 推导克制四分轨起伏；⑥ `dev_worker.py` + `worker.py` 落地白名单过滤与 `SIGUSR1` 优雅排空防 60fps 导出断连；⑦ 风格帧真实 OKLab 主色经 `ProposalFrame` 透传给编导稿蓝图 `seedSwatches`（不偷偷篡改像素色温）、编导稿移除重复 `<StyleFrames />`、砍除跨幕伏笔 `Arc Diagram`（保留 SSM `bookend_echo` 轻量「首尾呼应」徽标）、修复短幕中点采样与 `d3-contour` `<clipPath>` 裁剪及 LiveBench `UI_GUIDELINES` 细节 | **已交付** |
+| **P1.5** | 60fps 真片实测闭环 × L1 反 PPT 传感器 × LiveBench 可视化定稿 | ① 自然 2 句用户 Prompt 跑通 45.35s 1080p@60fps 样片《Carbon: Graphite vs Diamond》（0 次 worker 重启、`/prepare-export` 1.435s 100% 命中 `scene-cache`、`verdict=ready`）；② 针对实片暴露问题落地：显著度加权 `barcode_hex` 修复暗场黑条、短时真空中点样本注入、L1 反 PPT 确定性传感器（`canvas_competes_with_narration` / `subtitle_copy_duplication` / `repeated_layout_template`）、`reviewer.j2` findings 扩至 5 条、`director_score.py` `_clean(..., 640)` 防半词截断与物理数字 `cause_hint`；③ LiveBench 全面定稿：24×24 高对比热力结构矩阵取代重复节奏环、玻璃等高情绪象限 + 右上实时总结 + 卡片外露单行图例 + `createPortal` 视口防裁切人话浮卡、5 维实时中脊（新增 `呼吸/Clarity`）、单排密集横向胶片带（108 帧采样池）、28 格多段渐变母带 PPM 声场表（`0/-6/-18/-36 dB` 刻度 + Peak-Hold）、四大可视化统一悬停聚焦压暗、全局深色 Tooltip `#141518` 与工作台清零原生灰色 `title=`；④ 编导稿 Tab 彻底隔离为约 `110px` 纯规划态横向叙事弧线导读条并移除正文冗余 Mermaid 流程图；⑤ 全站双极电影色从源头 `styles.css`（`--aui-warning: #efb44c` / `--cinema-cool: #4f8fa6`）与 `CINEMA_BIPOLAR_PALETTE` 单源统一 | **已交付** |
+| **P2** | 公开分享页 Film DNA 海报 | 在公开分享路由 `v.$token` 生成可下载的 **Film DNA** 电影基因海报卡片（融合 MovieBarcode + 情绪签名 + 制片规格） | **规划中（P2）** |

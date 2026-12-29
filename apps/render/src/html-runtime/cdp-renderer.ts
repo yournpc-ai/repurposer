@@ -24,6 +24,10 @@ export type DomTelemetry = {
   subtitle_canvas_clash?: { edge_ratio: number; contrast_span: number; boxed: boolean };
   canvas_word_count?: number;
   canvas_text_area_ratio?: number;
+  canvas_text_block_count?: number;
+  canvas_text_x_center?: number;
+  has_subtitle_text?: boolean;
+  subtitle_copy_duplication?: string;
   foreground_coverage_ratio: number;
 };
 
@@ -75,6 +79,11 @@ function domTelemetryExpression(width: number, height: number): string {
     const textBoxes = [];
     let canvasWordCount = 0;
     let canvasTextArea = 0;
+    let canvasTextWeightedX = 0;
+    let canvasTextWeightTotal = 0;
+    const canvasTextBlockY = [];
+    const canvasTextSnippets = [];
+    const subtitleTextSnippets = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     let node;
@@ -105,10 +114,21 @@ function domTelemetryExpression(width: number, height: number): string {
         if (edge) clipped.push({ text: text.slice(0, 40), edge });
       }
       const isSubText = Boolean(el.closest("[data-rookie-subtitles]"));
-      if (!isSubText) {
+      if (isSubText) {
+        subtitleTextSnippets.push(text);
+      } else {
         const latin = text.match(/[A-Za-z0-9]+(?:['’.-][A-Za-z0-9]+)*/g);
         const cjk = text.match(/[\\u4e00-\\u9fff\\u3040-\\u30ff\\uac00-\\ud7af]/g);
         canvasWordCount += (latin ? latin.length : 0) + (cjk ? Math.ceil(cjk.length / 2) : 0);
+        canvasTextSnippets.push(text);
+        const cy = (vis.top + vis.bottom) * 0.5;
+        const cx = (vis.left + vis.right) * 0.5;
+        const boxArea = Math.max(1, (vis.right - vis.left) * (vis.bottom - vis.top));
+        canvasTextWeightedX += cx * boxArea;
+        canvasTextWeightTotal += boxArea;
+        if (!canvasTextBlockY.some(prevY => Math.abs(prevY - cy) < Math.max(14, H * 0.018))) {
+          canvasTextBlockY.push(cy);
+        }
       }
       if (portrait && bottomZone.length < 6 && vis.bottom > H * 0.78 && !isSubText) {
         bottomZone.push({
@@ -299,6 +319,40 @@ function domTelemetryExpression(width: number, height: number): string {
         }
       }
     } catch {}
+    const hasSubtitleText = subtitleTextSnippets.length > 0;
+    let subtitleCopyDup = null;
+    if (hasSubtitleText && canvasTextSnippets.length > 0) {
+      const norm = s => s.toLowerCase().replace(/[^a-z0-9\\u4e00-\\u9fff]+/g, " ").trim();
+      const subNorm = norm(subtitleTextSnippets.join(" "));
+      const canvasNorm = norm(canvasTextSnippets.join(" "));
+      const subTokens = subNorm.split(/\\s+/).filter(Boolean);
+      if (subTokens.length >= 4) {
+        for (let i = 0; i <= subTokens.length - 4; i++) {
+          const gram = subTokens.slice(i, i + 4).join(" ");
+          if (gram.length >= 12 && canvasNorm.includes(gram)) {
+            subtitleCopyDup = gram.slice(0, 60);
+            break;
+          }
+        }
+      }
+      if (!subtitleCopyDup) {
+        const subCjk = subNorm.replace(/[^\\u4e00-\\u9fff]/g, "");
+        const canCjk = canvasNorm.replace(/[^\\u4e00-\\u9fff]/g, "");
+        if (subCjk.length >= 6 && canCjk.length >= 6) {
+          for (let i = 0; i <= subCjk.length - 6; i++) {
+            const subSlice = subCjk.slice(i, i + 6);
+            if (canCjk.includes(subSlice)) {
+              subtitleCopyDup = subSlice;
+              break;
+            }
+          }
+        }
+      }
+    }
+    const canvasTextBlockCount = canvasTextBlockY.length;
+    const canvasTextXCenter = canvasTextWeightTotal > 0
+      ? Math.round(Math.max(0, Math.min(1, (canvasTextWeightedX / canvasTextWeightTotal) / Math.max(1, W))) * 1000) / 1000
+      : null;
     return {
       tiny_text_nodes: tiny,
       clipped_text_nodes: clipped,
@@ -307,6 +361,10 @@ function domTelemetryExpression(width: number, height: number): string {
       ...(subCanvasClash ? { subtitle_canvas_clash: subCanvasClash } : {}),
       canvas_word_count: canvasWordCount,
       canvas_text_area_ratio: Math.round(Math.min(1, canvasTextArea / stageArea) * 10000) / 10000,
+      canvas_text_block_count: canvasTextBlockCount,
+      ...(canvasTextXCenter !== null ? { canvas_text_x_center: canvasTextXCenter } : {}),
+      ...(hasSubtitleText ? { has_subtitle_text: true } : {}),
+      ...(subtitleCopyDup ? { subtitle_copy_duplication: subtitleCopyDup } : {}),
       foreground_coverage_ratio: Math.round(coverage * 10000) / 10000,
     };
   })()`;

@@ -11,11 +11,11 @@ import type { TimelineScene } from "./semanticTimeline"
  */
 
 const MAX_SCENE_THUMBS = 20
-const PASS1_FRAME_COUNT = 18
-const PORTRAIT_DENSE_FRAMES = 44
-const LANDSCAPE_DENSE_FRAMES = 28
-const MAX_FILMSTRIP_FRAMES = 60
-const MAX_SCRUB_CACHE = 96
+const PASS1_FRAME_COUNT = 30
+const PORTRAIT_DENSE_FRAMES = 84
+const LANDSCAPE_DENSE_FRAMES = 108
+const MAX_FILMSTRIP_FRAMES = 120
+const MAX_SCRUB_CACHE = 128
 const SCRUB_QUANTUM_S = 0.25
 const DIFF_W = 48
 const DIFF_H = 27
@@ -252,7 +252,7 @@ export function useVideoFilmstrip(
       if (totalDuration <= 0) return
 
       const isPortraitVideo = video.videoHeight > video.videoWidth
-      const targetWidth = isPortraitVideo ? 216 : 384
+      const targetWidth = isPortraitVideo ? 128 : 160
       const diffCanvas = document.createElement("canvas")
       diffCanvas.width = DIFF_W
       diffCanvas.height = DIFF_H
@@ -287,12 +287,12 @@ export function useVideoFilmstrip(
       }
 
       let prevMicro: Uint8ClampedArray | null = null
-      for (const t of pass1Times.slice(0, 22)) {
+      for (const t of pass1Times.slice(0, 34)) {
         if (abort.signal.aborted || scrubCorsBlockedRef.current) break
         video.currentTime = t
         const seeked = await waitForEvent(video, "seeked", abort.signal, 1600)
         if (!seeked || abort.signal.aborted) continue
-        const dataUrl = captureVideoFrame(video, targetWidth)
+        const dataUrl = captureVideoFrame(video, targetWidth, 0.74)
         if (!dataUrl) {
           scrubCorsBlockedRef.current = true
           break
@@ -333,7 +333,7 @@ export function useVideoFilmstrip(
         }
         denseCandidates.sort((a, b) => a - b)
 
-        const minGapS = Math.max(0.28, (totalDuration / denseTarget) * 0.55)
+        const minGapS = Math.max(0.12, (totalDuration / denseTarget) * 0.45)
         let scanPrev: Uint8ClampedArray | null = null
         let batchPending = 0
         for (const ct of denseCandidates) {
@@ -351,7 +351,7 @@ export function useVideoFilmstrip(
           const delta = computeFrameVisualDelta(scanPrev, micro)
           const color = computeMicroFrameColorTelemetry(micro)
           scanPrev = micro
-          const dataUrl = captureVideoFrame(video, targetWidth, 0.84)
+          const dataUrl = captureVideoFrame(video, targetWidth, 0.72)
           if (!dataUrl) {
             scrubCorsBlockedRef.current = true
             break
@@ -365,7 +365,7 @@ export function useVideoFilmstrip(
             ...color,
           })
           batchPending++
-          if (batchPending >= 3) {
+          if (batchPending >= 6) {
             batchPending = 0
             publishStrip()
           }

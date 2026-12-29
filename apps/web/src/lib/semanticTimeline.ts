@@ -121,6 +121,7 @@ export interface RawDirectorBeat {
   story_role?: string
   causal_shift?: string | null
   emotion_energy?: number
+  emotion_valence?: number | null
   valence?: number | null
   staging_mode?: string
   breath_or_vacuum_s?: number
@@ -165,6 +166,7 @@ export interface RawAffectiveMeasuredSample {
   valence_aud?: number | null
   story?: number | null
   motion: number
+  motion_norm?: number | null
   luma: number
   warmth: number
   chroma: number
@@ -189,7 +191,7 @@ export interface RawAffectiveDiagnostic {
 
 export interface RawAffectiveSsmSummary {
   physical_turns_s: number[]
-  stagnant_block_windows: Array<{ start_s: number; end_s: number; similarity: number }>
+  stagnant_block_windows: Array<{ start_s: number; end_s: number; mean_similarity?: number; similarity?: number }>
   bookend_echo: boolean
   bookend_similarity: number
 }
@@ -378,6 +380,7 @@ export interface TimelineDirectorBeat {
   end: number
   title: string
   storyRole: string | null
+  causalShift: string | null
   emotionEnergy: number | null
   emotionValence: number | null
   stagingMode: string | null
@@ -408,6 +411,7 @@ export interface TimelineAffectivePlannedBeat {
   end: number
   title: string
   storyRole: string | null
+  causalShift: string | null
   /** Authored planned arousal (1..10). */
   arousal: number
   /** Authored planned valence (-1..+1), or null when unauthored. */
@@ -423,6 +427,7 @@ export interface TimelineAffectiveMeasuredSample {
   valenceAud: number | null
   story: number | null
   motion: number
+  motionNorm: number
   luma: number
   warmth: number
   chroma: number
@@ -670,13 +675,15 @@ export interface MomentTelemetry {
   /** Real 0.0–10.0 multimodal tension score sampled from the 5-signal Emotion curve. */
   tensionScore: number
   tensionBand: TensionBand
-  /** Real per-signal normalized levels [0..1] for the live 4-channel spine breakdown. */
+  /** Real per-signal normalized levels [0..1] for the live 5-channel spine breakdown. */
   components: {
     story: number
     motion: number
     music: number
     voice: number
   }
+  /** Real visual breathing clarity [0..1] = 1 - cognitive_load from measured frames (null before render). */
+  clarity: number | null
   /** Real local speaking pace (words or CJK tokens per second in ±1.5s window). */
   voicePaceWps: number | null
   stems: { drums: number; bass: number; melodic: number } | null
@@ -1178,6 +1185,31 @@ export function sampleMomentTelemetry(
     }
   }
 
+  let clarity: number | null = null
+  const measured = data.affectiveModel.measuredSamples
+  if (measured.length > 0) {
+    let cog = measured[0].cognitiveLoad
+    if (seconds <= measured[0].t) {
+      cog = measured[0].cognitiveLoad
+    } else if (seconds >= measured[measured.length - 1].t) {
+      cog = measured[measured.length - 1].cognitiveLoad
+    } else {
+      let lo = 0
+      let hi = measured.length - 2
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1
+        if (measured[mid].t <= seconds) lo = mid
+        else hi = mid - 1
+      }
+      const a = measured[lo]
+      const b = measured[lo + 1]
+      const span = Math.max(1e-4, b.t - a.t)
+      const f = clamp((seconds - a.t) / span, 0, 1)
+      cog = a.cognitiveLoad + (b.cognitiveLoad - a.cognitiveLoad) * f
+    }
+    clarity = clamp(1 - cog, 0, 1)
+  }
+
   return {
     voice,
     music,
@@ -1190,6 +1222,7 @@ export function sampleMomentTelemetry(
       music: activeVacuum ? 0 : sampleAt(data.signalComponents.music) || music,
       voice: activeVacuum ? 0 : sampleAt(data.signalComponents.voice) || voice,
     },
+    clarity,
     voicePaceWps,
     stems,
     inVacuum: Boolean(activeVacuum),
@@ -1285,21 +1318,25 @@ function buildCurveAnchors(
     flushDeficit(n - edgeSkip)
 
     if (bestLo >= 0 && bestHi > bestLo) {
-      // Anchor the white dot at the deepest deficit trough inside the winning hatched window
+      // Anchor the marker at the deepest deficit trough, but report window-mean gap
+      // so Horizon deficit matches Pacing Notes' act-mean delta scale cleanly.
       let deepIdx = Math.floor((bestLo + bestHi) / 2)
       let deepGap = -1
+      let gapSum = 0
       for (let j = bestLo; j < bestHi; j++) {
-        const g = alignedPlan[j] - energyCurve[j]
+        const g = Math.max(0, alignedPlan[j] - energyCurve[j])
+        gapSum += g
         if (g > deepGap) {
           deepGap = g
           deepIdx = j
         }
       }
+      const meanGap = gapSum / Math.max(1, bestHi - bestLo)
       const start = (bestLo / n) * duration
       const end = (bestHi / n) * duration
       const atSeconds = ((deepIdx + 0.5) / n) * duration
       const collidesWithPeak = anchors.some((a) => Math.abs(a.atSeconds - atSeconds) / duration < 0.06)
-      if (!collidesWithPeak && deepGap >= 0.18) {
+      if (!collidesWithPeak && meanGap >= 0.16) {
         anchors.push({
           id: "anchor:flat",
           kind: "flat",
@@ -1307,7 +1344,7 @@ function buildCurveAnchors(
           start,
           end,
           score: Math.round(clamp(energyCurve[deepIdx] * 10, 0.5, 10) * 10) / 10,
-          deficit: -Math.round(deepGap * 100) / 10,
+          deficit: -Math.round(meanGap * 100) / 10,
         })
         addedFlatOrDeficit = true
       }
@@ -1513,9 +1550,14 @@ function buildEnergyCurve(
   const hasBackendStory = Boolean(
     sortedMeasured?.some((s) => typeof s.story === "number" && Number.isFinite(s.story)),
   )
-  const sampleBackendAt = (t: number, field: "arousal" | "motion" | "story"): number => {
+  const sampleBackendAt = (t: number, field: "arousal" | "motion" | "motion_norm" | "story"): number => {
     if (!sortedMeasured || sortedMeasured.length === 0) return 0
     const pick = (s: RawAffectiveMeasuredSample) => {
+      if (field === "motion_norm") {
+        const mn = s.motion_norm
+        if (typeof mn === "number" && Number.isFinite(mn)) return clamp(mn, 0, 1)
+        return clamp(s.motion * 2.5, 0, 1)
+      }
       const v = s[field]
       return typeof v === "number" && Number.isFinite(v) ? clamp(v, 0, 1) : 0
     }
@@ -1554,13 +1596,13 @@ function buildEnergyCurve(
     return clamp(a.valence + (b.valence - a.valence) * f, -1, 1)
   }
 
+  const hasSpeechChannel = words.length > 0 || voiceWindows.length > 0
   let prevFallbackValence: number | null = null
   for (let i = 0; i < bins; i++) {
     const t = ((i + 0.5) / bins) * duration
 
     // 1) Pure-Physical Narrative Drive (Story): 100% co-sourced with backend L1 `story` when present,
-    //    otherwise pure physical fallback (spoken information flow + SSM/cut turns + measured valence shift).
-    //    ZERO Plan contamination (never reads plannedBeats / storyRole / planned arousal).
+    //    otherwise adaptive pure-physical fallback (voiced vs pure-visual). ZERO Plan contamination.
     let storyScore = 0
     if (sortedMeasured && hasBackendStory) {
       storyScore = sampleBackendAt(t, "story")
@@ -1592,18 +1634,20 @@ function buildEnergyCurve(
         if (d < minTurnDist) minTurnDist = d
       }
       const turnImpulse = Math.max(0, 1 - minTurnDist / 1.6)
-      let valenceDrive = 0
+      let valenceShiftDrive = 0
       if (sortedMeasured) {
         const valNow = sampleBackendValenceAt(t)
         const valDelta = prevFallbackValence !== null ? Math.abs(valNow - prevFallbackValence) : 0
         prevFallbackValence = valNow
-        valenceDrive = clamp(Math.abs(valNow) * 0.65 + valDelta * 1.4, 0, 1)
+        valenceShiftDrive = clamp(valDelta * 2.2 + Math.abs(valNow) * 0.2, 0, 1)
       }
-      storyScore = clamp(0.45 * speechFlow + 0.3 * turnImpulse + 0.25 * valenceDrive, 0, 1)
+      storyScore = hasSpeechChannel
+        ? clamp(0.45 * speechFlow + 0.3 * turnImpulse + 0.25 * valenceShiftDrive, 0, 1)
+        : clamp(0.55 * turnImpulse + 0.45 * valenceShiftDrive, 0, 1)
     }
 
-    // 2) Motion & Cut Choreography: backend measured motion OR ProgramObject sub-beats, keyframes, cut pace
-    let motionScore = sortedMeasured ? sampleBackendAt(t, "motion") : 0
+    // 2) Motion & Cut Choreography: use backend normalized motion_norm (exact scale used in arousal)
+    let motionScore = sortedMeasured ? sampleBackendAt(t, "motion_norm") : 0
     if (!sortedMeasured) {
       let localMotionHits = 0
       for (const node of motionNodes) {
@@ -1702,13 +1746,13 @@ function buildEnergyCurve(
       level = weightTotal > 0 ? weightedSum / weightTotal : 0
     }
 
-    // 5) Real SFX / Foley Transients + 0ms Audio Vacuum Carve
+    // 5) Real SFX / Foley Transients + 0ms Audio Vacuum Carve (backend already applies vacuum scaling when present)
     if (!sortedMeasured && sfxHits.some((s) => Math.abs(s.start - t) <= binHalf * 1.05)) {
       level = Math.max(level, 0.9)
     }
     const inVac = vacuums.some((v) => t >= v.start && t <= v.end)
     if (inVac) {
-      level *= 0.12
+      level = Math.min(level * (sortedMeasured ? 1 : 0.12), 0.12)
     }
 
     rawStory.push(inVac ? 0 : storyScore)
@@ -1721,8 +1765,12 @@ function buildEnergyCurve(
 
   if (maxVal <= 0.001) return { curve: [], components: emptyComponents }
   const normBase = sortedMeasured ? 1 : Math.max(maxVal, 0.78)
-  const smooth5 = (arr: number[], scale = 1, floor = 0) =>
+  const smooth5 = (arr: number[], scale = 1, floor = 0, preserveVac = false) =>
     arr.map((_, i) => {
+      const t = ((i + 0.5) / arr.length) * duration
+      if (preserveVac && vacuums.some((v) => t >= v.start && t <= v.end)) {
+        return clamp(arr[i] / scale, floor, 0.12)
+      }
       const a = arr[Math.max(0, i - 2)]
       const b = arr[Math.max(0, i - 1)]
       const c = arr[i]
@@ -1733,7 +1781,7 @@ function buildEnergyCurve(
     })
 
   return {
-    curve: smooth5(raw, normBase, 0.04),
+    curve: smooth5(raw, normBase, 0.04, true),
     components: {
       story: smooth5(rawStory, 1, 0),
       motion: smooth5(rawMotion, 1, 0),
@@ -2721,6 +2769,12 @@ export function extractSemanticTimeline(
           triggerWord: sb.trigger_word,
           detail: sb.detail,
         }))
+      const rawVal =
+        typeof b.emotion_valence === "number" && Number.isFinite(b.emotion_valence)
+          ? b.emotion_valence
+          : typeof b.valence === "number" && Number.isFinite(b.valence)
+            ? b.valence
+            : null
       return {
         sceneId: b.scene_id || `scene-${idx + 1}`,
         number: typeof b.number === "number" ? b.number : idx + 1,
@@ -2728,8 +2782,9 @@ export function extractSemanticTimeline(
         end,
         title: (b.title || "").trim(),
         storyRole: typeof b.story_role === "string" ? b.story_role : null,
+        causalShift: typeof b.causal_shift === "string" && b.causal_shift.trim() ? b.causal_shift.trim() : null,
         emotionEnergy: typeof b.emotion_energy === "number" ? clamp(Math.round(b.emotion_energy), 1, 10) : null,
-        emotionValence: typeof b.valence === "number" && Number.isFinite(b.valence) ? clamp(b.valence, -1, 1) : null,
+        emotionValence: rawVal !== null ? clamp(rawVal, -1, 1) : null,
         stagingMode: typeof b.staging_mode === "string" ? b.staging_mode : null,
         breathOrVacuumS: typeof b.breath_or_vacuum_s === "number" ? b.breath_or_vacuum_s : null,
         soundRole: typeof b.sound_role === "string" ? b.sound_role : null,
@@ -2782,6 +2837,7 @@ export function extractSemanticTimeline(
         end: sc.end,
         title: (plan?.scene || sc.label || sc.intent || "").trim(),
         storyRole: typeof plan?.story_role === "string" ? plan.story_role : null,
+        causalShift: typeof plan?.causal_shift === "string" && plan.causal_shift.trim() ? plan.causal_shift.trim() : null,
         emotionEnergy: typeof plan?.emotion_energy === "number" ? clamp(Math.round(plan.emotion_energy), 1, 10) : null,
         emotionValence:
           typeof plan?.valence === "number" && Number.isFinite(plan.valence)
@@ -2824,6 +2880,7 @@ export function extractSemanticTimeline(
       end: Math.max(b.start_s, b.end_s),
       title: (b.title || "").trim(),
       storyRole: b.story_role ?? null,
+      causalShift: typeof b.causal_shift === "string" && b.causal_shift.trim() ? b.causal_shift.trim() : null,
       arousal: clamp(b.arousal <= 1.0 ? b.arousal * 10 : b.arousal, 1, 10),
       valence: typeof b.valence === "number" && Number.isFinite(b.valence) ? clamp(b.valence, -1, 1) : null,
       breathS: typeof b.breath_s === "number" && Number.isFinite(b.breath_s) ? b.breath_s : null,
@@ -2842,6 +2899,7 @@ export function extractSemanticTimeline(
             end: b.end,
             title: b.title,
             storyRole: b.storyRole,
+            causalShift: b.causalShift,
             arousal: clamp(b.emotionEnergy!, 1, 10),
             valence: b.emotionValence,
             breathS: b.breathOrVacuumS,
@@ -2980,6 +3038,10 @@ export function extractSemanticTimeline(
       valenceAud: typeof s.valence_aud === "number" && Number.isFinite(s.valence_aud) ? clamp(s.valence_aud, -1, 1) : null,
       story: typeof s.story === "number" && Number.isFinite(s.story) ? clamp(s.story, 0, 1) : null,
       motion: clamp(s.motion, 0, 1),
+      motionNorm:
+        typeof s.motion_norm === "number" && Number.isFinite(s.motion_norm)
+          ? clamp(s.motion_norm, 0, 1)
+          : clamp(s.motion * 2.5, 0, 1),
       luma: clamp(s.luma, 0, 1),
       warmth: clamp(s.warmth, -1, 1),
       chroma: clamp(s.chroma, 0, 1),
@@ -2989,6 +3051,10 @@ export function extractSemanticTimeline(
     }))
     .sort((a, b) => a.t - b.t)
 
+  const toArousal10 = (v: unknown): number | null => {
+    if (typeof v !== "number" || !Number.isFinite(v)) return null
+    return Math.round(clamp(v <= 1.0 ? v * 10 : v, 0, 10) * 10) / 10
+  }
   const diagnostics: TimelineAffectiveDiagnostic[] = (rawAffective?.diagnostics ?? [])
     .filter((d) => typeof d.start_s === "number" && typeof d.end_s === "number")
     .map((d) => ({
@@ -2998,9 +3064,9 @@ export function extractSemanticTimeline(
       start: Math.max(0, d.start_s),
       end: Math.max(d.start_s, d.end_s),
       beatNumber: typeof d.beat_number === "number" ? d.beat_number : null,
-      plannedArousal: typeof d.planned_arousal === "number" ? d.planned_arousal : null,
+      plannedArousal: toArousal10(d.planned_arousal),
       plannedValence: typeof d.planned_valence === "number" ? d.planned_valence : null,
-      measuredArousal: typeof d.measured_arousal === "number" ? d.measured_arousal : null,
+      measuredArousal: toArousal10(d.measured_arousal),
       measuredValence: typeof d.measured_valence === "number" ? d.measured_valence : null,
       causeHint: (d.cause_hint || "").trim(),
     }))
@@ -3144,6 +3210,7 @@ export type TimelineAnnotationTarget =
       plannedValence?: number | null
       measuredArousal?: number | null
       measuredValence?: number | null
+      causalShift?: string | null
       causeHint?: string | null
     }
   | {
@@ -3206,6 +3273,9 @@ function buildUnifiedMomentSnapshot(
   const overlappingBeat = data.directorBeats.find((b) => b.end > start + 0.05 && b.start < end - 0.05)
   if (overlappingBeat?.storyRole) {
     parts.push(`story_role=${overlappingBeat.storyRole}`)
+  }
+  if (overlappingBeat?.causalShift) {
+    parts.push(`causal_shift="${overlappingBeat.causalShift.slice(0, 96)}"`)
   }
   if (overlappingBeat?.emotionEnergy != null) {
     parts.push(`planned_energy=${overlappingBeat.emotionEnergy}/10`)
@@ -3439,6 +3509,7 @@ export function buildTimelineTargetMention(
       const quoteParts = [`time=${span}`, `beat=${actTag}`]
       if (plannedVec) quoteParts.push(`planned=${plannedVec}`)
       if (actualVec) quoteParts.push(`actual=${actualVec}`)
+      if (target.causalShift) quoteParts.push(`causal="${target.causalShift.slice(0, 120)}"`)
       if (target.causeHint) quoteParts.push(`cause=${target.causeHint.slice(0, 120)}`)
       const snapshot = buildUnifiedMomentSnapshot(timeline, target.start, target.end)
       const beatDisplay = target.title ? `${actTag} · ${target.title}` : actTag

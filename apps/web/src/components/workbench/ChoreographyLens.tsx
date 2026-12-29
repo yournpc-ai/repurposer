@@ -124,6 +124,13 @@ export interface LiveChoreographyLensProps {
  * Reveals in full, untruncated human language WHAT Story Beat, Motion/Camera Sub-Beats, Soundscape,
  * and Visual Look are locked together at `inspectSeconds`—and every chip is 1-click revisable.
  */
+function stripRedundantBeatPrefix(beatNumber: number, title: string): string {
+  const trimmed = title.trim()
+  if (!trimmed) return ""
+  const re = new RegExp(`^(?:act\\s*0?${beatNumber}|第\\s*0?${beatNumber}\\s*幕|0?${beatNumber})\\s*[·:：—\\-–\\s]+`, "i")
+  return trimmed.replace(re, "").trim() || trimmed
+}
+
 export function LiveChoreographyLens({
   data,
   inspectSeconds,
@@ -326,7 +333,7 @@ export function LiveChoreographyLens({
         className,
       )}
     >
-      {/* Row 1: Story Beat Identity + Optional Visual Look Swatch Anchor (Tension & Audio live on Spine/Mix Dock — zero duplication) */}
+      {/* Row 1: Story Beat Identity + Exact Time Span + Optional Visual Look Swatch Anchor */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {activeBeat ? (
@@ -335,18 +342,24 @@ export function LiveChoreographyLens({
             </span>
           ) : null}
           <span className="min-w-0 truncate text-xs font-medium text-foreground">
-            {activeBeat?.title ||
-              (activeBeat
+            {activeBeat?.title
+              ? stripRedundantBeatPrefix(activeBeat.number, activeBeat.title)
+              : activeBeat
                 ? t("workbench.timeline.sceneFallback", { number: activeBeat.number })
-                : t("workbench.timeline.lensTitle"))}
+                : t("workbench.timeline.lensTitle")}
           </span>
+          {activeBeat && activeBeat.end > activeBeat.start ? (
+            <span className="wb-meta-num shrink-0 text-[11px] text-muted-foreground opacity-70">
+              {formatClockSeconds(activeBeat.start)}–{formatClockSeconds(activeBeat.end)}
+            </span>
+          ) : null}
         </div>
 
         {data.visualLook && lookTitle ? (
           <button
             type="button"
             data-slot="lens-visual-look-anchor"
-            title={t("workbench.timeline.visualLookHint", { title: lookTitle })}
+            aria-label={t("workbench.timeline.visualLookHint", { title: lookTitle })}
             onClick={(e) => {
               onPause()
               onOpenAnnotation(
@@ -378,7 +391,15 @@ export function LiveChoreographyLens({
         ) : null}
       </div>
 
-      {/* Row 2: Full, untruncated Director Rationale (WHY/WHAT AI staged here) */}
+      {/* Row 2: Optional causal_shift spine ("but / therefore" narrative shift) + untruncated Director Rationale */}
+      {activeBeat?.causalShift ? (
+        <p
+          data-slot="lens-causal-shift"
+          className="text-xs leading-snug text-foreground"
+        >
+          {activeBeat.causalShift}
+        </p>
+      ) : null}
       {activeBeat?.rationale && activeBeat.rationale !== activeBeat.title ? (
         <p
           data-slot="lens-rationale"
@@ -450,6 +471,7 @@ export function VisualBeatSheetPanel({
           <IconButton
             size="sm"
             variant="ghost"
+            title=""
             icon={<X className="size-3.5" />}
             label={t("workbench.timeline.hideVisualBeats")}
             onClick={onCollapse}
@@ -541,7 +563,6 @@ export function VisualBeatSheetPanel({
                   <button
                     type="button"
                     aria-label={t("workbench.timeline.reviseBeat")}
-                    title={t("workbench.timeline.reviseBeat")}
                     onClick={(e) => {
                       e.stopPropagation()
                       onPause()
@@ -557,6 +578,11 @@ export function VisualBeatSheetPanel({
                     <MessageSquarePlus className="size-3.5" />
                   </button>
                 </div>
+                {beat.causalShift ? (
+                  <p className="text-xs leading-snug text-foreground">
+                    {beat.causalShift}
+                  </p>
+                ) : null}
                 {beat.rationale && beat.rationale !== beat.title ? (
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     {beat.rationale}

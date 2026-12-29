@@ -480,27 +480,38 @@ async def _review_saved_draft(turn, args):
             from app.editing.affective_analysis import cache_version_affective_telemetry
 
             cache_version_affective_telemetry(str(version_id), ver.content_digest, aff_tel)
-            # Feed RAM-4 planned-vs-measured diagnostics into the reviewer's deterministic_checks
-            # so Round-1 review can turn measured arousal/valence/structural collapses into concrete upgrades.
-            try:
-                async with AsyncSessionLocal() as aff_db:
-                    aff_read = await video_version_read(
-                        aff_db,
-                        owner_id=owner,
-                        version_id=version_id,
-                        include_dialogue=True,
-                        include_waveforms=True,
-                    )
-                aff_model = ((aff_read.get("director_score") or {}).get("affective_model") or {})
-                if aff_model:
-                    diagnostics["affective_model"] = {
-                        "arc_shape": aff_model.get("arc_shape"),
-                        "diagnostics": (aff_model.get("diagnostics") or [])[:6],
-                        "ssm_summary": aff_model.get("ssm_summary"),
-                        "color_telemetry": aff_model.get("color_telemetry"),
-                    }
-            except Exception:
-                pass
+            # Feed RAM-4 planned-vs-measured diagnostics & causal_shift into the reviewer's deterministic_checks
+            # so Round-1 whole-film review can turn measured arousal/valence/sync/structural collapses into upgrades.
+            if not args.at_seconds:
+                try:
+                    async with AsyncSessionLocal() as aff_db:
+                        aff_read = await video_version_read(
+                            aff_db,
+                            owner_id=owner,
+                            version_id=version_id,
+                            include_dialogue=True,
+                            include_waveforms=True,
+                        )
+                    aff_model = ((aff_read.get("director_score") or {}).get("affective_model") or {})
+                    if aff_model:
+                        compact_beats = [
+                            {
+                                k: b[k]
+                                for k in ("number", "story_role", "causal_shift", "arousal", "valence")
+                                if b.get(k) is not None
+                            }
+                            for b in (aff_model.get("planned_beats") or [])[:12]
+                            if isinstance(b, dict)
+                        ]
+                        diagnostics["affective_model"] = {
+                            "arc_shape": aff_model.get("arc_shape"),
+                            **({"planned_beats": compact_beats} if compact_beats else {}),
+                            "diagnostics": (aff_model.get("diagnostics") or [])[:6],
+                            "ssm_summary": aff_model.get("ssm_summary"),
+                            "color_telemetry": aff_model.get("color_telemetry"),
+                        }
+                except Exception:
+                    pass
     compact_dom = summarize_dom_telemetry(evidence.get("dom_telemetry"))
     if compact_dom:
         diagnostics["dom_telemetry"] = compact_dom

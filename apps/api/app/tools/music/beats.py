@@ -323,6 +323,11 @@ def audio_stream_profile(container) -> dict[str, Any]:
     history = np.zeros((stream.channels, width - hop), np.float32)
     previous = np.zeros((stream.channels, 1, width // 2 + 1), np.float32)
     power_blocks, peak_blocks, flux_blocks = [], [], []
+    chroma_decim = max(1, int(round(rate / 11025.0)))
+    chroma_sr = rate / float(chroma_decim)
+    chroma_chunks: list[np.ndarray] = []
+    chroma_max_samples = int(chroma_sr * 600)
+    chroma_collected = 0
     samples = 0
 
     def measure_flux(block):
@@ -339,6 +344,11 @@ def audio_stream_profile(container) -> dict[str, Any]:
     for block in _pcm_blocks(container, stream, rate, 25 * envelope_hop):
         length = block.shape[1]
         samples += length
+        if chroma_collected < chroma_max_samples and length > 0:
+            mono_decim = block.mean(axis=0)[::chroma_decim].astype(np.float32, copy=False)
+            if mono_decim.size:
+                chroma_chunks.append(mono_decim)
+                chroma_collected += mono_decim.size
         if length % envelope_hop:
             block = np.pad(block, ((0, 0), (0, -length % envelope_hop)))
         frames = block.reshape(stream.channels, -1, hop)
@@ -368,6 +378,18 @@ def audio_stream_profile(container) -> dict[str, Any]:
             for start, end in edges.reshape(-1, 2) if (end - start) * hop >= .08 * rate
         ]
 
+    chroma_valence: dict[str, Any] | None = None
+    if chroma_chunks:
+        try:
+            from app.editing.affective_analysis import analyze_pcm_chroma_valence
+
+            mono_full = np.concatenate(chroma_chunks)
+            chroma_res = analyze_pcm_chroma_valence(mono_full, int(round(chroma_sr)), step_s=1.0)
+            if chroma_res.get("values"):
+                chroma_valence = chroma_res
+        except Exception:
+            chroma_valence = None
+
     return {
         "duration_s": round(duration, 6),
         "envelope": {
@@ -375,6 +397,7 @@ def audio_stream_profile(container) -> dict[str, Any]:
             "rms": (rms / scale).astype(float).round(4).tolist(),
             "peak": (peak / scale).astype(float).round(4).tolist(),
         },
+        **({"chroma_valence": chroma_valence} if chroma_valence else {}),
         "onsets": _spectral_onsets(np.concatenate(flux_blocks), rate, hop, width, samples),
         "valleys": intervals(hop_rms <= max(.001, float(np.percentile(rms, 90)) * .12)),
         "silences": intervals(hop_peaks[:valid_hops] <= .001),

@@ -847,13 +847,24 @@ async def arrange_existing_music(
         source_start_s=source_start_s,
         target_duration_s=target_duration_s,
     )
+    from app.models.schemas import canonical_json_hash
+
     arr_digest = hashlib.sha256(mp3_bytes).hexdigest()
     out_dir = f"{storage.get_project_output_dir(project.id, project.user_id)}/arranged-music/{arr_digest[:16]}"
     snapshot_key, snapshot_digest = await store_source_bytes(
         mp3_bytes, ".mp3", "audio/mpeg", directory=out_dir
     )
+    meta_fingerprint = canonical_json_hash(
+        {
+            "title": music_title,
+            "source_start_s": round(float(source_start_s), 4),
+            "has_target_duration": target_duration_s is not None,
+            "acts": arrangement_report["acts"],
+        }
+    )
     identity = uuid5(
-        music_id, f"arranged-stems-v1:{snapshot_digest}:{AUDIO_ANALYZER_SET_VERSION}"
+        music_id,
+        f"arranged-stems-v2:{snapshot_digest}:{meta_fingerprint}:{AUDIO_ANALYZER_SET_VERSION}",
     )
     snapshot_id = source_snapshot_id(project.user_id, identity, "audio", snapshot_digest)
     report = await asyncio.to_thread(

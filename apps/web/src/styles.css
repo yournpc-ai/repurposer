@@ -541,6 +541,8 @@ body {
   --color-success: var(--success);
   --color-success-subtle: var(--success-subtle);
   --color-warning: var(--warning);
+  --color-cinema-cool: var(--cinema-cool);
+  --color-cinema-warm: var(--cinema-warm);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
@@ -788,7 +790,9 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   --aui-green: #202020;
   --aui-danger: #c4320a;
   --aui-success: #202020;
-  --aui-warning: #925900;
+  --aui-warning: #a86b14;
+  --cinema-cool: #2e6a80;
+  --cinema-warm: var(--aui-warning);
   --aui-success-soft: rgb(0 0 0 / 6%);
 
   /* App semantic tokens mirrored 1:1 from AffectUI AppShell light palette */
@@ -848,7 +852,9 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   --aui-green: #d4d4d8;
   --aui-danger: #e07a6d;
   --aui-success: #d4d4d8;
-  --aui-warning: #ffce80;
+  --aui-warning: #efb44c;
+  --cinema-cool: #4f8fa6;
+  --cinema-warm: var(--aui-warning);
   --aui-success-soft: rgb(255 255 255 / 9%);
 
   /* App semantic tokens mirrored 1:1 from AffectUI AppShell dark palette:
@@ -1293,6 +1299,16 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   [data-slot="chat-composer"] .ui-mdpc__trigger,
   .ui-icbc.composer-control { --composer-hit: 44px; }
   .ui-icbc.composer-control::after { inset: 0; }
+}
+
+/* Dark mode: every global tooltip follows the obsidian Studio theme with a crisp hairline border. */
+.dark .ui-tipc,
+[data-theme="dark"] .ui-tipc {
+  --ui-tipc-bg: #141518;
+  --ui-tipc-ink: #f4f4f5;
+  --ui-tipc-muted: rgb(244 244 245 / 56%);
+  --ui-tipc-shadow: 0 10px 28px -8px rgb(0 0 0 / 72%);
+  border: 1px solid rgb(255 255 255 / 14%);
 }
 
 /* Both Studio themes use the dark floating toolbar label. */

@@ -374,12 +374,13 @@ const css = /* css */ `
   .ui-tipc { animation: none; }
 }
 
-/* Dark mode: a light label – follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
+/* Dark mode: elevated obsidian surface with hairline border matching Rookie Studio dark theme */
 :where(.dark, [data-theme="dark"]) .ui-tipc {
-  --ui-tipc-bg: rgba(250, 250, 250, 0.94);
-  --ui-tipc-ink: #111113;
-  --ui-tipc-muted: rgba(0, 0, 0, 0.5);
-  --ui-tipc-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.6);
+  --ui-tipc-bg: rgba(24, 24, 27, 0.96);
+  --ui-tipc-ink: #f4f4f5;
+  --ui-tipc-muted: rgba(244, 244, 245, 0.56);
+  --ui-tipc-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   color-scheme: dark;
 }
 `;

@@ -106,9 +106,9 @@ class StyleFrameArgs(BaseModel):
         min_length=1,
         max_length=32768,
         description=(
-            "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft faithful to the chosen visual world (spatial depth & directional lighting for 3D/photographic scenes, or bold color-wheel tension, composition hierarchy & authentic medium texture for 2D/illustrated/graphic scenes; no large dead voids). Keep the four corners clean by default—do not add decorative corner badges, chapter/plate indices, or running eyebrow headers unless numbering is an integral part of the story subject itself. "
+            "Complete ES module exporting `export function render(ctx)` or `export async function render(ctx)` (same contract as insert_program; for studio 3D optics, prefer `export async function render(ctx)` with `ctx.libs.THREE_WEBGPU`, `await ctx.getWebGPURenderer`, `ctx.libs.TSL`, and `await renderer.renderAsync`), posed at t=0 with full production craft faithful to the chosen visual world (spatial depth & directional lighting for 3D/photographic scenes, or bold color-wheel tension, composition hierarchy & authentic medium texture for 2D/illustrated/graphic scenes; no large dead voids). Keep the four corners clean by default—do not add decorative corner badges, chapter/plate indices, or running eyebrow headers unless numbering is an integral part of the story subject itself. "
             + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
-            "Use ctx.width, height, root, libs {d3, rough, THREE, THREE_WEBGPU, TSL, RoundedBoxGeometry, EffectComposer, UnrealBloomPass, BokehPass, RoomEnvironment}, assets[id], assetMeta[id].image, models[id].clone(targetSize). "
+            "Use ctx.width, height, root, theme {background, surface, ink, muted, accent, accentSecondary, toneCool, toneWarm, line}, libs {d3, rough, THREE, THREE_WEBGPU, TSL, RoundedBoxGeometry, EffectComposer, UnrealBloomPass, BokehPass, RoomEnvironment}, assets[id], assetMeta[id].image, models[id].clone(targetSize). "
             "On 9:16 portrait frames that will carry dialogue subtitles, keep the bottom ~22% free of footers or key labels; pass subtitle_lines + subtitle_style instead of hand-coding fake HTML subtitles in source. No network, timers, or Math.random."
         ),
     )
@@ -191,9 +191,9 @@ class StyleFrameItem(BaseModel):
         min_length=1,
         max_length=32768,
         description=(
-            "Complete ES module exporting `export function render(ctx) { ... }` (same contract as insert_program), posed at t=0 with full production craft faithful to the chosen visual world (spatial depth & directional lighting for 3D/photographic scenes, or bold color-wheel tension, composition hierarchy & authentic medium texture for 2D/illustrated/graphic scenes; no large dead voids). Keep the four corners clean by default—do not add decorative corner badges, chapter/plate indices, or running eyebrow headers unless numbering is an integral part of the story subject itself. "
+            "Complete ES module exporting `export function render(ctx)` or `export async function render(ctx)` (same contract as insert_program; for studio 3D optics, prefer `export async function render(ctx)` with `ctx.libs.THREE_WEBGPU`, `await ctx.getWebGPURenderer`, `ctx.libs.TSL`, and `await renderer.renderAsync`), posed at t=0 with full production craft faithful to the chosen visual world (spatial depth & directional lighting for 3D/photographic scenes, or bold color-wheel tension, composition hierarchy & authentic medium texture for 2D/illustrated/graphic scenes; no large dead voids). Keep the four corners clean by default—do not add decorative corner badges, chapter/plate indices, or running eyebrow headers unless numbering is an integral part of the story subject itself. "
             + PROGRAM_STAGE_MEDIUM_CONTRACT + " "
-            "Use ctx.width, height, root, libs {d3, rough, THREE, THREE_WEBGPU, TSL, RoundedBoxGeometry, EffectComposer, UnrealBloomPass, BokehPass, RoomEnvironment}, assets[id], assetMeta[id].image, models[id].clone(targetSize). "
+            "Use ctx.width, height, root, theme {background, surface, ink, muted, accent, accentSecondary, toneCool, toneWarm, line}, libs {d3, rough, THREE, THREE_WEBGPU, TSL, RoundedBoxGeometry, EffectComposer, UnrealBloomPass, BokehPass, RoomEnvironment}, assets[id], assetMeta[id].image, models[id].clone(targetSize). "
             "On 9:16 portrait frames that will carry dialogue subtitles, keep the bottom ~22% free of footers or key labels; pass subtitle_lines + subtitle_style instead of hand-coding fake HTML subtitles in source. No network, timers, or Math.random."
         ),
     )
@@ -360,6 +360,34 @@ def inspect_png(data, args):
         )
 
 
+def extract_style_frame_swatches(data: bytes) -> tuple[str | None, list[str] | None]:
+    """Extract representative OKLab barcode_hex & dominant_hexes from a rendered style frame PNG."""
+    import numpy as np
+
+    from app.editing.affective_analysis import analyze_rgb_frame_oklab
+
+    try:
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
+            rgb = image.convert("RGB")
+            w, h = rgb.size
+            long_edge = max(w, h)
+            if long_edge > 192:
+                scale = 192.0 / long_edge
+                rgb = rgb.resize(
+                    (max(2, round(w * scale)), max(2, round(h * scale))),
+                    Image.Resampling.BILINEAR,
+                )
+            oklab = analyze_rgb_frame_oklab(np.asarray(rgb, dtype=np.uint8))
+            barcode = oklab.get("barcode_hex")
+            doms = oklab.get("dominant_hexes")
+            return (
+                str(barcode) if isinstance(barcode, str) else None,
+                [str(c) for c in doms[:3]] if isinstance(doms, list) and doms else None,
+            )
+    except Exception:
+        return None, None
+
+
 def measure_style_frame_telemetry(data: bytes, dom_telemetry: dict | None) -> dict | None:
     """Merge deterministic L1 DOM telemetry with fast objective pixel coverage and OKLab color cues (non-empty findings only)."""
     import numpy as np
@@ -371,6 +399,19 @@ def measure_style_frame_telemetry(data: bytes, dom_telemetry: dict | None) -> di
         rows = summarize_dom_telemetry([dom_telemetry])
         if rows:
             summary.update(rows[0])
+        bc = dom_telemetry.get("canvas_text_block_count")
+        xc = dom_telemetry.get("canvas_text_x_center")
+        if (
+            isinstance(bc, (int, float))
+            and not isinstance(bc, bool)
+            and int(bc) >= 4
+            and isinstance(xc, (int, float))
+            and not isinstance(xc, bool)
+        ):
+            summary["_layout_probe"] = {
+                "blocks": int(bc),
+                "x_center": round(float(xc), 3),
+            }
     try:
         with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
             small = image.convert("L").resize((96, 96))

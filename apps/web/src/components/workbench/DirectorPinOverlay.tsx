@@ -77,7 +77,6 @@ export function SpatialDirectorPinsOverlay({
               type="button"
               data-slot="spatial-director-pin"
               data-pin-index={pin.index}
-              title={tooltip}
               aria-label={tooltip}
               tabIndex={interactive ? 0 : -1}
               onClick={(e) => {
@@ -116,7 +115,6 @@ export function SpatialDirectorPinsOverlay({
             <div className="absolute -top-2.5 -left-2.5 flex max-w-[180px] items-center gap-1">
               <button
                 type="button"
-                title={tooltip}
                 aria-label={tooltip}
                 tabIndex={interactive ? 0 : -1}
                 onClick={(e) => {
@@ -197,7 +195,7 @@ export function DirectorPinTray({
               <button
                 type="button"
                 onClick={() => onSelectPin(pin)}
-                title={detail ? `${spanLabel} · ${detail}` : spanLabel}
+                aria-label={detail ? `${spanLabel} · ${detail}` : spanLabel}
                 className="flex max-w-44 cursor-pointer items-center gap-1.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <span className="wb-micro-badge flex size-4 shrink-0 items-center justify-center rounded-full bg-foreground font-semibold text-background">
@@ -212,7 +210,6 @@ export function DirectorPinTray({
                 <button
                   type="button"
                   aria-label={t("workbench.pins.removePin", { index: pin.index })}
-                  title={t("workbench.pins.removePin", { index: pin.index })}
                   onClick={(e) => {
                     e.stopPropagation()
                     onRemovePin(pin.composerIndex)

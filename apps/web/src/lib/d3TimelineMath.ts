@@ -239,35 +239,57 @@ function lerpRgb(
   return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${bl.toString(16).padStart(2, "0")}`
 }
 
-/** Cool pole of the Bipolar Cinema LUT (Steel Blue `#4F8FA6` dark / `#2E6A80` light). */
+/**
+ * Single source of truth mirroring `styles.css` (`--cinema-cool` & `--aui-warning` / `--cinema-warm`):
+ * - Dark: Cinema Steel Blue `#4f8fa6` <-> Neutral Silver <-> Rich Champagne Gold `#efb44c`
+ * - Light: Deep Steel Blue `#2e6a80` <-> Neutral Slate <-> Bronze Champagne `#a86b14`
+ */
+export const CINEMA_BIPOLAR_PALETTE = {
+  dark: {
+    coolHex: "#4f8fa6",
+    warmHex: "#efb44c",
+    peakHex: "#fff0cc",
+    cool: [79, 143, 166] as readonly [number, number, number],
+    neutral: [154, 164, 176] as readonly [number, number, number],
+    warm: [239, 180, 76] as readonly [number, number, number],
+    peak: [255, 210, 118] as readonly [number, number, number],
+  },
+  light: {
+    coolHex: "#2e6a80",
+    warmHex: "#a86b14",
+    peakHex: "#7a4a0a",
+    cool: [46, 106, 128] as readonly [number, number, number],
+    neutral: [107, 117, 130] as readonly [number, number, number],
+    warm: [168, 107, 20] as readonly [number, number, number],
+    peak: [122, 74, 10] as readonly [number, number, number],
+  },
+} as const
+
+/** Cool pole of the Bipolar Cinema LUT (`--cinema-cool`: `#4f8fa6` dark / `#2e6a80` light). */
 export function coolValenceColor(isLight = false): string {
-  return isLight ? "#2E6A80" : "#4F8FA6"
+  return isLight ? CINEMA_BIPOLAR_PALETTE.light.coolHex : CINEMA_BIPOLAR_PALETTE.dark.coolHex
 }
 
 /**
- * Bipolar Cinema LUT for `<DirectorAffectiveBlueprint />` only:
- * Steel Blue (`#4F8FA6` dark / `#2E6A80` light) <-> Neutral Silver <-> Champagne Gold (`#F0C274` / `#B8791E`) -> Amber peak.
+ * Bipolar Cinema LUT for `<DirectorAffectiveBlueprint />` & `<CinemaMasteringDeck />`:
+ * `--cinema-cool` (`#4f8fa6` / `#2e6a80`) <-> Neutral Silver <-> `--aui-warning` (`#efb44c` / `#a86b14`).
  */
 export function valenceColor(valence: number, arousal = 0.5, isLight = false): string {
   const v = clamp(Number.isFinite(valence) ? valence : 0, -1, 1)
   const a = clamp(Number.isFinite(arousal) ? arousal : 0.5, 0, 1)
-
-  const cool: readonly [number, number, number] = isLight ? [46, 106, 128] : [79, 143, 166]
-  const neutral: readonly [number, number, number] = isLight ? [107, 117, 130] : [154, 164, 176]
-  const warm: readonly [number, number, number] = isLight ? [184, 121, 30] : [240, 194, 116]
-  const peakAmber: readonly [number, number, number] = isLight ? [154, 93, 8] : [255, 184, 77]
+  const pal = isLight ? CINEMA_BIPOLAR_PALETTE.light : CINEMA_BIPOLAR_PALETTE.dark
 
   if (v < 0) {
-    return lerpRgb(neutral, cool, -v)
+    return lerpRgb(pal.neutral, pal.cool, -v)
   }
   if (v > 0.25 && a > 0.65) {
-    const baseR = neutral[0] + (warm[0] - neutral[0]) * v
-    const baseG = neutral[1] + (warm[1] - neutral[1]) * v
-    const baseB = neutral[2] + (warm[2] - neutral[2]) * v
+    const baseR = pal.neutral[0] + (pal.warm[0] - pal.neutral[0]) * v
+    const baseG = pal.neutral[1] + (pal.warm[1] - pal.neutral[1]) * v
+    const baseB = pal.neutral[2] + (pal.warm[2] - pal.neutral[2]) * v
     const boost = clamp(((a - 0.65) / 0.35) * ((v - 0.25) / 0.75), 0, 1)
-    return lerpRgb([baseR, baseG, baseB], peakAmber, boost * 0.75)
+    return lerpRgb([baseR, baseG, baseB], pal.peak, boost * 0.7)
   }
-  return lerpRgb(neutral, warm, v)
+  return lerpRgb(pal.neutral, pal.warm, v)
 }
 
 /**

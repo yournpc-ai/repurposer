@@ -300,6 +300,7 @@ export function RegionNotePopover({
                 <IconButton
                   size="sm"
                   variant="ghost"
+                  title=""
                   icon={previewPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
                   label={t(previewPlaying ? "workbench.player.pause" : "workbench.timeline.previewRange")}
                   onClick={onTogglePreview}
@@ -310,6 +311,7 @@ export function RegionNotePopover({
               <IconButton
                 size="sm"
                 variant="ghost"
+                title=""
                 icon={<X className="size-3.5" />}
                 label={t("common.cancel")}
                 onClick={onCancel}

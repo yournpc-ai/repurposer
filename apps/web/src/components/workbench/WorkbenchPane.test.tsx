@@ -403,7 +403,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       expect(screen.queryByRole("slider", { name: "workbench.player.seek" })).toBeNull(),
     )
     // Double-clicking a chapter on the ultra-slim Rhythm Strip immediately opens the unified Note Popover.
-    fireEvent.doubleClick(await screen.findByTitle(/开场主张/))
+    fireEvent.doubleClick(await screen.findByLabelText(/开场主张/))
     const noteInput = await screen.findByLabelText("workbench.timeline.notePlaceholder")
     fireEvent.change(noteInput, { target: { value: "换这段节奏" } })
     fireEvent.keyDown(noteInput, { key: "Enter" })
@@ -1311,7 +1311,7 @@ describe("HTML version previews", () => {
     // Expand script & rhythm timeline and double-click a chapter to annotate directly into Composer.
     fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
     expect(await screen.findByRole("region", { name: "workbench.timeline.stripLabel" })).toBeTruthy()
-    fireEvent.doubleClick(await screen.findByTitle(/开场主张/))
+    fireEvent.doubleClick(await screen.findByLabelText(/开场主张/))
     const noteInput = await screen.findByLabelText("workbench.timeline.notePlaceholder")
     fireEvent.change(noteInput, { target: { value: "这里节奏再紧凑一点" } })
     fireEvent.keyDown(noteInput, { key: "Enter" })

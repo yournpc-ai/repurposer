@@ -1,6 +1,7 @@
 """Poll and execute the independent background domains used by Studio."""
 
 import asyncio
+import signal
 
 import structlog
 
@@ -162,6 +163,24 @@ async def run_worker() -> None:
     configure_logging("worker")
     from app.providers.llm import get_llm_client
 
+    draining = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    if hasattr(signal, "SIGUSR1"):
+        def _request_drain() -> None:
+            if not draining.is_set():
+                draining.set()
+                logger.info(
+                    "worker_drain_requested",
+                    active_renders=len(_running_render_tasks),
+                    active_media=len(_media_tasks),
+                    active_assets=len(_running_asset_tasks),
+                )
+
+        try:
+            loop.add_signal_handler(signal.SIGUSR1, _request_drain)
+        except (NotImplementedError, RuntimeError):
+            pass
+
     await require_current_schema()
     llm = get_llm_client()
     logger.info(
@@ -181,14 +200,25 @@ async def run_worker() -> None:
         await warm_config_cache(db)
         await reap_stale_publications(db)
         await reap_stale_alignments(db)
-    while True:
+    while not draining.is_set():
         try:
             did_work = await _tick()
         except Exception as e:  # noqa: BLE001 — keep the loop alive on any error
             logger.error("worker_tick_failed", error=str(e))
             did_work = False
-        if not did_work:
-            await asyncio.sleep(settings.worker_poll_interval)
+        if not did_work and not draining.is_set():
+            try:
+                await asyncio.wait_for(draining.wait(), timeout=settings.worker_poll_interval)
+            except TimeoutError:
+                pass
+
+    in_flight = [
+        t for t in (*_running_render_tasks, *_media_tasks, *_running_asset_tasks) if not t.done()
+    ]
+    if in_flight:
+        logger.info("worker_draining_in_flight_tasks", count=len(in_flight))
+        await asyncio.gather(*in_flight, return_exceptions=True)
+    logger.info("worker_drained")
 
 
 def main() -> None:

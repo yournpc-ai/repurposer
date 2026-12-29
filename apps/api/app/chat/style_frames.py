@@ -21,6 +21,7 @@ from app.tools.video.style_frames import (
     StoredStyleFrame,
     StyleFrameArgs,
     drawing_digest,
+    extract_style_frame_swatches,
     fixed_images,
     inspect_png,
     measure_style_frame_telemetry,
@@ -52,7 +53,11 @@ async def check_receipt(db, project, snap):
         or snap.origin_project_id != project.id
     ):
         raise ValueError("Frame unavailable.")
-    meta = (snap.meta or {}).get("proposal_frame") or {}
+    meta = (snap.meta or {}).get("proposal_frame")
+    if not isinstance(meta, dict) or not meta.get("frame") or not meta.get("drawing"):
+        raise ValueError(
+            "This snapshot is not a rendered style frame (only style frames created by render_style_frames can be revisited with read_style_frame)."
+        )
     frame = ProposalFrame.model_validate(meta.get("frame"))
     args = StoredStyleFrame.model_validate(meta.get("drawing"))
     images = await fixed_images(db, project, args.asset_ids)
@@ -182,6 +187,7 @@ async def _draw(turn, args):
     )
     observation = await asyncio.to_thread(inspect_png, data, args)
     telemetry = await asyncio.to_thread(measure_style_frame_telemetry, data, dom_telemetry)
+    barcode_hex, dominant_hexes = await asyncio.to_thread(extract_style_frame_swatches, data)
     finished = now_utc()
     # An opaque path keeps the public-read storage adapter out of the Chat URL contract.
     directory = storage.snapshot_dir(project.user_id, project.id) + "/proposals/" + uuid4().hex
@@ -196,6 +202,8 @@ async def _draw(turn, args):
         at_seconds=args.at_seconds,
         intent=args.intent,
         kind="mockup" if images else "illustration",
+        barcode_hex=barcode_hex,
+        dominant_hexes=dominant_hexes,
     )
     # Do not leave the unique upload behind on a late Stop or a duplicate.
     discard = True
@@ -357,6 +365,7 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
             )
         obs = await asyncio.to_thread(inspect_png, data, a)
         tel = await asyncio.to_thread(measure_style_frame_telemetry, data, dom_telemetry)
+        barcode_hex, dominant_hexes = await asyncio.to_thread(extract_style_frame_swatches, data)
         finished = now_utc()
         directory = storage.snapshot_dir(project.user_id, project.id) + "/proposals/" + uuid4().hex
         key, sha = await store_source_bytes(data, ".png", "image/png", directory=directory)
@@ -370,6 +379,8 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
             at_seconds=a.at_seconds,
             intent=a.intent,
             kind="mockup" if imgs else "illustration",
+            barcode_hex=barcode_hex,
+            dominant_hexes=dominant_hexes,
         )
         return (idx, a, imgs, anchor, key, sha, finished, frame, obs, tel)
 
@@ -471,6 +482,50 @@ async def _draw_batch(turn, args_list: list[StyleFrameArgs]):
     return ready, failed
 
 
+def _detect_repeated_layout_template(frame_entries: list[dict]) -> dict | None:
+    """Detect when >=3 frames (and >=50% of batch) lock a multi-block text stack onto the same horizontal side."""
+    total = len(frame_entries)
+    if total < 3:
+        for entry in frame_entries:
+            tel = entry.get("telemetry") if isinstance(entry, dict) else None
+            if isinstance(tel, dict):
+                tel.pop("_layout_probe", None)
+                if not tel:
+                    entry.pop("telemetry", None)
+        return None
+    left_indices: list[int] = []
+    right_indices: list[int] = []
+    for entry in frame_entries:
+        tel = entry.get("telemetry") if isinstance(entry, dict) else None
+        if not isinstance(tel, dict):
+            continue
+        probe = tel.pop("_layout_probe", None)
+        bc = probe.get("blocks") if isinstance(probe, dict) else tel.get("canvas_text_block_count")
+        xc = probe.get("x_center") if isinstance(probe, dict) else tel.get("canvas_text_x_center")
+        if not tel:
+            entry.pop("telemetry", None)
+        if not isinstance(bc, (int, float)) or bc < 4 or not isinstance(xc, (int, float)):
+            continue
+        if xc < 0.42:
+            left_indices.append(int(entry["index"]))
+        elif xc > 0.58:
+            right_indices.append(int(entry["index"]))
+    for side, idxs in (("left", left_indices), ("right", right_indices)):
+        if len(idxs) >= 3 and (len(idxs) / total) >= 0.5:
+            return {
+                "warning": "repeated_layout_template",
+                "side": side,
+                "frame_indices": idxs,
+                "count": len(idxs),
+                "total": total,
+                "note": (
+                    f"{len(idxs)}/{total} frames place a {side}-side multi-block text stack. "
+                    "One structured breakdown frame is fine, but repeating the same side-column template across most acts reads like a slide deck—vary staging with full-bleed 3D/visual motion and restrained 1-2 word anchors on other acts."
+                ),
+            }
+    return None
+
+
 async def execute_style_frame(turn, args):
     from app.chat.service import TurnStopped
 
@@ -549,12 +604,14 @@ async def execute_style_frame(turn, args):
                     entry["telemetry"] = tel
                 frame_entries.append(entry)
             unpublished.sort(key=lambda sid: frame_times.get(sid, 0.0))
+            batch_layout_warn = _detect_repeated_layout_template(frame_entries)
             payload = {
                 "frame_ids": [e["frame_id"] for e in frame_entries],
                 "frames": frame_entries,
                 "markdown_embeds": "\n".join(e["markdown_embed"] for e in frame_entries),
+                **({"batch_telemetry": batch_layout_warn} if batch_layout_warn else {}),
                 "delivery": (
-                    "Inspect the rendered PNGs and any per-frame telemetry findings (overlaps, edge clipping, tiny text, portrait bottom-22% caption-zone text, or dark void ratio) before submitting. "
+                    "Inspect the rendered PNGs and any per-frame/batch telemetry findings (overlaps, edge clipping, tiny text, portrait bottom-22% caption-zone text, dark void ratio, canvas text competing with narration, subtitle copy duplication, or repeated side-column layout template) before submitting. "
                     "Pass all kept frame_ids in chronological order to submit_proposal(document, frame_ids, review_scope, awaiting_approval=true). "
                     "After success, place markdown_embeds consecutively inside your reply so the UI presents them as an interactive 3D CoverFlow storyboard rail. "
                     "For style only, use a brief shot note as document. "
@@ -576,6 +633,10 @@ async def execute_style_frame(turn, args):
         # Single StyleFrameArgs path (used by internal callers / direct unit tests).
         drawn = await _draw(turn, args)
         frame, image, tel = (*drawn, None) if len(drawn) == 2 else drawn
+        if isinstance(tel, dict):
+            tel.pop("_layout_probe", None)
+            if not tel:
+                tel = None
         turn.frame_failed = False
         candidates = turn.__dict__.setdefault("frame_candidates", [])
         if isinstance(candidates, set):

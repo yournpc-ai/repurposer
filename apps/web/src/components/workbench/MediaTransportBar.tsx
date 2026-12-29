@@ -198,6 +198,7 @@ export function MediaTransportBar({
               <IconButton
                 size="sm"
                 variant="ghost"
+                title=""
                 icon={<X className="size-3.5" />}
                 label={t("workbench.player.cancelRange")}
                 onClick={() => setRangeAnchor(null)}
@@ -211,6 +212,7 @@ export function MediaTransportBar({
         <Tooltip content={playing ? pauseLabel : playLabel} side="top" delay={250}>
           <IconButton
             size="sm"
+            title=""
             label={playing ? pauseLabel : playLabel}
             icon={playing ? <Pause /> : <Play />}
             disabled={playDisabled}
@@ -360,6 +362,7 @@ export function MediaTransportBar({
             <IconButton
               size="sm"
               variant="ghost"
+              title=""
               icon={<Layers className="size-3.5" />}
               label={t(timelineExpanded ? "workbench.timeline.collapse" : "workbench.timeline.expand")}
               pressed={timelineExpanded}
@@ -373,6 +376,7 @@ export function MediaTransportBar({
             <IconButton
               size="sm"
               variant="ghost"
+              title=""
               icon={<Clock className="size-3.5" />}
               label={t("workbench.player.markRange")}
               pressed={rangeAnchor !== null}
@@ -391,6 +395,7 @@ export function MediaTransportBar({
             <IconButton
               size="sm"
               variant="ghost"
+              title=""
               icon={muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
               label={t(muted ? "workbench.player.unmute" : "workbench.player.mute")}
               onClick={onToggleMute}

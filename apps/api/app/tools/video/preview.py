@@ -700,12 +700,26 @@ def summarize_dom_telemetry(entries: list[dict[str, Any]] | None) -> list[dict[s
         low_cov = isinstance(cov, (int, float)) and not isinstance(cov, bool) and cov < 0.02
         word_count = entry.get("canvas_word_count")
         text_area = entry.get("canvas_text_area_ratio")
-        text_overload = (
-            isinstance(word_count, (int, float))
-            and not isinstance(word_count, bool)
-            and word_count > 36
-        )
-        if not (tiny or clipped or overlaps or bottom_zone or sub_canvas_clash or low_cov or text_overload):
+        block_count = entry.get("canvas_text_block_count")
+        x_center = entry.get("canvas_text_x_center")
+        has_sub_text = bool(entry.get("has_subtitle_text"))
+        sub_dup = entry.get("subtitle_copy_duplication")
+        wc = int(word_count) if isinstance(word_count, (int, float)) and not isinstance(word_count, bool) else 0
+        bc = int(block_count) if isinstance(block_count, (int, float)) and not isinstance(block_count, bool) else 0
+        text_overload = wc > 36 or (wc > 22 and bc >= 5)
+        competes_with_narration = has_sub_text and wc > 16 and bc >= 4
+        has_dup = isinstance(sub_dup, str) and bool(sub_dup.strip())
+        if not (
+            tiny
+            or clipped
+            or overlaps
+            or bottom_zone
+            or sub_canvas_clash
+            or low_cov
+            or text_overload
+            or competes_with_narration
+            or has_dup
+        ):
             continue
         row: dict[str, Any] = {}
         if entry.get("frame") is not None:
@@ -724,11 +738,26 @@ def summarize_dom_telemetry(entries: list[dict[str, Any]] | None) -> list[dict[s
             row["subtitle_canvas_clash"] = sub_canvas_clash
         if low_cov:
             row["foreground_coverage_ratio"] = round(float(cov), 4)
-        if text_overload:
-            row["canvas_word_count"] = int(word_count)
+        warnings: list[str] = []
+        if text_overload or competes_with_narration:
+            row["canvas_word_count"] = wc
+            if bc > 0:
+                row["canvas_text_block_count"] = bc
             if isinstance(text_area, (int, float)) and not isinstance(text_area, bool):
                 row["canvas_text_area_ratio"] = round(float(text_area), 4)
-            row["warning"] = "canvas_text_overload"
+            if isinstance(x_center, (int, float)) and not isinstance(x_center, bool):
+                row["canvas_text_x_center"] = round(float(x_center), 3)
+        if text_overload:
+            warnings.append("canvas_text_overload")
+        if competes_with_narration:
+            warnings.append("canvas_competes_with_narration")
+        if has_dup:
+            row["subtitle_copy_duplication"] = str(sub_dup).strip()[:80]
+            warnings.append("subtitle_copy_duplication")
+        if warnings:
+            row["warning"] = warnings[0]
+            if len(warnings) > 1:
+                row["warnings"] = warnings
         compact.append(row)
     return compact[:8]
 
@@ -744,6 +773,7 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
     from PIL import Image
 
     from app.editing.affective_analysis import (
+        analyze_media_chroma_valence,
         analyze_rgb_frame_oklab,
         compute_ssm_structure,
         compute_visual_valence_series,
@@ -939,6 +969,7 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
         raw_vectors.append([arousal_proxy, (v_vis + 1.0) / 2.0, cog_proxy, m_norm])
 
     affective_structure = compute_ssm_structure(raw_vectors, total_duration) if len(raw_vectors) >= 2 else None
+    audio_chroma = analyze_media_chroma_valence(video_bytes, samples_t)
     affective_telemetry: dict[str, Any] = {
         "duration_s": round(total_duration, 3),
         "samples_t": samples_t,
@@ -948,6 +979,14 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
         "chroma_series": chroma_series,
         "visual_valence_series": visual_valence_series,
         "barcode_hexes": barcode_hexes,
+        **(
+            {
+                "audio_chroma_valence_series": audio_chroma["values"],
+                "audio_chroma_confidence_series": audio_chroma["confidence"],
+            }
+            if isinstance(audio_chroma, dict) and audio_chroma.get("values")
+            else {}
+        ),
         **({"color_telemetry": color_telemetry} if color_telemetry else {}),
         **({"affective_structure": affective_structure} if affective_structure else {}),
     }

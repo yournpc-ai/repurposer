@@ -9,10 +9,13 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react"
+import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 
-import { ChevronDown, ChevronRight, MessageSquarePlus, TriangleAlert } from "@/components/ui/icons"
+import { ChevronDown, ChevronRight, Info, MessageSquarePlus, TriangleAlert } from "@/components/ui/icons"
+import { Tooltip } from "@/components/ui/tooltip-clean"
 import {
+  CINEMA_BIPOLAR_PALETTE,
   buildClosedRadialSpline,
   buildPhaseContours,
   buildRadialArcPath,
@@ -61,6 +64,48 @@ export interface DirectorAffectiveBlueprintProps {
     previewSpan?: { start: number; end: number } | null,
   ) => void
   className?: string
+}
+
+function localizeCauseHint(hint: string, isZh: boolean): string {
+  if (!isZh || !hint) return hint
+  const underM = hint.match(
+    /^Planned ([\d.]+) vs measured ([\d.]+): (.+?)\. Add closer camera\/subject motion or stronger stem lift\.$/,
+  )
+  if (underM) {
+    const [, plan, meas, rawReason] = underM
+    const reasonZh = rawReason
+      .replace(/low visual motion \((\d+)%\)/g, "画面动量偏低（$1%）")
+      .replace(/flat story\/cut drive \((\d+)%\)/g, "叙事与切点推进偏缓（$1%）")
+      .replace(/restrained motion \((\d+)%\) and audio push/g, "画面动量（$1%）与音频推力偏克制")
+      .replace(/\s*\+\s*/g, "，且")
+    return `规划 ${plan} / 整幕实测均值 ${meas}：${reasonZh}。建议加强镜头推近、主体动作或配乐分轨推高。`
+  }
+  const overM = hint.match(
+    /^Planned quiet ([\d.]+) vs measured ([\d.]+) \(motion (\d+)%, story drive (\d+)%\):/,
+  )
+  if (overM) {
+    const [, plan, meas, mPct, sPct] = overM
+    return `规划静拍 ${plan} / 整幕实测 ${meas}（动效 ${mPct}%、故事推进 ${sPct}%）：建议放缓节奏或压低鼓组。`
+  }
+  const valM = hint.match(
+    /^Planned ([\w/]+) \(([+-][\d.]+)\) vs measured ([\w/]+) \(([+-][\d.]+): visual ([+-][\d.]+), music ([+-][\d.]+)\)\.$/,
+  )
+  if (valM) {
+    const [, pTone, pVal, mTone, mVal, vis, aud] = valM
+    const toneMap: Record<string, string> = {
+      "warm/bright": "偏暖明朗",
+      "cool/tense": "冷峻紧张",
+      warm: "偏暖",
+      "cool/dark": "偏冷暗",
+      neutral: "中性",
+    }
+    return `规划${toneMap[pTone] ?? pTone}（${pVal}），实测${toneMap[mTone] ?? mTone}（${mVal}：画面 ${vis}，配乐 ${aud}）。`
+  }
+  const cogM = hint.match(/^Cognitive load hit (\d+)% \(motion (\d+)%/)
+  if (cogM) {
+    return `呼吸/收口幕认知负荷达 ${cogM[1]}%（动效 ${cogM[2]}% 且语速/图层较密），建议精简画布文字或留白。`
+  }
+  return hint
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -116,7 +161,7 @@ function useIsLightTheme(): boolean {
     sync()
     const mo = new MutationObserver(sync)
     mo.observe(root, { attributes: true, attributeFilter: ["class", "data-theme"] })
-    return () => mo.disconnect()
+  return () => mo.disconnect()
   }, [])
 
   return isLight
@@ -128,6 +173,7 @@ interface ResolvedBeatNode {
   start: number
   end: number
   storyRole: string | null
+  causalShift: string | null
   breathS: number | null
   plannedArousal: number | null
   plannedValence: number | null
@@ -147,13 +193,77 @@ const NEBULA_MAX_R = 92
 const TICK_LABEL_R = 127
 
 const PHASE_W = 280
-const PHASE_H = 244
-const PHASE_PAD_L = 30
-const PHASE_PAD_R = 16
-const PHASE_PAD_T = 22
+const PHASE_H = 280
+const PHASE_PAD_L = 26
+const PHASE_PAD_R = 14
+const PHASE_PAD_T = 26
 const PHASE_PAD_B = 26
 const PHASE_PLOT_W = PHASE_W - PHASE_PAD_L - PHASE_PAD_R
 const PHASE_PLOT_H = PHASE_H - PHASE_PAD_T - PHASE_PAD_B
+
+const SSM_BINS = 24
+const SSM_X = 28
+const SSM_Y = 26
+const SSM_SIZE = 228
+const SSM_CELL = SSM_SIZE / SSM_BINS
+
+/** High-contrast cinema thermal colormap anchored to canonical `--cinema-cool` & `--aui-warning`. */
+function ssmThermalColor(u: number, isLight: boolean): string {
+  const t = clamp(u, 0, 1)
+  const pal = isLight ? CINEMA_BIPOLAR_PALETTE.light : CINEMA_BIPOLAR_PALETTE.dark
+  const stops: Array<[number, number, number, number]> = isLight
+    ? [
+        [0.0, 244, 246, 248],
+        [0.32, 184, 208, 220],
+        [0.62, pal.cool[0], pal.cool[1], pal.cool[2]],
+        [0.84, pal.warm[0], pal.warm[1], pal.warm[2]],
+        [1.0, pal.peak[0], pal.peak[1], pal.peak[2]],
+      ]
+    : [
+        [0.0, 10, 13, 18],
+        [0.28, 26, 52, 68],
+        [0.56, pal.cool[0], pal.cool[1], pal.cool[2]],
+        [0.82, pal.warm[0], pal.warm[1], pal.warm[2]],
+        [1.0, 255, 242, 208],
+      ]
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i]
+    const b = stops[i + 1]
+    if (t <= b[0] || i === stops.length - 2) {
+      const f = clamp((t - a[0]) / Math.max(1e-5, b[0] - a[0]), 0, 1)
+      const r = Math.round(a[1] + (b[1] - a[1]) * f)
+      const g = Math.round(a[2] + (b[2] - a[2]) * f)
+      const bl = Math.round(a[3] + (b[3] - a[3]) * f)
+      return `rgb(${r}, ${g}, ${bl})`
+    }
+  }
+  return pal.peakHex
+}
+
+function buildCatmullRomPath(pts: readonly Point2D[]): string {
+  if (pts.length < 2) return ""
+  let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)]
+    const p1 = pts[i]
+    const p2 = pts[i + 1]
+    const p3 = pts[Math.min(pts.length - 1, i + 2)]
+    const cp1x = p1[0] + (p2[0] - p0[0]) / 6
+    const cp1y = p1[1] + (p2[1] - p0[1]) / 6
+    const cp2x = p2[0] - (p3[0] - p1[0]) / 6
+    const cp2y = p2[1] - (p3[1] - p1[1]) / 6
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`
+  }
+  return d
+}
+
+function cleanActHeading(beatNumber: number, title: string): string {
+  const prefix = `Act ${String(beatNumber).padStart(2, "0")}`
+  const trimmed = title.trim()
+  if (!trimmed) return prefix
+  const stripped = trimmed.replace(/^Act\s*0?\d+\s*[·:\-—]\s*/i, "").trim()
+  return stripped ? `${prefix} · ${stripped}` : prefix
+}
 
 export function DirectorAffectiveBlueprint({
   mode,
@@ -168,13 +278,26 @@ export function DirectorAffectiveBlueprint({
   onOpenAnnotation,
   className,
 }: DirectorAffectiveBlueprintProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").toLowerCase().startsWith("zh")
   const isLight = useIsLightTheme()
   const arrowId = useId()
+  const phaseClipId = useId()
+  const phaseCoolMistId = useId()
+  const phaseWarmMistId = useId()
+  const phaseCometGradId = useId()
   const containerRef = useRef<HTMLDivElement>(null)
   const [containerWidth, setContainerWidth] = useState(560)
   const [collapsed, setCollapsed] = useState(false)
   const [hoveredBeatNum, setHoveredBeatNum] = useState<number | null>(null)
+  const [hoveredPhasePos, setHoveredPhasePos] = useState<{ x: number; y: number } | null>(null)
+  const [hoveredSsmCell, setHoveredSsmCell] = useState<{
+    i: number
+    j: number
+    sim: number
+    x: number
+    y: number
+  } | null>(null)
 
   useEffect(() => {
     const el = containerRef.current
@@ -185,7 +308,7 @@ export function DirectorAffectiveBlueprint({
     sync()
     const ro = new ResizeObserver(sync)
     ro.observe(el)
-    return () => ro.disconnect()
+  return () => ro.disconnect()
   }, [])
 
   const resolved = useMemo(() => {
@@ -220,6 +343,7 @@ export function DirectorAffectiveBlueprint({
           end: Math.max(start + 0.5, end),
           title: (b.title || "").trim(),
           storyRole: b.story_role ?? null,
+          causalShift: typeof b.causal_shift === "string" && b.causal_shift.trim() ? b.causal_shift.trim() : null,
           arousal: clamp(Number.isFinite(b.arousal) ? b.arousal : 5, 1, 10),
           valence:
             typeof b.valence === "number" && Number.isFinite(b.valence)
@@ -286,6 +410,7 @@ export function DirectorAffectiveBlueprint({
             valenceAud: null,
             story: resampledStory ? clamp(resampledStory[idx] ?? 0, 0, 1) : null,
             motion: clamp(resampledMotion[idx] ?? 0.35, 0, 1),
+            motionNorm: clamp(resampledMotion[idx] ?? 0.35, 0, 1),
             luma,
             warmth,
             chroma: Math.abs(warmth),
@@ -334,6 +459,7 @@ export function DirectorAffectiveBlueprint({
       start: number
       end: number
       storyRole: string | null
+      causalShift: string | null
       breathS: number | null
       plannedArousal: number | null
       plannedValence: number | null
@@ -345,6 +471,7 @@ export function DirectorAffectiveBlueprint({
             start: b.start,
             end: b.end,
             storyRole: b.storyRole,
+            causalShift: b.causalShift,
             breathS: b.breathS,
             plannedArousal: b.arousal,
             plannedValence: b.valence,
@@ -356,6 +483,7 @@ export function DirectorAffectiveBlueprint({
               start: b.start,
               end: b.end,
               storyRole: b.storyRole,
+              causalShift: b.causalShift,
               breathS: b.breathOrVacuumS,
               plannedArousal: b.emotionEnergy,
               plannedValence: b.emotionValence,
@@ -367,6 +495,7 @@ export function DirectorAffectiveBlueprint({
                 start: sc.start,
                 end: sc.end,
                 storyRole: null,
+                causalShift: null,
                 breathS: null,
                 plannedArousal: null,
                 plannedValence: null,
@@ -380,7 +509,11 @@ export function DirectorAffectiveBlueprint({
         const inside = measuredSamples.filter(
           (s) => s.t >= b.start - 0.15 && s.t <= b.end + 0.15,
         )
-        const pool = inside.length > 0 ? inside : [measuredSamples[0]]
+        const midT = (b.start + b.end) * 0.5
+        const nearestToMid = measuredSamples.reduce((best, s) =>
+          Math.abs(s.t - midT) < Math.abs(best.t - midT) ? s : best,
+        )
+        const pool = inside.length > 0 ? inside : [nearestToMid]
         let aSum = 0
         let vSum = 0
         for (const s of pool) {
@@ -639,7 +772,13 @@ export function DirectorAffectiveBlueprint({
     }
     const contourFill = valenceColor(avgV, avgA, isLight)
 
-    // Bipolar comet segments for measured trajectory
+    // Smooth Catmull-Rom glowing spline for measured trajectory (clean cinema curve instead of jagged segments)
+    const cometSplinePts: Point2D[] =
+      resolved.isMeasured && resolved.measuredSamples.length >= 2
+        ? resolved.measuredSamples.map((s) => [xOf(s.valence), yOf(s.arousal * 10)])
+        : []
+    const cometSplinePath =
+      cometSplinePts.length >= 2 ? buildCatmullRomPath(cometSplinePts) : ""
     const cometSegments: Array<{
       key: string
       x1: number
@@ -649,23 +788,6 @@ export function DirectorAffectiveBlueprint({
       color: string
       opacity: number
     }> = []
-    if (resolved.isMeasured && resolved.measuredSamples.length >= 2) {
-      const n = resolved.measuredSamples.length
-      for (let i = 0; i < n - 1; i++) {
-        const a = resolved.measuredSamples[i]
-        const b = resolved.measuredSamples[i + 1]
-        const progress = (i + 1) / (n - 1)
-        cometSegments.push({
-          key: `cm:${i}`,
-          x1: xOf(a.valence),
-          y1: yOf(a.arousal * 10),
-          x2: xOf(b.valence),
-          y2: yOf(b.arousal * 10),
-          color: valenceColor((a.valence + b.valence) / 2, (a.arousal + b.arousal) / 2, isLight),
-          opacity: 0.22 + progress * 0.58,
-        })
-      }
-    }
 
     // Current playback comet head
     let cometHead: { x: number; y: number; color: string } | null = null
@@ -704,8 +826,73 @@ export function DirectorAffectiveBlueprint({
         mY,
         pColor,
         mColor,
+        labelX: 0,
+        labelY: 0,
+        anchorX: mX ?? pX ?? PHASE_PAD_L,
+        anchorY: mY ?? pY ?? PHASE_PAD_T,
       }
     })
+
+    // Deterministic label-collision repulsion: keep every Act label (01..06) clear of BOTH other labels
+    // AND every solid Act circle so clustered dots fan out cleanly into a readable halo.
+    const minLX = PHASE_PAD_L + 14
+    const maxLX = PHASE_PAD_L + PHASE_PLOT_W - 14
+    const minLY = PHASE_PAD_T + 14
+    const maxLY = PHASE_PAD_T + PHASE_PLOT_H - 12
+    const cxCluster =
+      renderedBeats.reduce((sum, n) => sum + n.anchorX, 0) / Math.max(1, renderedBeats.length)
+    const cyCluster =
+      renderedBeats.reduce((sum, n) => sum + n.anchorY, 0) / Math.max(1, renderedBeats.length)
+    for (let i = 0; i < renderedBeats.length; i++) {
+      const n = renderedBeats[i]
+      const angle = (i / Math.max(1, renderedBeats.length)) * Math.PI * 2 - Math.PI / 2
+      n.labelX = clamp(n.anchorX + Math.cos(angle) * 20, minLX, maxLX)
+      n.labelY = clamp(n.anchorY + Math.sin(angle) * 18, minLY, maxLY)
+    }
+    for (let iter = 0; iter < 28; iter++) {
+      // 1) Repel labels from each other
+      for (let i = 0; i < renderedBeats.length; i++) {
+        for (let j = i + 1; j < renderedBeats.length; j++) {
+          const a = renderedBeats[i]
+          const b = renderedBeats[j]
+          const dx = b.labelX - a.labelX
+          const dy = b.labelY - a.labelY
+          if (Math.abs(dx) < 22 && Math.abs(dy) < 15) {
+            const dist = Math.hypot(dx, dy)
+            const ux = dist > 0.01 ? dx / dist : Math.cos((i + j) * 1.1)
+            const uy = dist > 0.01 ? dy / dist : Math.sin((i + j) * 1.1)
+            a.labelX = clamp(a.labelX - ux * 3.6, minLX, maxLX)
+            a.labelY = clamp(a.labelY - uy * 3.2, minLY, maxLY)
+            b.labelX = clamp(b.labelX + ux * 3.6, minLX, maxLX)
+            b.labelY = clamp(b.labelY + uy * 3.2, minLY, maxLY)
+          }
+        }
+      }
+      // 2) Repel every label away from EVERY solid circle so no number sits on top of a dot
+      for (let i = 0; i < renderedBeats.length; i++) {
+        const n = renderedBeats[i]
+        for (const other of renderedBeats) {
+          const dx = n.labelX - other.anchorX
+          const dy = n.labelY - other.anchorY
+          const dist = Math.hypot(dx, dy)
+          const minClear = 18
+          if (dist < minClear) {
+            const fallbackAngle = (i / Math.max(1, renderedBeats.length)) * Math.PI * 2 - Math.PI / 2
+            const outDx = n.anchorX - cxCluster
+            const outDy = n.anchorY - cyCluster
+            const outLen = Math.hypot(outDx, outDy)
+            const ux = dist > 0.5 ? dx / dist : (outLen > 0.5 ? outDx / outLen : Math.cos(fallbackAngle))
+            const uy = dist > 0.5 ? dy / dist : (outLen > 0.5 ? outDy / outLen : Math.sin(fallbackAngle))
+            const push = (minClear - dist) * 0.55 + 1.5
+            n.labelX = clamp(n.labelX + ux * push, minLX, maxLX)
+            n.labelY = clamp(n.labelY + uy * push, minLY, maxLY)
+          }
+        }
+        // Gentle pull back toward own dot so leaders stay short
+        n.labelX = clamp(n.labelX + (n.anchorX - n.labelX) * 0.04, minLX, maxLX)
+        n.labelY = clamp(n.labelY + (n.anchorY - n.labelY) * 0.04, minLY, maxLY)
+      }
+    }
 
     const plannedPolyline =
       plannedNodePts.length >= 2
@@ -717,12 +904,183 @@ export function DirectorAffectiveBlueprint({
       centerY: yOf(5),
       contourPaths,
       contourFill,
+      cometSplinePath,
       cometSegments,
       cometHead,
       renderedBeats,
       plannedPolyline,
     }
   }, [hasContent, resolved, currentSeconds, isLight])
+
+  // Compute Left Wing (LiveBench): 24x24 Gaussian RBF Self-Similarity Structure Matrix + Film Color Barcode
+  const ssmGeometry = useMemo(() => {
+    if (!hasContent || !resolved.isMeasured || resolved.measuredSamples.length < 4 || resolved.duration <= 0) {
+      return null
+    }
+    const samples = resolved.measuredSamples
+    const n = samples.length
+    const sampleAtFrac = (frac: number) => {
+      const pos = clamp(frac, 0, 1) * (n - 1)
+      const i0 = Math.floor(pos)
+      const i1 = Math.min(n - 1, i0 + 1)
+      const f = pos - i0
+      const a = samples[i0]
+      const b = samples[i1]
+      return {
+        vec: [
+          a.arousal + (b.arousal - a.arousal) * f,
+          ((a.valence + (b.valence - a.valence) * f) + 1) / 2,
+          a.cognitiveLoad + (b.cognitiveLoad - a.cognitiveLoad) * f,
+          a.motionNorm + (b.motionNorm - a.motionNorm) * f,
+        ],
+        barcodeHex: (f < 0.5 ? a.barcodeHex : b.barcodeHex) || "#262626",
+      }
+    }
+
+    const bins = Array.from({ length: SSM_BINS }, (_, i) => sampleAtFrac((i + 0.5) / SSM_BINS))
+    const sigma2 = 2 * 0.35 * 0.35
+    const rawCells: Array<{ i: number; j: number; sim: number; isBookend: boolean }> = []
+    const offDiagSims: number[] = []
+    for (let i = 0; i < SSM_BINS; i++) {
+      for (let j = 0; j < SSM_BINS; j++) {
+        let d2 = 0
+        for (let k = 0; k < 4; k++) {
+          const diff = bins[i].vec[k] - bins[j].vec[k]
+          d2 += diff * diff
+        }
+        const sim = Math.exp(-d2 / sigma2)
+        const isBookend = (i <= 4 && j >= 19) || (j <= 4 && i >= 19)
+        rawCells.push({ i, j, sim, isBookend })
+        if (i !== j) offDiagSims.push(sim)
+      }
+    }
+    // Auto-contrast stretch (p12 -> p98) + steep signal-to-noise gamma so low-affinity noise sinks into obsidian
+    offDiagSims.sort((a, b) => a - b)
+    const pLo = offDiagSims[Math.floor(offDiagSims.length * 0.12)] ?? 0.42
+    const pHi = offDiagSims[Math.min(offDiagSims.length - 1, Math.floor(offDiagSims.length * 0.98))] ?? 0.98
+    const span = Math.max(0.08, pHi - pLo)
+    const cells = rawCells.map((c) => {
+      const linear = clamp((c.sim - pLo) / span, 0, 1)
+      const norm = c.i === c.j ? 1 : Math.pow(linear, 1.65)
+      return {
+        ...c,
+        color: ssmThermalColor(norm, isLight),
+      }
+    })
+
+    const ssmMeta = timeline?.affectiveModel.ssmSummary
+    const turnBins = (ssmMeta?.physical_turns_s ?? [])
+      .map((t) => clamp(Math.floor((t / resolved.duration) * SSM_BINS), 0, SSM_BINS - 1))
+      .filter((v, idx, arr) => arr.indexOf(v) === idx)
+    const stagnantBoxes = (ssmMeta?.stagnant_block_windows ?? []).map((w) => {
+      const b0 = clamp((w.start_s / resolved.duration) * SSM_BINS, 0, SSM_BINS)
+      const b1 = clamp((w.end_s / resolved.duration) * SSM_BINS, b0, SSM_BINS)
+      return { b0, b1 }
+    })
+
+    const activeBeat =
+      resolved.beatNodes.find((b) => currentSeconds >= b.start && currentSeconds <= b.end) ?? null
+    const activeBeatBox = activeBeat
+      ? {
+          b0: clamp((activeBeat.start / resolved.duration) * SSM_BINS, 0, SSM_BINS),
+          b1: clamp((activeBeat.end / resolved.duration) * SSM_BINS, 0, SSM_BINS),
+        }
+      : null
+
+    return {
+      barcodes: bins.map((b) => b.barcodeHex),
+      cells,
+      turnBins,
+      stagnantBoxes,
+      activeBeatBox,
+      bookendEcho: Boolean(ssmMeta?.bookend_echo),
+      bookendSimilarity: typeof ssmMeta?.bookend_similarity === "number" ? ssmMeta.bookend_similarity : 0,
+    }
+  }, [hasContent, resolved, timeline, currentSeconds, isLight])
+
+  const shapeLabel = t(`workbench.timeline.blueprint.arcShapes.${resolved.arcShape.id}`, {
+    defaultValue: resolved.arcShape.id,
+  })
+  const coolColor = coolValenceColor(isLight)
+  const warmColor = valenceColor(0.92, 0.85, isLight)
+
+  const centerScoreText = useMemo(() => {
+    if (resolved.isMeasured && resolved.measuredSamples.length > 0) {
+      let nearest = resolved.measuredSamples[0]
+      let bestDist = Infinity
+      for (const s of resolved.measuredSamples) {
+        const d = Math.abs(s.t - currentSeconds)
+        if (d < bestDist) {
+          bestDist = d
+          nearest = s
+        }
+      }
+      const score = Math.round(clamp(nearest.arousal * 10, 0.2, 10) * 10) / 10
+      return `${score.toFixed(1)}/10`
+    }
+    const plannedScores = resolved.plannedBeats
+      .map((b) => b.arousal)
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+    if (plannedScores.length > 0) {
+      const avg = plannedScores.reduce((sum, v) => sum + v, 0) / plannedScores.length
+      return `${avg.toFixed(1)}/10`
+    }
+    return `${resolved.beatNodes.length}A`
+  }, [resolved, currentSeconds])
+
+  const useMatrixLeft = mode === "livebench" && Boolean(ssmGeometry)
+
+  const leftTooltipContent = useMemo(() => {
+    if (useMatrixLeft) {
+      return (
+        <div className="max-w-[260px] space-y-1.5 text-left leading-relaxed">
+          <div className="font-medium">
+            {shapeLabel}
+            {ssmGeometry?.bookendEcho
+              ? ` · ${t("workbench.timeline.blueprint.bookendEcho")} ${Math.round((ssmGeometry.bookendSimilarity || 0) * 100)}%`
+              : ""}
+          </div>
+          <div className="opacity-85">{t("workbench.timeline.blueprint.matrixHint")}</div>
+          <div className="opacity-80">{t("workbench.timeline.blueprint.matrixGuideBlocks")}</div>
+          <div className="opacity-80">{t("workbench.timeline.blueprint.matrixGuideMarks")}</div>
+        </div>
+      )
+    }
+    const metaBits = [
+      shapeLabel,
+      timeline?.affectiveModel.ssmSummary?.bookend_echo
+        ? t("workbench.timeline.blueprint.bookendEcho")
+        : null,
+      t(
+        resolved.isMeasured
+          ? "workbench.timeline.blueprint.measuredBadge"
+          : "workbench.timeline.blueprint.plannedBadge",
+      ),
+    ].filter(Boolean)
+    const hint = t(
+      resolved.isMeasured
+        ? "workbench.timeline.blueprint.radialHint"
+        : "workbench.timeline.blueprint.radialHintPlan",
+    )
+    return `${metaBits.join(" · ")} — ${hint}`
+  }, [useMatrixLeft, shapeLabel, ssmGeometry, timeline, resolved.isMeasured, t])
+
+  const phaseTooltipContent = useMemo(() => {
+    return (
+      <div className="max-w-[260px] space-y-1.5 text-left leading-relaxed">
+        <div className="opacity-90">
+          {t(
+            resolved.isMeasured
+              ? "workbench.timeline.blueprint.phaseHint"
+              : "workbench.timeline.blueprint.phaseHintPlan",
+          )}
+        </div>
+        {resolved.isMeasured ? (
+          <div className="opacity-80">{t("workbench.timeline.blueprint.phaseGuideGap")}</div>
+        ) : null}
+      </div>
+    )
+  }, [resolved.isMeasured, t])
 
   const handleClockClick = useCallback(
     (e: ReactMouseEvent<SVGSVGElement>) => {
@@ -770,6 +1128,7 @@ export function DirectorAffectiveBlueprint({
               plannedValence: beat.plannedValence,
               measuredArousal: beat.measuredArousal,
               measuredValence: beat.measuredValence,
+              causalShift: beat.causalShift,
               causeHint: beat.causeHint || null,
             },
             rectFromElement(anchorEl),
@@ -783,321 +1142,785 @@ export function DirectorAffectiveBlueprint({
 
   if (!hasContent || !radialGeometry || !phaseGeometry) return null
 
-  const isWide = containerWidth >= 540
-  const playheadDeg =
-    resolved.duration > 0 ? clamp(currentSeconds / resolved.duration, 0, 1) * 360 : 0
-  const shapeLabel = t(`workbench.timeline.blueprint.arcShapes.${resolved.arcShape.id}`, {
-    defaultValue: resolved.arcShape.id,
-  })
-  const coolColor = coolValenceColor(isLight)
-  const warmColor = valenceColor(0.92, 0.85, isLight)
+  const isWide = containerWidth >= 420
+  const hoveredPhaseNode =
+    hoveredBeatNum != null
+      ? phaseGeometry.renderedBeats.find((n) => n.beat.number === hoveredBeatNum) ?? null
+      : null
+
+  const phaseSummaryText = (() => {
+    if (hoveredPhaseNode) {
+      const tag = `Act ${String(hoveredPhaseNode.beat.number).padStart(2, "0")}`
+      const pA = hoveredPhaseNode.beat.plannedArousal
+      const mA = hoveredPhaseNode.beat.measuredArousal
+      if (pA != null && mA != null) return `${tag} · ${pA.toFixed(1)} → ${mA.toFixed(1)}`
+      if (mA != null) return `${tag} · ${mA.toFixed(1)}/10`
+      if (pA != null) return `${tag} · ${pA.toFixed(1)}/10`
+      return tag
+    }
+    if (resolved.isMeasured && resolved.measuredSamples.length > 0) {
+      const n = resolved.measuredSamples.length
+      const avgArousal =
+        (resolved.measuredSamples.reduce((acc, s) => acc + s.arousal, 0) / n) * 10
+      const avgValence =
+        resolved.measuredSamples.reduce((acc, s) => acc + s.valence, 0) / n
+      const quadKey =
+        avgArousal >= 5
+          ? avgValence >= 0
+            ? "quadrantEuphoria"
+            : "quadrantTension"
+          : avgValence >= 0
+            ? "quadrantSerenity"
+            : "quadrantMelancholy"
+      const quadLabel = t(`workbench.timeline.blueprint.${quadKey}`)
+      return isZh
+        ? `偏${quadLabel} · ${avgArousal.toFixed(1)}/10`
+        : `${quadLabel} · ${avgArousal.toFixed(1)}/10`
+    }
+    return shapeLabel
+  })()
+
+  // Pre-production Director's Script Document: ultra-slim pure-Plan horizontal Story Arc Ribbon
+  // (zero radial clock, zero empty barcode ring, zero post-render "under-target" diagnostics).
+  if (mode === "document") {
+    const docW = 600
+    const docH = 74
+    const padX = 28
+    const padTop = 14
+    const padBot = 20
+    const plotW = docW - padX * 2
+    const plotH = docH - padTop - padBot
+    const dur = Math.max(1, resolved.duration)
+    const nodes = resolved.beatNodes.map((beat, idx) => {
+      const mid = (beat.start + beat.end) / 2
+      const x =
+        resolved.duration > 0
+          ? padX + clamp(mid / dur, 0, 1) * plotW
+          : padX + (resolved.beatNodes.length > 1 ? idx / (resolved.beatNodes.length - 1) : 0.5) * plotW
+      const arousal = beat.plannedArousal ?? 5
+      const y = padTop + (1 - clamp(arousal / 10, 0.05, 0.98)) * plotH
+      const color = valenceColor(beat.plannedValence ?? 0, arousal / 10, isLight)
+      return { beat, x, y, arousal, color }
+    })
+    const pts: Point2D[] = nodes.map((n) => [n.x, n.y])
+    const linePath = pts.length >= 2 ? buildCatmullRomPath(pts) : ""
+    const areaPath =
+      linePath && pts.length >= 2
+        ? `${linePath} L ${pts[pts.length - 1][0].toFixed(1)} ${(docH - padBot).toFixed(1)} L ${pts[0][0].toFixed(1)} ${(docH - padBot).toFixed(1)} Z`
+        : ""
+    const hoveredDocNode =
+      hoveredBeatNum != null ? nodes.find((n) => n.beat.number === hoveredBeatNum) ?? null : null
+
+    return (
+      <section
+        ref={containerRef}
+        data-slot="director-affective-blueprint"
+        data-blueprint-mode="document"
+        aria-label={t("workbench.timeline.blueprint.title")}
+        className={cn(
+          "my-4 overflow-visible rounded-lg border border-subtle bg-card text-foreground",
+          className,
+        )}
+      >
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 rounded-t-lg border-b border-subtle bg-inset px-3.5">
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-label={t(
+              collapsed
+                ? "workbench.timeline.blueprint.expand"
+                : "workbench.timeline.blueprint.collapse",
+            )}
+            onClick={() => setCollapsed((c) => !c)}
+            className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-xs font-medium text-foreground transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            {collapsed ? (
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="truncate">{t("workbench.timeline.blueprint.title")}</span>
+            <span className="rounded-sm border border-subtle bg-card px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+              {shapeLabel}
+            </span>
+          </button>
+          <span className="wb-meta-num shrink-0 text-[11px] text-muted-foreground opacity-75">
+            {nodes.length} {isZh ? "幕" : "Acts"}
+            {resolved.duration > 0 ? ` · ${formatClockSeconds(resolved.duration)}` : ""}
+          </span>
+        </div>
+
+        {!collapsed ? (
+          <div className="relative px-3 pt-2 pb-1.5">
+            <svg
+              viewBox={`0 0 ${docW} ${docH}`}
+              className="block h-[74px] w-full overflow-visible select-none"
+              role="img"
+              aria-label={t("workbench.timeline.blueprint.title")}
+            >
+              <defs>
+                <linearGradient id={`${phaseCometGradId}-doc-stroke`} x1="0%" y1="0%" x2="100%" y2="0%">
+                  {nodes.map((n, i) => (
+                    <stop
+                      key={n.beat.number}
+                      offset={`${nodes.length > 1 ? Math.round((i / (nodes.length - 1)) * 100) : 50}%`}
+                      stopColor={n.color}
+                    />
+                  ))}
+                </linearGradient>
+                <linearGradient id={`${phaseCometGradId}-doc-fill`} x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor={warmColor} stopOpacity={isLight ? 0.14 : 0.18} />
+                  <stop offset="100%" stopColor={coolColor} stopOpacity="0" />
+                </linearGradient>
+              </defs>
+
+              {/* Subtle 5/10 midline & baseline */}
+              <line
+                x1={padX}
+                y1={padTop + plotH * 0.5}
+                x2={docW - padX}
+                y2={padTop + plotH * 0.5}
+                stroke="currentColor"
+                strokeOpacity={isLight ? 0.1 : 0.12}
+                strokeWidth="0.75"
+                strokeDasharray="2 3"
+              />
+              <line
+                x1={padX}
+                y1={docH - padBot}
+                x2={docW - padX}
+                y2={docH - padBot}
+                stroke="currentColor"
+                strokeOpacity={isLight ? 0.1 : 0.12}
+                strokeWidth="0.75"
+              />
+
+              {/* Planned breath/pause ticks */}
+              {nodes.map((n) =>
+                n.beat.breathS && n.beat.breathS >= 0.25 ? (
+                  <g key={`breath-${n.beat.number}`} pointerEvents="none">
+                    <line
+                      x1={n.x}
+                      y1={padTop}
+                      x2={n.x}
+                      y2={docH - padBot}
+                      stroke={warmColor}
+                      strokeOpacity={0.35}
+                      strokeWidth="1"
+                      strokeDasharray="2 2"
+                    />
+                  </g>
+                ) : null,
+              )}
+
+              {areaPath ? (
+                <path d={areaPath} fill={`url(#${phaseCometGradId}-doc-fill)`} pointerEvents="none" />
+              ) : null}
+              {linePath ? (
+                <path
+                  d={linePath}
+                  fill="none"
+                  stroke={`url(#${phaseCometGradId}-doc-stroke)`}
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  pointerEvents="none"
+                />
+              ) : null}
+
+              {nodes.map((n) => {
+                const isHovered = hoveredBeatNum === n.beat.number
+                return (
+                  <g
+                    key={`doc-node-${n.beat.number}`}
+                    className="cursor-pointer"
+                    onMouseEnter={() => setHoveredBeatNum(n.beat.number)}
+                    onMouseLeave={() =>
+                      setHoveredBeatNum((prev) => (prev === n.beat.number ? null : prev))
+                    }
+                    onClick={() => onSelectBeat?.(n.beat.number, n.beat.title)}
+                  >
+                    <circle cx={n.x} cy={n.y} r="13" fill="transparent" />
+                    <circle
+                      cx={n.x}
+                      cy={n.y}
+                      r={isHovered ? 5.5 : 4.2}
+                      fill={n.color}
+                      stroke="var(--card)"
+                      strokeWidth="1.5"
+                    />
+                    <text
+                      x={n.x}
+                      y={docH - 5}
+                      textAnchor="middle"
+                      fill="currentColor"
+                      opacity={isHovered ? 0.95 : 0.55}
+                      fontSize="10"
+                      fontWeight={isHovered ? 600 : 500}
+                      className="font-mono tabular-nums"
+                    >
+                      {String(n.beat.number).padStart(2, "0")}
+                    </text>
+                  </g>
+                )
+              })}
+            </svg>
+
+            {/* Untruncated AffectUI Dark Floating Tooltip on Act Node Hover */}
+            {hoveredDocNode ? (
+              <div
+                role="tooltip"
+                style={{
+                  left: `${clamp((hoveredDocNode.x / docW) * 100, 14, 86)}%`,
+                  top: `${Math.max(4, hoveredDocNode.y - 6)}px`,
+                }}
+                className="pointer-events-none absolute z-30 w-max max-w-[280px] -translate-x-1/2 -translate-y-full rounded-md border border-white/15 bg-[#141518] px-2.5 py-2 text-left text-xs leading-snug text-[#f4f4f5] shadow-lg"
+              >
+                <div className="flex items-center justify-between gap-2 font-medium">
+                  <span>{cleanActHeading(hoveredDocNode.beat.number, hoveredDocNode.beat.title)}</span>
+                  <span className="shrink-0 font-mono text-[11px] opacity-75">
+                    {hoveredDocNode.arousal.toFixed(0)}/10
+                  </span>
+                </div>
+                {hoveredDocNode.beat.end > hoveredDocNode.beat.start ? (
+                  <div className="mt-0.5 font-mono text-[11px] opacity-65">
+                    {formatTimeRange(hoveredDocNode.beat.start, hoveredDocNode.beat.end)}
+                    {hoveredDocNode.beat.breathS && hoveredDocNode.beat.breathS >= 0.25
+                      ? ` · ${hoveredDocNode.beat.breathS.toFixed(1)}s ${isZh ? "留白" : "pause"}`
+                      : ""}
+                  </div>
+                ) : null}
+                {hoveredDocNode.beat.causalShift ? (
+                  <div className="mt-1 text-[11px] opacity-85">
+                    {hoveredDocNode.beat.causalShift}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+    )
+  }
 
   return (
     <section
       ref={containerRef}
       data-slot="director-affective-blueprint"
-      data-blueprint-mode={mode}
+      data-blueprint-mode="livebench"
       aria-label={t("workbench.timeline.blueprint.title")}
-      className={cn(
-        "flex flex-col overflow-hidden rounded-lg border border-subtle bg-card text-foreground",
-        mode === "document" && "my-4 shadow-resting",
-        className,
-      )}
+      className={cn("flex flex-col gap-3 text-foreground", className)}
     >
-      {/* Compact Header with Arc Shape Badge + Collapsible Toggle in Document Mode */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-subtle bg-inset px-3.5">
-        <div className="flex min-w-0 items-center gap-2">
-          {mode === "document" ? (
-            <button
-              type="button"
-              aria-expanded={!collapsed}
-              aria-label={t(
-                collapsed
-                  ? "workbench.timeline.blueprint.expand"
-                  : "workbench.timeline.blueprint.collapse",
-              )}
-              onClick={() => setCollapsed((c) => !c)}
-              className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-xs font-medium text-foreground transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              {collapsed ? (
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-              ) : (
-                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-              )}
-              <span className="truncate">{t("workbench.timeline.blueprint.title")}</span>
-            </button>
-          ) : (
-            <span className="shrink-0 text-xs font-medium text-foreground">
-              {t("workbench.timeline.blueprint.title")}
-            </span>
-          )}
-
-          <span
-            data-slot="blueprint-arc-shape"
-            className="truncate rounded-sm border border-subtle bg-card px-2 py-0.5 text-xs text-foreground"
-          >
-            {shapeLabel}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="rounded-sm bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-            {t(
-              resolved.isMeasured
-                ? "workbench.timeline.blueprint.measuredBadge"
-                : "workbench.timeline.blueprint.plannedBadge",
-            )}
-          </span>
-        </div>
-      </div>
-
-      {!collapsed ? (
-        <div className="flex flex-col gap-3 p-3.5">
-          {/* Dual-Wing Responsive Grid */}
-          <div className={cn("grid gap-3", isWide ? "grid-cols-2" : "grid-cols-1")}>
-            {/* ── LEFT WING: #3 360° RADIAL POLAR FILM DNA CLOCK ── */}
+      <div className="flex flex-col gap-3">
+          {/* Dual-Wing Responsive Grid — strictly pixel-aligned top/center/bottom */}
+          <div className={cn("grid items-stretch gap-3", isWide ? "grid-cols-2" : "grid-cols-1")}>
+            {/* ── LEFT WING: LiveBench 24×24 Structure Matrix | Document 360° Pacing Ring ── */}
             <div
-              data-slot="blueprint-radial-clock"
-              className="flex flex-col rounded-md border border-subtle bg-inset p-3"
+              data-slot={useMatrixLeft ? "blueprint-structure-matrix" : "blueprint-radial-clock"}
+              className="flex h-full min-w-0 flex-col rounded-md border border-subtle bg-inset p-3"
             >
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground">
-                  {t("workbench.timeline.blueprint.radialTitle")}
-                </span>
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  {formatClockSeconds(resolved.duration)}
+              <div className="mb-2 flex h-6 shrink-0 items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1">
+                  <span className="truncate text-xs font-medium text-foreground">
+                    {t(
+                      useMatrixLeft
+                        ? "workbench.timeline.blueprint.matrixTitle"
+                        : "workbench.timeline.blueprint.radialTitle",
+                    )}
+                  </span>
+                  <Tooltip content={leftTooltipContent} side="top" delay={180}>
+                    <button
+                      type="button"
+                      aria-label={t(
+                        useMatrixLeft
+                          ? "workbench.timeline.blueprint.matrixTitle"
+                          : "workbench.timeline.blueprint.radialTitle",
+                      )}
+                      className="inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <Info className="size-3.5" />
+                    </button>
+                  </Tooltip>
+                </div>
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                  {useMatrixLeft && hoveredSsmCell
+                    ? `${formatClockSeconds(((hoveredSsmCell.i + 0.5) / SSM_BINS) * resolved.duration)} ↔ ${formatClockSeconds(((hoveredSsmCell.j + 0.5) / SSM_BINS) * resolved.duration)} · ${Math.round(hoveredSsmCell.sim * 100)}%`
+                    : useMatrixLeft && ssmGeometry?.bookendEcho
+                      ? `${t("workbench.timeline.blueprint.bookendEcho")} ${Math.round((ssmGeometry.bookendSimilarity || 0) * 100)}%`
+                      : formatClockSeconds(resolved.duration)}
                 </span>
               </div>
 
-              <div className="relative mx-auto flex w-full max-w-[268px] items-center justify-center">
-                <svg
-                  role="img"
-                  aria-label={t("workbench.timeline.blueprint.radialTitle")}
-                  viewBox={`0 0 ${RADIAL_SIZE} ${RADIAL_SIZE}`}
-                  preserveAspectRatio="xMidYMid meet"
-                  onClick={handleClockClick}
-                  className="block h-auto w-full cursor-pointer select-none"
-                >
-                  <g transform={`translate(${RADIAL_CX}, ${RADIAL_CY})`}>
-                    {/* Concentric reference rings */}
-                    {[44, 68, 92].map((r) => (
-                      <circle
-                        key={`ring:${r}`}
-                        cx={0}
-                        cy={0}
-                        r={r}
-                        fill="none"
-                        stroke="var(--border-subtle)"
-                        strokeWidth={1}
-                        strokeDasharray={r === 68 ? "2 3" : undefined}
-                      />
-                    ))}
-
-                    {/* Outer real MovieBarcode ring (d3-shape arc) */}
-                    {radialGeometry.barcodeSlices.map((slice) => (
-                      <path
-                        key={slice.key}
-                        d={slice.d}
-                        fill={slice.fill}
-                        fillOpacity={slice.opacity}
-                      />
-                    ))}
-                    {!resolved.isMeasured ? (
-                      <circle
-                        cx={0}
-                        cy={0}
-                        r={BARCODE_OUTER_R + 1}
-                        fill="none"
-                        stroke="var(--border-strong)"
-                        strokeWidth={1}
-                        strokeDasharray="4 3"
-                      />
-                    ) : null}
-
-                    {/* Inner smooth polar tension nebula (d3-shape lineRadial + curveCatmullRomClosed) */}
-                    {radialGeometry.measuredSpline ? (
-                      <>
-                        <path
-                          d={radialGeometry.measuredSpline}
-                          fill={radialGeometry.nebulaFill}
-                          fillOpacity={isLight ? 0.14 : 0.19}
-                        />
-                        {radialGeometry.measuredSegments.map((seg) => (
-                          <line
-                            key={seg.key}
-                            x1={seg.x1}
-                            y1={seg.y1}
-                            x2={seg.x2}
-                            y2={seg.y2}
-                            stroke={seg.color}
-                            strokeWidth={2.2}
-                            strokeLinecap="round"
-                          />
-                        ))}
-                      </>
-                    ) : null}
-
-                    {/* Dashed planned polar contour */}
-                    {radialGeometry.plannedSpline ? (
-                      <path
-                        d={radialGeometry.plannedSpline}
-                        fill={resolved.isMeasured ? "none" : warmColor}
-                        fillOpacity={resolved.isMeasured ? 0 : 0.08}
-                        stroke="var(--foreground)"
-                        strokeOpacity={resolved.isMeasured ? 0.48 : 0.65}
-                        strokeWidth={1.35}
-                        strokeDasharray="4 3"
-                      />
-                    ) : null}
-
-                    {/* Radial 0ms vacuum / breath notches */}
-                    {radialGeometry.vacuumWedges.map((wedge) => (
-                      <path
-                        key={wedge.key}
-                        d={wedge.d}
-                        fill="var(--background)"
-                        fillOpacity={0.78}
-                        stroke="var(--border-strong)"
-                        strokeWidth={0.8}
-                        strokeDasharray="2 2"
-                      />
-                    ))}
-
-                    {/* Act boundary ticks & 12px clickable Act numbers */}
-                    {radialGeometry.actTicks.map((tick) => {
-                      const isHovered = hoveredBeatNum === tick.beat.number
-                      const isCurrent =
-                        resolved.isMeasured &&
-                        currentSeconds >= tick.beat.start &&
-                        currentSeconds <= tick.beat.end
+              <div className="relative mx-auto flex w-full max-w-[268px] flex-1 items-center justify-center">
+                {useMatrixLeft && ssmGeometry ? (
+                  <svg
+                    role="img"
+                    aria-label={t("workbench.timeline.blueprint.matrixTitle")}
+                    viewBox={`0 0 ${RADIAL_SIZE} ${RADIAL_SIZE}`}
+                    preserveAspectRatio="xMidYMid meet"
+                    onMouseLeave={() => setHoveredSsmCell(null)}
+                    className="block h-auto w-full cursor-pointer select-none"
+                  >
+                    {/* Top & left real OKLab Film Color Barcode strips (clickable to seek) */}
+                    {ssmGeometry.barcodes.map((hex, i) => {
+                      const isActiveBin =
+                        !hoveredSsmCell || i === hoveredSsmCell.i || i === hoveredSsmCell.j
                       return (
                         <g
-                          key={`tick:${tick.beat.number}`}
-                          onMouseEnter={() => setHoveredBeatNum(tick.beat.number)}
-                          onMouseLeave={() => setHoveredBeatNum(null)}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handleBeatAction(tick.beat, e.currentTarget)
-                          }}
+                          key={`bc:${i}`}
+                          onClick={() => onSeek?.(((i + 0.5) / SSM_BINS) * resolved.duration)}
                           className="cursor-pointer"
+                          style={{
+                            opacity: isActiveBin ? 1 : 0.3,
+                            transition: "opacity 110ms ease-out",
+                          }}
                         >
-                          <line
-                            x1={tick.startX1}
-                            y1={tick.startY1}
-                            x2={tick.startX2}
-                            y2={tick.startY2}
-                            stroke="var(--foreground)"
-                            strokeOpacity={isHovered || isCurrent ? 0.9 : 0.35}
-                            strokeWidth={isHovered || isCurrent ? 1.6 : 1}
+                          <rect
+                            x={SSM_X + i * SSM_CELL}
+                            y={SSM_Y - 8}
+                            width={SSM_CELL + 0.3}
+                            height={5}
+                            fill={hex}
                           />
-                          <text
-                            x={tick.labelX}
-                            y={tick.labelY}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fontSize={12}
-                            fontWeight={isHovered || isCurrent ? 600 : 400}
-                            fill={
-                              isHovered || isCurrent
-                                ? "var(--foreground)"
-                                : "var(--muted-foreground)"
-                            }
-                          >
-                            {String(tick.beat.number).padStart(2, "0")}
-                          </text>
+                          <rect
+                            x={SSM_X - 8}
+                            y={SSM_Y + i * SSM_CELL}
+                            width={5}
+                            height={SSM_CELL + 0.3}
+                            fill={hex}
+                          />
                         </g>
                       )
                     })}
 
-                    {/* Live rotating playhead needle in LiveBench */}
-                    {mode === "livebench" && resolved.duration > 0 ? (
-                      <g transform={`rotate(${playheadDeg.toFixed(2)})`}>
-                        <line
-                          x1={0}
-                          y1={-22}
-                          x2={0}
-                          y2={-(BARCODE_OUTER_R + 4)}
-                          stroke="var(--foreground)"
-                          strokeWidth={1.6}
-                          strokeLinecap="round"
+                    {/* Matrix frame (y = 26..254, pixel-aligned with Mood Map plot box) */}
+                    <rect
+                      x={SSM_X}
+                      y={SSM_Y}
+                      width={SSM_SIZE}
+                      height={SSM_SIZE}
+                      rx={4}
+                      fill="var(--card)"
+                      stroke="var(--border-strong)"
+                      strokeOpacity={0.65}
+                      strokeWidth={1}
+                    />
+
+                    {/* 24x24 Auto-Contrast Perceptual Thermal Similarity Cells with Crosshair Focus Dimming */}
+                    {ssmGeometry.cells.map((cell) => {
+                      const cellOpacity = !hoveredSsmCell
+                        ? 1
+                        : (cell.i === hoveredSsmCell.i && cell.j === hoveredSsmCell.j) ||
+                            (cell.i === hoveredSsmCell.j && cell.j === hoveredSsmCell.i)
+                          ? 1
+                          : cell.i === hoveredSsmCell.i || cell.j === hoveredSsmCell.j
+                            ? 0.68
+                            : 0.22
+                      return (
+                        <rect
+                          key={`c:${cell.i}:${cell.j}`}
+                          x={SSM_X + cell.j * SSM_CELL + 0.3}
+                          y={SSM_Y + cell.i * SSM_CELL + 0.3}
+                          width={SSM_CELL - 0.6}
+                          height={SSM_CELL - 0.6}
+                          rx={1}
+                          fill={cell.color}
+                          fillOpacity={cellOpacity}
+                          onMouseEnter={(e) =>
+                            setHoveredSsmCell({
+                              i: cell.i,
+                              j: cell.j,
+                              sim: cell.sim,
+                              x: e.clientX,
+                              y: e.clientY,
+                            })
+                          }
+                          onMouseMove={(e) =>
+                            setHoveredSsmCell((prev) =>
+                              prev && prev.i === cell.i && prev.j === cell.j
+                                ? { ...prev, x: e.clientX, y: e.clientY }
+                                : {
+                                    i: cell.i,
+                                    j: cell.j,
+                                    sim: cell.sim,
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                  },
+                            )
+                          }
+                          onClick={() => {
+                            const targetSec = ((cell.j + 0.5) / SSM_BINS) * resolved.duration
+                            onSeek?.(targetSec)
+                          }}
                         />
-                        <circle
-                          cx={0}
-                          cy={-(BARCODE_OUTER_R + 4)}
-                          r={2.8}
-                          fill="var(--foreground)"
+                      )
+                    })}
+
+                    {/* Symmetric hover crosshair highlight on hovered cell (i,j) and its mirror (j,i) */}
+                    {hoveredSsmCell ? (
+                      <g pointerEvents="none">
+                        <rect
+                          x={SSM_X + hoveredSsmCell.j * SSM_CELL + 0.2}
+                          y={SSM_Y + hoveredSsmCell.i * SSM_CELL + 0.2}
+                          width={SSM_CELL - 0.4}
+                          height={SSM_CELL - 0.4}
+                          rx={1}
+                          fill="none"
+                          stroke="#ffffff"
+                          strokeWidth={1.35}
                         />
+                        {hoveredSsmCell.i !== hoveredSsmCell.j ? (
+                          <rect
+                            x={SSM_X + hoveredSsmCell.i * SSM_CELL + 0.2}
+                            y={SSM_Y + hoveredSsmCell.j * SSM_CELL + 0.2}
+                            width={SSM_CELL - 0.4}
+                            height={SSM_CELL - 0.4}
+                            rx={1}
+                            fill="none"
+                            stroke="#ffffff"
+                            strokeOpacity={0.55}
+                            strokeWidth={1}
+                          />
+                        ) : null}
                       </g>
                     ) : null}
 
-                    {/* Center hub */}
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={24}
-                      fill="var(--card)"
-                      stroke="var(--border-subtle)"
-                      strokeWidth={1}
-                    />
+                    {/* Bookend echo symmetry frame */}
+                    {ssmGeometry.bookendEcho ? (
+                      <rect
+                        x={SSM_X + 19 * SSM_CELL}
+                        y={SSM_Y}
+                        width={5 * SSM_CELL}
+                        height={5 * SSM_CELL}
+                        fill="none"
+                        stroke={warmColor}
+                        strokeOpacity={0.72}
+                        strokeWidth={1}
+                        strokeDasharray="2 2"
+                        pointerEvents="none"
+                      />
+                    ) : null}
+
+                    {/* Stagnant mid-film block outlines */}
+                    {ssmGeometry.stagnantBoxes.map((box, idx) => (
+                      <rect
+                        key={`stag:${idx}`}
+                        x={SSM_X + box.b0 * SSM_CELL}
+                        y={SSM_Y + box.b0 * SSM_CELL}
+                        width={Math.max(SSM_CELL, (box.b1 - box.b0) * SSM_CELL)}
+                        height={Math.max(SSM_CELL, (box.b1 - box.b0) * SSM_CELL)}
+                        fill="none"
+                        stroke={warmColor}
+                        strokeWidth={1.3}
+                        strokeDasharray="3 2"
+                        pointerEvents="none"
+                      />
+                    ))}
+
+                    {/* Current Act bracket along diagonal */}
+                    {ssmGeometry.activeBeatBox ? (
+                      <rect
+                        x={SSM_X + ssmGeometry.activeBeatBox.b0 * SSM_CELL}
+                        y={SSM_Y + ssmGeometry.activeBeatBox.b0 * SSM_CELL}
+                        width={Math.max(
+                          SSM_CELL,
+                          (ssmGeometry.activeBeatBox.b1 - ssmGeometry.activeBeatBox.b0) * SSM_CELL,
+                        )}
+                        height={Math.max(
+                          SSM_CELL,
+                          (ssmGeometry.activeBeatBox.b1 - ssmGeometry.activeBeatBox.b0) * SSM_CELL,
+                        )}
+                        rx={2}
+                        fill="none"
+                        stroke="var(--foreground)"
+                        strokeOpacity={0.75}
+                        strokeWidth={1.25}
+                        pointerEvents="none"
+                      />
+                    ) : null}
+
+                    {/* Live playhead diagonal dot */}
+                    {resolved.duration > 0 ? (
+                      <circle
+                        cx={SSM_X + clamp(currentSeconds / resolved.duration, 0, 1) * SSM_SIZE}
+                        cy={SSM_Y + clamp(currentSeconds / resolved.duration, 0, 1) * SSM_SIZE}
+                        r={3.2}
+                        fill="var(--foreground)"
+                        stroke="var(--background)"
+                        strokeWidth={1.4}
+                        pointerEvents="none"
+                      />
+                    ) : null}
+
+                    {/* Foote structural turn diamonds on diagonal */}
+                    {ssmGeometry.turnBins.map((b) => {
+                      const cx = SSM_X + (b + 0.5) * SSM_CELL
+                      const cy = SSM_Y + (b + 0.5) * SSM_CELL
+                      return (
+                        <polygon
+                          key={`turn:${b}`}
+                          points={`${cx},${cy - 4.5} ${cx + 4.5},${cy} ${cx},${cy + 4.5} ${cx - 4.5},${cy}`}
+                          fill={warmColor}
+                          stroke="var(--card)"
+                          strokeWidth={1}
+                          pointerEvents="none"
+                        />
+                      )
+                    })}
+
+                    {/* Time axis endpoints */}
                     <text
-                      x={0}
-                      y={0}
-                      textAnchor="middle"
-                      dominantBaseline="central"
+                      x={SSM_X}
+                      y={SSM_Y + SSM_SIZE + 16}
+                      textAnchor="start"
                       fontSize={12}
-                      fontWeight={500}
-                      fill="var(--foreground)"
+                      fill="var(--muted-foreground)"
                     >
-                      {mode === "livebench"
-                        ? formatClockSeconds(currentSeconds)
-                        : `${resolved.beatNodes.length}A`}
+                      0:00
                     </text>
-                  </g>
-                </svg>
+                    <text
+                      x={SSM_X + SSM_SIZE / 2}
+                      y={SSM_Y + SSM_SIZE + 16}
+                      textAnchor="middle"
+                      fontSize={12}
+                      fill="var(--muted-foreground)"
+                    >
+                      {formatClockSeconds(resolved.duration / 2)}
+                    </text>
+                    <text
+                      x={SSM_X + SSM_SIZE}
+                      y={SSM_Y + SSM_SIZE + 16}
+                      textAnchor="end"
+                      fontSize={12}
+                      fill="var(--muted-foreground)"
+                    >
+                      {formatClockSeconds(resolved.duration)}
+                    </text>
+                  </svg>
+                ) : (
+                  <svg
+                    role="img"
+                    aria-label={t("workbench.timeline.blueprint.radialTitle")}
+                    viewBox={`0 0 ${RADIAL_SIZE} ${RADIAL_SIZE}`}
+                    preserveAspectRatio="xMidYMid meet"
+                    onClick={handleClockClick}
+                    className="block h-auto w-full cursor-pointer select-none"
+                  >
+                    <g transform={`translate(${RADIAL_CX}, ${RADIAL_CY})`}>
+                      {[44, 68, 92].map((r) => (
+                        <circle
+                          key={`ring:${r}`}
+                          cx={0}
+                          cy={0}
+                          r={r}
+                          fill="none"
+                          stroke="var(--border-subtle)"
+                          strokeWidth={1}
+                          strokeDasharray={r === 68 ? "2 3" : undefined}
+                        />
+                      ))}
+                      {radialGeometry.barcodeSlices.map((slice) => (
+                        <path
+                          key={slice.key}
+                          d={slice.d}
+                          fill={slice.fill}
+                          fillOpacity={slice.opacity}
+                        />
+                      ))}
+                      {!resolved.isMeasured ? (
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={BARCODE_OUTER_R + 1}
+                          fill="none"
+                          stroke="var(--border-strong)"
+                          strokeWidth={1}
+                          strokeDasharray="4 3"
+                        />
+                      ) : null}
+                      {radialGeometry.measuredSpline ? (
+                        <>
+                          <path
+                            d={radialGeometry.measuredSpline}
+                            fill={radialGeometry.nebulaFill}
+                            fillOpacity={isLight ? 0.14 : 0.19}
+                          />
+                          {radialGeometry.measuredSegments.map((seg) => (
+                            <line
+                              key={seg.key}
+                              x1={seg.x1}
+                              y1={seg.y1}
+                              x2={seg.x2}
+                              y2={seg.y2}
+                              stroke={seg.color}
+                              strokeWidth={2.2}
+                              strokeLinecap="round"
+                            />
+                          ))}
+                        </>
+                      ) : null}
+                      {radialGeometry.plannedSpline ? (
+                        <path
+                          d={radialGeometry.plannedSpline}
+                          fill={resolved.isMeasured ? "none" : warmColor}
+                          fillOpacity={resolved.isMeasured ? 0 : 0.08}
+                          stroke="var(--foreground)"
+                          strokeOpacity={resolved.isMeasured ? 0.48 : 0.65}
+                          strokeWidth={1.35}
+                          strokeDasharray="4 3"
+                        />
+                      ) : null}
+                      {radialGeometry.vacuumWedges.map((wedge) => (
+                        <path
+                          key={wedge.key}
+                          d={wedge.d}
+                          fill="var(--background)"
+                          fillOpacity={0.78}
+                          stroke="var(--border-strong)"
+                          strokeWidth={0.8}
+                          strokeDasharray="2 2"
+                        />
+                      ))}
+                      {radialGeometry.actTicks.map((tick) => {
+                        const isHovered = hoveredBeatNum === tick.beat.number
+                        const isCurrent =
+                          resolved.isMeasured &&
+                          currentSeconds >= tick.beat.start &&
+                          currentSeconds <= tick.beat.end
+                        return (
+                          <g
+                            key={`tick:${tick.beat.number}`}
+                            onMouseEnter={() => setHoveredBeatNum(tick.beat.number)}
+                            onMouseLeave={() => setHoveredBeatNum(null)}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleBeatAction(tick.beat, e.currentTarget)
+                            }}
+                            className="cursor-pointer"
+                          >
+                            <line
+                              x1={tick.startX1}
+                              y1={tick.startY1}
+                              x2={tick.startX2}
+                              y2={tick.startY2}
+                              stroke="var(--foreground)"
+                              strokeOpacity={isHovered || isCurrent ? 0.9 : 0.35}
+                              strokeWidth={isHovered || isCurrent ? 1.6 : 1}
+                            />
+                            <text
+                              x={tick.labelX}
+                              y={tick.labelY}
+                              textAnchor="middle"
+                              dominantBaseline="central"
+                              fontSize={12}
+                              fontWeight={isHovered || isCurrent ? 600 : 400}
+                              fill={
+                                isHovered || isCurrent
+                                  ? "var(--foreground)"
+                                  : "var(--muted-foreground)"
+                              }
+                            >
+                              {String(tick.beat.number).padStart(2, "0")}
+                            </text>
+                          </g>
+                        )
+                      })}
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={26}
+                        fill="var(--card)"
+                        stroke="var(--border-subtle)"
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={0}
+                        y={0}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize={12}
+                        fontWeight={600}
+                        fill="var(--foreground)"
+                      >
+                        {centerScoreText}
+                      </text>
+                    </g>
+                  </svg>
+                )}
               </div>
 
-              <p className="mt-1.5 text-center text-xs text-muted-foreground">
-                {t(
-                  resolved.isMeasured
-                    ? "workbench.timeline.blueprint.radialHint"
-                    : "workbench.timeline.blueprint.radialHintPlan",
+              {/* Clean External Legend Row (pixel-aligned with Right Wing legend) */}
+              <div className="mt-1.5 flex h-4 shrink-0 items-center justify-center gap-3 text-[11px] leading-none text-muted-foreground">
+                {useMatrixLeft ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{t("workbench.timeline.blueprint.matrixLegendDiff")}</span>
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          background: `linear-gradient(90deg, #1a3444 0%, ${coolColor} 46%, ${warmColor} 84%, ${CINEMA_BIPOLAR_PALETTE.dark.peakHex} 100%)`,
+                        }}
+                        className="inline-block h-1.5 w-8 rounded-full"
+                      />
+                      <span>{t("workbench.timeline.blueprint.matrixLegendSimilar")}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block size-1.5 rotate-45 bg-warning"
+                      />
+                      <span>{t("workbench.timeline.blueprint.matrixLegendTurn")}</span>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block size-2 rounded-full border border-dashed border-current"
+                      />
+                      <span>{t("workbench.timeline.blueprint.legendPlanned")}</span>
+                    </span>
+                    {resolved.isMeasured ? (
+                      <span className="inline-flex items-center gap-1">
+                        <span
+                          aria-hidden="true"
+                          style={{ backgroundColor: warmColor }}
+                          className="inline-block size-2 rounded-full"
+                        />
+                        <span>{t("workbench.timeline.blueprint.legendMeasured")}</span>
+                      </span>
+                    ) : null}
+                  </>
                 )}
-              </p>
+              </div>
             </div>
 
             {/* ── RIGHT WING: #2 RUSSELL 2D VALENCE × AROUSAL PHASE SPACE ── */}
             <div
               data-slot="blueprint-phase-space"
-              className="flex flex-col rounded-md border border-subtle bg-inset p-3"
+              className="relative flex h-full min-w-0 flex-col rounded-md border border-subtle bg-inset p-3"
             >
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground">
-                  {t("workbench.timeline.blueprint.phaseTitle")}
-                </span>
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  {resolved.plannedBeats.length >= 2 ? (
-                    <span className="inline-flex items-center gap-1">
-                      <span
-                        aria-hidden="true"
-                        className="inline-block size-2 rounded-full border border-dashed border-foreground"
-                      />
-                      {t("workbench.timeline.blueprint.legendPlanned")}
-                    </span>
-                  ) : null}
-                  {resolved.isMeasured ? (
-                    <span className="inline-flex items-center gap-1">
-                      <span
-                        aria-hidden="true"
-                        style={{ backgroundColor: warmColor }}
-                        className="inline-block size-2 rounded-full"
-                      />
-                      {t("workbench.timeline.blueprint.legendMeasured")}
-                    </span>
-                  ) : null}
+              <div className="mb-2 flex h-6 shrink-0 items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1">
+                  <span className="truncate text-xs font-medium text-foreground">
+                    {t("workbench.timeline.blueprint.phaseTitle")}
+                  </span>
+                  <Tooltip content={phaseTooltipContent} side="top" delay={180}>
+                    <button
+                      type="button"
+                      aria-label={t("workbench.timeline.blueprint.phaseTitle")}
+                      className="inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <Info className="size-3.5" />
+                    </button>
+                  </Tooltip>
                 </div>
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                  {phaseSummaryText}
+                </span>
               </div>
 
-              <div className="relative mx-auto flex w-full max-w-[292px] items-center justify-center">
+              <div className="relative mx-auto flex w-full max-w-[268px] flex-1 items-center justify-center">
                 <svg
                   role="img"
                   aria-label={t("workbench.timeline.blueprint.phaseTitle")}
@@ -1117,9 +1940,25 @@ export function DirectorAffectiveBlueprint({
                     >
                       <path d="M0,1 L7,4 L0,7 Z" fill="var(--foreground)" fillOpacity="0.65" />
                     </marker>
+                    <clipPath id={phaseClipId}>
+                      <rect x={0} y={0} width={PHASE_PLOT_W} height={PHASE_PLOT_H} rx={6} />
+                    </clipPath>
+                    <radialGradient id={phaseCoolMistId} cx="12%" cy="14%" r="62%">
+                      <stop offset="0%" stopColor={coolColor} stopOpacity={isLight ? 0.08 : 0.08} />
+                      <stop offset="100%" stopColor={coolColor} stopOpacity="0" />
+                    </radialGradient>
+                    <radialGradient id={phaseWarmMistId} cx="88%" cy="14%" r="62%">
+                      <stop offset="0%" stopColor={warmColor} stopOpacity={isLight ? 0.08 : 0.09} />
+                      <stop offset="100%" stopColor={warmColor} stopOpacity="0" />
+                    </radialGradient>
+                    <linearGradient id={phaseCometGradId} x1="0%" y1="100%" x2="100%" y2="0%">
+                      <stop offset="0%" stopColor={coolColor} stopOpacity="0.4" />
+                      <stop offset="55%" stopColor={warmColor} stopOpacity="0.55" />
+                      <stop offset="100%" stopColor={CINEMA_BIPOLAR_PALETTE.dark.peakHex} stopOpacity="0.65" />
+                    </linearGradient>
                   </defs>
 
-                  {/* Plot frame */}
+                  {/* Plot frame with whisper-clean cool/warm quadrant accents */}
                   <rect
                     x={PHASE_PAD_L}
                     y={PHASE_PAD_T}
@@ -1127,51 +1966,96 @@ export function DirectorAffectiveBlueprint({
                     height={PHASE_PLOT_H}
                     rx={6}
                     fill="var(--card)"
-                    stroke="var(--border-subtle)"
+                    stroke="var(--border-strong)"
+                    strokeOpacity={0.65}
                     strokeWidth={1}
                   />
+                  <rect
+                    x={PHASE_PAD_L}
+                    y={PHASE_PAD_T}
+                    width={PHASE_PLOT_W}
+                    height={PHASE_PLOT_H}
+                    rx={6}
+                    fill={`url(#${phaseCoolMistId})`}
+                  />
+                  <rect
+                    x={PHASE_PAD_L}
+                    y={PHASE_PAD_T}
+                    width={PHASE_PLOT_W}
+                    height={PHASE_PLOT_H}
+                    rx={6}
+                    fill={`url(#${phaseWarmMistId})`}
+                  />
 
-                  {/* d3-contour smooth filled topographic density clouds */}
+                  {/* Crisp glass topographic density hairlines (zero muddy brown fill wash) */}
                   {phaseGeometry.contourPaths.length > 0 ? (
                     <g
                       data-slot="phase-density-contours"
                       transform={`translate(${PHASE_PAD_L}, ${PHASE_PAD_T})`}
+                      clipPath={`url(#${phaseClipId})`}
                     >
                       {phaseGeometry.contourPaths.map((d, idx) => (
                         <path
                           key={`ct:${idx}`}
                           d={d}
-                          fill={phaseGeometry.contourFill}
-                          fillOpacity={0.055 + idx * 0.028}
+                          fill="none"
+                          stroke="var(--foreground)"
+                          strokeOpacity={0.07 + idx * 0.035}
+                          strokeWidth={0.75}
                         />
                       ))}
                     </g>
                   ) : null}
 
-                  {/* Crosshair axes (Valence = 0, Arousal = 5) */}
+                  {/* Crisp Cartesian XY crosshair axes (X: Valence = 0, Y: Arousal = 5) */}
                   <line
                     x1={phaseGeometry.centerX}
-                    y1={PHASE_PAD_T}
+                    y1={PHASE_PAD_T + 5}
                     x2={phaseGeometry.centerX}
                     y2={PHASE_PAD_T + PHASE_PLOT_H}
-                    stroke="var(--border-subtle)"
-                    strokeWidth={1}
-                    strokeDasharray="3 3"
+                    stroke="var(--foreground)"
+                    strokeOpacity={0.28}
+                    strokeWidth={1.1}
+                  />
+                  <path
+                    d={`M ${phaseGeometry.centerX - 3} ${PHASE_PAD_T + 8} L ${phaseGeometry.centerX} ${PHASE_PAD_T + 3} L ${phaseGeometry.centerX + 3} ${PHASE_PAD_T + 8}`}
+                    fill="none"
+                    stroke="var(--foreground)"
+                    strokeOpacity={0.42}
+                    strokeWidth={1.1}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
                   <line
                     x1={PHASE_PAD_L}
                     y1={phaseGeometry.centerY}
-                    x2={PHASE_PAD_L + PHASE_PLOT_W}
+                    x2={PHASE_PAD_L + PHASE_PLOT_W - 5}
                     y2={phaseGeometry.centerY}
-                    stroke="var(--border-subtle)"
-                    strokeWidth={1}
-                    strokeDasharray="3 3"
+                    stroke="var(--foreground)"
+                    strokeOpacity={0.28}
+                    strokeWidth={1.1}
+                  />
+                  <path
+                    d={`M ${PHASE_PAD_L + PHASE_PLOT_W - 8} ${phaseGeometry.centerY - 3} L ${PHASE_PAD_L + PHASE_PLOT_W - 3} ${phaseGeometry.centerY} L ${PHASE_PAD_L + PHASE_PLOT_W - 8} ${phaseGeometry.centerY + 3}`}
+                    fill="none"
+                    stroke="var(--foreground)"
+                    strokeOpacity={0.42}
+                    strokeWidth={1.1}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <circle
+                    cx={phaseGeometry.centerX}
+                    cy={phaseGeometry.centerY}
+                    r={1.8}
+                    fill="var(--foreground)"
+                    fillOpacity={0.42}
                   />
 
-                  {/* 4 Quadrant labels (12px minimum) */}
+                  {/* 4 Quadrant labels (distinct emotional states, zero duplication with X/Y axis titles) */}
                   <text
-                    x={PHASE_PAD_L + 6}
-                    y={PHASE_PAD_T + 15}
+                    x={PHASE_PAD_L + 7}
+                    y={PHASE_PAD_T + 16}
                     fontSize={12}
                     fill={coolColor}
                     fillOpacity={0.82}
@@ -1179,8 +2063,8 @@ export function DirectorAffectiveBlueprint({
                     {t("workbench.timeline.blueprint.quadrantTension")}
                   </text>
                   <text
-                    x={PHASE_PAD_L + PHASE_PLOT_W - 6}
-                    y={PHASE_PAD_T + 15}
+                    x={PHASE_PAD_L + PHASE_PLOT_W - 7}
+                    y={PHASE_PAD_T + 16}
                     textAnchor="end"
                     fontSize={12}
                     fill={warmColor}
@@ -1189,51 +2073,51 @@ export function DirectorAffectiveBlueprint({
                     {t("workbench.timeline.blueprint.quadrantEuphoria")}
                   </text>
                   <text
-                    x={PHASE_PAD_L + 6}
-                    y={PHASE_PAD_T + PHASE_PLOT_H - 7}
+                    x={PHASE_PAD_L + 7}
+                    y={PHASE_PAD_T + PHASE_PLOT_H - 8}
                     fontSize={12}
-                    fill="var(--muted-foreground)"
-                    fillOpacity={0.78}
+                    fill={coolColor}
+                    fillOpacity={0.68}
                   >
                     {t("workbench.timeline.blueprint.quadrantMelancholy")}
                   </text>
                   <text
-                    x={PHASE_PAD_L + PHASE_PLOT_W - 6}
-                    y={PHASE_PAD_T + PHASE_PLOT_H - 7}
+                    x={PHASE_PAD_L + PHASE_PLOT_W - 7}
+                    y={PHASE_PAD_T + PHASE_PLOT_H - 8}
                     textAnchor="end"
                     fontSize={12}
-                    fill="var(--muted-foreground)"
-                    fillOpacity={0.78}
+                    fill={warmColor}
+                    fillOpacity={0.72}
                   >
                     {t("workbench.timeline.blueprint.quadrantSerenity")}
                   </text>
 
-                  {/* Axis end labels (12px minimum) */}
+                  {/* Y-axis title & scale ticks (0 / 5 / 10) */}
                   <text
                     x={PHASE_PAD_L}
-                    y={PHASE_H - 6}
+                    y={15}
                     fontSize={12}
-                    fill={coolColor}
+                    fill="var(--muted-foreground)"
                   >
-                    {t("workbench.timeline.blueprint.axisValenceCool")}
-                  </text>
-                  <text
-                    x={PHASE_PAD_L + PHASE_PLOT_W}
-                    y={PHASE_H - 6}
-                    textAnchor="end"
-                    fontSize={12}
-                    fill={warmColor}
-                  >
-                    {t("workbench.timeline.blueprint.axisValenceWarm")}
+                    {t("workbench.timeline.blueprint.axisYTitle")}
                   </text>
                   <text
                     x={PHASE_PAD_L - 6}
-                    y={PHASE_PAD_T + 8}
+                    y={PHASE_PAD_T + 9}
                     textAnchor="end"
                     fontSize={12}
                     fill="var(--muted-foreground)"
                   >
                     10
+                  </text>
+                  <text
+                    x={PHASE_PAD_L - 6}
+                    y={phaseGeometry.centerY + 4}
+                    textAnchor="end"
+                    fontSize={12}
+                    fill="var(--muted-foreground)"
+                  >
+                    5
                   </text>
                   <text
                     x={PHASE_PAD_L - 6}
@@ -1245,20 +2129,18 @@ export function DirectorAffectiveBlueprint({
                     0
                   </text>
 
-                  {/* Bipolar comet trajectory (measured samples) */}
-                  {phaseGeometry.cometSegments.map((seg) => (
-                    <line
-                      key={seg.key}
-                      x1={seg.x1}
-                      y1={seg.y1}
-                      x2={seg.x2}
-                      y2={seg.y2}
-                      stroke={seg.color}
-                      strokeOpacity={seg.opacity}
-                      strokeWidth={2}
+                  {/* Restrained hairline trajectory so real Act nodes stay razor-crisp (no tangled hairball) */}
+                  {phaseGeometry.cometSplinePath ? (
+                    <path
+                      d={phaseGeometry.cometSplinePath}
+                      fill="none"
+                      stroke={`url(#${phaseCometGradId})`}
+                      strokeWidth={1.0}
+                      strokeOpacity={hoveredBeatNum != null ? 0.14 : 0.28}
                       strokeLinecap="round"
+                      strokeLinejoin="round"
                     />
-                  ))}
+                  ) : null}
 
                   {/* Dashed planned Act trajectory */}
                   {phaseGeometry.plannedPolyline ? (
@@ -1266,38 +2148,43 @@ export function DirectorAffectiveBlueprint({
                       d={phaseGeometry.plannedPolyline}
                       fill="none"
                       stroke="var(--foreground)"
-                      strokeOpacity={0.34}
-                      strokeWidth={1.25}
-                      strokeDasharray="4 3"
+                      strokeOpacity={hoveredBeatNum != null ? 0.14 : 0.26}
+                      strokeWidth={1.1}
+                      strokeDasharray="3 3"
                     />
                   ) : null}
 
                   {/* Planned (hollow dashed) -> Measured (solid) Act nodes + Deviation Vectors */}
                   {phaseGeometry.renderedBeats.map((node) => {
                     const isHovered = hoveredBeatNum === node.beat.number
+                    const isDimmed = hoveredBeatNum != null && !isHovered
                     const hasPlanned = node.pX !== null && node.pY !== null
                     const hasMeasured = node.mX !== null && node.mY !== null
-                    const labelX = hasMeasured ? node.mX! : hasPlanned ? node.pX! : PHASE_PAD_L
-                    const labelY = hasMeasured ? node.mY! : hasPlanned ? node.pY! : PHASE_PAD_T
-                    const labelRight = labelX < PHASE_PAD_L + PHASE_PLOT_W - 24
+                    const leaderDist = Math.hypot(node.labelX - node.anchorX, node.labelY - node.anchorY)
 
                     return (
                       <g
                         key={`phase-act:${node.beat.number}`}
                         data-slot="blueprint-phase-node"
                         data-beat={node.beat.number}
-                        onMouseEnter={() => setHoveredBeatNum(node.beat.number)}
-                        onMouseLeave={() => setHoveredBeatNum(null)}
+                        style={{ opacity: isDimmed ? 0.28 : 1, transition: "opacity 140ms ease-out" }}
+                        onMouseEnter={(e) => {
+                          setHoveredBeatNum(node.beat.number)
+                          setHoveredPhasePos({ x: e.clientX, y: e.clientY })
+                        }}
+                        onMouseMove={(e) => {
+                          setHoveredPhasePos({ x: e.clientX, y: e.clientY })
+                        }}
+                        onMouseLeave={() => {
+                          setHoveredBeatNum(null)
+                          setHoveredPhasePos(null)
+                        }}
                         onClick={(e) => {
                           e.stopPropagation()
                           handleBeatAction(node.beat, e.currentTarget)
                         }}
                         className="cursor-pointer"
                       >
-                        <title>
-                          {`Act ${String(node.beat.number).padStart(2, "0")}${node.beat.title ? ` · ${node.beat.title}` : ""}${node.beat.causeHint ? ` (${node.beat.causeHint})` : ""}`}
-                        </title>
-
                         {/* Deviation Vector Arrow (Planned -> Measured) */}
                         {hasPlanned && hasMeasured && node.beat.hasDeviation ? (
                           <line
@@ -1307,11 +2194,32 @@ export function DirectorAffectiveBlueprint({
                             x2={node.mX!}
                             y2={node.mY!}
                             stroke="var(--foreground)"
-                            strokeOpacity={isHovered ? 0.92 : 0.62}
-                            strokeWidth={isHovered ? 1.8 : 1.3}
+                            strokeOpacity={isHovered ? 0.92 : 0.36}
+                            strokeWidth={isHovered ? 1.8 : 1.1}
                             strokeDasharray="3 2"
                             markerEnd={`url(#${arrowId})`}
                           />
+                        ) : null}
+
+                        {/* Hairline leader when label is fanned out from a dense cluster */}
+                        {(hasPlanned || hasMeasured) && leaderDist > 11 ? (
+                          <line
+                            x1={node.anchorX}
+                            y1={node.anchorY}
+                            x2={node.labelX}
+                            y2={node.labelY}
+                            stroke="var(--foreground)"
+                            strokeOpacity={isHovered ? 0.72 : 0.28}
+                            strokeWidth={0.85}
+                          />
+                        ) : null}
+
+                        {/* Generous transparent hit targets on both planned and measured circles */}
+                        {hasPlanned ? (
+                          <circle cx={node.pX!} cy={node.pY!} r={11} fill="transparent" />
+                        ) : null}
+                        {hasMeasured ? (
+                          <circle cx={node.mX!} cy={node.mY!} r={11} fill="transparent" />
                         ) : null}
 
                         {/* Planned hollow dashed node */}
@@ -1327,24 +2235,36 @@ export function DirectorAffectiveBlueprint({
                           />
                         ) : null}
 
-                        {/* Measured solid node */}
+                        {/* Measured solid node with luminous focus halo on hover */}
                         {hasMeasured ? (
-                          <circle
-                            cx={node.mX!}
-                            cy={node.mY!}
-                            r={isHovered ? 7 : 5.8}
-                            fill={node.mColor}
-                            stroke="var(--background)"
-                            strokeWidth={1.5}
-                          />
+                          <>
+                            {isHovered ? (
+                              <circle
+                                cx={node.mX!}
+                                cy={node.mY!}
+                                r={10.5}
+                                fill={node.mColor}
+                                fillOpacity={0.22}
+                              />
+                            ) : null}
+                            <circle
+                              cx={node.mX!}
+                              cy={node.mY!}
+                              r={isHovered ? 7 : 5.8}
+                              fill={node.mColor}
+                              stroke="var(--background)"
+                              strokeWidth={1.5}
+                            />
+                          </>
                         ) : null}
 
-                        {/* 12px Act number */}
+                        {/* 12px collision-free Act number */}
                         {hasPlanned || hasMeasured ? (
                           <text
-                            x={labelX + (labelRight ? 9 : -9)}
-                            y={labelY + 4}
-                            textAnchor={labelRight ? "start" : "end"}
+                            x={node.labelX}
+                            y={node.labelY}
+                            textAnchor="middle"
+                            dominantBaseline="central"
                             fontSize={12}
                             fontWeight={isHovered ? 600 : 500}
                             fill="var(--foreground)"
@@ -1370,13 +2290,197 @@ export function DirectorAffectiveBlueprint({
                 </svg>
               </div>
 
-              <p className="mt-1.5 text-center text-xs text-muted-foreground">
-                {t(
-                  resolved.isMeasured
-                    ? "workbench.timeline.blueprint.phaseHint"
-                    : "workbench.timeline.blueprint.phaseHintPlan",
-                )}
-              </p>
+              {/* Clean External Legend Row (pixel-aligned with Left Wing legend) */}
+              <div className="mt-1.5 flex h-4 shrink-0 items-center justify-center gap-3 text-[11px] leading-none text-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block size-2 rounded-full border border-dashed border-current"
+                  />
+                  <span>{t("workbench.timeline.blueprint.legendPlanned")}</span>
+                </span>
+                {resolved.isMeasured ? (
+                  <>
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        aria-hidden="true"
+                        style={{ backgroundColor: warmColor }}
+                        className="inline-block size-2 rounded-full"
+                      />
+                      <span>{t("workbench.timeline.blueprint.legendMeasured")}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block w-3 border-t border-dashed border-current opacity-65"
+                      />
+                      <span>{t("workbench.timeline.blueprint.legendDeviation")}</span>
+                    </span>
+                  </>
+                ) : null}
+              </div>
+
+              {/* Portal-fixed floating hover cards (ZERO chart obstruction, ZERO scroll clipping) */}
+              {typeof document !== "undefined" && hoveredPhaseNode && hoveredPhasePos
+                ? createPortal(
+                    (() => {
+                      const tipW = 264
+                      const winW = typeof window !== "undefined" ? window.innerWidth : 1280
+                      const winH = typeof window !== "undefined" ? window.innerHeight : 800
+                      // Open cleanly to the LEFT of the cursor when on right side of viewport, never covering the chart
+                      const left =
+                        hoveredPhasePos.x > winW * 0.45
+                          ? Math.max(12, hoveredPhasePos.x - tipW - 24)
+                          : Math.min(winW - tipW - 12, hoveredPhasePos.x + 20)
+                      const top = clamp(hoveredPhasePos.y - 36, 12, winH - 180)
+                      const pA = hoveredPhaseNode.beat.plannedArousal
+                      const mA = hoveredPhaseNode.beat.measuredArousal
+                      const verdict =
+                        pA != null && mA != null
+                          ? mA < pA - 1.2
+                            ? isZh
+                              ? `实测张力低于编导预期（差 ${(pA - mA).toFixed(1)}），点击可直接让 AI 加强这一幕`
+                              : `Measured tension is ${(pA - mA).toFixed(1)} below plan — click to boost this act`
+                            : mA > pA + 1.2
+                              ? isZh
+                                ? `实测张力高于编导预期（高 ${(mA - pA).toFixed(1)}），点击可微调节奏`
+                                : `Measured tension is ${(mA - pA).toFixed(1)} above plan — click to dial back`
+                              : isZh
+                                ? "实测张力基本贴合编导预期，点击可继续微调"
+                                : "Closely matches the script plan — click to refine"
+                          : isZh
+                            ? "点击该幕节点可直接发起修订"
+                            : "Click this act node to revise"
+                      return (
+                        <div
+                          role="tooltip"
+                          style={{ left, top, width: tipW }}
+                          className="pointer-events-none fixed z-[9999] rounded-md border border-white/15 bg-[#141518] px-3 py-2.5 text-xs text-[#f4f4f5] shadow-2xl"
+                        >
+                          <div className="break-words font-medium leading-snug">
+                            {cleanActHeading(hoveredPhaseNode.beat.number, hoveredPhaseNode.beat.title)}
+                          </div>
+                          {hoveredPhaseNode.beat.causalShift ? (
+                            <p className="mt-1 break-words text-[11px] leading-relaxed text-[#a1a1aa]">
+                              {hoveredPhaseNode.beat.causalShift}
+                            </p>
+                          ) : null}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] tabular-nums">
+                            {pA != null ? (
+                              <span className="inline-flex items-center gap-1 text-[#a1a1aa]">
+                                <span
+                                  aria-hidden="true"
+                                  style={{ borderColor: hoveredPhaseNode.pColor }}
+                                  className="inline-block size-2 rounded-full border border-dashed"
+                                />
+                                {`${t("workbench.timeline.blueprint.legendPlanned")} ${pA.toFixed(1)}`}
+                              </span>
+                            ) : null}
+                            {mA != null ? (
+                              <span className="inline-flex items-center gap-1 text-[#f4f4f5]">
+                                <span
+                                  aria-hidden="true"
+                                  style={{ backgroundColor: hoveredPhaseNode.mColor }}
+                                  className="inline-block size-2 rounded-full"
+                                />
+                                {`${t("workbench.timeline.blueprint.legendMeasured")} ${mA.toFixed(1)}`}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-1.5 border-t border-white/10 pt-1.5 text-[11px] leading-snug text-[#efb44c]">
+                            {verdict}
+                          </div>
+                        </div>
+                      )
+                    })(),
+                    document.body,
+                  )
+                : null}
+
+              {typeof document !== "undefined" && useMatrixLeft && ssmGeometry && hoveredSsmCell
+                ? createPortal(
+                    (() => {
+                      const tipW = 248
+                      const winW = typeof window !== "undefined" ? window.innerWidth : 1280
+                      const winH = typeof window !== "undefined" ? window.innerHeight : 800
+                      const left =
+                        hoveredSsmCell.x > winW * 0.45
+                          ? Math.max(12, hoveredSsmCell.x - tipW - 22)
+                          : Math.min(winW - tipW - 12, hoveredSsmCell.x + 18)
+                      const top = clamp(hoveredSsmCell.y - 28, 12, winH - 120)
+                      const tA = ((hoveredSsmCell.i + 0.5) / SSM_BINS) * resolved.duration
+                      const tB = ((hoveredSsmCell.j + 0.5) / SSM_BINS) * resolved.duration
+                      const simPct = Math.round(hoveredSsmCell.sim * 100)
+                      const isDiag = Math.abs(hoveredSsmCell.i - hoveredSsmCell.j) <= 1
+                      const isTurn =
+                        isDiag &&
+                        ssmGeometry.turnBins.some((b) => Math.abs(b - hoveredSsmCell.i) <= 1)
+                      const isBookendCell =
+                        (hoveredSsmCell.i <= 4 && hoveredSsmCell.j >= 19) ||
+                        (hoveredSsmCell.j <= 4 && hoveredSsmCell.i >= 19)
+                      const beatAtA = resolved.beatNodes.find(
+                        (b) => tA >= b.start - 0.1 && tA <= b.end + 0.1,
+                      )
+                      const headline = isTurn
+                        ? isZh
+                          ? `${formatClockSeconds(tA)} · 全片强转折点`
+                          : `${formatClockSeconds(tA)} · Major Structural Turn`
+                        : isDiag
+                          ? isZh
+                            ? `${formatClockSeconds(tA)}${beatAtA ? ` · Act ${String(beatAtA.number).padStart(2, "0")}` : ""}`
+                            : `${formatClockSeconds(tA)}${beatAtA ? ` · Act ${String(beatAtA.number).padStart(2, "0")}` : ""}`
+                          : isBookendCell && hoveredSsmCell.sim >= 0.62
+                            ? isZh
+                              ? `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · 首尾呼应 ${simPct}%`
+                              : `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · Bookend Echo ${simPct}%`
+                            : hoveredSsmCell.sim >= 0.78
+                              ? isZh
+                                ? `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · 高度相似 ${simPct}%`
+                                : `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · Very Similar ${simPct}%`
+                              : hoveredSsmCell.sim >= 0.52
+                                ? isZh
+                                  ? `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · 风格延续 ${simPct}%`
+                                  : `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · Related Feel ${simPct}%`
+                                : isZh
+                                  ? `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · 明显反差 ${simPct}%`
+                                  : `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · Strong Contrast ${simPct}%`
+                      const desc = isTurn
+                        ? isZh
+                          ? "画面与节奏在这里出现明显拐点，点击直接跳播查看这一拍。"
+                          : "Visual & rhythmic energy pivots sharply here. Click to seek."
+                        : isDiag
+                          ? isZh
+                            ? "对角线代表当前时刻自身基准，点击可直接跳播到此处。"
+                            : "Diagonal baseline at this timestamp. Click to jump here."
+                          : isBookendCell && hoveredSsmCell.sim >= 0.62
+                            ? isZh
+                              ? "结尾与开场的色调和气氛形成呼应，全片收口很完整。"
+                              : "Opening and closing share a cohesive look and mood."
+                            : hoveredSsmCell.sim >= 0.78
+                              ? isZh
+                                ? "两段画面与节奏非常接近；如果不是刻意重复，可增加镜头变化。"
+                                : "Both moments look and feel very close — add variety if unintended."
+                              : hoveredSsmCell.sim >= 0.52
+                                ? isZh
+                                  ? "两段保留了统一的色系或节奏感，过渡比较平滑。"
+                                  : "Consistent tone and pacing across both moments."
+                                : isZh
+                                  ? "两段视听反差很大，切场和情绪变化干脆利落。"
+                                  : "Clean visual and rhythmic shift between these moments."
+                      return (
+                        <div
+                          role="tooltip"
+                          style={{ left, top, width: tipW }}
+                          className="pointer-events-none fixed z-[9999] rounded-md border border-white/15 bg-[#141518] px-3 py-2 text-xs text-[#f4f4f5] shadow-2xl"
+                        >
+                          <div className="font-medium leading-snug text-[#f4f4f5]">{headline}</div>
+                          <p className="mt-1 text-[11px] leading-relaxed text-[#a1a1aa]">{desc}</p>
+                        </div>
+                      )
+                    })(),
+                    document.body,
+                  )
+                : null}
             </div>
           </div>
 
@@ -1402,7 +2506,7 @@ export function DirectorAffectiveBlueprint({
                       ? `Act ${String(diag.beatNumber).padStart(2, "0")}`
                       : null
 
-                  return (
+  return (
                     <button
                       key={diag.id}
                       type="button"
@@ -1437,16 +2541,29 @@ export function DirectorAffectiveBlueprint({
                                 {actPrefix}
                               </span>
                             ) : null}
+                            {diag.plannedArousal != null &&
+                            diag.measuredArousal != null &&
+                            (diag.kind === "arousal_underdelivered" ||
+                              diag.kind === "arousal_overheated" ||
+                              diag.kind === "arousal_deficit" ||
+                              diag.kind === "arousal_overshoot") ? (
+                              <span className="rounded-xs bg-card px-1.5 py-0.5 text-xs tabular-nums text-warning">
+                                {t("workbench.timeline.blueprint.avgArousalDelta", {
+                                  plan: diag.plannedArousal.toFixed(1),
+                                  actual: diag.measuredArousal.toFixed(1),
+                                })}
+                              </span>
+                            ) : null}
                             <span className="tabular-nums text-muted-foreground">{spanText}</span>
                           </div>
                           {diag.causeHint ? (
                             <p className="mt-0.5 text-xs text-muted-foreground">
-                              {diag.causeHint}
+                              {localizeCauseHint(diag.causeHint, isZh)}
                             </p>
                           ) : null}
                         </div>
                       </div>
-                      {mode === "livebench" && onOpenAnnotation ? (
+                      {onOpenAnnotation ? (
                         <MessageSquarePlus className="mt-0.5 size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover:text-foreground group-hover:opacity-100" />
                       ) : null}
                     </button>
@@ -1455,8 +2572,7 @@ export function DirectorAffectiveBlueprint({
               </div>
             </div>
           ) : null}
-        </div>
-      ) : null}
+      </div>
     </section>
   )
 }

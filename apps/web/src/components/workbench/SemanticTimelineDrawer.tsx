@@ -667,6 +667,7 @@ export function HumanScriptPanel({
             <IconButton
               size="sm"
               variant="ghost"
+              title=""
               icon={<X className="size-3.5" />}
               label={t("workbench.timeline.collapse")}
               onClick={onClose}
@@ -817,7 +818,7 @@ export function HumanScriptPanel({
                               type="button"
                               data-slot="script-director-pin"
                               data-pin-index={pin.index}
-                              title={
+                              aria-label={
                                 pin.note
                                   ? `#${pin.index} · ${pin.note}`
                                   : `#${pin.index} · ${formatClockSeconds(pin.startSeconds)}`
@@ -839,7 +840,6 @@ export function HumanScriptPanel({
                             <span
                               aria-hidden="true"
                               data-slot="script-cue-anchor"
-                              title={cueAnchor.label}
                               className={cn(
                                 "mr-1 inline-block size-1 shrink-0 translate-y-[-2px] rotate-45 transition-all",
                                 isActive
@@ -933,7 +933,7 @@ export function HumanScriptPanel({
                           <button
                             type="button"
                             data-slot="script-vacuum-breath"
-                            title={t("workbench.timeline.vacuumBreathHint")}
+                            aria-label={t("workbench.timeline.vacuumBreathHint")}
                             onClick={(e) => {
                               e.stopPropagation()
                               onPause()

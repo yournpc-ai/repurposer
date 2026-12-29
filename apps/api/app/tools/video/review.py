@@ -1674,8 +1674,60 @@ async def review_video(
         output_motion_telemetry = await asyncio.to_thread(motion_energy_telemetry, video, spec)
     except Exception:
         output_motion_telemetry = None
-    _, output_aff_struct, output_col_tel = _compact_affective_for_reviewer(output_motion_telemetry)
+    output_aff_tel = (
+        output_motion_telemetry.get("affective_telemetry")
+        if isinstance(output_motion_telemetry, dict)
+        else None
+    )
+    if isinstance(output_aff_tel, dict) and version is not None:
+        from app.editing.affective_analysis import cache_version_affective_telemetry
+
+        cache_version_affective_telemetry(str(version.id), version.content_digest, output_aff_tel)
+
+    output_aff_model_compact: dict[str, Any] | None = None
+    if version is not None:
+        try:
+            from app.editing.service import video_version_read
+
+            aff_read = await video_version_read(
+                db,
+                owner_id=owner_id,
+                version_id=version.id,
+                include_dialogue=True,
+                include_waveforms=True,
+            )
+            aff_model = (aff_read.get("director_score") or {}).get("affective_model") or {}
+            if aff_model:
+                compact_beats = [
+                    {
+                        k: b[k]
+                        for k in ("number", "story_role", "causal_shift", "arousal", "valence")
+                        if b.get(k) is not None
+                    }
+                    for b in (aff_model.get("planned_beats") or [])[:12]
+                    if isinstance(b, dict)
+                ]
+                output_aff_model_compact = {
+                    "arc_shape": aff_model.get("arc_shape"),
+                    **({"planned_beats": compact_beats} if compact_beats else {}),
+                    "diagnostics": (aff_model.get("diagnostics") or [])[:6],
+                    "ssm_summary": aff_model.get("ssm_summary"),
+                    "color_telemetry": aff_model.get("color_telemetry"),
+                }
+        except Exception:
+            output_aff_model_compact = None
+
+    _, output_aff_struct, output_col_tel = _compact_affective_for_reviewer(
+        output_motion_telemetry,
+        {"affective_structure": (output_aff_model_compact or {}).get("ssm_summary")}
+        if output_aff_model_compact and isinstance(output_aff_model_compact.get("ssm_summary"), dict)
+        else None,
+    )
+    if output_aff_model_compact and isinstance(output_aff_model_compact.get("ssm_summary"), dict):
+        output_aff_struct = output_aff_model_compact["ssm_summary"]
     det_checks_payload = inspection.model_dump(mode="json")
+    if output_aff_model_compact:
+        det_checks_payload["affective_model"] = output_aff_model_compact
     if output_aff_struct:
         det_checks_payload["affective_structure"] = output_aff_struct
     if output_col_tel:
@@ -2027,6 +2079,10 @@ async def run_preview_director_review(
     }
     raw_mt = evidence.get("motion_telemetry") or diagnostics.get("motion_telemetry")
     compact_mt, aff_struct, col_tel = _compact_affective_for_reviewer(raw_mt, diagnostics)
+    aff_model_diag = diagnostics.get("affective_model")
+    if isinstance(aff_model_diag, dict) and isinstance(aff_model_diag.get("ssm_summary"), dict):
+        # Prefer the calm/steady-exempted 4D SSM summary from affective_model over raw motion-only SSM.
+        aff_struct = aff_model_diag["ssm_summary"]
     det_checks = {
         "audio_windows": windows,
         "audio_health": diagnostics.get("audio_health") or {},
@@ -2037,6 +2093,7 @@ async def run_preview_director_review(
         "av_sync_deltas": diagnostics.get("av_sync_deltas") or [],
         "portrait_cover_crops": diagnostics.get("portrait_cover_crops") or [],
         **({"motion_telemetry": compact_mt} if compact_mt else {}),
+        **({"affective_model": aff_model_diag} if isinstance(aff_model_diag, dict) and aff_model_diag else {}),
         **({"affective_structure": aff_struct} if aff_struct else {}),
         **({"color_telemetry": col_tel} if col_tel else {}),
         **({"dom_telemetry": evidence.get("dom_telemetry") or diagnostics["dom_telemetry"]} if (evidence.get("dom_telemetry") or diagnostics.get("dom_telemetry")) else {}),

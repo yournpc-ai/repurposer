@@ -5,7 +5,6 @@ import { streamdownPlugins } from "@/lib/streamdownMermaid"
 import { useDesktopShell } from "@/lib/desktop"
 import { OutputShareAction } from "./OutputShareDialog"
 import { PublishTemplateAction } from "./PublishTemplateDialog"
-import { StyleFrames } from "@/components/chat/video/StyleFrames"
 import type { RegisteredMarkdownDocument } from "./WorkbenchContext"
 import { CommunityLeadsPane } from "./CommunityLeadsPane"
 import {
@@ -1767,8 +1766,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const studioScriptWidth = useMemo(() => {
     if (!showRightColumn) return 0
     if (userScriptWidth == null) return autoScriptWidth
-    const maxW = Math.max(280, movieSize.width - 300)
-    return Math.round(Math.max(260, Math.min(maxW, userScriptWidth)))
+    const maxW = Math.max(320, movieSize.width - 300)
+    return Math.round(Math.max(320, Math.min(maxW, userScriptWidth)))
   }, [showRightColumn, userScriptWidth, autoScriptWidth, movieSize.width])
 
   const handleScriptResizePointerDown = useCallback(
@@ -1777,11 +1776,11 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
       e.preventDefault()
       const startX = e.clientX
       const startWidth = studioScriptWidth
-      const maxW = Math.max(280, movieSize.width - 300)
+      const maxW = Math.max(320, movieSize.width - 300)
       setResizingScript(true)
       const onMove = (ev: PointerEvent) => {
         setUserScriptWidth(
-          Math.round(Math.max(260, Math.min(maxW, startWidth + (startX - ev.clientX)))),
+          Math.round(Math.max(320, Math.min(maxW, startWidth + (startX - ev.clientX)))),
         )
       }
       const onUp = () => {
@@ -2275,7 +2274,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
 }
 
 function MarkdownArtifactView({
-  id,
   title,
   subtitle,
   content,
@@ -2283,51 +2281,31 @@ function MarkdownArtifactView({
   arc_beats,
 }: RegisteredMarkdownDocument) {
   const { t } = useTranslation()
-  const ctx = useOptionalWorkbench()
-  const workbench = ctx?.workbench
   const articleRef = useRef<HTMLElement>(null)
   const [copied, setCopied] = useState(false)
 
-  // If a rendered composition version is linked to this director script, load its affective telemetry lazily.
-  const linkedVersion = useMemo(() => {
-    for (const comp of workbench?.compositions ?? []) {
-      const match = comp.versions.find((v) => v.script_id === id)
-      if (match) return match
+  // Director's Script is strictly a pre-production Plan document — never inject post-render
+  // measured telemetry or "under-target" diagnostics here (those live exclusively in LiveBench).
+  const styleFrameSwatches = useMemo(() => {
+    const out: string[] = []
+    for (const f of frames ?? []) {
+      const hex = f.barcode_hex || f.dominant_hexes?.[0]
+      if (typeof hex === "string" && /^#[0-9a-f]{6}$/i.test(hex)) {
+        out.push(hex)
+      }
     }
-    return null
-  }, [workbench?.compositions, id])
+    return out.length > 0 ? out : undefined
+  }, [frames])
 
-  const [linkedStoryboard, setLinkedStoryboard] = useState<{
-    versionId: string
-    data: RawStoryboardRead
-  } | null>(null)
+  const showBlueprint = Boolean(arc_beats && arc_beats.length >= 2)
 
-  useEffect(() => {
-    if (!linkedVersion?.version_id) return
-    const versionId = linkedVersion.version_id
-    const abort = new AbortController()
-    void apiFetch(`/api/v1/chat/video/versions/${versionId}/storyboard`, {
-      toast: false,
-      signal: abort.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) return
-        const data: RawStoryboardRead = await res.json()
-        if (!abort.signal.aborted) setLinkedStoryboard({ versionId, data })
-      })
-      .catch(() => {})
-    return () => abort.abort()
-  }, [linkedVersion?.version_id])
-
-  const linkedTimeline = useMemo(() => {
-    if (!linkedVersion || linkedStoryboard?.versionId !== linkedVersion.version_id) return null
-    const parsed = extractSemanticTimeline(linkedStoryboard.data, linkedVersion.duration_seconds)
-    return parsed.affectiveModel.measuredSamples.length >= 4 || parsed.affectiveModel.plannedBeats.length >= 2
-      ? parsed
-      : null
-  }, [linkedVersion, linkedStoryboard])
-
-  const showBlueprint = Boolean(linkedTimeline || (arc_beats && arc_beats.length >= 2))
+  // When the structured Story Arc Ribbon (`arc_beats`) is already rendered at the top of a
+  // Director's Script, strip redundant legacy ```mermaid flowchart``` blocks so users aren't
+  // greeted by a tiny zoomed-out diagram duplicating the interactive arc above.
+  const displayContent = useMemo(() => {
+    if (!showBlueprint) return content
+    return content.replace(/```mermaid\b[\s\S]*?```\s*/gi, "").trim()
+  }, [content, showBlueprint])
 
   const handleSelectBeat = useCallback((beatNumber: number, beatTitle: string) => {
     const root = articleRef.current
@@ -2478,18 +2456,16 @@ function MarkdownArtifactView({
           {subtitle && !content.includes(subtitle) ? (
             <p className="-mt-1 mb-2 text-xs text-muted-foreground">{subtitle}</p>
           ) : null}
-          <StyleFrames frames={frames} surface="document" />
           {showBlueprint ? (
             <DirectorAffectiveBlueprint
               mode="document"
-              timeline={linkedTimeline}
               arcBeats={arc_beats}
-              seedSwatches={linkedTimeline?.visualLook?.swatches}
+              seedSwatches={styleFrameSwatches}
               onSelectBeat={handleSelectBeat}
             />
           ) : null}
           <Streamdown mode="static" components={markdownComponents} plugins={streamdownPlugins}>
-            {content}
+            {displayContent}
           </Streamdown>
         </article>
       </div>
@@ -2740,7 +2716,6 @@ function FrameArtifactView({
               variant={annotating ? "primary" : "ghost"}
               icon={<Scan className="size-3.5" />}
               aria-label={t("workbench.player.live.annotate")}
-              title={t("workbench.player.live.annotate")}
               aria-pressed={annotating}
               onClick={() => {
                 setAnnotating((prev) => !prev)
@@ -2763,7 +2738,6 @@ function FrameArtifactView({
               href={url}
               download={`${label}.png`}
               aria-label={t("workbench.player.download")}
-              title={t("workbench.player.download")}
               className="ui-icbc"
               data-size="sm"
               data-variant="ghost"
@@ -2958,7 +2932,6 @@ export function WorkbenchTabStrip({ className }: { className?: string }) {
                 role="tab"
                 aria-selected={selected}
                 onClick={() => activateArtifact(artifact.key)}
-                title={label}
                 className="flex min-w-0 items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring"
               >
                 {artifactTabIcon(artifact, workbench)}
@@ -2981,7 +2954,6 @@ export function WorkbenchTabStrip({ className }: { className?: string }) {
         <button
           type="button"
           aria-label={t("workbench.newTab")}
-          title={t("workbench.newTab")}
           aria-pressed={!activeArtifact}
           onClick={() => activateArtifact(null)}
           className="desktop-no-drag grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
@@ -3146,7 +3118,6 @@ function WorkbenchHome() {
               <button
                 key={frameId ?? artifact.key}
                 type="button"
-                title={label}
                 className={cn(row, "w-full")}
                 onClick={() => openArtifact(artifact)}
               >
@@ -3320,6 +3291,7 @@ export function WorkbenchPane({
             <IconButton
               size="sm"
               variant="ghost"
+              title=""
               icon={<X className="size-4" />}
               label={t("workbench.close")}
               onClick={closeWorkbench}

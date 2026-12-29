@@ -246,10 +246,11 @@ class ArrangeMusicArgs(BaseModel):
         max_length=64,
         description="Optional existing timeline music clip_id to arrange and atomically update in place.",
     )
-    acts: list[MusicActSpec] = Field(
+    acts: list[MusicActSpec] | None = Field(
+        default=None,
         min_length=1,
         max_length=16,
-        description="Ordered 0ms per-act stem choreography (drums/bass/melodic gains in [0..1.5], or role shorthand: sparse_intro/groove/climax/resolve/silent). Uses timeline seconds when clip_id is provided (including looped clips), or source-track seconds when arranging a standalone music_id.",
+        description="Optional ordered 0ms per-act stem choreography (drums/bass/melodic gains in [0..1.5], or role shorthand: sparse_intro/groove/climax/resolve/silent). When omitted, automatically derives a restrained 4-stem arc from the frozen DirectorLedger / approved arc_beats (explicit acts always take full priority). Uses timeline seconds when clip_id is provided, or source-track seconds for standalone music_id.",
     )
     mute_vocals: bool = Field(
         default=True,

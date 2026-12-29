@@ -204,9 +204,17 @@ def analyze_rgb_frame_oklab(arr: np.ndarray) -> dict[str, Any]:
             if float(np.max(hist)) > 0.0:
                 dominant_hue_bin = int(np.argmax(hist))
 
-    # MovieBarcode hex: median RGB of cropped center body
-    med_rgb = np.median(body.reshape(-1, 3), axis=0)
-    barcode_hex = _rgb_to_hex(float(med_rgb[0]), float(med_rgb[1]), float(med_rgb[2]))
+    # MovieBarcode hex: salience-weighted body RGB so dark-studio / obsidian scenes
+    # (>50% dark background) still surface their real subject lighting & color arc
+    # instead of collapsing to #000000, while solid/uniform frames remain exact.
+    flat_rgb = body.reshape(-1, 3).astype(np.float64)
+    w_sal = (0.12 + 0.88 * np.clip(L, 0.0, 1.0) + 3.2 * C).reshape(-1)
+    w_sum = float(np.sum(w_sal))
+    if w_sum > 1e-6:
+        bar_rgb = np.sum(flat_rgb * w_sal[:, None], axis=0) / w_sum
+    else:
+        bar_rgb = np.mean(flat_rgb, axis=0)
+    barcode_hex = _rgb_to_hex(float(bar_rgb[0]), float(bar_rgb[1]), float(bar_rgb[2]))
     dominant_hexes = _extract_dominant_hexes(body, max_colors=3)
 
     return {
@@ -576,3 +584,159 @@ def diagnose_blueprint_beats(arc_beats: list[dict[str, Any]]) -> dict[str, Any]:
         "has_breath": has_breath,
         **({"warnings": warnings} if warnings else {}),
     }
+
+
+# Krumhansl-Schmuckler tonal hierarchy templates (C..B, 12 pitch classes), zero-mean unit-norm.
+_KS_MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88], dtype=np.float64)
+_KS_MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17], dtype=np.float64)
+
+
+def _build_ks_rotation_bank() -> tuple[np.ndarray, np.ndarray]:
+    maj_c = _KS_MAJOR - np.mean(_KS_MAJOR)
+    maj_n = maj_c / np.linalg.norm(maj_c)
+    min_c = _KS_MINOR - np.mean(_KS_MINOR)
+    min_n = min_c / np.linalg.norm(min_c)
+    maj_bank = np.stack([np.roll(maj_n, shift) for shift in range(12)], axis=0)
+    min_bank = np.stack([np.roll(min_n, shift) for shift in range(12)], axis=0)
+    return maj_bank, min_bank
+
+
+_KS_MAJOR_BANK, _KS_MINOR_BANK = _build_ks_rotation_bank()
+
+
+def analyze_pcm_chroma_valence(
+    mono_pcm: np.ndarray,
+    sample_rate: int,
+    *,
+    sample_times: list[float] | None = None,
+    step_s: float = 1.0,
+) -> dict[str, Any]:
+    """Pure-NumPy 12-bin Chroma + Krumhansl-Schmuckler Major/Minor tonal valence in [-1, +1].
+
+    Fast (<15ms), model-agnostic, zero ML dependencies: distinguishes bright major tonality (+1)
+    from tense/melancholic minor tonality (-1) independently of loudness/arousal.
+    """
+    arr = np.asarray(mono_pcm, dtype=np.float32).ravel()
+    if arr.size < 512 or sample_rate <= 0:
+        return {"step_s": step_s, "values": [], "confidence": []}
+
+    duration_s = arr.size / float(sample_rate)
+    if sample_times is not None:
+        centers = [float(t) for t in sample_times]
+    else:
+        n_steps = max(1, int(math.ceil(duration_s / max(0.25, step_s))))
+        centers = [(i + 0.5) * step_s for i in range(n_steps)]
+
+    # Pick power-of-2 FFT window (~0.37s at 11025Hz -> 4096 bins, ~2.7Hz resolution)
+    target_win = max(1024, min(8192, 1 << int(round(math.log2(max(1024.0, sample_rate * 0.36))))))
+    win = np.hanning(target_win).astype(np.float32)
+    freqs = np.fft.rfftfreq(target_win, d=1.0 / float(sample_rate))
+    # Restrict to musical pitch band 65 Hz (C2) .. 2600 Hz (E7)
+    valid = (freqs >= 65.0) & (freqs <= 2600.0)
+    valid_freqs = freqs[valid]
+    if valid_freqs.size < 12:
+        return {"step_s": step_s, "values": [0.0 for _ in centers], "confidence": [0.0 for _ in centers]}
+
+    midi = 69.0 + 12.0 * np.log2(valid_freqs / 440.0)
+    pitch_classes = np.mod(np.round(midi).astype(np.int32), 12)
+    # Build (12, n_valid_bins) chroma projection matrix with gentle octave rolloff
+    proj = np.zeros((12, valid_freqs.size), dtype=np.float64)
+    for pc in range(12):
+        proj[pc, pitch_classes == pc] = 1.0
+    # Normalize each pitch class by sqrt(bin_count) so high octaves don't overwhelm fundamentals
+    bin_counts = np.maximum(1.0, np.sum(proj, axis=1, keepdims=True))
+    proj = proj / np.sqrt(bin_counts)
+
+    values: list[float] = []
+    confidences: list[float] = []
+    half = target_win // 2
+    sub_offsets = (-half // 2, 0, half // 2)
+
+    for center_t in centers:
+        chroma_acc = np.zeros(12, dtype=np.float64)
+        total_energy = 0.0
+        for off in sub_offsets:
+            c_idx = int(round(center_t * sample_rate)) + off
+            s0 = c_idx - half
+            s1 = s0 + target_win
+            if s1 <= 0 or s0 >= arr.size:
+                continue
+            pad_l = max(0, -s0)
+            pad_r = max(0, s1 - arr.size)
+            seg = arr[max(0, s0) : min(arr.size, s1)]
+            if pad_l or pad_r:
+                seg = np.pad(seg, (pad_l, pad_r))
+            rms = float(np.sqrt(np.mean(seg * seg)))
+            if rms < 1e-4:
+                continue
+            mag = np.abs(np.fft.rfft(seg * win))[valid].astype(np.float64)
+            chroma_acc += proj @ (mag * mag)
+            total_energy += float(np.sum(mag * mag))
+
+        if total_energy <= 1e-9 or float(np.sum(chroma_acc)) <= 1e-9:
+            values.append(0.0)
+            confidences.append(0.0)
+            continue
+
+        # Compress dynamic range to reduce single-harmonic dominance, then correlate with 24 KS templates
+        chroma_log = np.log1p(10.0 * chroma_acc / float(np.max(chroma_acc)))
+        c_zero = chroma_log - float(np.mean(chroma_log))
+        c_norm = float(np.linalg.norm(c_zero))
+        if c_norm < 1e-6:
+            values.append(0.0)
+            confidences.append(0.0)
+            continue
+        c_unit = c_zero / c_norm
+
+        best_major = float(np.max(_KS_MAJOR_BANK @ c_unit))
+        best_minor = float(np.max(_KS_MINOR_BANK @ c_unit))
+        peak_corr = max(best_major, best_minor)
+        # Confidence tracks how strongly pitched/tonal the frame is (vs pure noise/percussion)
+        conf = float(np.clip((peak_corr - 0.18) / 0.55, 0.0, 1.0))
+        # Difference between best Major and best Minor correlation maps smoothly to [-1, +1]
+        raw_val = (best_major - best_minor) * 2.8
+        val = float(np.clip(raw_val, -1.0, 1.0)) * conf
+        values.append(round(val, 4))
+        confidences.append(round(conf, 3))
+
+    return {"step_s": round(float(step_s), 3), "values": values, "confidence": confidences}
+
+
+def analyze_media_chroma_valence(
+    media_bytes: bytes,
+    sample_times: list[float],
+) -> dict[str, Any] | None:
+    """Decode audio stream from MP4/WAV/MP3 bytes at 11025Hz mono and compute 12-bin Chroma valence."""
+    if not media_bytes or not sample_times:
+        return None
+    try:
+        import io
+        import av
+
+        target_sr = 11025
+        chunks: list[np.ndarray] = []
+        max_samples = target_sr * 600  # guard 10-min ceiling
+        total = 0
+        with av.open(io.BytesIO(media_bytes)) as container:
+            if not container.streams.audio:
+                return None
+            stream = container.streams.audio[0]
+            resampler = av.AudioResampler(format="flt", layout="mono", rate=target_sr)
+            for frame in container.decode(stream):
+                for resampled in resampler.resample(frame):
+                    arr = resampled.to_ndarray().reshape(-1).astype(np.float32, copy=False)
+                    if arr.size:
+                        chunks.append(arr)
+                        total += arr.size
+                if total >= max_samples:
+                    break
+            for resampled in resampler.resample(None):
+                arr = resampled.to_ndarray().reshape(-1).astype(np.float32, copy=False)
+                if arr.size:
+                    chunks.append(arr)
+        if not chunks:
+            return None
+        mono = np.concatenate(chunks)
+        return analyze_pcm_chroma_valence(mono, target_sr, sample_times=sample_times)
+    except Exception:
+        return None

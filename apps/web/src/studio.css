@@ -893,11 +893,15 @@ html[data-desktop="true"] .ui-as-start--stage {
   border-inline: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
 }
 
-/* Unified scene hover highlight spanning Ruler → Emotion Horizon (filmstrip uses crisp warm-gold frame border instead of tinted wash) */
+/* Unified scene hover spotlight spanning Ruler → Emotion Horizon (dims non-hovered acts cleanly) */
 .wb-scene-hover-band {
   background: color-mix(in srgb, var(--warning) 6%, transparent);
   border-inline: 1px solid color-mix(in srgb, var(--warning) 26%, transparent);
   border-top: 2px solid var(--warning);
+}
+.wb-focus-dim-veil {
+  background: color-mix(in srgb, var(--inset) 64%, transparent);
+  transition: opacity 140ms ease-out;
 }
 
 /* Razor-sharp Warm Champagne Gold laser playhead matching Emotion tension arc */
@@ -909,23 +913,10 @@ html[data-desktop="true"] .ui-as-start--stage {
   box-shadow: 0 0 6px color-mix(in srgb, var(--warning) 44%, transparent);
 }
 
-/* Machined vertical 16-segment LED ladder (Right-hand 3-bus Voice / BGM / SFX dock) */
+/* Machined vertical 28-segment studio PPM LED ladder (Right-hand 3-bus Voice / BGM / SFX dock) */
 .wb-mix-led-slot {
-  background: color-mix(in srgb, var(--foreground) 7%, transparent);
-  transition: background-color 90ms ease-out, box-shadow 90ms ease-out;
-}
-.wb-mix-led-slot[data-lit="voice"] {
-  background: color-mix(in srgb, var(--foreground) var(--led-mix, 42%), transparent);
-}
-.wb-mix-led-slot[data-lit="music"] {
-  background: color-mix(in srgb, var(--warning) var(--led-mix, 54%), transparent);
-}
-.wb-mix-led-slot[data-lit="sfx"] {
-  background: color-mix(in srgb, var(--foreground) var(--led-mix, 46%), transparent);
-}
-.wb-mix-led-slot[data-lit="peak"] {
-  background: var(--warning);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--warning) 44%, transparent);
+  background: color-mix(in srgb, var(--foreground) 6.5%, transparent);
+  transition: background-color 75ms ease-out, opacity 75ms ease-out, box-shadow 90ms ease-out;
 }
 
 /* Precision top laser sweep while the Chat AI Agent is actively editing */
