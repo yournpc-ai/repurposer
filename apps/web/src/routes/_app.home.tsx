@@ -121,6 +121,11 @@ function Home() {
       else toast.error(t("recipes.shelf.unavailable"))
       return
     }
+    if ("prompt" in handoff) {
+      setHandoff(null)
+      handlePrefill(handoff.prompt, null, true)
+      return
+    }
     if (handoff.skill && !skillOptions.length) return
     setHandoff(null)
     handlePrefill(handoff.promptKey, handoff.skill ? skillOptionForReference(handoff.skill, skillOptions) : null)

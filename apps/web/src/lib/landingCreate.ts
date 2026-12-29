@@ -2,12 +2,17 @@ import type { BuiltInSkillReference } from "@/lib/skills"
 
 const HANDOFF_KEY = "repurposer:landing-create"
 
-export type LandingCreateHandoff = {
-  skill: BuiltInSkillReference | null
-  promptKey: string
-} | {
-  referenceDemoSlug: string
-}
+export type LandingCreateHandoff =
+  | {
+      skill: BuiltInSkillReference | null
+      promptKey: string
+    }
+  | {
+      referenceDemoSlug: string
+    }
+  | {
+      prompt: string
+    }
 
 /** The landing only stages a composer draft. Login/navigation never sends it. */
 export function stageLandingCreate(handoff: LandingCreateHandoff): void {
@@ -28,9 +33,15 @@ export function hasPendingLandingCreate(): boolean {
   }
 }
 
+const PUBLIC_OAUTH_RETURN_PATTERN =
+  /^\/(terms|privacy|engine|studio|desktop|mcp|gallery|compare\/[^/]+|use-cases\/[^/]+|s\/[^/]+)\/?$/
+
 export function oauthNextPath(pathname: string): string {
-  const goHome = !pathname || pathname === "/" || /^\/(terms|privacy)\/?$/.test(pathname)
-    || /^\/s\/[^/]+\/?$/.test(pathname) || hasPendingLandingCreate()
+  const goHome =
+    !pathname ||
+    pathname === "/" ||
+    PUBLIC_OAUTH_RETURN_PATTERN.test(pathname) ||
+    hasPendingLandingCreate()
   return goHome ? "/home" : pathname
 }
 
@@ -42,6 +53,10 @@ export function consumeLandingCreate(): LandingCreateHandoff | null {
     const value = JSON.parse(raw) as Partial<LandingCreateHandoff>
     if ("referenceDemoSlug" in value && typeof value.referenceDemoSlug === "string" && value.referenceDemoSlug) {
       return { referenceDemoSlug: value.referenceDemoSlug }
+    }
+    if ("prompt" in value && typeof value.prompt === "string") {
+      const trimmed = value.prompt.trim().slice(0, 2000)
+      return trimmed ? { prompt: trimmed } : null
     }
     if (!("promptKey" in value)) return null
     if (

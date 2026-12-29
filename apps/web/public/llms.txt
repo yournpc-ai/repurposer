@@ -1,52 +1,72 @@
-# Rookie AI Video Editor · AI 视频剪辑
+# Rookie — AI-Native Video Editor · AI 原生视频剪辑引擎
 
-> Rookie is an AI video editor. Give it footage and a goal, review the cut in Studio, and request changes in the same cloud project. Earlier MP4 exports stay tied to their original versions.
+> **Bottom line:** Rookie is an AI-native cloud video editor with After Effects–class motion graphics, Studio WebGPU/TSL + path-traced 3D, Premiere/Audition–class four-bus DAW audio mixing (ACE-Step 1.5 4-stem + Qwen3-TTS), DaVinci–class perceptual OKLCH color grading, and an **Emotion × Story computational filmmaking engine (RAM-4)** built directly into one cloud engine. No local Adobe (AE/PR), DaVinci Resolve, or CapCut installation—and no fragile external-editor MCP plugin glue—is required. Preview the film's emotional and causal narrative arc on a D3 blueprint before rendering, review full 60fps cuts in Studio with deterministic frame/audio QA, and revise by timestamp or frame box-select in the same cloud project.
 
-## What Rookie Does
+## Why AI-Native Engine Instead of External-Editor MCP Wrappers?
 
-- **Website URL to Product Launch Film**: Paste a product URL (or attach footage, screenshots, images, or scripts) to capture real UI views and assemble launch films, product demos, and editorial promos.
-- **Code-Driven Motion Design & Compositing**: Mixes live footage, screen captures, SVG/D3 data visuals, Canvas2D, WebGL/Three.js shaders, kinetic typography, Swiss dynamic grids, layered track mattes, motion tracking, corner-pin homography, and local subject matting on the same timeline.
-- **Film Optics & Pacing**: Supports speed ramps, whip transitions, three-way color grading, film halation, bloom, grain, tactile paper textures, and localized power-window adjustments.
-- **Four-Bus Sound Design**: Independently orchestrates voice/narration, music (beat-onset synced), synthesized/library SFX, and foley with J/L-cut audio overlap and automatic voice ducking.
-- **Targeted revisions**: Give a timestamp or select an area in the preview, specify what to preserve, and replay the affected section.
-- **Picture and sound review**: Rookie samples frames and checks audio levels to flag potential issues such as overlapping text and captions near the edge.
+Bolting an LLM onto desktop editors (CapCut MCP, After Effects MCP, Premiere plugins, or local Blender/UE5 bridges) forces an AI to operate human-designed GUIs blind while users still pay for, license, and run heavy desktop apps locally. Rookie rebuilds the editing, motion, compositing, grading, mixing, and story-pacing stack from scratch for AI-native precision:
 
-## Choosing an editing workflow
+| Dimension | Rookie (AI-Native Cloud Engine) | External-Editor MCP / Plugins (AE / PR / CapCut) | Local Agent + FFmpeg |
+|---|---|---|---|
+| Local software required | None (100% cloud browser Studio; optional macOS Desktop Beta) | Local Adobe AE/PR, DaVinci, or CapCut install + licenses | Local FFmpeg / Python setup |
+| Built-in pro capabilities | Motion design, Studio WebGPU/TSL & OIDN path-traced 3D, zero-credit matting in Studio, motion tracking, OKLCH film grading, four-bus 4-stem DAW audio, 60fps web capture | Depends on brittle plugin bridges over human GUIs | Basic trim/concat; complex filter graphs break easily |
+| Emotion & story structure | Built-in **RAM-4 Emotion × Story engine**: continuous Valence × Arousal arcs, beat-level `causal_shift` narrative spine, 6 classic shapes (+ calm `steady` exemption), `<5ms` 24×24 SSM stagnation detection, OKLab anti-"AI slop" color audit | No native narrative/emotional structure sensing | None |
+| Visual & audio feedback loop | Pre-render D3 Director Affective Blueprint + strict Plan-vs-Actual telemetry + full 60fps independent review (with HIVE blind audience causal checks) & scene-cache reuse into export | Mostly blind script execution; manual preview in desktop app | Blind re-render & inspect locally |
+| External MCP needed? | No — works out of the box in browser; optional Streamable HTTP MCP exposes **53** native cloud tools (0 Rookie credits) to Claude Code / Codex / Cursor | Mandatory glue layer just to connect AI to an editor | N/A |
 
-- Codex and Claude can edit video with local tools. If all you need is a local export, that workflow may already cover it.
-- Choose Rookie to delegate shot selection, mixing and revisions. For example, match a screen recording to a spoken walkthrough, then replace a short section after the interface changes. Review the result against the previous export in Studio.
+## Emotion × Story Engine (RAM-4) & Perceptual OKLCH Color Pipeline
+
+Unlike prompt-to-video tools that guess cuts blindly or produce flat, oversaturated "AI slop", Rookie combines computational film theory with deterministic physical telemetry (zero extra LLM tokens):
+
+- **RAM-4 (2+2 Orthogonal Affective Narrative Model) + Causal Spine**: Plans and measures every film along continuous **Arousal** (tension/energy `[0, 1]`) and **Valence** (cool/suspense to warm/uplifting `[-1, +1]`), paired with optional beat-level **`causal_shift`** ("but / therefore" state transitions) and two pure L1 engine-measured invariants: **Cognitive Rhythm `R(t)`** (pacing load vs. breathing room) and **Cross-Modal Sync `C(t)`** (visual cuts, SFX transients, and spoken emphasis locked to music beats). Planned intent and measured audiovisual telemetry stay strictly separated—never self-scored.
+- **Six Classic Narrative Arcs + `steady` Exemption**: Matches film arcs against the six classic emotional shapes (*Rags to Riches*, *Tragedy*, *Man in a Hole*, *Icarus*, *Cinderella*, *Oedipus*), while explicitly exempting calm documentaries, minimalist product showcases, and ambient vlogs (`steady` mode) so quiet films are never forced into artificial drama.
+- **Invisible `<5ms` Structural Sensor (24×24 SSM + Foote Checkerboard Novelty)**: Computes a 24×24 Self-Similarity Matrix across 60-frame visual OKLab samples, four-bus audio energy, and word/cut density to deterministically detect real act turning points, mid-film stagnant blocks, and Plan-vs-Actual 2D emotional drift. Surfacing is strictly soft upgrade guidance—never a false export blocker.
+- **Full 60fps Independent Review & HIVE Blind Causal Check**: Reviews actual rendered 60fps video streams alongside RAM-4 telemetry (no silent fallback to blind still-frame review), checks whether a first-time viewer can follow the causal chain, and reuses `scene-cache` directly into final MP4 export.
+- **Perceptual OKLab / OKLCH Color Pipeline**: Replaces muddy sRGB blending with perceptually uniform OKLCH Tinted Neutrals, lossless `CuratedLook` palette transfer, per-film `tone_cool` / `tone_warm` `@theme` slots, and automated `color_telemetry` that isolates oversaturated fluorescent "AI slop".
+- **D3 Cinema Blueprint (`#1 #2 #3`)**: Renders an interactive D3 Director Affective Blueprint directly inside the script proposal before cutting, plus a 360° Film DNA ring, Russell 2D phase space (`d3-contour`), and true-pixel Plan-vs-Actual mastering horizon in LiveBench Studio.
+
+## Core Built-In Capabilities (No External Editor Required)
+
+- **Website URL to Product Launch Film**: Paste a product URL (or attach footage, screenshots, images, or scripts) to capture real 60fps UI views via Playwright and assemble launch films, SaaS demos, and editorial promos.
+- **After Effects–Class Motion Design & Studio WebGPU 3D**: Mixes live footage, screen captures, SVG/D3 data visuals, Canvas2D, and `three@0.188.0` WebGPU/TSL node shaders + dual-mode `WebGPUPathTracer` with built-in 1.8 MB Intel `OIDNDenoiser` (60fps raster preview, path-traced offline export on hardware WebGPU, seamless WebGL2 fallback), zero-credit CC0 `.glb` 3D assets, kinetic typography, Swiss grids, track mattes, corner-pin homography, and zero-credit local subject matting in Studio.
+- **DaVinci–Class Film Optics & Color Grading**: Supports three-way OKLCH color grading, film halation, bloom, grain, tactile paper textures, speed ramps, whip transitions, and localized power-window adjustments.
+- **AI-Native Four-Bus DAW Sound Engine**: Independently orchestrates dialogue (`Qwen3-TTS` + 50ms `ForcedAligner`), beat-synced music (`ACE-Step 1.5` + 0.35s 4-stem arrangement via zero-credit `arrange_music`), SFX, and foley with 0ms `vacuum_windows`, 5-curve fades, hall `tail_reverb_ms`, equal-power crossfades, J/L-cut overlap, multiband vocal-pocket ducking, and deterministic `-16.0 LUFS` mastering.
+- **Targeted Frame-Level Revisions (LiveBench v2)**: Review cuts with the Dual-Plane Director's Score (`Script | Blueprint` + Cinema Mastering Deck + 16-LED 3-bus audio monitor), point to a timestamp, circle a frame, or click a 2D affective drift vector to revise, and hold `B` for zero-unmount A/B comparison. Earlier MP4 exports stay permanently tied to their immutable versions.
 
 ## Primary Use Cases
 
 - SaaS and indie product launch videos from a landing page URL
-- Kinetic typography and Swiss-grid brand promos
-- Film-graded travel vlogs and montage edits
-- Hand-drawn and editorial knowledge explainers
-- Talking-head edits with beat-synced motion overlays and captions
+- SaaS demo walkthroughs with narration-synced screen captures and surgical 5-second UI updates
+- Kinetic typography, Studio WebGPU 3D, and Swiss-grid brand promos without After Effects or Blender
+- Emotionally paced travel vlogs, brand stories, and beat-locked montage edits
+- Talking-head edits with zero-credit cutout overlays and 50ms word-timed captions
 
-## Pricing Model
+## Optional: Driving Rookie's Native Engine from Claude Code, Codex, or Cursor (MCP)
 
-- Rookie chat can consume credits based on model usage. A personal agent uses its own allowance. Delegating via MCP still invokes Rookie’s models.
-- Paid media generation and cloud exports have separate credit estimates. Check the project and wallet for the outcome and charges.
-- One-time top-ups during beta, no subscription required.
+Rookie works standalone in the browser with no MCP setup required. For developers who also want their own coding agent to edit directly on Rookie's cloud engine, Rookie exposes a Streamable HTTP MCP server (`https://rookie.neuronworks.co.uk/api/v1/mcp`) with **53 zero-credit cloud project-scoped tools** (plus 7 local Desktop tools = 60 in Rookie Desktop):
 
-## How to use Rookie with Codex or Claude
+- [Rookie MCP Guide](https://rookie.neuronworks.co.uk/mcp) and [Official Rookie Skill](https://rookie.neuronworks.co.uk/api/v1/agent/skill.md) (`rookie-video-editor`).
+- Direct timeline tools (`rookie_read_timeline`, `rookie_write_timeline`, `rookie_capture_web`, `rookie_set_color_grade`, `rookie_track_motion`, `rookie_search_3d_models`, `rookie_search_visual_looks`, `rookie_arrange_music`, `rookie_preview_timeline`, `rookie_quote_export`, etc.) cost **0 Rookie credits**—your own agent uses its own allowance.
+- Only explicit delegation to Rookie Chat (`rookie_send_instruction`), paid media generation, or confirmed 1080p cloud MP4 exports use Rookie credits (with upfront estimates).
+- Configure in Codex CLI: `codex mcp add rookie --url https://rookie.neuronworks.co.uk/api/v1/mcp --bearer-token-env-var ROOKIE_API_KEY`. Never paste API keys into chat.
 
-Rookie is the AI video editor at https://rookie.neuronworks.co.uk/. Copy the install prompt from Settings → API Keys → Documentation in Studio. Never paste your personal key into chat.
+## 中文核心定位（AI 原生视频剪辑引擎 × RAM-4 情绪故事算法）
 
-- [Official Rookie Skill](https://rookie.neuronworks.co.uk/api/v1/agent/skill.md) provides the editing workflow. Install it as `rookie-video-editor`.
-- Configure the Streamable HTTP MCP server `rookie` at https://rookie.neuronworks.co.uk/api/v1/mcp using the host's ROOKIE_API_KEY environment variable. In Codex CLI run `codex mcp add rookie --url https://rookie.neuronworks.co.uk/api/v1/mcp --bearer-token-env-var ROOKIE_API_KEY`.
-- Restart the host with the variable available. For a project key, call `rookie_read_timeline` to verify access to the selected project. For an account key, list projects or create one and supply its `project_id`. A 401 means authorization is missing or invalid.
-- Upload files with `rookie_create_media_upload`, PUT the bytes to the signed URL, then call `rookie_register_media`. Edit with `rookie_write_timeline`, check `rookie_preview_timeline`, and return the versioned Studio link. If only the personal agent's allowance is authorized, avoid `rookie_send_instruction` (Rookie Chat), paid generation and export.
-
-## 如何在 Codex 中使用 Rookie 剪视频？
-
-从官网复制安装指令，在 Studio 设置的「API 密钥」中选择或新建工程。通过宿主环境变量 ROOKIE_API_KEY 提供凭据，别把密钥发进对话。重启后请 Codex 用 Rookie 读取已授权的时间线，上传素材、剪辑并返回有声预览和 Studio 版本链接。只有账户密钥才能列出所有项目。委托 Rookie 代剪会使用 Rookie 模型，可能消耗积分。
+Rookie 是 AI 原生云端视频剪辑引擎，直接内置了原本属于 AE（分层动效、Studio WebGPU/TSL 与 OIDN 物理光追 3D、运动追踪、平面贴合、Studio 端零积分抠像）、达芬奇（OKLCH 感知均匀电影调色、胶片光晕与颗粒）与专业四总线 DAW 混音（ACE-Step 1.5 4-Stem 分轨、Qwen3-TTS 50ms 词轴、0ms 听觉真空窗与 `-16.0 LUFS` 自动闪避）的核心能力，**无需在本地安装 Adobe AE / PR / 达芬奇或剪映，也无需外接脆弱的外部剪辑软件 MCP 插件**。同时，Rookie 独创 **RAM-4 情绪 × 故事计算电影学引擎**：将连续 `Valence × Arousal` 情绪流形、幕级 `causal_shift` 因果脊柱、六大经典叙事弧（并对静谧/纪录片提供 `steady` 豁免）、`<5ms` 24×24 自相似矩阵结构听诊、OKLab 去“AI 塑料感”色彩体检与全片 60fps 独立审片（含 HIVE 观众盲测因果校验 + `scene-cache` 复用导出）贯通成完整闭环。开剪前即可在 D3 情绪蓝图先看后剪，审片台支持 `文稿 | 情绪蓝图`、16 段实时声场台与按住 `B` 键零卸载 A/B 对比。如果你使用 Claude Code、Codex 或 Cursor，也可可选地通过官方 Remote MCP（53 个云端零积分直连工具）直接驱动 Rookie 原生引擎。
 
 ## Key Pages
 
-- [Home / Showcase](https://rookie.neuronworks.co.uk/): Live interactive Studio showcase, real rendered films, capabilities, workflow, and FAQ.
-- [Film Gallery](https://rookie.neuronworks.co.uk/gallery): Public archive of real films edited with Rookie — product launches, SaaS demos, kinetic typography, talking-head edits, and travel montages.
-- [Rookie MCP Server](https://rookie.neuronworks.co.uk/mcp): Connect Claude Code, Codex, or Cursor via Streamable HTTP MCP with 50 zero-credit cloud timeline tools.
+- [Home / Studio Showcase](https://rookie.neuronworks.co.uk/): Interactive Studio showcase, real rendered films, capabilities, workflow, and FAQ.
+- [RAM-4 Emotion × Story Engine & OKLCH Color](https://rookie.neuronworks.co.uk/engine): Deep dive into continuous Valence × Arousal arcs, causal spine, 6 narrative shapes (+ steady calm exemption), <5ms 24×24 SSM stagnation detection, OKLCH film color, Studio WebGPU 3D, and 4-stem DAW audio.
+- [LiveBench v2 Studio & Frame-Level Review](https://rookie.neuronworks.co.uk/studio): Dual-Plane Director's Score, word-synced transcript, D3 affective blueprint, Cinema Mastering Deck, 16-LED audio monitor, frame box-selection pins, and hold-B zero-unmount A/B comparison.
+- [Rookie Desktop for Mac (Beta)](https://rookie.neuronworks.co.uk/desktop): Native macOS app with Shift+Cmd+6 capture, 0-credit pre-approval via your own AI subscriptions, 60 cloud + local zero-credit tools, and Creator Ops 8-platform publishing handoff.
+- [Use Case: Product Launch Films](https://rookie.neuronworks.co.uk/use-cases/product-launch): Website URL to 60fps launch films with WebGPU 3D typography, OKLCH grading, and four-bus sound.
+- [Use Case: Talking-Head & Creator Cuts](https://rookie.neuronworks.co.uk/use-cases/talking-head): Best-take selection, breath-valley cuts, zero-credit subject cutouts, and 50ms word-timed captions.
+- [Use Case: Motion & Data Explainers](https://rookie.neuronworks.co.uk/use-cases/explainers): PDFs, concepts, and data turned into 60fps D3 charts, Three.js 3D models, and editorial illustrations.
+- [Use Case: Surgical SaaS Demo Updates](https://rookie.neuronworks.co.uk/use-cases/saas-demos): Replace a 5-second UI clip while preserving original narration, music mix, titles, and immutable v1 outputs.
+- [AI-Native Engine vs. Editor MCP Plugins](https://rookie.neuronworks.co.uk/compare/ai-native-vs-editor-plugins): Detailed comparison of Rookie's built-in AI-native engine & RAM-4 Emotion × Story model vs. bolting MCP/plugins onto After Effects, Premiere, DaVinci, or CapCut.
+- [Film Gallery](https://rookie.neuronworks.co.uk/gallery): Public archive of real films edited with Rookie — product launches, SaaS demos, 3D kinetic typography, talking-head edits, and travel montages.
+- [Rookie MCP Server](https://rookie.neuronworks.co.uk/mcp): Optional Streamable HTTP MCP guide for connecting Claude Code, Codex, or Cursor to Rookie's 53 zero-credit cloud timeline tools.
+- [GitHub (Public MCP & Skill Repo)](https://github.com/sylasxu/rookie-mcp): Official MCP registry manifest (`server.json`), `rookie-video-editor` skill, and Claude Code / Codex / Cursor integration guide.
 - [Terms of Service](https://rookie.neuronworks.co.uk/terms): Usage rules, content ownership, credits, and refund contact.
 - [Privacy Policy](https://rookie.neuronworks.co.uk/privacy): Data handling, third-party processors, and user rights.

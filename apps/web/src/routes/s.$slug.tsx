@@ -1,6 +1,7 @@
 import { createFileRoute, Link, notFound, useHydrated, useNavigate } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
+import { PublicSiteFooter, PublicSiteHeader } from "@/components/public/PublicSiteChrome"
 import { Button } from "@/components/ui/button-clean"
 import { ArrowLeft, Copy, Play } from "@/components/ui/icons"
 import { HolidayRevealStage, isHolidayDemo } from "@/components/showcase/HolidayRevealStage"
@@ -153,27 +154,29 @@ export function ShowcasePage({
   const homePath = isAuthenticated ? "/home" : "/"
 
   return (
-    <main className="mx-auto flex min-h-svh max-w-5xl flex-col justify-center gap-5 px-4 py-8 sm:px-8">
-      <div className="flex items-center justify-between gap-4">
-        <a
-          href={homePath}
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-            event.preventDefault()
-            void navigate({ to: homePath })
-          }}
-          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ArrowLeft className="size-4" />
-          {t("nav.home")}
-        </a>
-        <Link
-          to="/gallery"
-          className="text-sm text-muted-foreground transition-colors hover:text-foreground"
-        >
-          {t("landing.footerItems.gallery")}
-        </Link>
-      </div>
+    <div className="min-h-svh bg-background text-foreground">
+      <PublicSiteHeader currentPath="/gallery" maxWidthClass="max-w-5xl" />
+      <main className="mx-auto flex max-w-5xl flex-col gap-5 px-5 py-8 sm:px-8 sm:py-10">
+        <div className="flex items-center justify-between gap-4">
+          <a
+            href={homePath}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              void navigate({ to: homePath })
+            }}
+            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <ArrowLeft className="size-4" />
+            {t("nav.home")}
+          </a>
+          <Link
+            to="/gallery"
+            className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {t("landing.footerItems.gallery")}
+          </Link>
+        </div>
       {isHolidayDemo(demo) ? (
         <HolidayRevealStage
           demo={demo}
@@ -207,7 +210,7 @@ export function ShowcasePage({
       {related.length > 0 && (
         <section
           aria-labelledby="more-films-heading"
-          className="mt-8 border-t border-border/60 pt-8"
+          className="mt-8 border-t border-subtle pt-8"
         >
           <div className="mb-4 flex items-baseline justify-between gap-4">
             <h2 id="more-films-heading" className="text-base font-medium tracking-tight">
@@ -229,7 +232,7 @@ export function ShowcasePage({
                   key={item.slug}
                   to="/s/$slug"
                   params={{ slug: item.slug }}
-                  className="group flex flex-col overflow-hidden rounded-lg border border-border/60 bg-card/40 transition-colors hover:border-border hover:bg-card/80"
+                  className="group flex flex-col overflow-hidden rounded-lg border border-subtle bg-card transition-colors hover:bg-accent"
                 >
                   <div className="relative aspect-video w-full overflow-hidden bg-muted">
                     {item.poster ? (
@@ -257,6 +260,8 @@ export function ShowcasePage({
           </div>
         </section>
       )}
-    </main>
+      </main>
+      <PublicSiteFooter maxWidthClass="max-w-5xl" />
+    </div>
   )
 }

@@ -130,14 +130,27 @@ export function LandingV2Footer() {
       `linear-gradient(90deg, #000 0%, #000 ${Math.max(0, v - 14).toFixed(1)}%, transparent ${Math.max(0, v).toFixed(1)}%)`,
   )
 
-  const company: Entry[] = [
-    { label: t("landing.footerItems.gallery"), href: "/gallery" },
+  const product: Entry[] = [
+    { label: t("landing.footerItems.engine"), href: "/engine" },
+    { label: t("landing.footerItems.studio"), href: "/studio" },
+    { label: t("landing.footerItems.desktop"), href: "/desktop" },
     { label: t("landing.footerItems.mcp"), href: "/mcp" },
-    { label: t("landing.footerItems.changelog") },
+  ]
+  const useCases: Entry[] = [
+    { label: t("landing.footerItems.useCaseLaunch"), href: "/use-cases/product-launch" },
+    { label: t("landing.footerItems.useCaseTalkingHead"), href: "/use-cases/talking-head" },
+    { label: t("landing.footerItems.useCaseExplainers"), href: "/use-cases/explainers" },
+    { label: t("landing.footerItems.useCaseSaasDemos"), href: "/use-cases/saas-demos" },
+  ]
+  const resources: Entry[] = [
+    { label: t("landing.footerItems.gallery"), href: "/gallery" },
+    { label: t("landing.footerItems.compare"), href: "/compare/ai-native-vs-editor-plugins" },
+    { label: "skill.md", href: "/api/v1/agent/skill.md" },
+    { label: "llms.txt", href: "/llms.txt" },
+  ]
+  const legalAndSocial: Entry[] = [
     { label: t("landing.footerItems.terms"), href: LEGAL_LINKS.terms || undefined },
     { label: t("landing.footerItems.privacy"), href: LEGAL_LINKS.privacy || undefined },
-  ]
-  const social: Entry[] = [
     { label: "X", href: SOCIAL_CHANNELS.x || undefined, external: true },
     { label: "Discord", href: SOCIAL_CHANNELS.discord || undefined, external: true },
     { label: "TikTok", href: SOCIAL_CHANNELS.tiktok || undefined, external: true },
@@ -225,7 +238,7 @@ export function LandingV2Footer() {
           <ScrollReveal distance={16} className="lv2-inner pt-16 pb-12 lg:min-h-[300px]">
             <div className="grid grid-cols-1 gap-10 md:grid-cols-12 lg:gap-x-6">
               {/* Left brand & colophon */}
-              <div className="flex flex-col justify-between gap-8 md:col-span-5">
+              <div className="flex flex-col justify-between gap-8 md:col-span-3">
                 <div>
                   <a
                     href="#top"
@@ -244,19 +257,19 @@ export function LandingV2Footer() {
                 </p>
               </div>
 
-              {/* Link Columns */}
-              <div className="grid grid-cols-2 gap-8 md:col-span-5 md:col-start-6">
+              {/* Expo-style 4 Link Columns */}
+              <div className="grid grid-cols-2 gap-8 sm:grid-cols-4 md:col-span-8">
                 {(
                   [
-                    ["company", company],
-                    ["social", social],
+                    [t("landing.publicNav.product"), product],
+                    [t("landing.publicNav.useCases"), useCases],
+                    [t("landing.publicNav.resources"), resources],
+                    [t("landing.publicNav.legal"), legalAndSocial],
                   ] as const
-                ).map(([key, entries]) => (
-                  <div key={key}>
-                    <h3 className="text-[14px] font-medium text-foreground">
-                      {t(`landing.footer.columns.${key}`)}
-                    </h3>
-                    <ul className="mt-3.5 space-y-2.5 text-[14px] text-[var(--lv2-muted)]">
+                ).map(([heading, entries]) => (
+                  <div key={heading}>
+                    <h3 className="text-[13px] font-medium text-foreground">{heading}</h3>
+                    <ul className="mt-3.5 space-y-2.5 text-[13.5px] text-[var(--lv2-muted)]">
                       {entries.map((entry) => (
                         <li key={entry.label}>
                           {entry.href ? (
@@ -279,7 +292,7 @@ export function LandingV2Footer() {
               </div>
 
               {/* Back to top */}
-              <div className="flex items-start md:col-span-2 md:justify-end">
+              <div className="flex items-start md:col-span-1 md:justify-end">
                 <a
                   href="#top"
                   className="inline-flex items-center gap-1.5 text-[13px] text-[var(--lv2-subtle)] transition-colors hover:text-foreground"

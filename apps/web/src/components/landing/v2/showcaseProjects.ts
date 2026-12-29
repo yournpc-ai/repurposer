@@ -1,4 +1,4 @@
-import type { Locale } from "./copy"
+import { DEMO_BASE, type Locale, type ShowcaseFilm } from "./copy"
 
 interface Direction {
   name: string
@@ -19,6 +19,9 @@ interface Direction {
 
 interface Project {
   slug: string
+  aspect: ShowcaseFilm["aspect"]
+  videoUrl: string
+  posterUrl: string
   duration: number
   still: number
   beats: [number, number]
@@ -26,10 +29,14 @@ interface Project {
   copy: Record<Locale, Direction>
 }
 
-// Shot cues and framing are authored for the corresponding public film in copy.ts.
+// Shot cues, framing crops, and media URLs stay coupled to each authored showcase project
+// so rotating the curated FilmsMarquee gallery never hides the StudioShowcaseV2 section.
 export const projects: Project[] = [
   {
     slug: "product-promo-stripe-demo",
+    aspect: "16:9",
+    videoUrl: `${DEMO_BASE}/product-promo-stripe-demo-65b14620.mp4`,
+    posterUrl: `${DEMO_BASE}/product-promo-stripe-demo-poster-a9296064.webp`,
     duration: 30,
     still: 1.3,
     beats: [6, 15],
@@ -71,6 +78,9 @@ export const projects: Project[] = [
   },
   {
     slug: "ads-creator-fortitude-talking-head",
+    aspect: "9:16",
+    videoUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-8a7ef2e2.mp4`,
+    posterUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-poster-688cd343.webp`,
     duration: 41,
     still: 1,
     beats: [6, 20],
@@ -112,6 +122,9 @@ export const projects: Project[] = [
   },
   {
     slug: "visual-craft-3d-type-sculpture",
+    aspect: "16:9",
+    videoUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-5f00a224.mp4`,
+    posterUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-poster-5d515b94.webp`,
     duration: 16,
     still: 1.5,
     beats: [5.2, 11],
@@ -153,6 +166,9 @@ export const projects: Project[] = [
   },
   {
     slug: "vlog-discover-uk-montage",
+    aspect: "16:9",
+    videoUrl: `${DEMO_BASE}/vlog-discover-uk-montage-a03fdd9f.mp4`,
+    posterUrl: `${DEMO_BASE}/vlog-discover-uk-montage-poster-2b24c640.webp`,
     duration: 18.5,
     still: 0.7,
     beats: [4.5, 13],

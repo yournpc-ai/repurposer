@@ -60,6 +60,8 @@ export const SOCIAL_CHANNELS = {
 
 export const SUPPORT_EMAIL = publicUrl(import.meta.env.VITE_SUPPORT_EMAIL)
 
+export const DESKTOP_DOWNLOAD_URL = publicUrl(import.meta.env.VITE_DESKTOP_MAC_DOWNLOAD_URL)
+
 export const LEGAL_LINKS = {
   terms: publicUrl(import.meta.env.VITE_TERMS_URL) || "/terms",
   privacy: publicUrl(import.meta.env.VITE_PRIVACY_URL) || "/privacy",

@@ -119,7 +119,15 @@ export function buildSitemapXml(
   const base = origin.replace(/\/+$/, "")
   const staticEntries = [
     { loc: `${base}/`, changefreq: "weekly", priority: "1.0" },
+    { loc: `${base}/engine`, changefreq: "weekly", priority: "0.9" },
+    { loc: `${base}/studio`, changefreq: "weekly", priority: "0.9" },
+    { loc: `${base}/desktop`, changefreq: "weekly", priority: "0.9" },
+    { loc: `${base}/use-cases/product-launch`, changefreq: "weekly", priority: "0.9" },
+    { loc: `${base}/use-cases/talking-head`, changefreq: "weekly", priority: "0.9" },
+    { loc: `${base}/use-cases/explainers`, changefreq: "weekly", priority: "0.9" },
+    { loc: `${base}/use-cases/saas-demos`, changefreq: "weekly", priority: "0.9" },
     { loc: `${base}/gallery`, changefreq: "weekly", priority: "0.9" },
+    { loc: `${base}/compare/ai-native-vs-editor-plugins`, changefreq: "weekly", priority: "0.9" },
     { loc: `${base}/mcp`, changefreq: "weekly", priority: "0.9" },
     { loc: `${base}/llms.txt`, changefreq: "weekly", priority: "0.8" },
     { loc: `${base}/api/v1/agent/skill.md`, changefreq: "weekly", priority: "0.8" },

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "uk.co.neuronworks.rookie/video-editor",
+  "title": "Rookie AI Video Editor",
+  "description": "AI-native video editor with 53 zero-credit cloud timeline tools, OKLCH grade, RAM-4 & Studio QA.",
+  "version": "0.1.0",
+  "websiteUrl": "https://rookie.neuronworks.co.uk/mcp",
+  "repository": {
+    "url": "https://github.com/sylasxu/rookie-mcp",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://rookie.neuronworks.co.uk/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://rookie.neuronworks.co.uk/api/v1/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Rookie API key from Studio Settings -> API Keys",
+          "isRequired": true,
+          "isSecret": true,
+          "value": "Bearer {rookie_api_key}",
+          "variables": {
+            "rookie_api_key": {
+              "description": "Your ROOKIE_API_KEY (project key or personal account key)",
+              "isRequired": true,
+              "isSecret": true,
+              "placeholder": "rk_live_..."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

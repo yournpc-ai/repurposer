@@ -1,11 +1,16 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
 
-import { LogoMark } from "@/components/LogoMark"
+import {
+  PublicFaqAccordion,
+  PublicSiteFooter,
+  PublicSiteHeader,
+} from "@/components/public/PublicSiteChrome"
 import { Badge } from "@/components/ui/badge-clean"
+import { Breadcrumb } from "@/components/ui/breadcrumb-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Card, CardContent, CardHeader } from "@/components/ui/card-clean"
-import { ArrowLeft, ArrowUpRight, Plus } from "@/components/ui/icons"
+import { ArrowUpRight } from "@/components/ui/icons"
 import { useAuth } from "@/lib/auth-context"
 import { SITE_URL } from "@/lib/publicSite"
 
@@ -30,25 +35,31 @@ const COMPARISON_ROWS_EN = [
   },
   {
     dimension: "Motion design & compositing",
-    rookie: "Built-in 3D typography, Swiss grids, SVG/D3/WebGL shaders, track mattes, corner-pin tracking, and zero-credit subject matting.",
+    rookie: "Built-in 3D typography, Studio WebGPU/TSL + OIDN path-traced 3D, Swiss grids, SVG/D3 shaders, track mattes, corner-pin tracking, and zero-credit subject matting in Studio.",
     plugins: "Relies on brittle ExtendScript / plugin macros or preset templates.",
     ffmpeg: "No native motion design, matting, or spatial compositing.",
   },
   {
     dimension: "Color grading & sound mixing",
-    rookie: "Built-in three-way film grading (halation, bloom, grain) + four-bus audio (dialogue, music, SFX, foley) with auto-ducking & J/L-cuts.",
+    rookie: "Built-in perceptual OKLCH film grading (halation, bloom, grain) + AI-native four-bus DAW (ACE-Step 1.5 4-stem arrangement, Qwen3-TTS, 0ms vacuum windows, -16.0 LUFS).",
     plugins: "Color and multi-bus audio are rarely controllable cleanly through external editor MCP wrappers.",
     ffmpeg: "Complex manual filter chains; hard to tune by ear.",
   },
   {
+    dimension: "Emotion & story pacing",
+    rookie: "Built-in RAM-4 Emotion × Story engine: continuous Valence × Arousal arcs, beat-level causal_shift spine, 6 narrative shapes (+ calm steady mode), <5ms 24×24 SSM stagnation detection, and pre-render D3 blueprint.",
+    plugins: "No native emotional arc modeling or structural stagnation sensing.",
+    ffmpeg: "No narrative or affective modeling.",
+  },
+  {
     dimension: "Visual QA & revisions",
-    rookie: "Automatic sampled-frame & audio-level review + interactive Studio player with box/timestamp notes and immutable v1/v2 versions.",
+    rookie: "Full 60fps independent video review (with HIVE blind audience causal checks & scene-cache reuse) + interactive Studio player with box/timestamp/blueprint pins and immutable v1/v2 versions.",
     plugins: "Mostly blind execution; open desktop app manually to spot overlapped captions or mistimed cuts.",
     ffmpeg: "Re-render entire MP4 locally to inspect changes.",
   },
   {
     dimension: "External MCP dependency",
-    rookie: "Not required. Works directly in browser; optional Streamable HTTP MCP exposes 50 native tools (0 Rookie credits) to Claude Code & Codex.",
+    rookie: "Not required. Works directly in browser; optional Streamable HTTP MCP exposes 53 native cloud tools (0 Rookie credits) to Claude Code, Codex & Cursor.",
     plugins: "Mandatory glue layer just to connect an LLM to a desktop editor.",
     ffmpeg: "Shell execution inside a coding agent.",
   },
@@ -80,14 +91,20 @@ const COMPARISON_ROWS_ZH = [
     ffmpeg: "需要手写极难调试的音频滤镜链，无法边听边调。",
   },
   {
+    dimension: "情绪 × 故事结构引擎",
+    rookie: "原生内置 RAM-4 情绪叙事算法：连续 Valence×Arousal 弧线、幕级 causal_shift 因果脊柱、6 大叙事弧（静谧片豁免）、<5ms 自相似结构听诊揪出中段水时长、开剪前先看 D3 情绪蓝图。",
+    plugins: "无原生情绪弧建模与结构听诊能力，纯靠提示词碰运气。",
+    ffmpeg: "无叙事与情绪结构感知能力。",
+  },
+  {
     dimension: "视觉审片与局部改稿",
-    rookie: "内置抽帧画质与响度审片 + 云端 Studio 播放器支持框选画面/按时间戳改稿，保留历史版本对比。",
+    rookie: "全片 60fps 独立审片（含 HIVE 观众因果盲测与 scene-cache 复用导出）+ 云端 Studio 播放器支持框选/划词/情绪蓝图改稿，保留历史版本对比。",
     plugins: "基本盲剪，需自己切回桌面软件手动排查字幕遮挡或切点错位。",
     ffmpeg: "每次改动都得本地重新渲染整条 MP4 再人工检查。",
   },
   {
     dimension: "是否必须外接 MCP",
-    rookie: "不需要——网页端开箱即用；同时可选提供 50 个零积分原生工具的 Remote MCP 供 Claude Code / Codex 调用。",
+    rookie: "不需要——网页端开箱即用；同时可选提供 53 个云端零积分原生工具的 Remote MCP 供 Claude Code / Codex / Cursor 调用。",
     plugins: "必须靠 MCP / 插件胶水才能把 AI 接到桌面剪辑软件上。",
     ffmpeg: "需在本地 Coding Agent 终端里跑命令行脚本。",
   },
@@ -108,6 +125,11 @@ const BUILTIN_STACK_EN = [
     replaces: "Instead of Premiere / Audition",
     title: "Built-in Four-Bus Sound Engine",
     body: "Dedicated dialogue, beat-synced music, SFX, and foley buses with automatic voice ducking, J/L-cut audio overlap, and loudness QA.",
+  },
+  {
+    replaces: "Instead of blind pacing",
+    title: "Built-in Emotion × Story Engine (RAM-4)",
+    body: "Maps continuous Valence × Arousal narrative arcs onto a pre-render D3 blueprint, runs a <5ms 24×24 structural sensor to catch mid-film stagnation, and audits OKLab color telemetry to prevent oversaturated AI slop.",
   },
   {
     replaces: "Instead of manual screen capture",
@@ -133,6 +155,11 @@ const BUILTIN_STACK_ZH = [
     body: "人声旁白、鼓点对齐配乐、音效、环境音四总线独立编排，自动人声闪避、J/L-cut 声画交错与响度校验。",
   },
   {
+    replaces: "告别盲剪与 AI 塑料感",
+    title: "原生内置情绪 × 故事引擎（RAM-4）",
+    body: "开剪前用交互式 D3 蓝图规划 Valence×Arousal 情绪弧线；引擎内置 <5ms 自相似结构听诊抓出中段水时长，并用 OKLab 感知色域体检杜绝过饱和 AI 塑料感。",
+  },
+  {
     replaces: "替代手动录屏拼接",
     title: "原生内置 60fps 网页界面采集",
     body: "贴上产品官网链接即可用 Playwright 直接采集 60fps 清晰界面画面进入时间线，界面更新只需局部替换几秒。",
@@ -150,7 +177,7 @@ const FAQ_EN = [
   },
   {
     q: "Wait—doesn't Rookie also offer an MCP server? How is that different?",
-    a: "Yes, and the direction is the opposite: external-editor MCP tries to puppet legacy local software (AE/PR/CapCut). Rookie's optional MCP server exposes Rookie's own AI-native cloud engine (50 zero-credit tools) directly to Claude Code, Codex, or Cursor—so you still need zero local editing software, and every change opens in Studio with audio and sampled-frame review.",
+    a: "Yes, and the direction is the opposite: external-editor MCP tries to puppet legacy local software (AE/PR/CapCut). Rookie's optional MCP server exposes Rookie's own AI-native cloud engine (53 zero-credit tools) directly to Claude Code, Codex, or Cursor—so you still need zero local editing software, and every change opens in Studio with audio and sampled-frame review.",
   },
   {
     q: "When should I still use local After Effects, Premiere, or DaVinci Resolve?",
@@ -169,7 +196,7 @@ const FAQ_ZH = [
   },
   {
     q: "Rookie 自己不也提供 MCP 吗？和剪映/AE MCP 有什么区别？",
-    a: "方向完全相反：剪映/AE MCP 是把 AI 外挂到笨重的传统本地软件上；而 Rookie 本身就是 AI 原生云端引擎——你在网页端无需 MCP 就能直接用；如果你习惯在 Claude Code / Codex 里工作，也可以可选地用 Rookie MCP 零积分直调这套云端原生引擎的 50 个工具，依然不需要装任何本地软件。",
+    a: "方向完全相反：剪映/AE MCP 是把 AI 外挂到笨重的传统本地软件上；而 Rookie 本身就是 AI 原生云端引擎——你在网页端无需 MCP 就能直接用；如果你习惯在 Claude Code / Codex 里工作，也可以可选地用 Rookie MCP 零积分直调这套云端原生引擎的 53 个工具，依然不需要装任何本地软件。",
   },
   {
     q: "什么情况下还是应该用本地 AE、PR 或达芬奇？",
@@ -190,7 +217,7 @@ function buildStructuredData(): string {
         url: canonicalUrl,
         inLanguage: "en-US",
         datePublished: "2026-12-28",
-        dateModified: "2026-12-28",
+        dateModified: "2026-12-29",
         author: { "@id": `${SITE_URL}/#organization` },
         publisher: { "@id": `${SITE_URL}/#organization` },
         about: { "@id": `${SITE_URL}/#software` },
@@ -272,51 +299,30 @@ function CompareAiNativePage() {
 
   return (
     <div className="min-h-svh bg-background text-foreground">
-      <header className="border-b border-border/60">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/"
-              className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground transition-opacity hover:opacity-80"
-            >
-              <LogoMark className="size-5" />
-              <span>Rookie</span>
-            </Link>
-            <span className="text-border">/</span>
-            <span className="text-sm text-muted-foreground">
-              {t("landing.footerItems.compare")}
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link
-              to="/gallery"
-              className="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
-            >
-              {t("landing.footerItems.gallery")}
-            </Link>
-            <Link
-              to="/mcp"
-              className="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
-            >
-              {t("landing.footerItems.mcp")}
-            </Link>
-            <Button variant="primary" size="sm" onClick={handleOpenStudio}>
-              {isZh ? "打开 Studio" : "Open Studio"}
-            </Button>
-          </div>
-        </div>
-      </header>
+      <PublicSiteHeader
+        currentPath="/compare/ai-native-vs-editor-plugins"
+        maxWidthClass="max-w-5xl"
+      />
 
       <main className="mx-auto max-w-5xl space-y-14 px-5 py-12 sm:px-8 sm:py-16">
         {/* BLUF Hero */}
         <section className="space-y-5">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            <span>{t("nav.home")}</span>
-          </Link>
+          <Breadcrumb
+            separator="chevron"
+            items={[
+              {
+                label: t("nav.home"),
+                href: "/",
+                onClick: (e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                  e.preventDefault()
+                  void navigate({ to: "/" })
+                },
+              },
+              { label: t("landing.publicNav.resources") },
+              { label: t("landing.footerItems.compare") },
+            ]}
+          />
 
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="neutral" size="md">
@@ -363,7 +369,7 @@ function CompareAiNativePage() {
         {/* Structured Comparison Table */}
         <section
           aria-labelledby="compare-table-heading"
-          className="space-y-4 border-t border-border/60 pt-10"
+          className="space-y-4 border-t border-subtle pt-10"
         >
           <h2
             id="compare-table-heading"
@@ -372,10 +378,10 @@ function CompareAiNativePage() {
             {isZh ? "三种 AI 视频剪辑架构横评" : "Side-by-side comparison"}
           </h2>
 
-          <div className="overflow-x-auto rounded-[var(--aui-radius-lg)] border border-border/80 bg-card/40">
+          <div className="overflow-x-auto rounded-[var(--aui-radius-lg)] border border-subtle bg-card thin-scroll">
             <table className="w-full min-w-[640px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-border/80 text-xs text-muted-foreground">
+                <tr className="border-b border-subtle bg-muted text-xs text-muted-foreground">
                   <th className="w-[18%] px-4 py-3 font-medium">
                     {isZh ? "对比维度" : "Dimension"}
                   </th>
@@ -390,7 +396,7 @@ function CompareAiNativePage() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60">
+              <tbody className="divide-y divide-subtle">
                 {rows.map((row) => (
                   <tr key={row.dimension} className="align-top">
                     <td className="px-4 py-3.5 font-medium text-foreground">{row.dimension}</td>
@@ -407,7 +413,7 @@ function CompareAiNativePage() {
         {/* Built-in Pro Capabilities Grid */}
         <section
           aria-labelledby="builtin-stack-heading"
-          className="space-y-4 border-t border-border/60 pt-10"
+          className="space-y-4 border-t border-subtle pt-10"
         >
           <div>
             <h2
@@ -448,7 +454,7 @@ function CompareAiNativePage() {
         {/* Honest Decision Guide */}
         <section
           aria-labelledby="when-to-choose-heading"
-          className="space-y-4 border-t border-border/60 pt-10"
+          className="space-y-4 border-t border-subtle pt-10"
         >
           <h2
             id="when-to-choose-heading"
@@ -475,7 +481,7 @@ function CompareAiNativePage() {
                     <>
                       <li>You want agency-grade product launch films, SaaS demos, kinetic typography, talking-head edits, or travel montages without installing Adobe or CapCut.</li>
                       <li>You want sampled-frame visual QA, box/timestamp revisions, and immutable version history in one cloud workspace.</li>
-                      <li>You use Claude Code or Codex and want 50 zero-credit native timeline tools instead of fragile local editor plugins or FFmpeg scripts.</li>
+                      <li>You use Claude Code or Codex and want 53 zero-credit native timeline tools instead of fragile local editor plugins or FFmpeg scripts.</li>
                     </>
                   )}
                 </ul>
@@ -509,7 +515,7 @@ function CompareAiNativePage() {
         {/* FAQ */}
         <section
           aria-labelledby="compare-faq-heading"
-          className="space-y-4 border-t border-border/60 pt-10"
+          className="space-y-4 border-t border-subtle pt-10"
         >
           <h2
             id="compare-faq-heading"
@@ -517,23 +523,11 @@ function CompareAiNativePage() {
           >
             {isZh ? "常见问题" : "FAQ"}
           </h2>
-          <div className="divide-y divide-border/60 border-t border-b border-border/60">
-            {faqs.map((item, idx) => (
-              <details key={item.q} open={idx === 0} className="group py-4 sm:py-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-medium text-foreground [&::-webkit-details-marker]:hidden">
-                  <span>{item.q}</span>
-                  <Plus className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-45 group-open:text-foreground" />
-                </summary>
-                <p className="mt-2.5 pr-8 text-sm leading-relaxed text-muted-foreground">
-                  {item.a}
-                </p>
-              </details>
-            ))}
-          </div>
+          <PublicFaqAccordion items={faqs} />
         </section>
 
         {/* Cross-links */}
-        <section className="flex flex-col items-start justify-between gap-4 rounded-xl border border-border/60 bg-card/40 p-6 sm:flex-row sm:items-center">
+        <section className="flex flex-col items-start justify-between gap-4 rounded-xl border border-subtle bg-card p-6 sm:flex-row sm:items-center">
           <div className="space-y-1">
             <h2 className="text-base font-medium">
               {isZh
@@ -542,15 +536,18 @@ function CompareAiNativePage() {
             </h2>
             <p className="text-sm text-muted-foreground">
               {isZh
-                ? "查看 Rookie MCP 接入指南：50 个零积分直连工具，依然无需任何本地剪辑软件。"
-                : "See the Rookie MCP guide: 50 zero-credit timeline tools over Streamable HTTP—still zero local editor installs."}
+                ? "查看 Rookie MCP 接入指南：53 个零积分直连工具，依然无需任何本地剪辑软件。"
+                : "See the Rookie MCP guide: 53 zero-credit timeline tools over Streamable HTTP—still zero local editor installs."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link to="/mcp">
+            <Link to="/engine">
               <Button variant="secondary" iconRight={<ArrowUpRight className="size-3.5" />}>
-                {t("landing.footerItems.mcp")}
+                {t("landing.footerItems.engine")}
               </Button>
+            </Link>
+            <Link to="/mcp">
+              <Button variant="ghost">{t("landing.footerItems.mcp")}</Button>
             </Link>
             <Link to="/gallery">
               <Button variant="ghost">{t("landing.footerItems.gallery")}</Button>
@@ -559,27 +556,7 @@ function CompareAiNativePage() {
         </section>
       </main>
 
-      <footer className="border-t border-border/60">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-8 text-sm text-muted-foreground sm:px-8">
-          <Link to="/" className="transition-colors hover:text-foreground">
-            Rookie
-          </Link>
-          <div className="flex items-center gap-6">
-            <Link to="/gallery" className="transition-colors hover:text-foreground">
-              {t("landing.footerItems.gallery")}
-            </Link>
-            <Link to="/mcp" className="transition-colors hover:text-foreground">
-              {t("landing.footerItems.mcp")}
-            </Link>
-            <Link to="/terms" className="transition-colors hover:text-foreground">
-              {t("landing.footerItems.terms")}
-            </Link>
-            <Link to="/privacy" className="transition-colors hover:text-foreground">
-              {t("landing.footerItems.privacy")}
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <PublicSiteFooter maxWidthClass="max-w-5xl" />
     </div>
   )
 }

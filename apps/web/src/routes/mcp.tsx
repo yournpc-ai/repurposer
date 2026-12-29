@@ -3,16 +3,20 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
-import { LogoMark } from "@/components/LogoMark"
+import {
+  PublicFaqAccordion,
+  PublicSiteFooter,
+  PublicSiteHeader,
+} from "@/components/public/PublicSiteChrome"
 import { Badge } from "@/components/ui/badge-clean"
+import { BlurCrossfade } from "@/components/ui/blur-crossfade"
+import { Breadcrumb } from "@/components/ui/breadcrumb-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Card, CardContent, CardHeader } from "@/components/ui/card-clean"
 import { CodeBlock } from "@/components/ui/code-block-clean"
 import {
-  ArrowLeft,
   ArrowUpRight,
   ExternalLink,
-  Plus,
 } from "@/components/ui/icons"
 import { SegmentedControl, type SegmentOption } from "@/components/ui/segmented-control-clean"
 import { SetupGuide, type SetupGroup } from "@/components/ui/setup-guide-clean"
@@ -21,7 +25,7 @@ import { SITE_URL } from "@/lib/publicSite"
 
 const MCP_TITLE = "Rookie MCP Server — AI Video Editor for Claude Code, Codex & Cursor"
 const MCP_DESCRIPTION =
-  "Drive Rookie's AI-native cloud video engine from Claude Code, Codex, or Cursor via Streamable HTTP MCP. 50 zero-credit tools for motion graphics, grading, four-bus audio, and 60fps web capture—no local Adobe or CapCut install required."
+  "Drive Rookie's AI-native cloud video engine from Claude Code, Codex, or Cursor via Streamable HTTP MCP. 53 zero-credit cloud tools for motion graphics, 3D assets, OKLCH grading, four-bus 4-stem audio, and 60fps web capture—no local Adobe or CapCut install required."
 
 const MCP_ENDPOINT = `${SITE_URL}/api/v1/mcp`
 const SKILL_URL = `${SITE_URL}/api/v1/agent/skill.md`
@@ -74,16 +78,22 @@ const TOOL_CATALOG: readonly ToolCatalogItem[] = [
     descriptionZh: "生成逐词对齐的动态字幕，并保持安全区规范。",
   },
   {
-    category: "craft",
-    name: "rookie_set_color_grade · post_process",
-    description: "Apply three-way grading, film halation, bloom, grain, and speed ramps.",
-    descriptionZh: "设置三路调色、电影光晕、胶片颗粒与变速曲线。",
+    category: "capture",
+    name: "rookie_search_3d_models · visual_looks",
+    description: "Search and import CC0 .glb 3D assets and curated OKLCH visual look palettes.",
+    descriptionZh: "检索并导入 CC0 .glb 三维模型与策展级 OKLCH 视觉 Look 色板。",
   },
   {
     category: "craft",
-    name: "rookie_track_motion · set_mask",
-    description: "Run motion tracking, corner-pin homography, and zero-credit subject matting.",
-    descriptionZh: "执行运动追踪、平面透视贴合与零积分主体抠像。",
+    name: "rookie_set_color_grade · post_process",
+    description: "Apply OKLCH color grading, film halation, bloom, grain, and speed ramps.",
+    descriptionZh: "设置 OKLCH 调色、电影光晕、胶片颗粒与变速曲线。",
+  },
+  {
+    category: "craft",
+    name: "rookie_track_motion · set_mask · arrange_music",
+    description: "Run motion tracking, layered track mattes, and zero-credit 4-stem music arrangement.",
+    descriptionZh: "执行运动追踪、跨层轨道遮罩与零积分 4-Stem 分轨配乐重编。",
   },
   {
     category: "review",
@@ -121,7 +131,7 @@ const MCP_FAQ_EN = [
 const MCP_FAQ_ZH = [
   {
     q: "通过 MCP 直接剪辑会消耗 Rookie 积分吗？",
-    a: "不会。直调 50 个项目级时间线工具（读写时间线、60fps 网页录制、字幕、调色、运动追踪、四轨音频和预览）消耗 0 Rookie 积分，由你自己的 Agent（Claude Code / Codex / Cursor）使用自身额度。只有在你主动委托 Rookie Chat 或确认付费生成 / 云端 MP4 导出时才会消耗积分。",
+    a: "不会。直调 53 个项目级云端时间线工具（读写时间线、60fps 网页录制、字幕、OKLCH 调色、3D 模型与 Look 检索、运动追踪、4-Stem 分轨混音与预览）消耗 0 Rookie 积分，由你自己的 Agent（Claude Code / Codex / Cursor）使用自身额度。只有在你主动委托 Rookie Chat 或确认付费生成 / 云端 MP4 导出时才会消耗积分。",
   },
   {
     q: "项目密钥和个人账户密钥怎么选？",
@@ -200,7 +210,7 @@ function buildMcpStructuredData(): string {
         description: MCP_DESCRIPTION,
         url: canonicalUrl,
         inLanguage: "en-US",
-        dateModified: "2026-12-25",
+        dateModified: "2026-12-29",
         publisher: { "@id": `${SITE_URL}/#organization` },
         about: { "@id": `${SITE_URL}/#software` },
       },
@@ -372,50 +382,34 @@ function McpPage() {
 
   return (
     <div className="min-h-svh bg-background text-foreground">
-      <header className="border-b border-border/60">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/"
-              className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground transition-opacity hover:opacity-80"
-            >
-              <LogoMark className="size-5" />
-              <span>Rookie</span>
-            </Link>
-            <span className="text-border">/</span>
-            <span className="text-sm text-muted-foreground">MCP</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              to="/gallery"
-              className="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
-            >
-              {t("landing.footerItems.gallery")}
-            </Link>
-            <Button variant="primary" size="sm" onClick={handleOpenStudio}>
-              {isZh ? "打开 Studio" : "Open Studio"}
-            </Button>
-          </div>
-        </div>
-      </header>
+      <PublicSiteHeader currentPath="/mcp" maxWidthClass="max-w-5xl" />
 
       <main className="mx-auto max-w-5xl space-y-14 px-5 py-12 sm:px-8 sm:py-16">
         {/* Hero */}
         <section className="space-y-5">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            <span>{t("nav.home")}</span>
-          </Link>
+          <Breadcrumb
+            separator="chevron"
+            items={[
+              {
+                label: t("nav.home"),
+                href: "/",
+                onClick: (e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                  e.preventDefault()
+                  void navigate({ to: "/" })
+                },
+              },
+              { label: t("landing.publicNav.product") },
+              { label: t("landing.footerItems.mcp") },
+            ]}
+          />
 
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="success" size="md" live>
               {isZh ? "Streamable HTTP MCP · 已上线" : "Streamable HTTP MCP · Live"}
             </Badge>
             <Badge tone="neutral" size="md">
-              {isZh ? "50 个零积分时间线工具" : "50 zero-credit timeline tools"}
+              {isZh ? "53 个云端零积分时间线工具" : "53 zero-credit cloud timeline tools"}
             </Badge>
           </div>
 
@@ -427,8 +421,8 @@ function McpPage() {
 
           <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
             {isZh
-              ? "不同于拿 MCP 当胶水去盲操本地剪映、AE 或 PR，Rookie 本身就是内置 AE 级动效、3D 字体、零积分抠像、电影调色与四轨混音的 AI 原生云端引擎——无需安装任何本地专业软件。你可以在浏览器直接使用，也可以把这套原生引擎的 50 个零积分工具接进 Claude Code、Codex 或 Cursor。"
-              : "Unlike fragile MCP plugins that puppet local CapCut, Premiere, or After Effects installs, Rookie is an AI-native cloud engine with built-in motion graphics, 3D typography, matting, film grading, and four-bus audio. Use it standalone in Studio—or drive all 50 native timeline tools directly from Claude Code, Codex, or Cursor for zero Rookie credits."}
+              ? "不同于拿 MCP 当胶水去盲操本地剪映、AE 或 PR，Rookie 本身就是内置 AE 级动效、Studio WebGPU 3D、OKLCH 电影调色与四轨混音的 AI 原生云端引擎——无需安装任何本地专业软件。你可以在浏览器直接使用，也可以把这套原生引擎的 53 个零积分云端工具接进 Claude Code、Codex 或 Cursor。"
+              : "Unlike fragile MCP plugins that puppet local CapCut, Premiere, or After Effects installs, Rookie is an AI-native cloud engine with built-in motion graphics, Studio WebGPU 3D, OKLCH film grading, and four-bus DAW audio. Use it standalone in Studio—or drive all 53 native cloud timeline tools directly from Claude Code, Codex, or Cursor for zero Rookie credits."}
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -451,7 +445,7 @@ function McpPage() {
         {/* Direct vs Delegated Cards (Affect UI Card + Badge) */}
         <section
           aria-labelledby="mcp-modes-heading"
-          className="space-y-4 border-t border-border/60 pt-10"
+          className="space-y-4 border-t border-subtle pt-10"
         >
           <h2 id="mcp-modes-heading" className="text-xl font-normal tracking-[-0.02em] sm:text-2xl">
             {isZh ? "两种协同方式，权限与计费清晰分离" : "Direct editing vs. delegated directing"}
@@ -469,8 +463,8 @@ function McpPage() {
               <CardContent>
                 <p className="text-sm leading-relaxed text-muted-foreground">
                   {isZh
-                    ? "默认模式：Claude Code、Codex 或 Cursor 使用自身额度，直接调用 50 个项目级工具完成网页录屏、时间线编排、字幕、调色、运动追踪、混音与有声预览，不触发 Rookie Chat。"
-                    : "Default mode: Claude Code, Codex, or Cursor uses its own allowance to call 50 project-scoped tools directly—web capture, timeline assembly, subtitles, color grading, motion tracking, audio mixing, and previewing—without invoking Rookie Chat."}
+                    ? "默认模式：Claude Code、Codex 或 Cursor 使用自身额度，直接调用 53 个项目级云端工具完成网页录屏、时间线编排、字幕、OKLCH 调色、3D 资产与 Look 检索、运动追踪、4-Stem 混音与有声预览，不触发 Rookie Chat。"
+                    : "Default mode: Claude Code, Codex, or Cursor uses its own allowance to call 53 project-scoped cloud tools directly—web capture, timeline assembly, subtitles, OKLCH grading, 3D & look search, motion tracking, 4-stem mixing, and previewing—without invoking Rookie Chat."}
                 </p>
               </CardContent>
             </Card>
@@ -499,7 +493,7 @@ function McpPage() {
         <section
           id="setup"
           aria-labelledby="mcp-setup-heading"
-          className="space-y-6 border-t border-border/60 pt-10"
+          className="space-y-6 border-t border-subtle pt-10"
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
@@ -524,13 +518,15 @@ function McpPage() {
           </div>
 
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-            <CodeBlock
-              code={activeSnippet.code}
-              language={activeSnippet.language}
-              filename={activeSnippet.filename}
-              showLineNumbers
-              onCopy={() => toast.success(isZh ? "已复制到剪贴板" : "Copied to clipboard")}
-            />
+            <BlurCrossfade id={clientTab} duration={320} blur={6}>
+              <CodeBlock
+                code={activeSnippet.code}
+                language={activeSnippet.language}
+                filename={activeSnippet.filename}
+                showLineNumbers
+                onCopy={() => toast.success(isZh ? "已复制到剪贴板" : "Copied to clipboard")}
+              />
+            </BlurCrossfade>
             <SetupGuide
               title={isZh ? "接入检查清单" : "Setup checklist"}
               groups={setupGroups}
@@ -538,15 +534,15 @@ function McpPage() {
           </div>
         </section>
 
-        {/* 50 Tools Catalog */}
+        {/* 53 Tools Catalog */}
         <section
           aria-labelledby="mcp-tools-heading"
-          className="space-y-5 border-t border-border/60 pt-10"
+          className="space-y-5 border-t border-subtle pt-10"
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h2 id="mcp-tools-heading" className="text-xl font-normal tracking-[-0.02em] sm:text-2xl">
-                {isZh ? "云端时间线工具目录（50 个项目级工具）" : "50 project-scoped tools on one cloud timeline"}
+                {isZh ? "云端时间线工具目录（53 个项目级工具）" : "53 project-scoped tools on one cloud timeline"}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 {isZh
@@ -584,28 +580,16 @@ function McpPage() {
         {/* FAQ */}
         <section
           aria-labelledby="mcp-faq-heading"
-          className="space-y-4 border-t border-border/60 pt-10"
+          className="space-y-4 border-t border-subtle pt-10"
         >
           <h2 id="mcp-faq-heading" className="text-xl font-normal tracking-[-0.02em] sm:text-2xl">
             {isZh ? "常见问题" : "MCP FAQ"}
           </h2>
-          <div className="divide-y divide-border/60 border-t border-b border-border/60">
-            {faqs.map((item, idx) => (
-              <details key={item.q} open={idx === 0} className="group py-4 sm:py-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-medium text-foreground [&::-webkit-details-marker]:hidden">
-                  <span>{item.q}</span>
-                  <Plus className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-45 group-open:text-foreground" />
-                </summary>
-                <p className="mt-2.5 pr-8 text-sm leading-relaxed text-muted-foreground">
-                  {item.a}
-                </p>
-              </details>
-            ))}
-          </div>
+          <PublicFaqAccordion items={faqs} />
         </section>
 
         {/* Bottom CTA */}
-        <section className="flex flex-col items-start justify-between gap-4 rounded-xl border border-border/60 bg-card/40 p-6 sm:flex-row sm:items-center">
+        <section className="flex flex-col items-start justify-between gap-4 rounded-xl border border-subtle bg-card p-6 sm:flex-row sm:items-center">
           <div className="space-y-1">
             <h2 className="text-base font-medium">
               {isZh ? "想看看 Rookie 实际剪出来的片子？" : "Want to see real cuts edited with Rookie?"}
@@ -624,24 +608,7 @@ function McpPage() {
         </section>
       </main>
 
-      <footer className="border-t border-border/60">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-8 text-sm text-muted-foreground sm:px-8">
-          <Link to="/" className="transition-colors hover:text-foreground">
-            Rookie
-          </Link>
-          <div className="flex items-center gap-6">
-            <Link to="/gallery" className="transition-colors hover:text-foreground">
-              {t("landing.footerItems.gallery")}
-            </Link>
-            <Link to="/terms" className="transition-colors hover:text-foreground">
-              {t("landing.footerItems.terms")}
-            </Link>
-            <Link to="/privacy" className="transition-colors hover:text-foreground">
-              {t("landing.footerItems.privacy")}
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <PublicSiteFooter maxWidthClass="max-w-5xl" />
     </div>
   )
 }

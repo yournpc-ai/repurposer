@@ -25,6 +25,7 @@ function buildStructuredData(description: string): string {
     ? "Rookie"
     : LEGAL_CONFIG.operatorNameEn
   const sameAs = [
+    "https://github.com/sylasxu/rookie-mcp",
     SOCIAL_CHANNELS.x,
     SOCIAL_CHANNELS.discord,
     SOCIAL_CHANNELS.youtube,
@@ -74,13 +75,14 @@ function buildStructuredData(description: string): string {
         description,
         publisher: { "@id": `${SITE_URL}/#organization` },
         featureList: [
-          "Shot selection, narration timing, sound mixing and targeted revisions in one cloud project",
-          "Conversational video creation with a timed script, timestamp and box selection, and immutable v1/v2 versions",
-          "Zero-credit subject & object matting, motion tracking, planar tracking and corner pinning, and rapid beat-locked montages",
-          "Website URL capture to product launch films, pixel-sharp UI rebuilds, high-frame-rate 3D typography, and interactive data visuals",
-          "Film-grade color grading, halation, bloom, grain, speed ramps, and layered track mattes",
-          "Millisecond alignment to beats and word timestamps with four-bus audio mixing (dialogue, music, SFX, foley), J/L-cuts, and auto-ducking",
-          "Sampled frame and audio review, 1080p MP4 delivery and Remote MCP project links for continuing edits in Studio",
+          "AI-native cloud video engine with After Effects–class motion graphics, Studio WebGPU/TSL + path-traced 3D, DaVinci-class OKLCH film grading, and four-bus DAW audio built in—no local Adobe/CapCut install or external-editor MCP plugins required",
+          "RAM-4 Emotion × Story computational filmmaking engine: continuous Valence × Arousal arcs, beat-level causal shifts, 6 classic narrative shapes (+ calm steady exemption), <5ms 24×24 SSM stagnation detection, and pre-render D3 affective blueprint",
+          "Perceptual OKLCH color pipeline with Tinted Neutrals, lossless curated looks, per-film cool/warm @theme slots, film halation, bloom, grain, and anti-slop color telemetry",
+          "Studio WebGPU + Three.js TSL shaders, offline physical path tracing with built-in 1.8 MB Intel OIDN denoising (seamless WebGL2 fallback), zero-credit CC0 .glb 3D library, track mattes, corner-pin tracking, and zero-credit subject matting in Studio",
+          "AI-native four-bus DAW audio: ACE-Step 1.5 with 0.35s 4-stem arrangement, Qwen3-TTS with 50ms forced word alignment, 0ms vacuum windows, equal-power crossfades, J/L-cuts, and deterministic -16.0 LUFS mastering",
+          "60fps Playwright website URL capture to product launch films, surgical 5-second UI clip swaps, and immutable v1/v2 versions",
+          "LiveBench v2 Dual-Plane Director's Score: frame box-select, word-synced transcript, D3 affective blueprint pins, 16-LED 3-bus audio monitor, and zero-unmount Hold-B A/B comparison",
+          "Full 60fps independent video review with HIVE blind audience causal checks, scene-cache reuse into 1080p MP4 export, and optional Streamable HTTP MCP (53 zero-credit tools) for Claude Code, Codex, and Cursor",
         ],
         offers: {
           "@type": "Offer",

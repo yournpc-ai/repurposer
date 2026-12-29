@@ -11,10 +11,13 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as DesktopRouteImport } from './routes/desktop'
+import { Route as EngineRouteImport } from './routes/engine'
 import { Route as GalleryRouteImport } from './routes/gallery'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as StudioRouteImport } from './routes/studio'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AppAssetsRouteImport } from './routes/_app.assets'
 import { Route as AppAutomationsRouteImport } from './routes/_app.automations'
@@ -25,8 +28,13 @@ import { Route as AppPersonasRouteImport } from './routes/_app.personas'
 import { Route as AppPresetsRouteImport } from './routes/_app.presets'
 import { Route as AppProjectsRouteImport } from './routes/_app.projects'
 import { Route as AppSettingsRouteImport } from './routes/_app.settings'
+import { Route as CompareAiNativeVsEditorPluginsRouteImport } from './routes/compare.ai-native-vs-editor-plugins'
 import { Route as DesktopAuthCompleteRouteImport } from './routes/desktop.auth-complete'
 import { Route as SSlugRouteImport } from './routes/s.$slug'
+import { Route as UseCasesExplainersRouteImport } from './routes/use-cases.explainers'
+import { Route as UseCasesProductLaunchRouteImport } from './routes/use-cases.product-launch'
+import { Route as UseCasesSaasDemosRouteImport } from './routes/use-cases.saas-demos'
+import { Route as UseCasesTalkingHeadRouteImport } from './routes/use-cases.talking-head'
 import { Route as VTokenRouteImport } from './routes/v.$token'
 import { Route as AppPersonasIndexRouteImport } from './routes/_app.personas.index'
 import { Route as AppPersonasIdRouteImport } from './routes/_app.personas.$id'
@@ -40,6 +48,16 @@ const IndexRoute = IndexRouteImport.update({
 } as any)
 const AppRoute = AppRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DesktopRoute = DesktopRouteImport.update({
+  id: '/desktop',
+  path: '/desktop',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EngineRoute = EngineRouteImport.update({
+  id: '/engine',
+  path: '/engine',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GalleryRoute = GalleryRouteImport.update({
@@ -60,6 +78,11 @@ const PrivacyRoute = PrivacyRouteImport.update({
 const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   id: '/sitemap.xml',
   path: '/sitemap.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StudioRoute = StudioRouteImport.update({
+  id: '/studio',
+  path: '/studio',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TermsRoute = TermsRouteImport.update({
@@ -112,14 +135,40 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
+const CompareAiNativeVsEditorPluginsRoute =
+  CompareAiNativeVsEditorPluginsRouteImport.update({
+    id: '/compare/ai-native-vs-editor-plugins',
+    path: '/compare/ai-native-vs-editor-plugins',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const DesktopAuthCompleteRoute = DesktopAuthCompleteRouteImport.update({
-  id: '/desktop/auth-complete',
-  path: '/desktop/auth-complete',
-  getParentRoute: () => rootRouteImport,
+  id: '/auth-complete',
+  path: '/auth-complete',
+  getParentRoute: () => DesktopRoute,
 } as any)
 const SSlugRoute = SSlugRouteImport.update({
   id: '/s/$slug',
   path: '/s/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UseCasesExplainersRoute = UseCasesExplainersRouteImport.update({
+  id: '/use-cases/explainers',
+  path: '/use-cases/explainers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UseCasesProductLaunchRoute = UseCasesProductLaunchRouteImport.update({
+  id: '/use-cases/product-launch',
+  path: '/use-cases/product-launch',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UseCasesSaasDemosRoute = UseCasesSaasDemosRouteImport.update({
+  id: '/use-cases/saas-demos',
+  path: '/use-cases/saas-demos',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UseCasesTalkingHeadRoute = UseCasesTalkingHeadRouteImport.update({
+  id: '/use-cases/talking-head',
+  path: '/use-cases/talking-head',
   getParentRoute: () => rootRouteImport,
 } as any)
 const VTokenRoute = VTokenRouteImport.update({
@@ -150,10 +199,13 @@ const AppProjectsIdRoute = AppProjectsIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/desktop': typeof DesktopRouteWithChildren
+  '/engine': typeof EngineRoute
   '/gallery': typeof GalleryRoute
   '/mcp': typeof McpRoute
   '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/studio': typeof StudioRoute
   '/terms': typeof TermsRoute
   '/assets': typeof AppAssetsRoute
   '/automations': typeof AppAutomationsRoute
@@ -164,8 +216,13 @@ export interface FileRoutesByFullPath {
   '/presets': typeof AppPresetsRoute
   '/projects': typeof AppProjectsRouteWithChildren
   '/settings': typeof AppSettingsRoute
+  '/compare/ai-native-vs-editor-plugins': typeof CompareAiNativeVsEditorPluginsRoute
   '/desktop/auth-complete': typeof DesktopAuthCompleteRoute
   '/s/$slug': typeof SSlugRoute
+  '/use-cases/explainers': typeof UseCasesExplainersRoute
+  '/use-cases/product-launch': typeof UseCasesProductLaunchRoute
+  '/use-cases/saas-demos': typeof UseCasesSaasDemosRoute
+  '/use-cases/talking-head': typeof UseCasesTalkingHeadRoute
   '/v/$token': typeof VTokenRoute
   '/personas/$id': typeof AppPersonasIdRoute
   '/projects/$id': typeof AppProjectsIdRoute
@@ -174,10 +231,13 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/desktop': typeof DesktopRouteWithChildren
+  '/engine': typeof EngineRoute
   '/gallery': typeof GalleryRoute
   '/mcp': typeof McpRoute
   '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/studio': typeof StudioRoute
   '/terms': typeof TermsRoute
   '/assets': typeof AppAssetsRoute
   '/automations': typeof AppAutomationsRoute
@@ -186,8 +246,13 @@ export interface FileRoutesByTo {
   '/ops': typeof AppOpsRoute
   '/presets': typeof AppPresetsRoute
   '/settings': typeof AppSettingsRoute
+  '/compare/ai-native-vs-editor-plugins': typeof CompareAiNativeVsEditorPluginsRoute
   '/desktop/auth-complete': typeof DesktopAuthCompleteRoute
   '/s/$slug': typeof SSlugRoute
+  '/use-cases/explainers': typeof UseCasesExplainersRoute
+  '/use-cases/product-launch': typeof UseCasesProductLaunchRoute
+  '/use-cases/saas-demos': typeof UseCasesSaasDemosRoute
+  '/use-cases/talking-head': typeof UseCasesTalkingHeadRoute
   '/v/$token': typeof VTokenRoute
   '/personas/$id': typeof AppPersonasIdRoute
   '/projects/$id': typeof AppProjectsIdRoute
@@ -198,10 +263,13 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_app': typeof AppRouteWithChildren
+  '/desktop': typeof DesktopRouteWithChildren
+  '/engine': typeof EngineRoute
   '/gallery': typeof GalleryRoute
   '/mcp': typeof McpRoute
   '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/studio': typeof StudioRoute
   '/terms': typeof TermsRoute
   '/_app/assets': typeof AppAssetsRoute
   '/_app/automations': typeof AppAutomationsRoute
@@ -212,8 +280,13 @@ export interface FileRoutesById {
   '/_app/presets': typeof AppPresetsRoute
   '/_app/projects': typeof AppProjectsRouteWithChildren
   '/_app/settings': typeof AppSettingsRoute
+  '/compare/ai-native-vs-editor-plugins': typeof CompareAiNativeVsEditorPluginsRoute
   '/desktop/auth-complete': typeof DesktopAuthCompleteRoute
   '/s/$slug': typeof SSlugRoute
+  '/use-cases/explainers': typeof UseCasesExplainersRoute
+  '/use-cases/product-launch': typeof UseCasesProductLaunchRoute
+  '/use-cases/saas-demos': typeof UseCasesSaasDemosRoute
+  '/use-cases/talking-head': typeof UseCasesTalkingHeadRoute
   '/v/$token': typeof VTokenRoute
   '/_app/personas/$id': typeof AppPersonasIdRoute
   '/_app/projects/$id': typeof AppProjectsIdRoute
@@ -224,10 +297,13 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/desktop'
+    | '/engine'
     | '/gallery'
     | '/mcp'
     | '/privacy'
     | '/sitemap.xml'
+    | '/studio'
     | '/terms'
     | '/assets'
     | '/automations'
@@ -238,8 +314,13 @@ export interface FileRouteTypes {
     | '/presets'
     | '/projects'
     | '/settings'
+    | '/compare/ai-native-vs-editor-plugins'
     | '/desktop/auth-complete'
     | '/s/$slug'
+    | '/use-cases/explainers'
+    | '/use-cases/product-launch'
+    | '/use-cases/saas-demos'
+    | '/use-cases/talking-head'
     | '/v/$token'
     | '/personas/$id'
     | '/projects/$id'
@@ -248,10 +329,13 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/desktop'
+    | '/engine'
     | '/gallery'
     | '/mcp'
     | '/privacy'
     | '/sitemap.xml'
+    | '/studio'
     | '/terms'
     | '/assets'
     | '/automations'
@@ -260,8 +344,13 @@ export interface FileRouteTypes {
     | '/ops'
     | '/presets'
     | '/settings'
+    | '/compare/ai-native-vs-editor-plugins'
     | '/desktop/auth-complete'
     | '/s/$slug'
+    | '/use-cases/explainers'
+    | '/use-cases/product-launch'
+    | '/use-cases/saas-demos'
+    | '/use-cases/talking-head'
     | '/v/$token'
     | '/personas/$id'
     | '/projects/$id'
@@ -271,10 +360,13 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/_app'
+    | '/desktop'
+    | '/engine'
     | '/gallery'
     | '/mcp'
     | '/privacy'
     | '/sitemap.xml'
+    | '/studio'
     | '/terms'
     | '/_app/assets'
     | '/_app/automations'
@@ -285,8 +377,13 @@ export interface FileRouteTypes {
     | '/_app/presets'
     | '/_app/projects'
     | '/_app/settings'
+    | '/compare/ai-native-vs-editor-plugins'
     | '/desktop/auth-complete'
     | '/s/$slug'
+    | '/use-cases/explainers'
+    | '/use-cases/product-launch'
+    | '/use-cases/saas-demos'
+    | '/use-cases/talking-head'
     | '/v/$token'
     | '/_app/personas/$id'
     | '/_app/projects/$id'
@@ -297,13 +394,20 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppRoute: typeof AppRouteWithChildren
+  DesktopRoute: typeof DesktopRouteWithChildren
+  EngineRoute: typeof EngineRoute
   GalleryRoute: typeof GalleryRoute
   McpRoute: typeof McpRoute
   PrivacyRoute: typeof PrivacyRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  StudioRoute: typeof StudioRoute
   TermsRoute: typeof TermsRoute
-  DesktopAuthCompleteRoute: typeof DesktopAuthCompleteRoute
+  CompareAiNativeVsEditorPluginsRoute: typeof CompareAiNativeVsEditorPluginsRoute
   SSlugRoute: typeof SSlugRoute
+  UseCasesExplainersRoute: typeof UseCasesExplainersRoute
+  UseCasesProductLaunchRoute: typeof UseCasesProductLaunchRoute
+  UseCasesSaasDemosRoute: typeof UseCasesSaasDemosRoute
+  UseCasesTalkingHeadRoute: typeof UseCasesTalkingHeadRoute
   VTokenRoute: typeof VTokenRoute
 }
 
@@ -321,6 +425,20 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/desktop': {
+      id: '/desktop'
+      path: '/desktop'
+      fullPath: '/desktop'
+      preLoaderRoute: typeof DesktopRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/engine': {
+      id: '/engine'
+      path: '/engine'
+      fullPath: '/engine'
+      preLoaderRoute: typeof EngineRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/gallery': {
@@ -349,6 +467,13 @@ declare module '@tanstack/react-router' {
       path: '/sitemap.xml'
       fullPath: '/sitemap.xml'
       preLoaderRoute: typeof SitemapDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/studio': {
+      id: '/studio'
+      path: '/studio'
+      fullPath: '/studio'
+      preLoaderRoute: typeof StudioRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/terms': {
@@ -421,18 +546,53 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/compare/ai-native-vs-editor-plugins': {
+      id: '/compare/ai-native-vs-editor-plugins'
+      path: '/compare/ai-native-vs-editor-plugins'
+      fullPath: '/compare/ai-native-vs-editor-plugins'
+      preLoaderRoute: typeof CompareAiNativeVsEditorPluginsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/desktop/auth-complete': {
       id: '/desktop/auth-complete'
-      path: '/desktop/auth-complete'
+      path: '/auth-complete'
       fullPath: '/desktop/auth-complete'
       preLoaderRoute: typeof DesktopAuthCompleteRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof DesktopRoute
     }
     '/s/$slug': {
       id: '/s/$slug'
       path: '/s/$slug'
       fullPath: '/s/$slug'
       preLoaderRoute: typeof SSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/use-cases/explainers': {
+      id: '/use-cases/explainers'
+      path: '/use-cases/explainers'
+      fullPath: '/use-cases/explainers'
+      preLoaderRoute: typeof UseCasesExplainersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/use-cases/product-launch': {
+      id: '/use-cases/product-launch'
+      path: '/use-cases/product-launch'
+      fullPath: '/use-cases/product-launch'
+      preLoaderRoute: typeof UseCasesProductLaunchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/use-cases/saas-demos': {
+      id: '/use-cases/saas-demos'
+      path: '/use-cases/saas-demos'
+      fullPath: '/use-cases/saas-demos'
+      preLoaderRoute: typeof UseCasesSaasDemosRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/use-cases/talking-head': {
+      id: '/use-cases/talking-head'
+      path: '/use-cases/talking-head'
+      fullPath: '/use-cases/talking-head'
+      preLoaderRoute: typeof UseCasesTalkingHeadRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/v/$token': {
@@ -527,16 +687,34 @@ const AppRouteChildren: AppRouteChildren = {
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
+interface DesktopRouteChildren {
+  DesktopAuthCompleteRoute: typeof DesktopAuthCompleteRoute
+}
+
+const DesktopRouteChildren: DesktopRouteChildren = {
+  DesktopAuthCompleteRoute: DesktopAuthCompleteRoute,
+}
+
+const DesktopRouteWithChildren =
+  DesktopRoute._addFileChildren(DesktopRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
+  DesktopRoute: DesktopRouteWithChildren,
+  EngineRoute: EngineRoute,
   GalleryRoute: GalleryRoute,
   McpRoute: McpRoute,
   PrivacyRoute: PrivacyRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  StudioRoute: StudioRoute,
   TermsRoute: TermsRoute,
-  DesktopAuthCompleteRoute: DesktopAuthCompleteRoute,
+  CompareAiNativeVsEditorPluginsRoute: CompareAiNativeVsEditorPluginsRoute,
   SSlugRoute: SSlugRoute,
+  UseCasesExplainersRoute: UseCasesExplainersRoute,
+  UseCasesProductLaunchRoute: UseCasesProductLaunchRoute,
+  UseCasesSaasDemosRoute: UseCasesSaasDemosRoute,
+  UseCasesTalkingHeadRoute: UseCasesTalkingHeadRoute,
   VTokenRoute: VTokenRoute,
 }
 export const routeTree = rootRouteImport

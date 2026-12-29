@@ -1,9 +1,17 @@
 import "./landing-v2.css"
 
 import { useEffect, useState } from "react"
+import { Link } from "@tanstack/react-router"
+import { useTranslation } from "react-i18next"
 
 import { LanguageSwitcher } from "@/components/language-switcher"
 import { LogoMark } from "@/components/LogoMark"
+import {
+  PUBLIC_PRODUCT_COLUMNS,
+  PUBLIC_RESOURCE_COLUMNS,
+  PUBLIC_USE_CASE_COLUMNS,
+  PublicMegaMenu,
+} from "@/components/public/PublicSiteChrome"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Menu, X } from "@/components/ui/icons"
 import { useAuth } from "@/lib/auth-context"
@@ -15,6 +23,8 @@ import { useLandingV2Copy } from "./copy"
 const SHOW_MCP_PROMPT = false
 
 export function LandingV2Header() {
+  const { t, i18n } = useTranslation()
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "en").toLowerCase().startsWith("zh")
   const { copy } = useLandingV2Copy()
   const create = useLandingCreate()
   const { isAuthenticated, setLoginOpen } = useAuth()
@@ -87,15 +97,36 @@ export function LandingV2Header() {
             </a>
 
             <nav aria-label="Primary" className="hidden items-center lg:flex min-[68rem]:gap-1">
-              {links.map((link) => (
-                <a
-                  key={link.href}
-                  href={link.href}
-                  className="inline-flex h-7 items-center whitespace-nowrap rounded-full px-1 min-[68rem]:px-1.5 min-[75rem]:px-3 text-[14px] leading-[1.4] font-normal text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
-                >
-                  {link.label}
-                </a>
-              ))}
+              <PublicMegaMenu
+                label={t("landing.publicNav.product")}
+                columns={PUBLIC_PRODUCT_COLUMNS}
+                isZh={isZh}
+                triggerClassName="h-7 px-2 text-[14px] text-foreground/80"
+              />
+              <PublicMegaMenu
+                label={t("landing.publicNav.useCases")}
+                columns={PUBLIC_USE_CASE_COLUMNS}
+                isZh={isZh}
+                triggerClassName="h-7 px-2 text-[14px] text-foreground/80"
+              />
+              <Link
+                to="/gallery"
+                className="inline-flex h-7 items-center whitespace-nowrap rounded-full px-2 min-[75rem]:px-3 text-[14px] leading-[1.4] font-normal text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {t("landing.footerItems.gallery")}
+              </Link>
+              <PublicMegaMenu
+                label={t("landing.publicNav.resources")}
+                columns={PUBLIC_RESOURCE_COLUMNS}
+                isZh={isZh}
+                triggerClassName="h-7 px-2 text-[14px] text-foreground/80"
+              />
+              <a
+                href="#faq"
+                className="inline-flex h-7 items-center whitespace-nowrap rounded-full px-2 min-[75rem]:px-3 text-[14px] leading-[1.4] font-normal text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {copy.nav.faq}
+              </a>
             </nav>
           </div>
 
@@ -139,18 +170,105 @@ export function LandingV2Header() {
       </div>
 
       {mobileOpen && (
-        <div className="lv2-header-bar border-b border-[var(--lv2-card-border)] px-5 py-4 lg:hidden">
-          <nav className="flex flex-col gap-1" aria-label="Mobile navigation">
-            {links.map((link) => (
-              <a
-                key={link.href}
-                href={link.href}
+        <div className="lv2-header-bar relative border-b border-[var(--lv2-card-border)] px-5 py-4 lg:hidden">
+          <nav className="space-y-3" aria-label="Mobile navigation">
+            <div className="space-y-0.5">
+              <div className="px-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                {t("landing.publicNav.product")}
+              </div>
+              <Link
+                to="/engine"
                 onClick={() => setMobileOpen(false)}
                 className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
               >
-                {link.label}
-              </a>
-            ))}
+                {t("landing.footerItems.engine")}
+              </Link>
+              <Link
+                to="/studio"
+                onClick={() => setMobileOpen(false)}
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
+              >
+                {t("landing.footerItems.studio")}
+              </Link>
+              <Link
+                to="/desktop"
+                onClick={() => setMobileOpen(false)}
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
+              >
+                {t("landing.footerItems.desktop")}
+              </Link>
+              <Link
+                to="/mcp"
+                onClick={() => setMobileOpen(false)}
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
+              >
+                {t("landing.footerItems.mcp")}
+              </Link>
+            </div>
+
+            <div className="space-y-0.5 border-t border-[var(--lv2-card-border)] pt-3">
+              <div className="px-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                {t("landing.publicNav.useCases")}
+              </div>
+              <Link
+                to="/use-cases/product-launch"
+                onClick={() => setMobileOpen(false)}
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
+              >
+                {t("landing.footerItems.useCaseLaunch")}
+              </Link>
+              <Link
+                to="/use-cases/talking-head"
+                onClick={() => setMobileOpen(false)}
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
+              >
+                {t("landing.footerItems.useCaseTalkingHead")}
+              </Link>
+              <Link
+                to="/use-cases/explainers"
+                onClick={() => setMobileOpen(false)}
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
+              >
+                {t("landing.footerItems.useCaseExplainers")}
+              </Link>
+              <Link
+                to="/use-cases/saas-demos"
+                onClick={() => setMobileOpen(false)}
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
+              >
+                {t("landing.footerItems.useCaseSaasDemos")}
+              </Link>
+            </div>
+
+            <div className="space-y-0.5 border-t border-[var(--lv2-card-border)] pt-3">
+              <div className="px-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                {t("landing.publicNav.resources")}
+              </div>
+              <Link
+                to="/gallery"
+                onClick={() => setMobileOpen(false)}
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
+              >
+                {t("landing.footerItems.gallery")}
+              </Link>
+              <Link
+                to="/compare/ai-native-vs-editor-plugins"
+                onClick={() => setMobileOpen(false)}
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
+              >
+                {t("landing.footerItems.compare")}
+              </Link>
+              {links.map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setMobileOpen(false)}
+                  className="flex h-9 items-center rounded-lg px-2 text-[14px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
             {SHOW_MCP_PROMPT && <CopyMcpPrompt className="h-10 rounded-lg px-2 text-[15px] sm:hidden" />}
           </nav>
           <div className="mt-3 flex items-center justify-between border-t border-[var(--lv2-card-border)] pt-3">

@@ -1,6 +1,6 @@
 # LANDING — 落地页叙事与当前结构
 
-> Status: 活跃工作文档（2026-12-15）——落地页叙事、视觉体系、媒体与公开入口的唯一事实源；排期只引用 `PROGRESS.md`。
+> Status: 活跃工作文档（2026-12-29）——落地页叙事、视觉体系、媒体与公开入口的唯一事实源；排期只引用 `PROGRESS.md`。
 
 ## 1. 当前结构（Landing V2）
 
@@ -8,8 +8,8 @@
 
 `LandingV2Header → LandingV2Hero → StudioShowcaseV2 → FilmsMarquee → CrewSection → CapabilitiesBento → PrecisionEditing → LandingV2Faq → LandingV2Footer`
 
-- **Header（`LandingV2Header.tsx`）**：52px 吸顶磨砂顶栏，左侧 `LogoMark` + Rookie 字标，中间锚点导航（`对话演示 #showcase` / `成片 #films` / `幕后班底 #crew` / `核心能力 #capabilities` / `局部精修 #workflow` / `常见问题 #faq`），右侧保留主题、语言与登录入口。
-- **首屏与工作台（`LandingV2Hero.tsx`、`StudioShowcaseV2.tsx`）**。首屏介绍 Rookie 的剪辑师身份和开剪前的创作构思，宣传片以紧凑横卡打开播放器，桌面端与左侧按钮底部对齐，窄屏移至按钮下方并占满内容宽度。工作台背后的时间轴、音频波形、调色曲线与胶片向右缓慢平移，离屏或启用减少动态效果时静止。工作台（`StudioShowcaseV2.tsx`、`showcaseProjects.ts`）按 Stripe、Fortitude、Form、Britain 的顺序自动循环，当前视频播放结束后切换到下一项，点选项目直接从头播放修改版。桌面与 Studio 共用基于 affectUI App Shell 的 StudioSidebar、StudioNavigation 和 ProjectFolderLabel，支持收起侧栏。首页、资产库、预设库和访客行只展示外观，不读取账号或项目。手机使用 affectUI Clean 的 SegmentedControl 切换项目。演示用 showcaseTurns.ts 提供两轮本地 Turn，交给真实的 TurnView 渲染。ComposerFrame 和 ThreadComposerBody 与 Studio 共用，演示输入区只读，附件入口禁用。每个项目立即显示两轮已完成的对话、折叠的 Worked 记录和操作栏，评分仅保留在当前演示。展开记录时暂停成片。工作台不设独立纵向滚动区。桌面右侧悬浮预览和三段编导稿，手机端在项目标签下直接展示预览，再展示对话。点击「拍同款」带 `referenceDemoSlug` 进入 `/home`。
+- **Header（`LandingV2Header.tsx` + `PublicSiteChrome.tsx`）**：52px 吸顶磨砂顶栏（磨砂滤镜置于 `::before` 伪元素以防破坏子级 `overlay-surface` 毛玻璃），左侧 `LogoMark` + Rookie 字标，中间采用 Expo 式多列 AffectUI `PublicMegaMenu`（含独立滑行高亮槽、首次 hover 瞬时落位、110ms 离开防抖、`Escape`/方向键键盘导航，且全部 `<a href>` 完整保留在 SSR DOM 中），串联产品（`/engine`、`/studio`、`/desktop`、`/mcp`）、场景（`/use-cases/product-launch`、`/use-cases/talking-head`、`/use-cases/explainers`、`/use-cases/saas-demos`）、画廊（`/gallery`）、资源（`/compare/ai-native-vs-editor-plugins`、`skill.md`、`llms.txt`）与 `#faq`；右侧保留主题、语言、登录与主 CTA。所有公开路由统一经 `isPublicPathname()`（`apps/web/src/lib/publicSite.ts`）对未登录访客与爬虫开放，且统一使用 affectUI Clean / Motion（`BlurCrossfade`、`NumberTicker`、`Breadcrumb`、`SegmentedControl`、`TrendChart`、`SetupGuide`、`PublicFaqAccordion`）与 Hugeicons。
+- **首屏与工作台（`LandingV2Hero.tsx`、`StudioShowcaseV2.tsx`）**。首屏介绍 Rookie 的剪辑师身份和开剪前的创作构思，宣传片以紧凑横卡打开播放器，桌面端与左侧按钮底部对齐，窄屏移至按钮下方并占满内容宽度。工作台背后的时间轴、音频波形、调色曲线与胶片向右缓慢平移，离屏或启用减少动态效果时静止。工作台（`StudioShowcaseV2.tsx`、`showcaseProjects.ts`）按 Stripe、Fortitude、Form、Britain 的顺序自动循环，4 个演示项目的媒体地址与画幅直接随 `showcaseProjects.ts` 绑定（与 `FilmsMarquee` 的 12 支精选轮换解耦，防止精选更新导致工作台演示静默隐藏），当前视频播放结束后切换到下一项，点选项目直接从头播放修改版。桌面与 Studio 共用基于 affectUI App Shell 的 StudioSidebar、StudioNavigation 和 ProjectFolderLabel，支持收起侧栏。首页、资产库、预设库和访客行只展示外观，不读取账号或项目。手机使用 affectUI Clean 的 SegmentedControl 切换项目。演示用 showcaseTurns.ts 提供两轮本地 Turn，交给真实的 TurnView 渲染。ComposerFrame 和 ThreadComposerBody 与 Studio 共用，演示输入区只读，附件入口禁用。每个项目立即显示两轮已完成的对话、折叠的 Worked 记录和操作栏，评分仅保留在当前演示。展开记录时暂停成片。工作台不设独立纵向滚动区。桌面右侧悬浮预览和三段编导稿，手机端在项目标签下直接展示预览，再展示对话。点击「拍同款」带 `referenceDemoSlug` 进入 `/home`。
 - **预览性能**。工作台和样片跑马灯按视频元素的实际可见性播放，隐藏布局、离屏副本和后台标签页暂停预览。
 - **样片跑马灯（`FilmsMarquee.tsx`）**：直接调用免鉴权公开接口 `GET /api/v1/catalog/showcase-demos` 与 `/home` 精选实时同步（离线/失败时优雅回退至最新 12 支精选旗舰清单，覆盖 `16:9` 与 `9:16`，已清退节日与旧版样片），画幅保持原比例和 5px 圆角。片名、类型与读取到的时长列在画面下方。桌面端全宽自动滚动，悬停暂停。手机、触屏和减少动态效果模式支持手动横向浏览。样片在原位静音循环。悬停或键盘聚焦时，画面右上角只显示声音开关，触屏上常显。点击画面无动作。一次只允许一支样片出声，鼠标离开或视频暂停时恢复静音。仅当展示的样片中有真实模板时，副标题才提示访客前往「精选」或「模板」使用母版。
 - **幕后班底（`CrewSection.tsx`）**。标题为「Meet Rookie’s crew. / Six perspectives on your story.」。导演、动态设计师、剪辑师、调色师、声音设计师和审片师各用一个具体的剪辑选择说明职责。桌面保持六列错位排列，平板双列，手机单列。六枚设备的外壳与点阵动画分别见 `CrewBadge.tsx` 和 `CrewDisplay.tsx`，交互见 [UI 规范](UI_GUIDELINES.md)。
@@ -187,17 +187,19 @@
 
 ## 6. Footer 与真实公开入口
 
-Footer 按参考采用左品牌、右公司/社交媒体两列、底部左版权的布局。品牌下方使用 `AI Video Editing Agent / AI 视频剪辑 Agent`。Company 只保留 Changelog、Terms of Service、Privacy Policy；Social media 只保留 X、Discord、TikTok；Resources 整栏与 Docs、News、YouTube、LinkedIn、Instagram 入口均不渲染。移除主题/语言控件、大字 wordmark、图标排和分隔线。当前未有真实目的地的栏目只渲染不可点击文字，不用空 href、平台首页或弹窗冒充链接；发布前须接入真实目的地或移除这些文字。桌面品牌与导航各占一半，手机品牌在上、导航两列。
+Footer 采用左品牌与版权、中间四栏（Product：`/engine` `/studio` `/desktop` `/mcp`；Use Cases：`/use-cases/product-launch` `/use-cases/talking-head` `/use-cases/explainers` `/use-cases/saas-demos`；Resources：`/gallery` `/compare/ai-native-vs-editor-plugins` `skill.md` `llms.txt`；Legal & Social：Terms、Privacy、X、Discord、TikTok 及已配置的 YouTube/Threads/Reddit）、右侧回到顶部链接的极简网格布局。所有公开页面保持单一英文 `https://rookie.neuronworks.co.uk/...` canonical（不加同 URL 的 `hreflang="zh"`），与动态 `/sitemap.xml`（含 `video:` 扩展）同步；`/_app` 与 `/v/$token` 保持 `noindex, nofollow`；`/s/$slug` 不外露 demo prompt；Desktop Pro 商业分层定型前不上 `/pricing`。当前未有真实目的地的社交栏目仅在配置后渲染真实外链，不用空 href 或弹窗冒充链接。
 
 公开配置统一位于 `components/landing/content.ts`，经 Vite 环境变量注入；`apps/web/Dockerfile` 与根 `docker-compose.yml` 同步传递这些 build args，避免本地与线上曝光不一致：
 
 | 变量 | 用途 |
 |---|---|
-| `VITE_DISCORD_URL` | Discord 正式邀请链接，同时开放 Hero 社群按钮 |
+| `VITE_DISCORD_URL` | Discord 正式邀请链接 |
 | `VITE_YOUTUBE_URL` | YouTube 频道 |
 | `VITE_X_URL` | X 账号 |
-| `VITE_WECHAT_GROUP_QR_URL` | 微信群二维码图片；Footer 以 Dialog 展示 |
-| `VITE_SUPPORT_EMAIL` | 客服邮箱，生成 `mailto:` |
+| `VITE_TIKTOK_URL` / `VITE_THREADS_URL` / `VITE_REDDIT_URL` | TikTok / Threads / Reddit 公开主页 |
+| `VITE_DESKTOP_MAC_DOWNLOAD_URL` | Rookie Desktop for Mac 正式安装包地址（未配置时回落进入 Studio Beta 引导） |
+| `VITE_WECHAT_GROUP_QR_URL` | 微信群二维码图片 |
+| `VITE_SUPPORT_EMAIL` | 客服邮箱，生成 `mailto:` 与 Organization JSON-LD |
 | `VITE_TERMS_URL` / `VITE_PRIVACY_URL` / `VITE_REFUND_POLICY_URL` | 已存在的法务页面 |
 
 未配置的渠道或法务项不渲染，禁止使用平台首页、空锚点或“待接入”弹窗冒充真实入口。公开收款前的支付、税务、退款和法务上线门继续归 `PAYMENTS.md`。
@@ -207,3 +209,23 @@ Footer 按参考采用左品牌、右公司/社交媒体两列、底部左版权
 2026-11-23 核对线上旧版首屏与 Story 后，在本地生产构建以 Chrome 实测英文浅色桌面（1440×900）、中文深色手机（390×844），以及减少动态效果的英文手机（375×812）与中文桌面（1280×800）。覆盖首屏和分享标题、Showcase 键盘切换、媒体播放及离屏暂停、Story 样片和续改、Skills 选择、FAQ 展开。上述视口未见页面横向溢出或 hydration 报错。登录弹窗与模拟登录态进入 `/home` 已实测。TypeScript、构建和两份 Landing 定向测试（5 项）通过。真实邮箱登录、后台制作、修改后成片与公开授权另行验收。
 
 FAQ 桌面保留约 60svh 的滚动停留距离，舞台 sticky 于导航下方，不拦截滚轮。FAQ 使用同名 `details` 互斥分组，展开一项会关闭其余项；展开后若内容超出可用视口，自动恢复自然文档流，保证答案可读；收起后恢复停留。手机与 reduced-motion 不固定。
+
+## 8. 公开 SSR 路由矩阵、SEO/GEO 契约与首页待决项（2026-12-29）
+
+### 8.1 官网 × SEO / GEO 全链路映射
+
+采用 **Expo.dev「克制美学首页 + 丰富 SSR 纵深子路由」** 架构：首页 `/` 保持克制与电影感，所有高密度技术事实、计算电影学算法（RAM-4）、LiveBench v2、Desktop 与垂直场景纵深由可独立抓取、独立建索引的 SSR 子路由承接，并经 Header Mega-Menu、Footer 四栏目录、动态 `/sitemap.xml` 与 `llms.txt` 形成闭环：
+
+- **产品纵深路由**：`/engine`（RAM-4 情绪 × 故事弧线、`0.0–10.0` TrendChart、OKLCH 色彩管线、Studio WebGPU 3D 与四总线 DAW）、`/studio`（LiveBench v2 审片台、框选精修、文稿与声场、Hold-B A/B 对比）、`/desktop`（Rookie Desktop for Mac Beta、`⇧⌘6` 录屏、过稿前本机模型 0 积分、Creator Ops 8 平台）、`/mcp`（Streamable HTTP MCP、53 个零积分云端时间线工具）。
+- **垂直场景路由**：`/use-cases/product-launch`、`/use-cases/talking-head`、`/use-cases/explainers`、`/use-cases/saas-demos`（由 `apps/web/src/lib/useCases.ts` + `UseCasePage.tsx` 驱动，实时挂载对应真实成片 `/s/$slug` 与一键 `stageLandingCreate({ prompt })` 预填 `/home`）。
+- **对比与作品档案**：`/compare/ai-native-vs-editor-plugins`（AI 原生引擎 vs 外部剪辑软件 MCP 插件深度对比）、`/gallery`、`/s/$slug`（动态 `VideoObject` + `BreadcrumbList` + 相关成片内链）、`/terms`、`/privacy`。
+- **机器可读与索引契约**：`/sitemap.xml`（`publicShowcase.ts` 动态合并所有公开路由 + 生产库公开成片 `<video:video>`）、`apps/web/public/llms.txt`、`apps/web/public/robots.txt`、`apps/web/public/google4a87ecc3d0544de2.html`、`apps/api/app/platform/api_keys.py`（`skill.md` 支持 `HEAD`）、以及待部署后发布至官方 MCP Registry 的 `server.json` 与 `apps/web/public/.well-known/mcp-registry-auth`。
+- **不可破坏的 6 条硬红线**：① 保留 `routes/index.tsx` 的 `head()`（`https://` canonical、`llms.txt`、`skill.md`、`Organization`/`WebSite`/`SoftwareApplication(USD)`/`VideoObject`/`FAQPage` JSON-LD，严禁加回同 URL `hrefLang="zh"`）；② 首页 Header/Footer 保留真实 `<a href>` 指向全量公开路由；③ 不破坏 `/gallery`、`/mcp`、`/compare/ai-native-vs-editor-plugins`、`/s/$slug`、`/sitemap.xml`、`robots.txt`、GSC 验证文件与 `.well-known/mcp-registry-auth`；④ 登录域 `/_app` 与分享域 `/v/$token` 保持 `noindex`；⑤ 动效装饰层与遥测数字须经 `useHydrated` 隔离，不得污染 SSR `<h1>`/`<h2>`；⑥ 每次改动须跑通 `publicSite.test.ts`、`parity.test.ts`、`landingCreate.test.ts`、`StudioShowcaseV2.test.tsx` 与 `vite build`。
+
+### 8.2 首页 `/` 改版讨论记录与暂缓原因
+
+本轮仅先落地全站子路由矩阵、Mega-Menu/Footer 升级与 `StudioShowcaseV2` 恢复，**首页 `/` 主体（Hero / Films / Crew / Capabilities / PrecisionEditing / FAQ）有意暂未大改**，待新接手会话与创始人最终敲定以下几处取舍后再做极简手术刀式更新：
+
+1. **主体定位张力（「用户的剪辑室」vs「Rookie 这个人的剪辑室」）**：参考 FLORA AI（"Your creative environment / Ask Ivy to…"）的克制高级感与 Desktop 强推，以及 Devin AI 的工程真实感，已收敛方向为「**Rookie 的剪辑室，你坐导演椅**」，但首页 Hero 话术尚未最终定稿（是否引入类似 `Ask Rookie to ...` 的副标题/占位引导）。
+2. **首屏加输入框的“玩具感”风险**：越来越多 AI 视频站（如 Agent Opus）在首屏放 prompt 输入框降低体验门槛，但做重了容易滑向“一输入就吐塑料成片”的玩具感，且与 Rookie「先共创构思再开剪」及「无玩具感、专业逼格」心智冲突；目前共识是**不推翻现有 Landing V2 版式**，只在保留原骨架前提下克制地评估「 下载 Mac 版」按钮 + 一枚极简单行输入框（支持 `stageLandingCreate({ prompt })` 带入 `/home`，并可结合 AffectUI `BlurCrossfade` 做轻量轮播示例）。
+3. **首页美学留白 vs GEO/SEO 纯文本事实密度**：首页若堆满大段文字会破坏苹果/Expo/FLORA 级极简美感；已通过将硬核长文（RAM-4 / OKLCH / LiveBench / Desktop / 4 大场景 / 竞品对比）承接到 12 个独立 SSR 子路由缓解矛盾，首页后续仅需在首屏/章节小标题做轻量化事实对齐（替换过时的“6 人虚拟团队”与纯文艺隐喻），再由 GEO 侧最后统一核验部署与发布官方 MCP Registry。

@@ -91,7 +91,7 @@ describe("StudioShowcaseV2", () => {
 
   it("lets visitors inspect either Worked fold without advancing the project", () => {
     const { container } = startDemo()
-    fireEvent.click(screen.getAllByRole("button", { name: "Worked for 2s" })[0])
+    fireEvent.click(screen.getAllByRole("button", { name: "Worked for 3s" })[0])
     click(/Reviewed the material and planned the opening/)
     const records = container.querySelectorAll('[data-slot="work-fold"]')
     expect(records[0].getAttribute("data-collapsed")).toBe("false")

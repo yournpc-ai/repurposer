@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { buildSitemapXml, fallbackShowcaseEntries } from "./publicShowcase"
-import { ROOKIE_ORIGIN, siteOrigin } from "./publicSite"
+import { isPublicPathname, ROOKIE_ORIGIN, siteOrigin } from "./publicSite"
 
 describe("Rookie public discovery", () => {
   it.each([undefined, "", "rookie.neuronworks.co.uk", " https://rookie.neuronworks.co.uk/ ", "javascript:alert(1)", "https://user:pass@example.org"])("normalizes %s to the official HTTPS origin", (value) => {
@@ -23,17 +23,33 @@ describe("Rookie public discovery", () => {
     for (const bot of ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "PerplexityBot", "Google-Extended"]) {
       const section = robots.split(`User-agent: ${bot}\n`)[1]?.split("\n\n")[0] ?? ""
       expect(section).toContain("Allow: /")
+      expect(section).toContain("Disallow: /discover")
       expect(section).toContain("Disallow: /projects")
       expect(section).toContain("Disallow: /v/")
     }
 
     for (const [, loc] of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)) {
-      expect(new URL(loc).origin).toBe(ROOKIE_ORIGIN)
+      const url = new URL(loc)
+      expect(url.origin).toBe(ROOKIE_ORIGIN)
+      if (!url.pathname.startsWith("/api/") && url.pathname !== "/llms.txt") {
+        expect(isPublicPathname(url.pathname)).toBe(true)
+      }
     }
+    expect(isPublicPathname("/home")).toBe(false)
+    expect(isPublicPathname("/discover")).toBe(false)
+    expect(isPublicPathname("/projects/123")).toBe(false)
     for (const source of [sitemap, agents]) {
       expect(source).toContain(ROOKIE_ORIGIN + "/api/v1/agent/skill.md")
+      expect(source).toContain(ROOKIE_ORIGIN + "/engine")
+      expect(source).toContain(ROOKIE_ORIGIN + "/studio")
+      expect(source).toContain(ROOKIE_ORIGIN + "/desktop")
+      expect(source).toContain(ROOKIE_ORIGIN + "/use-cases/product-launch")
+      expect(source).toContain(ROOKIE_ORIGIN + "/use-cases/talking-head")
+      expect(source).toContain(ROOKIE_ORIGIN + "/use-cases/explainers")
+      expect(source).toContain(ROOKIE_ORIGIN + "/use-cases/saas-demos")
       expect(source).toContain(ROOKIE_ORIGIN + "/gallery")
       expect(source).toContain(ROOKIE_ORIGIN + "/mcp")
+      expect(source).toContain(ROOKIE_ORIGIN + "/compare/ai-native-vs-editor-plugins")
       expect(source).not.toContain("repurposer.yournpc.ai")
     }
     expect(agents).toContain(ROOKIE_ORIGIN + "/api/v1/mcp")

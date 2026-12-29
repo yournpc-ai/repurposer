@@ -17,8 +17,27 @@ describe("landing create handoff", () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  it.each(["/", "/terms", "/privacy/", "/s/moon", "/s/moon/"])("returns OAuth from %s to Home", (path) => {
+  it.each([
+    "/",
+    "/terms",
+    "/privacy/",
+    "/s/moon",
+    "/s/moon/",
+    "/engine",
+    "/studio",
+    "/desktop",
+    "/mcp",
+    "/gallery",
+    "/compare/ai-native-vs-editor-plugins",
+    "/use-cases/product-launch",
+  ])("returns OAuth from %s to Home", (path) => {
     expect(oauthNextPath(path)).toBe("/home")
+  })
+
+  it("stages and consumes a plain prompt handoff once", () => {
+    stageLandingCreate({ prompt: "  Make a 45s launch film  " })
+    expect(consumeLandingCreate()).toEqual({ prompt: "Make a 45s launch film" })
+    expect(consumeLandingCreate()).toBeNull()
   })
 
   it("preserves the current route unless a creation is pending, without consuming it on OAuth start", () => {

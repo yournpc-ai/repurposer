@@ -134,7 +134,7 @@ export interface LandingKeptCopy {
   }
 }
 
-const DEMO_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs"
+export const DEMO_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs"
 
 const PROMO_FILM = {
   promoDuration: "1:31",
@@ -398,6 +398,12 @@ const ZH_COPY: LandingKeptCopy = {
     title: "你可能还想知道。",
     subtitle: "什么时候值得交给 Rookie，怎么接着改，积分花在哪里。",
     items: [
+      {
+        id: "ai-native-engine",
+        question: "相比用 MCP 或插件外接 AE、PR、达芬奇或剪映，Rookie 有什么不同？",
+        answer:
+          "用 MCP 把大模型外挂到剪映或本地 AE/PR，本质上是在让 AI 隔着插件盲操给人类设计的软件——你本地依然要装正版或破解软件、吃算力、易出错且双重耗额度。Rookie 是 AI 原生云端视频引擎，把原本属于 AE（分层动效、3D 字体、运动追踪、零积分抠像）、达芬奇（三路电影调色、胶片光晕与颗粒）和专业四轨混音的核心能力直接内置在同一条云端时间线里，无需安装任何本地专业软件，也不依赖外接剪辑软件的 MCP 胶水；在网页对话就能出片并抽帧审片，也支持可选地让 Claude Code 或 Codex 直接驱动这套原生引擎。",
+      },
       {
         id: "vs-agents",
         question: "Codex 和 Claude 借助本地工具也能剪视频，为什么还要为 Rookie 付费？",
@@ -701,6 +707,12 @@ const EN_COPY: LandingKeptCopy = {
     title: "Short answers.",
     subtitle: "When to bring in Rookie, how to revise a cut and what costs credits.",
     items: [
+      {
+        id: "ai-native-engine",
+        question: "How is Rookie different from connecting AI to After Effects, Premiere, or CapCut via MCP?",
+        answer:
+          "Bolting AI onto local desktop editors via MCP or plugins forces a model to operate human-designed UIs blind while you still install and license Adobe or CapCut locally. Rookie is an AI-native cloud engine with After Effects–class motion graphics, 3D typography, zero-credit subject matting, motion tracking, DaVinci-class film grading, and four-bus audio built directly into one timeline. No local editor install or external-editor MCP glue is needed—direct edits in Studio with sampled-frame QA, or optionally drive the same native engine from Claude Code or Codex.",
+      },
       {
         id: "vs-agents",
         question: "If Codex or Claude can edit video with local tools, why pay for Rookie?",

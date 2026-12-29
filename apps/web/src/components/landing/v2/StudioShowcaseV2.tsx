@@ -132,7 +132,13 @@ export function StudioShowcaseV2() {
   const [moving, setMoving] = useState(false)
   const project = projects[selected]
   const direction = project.copy[locale]
-  const film = copy.films.items.find(item => item.slug === project.slug)
+  const matchedFilm = copy.films.items.find(item => item.slug === project.slug)
+  const film = matchedFilm ?? {
+    slug: project.slug,
+    aspect: project.aspect,
+    videoUrl: project.videoUrl,
+    posterUrl: project.posterUrl,
+  }
   const playing = playback === "auto" ? !reduce : playback === "play"
   const turns = showcaseTurns(project, locale)
 
@@ -153,8 +159,6 @@ export function StudioShowcaseV2() {
       {ui.example}
     </button>
   )
-
-  if (!film) return null
 
   return (
     <section
@@ -232,7 +236,7 @@ function CutPreview({ project, film, locale, playing, playback, setPlayback, set
   setMoving: (state: boolean) => void
   onEnded: () => void
   project: (typeof projects)[number]
-  film: ShowcaseFilm
+  film: Pick<ShowcaseFilm, "slug" | "aspect" | "videoUrl" | "posterUrl">
   locale: Locale
 }) {
   const direction = project.copy[locale]

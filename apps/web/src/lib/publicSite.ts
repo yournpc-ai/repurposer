@@ -15,3 +15,19 @@ export function siteOrigin(value?: string): string {
 }
 
 export const SITE_URL = siteOrigin(import.meta.env.VITE_PUBLIC_DOMAIN)
+
+/**
+ * Public routes that must remain readable without authentication (for visitors
+ * and JS-rendering search crawlers alike). Keep aligned with buildSitemapXml().
+ */
+export function isPublicPathname(pathname: string): boolean {
+  return (
+    pathname === "/" ||
+    /^\/(engine|studio|desktop|mcp|gallery|terms|privacy)\/?$/.test(pathname) ||
+    /^\/compare\/[^/]+\/?$/.test(pathname) ||
+    /^\/use-cases\/[^/]+\/?$/.test(pathname) ||
+    /^\/s\/[^/]+\/?$/.test(pathname) ||
+    /^\/v\/[^/]+\/?$/.test(pathname) ||
+    /^\/desktop\/auth-complete\/?$/.test(pathname)
+  )
+}

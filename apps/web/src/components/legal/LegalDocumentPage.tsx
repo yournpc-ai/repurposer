@@ -1,9 +1,7 @@
 import { Link } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
 
-import { LogoMark } from "@/components/LogoMark"
-import { Button } from "@/components/ui/button-clean"
-import { ArrowLeft } from "@/components/ui/icons"
+import { PublicSiteFooter, PublicSiteHeader } from "@/components/public/PublicSiteChrome"
 import { LEGAL_CONFIG, LEGAL_ROUTES } from "@/lib/legal"
 
 export interface LegalSection {
@@ -27,63 +25,36 @@ export function LegalDocumentPage({
   const { i18n } = useTranslation()
   const isZh = (i18n.resolvedLanguage ?? i18n.language).startsWith("zh")
 
-  const toggleLanguage = () => {
-    void i18n.changeLanguage(isZh ? "en" : "zh")
-  }
-
   return (
     <div className="min-h-svh bg-background text-foreground">
-      <header className="sticky top-0 z-30 border-b border-subtle bg-background">
-        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-4 px-5 sm:px-8">
-          <div className="flex items-center gap-4">
-            <Link
-              to="/"
-              className="inline-flex items-center gap-2 text-sm font-medium text-foreground transition-opacity hover:opacity-80"
-            >
-              <LogoMark className="size-6" />
-              <span>{LEGAL_CONFIG.brandName}</span>
-            </Link>
-            <span className="text-muted-foreground">/</span>
-            <nav className="flex items-center gap-3 text-xs sm:text-sm" aria-label="Legal navigation">
-              <Link
-                to={LEGAL_ROUTES.terms}
-                className={
-                  kind === "terms"
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground transition-colors hover:text-foreground"
-                }
-              >
-                {isZh ? "服务条款" : "Terms"}
-              </Link>
-              <Link
-                to={LEGAL_ROUTES.privacy}
-                className={
-                  kind === "privacy"
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground transition-colors hover:text-foreground"
-                }
-              >
-                {isZh ? "隐私政策" : "Privacy"}
-              </Link>
-            </nav>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={toggleLanguage}>
-              {isZh ? "EN" : "中文"}
-            </Button>
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 px-2 text-xs text-muted-foreground transition-colors hover:text-foreground sm:text-sm"
-            >
-              <ArrowLeft className="size-3.5" />
-              <span>{isZh ? "返回首页" : "Home"}</span>
-            </Link>
-          </div>
-        </div>
-      </header>
+      <PublicSiteHeader
+        currentPath={kind === "terms" ? "/terms" : "/privacy"}
+        maxWidthClass="max-w-5xl"
+      />
 
       <main className="mx-auto max-w-3xl px-5 py-12 sm:px-8 sm:py-16">
+        <nav className="mb-8 flex items-center gap-4 text-xs sm:text-sm" aria-label="Legal navigation">
+          <Link
+            to={LEGAL_ROUTES.terms}
+            className={
+              kind === "terms"
+                ? "font-medium text-foreground underline underline-offset-4"
+                : "text-muted-foreground transition-colors hover:text-foreground"
+            }
+          >
+            {isZh ? "服务条款" : "Terms of Service"}
+          </Link>
+          <Link
+            to={LEGAL_ROUTES.privacy}
+            className={
+              kind === "privacy"
+                ? "font-medium text-foreground underline underline-offset-4"
+                : "text-muted-foreground transition-colors hover:text-foreground"
+            }
+          >
+            {isZh ? "隐私政策" : "Privacy Policy"}
+          </Link>
+        </nav>
         <div className="border-b border-subtle pb-8">
           <p className="font-mono text-xs tracking-wider text-muted-foreground uppercase">
             {isZh ? `最后更新：${LEGAL_CONFIG.lastUpdated}` : `Last updated: ${LEGAL_CONFIG.lastUpdated}`}
@@ -114,11 +85,13 @@ export function LegalDocumentPage({
           ))}
         </article>
 
-        <footer className="mt-14 border-t border-subtle pt-6 text-xs text-muted-foreground">
+        <div className="mt-14 border-t border-subtle pt-6 text-xs text-muted-foreground">
           © {new Date().getFullYear()} {LEGAL_CONFIG.brandName} ·{" "}
           {isZh ? LEGAL_CONFIG.operatorNameZh : LEGAL_CONFIG.operatorNameEn}
-        </footer>
+        </div>
       </main>
+
+      <PublicSiteFooter maxWidthClass="max-w-5xl" />
     </div>
   )
 }
