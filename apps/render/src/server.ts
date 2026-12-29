@@ -123,7 +123,11 @@ const PORT = Number(process.env.RENDER_PORT ?? 3001);
 // own fps, so this is a pure frame budget, not a seconds claim.
 const VIDEO_MAX_FRAMES = Number(process.env.VIDEO_MAX_FRAMES ?? 18000);
 const renderInput = z.object({
-  spec: videoSpecSchema, audio_buses: audioBusesSchema.optional(), engine: z.literal("html").optional(),
+  spec: videoSpecSchema,
+  audio_buses: audioBusesSchema.optional(),
+  engine: z.literal("html").optional(),
+  frame_stride: z.number().int().min(1).max(10).optional(),
+  scale: z.number().finite().min(0.25).max(1).optional(),
 }).strict();
 
 const coverImageSchema = z.object({
@@ -140,10 +144,12 @@ const exportInput = renderInput.extend({
   }).strict() }).strict().optional(),
 });
 
-async function baseVideoIdentity({ spec, audio_buses }: z.infer<typeof renderInput>) {
+async function baseVideoIdentity({ spec, audio_buses, frame_stride, scale }: z.infer<typeof renderInput>) {
   return {
     spec,
     ...(audio_buses && { audio_buses }),
+    ...(frame_stride && frame_stride > 1 ? { frame_stride } : {}),
+    ...(scale && scale < 1 ? { scale } : {}),
     engine: "html",
     scene_digests: (await htmlScenePlan(spec)).scenes.map(s => s.scene_digest),
   };
@@ -152,10 +158,32 @@ async function baseVideoIdentity({ spec, audio_buses }: z.infer<typeof renderInp
 // Serialize full-video renders (1 at a time) so concurrent projects don't thrash
 // Chrome/VideoToolbox against each other; /preview-frames bypasses this queue.
 let videoRenderBusy = false;
-const videoRenderWaiters: Array<() => void> = [];
-async function withVideoRenderSlot<T>(run: () => Promise<T>): Promise<T> {
+const videoRenderWaiters: Array<{ resolve: () => void; reject: (err: Error) => void; signal?: AbortSignal; onAbort?: () => void }> = [];
+async function withVideoRenderSlot<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    const err = new Error("Render aborted");
+    err.name = "AbortError";
+    throw err;
+  }
   if (videoRenderBusy) {
-    await new Promise<void>(resolve => videoRenderWaiters.push(resolve));
+    await new Promise<void>((resolve, reject) => {
+      const waiter: { resolve: () => void; reject: (err: Error) => void; signal?: AbortSignal; onAbort?: () => void } = {
+        resolve,
+        reject,
+        signal,
+      };
+      if (signal) {
+        waiter.onAbort = () => {
+          const idx = videoRenderWaiters.indexOf(waiter);
+          if (idx !== -1) videoRenderWaiters.splice(idx, 1);
+          const err = new Error("Render aborted");
+          err.name = "AbortError";
+          reject(err);
+        };
+        signal.addEventListener("abort", waiter.onAbort, { once: true });
+      }
+      videoRenderWaiters.push(waiter);
+    });
   } else {
     videoRenderBusy = true;
   }
@@ -163,8 +191,12 @@ async function withVideoRenderSlot<T>(run: () => Promise<T>): Promise<T> {
     return await run();
   } finally {
     const next = videoRenderWaiters.shift();
-    if (next) next();
-    else videoRenderBusy = false;
+    if (next) {
+      if (next.signal && next.onAbort) next.signal.removeEventListener("abort", next.onAbort);
+      next.resolve();
+    } else {
+      videoRenderBusy = false;
+    }
   }
 }
 
@@ -180,11 +212,19 @@ async function renderOrReuseBaseMp4(
   parsed: z.infer<typeof renderInput>,
   baseId: Awaited<ReturnType<typeof baseVideoIdentity>>,
   uploadOnly = false,
+  signal?: AbortSignal,
 ): Promise<Artifacts> {
   return artifactsForRequest(
     baseId,
     uploadOnly,
-    (outDir) => withVideoRenderSlot(() => renderVideo(parsed.spec, outDir, "video", parsed.audio_buses)),
+    (outDir) => withVideoRenderSlot(
+      () => renderVideo(parsed.spec, outDir, "video", parsed.audio_buses, {
+        frameStride: parsed.frame_stride,
+        scale: parsed.scale,
+        signal,
+      }),
+      signal,
+    ),
   );
 }
 
@@ -239,18 +279,35 @@ app.post("/render-mp4", express.json({ limit: "32mb" }), async (req, res) => {
     });
     return;
   }
+  const ac = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) {
+      logRender("warn", "render_mp4_client_disconnected", {
+        ...traceContext(req),
+        frames: parsed.data.spec.duration_frames,
+        frame_stride: parsed.data.frame_stride ?? 1,
+        scale: parsed.data.scale ?? 1,
+      });
+      ac.abort();
+    }
+  };
+  res.once("close", onClose);
   try {
     const baseId = await baseVideoIdentity(parsed.data);
-    const { videoPath } = await renderOrReuseBaseMp4(parsed.data, baseId);
+    const { videoPath } = await renderOrReuseBaseMp4(parsed.data, baseId, false, ac.signal);
+    if (ac.signal.aborted || res.writableEnded) return;
     res.type("video/mp4").sendFile(path.basename(videoPath), { root: path.dirname(videoPath) });
   } catch (err) {
+    if (ac.signal.aborted) return;
     logRender("error", "video_render_mp4_failed", {
       ...traceContext(req),
       frames: parsed.data.spec.duration_frames,
       ...summarizeError(err),
     });
     const failure = failureBody(err);
-    res.status(failure.status).json(failure.body);
+    if (!res.headersSent) res.status(failure.status).json(failure.body);
+  } finally {
+    res.off("close", onClose);
   }
 });
 
@@ -434,6 +491,19 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
     res.status(400).json({ error: `video spec ${parsed.data.spec.duration_frames} frames exceeds cap ${VIDEO_MAX_FRAMES}` });
     return;
   }
+  const ac = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) {
+      logRender("warn", "video_render_client_disconnected", {
+        ...traceContext(req),
+        render_id,
+        path: req.path,
+        frames: parsed.data.spec.duration_frames,
+      });
+      ac.abort();
+    }
+  };
+  res.once("close", onClose);
   try {
     const baseId = await baseVideoIdentity(parsed.data);
     const cover = parsed.data.cover_image;
@@ -442,7 +512,7 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
           { ...baseId, cover_image: cover.digest ?? cover.url },
           upload_only === true,
           async (outDir) => {
-            const base = await renderOrReuseBaseMp4(parsed.data, baseId);
+            const base = await renderOrReuseBaseMp4(parsed.data, baseId, false, ac.signal);
             const dest = path.join(outDir, "video.mp4");
             await copyFileCow(base.videoPath, dest);
             const stagedCover = await stageRemoteSource(cover.url, undefined, cover.digest);
@@ -450,7 +520,8 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
             return { videoPath: dest };
           },
         )
-      : await renderOrReuseBaseMp4(parsed.data, baseId, upload_only === true);
+      : await renderOrReuseBaseMp4(parsed.data, baseId, upload_only === true, ac.signal);
+    if (ac.signal.aborted || res.writableEnded) return;
     if (prepareOnly) {
       res.json({ ready: true, single_put: true, upload_identity: true });
       return;
@@ -459,6 +530,7 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
     await uploadFile(video.put_url, videoPath, video.content_type, video.create_only, video.upload_id);
     res.json({ ok: true, video: video.key });
   } catch (err) {
+    if (ac.signal.aborted) return;
     logRender("error", "video_render_failed", {
       ...traceContext(req),
       render_id,
@@ -467,7 +539,9 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
       ...summarizeError(err),
     });
     const failure = failureBody(err);
-    res.status(failure.status).json(failure.body);
+    if (!res.headersSent) res.status(failure.status).json(failure.body);
+  } finally {
+    res.off("close", onClose);
   }
 });
 
@@ -482,6 +556,8 @@ const httpServer = app.listen(endpoint, (error?: Error) => {
     .then(({ endpoints, poolSize }) => logRender("info", "chrome_pool_ready", { cdp_endpoints: endpoints, pool_size: poolSize }))
     .catch((err) => logRender("error", "chrome_pool_warmup_failed", summarizeError(err)));
 });
+httpServer.requestTimeout = 0;
+httpServer.setTimeout(0);
 
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.once(sig, () => {

@@ -1,9 +1,10 @@
 "use client"
 
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { IconButton } from "@/components/ui/icon-button-clean"
+import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import {
   Film,
   Image as ImageIcon,
@@ -22,7 +23,9 @@ import {
   type TimelineDirectorBeat,
   type TimelineSubBeat,
 } from "@/lib/semanticTimeline"
+import type { FilmstripFrame } from "@/lib/videoFrameSampler"
 import { cn } from "@/lib/utils"
+import { DirectorAffectiveBlueprint } from "./DirectorAffectiveBlueprint"
 import { formatClockSeconds } from "./MediaTransportBar"
 import type { ViewportAnchorRect } from "./RegionNotePopover"
 
@@ -391,6 +394,8 @@ export function LiveChoreographyLens({
 export interface VisualBeatSheetPanelProps {
   data: SemanticTimelineData
   inspectSeconds: number
+  currentSeconds?: number
+  stripFrames?: readonly FilmstripFrame[]
   onSeek: (seconds: number) => void
   onPause: () => void
   onHoverSpanChange?: (span: { start: number; end: number } | null) => void
@@ -410,6 +415,8 @@ export interface VisualBeatSheetPanelProps {
 export function VisualBeatSheetPanel({
   data,
   inspectSeconds,
+  currentSeconds,
+  stripFrames,
   onSeek,
   onPause,
   onHoverSpanChange,
@@ -418,6 +425,7 @@ export function VisualBeatSheetPanel({
   className,
 }: VisualBeatSheetPanelProps) {
   const { t } = useTranslation()
+  const [rightView, setRightView] = useState<"beats" | "blueprint">("beats")
 
   return (
     <div
@@ -425,9 +433,19 @@ export function VisualBeatSheetPanel({
       className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background", className)}
     >
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-subtle px-3.5">
-        <span className="text-xs font-medium text-foreground">
-          {t("workbench.timeline.visualBeatsTitle")}
-        </span>
+        <SegmentedControl<"beats" | "blueprint">
+          size="sm"
+          variant="tray"
+          kind="tabs"
+          aria-label={t("workbench.timeline.rightPanelSwitch")}
+          value={rightView}
+          onChange={setRightView}
+          options={[
+            { value: "beats", label: t("workbench.timeline.beatsTab") },
+            { value: "blueprint", label: t("workbench.timeline.blueprintTab") },
+          ]}
+          className="shrink-0"
+        />
         {onCollapse ? (
           <IconButton
             size="sm"
@@ -439,15 +457,32 @@ export function VisualBeatSheetPanel({
         ) : null}
       </div>
 
-      <LiveChoreographyLens
-        data={data}
-        inspectSeconds={inspectSeconds}
-        onSeek={onSeek}
-        onPause={onPause}
-        onOpenAnnotation={onOpenAnnotation}
-      />
+      {rightView === "blueprint" ? (
+        <div
+          data-slot="blueprint-panel-body"
+          className="min-h-0 flex-1 overflow-y-auto px-3.5 pt-3 pb-5 thin-scroll"
+        >
+          <DirectorAffectiveBlueprint
+            mode="livebench"
+            timeline={data}
+            currentSeconds={currentSeconds ?? inspectSeconds}
+            stripFrames={stripFrames}
+            onSeek={onSeek}
+            onPause={onPause}
+            onOpenAnnotation={onOpenAnnotation}
+          />
+        </div>
+      ) : (
+        <>
+          <LiveChoreographyLens
+            data={data}
+            inspectSeconds={inspectSeconds}
+            onSeek={onSeek}
+            onPause={onPause}
+            onOpenAnnotation={onOpenAnnotation}
+          />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-1.5 pb-3">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-1.5 pb-3">
         <div
           onPointerLeave={() => onHoverSpanChange?.(null)}
           className="wb-script-scroll min-h-0 flex-1 overflow-y-auto pt-1 pb-4 thin-scroll"
@@ -550,6 +585,8 @@ export function VisualBeatSheetPanel({
         })}
         </div>
       </div>
+        </>
+      )}
     </div>
   )
 }

@@ -14,6 +14,7 @@ import { motion, useReducedMotion } from "motion/react"
 import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { X } from "@/components/ui/icons"
+import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { DirectorPin } from "@/lib/directorPins"
@@ -39,6 +40,7 @@ import {
   type RhythmXRayStripProps,
   type TimelineSelectedRange,
 } from "./CinemaMasteringDeck"
+import { DirectorAffectiveBlueprint } from "./DirectorAffectiveBlueprint"
 import { formatCitationTimestamp, formatClockSeconds } from "./MediaTransportBar"
 import { RegionNotePopover, type ViewportAnchorRect } from "./RegionNotePopover"
 
@@ -168,6 +170,13 @@ export function formatPendingTargetMeta(
       return `${formatCitationTimestamp(Math.round(target.sfx.start * 10) / 10)} · ${target.displayLabel || "SFX"}`
     case "audio_channel":
       return `${formatClockSeconds(target.atSeconds)} · ${target.displayLabel}`
+    case "blueprint_beat": {
+      const span = formatShortDisplayRange(target.start, target.end)
+      const actTag = `Act ${String(target.beatNumber).padStart(2, "0")}`
+      return `${span} · ${target.title ? `${actTag} · ${target.title}` : actTag}`
+    }
+    case "affective_diagnostic":
+      return `${formatShortDisplayRange(target.diagnostic.start, target.diagnostic.end)} · ${target.displayLabel}`
   }
 }
 
@@ -189,6 +198,8 @@ export interface HumanScriptPanelProps {
   embedded?: boolean
   /** Optional hover time from the bottom Bipolar Horizon so the pinned Live Choreography Lens tracks scrub live. */
   inspectSecondsOverride?: number | null
+  /** Browser-sampled filmstrip frames passed to `<DirectorAffectiveBlueprint />` for legacy MovieBarcode fallback. */
+  stripFrames?: readonly FilmstripFrame[]
   /** Optional tour anchor applied on the script container for Progressive Tour Step 2. */
   tourId?: string
   /** Queued Composer Director Pins (① ② ③) anchored onto matching transcript spans. */
@@ -220,6 +231,7 @@ export function HumanScriptPanel({
   onOpenAnnotation,
   embedded = false,
   inspectSecondsOverride = null,
+  stripFrames,
   tourId,
   pins = [],
   focusedPinKey = null,
@@ -235,6 +247,7 @@ export function HumanScriptPanel({
   const scrollViewportRef = useRef<HTMLDivElement>(null)
   const flowRef = useRef<HTMLDivElement>(null)
   const wordElsRef = useRef<Map<number, HTMLButtonElement>>(new Map())
+  const [rightView, setRightView] = useState<"script" | "blueprint">("script")
   const [userScrolledAway, setUserScrolledAway] = useState(false)
   const [phraseSelectMode, setPhraseSelectMode] = useState(false)
   const [wordRangeAnchor, setWordRangeAnchor] = useState<number | null>(null)
@@ -587,54 +600,68 @@ export function HumanScriptPanel({
         className,
       )}
     >
-      {/* Clean Minimal Editorial Script Header — zero overlap between live word timecode and hint */}
+      {/* Clean Minimal Editorial Script Header with AffectUI Clean View Switch (Script | Blueprint) */}
       <div
         className={cn(
-          "flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4",
+          "flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-3.5",
           embedded ? "h-8 bg-muted" : "h-9 bg-background",
         )}
       >
-        <span className="shrink-0 text-xs font-medium text-foreground">
-          {t("workbench.timeline.transcriptTab")}
-        </span>
+        <SegmentedControl<"script" | "blueprint">
+          size="sm"
+          variant="tray"
+          kind="tabs"
+          aria-label={t("workbench.timeline.rightPanelSwitch")}
+          value={rightView}
+          onChange={setRightView}
+          options={[
+            { value: "script", label: t("workbench.timeline.transcriptTab") },
+            { value: "blueprint", label: t("workbench.timeline.blueprintTab") },
+          ]}
+          className="shrink-0"
+        />
 
         <div className="flex min-w-0 items-center justify-end gap-2 overflow-hidden">
-          {phraseSelectMode || wordRangeAnchor !== null ? (
-            <span className="truncate text-xs text-foreground">
-              {wordRangeAnchor !== null
-                ? t("workbench.timeline.selectPhraseEndHint")
-                : t("workbench.timeline.selectPhraseHint")}
-            </span>
-          ) : inspectedWord ? (
-            <span
-              data-slot="script-word-timestamp"
-              className="wb-meta-num max-w-44 truncate rounded-sm border border-subtle bg-card px-2 py-1 text-muted-foreground"
-            >
-              <span className="text-foreground">{formatHardwareTimecode(inspectedWord.start)}</span>
-              <span className="mx-1 opacity-45">·</span>
-              <span>{inspectedWord.text.trim()}</span>
-            </span>
-          ) : (
-            <span className="wb-meta-num hidden truncate text-muted-foreground opacity-75 sm:inline">
-              {t("workbench.timeline.scriptHint")}
-            </span>
-          )}
-          {data.words.length > 0 && (isMobile || phraseSelectMode || wordRangeAnchor !== null) ? (
-            <Button
-              size="sm"
-              variant={phraseSelectMode || wordRangeAnchor !== null ? "primary" : "ghost"}
-              onClick={() => {
-                if (phraseSelectMode || wordRangeAnchor !== null) {
-                  setPhraseSelectMode(false)
-                  setWordRangeAnchor(null)
-                } else {
-                  setPhraseSelectMode(true)
-                  setWordRangeAnchor(null)
-                }
-              }}
-            >
-              {t("workbench.timeline.selectPhrase")}
-            </Button>
+          {rightView === "script" ? (
+            <>
+              {phraseSelectMode || wordRangeAnchor !== null ? (
+                <span className="truncate text-xs text-foreground">
+                  {wordRangeAnchor !== null
+                    ? t("workbench.timeline.selectPhraseEndHint")
+                    : t("workbench.timeline.selectPhraseHint")}
+                </span>
+              ) : inspectedWord ? (
+                <span
+                  data-slot="script-word-timestamp"
+                  className="wb-meta-num max-w-44 truncate rounded-sm border border-subtle bg-card px-2 py-1 text-muted-foreground"
+                >
+                  <span className="text-foreground">{formatHardwareTimecode(inspectedWord.start)}</span>
+                  <span className="mx-1 opacity-45">·</span>
+                  <span>{inspectedWord.text.trim()}</span>
+                </span>
+              ) : (
+                <span className="wb-meta-num hidden truncate text-muted-foreground opacity-75 sm:inline">
+                  {t("workbench.timeline.scriptHint")}
+                </span>
+              )}
+              {data.words.length > 0 && (isMobile || phraseSelectMode || wordRangeAnchor !== null) ? (
+                <Button
+                  size="sm"
+                  variant={phraseSelectMode || wordRangeAnchor !== null ? "primary" : "ghost"}
+                  onClick={() => {
+                    if (phraseSelectMode || wordRangeAnchor !== null) {
+                      setPhraseSelectMode(false)
+                      setWordRangeAnchor(null)
+                    } else {
+                      setPhraseSelectMode(true)
+                      setWordRangeAnchor(null)
+                    }
+                  }}
+                >
+                  {t("workbench.timeline.selectPhrase")}
+                </Button>
+              ) : null}
+            </>
           ) : null}
           {onClose ? (
             <IconButton
@@ -648,34 +675,51 @@ export function HumanScriptPanel({
         </div>
       </div>
 
-      {/* Pinned Playhead-Locked Live Choreography Lens (full untruncated Story × Motion × Sound × Visual Look) */}
-      {!loading ? (
-        <LiveChoreographyLens
-          data={data}
-          inspectSeconds={lensSeconds}
-          onSeek={onSeek}
-          onPause={onPause}
-          onOpenAnnotation={onOpenAnnotation}
-          compact={isMobile}
-        />
-      ) : null}
-
-      {/* Unified Opus Clip–style continuous transcript canvas (no scene splits; every word is a zero-reflow tab) */}
-      {loading ? (
-        <div className="flex flex-1 items-center justify-center py-6">
-          <Spinner size={16} label={t("common.loading")} />
-        </div>
-      ) : !data.hasTranscript ? (
-        <div className="flex flex-1 items-center justify-center px-5 py-8 text-center text-xs text-muted-foreground">
-          {t("workbench.timeline.emptyTranscript")}
+      {rightView === "blueprint" ? (
+        <div
+          data-slot="blueprint-panel-body"
+          className="min-h-0 flex-1 overflow-y-auto px-3.5 pt-3 pb-5 thin-scroll"
+        >
+          <DirectorAffectiveBlueprint
+            mode="livebench"
+            timeline={data}
+            currentSeconds={currentSeconds}
+            stripFrames={stripFrames}
+            onSeek={onSeek}
+            onPause={onPause}
+            onOpenAnnotation={onOpenAnnotation}
+          />
         </div>
       ) : (
-        <div
-          className={cn(
-            "flex min-h-0 flex-1 flex-col overflow-hidden",
-            embedded ? "pt-2 pb-3" : "pt-3 pb-4",
-          )}
-        >
+        <>
+          {/* Pinned Playhead-Locked Live Choreography Lens (full untruncated Story × Motion × Sound × Visual Look) */}
+          {!loading ? (
+            <LiveChoreographyLens
+              data={data}
+              inspectSeconds={lensSeconds}
+              onSeek={onSeek}
+              onPause={onPause}
+              onOpenAnnotation={onOpenAnnotation}
+              compact={isMobile}
+            />
+          ) : null}
+
+          {/* Unified Opus Clip–style continuous transcript canvas (no scene splits; every word is a zero-reflow tab) */}
+          {loading ? (
+            <div className="flex flex-1 items-center justify-center py-6">
+              <Spinner size={16} label={t("common.loading")} />
+            </div>
+          ) : !data.hasTranscript ? (
+            <div className="flex flex-1 items-center justify-center px-5 py-8 text-center text-xs text-muted-foreground">
+              {t("workbench.timeline.emptyTranscript")}
+            </div>
+          ) : (
+            <div
+              className={cn(
+                "flex min-h-0 flex-1 flex-col overflow-hidden",
+                embedded ? "pt-2 pb-3" : "pt-3 pb-4",
+              )}
+            >
           <div
             ref={scrollViewportRef}
             onWheel={() => {
@@ -930,7 +974,7 @@ export function HumanScriptPanel({
         </div>
       )}
 
-      {userScrolledAway && playing ? (
+      {rightView === "script" && userScrolledAway && playing ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
           <Button
             size="sm"
@@ -942,6 +986,8 @@ export function HumanScriptPanel({
           </Button>
         </div>
       ) : null}
+        </>
+      )}
     </div>
   )
 }
@@ -1119,6 +1165,7 @@ export function SemanticTimelineDrawer({
             loading={loading}
             currentSeconds={currentSeconds}
             playing={playing}
+            stripFrames={stripFrames}
             selectedRange={range}
             onSelectedRangeChange={setRange}
             onSeek={onSeek}
@@ -1140,6 +1187,7 @@ export function SemanticTimelineDrawer({
             loading={loading}
             currentSeconds={currentSeconds}
             playing={playing}
+            stripFrames={stripFrames}
             selectedRange={range}
             onSelectedRangeChange={setRange}
             onSeek={onSeek}

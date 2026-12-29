@@ -47,21 +47,37 @@ export type SubtitleBox = {
   height: number;
 };
 
+const PORTRAIT_SUBTITLE_RATIOS: Record<
+  NonNullable<VideoSpec["safe_zone_profile"]>,
+  { bottom: number; side: number; top: number }
+> = {
+  auto: { bottom: 0.225, side: 0.14, top: 0.13 },
+  clean: { bottom: 0.08, side: 0.08, top: 0.07 },
+  tiktok: { bottom: 0.25, side: 0.15, top: 0.13 },
+  instagram_reels: { bottom: 0.23, side: 0.14, top: 0.125 },
+  youtube_shorts: { bottom: 0.22, side: 0.14, top: 0.12 },
+  douyin: { bottom: 0.25, side: 0.16, top: 0.135 },
+  xiaohongshu: { bottom: 0.18, side: 0.12, top: 0.115 },
+  channels: { bottom: 0.22, side: 0.14, top: 0.12 },
+};
+
 /**
  * Compute symmetric safe-zone bounding box for the global subtitle layer.
- * Portrait 9:16 clears both bottom feed UI (~22.5%) and the right action rail (>=14%)
- * while staying 100% horizontally centered.
+ * Respects `safeZoneProfile` when set ('clean' reclaims full vertical canvas; platform profiles
+ * clear each app's exact bottom feed UI & right action rail while staying horizontally centered).
  */
 export function computeSubtitleBox(
   width: number,
   height: number,
   position: SubtitleStyle["position"],
   yOffsetPx = 0,
+  safeZoneProfile?: VideoSpec["safe_zone_profile"],
 ): SubtitleBox {
   if (height > width) {
+    const profile = PORTRAIT_SUBTITLE_RATIOS[safeZoneProfile ?? "auto"] ?? PORTRAIT_SUBTITLE_RATIOS.auto;
     if (position === "bottom") {
-      const mx = Math.ceil(width * 0.14);
-      const mb = Math.round(height * 0.225);
+      const mx = Math.ceil(width * profile.side);
+      const mb = Math.round(height * profile.bottom);
       const boxW = Math.max(120, width - 2 * mx);
       const boxH = Math.max(140, Math.round(height * 0.115));
       const y = Math.max(0, Math.min(height - boxH, height - mb - boxH + yOffsetPx));
@@ -69,13 +85,13 @@ export function computeSubtitleBox(
     }
     if (position === "top") {
       const mx = Math.round(width * 0.08);
-      const mt = Math.round(height * 0.13);
+      const mt = Math.round(height * profile.top);
       const boxW = Math.max(120, width - 2 * mx);
       const boxH = Math.max(130, Math.round(height * 0.12));
       const y = Math.max(0, Math.min(height - boxH, mt + yOffsetPx));
       return { x: mx, y, width: boxW, height: boxH };
     }
-    const mx = Math.round(width * 0.13);
+    const mx = Math.round(width * Math.min(0.13, profile.side));
     const boxW = Math.max(120, width - 2 * mx);
     const boxH = Math.max(130, Math.round(height * 0.12));
     const y = Math.max(0, Math.min(height - boxH, Math.round((height - boxH) / 2) + yOffsetPx));
@@ -247,9 +263,6 @@ function renderLineWithKaraoke(
       span.textContent = tok;
       span.dataset.subtitleHighlight = lit ? "1" : "0";
       span.style.color = lit ? style.highlight_color : baseColor;
-      if (lit) {
-        span.style.textShadow = buildTextShadowCss(style, `0 0 14px ${hexWithOpacity(style.highlight_color, 0.28)}`);
-      }
       if (stroke) {
         (span.style as CSSStyleDeclaration & { webkitTextStroke?: string }).webkitTextStroke =
           `${stroke.width} ${stroke.color}`;
@@ -280,7 +293,7 @@ export function subtitleLayer(
     .map((f) => JSON.stringify(f.family))
     .join(",") || "Inter, 'Noto Sans SC', sans-serif";
 
-  const box = computeSubtitleBox(spec.width, spec.height, style.position, style.y_offset_px);
+  const box = computeSubtitleBox(spec.width, spec.height, style.position, style.y_offset_px, spec.safe_zone_profile);
   const root = document.createElement("div");
   root.dataset.rookieSubtitles = "builtin";
   root.dataset.subtitlePreset = style.preset;
@@ -358,8 +371,8 @@ export function subtitleLayer(
 
         Object.assign(lineEl.style, {
           fontSize: px(lineSize),
-          fontWeight: String(isSecondary ? Math.min(style.weight, 500) : style.weight),
-          fontVariationSettings: `"wght" ${isSecondary ? Math.min(style.weight, 500) : style.weight}`,
+          fontWeight: String(style.weight),
+          fontVariationSettings: `"wght" ${style.weight}`,
           color: baseColor,
           lineHeight: String(style.line_height),
           textShadow: baseShadow,
@@ -379,12 +392,9 @@ export function subtitleLayer(
             span.dataset.subtitleHighlight = seg.highlight ? "1" : "0";
             span.style.color = seg.highlight ? style.highlight_color : baseColor;
             if (seg.highlight) {
-              span.style.fontWeight = "700";
-              span.style.fontVariationSettings = '"wght" 700';
-              span.style.textShadow = buildTextShadowCss(
-                style,
-                `0 0 14px ${hexWithOpacity(style.highlight_color, 0.32)}`,
-              );
+              const emphWeight = Math.min(700, Math.max(600, style.weight + 100));
+              span.style.fontWeight = String(emphWeight);
+              span.style.fontVariationSettings = `"wght" ${emphWeight}`;
             }
             if (stroke) {
               (span.style as CSSStyleDeclaration & { webkitTextStroke?: string }).webkitTextStroke =

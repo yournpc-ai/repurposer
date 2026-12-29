@@ -55,6 +55,44 @@ function sampleMicroFrame(
   }
 }
 
+/**
+ * Extract center-cropped (skip top/bottom 12% to ignore letterbox & subtitles)
+ * MovieBarcode `#RRGGBB`, perceived luma (0..1), and warm-cool warmth (-1..+1)
+ * directly from the already-sampled 48x27 micro-frame with zero extra video decoding.
+ */
+function computeMicroFrameColorTelemetry(pixels: Uint8ClampedArray): {
+  barcodeHex: string
+  luma: number
+  warmth: number
+} {
+  const yStart = Math.floor(DIFF_H * 0.12)
+  const yEnd = Math.max(yStart + 1, Math.ceil(DIFF_H * 0.88))
+  let rSum = 0
+  let gSum = 0
+  let bSum = 0
+  let count = 0
+  for (let y = yStart; y < yEnd; y++) {
+    const rowOffset = y * DIFF_W * 4
+    for (let x = 0; x < DIFF_W; x++) {
+      const idx = rowOffset + x * 4
+      rSum += pixels[idx]
+      gSum += pixels[idx + 1]
+      bSum += pixels[idx + 2]
+      count++
+    }
+  }
+  if (count === 0) {
+    return { barcodeHex: "#808080", luma: 0.5, warmth: 0 }
+  }
+  const r = Math.min(255, Math.max(0, Math.round(rSum / count)))
+  const g = Math.min(255, Math.max(0, Math.round(gSum / count)))
+  const b = Math.min(255, Math.max(0, Math.round(bSum / count)))
+  const barcodeHex = `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`
+  const luma = Math.min(1, Math.max(0, (r * 0.299 + g * 0.587 + b * 0.114) / 255))
+  const warmth = Math.min(1, Math.max(-1, ((r - b) + (g - b) * 0.18) / 140))
+  return { barcodeHex, luma, warmth }
+}
+
 function canSampleVideoFrames(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") return false
   // Skip in jsdom where canvas 2d / media decoding are not implemented.
@@ -65,18 +103,20 @@ function canSampleVideoFrames(): boolean {
 function captureVideoFrame(
   video: HTMLVideoElement,
   targetWidth: number,
-  quality = 0.72,
+  quality = 0.84,
 ): string | null {
   if (!video.videoWidth || !video.videoHeight) return null
   try {
-    const scale = targetWidth / video.videoWidth
-    const w = Math.max(32, Math.round(video.videoWidth * scale))
-    const h = Math.max(32, Math.round(video.videoHeight * scale))
+    const scale = Math.min(1, targetWidth / video.videoWidth)
+    const w = Math.max(64, Math.round(video.videoWidth * scale))
+    const h = Math.max(64, Math.round(video.videoHeight * scale))
     const canvas = document.createElement("canvas")
     canvas.width = w
     canvas.height = h
     const ctx = canvas.getContext("2d")
     if (!ctx) return null
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = "high"
     ctx.drawImage(video, 0, 0, w, h)
     const url = canvas.toDataURL("image/jpeg", quality)
     return url && url.startsWith("data:image/") ? url : null
@@ -122,6 +162,12 @@ export interface FilmstripFrame {
   url: string
   /** Normalized visual change delta (0..1) relative to the preceding sampled frame. */
   delta?: number
+  /** Center-cropped representative frame color (`#RRGGBB`) for real MovieBarcode rendering. */
+  barcodeHex?: string
+  /** Normalized perceived luminance (0..1) of the center-cropped frame. */
+  luma?: number
+  /** Warm-cool color bias (-1 cool steel blue .. +1 warm amber/gold). */
+  warmth?: number
 }
 
 export interface VideoFilmstripHandle {
@@ -206,7 +252,7 @@ export function useVideoFilmstrip(
       if (totalDuration <= 0) return
 
       const isPortraitVideo = video.videoHeight > video.videoWidth
-      const targetWidth = isPortraitVideo ? 76 : 132
+      const targetWidth = isPortraitVideo ? 216 : 384
       const diffCanvas = document.createElement("canvas")
       diffCanvas.width = DIFF_W
       diffCanvas.height = DIFF_H
@@ -253,10 +299,16 @@ export function useVideoFilmstrip(
         }
         const micro = sampleMicroFrame(video, diffCtx)
         const delta = micro ? computeFrameVisualDelta(prevMicro, micro) : 0.5
+        const color = micro ? computeMicroFrameColorTelemetry(micro) : null
         if (micro) prevMicro = micro
         const bucket = Math.round(t / SCRUB_QUANTUM_S) * SCRUB_QUANTUM_S
         scrubCacheRef.current.set(bucket, dataUrl)
-        byTime.set(Math.round(t * 100), { time: t, url: dataUrl, delta })
+        byTime.set(Math.round(t * 100), {
+          time: t,
+          url: dataUrl,
+          delta,
+          ...(color ?? {}),
+        })
         publishStrip()
         const sc = sceneFor(t)
         if (sc) {
@@ -297,15 +349,21 @@ export function useVideoFilmstrip(
             break
           }
           const delta = computeFrameVisualDelta(scanPrev, micro)
+          const color = computeMicroFrameColorTelemetry(micro)
           scanPrev = micro
-          const dataUrl = captureVideoFrame(video, targetWidth, 0.7)
+          const dataUrl = captureVideoFrame(video, targetWidth, 0.84)
           if (!dataUrl) {
             scrubCorsBlockedRef.current = true
             break
           }
           const bucket = Math.round(ct / SCRUB_QUANTUM_S) * SCRUB_QUANTUM_S
           scrubCacheRef.current.set(bucket, dataUrl)
-          byTime.set(Math.round(ct * 100), { time: ct, url: dataUrl, delta: Math.max(delta, LOCAL_CHANGE_RATIO) })
+          byTime.set(Math.round(ct * 100), {
+            time: ct,
+            url: dataUrl,
+            delta: Math.max(delta, LOCAL_CHANGE_RATIO),
+            ...color,
+          })
           batchPending++
           if (batchPending >= 3) {
             batchPending = 0
@@ -380,8 +438,8 @@ export function useVideoFilmstrip(
     const onSeeked = () => {
       scrubBusyRef.current = false
       if (activeUrlRef.current !== urlAtStart) return
-      const targetWidth = video.videoWidth >= video.videoHeight ? 184 : 108
-      const dataUrl = captureVideoFrame(video, targetWidth, 0.76)
+      const targetWidth = video.videoWidth >= video.videoHeight ? 384 : 216
+      const dataUrl = captureVideoFrame(video, targetWidth, 0.84)
       if (!dataUrl) {
         scrubCorsBlockedRef.current = true
       } else {

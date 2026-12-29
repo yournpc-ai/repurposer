@@ -52,8 +52,8 @@ export function AnnotateHintPill({
       data-slot="annotate-hint"
       data-visible={visible ? "true" : "false"}
       className={cn(
-        "overlay-surface pointer-events-none absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center justify-center gap-1.5 rounded-full border border-strong px-3 py-1.5 text-center text-xs font-medium whitespace-nowrap text-foreground transition-all duration-200 ease-[var(--aui-ease)] motion-reduce:transition-none",
-        visible ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
+        "overlay-surface pointer-events-none absolute top-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center justify-center gap-1.5 rounded-full border border-strong px-3 py-1.5 text-center text-xs font-medium whitespace-nowrap text-foreground transition-all duration-200 ease-[var(--aui-ease)] motion-reduce:transition-none",
+        visible ? "translate-y-0 opacity-100" : "-translate-y-3 opacity-0",
       )}
     >
       <Scan className="size-3.5 shrink-0 text-warning" aria-hidden="true" />

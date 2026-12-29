@@ -124,10 +124,14 @@ class CuratedLook(BaseModel):
     recipe: VisualLookRecipe
 
     def to_composition_style(self) -> CompositionStyle:
+        palette = self.recipe.palette
         return CompositionStyle(
-            theme=self.recipe.palette.theme,
-            canvas_bg=self.recipe.palette.canvas_bg,
-            accent_color=self.recipe.palette.accent,
+            theme=palette.theme,
+            canvas_bg=palette.canvas_bg,
+            surface_bg=palette.surface_bg,
+            ink=palette.ink,
+            accent_color=palette.accent,
+            accent_secondary=palette.accent_secondary,
         )
 
 

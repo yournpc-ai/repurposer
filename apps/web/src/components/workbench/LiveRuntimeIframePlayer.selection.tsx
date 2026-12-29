@@ -75,7 +75,6 @@ export function RuntimeSelectionSurface({
     directDrag: boolean
   } | null>(null)
   const [draft, setDraft] = useState<RuntimeBox | null>(null)
-  const [hovered, setHovered] = useState(false)
   const aspect = size.width / size.height
 
   function pointAt(clientX: number, clientY: number, clip = false): RuntimePoint | null {
@@ -239,10 +238,6 @@ export function RuntimeSelectionSurface({
         className={`absolute inset-0 z-10 select-none ${annotating ? "touch-none" : "sm:touch-none"}`}
         style={{ cursor: !ready ? "wait" : annotating ? "crosshair" : "pointer" }}
         data-runtime-selection={annotating ? "annotate" : "idle"}
-        onPointerEnter={(e) => {
-          if (e.pointerType !== "touch") setHovered(true)
-        }}
-        onPointerLeave={() => setHovered(false)}
         onPointerDown={start}
         onPointerMove={move}
         onPointerUp={finish}
@@ -254,7 +249,7 @@ export function RuntimeSelectionSurface({
       />
       {ready && hintActive ? (
         <AnnotateHintPill
-          visible={!hovered && !activeSelection && !draft}
+          visible={annotating && !activeSelection && !draft}
           label={t("chat.outputViewer.annotateHint")}
         />
       ) : null}

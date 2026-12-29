@@ -145,7 +145,8 @@ class StyleFrameArgs(BaseModel):
         exclude_if=lambda v: v is None,
         description=(
             "Optional WYSIWYG dialogue/bilingual subtitle preview rendered by the exact same L1 SubtitleTrack engine as set_subtitles "
-            "(1 item for single-language, 2 items for bilingual [primary, translation]; wrap **keywords** to highlight). "
+            "(1 item for single-language, 2 items for bilingual [primary, translation]). "
+            "Plain clean text with no inline color highlight is the default cinematic baseline; optional **keyword** emphasis is supported when a punchy style or a rare turning-point phrase truly calls for it—avoid highlighting every line. "
             "Use on spoken/narrated films so the user reviews real caption styling before production; omit for silent/captionless frames."
         ),
     )
@@ -223,7 +224,8 @@ class StyleFrameItem(BaseModel):
         exclude_if=lambda v: v is None,
         description=(
             "Optional WYSIWYG dialogue/bilingual subtitle preview rendered by the exact same L1 SubtitleTrack engine as set_subtitles "
-            "(1 line single-language, or 2 lines bilingual [primary, translation]; wrap **keywords** to highlight)."
+            "(1 line single-language, or 2 lines bilingual [primary, translation]). "
+            "Default to clean unhighlighted text; optional **keyword** emphasis is only for energetic formats or rare turning-point phrases, not every frame."
         ),
     )
     subtitle_style: StyleFrameSubtitleStyle | None = Field(
@@ -359,7 +361,11 @@ def inspect_png(data, args):
 
 
 def measure_style_frame_telemetry(data: bytes, dom_telemetry: dict | None) -> dict | None:
-    """Merge deterministic L1 DOM telemetry with fast objective pixel coverage facts (non-empty findings only)."""
+    """Merge deterministic L1 DOM telemetry with fast objective pixel coverage and OKLab color cues (non-empty findings only)."""
+    import numpy as np
+
+    from app.editing.affective_analysis import analyze_rgb_frame_oklab
+
     summary: dict = {}
     if isinstance(dom_telemetry, dict):
         rows = summarize_dom_telemetry([dom_telemetry])
@@ -373,6 +379,25 @@ def measure_style_frame_telemetry(data: bytes, dom_telemetry: dict | None) -> di
                 dark_ratio = sum(1 for v in pixels if v < 24) / len(pixels)
                 if dark_ratio >= 0.60:
                     summary["dark_pixel_ratio"] = round(dark_ratio, 3)
+
+            rgb = image.convert("RGB")
+            w, h = rgb.size
+            long_edge = max(w, h)
+            if long_edge > 192:
+                scale = 192.0 / long_edge
+                rgb = rgb.resize(
+                    (max(2, round(w * scale)), max(2, round(h * scale))),
+                    Image.Resampling.BILINEAR,
+                )
+            oklab = analyze_rgb_frame_oklab(np.asarray(rgb, dtype=np.uint8))
+            if float(oklab.get("oversaturated_ratio") or 0.0) > 0.14:
+                summary["color_telemetry"] = {
+                    "oversaturated_ratio": oklab["oversaturated_ratio"],
+                    "dominant_hexes": oklab["dominant_hexes"],
+                    "luma": oklab["luma"],
+                    "warmth": oklab["warmth"],
+                    "warnings": ["oversaturated_ai_slop"],
+                }
     except Exception:
         pass
     return summary or None

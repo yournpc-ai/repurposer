@@ -23,6 +23,9 @@ export interface VideoRenderOptions {
   audioCacheDir?: string;
   observer?: CdpObserver;
   frameFormat?: FrameFormat;
+  frameStride?: number;
+  scale?: number;
+  signal?: AbortSignal;
   coverImage?: { url: string; digest?: string };
 }
 
@@ -124,9 +127,30 @@ export async function renderVideo(
         }
         return initRenderer;
       };
-      return renderCachedScenes(picture, silent, async (start, end, file) => {
+      const isProxy = (options.frameStride ?? 1) > 1 || (options.scale ?? 1) < 1;
+      if (isProxy) {
+        if (options.signal?.aborted) {
+          const err = new Error("Render aborted");
+          err.name = "AbortError";
+          throw err;
+        }
         const active = await ensureRenderer();
-        await active.renderRange(start, end, file, { frameFormat: options.frameFormat });
+        await active.renderRange(0, picture.duration_frames, silent, {
+          frameFormat: options.frameFormat,
+          frameStride: options.frameStride,
+          scale: options.scale,
+          signal: options.signal,
+        });
+        return [] as SceneCacheResult[];
+      }
+      return renderCachedScenes(picture, silent, async (start, end, file) => {
+        if (options.signal?.aborted) {
+          const err = new Error("Render aborted");
+          err.name = "AbortError";
+          throw err;
+        }
+        const active = await ensureRenderer();
+        await active.renderRange(start, end, file, { frameFormat: options.frameFormat, signal: options.signal });
       }, options.sceneCacheDir, plan.scenes);
     };
     // Settle both branches before releasing their working directory on failure.

@@ -7,9 +7,11 @@ MusicArc, and script pictures—without touching ``presentation_digest`` or any 
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
+from app.editing.affective_analysis import classify_narrative_arc, compute_ssm_structure
 from app.editing.schemas import (
     AdjustmentObject,
     AudioObject,
@@ -272,6 +274,576 @@ def classify_stem_shift(
     return "steady"
 
 
+def _sample_waveform_rms(
+    waveforms: dict[str, Any] | None,
+    snapshot_id: str | None,
+    src_t: float,
+) -> float | None:
+    if not waveforms or not snapshot_id or src_t < 0.0:
+        return None
+    env = waveforms.get(str(snapshot_id))
+    if not isinstance(env, dict):
+        return None
+    rms_arr = env.get("rms")
+    step_s = float(env.get("step_s") or 0.04)
+    if not isinstance(rms_arr, list) or not rms_arr or step_s <= 0.0:
+        return None
+    idx = int(round(src_t / step_s))
+    if idx < 0 or idx >= len(rms_arr):
+        return None
+    lo = max(0, idx - 2)
+    hi = min(len(rms_arr), idx + 3)
+    vals = [float(v) for v in rms_arr[lo:hi] if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return (sum(vals) / len(vals)) if vals else None
+
+
+def _is_cjk_token(text: str) -> bool:
+    return any("\u3040" <= ch <= "\u9fff" or "\uac00" <= ch <= "\ud7af" for ch in text)
+
+
+def _build_affective_model(
+    content: CompositionContent,
+    beats: list[dict[str, Any]],
+    plans: list[dict[str, Any]],
+    *,
+    duration_s: float,
+    music_arc: dict[str, Any] | None = None,
+    affective_telemetry: dict[str, Any] | None = None,
+    approved_arc_beats: list[dict[str, Any]] | None = None,
+    waveforms: dict[str, Any] | None = None,
+    words: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build clean Plan-vs-Actual affective_model for LiveBench.
+
+    Strict invariants:
+    - planned_beats: strictly authored from DirectorLedger or fallback approved_arc_beats; NEVER synthesized.
+    - measured_samples: 100% pure physical (OKLab + motion + audio/waveforms + words/cuts); ZERO Plan contamination.
+    - Arousal NEVER uses pixel chroma.
+    - Low-arousal calm arcs (max_planned_arousal <= 0.60) are exempt from stagnant/underdelivered warnings.
+    """
+    arc_list = [b for b in (approved_arc_beats or []) if isinstance(b, dict)]
+
+    # 1. PLAN SIDE: planned_beats (strictly from DirectorLedger or fallback approved_arc_beats)
+    planned_beats: list[dict[str, Any]] = []
+    total_beats = len(beats)
+    if beats:
+        for idx, beat in enumerate(beats):
+            start_s = float(beat.get("start_s") or 0.0)
+            end_s = float(beat.get("end_s") or start_s)
+            plan = _match_plan_for_scene(idx, total_beats, start_s, end_s, plans)
+            arc_match = _match_plan_for_scene(idx, total_beats, start_s, end_s, arc_list) if arc_list else None
+
+            arousal: float | None = None
+            if plan and isinstance(plan.get("emotion_energy"), (int, float)) and not isinstance(plan.get("emotion_energy"), bool):
+                arousal = round(max(0.0, min(1.0, float(plan["emotion_energy"]) / 10.0)), 3)
+            elif arc_match and isinstance(arc_match.get("arousal"), (int, float)) and not isinstance(arc_match.get("arousal"), bool):
+                arousal = round(max(0.0, min(1.0, float(arc_match["arousal"]) / 10.0)), 3)
+
+            valence: float | None = None
+            if plan and isinstance(plan.get("emotion_valence"), (int, float)) and not isinstance(plan.get("emotion_valence"), bool):
+                valence = round(max(-1.0, min(1.0, float(plan["emotion_valence"]))), 3)
+            elif arc_match and isinstance(arc_match.get("valence"), (int, float)) and not isinstance(arc_match.get("valence"), bool):
+                valence = round(max(-1.0, min(1.0, float(arc_match["valence"]))), 3)
+
+            if arousal is None:
+                continue
+
+            story_role = (
+                (plan.get("story_role") if plan else None)
+                or (arc_match.get("story_role") if arc_match else None)
+                or beat.get("story_role")
+            )
+            raw_breath = (
+                plan.get("breath_or_vacuum_s")
+                if plan and isinstance(plan.get("breath_or_vacuum_s"), (int, float))
+                else (
+                    arc_match.get("breath_s")
+                    if arc_match and isinstance(arc_match.get("breath_s"), (int, float))
+                    else None
+                )
+            )
+            causal_shift = (
+                _clean(plan.get("causal_shift"), 180)
+                if plan and plan.get("causal_shift")
+                else (
+                    _clean(arc_match.get("causal_shift"), 180)
+                    if arc_match and arc_match.get("causal_shift")
+                    else _clean(beat.get("causal_shift"), 180)
+                )
+            )
+            planned_beats.append({
+                "scene_id": str(beat.get("scene_id") or f"scene-{idx + 1}"),
+                "number": int(beat.get("number") or (idx + 1)),
+                "start_s": round(start_s, 3),
+                "end_s": round(end_s, 3),
+                "title": str(beat.get("title") or (arc_match.get("title") if arc_match else "") or f"Beat {idx + 1}"),
+                "story_role": story_role,
+                **({"causal_shift": causal_shift} if causal_shift else {}),
+                "arousal": arousal,
+                "valence": valence,
+                "breath_s": round(float(raw_breath), 2) if isinstance(raw_breath, (int, float)) else None,
+            })
+    elif arc_list:
+        cursor = 0.0
+        fallback_span = (duration_s / max(1, len(arc_list))) if duration_s > 0 else 5.0
+        for idx, ab in enumerate(arc_list):
+            if not isinstance(ab.get("arousal"), (int, float)) or isinstance(ab.get("arousal"), bool):
+                continue
+            win = _parse_time_window(ab.get("time_window"))
+            s0, s1 = win if win is not None else (cursor, cursor + fallback_span)
+            cursor = s1
+            raw_val = ab.get("valence")
+            val = (
+                round(max(-1.0, min(1.0, float(raw_val))), 3)
+                if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool)
+                else None
+            )
+            raw_breath = ab.get("breath_s")
+            arc_causal = _clean(ab.get("causal_shift"), 180)
+            planned_beats.append({
+                "scene_id": f"arc-{idx + 1}",
+                "number": idx + 1,
+                "start_s": round(s0, 3),
+                "end_s": round(s1, 3),
+                "title": _clean(ab.get("title"), 96) or f"Beat {idx + 1}",
+                "story_role": ab.get("story_role"),
+                **({"causal_shift": arc_causal} if arc_causal else {}),
+                "arousal": round(max(0.0, min(1.0, float(ab["arousal"]) / 10.0)), 3),
+                "valence": val,
+                "breath_s": round(float(raw_breath), 2) if isinstance(raw_breath, (int, float)) else None,
+            })
+
+    max_planned_arousal = max((b["arousal"] for b in planned_beats), default=None)
+    is_calm_plan = max_planned_arousal is not None and max_planned_arousal <= 0.60
+
+    # 2. ACTUAL SIDE: measured_samples (100% pure physical, zero Plan contamination)
+    measured_samples: list[dict[str, Any]] = []
+    tel = affective_telemetry if isinstance(affective_telemetry, dict) else None
+    samples_t = tel.get("samples_t") if tel and isinstance(tel.get("samples_t"), list) else []
+
+    if tel and samples_t:
+        motion_series = tel.get("motion_series") if isinstance(tel.get("motion_series"), list) else []
+        luma_series = tel.get("luma_series") if isinstance(tel.get("luma_series"), list) else []
+        warmth_series = tel.get("warmth_series") if isinstance(tel.get("warmth_series"), list) else []
+        chroma_series = tel.get("chroma_series") if isinstance(tel.get("chroma_series"), list) else []
+        v_vis_series = tel.get("visual_valence_series") if isinstance(tel.get("visual_valence_series"), list) else []
+        barcode_hexes = tel.get("barcode_hexes") if isinstance(tel.get("barcode_hexes"), list) else []
+
+        timebase = float(content.settings.timebase or 90000)
+        visual_cuts_s: list[float] = []
+        visual_spans: list[tuple[float, float]] = []
+        sfx_times_s: list[float] = []
+        has_any_audio = False
+        for track in content.timeline.tracks:
+            for clip in track.clips:
+                if clip.range.end <= clip.range.start:
+                    continue
+                c0 = clip.range.start / timebase
+                c1 = clip.range.end / timebase
+                if track.kind == "visual":
+                    if clip.range.start > 0:
+                        visual_cuts_s.append(c0)
+                    visual_spans.append((c0, c1))
+                elif track.kind == "audio":
+                    has_any_audio = True
+                    if track.role in {"effect", "sfx", "foley"}:
+                        sfx_times_s.append(c0)
+
+        m_arc = music_arc if isinstance(music_arc, dict) else {}
+        music_clips = m_arc.get("music_clips") if isinstance(m_arc.get("music_clips"), list) else []
+        voice_clips = m_arc.get("voice_clips") if isinstance(m_arc.get("voice_clips"), list) else []
+        music_sections = m_arc.get("sections") if isinstance(m_arc.get("sections"), list) else []
+        vacuums = m_arc.get("vacuum_windows") if isinstance(m_arc.get("vacuum_windows"), list) else []
+        beat_grid = [float(b) for b in (m_arc.get("beats") or []) if isinstance(b, (int, float))]
+        if music_clips or voice_clips or music_sections:
+            has_any_audio = True
+
+        # Precompute word centers + rhetorical accents for speaking-rate cognitive load & physical story drive
+        word_events: list[tuple[float, float, bool]] = []
+        for w in (words or []):
+            if not isinstance(w, dict):
+                continue
+            ws = w.get("start")
+            we = w.get("end", ws)
+            if isinstance(ws, (int, float)):
+                wt = (float(ws) + float(we if isinstance(we, (int, float)) else ws)) * 0.5
+                txt = str(w.get("text") or "")
+                weight = 0.55 if _is_cjk_token(txt) else 1.0
+                is_accent = bool(w.get("emphasis")) or txt.strip().endswith(("!", "?", "！", "？"))
+                word_events.append((wt, weight, is_accent))
+        sub_cues = content.timeline.subtitles.cues if content.timeline.subtitles else []
+
+        # Pure-physical structural turn timestamps (L1 visual SSM turns + visual clip cuts)
+        raw_ssm_turns: list[float] = []
+        raw_aff_struct = tel.get("affective_structure")
+        if isinstance(raw_aff_struct, dict):
+            raw_ssm_turns = [
+                float(x) for x in (raw_aff_struct.get("physical_turns_s") or []) if isinstance(x, (int, float))
+            ]
+        structural_turns_s = sorted(set(raw_ssm_turns) | set(visual_cuts_s))
+
+        # Collect music RMS baseline for relative audio valence when stems aren't present
+        music_rms_samples: list[float] = []
+        raw_music_rms_at_t: list[float | None] = []
+        for raw_t in samples_t:
+            t = float(raw_t)
+            in_vac = any(float(v.get("start_s", 0)) <= t <= float(v.get("end_s", 0)) for v in vacuums if isinstance(v, dict))
+            m_rms: float | None = 0.0 if in_vac else None
+            if not in_vac:
+                for mc in music_clips:
+                    if not isinstance(mc, dict):
+                        continue
+                    mc0 = float(mc.get("start_s", 0.0))
+                    mc1 = float(mc.get("end_s", 0.0))
+                    if mc0 <= t <= mc1:
+                        src_t = float(mc.get("source_in_s", 0.0)) + (t - mc0)
+                        sampled = _sample_waveform_rms(waveforms, mc.get("snapshot_id"), src_t)
+                        if sampled is not None:
+                            m_rms = sampled
+                            break
+            raw_music_rms_at_t.append(m_rms)
+            if m_rms is not None:
+                music_rms_samples.append(m_rms)
+        med_music_rms = sorted(music_rms_samples)[len(music_rms_samples) // 2] if music_rms_samples else 0.5
+
+        _ENERGY_MAP = {"low": 0.25, "calm": 0.25, "medium": 0.55, "mid": 0.55, "high": 0.85, "peak": 0.92}
+        prev_valence: float | None = None
+
+        for idx, raw_t in enumerate(samples_t):
+            t = round(float(raw_t), 3)
+            motion = float(motion_series[idx]) if idx < len(motion_series) else 0.0
+            motion_norm = max(0.0, min(1.0, motion * 2.5))
+            luma = float(luma_series[idx]) if idx < len(luma_series) else 0.5
+            warmth = float(warmth_series[idx]) if idx < len(warmth_series) else 0.0
+            chroma = float(chroma_series[idx]) if idx < len(chroma_series) else 0.0
+            v_vis = float(v_vis_series[idx]) if idx < len(v_vis_series) else 0.0
+            barcode_hex = str(barcode_hexes[idx]) if idx < len(barcode_hexes) else "#808080"
+
+            in_vacuum = any(
+                float(v.get("start_s", 0)) <= t <= float(v.get("end_s", 0))
+                for v in vacuums if isinstance(v, dict)
+            )
+            active_sec = next(
+                (
+                    s for s in music_sections
+                    if isinstance(s, dict) and float(s.get("start_s", 0)) <= t <= float(s.get("end_s", 0))
+                ),
+                None,
+            )
+
+            # Music energy (pure physical)
+            music_energy = 0.0
+            if not in_vacuum:
+                m_rms = raw_music_rms_at_t[idx]
+                if m_rms is not None:
+                    music_energy = max(0.0, min(1.0, m_rms))
+                elif active_sec is not None:
+                    d_v = active_sec.get("drums")
+                    b_v = active_sec.get("bass")
+                    m_v = active_sec.get("melodic")
+                    if any(isinstance(x, (int, float)) for x in (d_v, b_v, m_v)):
+                        music_energy = max(
+                            0.0,
+                            min(
+                                1.0,
+                                0.45 * float(d_v if isinstance(d_v, (int, float)) else 0.4)
+                                + 0.30 * float(b_v if isinstance(b_v, (int, float)) else 0.4)
+                                + 0.25 * float(m_v if isinstance(m_v, (int, float)) else 0.4),
+                            ),
+                        )
+                    else:
+                        music_energy = _ENERGY_MAP.get(str(active_sec.get("energy") or "").lower(), 0.45)
+
+            # Voice energy (pure physical)
+            voice_energy = 0.0
+            for vc in voice_clips:
+                if not isinstance(vc, dict):
+                    continue
+                vc0 = float(vc.get("start_s", 0.0))
+                vc1 = float(vc.get("end_s", 0.0))
+                if vc0 <= t <= vc1:
+                    src_t = float(vc.get("source_in_s", 0.0)) + (t - vc0)
+                    v_rms = _sample_waveform_rms(waveforms, vc.get("snapshot_id"), src_t)
+                    voice_energy = max(voice_energy, v_rms if v_rms is not None else 0.45)
+
+            sfx_near = sum(1 for st in sfx_times_s if abs(st - t) <= 0.45)
+            sfx_impulse = min(1.0, sfx_near * 0.65)
+            cuts_near = sum(1 for ct in visual_cuts_s if abs(ct - t) <= 1.5)
+            cut_density = min(1.0, (cuts_near / 3.0) / 0.8)
+
+            # Physical audio valence
+            v_aud = 0.0
+            has_aud_valence = False
+            if in_vacuum:
+                v_aud = -0.25
+                has_aud_valence = True
+            elif active_sec is not None and any(
+                isinstance(active_sec.get(k), (int, float)) for k in ("drums", "bass", "melodic")
+            ):
+                mel = float(active_sec.get("melodic") if isinstance(active_sec.get("melodic"), (int, float)) else 0.5)
+                bas = float(active_sec.get("bass") if isinstance(active_sec.get("bass"), (int, float)) else 0.5)
+                role_s = str(active_sec.get("role") or "").lower()
+                role_boost = 0.18 if role_s in {"payoff", "climax", "uplift", "resolve", "chorus"} else 0.0
+                v_aud = max(-1.0, min(1.0, (mel - 0.5) * 0.9 - (bas - mel) * 0.35 + role_boost))
+                has_aud_valence = True
+            elif raw_music_rms_at_t[idx] is not None:
+                v_aud = max(-0.6, min(0.6, (float(raw_music_rms_at_t[idx]) - med_music_rms) * 1.4))
+                has_aud_valence = True
+
+            valence = max(-1.0, min(1.0, 0.72 * v_vis + 0.28 * v_aud)) if has_aud_valence else v_vis
+            valence_delta = abs(valence - prev_valence) if prev_valence is not None else 0.0
+            prev_valence = valence
+
+            # Spoken information flow (pure physical: word rate + rhetorical accent / subtitle active window)
+            if word_events:
+                words_in_win = sum(w_wt for wt, w_wt, _ in word_events if abs(wt - t) <= 1.0)
+                word_rate_norm = min(1.0, (words_in_win / 2.0) / 4.2)
+                accent_near = any(acc and abs(wt - t) <= 0.55 for wt, _, acc in word_events)
+                speech_flow = min(1.0, max(word_rate_norm, 0.72) if accent_near else word_rate_norm)
+            elif sub_cues:
+                sub_active = any(cue.start_s <= t <= cue.end_s for cue in sub_cues)
+                word_rate_norm = 0.55 if sub_active else 0.0
+                speech_flow = word_rate_norm
+            else:
+                word_rate_norm = min(1.0, voice_energy * 0.75)
+                speech_flow = word_rate_norm
+
+            # Pure-physical narrative drive ("Story"): spoken flow + SSM/cut structural turn + valence shift
+            # Strictly ZERO Plan contamination; zeroed during audio vacuum.
+            if in_vacuum:
+                story_drive = 0.0
+            else:
+                min_turn_dist = min((abs(st - t) for st in structural_turns_s), default=99.0)
+                turn_impulse = max(0.0, 1.0 - min_turn_dist / 1.6)
+                valence_drive = min(1.0, abs(valence) * 0.65 + valence_delta * 1.4)
+                story_drive = max(
+                    0.0,
+                    min(1.0, 0.45 * speech_flow + 0.30 * turn_impulse + 0.25 * valence_drive),
+                )
+
+            # Physical arousal / Arc (NEVER uses pixel chroma, ZERO Plan contamination, co-sourced with story_drive)
+            audio_component = max(music_energy, 0.70 * voice_energy, 0.85 * sfx_impulse)
+            rhythm_component = 0.60 * cut_density + 0.40 * sfx_impulse
+            if has_any_audio:
+                arousal = max(
+                    0.0,
+                    min(
+                        1.0,
+                        0.36 * motion_norm
+                        + 0.32 * audio_component
+                        + 0.16 * rhythm_component
+                        + 0.16 * story_drive,
+                    ),
+                )
+            else:
+                arousal = max(
+                    0.0,
+                    min(1.0, 0.56 * motion_norm + 0.24 * cut_density + 0.20 * story_drive),
+                )
+
+            # Cognitive load (pure physical: speaking word rate + active visual layers + motion)
+            active_vis_layers = sum(1 for c0, c1 in visual_spans if c0 <= t <= c1)
+            layer_norm = min(1.0, active_vis_layers / 4.0)
+            cognitive_load = max(0.0, min(1.0, 0.55 * word_rate_norm + 0.25 * layer_norm + 0.20 * motion_norm))
+
+            # Audio-visual sync score (pure physical)
+            if beat_grid and visual_cuts_s:
+                near_cut = min(visual_cuts_s, key=lambda c: abs(c - t))
+                if abs(near_cut - t) <= 1.2:
+                    dist_beat = min(abs(near_cut - b) for b in beat_grid)
+                    sync_score = max(0.0, min(1.0, 1.0 - max(0.0, dist_beat - 0.06) / 0.35))
+                else:
+                    sync_score = max(0.0, min(1.0, 1.0 - abs(motion_norm - audio_component)))
+            elif has_any_audio:
+                sync_score = max(0.0, min(1.0, 1.0 - abs(motion_norm - audio_component)))
+            else:
+                sync_score = 0.5
+
+            measured_samples.append({
+                "t": t,
+                "arousal": round(arousal, 4),
+                "valence": round(valence, 4),
+                "valence_vis": round(v_vis, 4),
+                "valence_aud": round(v_aud, 4),
+                "story": round(story_drive, 4),
+                "motion": round(motion, 4),
+                "luma": round(luma, 4),
+                "warmth": round(warmth, 4),
+                "chroma": round(chroma, 4),
+                "cognitive_load": round(cognitive_load, 4),
+                "sync_score": round(sync_score, 4),
+                "barcode_hex": barcode_hex,
+            })
+
+    # 3. SSM summary (upgraded with full 4-D physical vectors and calm-plan exemption)
+    ssm_summary: dict[str, Any] | None = None
+    eff_dur = float(tel.get("duration_s") or duration_s) if tel else duration_s
+    if len(measured_samples) >= 2 and eff_dur > 0.0:
+        vecs = [
+            [
+                s["arousal"],
+                (s["valence"] + 1.0) / 2.0,
+                s["cognitive_load"],
+                min(1.0, s["motion"] * 2.5),
+            ]
+            for s in measured_samples
+        ]
+        ssm_summary = compute_ssm_structure(vecs, eff_dur, exempt_steady=is_calm_plan)
+    elif tel and isinstance(tel.get("affective_structure"), dict):
+        raw_ssm = tel["affective_structure"]
+        ssm_summary = {
+            "physical_turns_s": list(raw_ssm.get("physical_turns_s") or []),
+            "stagnant_block_windows": [] if is_calm_plan else list(raw_ssm.get("stagnant_block_windows") or []),
+            "bookend_echo": bool(raw_ssm.get("bookend_echo")),
+            "bookend_similarity": float(raw_ssm.get("bookend_similarity") or 0.0),
+        }
+
+    # 4. Arc shape classification
+    if len(measured_samples) >= 2:
+        arc_shape = classify_narrative_arc(
+            [s["valence"] for s in measured_samples],
+            [s["arousal"] for s in measured_samples],
+        )
+    else:
+        planned_vals = [b["valence"] for b in planned_beats if b.get("valence") is not None]
+        if len(planned_vals) >= 2:
+            arc_shape = classify_narrative_arc(
+                planned_vals,
+                [b["arousal"] for b in planned_beats],
+            )
+        else:
+            arc_shape = {"id": "steady", "confidence": 0.0}
+
+    # 5. Color telemetry audit
+    color_telemetry = tel.get("color_telemetry") if tel and isinstance(tel.get("color_telemetry"), dict) else None
+
+    # 6. Plan-vs-Actual & Structural Diagnostics (advisory only; respects calm-arc exemption)
+    diagnostics: list[dict[str, Any]] = []
+    if planned_beats and measured_samples:
+        for pb in planned_beats:
+            s0 = pb["start_s"]
+            s1 = pb["end_s"]
+            bnum = pb["number"]
+            in_beat = [s for s in measured_samples if s0 - 0.05 <= s["t"] <= s1 + 0.05]
+            if not in_beat:
+                mid = (s0 + s1) * 0.5
+                in_beat = [min(measured_samples, key=lambda s: abs(s["t"] - mid))]
+            meas_ar = round(sum(s["arousal"] for s in in_beat) / len(in_beat), 3)
+            meas_val = round(sum(s["valence"] for s in in_beat) / len(in_beat), 3)
+            meas_cog = sum(s["cognitive_load"] for s in in_beat) / len(in_beat)
+            plan_ar = pb["arousal"]
+            plan_val = pb["valence"]
+
+            if not is_calm_plan and plan_ar >= 0.70 and (plan_ar - meas_ar) >= 0.30:
+                diagnostics.append({
+                    "id": f"diag:under:{bnum}",
+                    "kind": "arousal_underdelivered",
+                    "severity": "warn",
+                    "start_s": s0,
+                    "end_s": s1,
+                    "beat_number": bnum,
+                    "planned_arousal": plan_ar,
+                    "planned_valence": plan_val,
+                    "measured_arousal": meas_ar,
+                    "measured_valence": meas_val,
+                    "cause_hint": "High-energy beat measured flatter than planned (low motion or audio drive).",
+                })
+            elif plan_ar <= 0.35 and (meas_ar - plan_ar) >= 0.35:
+                diagnostics.append({
+                    "id": f"diag:over:{bnum}",
+                    "kind": "arousal_overheated",
+                    "severity": "warn",
+                    "start_s": s0,
+                    "end_s": s1,
+                    "beat_number": bnum,
+                    "planned_arousal": plan_ar,
+                    "planned_valence": plan_val,
+                    "measured_arousal": meas_ar,
+                    "measured_valence": meas_val,
+                    "cause_hint": "Quiet/breath beat has high measured motion or audio energy; ease pacing or duck music.",
+                })
+
+            if plan_val is not None and abs(plan_val - meas_val) >= 0.55:
+                diagnostics.append({
+                    "id": f"diag:val:{bnum}",
+                    "kind": "valence_mismatch",
+                    "severity": "info",
+                    "start_s": s0,
+                    "end_s": s1,
+                    "beat_number": bnum,
+                    "planned_arousal": plan_ar,
+                    "planned_valence": plan_val,
+                    "measured_arousal": meas_ar,
+                    "measured_valence": meas_val,
+                    "cause_hint": "Measured visual/audio mood tone diverges from planned emotional valence.",
+                })
+
+            if meas_cog >= 0.82 and (pb.get("story_role") in {"breath", "outro"} or plan_ar <= 0.40):
+                diagnostics.append({
+                    "id": f"diag:cog:{bnum}",
+                    "kind": "cognitive_overload",
+                    "severity": "info",
+                    "start_s": s0,
+                    "end_s": s1,
+                    "beat_number": bnum,
+                    "planned_arousal": plan_ar,
+                    "planned_valence": plan_val,
+                    "measured_arousal": meas_ar,
+                    "measured_valence": meas_val,
+                    "cause_hint": "High word or layer density during a beat intended for breathing room.",
+                })
+
+    if ssm_summary and not is_calm_plan:
+        for w_idx, win in enumerate(ssm_summary.get("stagnant_block_windows") or []):
+            w0 = float(win.get("start_s", 0.0))
+            w1 = float(win.get("end_s", w0))
+            mid = (w0 + w1) * 0.5
+            matched_b = next((b["number"] for b in beats if b["start_s"] <= mid <= b["end_s"]), None)
+            diagnostics.append({
+                "id": f"diag:stag:{w_idx}",
+                "kind": "stagnant_block",
+                "severity": "warn",
+                "start_s": round(w0, 2),
+                "end_s": round(w1, 2),
+                "beat_number": matched_b,
+                "planned_arousal": None,
+                "planned_valence": None,
+                "measured_arousal": None,
+                "measured_valence": None,
+                "cause_hint": "Extended mid-film self-similar block with flat arousal; consider a visual or audio state shift.",
+            })
+
+    if color_telemetry and isinstance(color_telemetry.get("warnings"), list):
+        _COLOR_HINTS = {
+            "oversaturated_ai_slop": "High OKLab chroma ratio suggests oversaturated neon/AI palette; dial back saturation or unify grade.",
+            "hue_clutter": "Many competing hue clusters across scenes; consolidate toward a tighter palette.",
+            "abrupt_palette_drift": "Sharp cross-scene background color jumps without unifying palette continuity.",
+        }
+        for c_warn in color_telemetry["warnings"]:
+            diagnostics.append({
+                "id": f"diag:color:{c_warn}",
+                "kind": f"color_{c_warn}",
+                "severity": "info",
+                "start_s": 0.0,
+                "end_s": round(max(0.0, eff_dur), 2),
+                "beat_number": None,
+                "planned_arousal": None,
+                "planned_valence": None,
+                "measured_arousal": None,
+                "measured_valence": None,
+                "cause_hint": _COLOR_HINTS.get(str(c_warn), "Color palette continuity advisory."),
+            })
+
+    return {
+        "arc_shape": arc_shape,
+        "planned_beats": planned_beats,
+        "measured_samples": measured_samples,
+        "diagnostics": diagnostics[:8],
+        "ssm_summary": ssm_summary,
+        "color_telemetry": color_telemetry,
+    }
+
+
 def build_director_score(
     content: CompositionContent,
     storyboard: dict[str, Any],
@@ -279,6 +851,10 @@ def build_director_score(
     creative_state: dict[str, Any] | None = None,
     music_arc: dict[str, Any] | None = None,
     script_pictures: dict[str, str] | None = None,
+    affective_telemetry: dict[str, Any] | None = None,
+    approved_arc_beats: list[dict[str, Any]] | None = None,
+    waveforms: dict[str, Any] | None = None,
+    words: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build the top-level read-only ``director_score`` consumed by LiveBench."""
     ledger = (creative_state or {}).get("director_ledger")
@@ -469,7 +1045,9 @@ def build_director_score(
             "end_s": end_s,
             "title": scene_title,
             **({"story_role": plan["story_role"]} if plan and plan.get("story_role") else {}),
+            **({"causal_shift": _clean(plan.get("causal_shift"), 200)} if plan and plan.get("causal_shift") else {}),
             **({"emotion_energy": plan["emotion_energy"]} if plan and isinstance(plan.get("emotion_energy"), int) else {}),
+            **({"emotion_valence": round(float(plan["emotion_valence"]), 3)} if plan and isinstance(plan.get("emotion_valence"), (int, float)) and not isinstance(plan.get("emotion_valence"), bool) else {}),
             **({"staging_mode": plan["staging_mode"]} if plan and plan.get("staging_mode") else {}),
             **({"breath_or_vacuum_s": plan["breath_or_vacuum_s"]} if plan and isinstance(plan.get("breath_or_vacuum_s"), (int, float)) else {}),
             **({"sound_role": plan["sound_role"]} if plan and plan.get("sound_role") else {}),
@@ -492,6 +1070,21 @@ def build_director_score(
         else None
     )
 
+    duration_s = float(storyboard.get("duration_seconds") or 0.0)
+    if duration_s <= 0.0 and beats:
+        duration_s = max(float(b["end_s"]) for b in beats)
+    affective_model = _build_affective_model(
+        content,
+        beats,
+        plans,
+        duration_s=duration_s,
+        music_arc=music_arc,
+        affective_telemetry=affective_telemetry,
+        approved_arc_beats=approved_arc_beats,
+        waveforms=waveforms,
+        words=words,
+    )
+
     return {
         **({"rhythm_axis": rhythm_axis} if rhythm_axis else {}),
         **({"style_anchor": style_anchor} if style_anchor else {}),
@@ -499,6 +1092,7 @@ def build_director_score(
         **({"subtitles_summary": subtitles_summary} if subtitles_summary else {}),
         "camera_moves": camera_moves,
         "beats": beats,
+        "affective_model": affective_model,
     }
 
 

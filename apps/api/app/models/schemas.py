@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from datetime import datetime
 from enum import StrEnum
@@ -1768,6 +1769,87 @@ class GetVideoVersionParams(BaseModel):
         return self
 
 
+def _clamp_arousal_int(value: Any) -> Any:
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        if not math.isfinite(float(value)):
+            return 5
+        return max(1, min(10, int(round(float(value)))))
+    if isinstance(value, str):
+        stripped = value.strip()
+        try:
+            num = float(stripped)
+            if math.isfinite(num):
+                return max(1, min(10, int(round(num))))
+        except ValueError:
+            pass
+    return value
+
+
+def _clamp_valence_float(value: Any) -> Any:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        fval = float(value)
+        if not math.isfinite(fval):
+            return 0.0
+        return round(max(-1.0, min(1.0, fval)), 4)
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            fval = float(stripped)
+            if math.isfinite(fval):
+                return round(max(-1.0, min(1.0, fval)), 4)
+        except ValueError:
+            pass
+    return value
+
+
+class DirectorBeatOutline(BaseModel):
+    """Structured Story × Emotion beat outline inside DirectorDocument.arc_beats."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=96)
+    time_window: str = Field(max_length=32)
+    story_role: Literal["hook", "setup", "tension", "turn", "breath", "climax", "payoff", "outro"]
+    causal_shift: str | None = Field(
+        default=None,
+        max_length=180,
+        exclude_if=lambda v: v is None,
+        description="Optional one-line causal state transition (StoryEngine: what state/belief shifts because of what concrete trigger or visual proof—'but / therefore', never 'and then').",
+    )
+    arousal: int = Field(ge=1, le=10)
+    valence: float = Field(ge=-1.0, le=1.0, allow_inf_nan=False)
+    sound_role: Literal["pure_voice", "vocal_pocket", "build", "climax", "vacuum", "ambient"] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+    )
+    breath_s: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=5.0,
+        allow_inf_nan=False,
+        exclude_if=lambda v: v is None,
+    )
+
+    @field_validator("arousal", mode="before")
+    @classmethod
+    def _coerce_arousal(cls, value: Any) -> Any:
+        return _clamp_arousal_int(value)
+
+    @field_validator("valence", mode="before")
+    @classmethod
+    def _coerce_valence(cls, value: Any) -> Any:
+        val = _clamp_valence_float(value)
+        return 0.0 if val is None else val
+
+
 class DirectorDocument(BaseModel):
     """可在工作台展开的编导稿或风格帧构想。"""
 
@@ -1795,6 +1877,12 @@ class DirectorDocument(BaseModel):
             "幕间声画交接与过渡（硬切、声音抢拍/拖尾半拍、弹性进出、拉帘或亮度溶图，跨人脸避免半透明重影叠化）、"
             "以及原句与声音呼吸（纯人声留白、拟音或配乐进退）。意译与导演说明不入片。"
         ),
+    )
+    arc_beats: list[DirectorBeatOutline] | None = Field(
+        default=None,
+        max_length=16,
+        exclude_if=lambda v: v is None,
+        description="可选：结构化 Story × Emotion 节拍蓝图（供 0ms 情绪弧线预检与 LiveBench Planned 基准曲线使用）。",
     )
 
 
@@ -2354,12 +2442,26 @@ class SceneMaterialPlan(BaseModel):
         exclude_if=lambda v: v is None,
         description="Optional narrative role of this beat in the Story x Emotion arc.",
     )
+    causal_shift: str | None = Field(
+        default=None,
+        max_length=200,
+        exclude_if=lambda v: v is None,
+        description="Optional causal state transition this beat delivers ('old state/question -> concrete cause/proof -> new state').",
+    )
     emotion_energy: int | None = Field(
         default=None,
         ge=1,
         le=10,
         exclude_if=lambda v: v is None,
         description="Optional target emotional intensity (1=deep stillness, 10=peak climax) for LiveBench & audio-visual pacing alignment.",
+    )
+    emotion_valence: float | None = Field(
+        default=None,
+        ge=-1.0,
+        le=1.0,
+        allow_inf_nan=False,
+        exclude_if=lambda v: v is None,
+        description="Optional target emotional valence (-1.0=dark/tense/melancholy, 0.0=neutral, +1.0=warm/uplifting/triumphant) for LiveBench affective arc.",
     )
     breath_or_vacuum_s: float | None = Field(
         default=None,
@@ -2382,6 +2484,11 @@ class SceneMaterialPlan(BaseModel):
     )
     materials: str = Field(min_length=1, max_length=960, description="Concrete on-screen visual enactment/evolution (never a frozen still-photo slideshow), visual carrier, and sound/silence role.")
     transition: str | None = Field(default=None, max_length=240, description="Inter-scene audiovisual handoff (hard cut, J/L-cut overlap, scale_pop, mask wipe, kinetic cut, or luma_fade; avoid alpha crossfades across faces).")
+
+    @field_validator("emotion_valence", mode="before")
+    @classmethod
+    def _coerce_emotion_valence(cls, value: Any) -> Any:
+        return _clamp_valence_float(value)
 
 
 class DirectorLedger(BaseModel):
@@ -2934,6 +3041,10 @@ class VideoPayload(BaseModel):
     # Actual execution media, never back-written into the immutable version.
     speech_media: dict[str, dict[str, Any]] = {}
     narration_policy: dict[str, Any] | None = None
+    affective_telemetry: dict[str, Any] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+    )
 
 
 # Internal types are node artifacts, not user-facing products. Every read path

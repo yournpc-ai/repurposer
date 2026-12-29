@@ -13,7 +13,7 @@
   1. 真圆形图标按钮（如输入框右下角发送箭头 `h-9 w-9 rounded-full`）；
   2. 状态徽章 / 红点（通知角标）；
   3. home composer 钉底后的**单行探索条**（stadium / 半高圆角；展开的 composer 为 16px surface 圆角）——stadium 只属于真单行盒，dock 输入组全形态恒 `rounded-xl`；
-  4. home 配方货架的**一级 family pill 轨**（stadium pills 坐在 `bg-muted` 轨槽上：active = `bg-foreground` 深底 pill，inactive = 透明文字态 + `hover:bg-accent`）。
+  4. `/discover` 画廊的**一级 family pill 轨**（stadium pills 坐在 `bg-muted` 轨槽上：active = `bg-foreground` 深底 pill，inactive = 透明文字态 + `hover:bg-accent`）。
 - 元数据标签使用现有 Clean Badge。
 - **控件三档**：sm / md / lg = `h-9` 36px / `h-11` 44px / `h-12.5` 50px；icon 按钮对应 `size-9` / `size-11` / `size-12.5`。同排控件用同档并保持中心线对齐；composer 底排用 sm（`h-9`），圆钮 / cost-confirm pill / send 同高，glyph 统一 `size-4.5`。**尺寸只用标准 spacing utilities**，不用自定义 `h-control-*`：CVA 默认档必须能被 `className` 经 `tailwind-merge` 正确覆盖，避免同卡左右按钮或局部紧凑覆盖失效。
 - pill / 下拉触发器**文字不加粗**（禁 `font-medium`），保持轻量。
@@ -77,7 +77,7 @@ Home 示例预填可编辑的普通语言。旧配方卡和货架布局保留在
 
 - **质感配方**：16px surface 圆角（`rounded-surface`）+ 内部空气（`p-5`、输入区 `h-24`）+ **耳语级中控区**——底排控件一律 `variant="ghost"` 纯文字 + 小图标，send 是唯一深色实心锚点。**填充灰（`bg-muted`/`bg-inset`）只给内容容器（inset 块、信息 pill、badge），永不给操作按钮**。
 - Composer 保留 MentionEditor 的输入、附件、发送和键盘行为，控件使用当前 Clean 组件。
-- 三带：① 顶 = 资产 chips（视频缩略+时长 / 音频波形+时长 / 文档 icon+格式；page count 走 pdf.js 不上 chip；上传中 spinner+%；× 删且删资产）② 中 = `MentionEditor` 带 ③ 底 = 控制行。
+- 三带：① 顶 = 附件带（参考样片/模板卡片 `ReferenceDemoCard` + 资产 chips `AssetChips`：视频缩略+时长 / 音频波形+时长 / 文档 icon+格式；page count 走 pdf.js 不上 chip；上传中 spinner+%；× 删且删资产）② 中 = `MentionEditor` 带 ③ 底 = 纯控制行（无参考片胶囊挤压）。
 - **Skill chip = 行内绿色斜杠族**：与 @ mention 一样插在 caret / 首条预填内容内的 `contenteditable=false` 节点，显示 `/名称` 并使用 `text-success` + `bg-success-subtle` 淡绿底；@ 保持中性色且必须有可见填充阶——普通 `bg-card` 输入面用 `bg-muted`，muted dock 浮层内反转为 `bg-card`，不得与宿主同色。Skill 不得另起输入框外行。结构化 reference 仍由 `selectedSkill` 承载，chip 节点不序列化进 prompt 或 mentions；picker 保持中性，绿色只属于输入框内已选 Skill 与已发送消息中的同一 chip。mention 与 Skill 都不带 ×，Backspace / Delete / 选区删除、发送消费与 Stop 恢复都同步同一绑定，跨形态不 remount。
 - **Entity 钮**（底排左）：`Assets`（Plus 图标）= **扁平图标钮**（`variant="ghost"`，32px 席位与 10px 圆角，悬停显示底色和功能 Tooltip；实现 = 共享叶子 `components/composer/ComposerPanelButton`），**完全无状态**——无计数、无 Auto/人名 value 文本，选中态只在各自弹窗面板里读（钉底条同样无文件计数）；暂存文件的可见性 = 既有 chips 带。`Persona` 钮隐藏（`SHOW_PERSONA` 旗标留座，随定位/memory 运营端迭代回归）。
 - **glyph 左缘对齐律**：左钮组带 `-ml-[9px]`——18px glyph 居中于 36px 钮内（左偏 9px），负边距让首个 glyph 左缘与编辑器文字左缘像素级对齐（hover 底色向左溢出属正常；测量锚 = `data-tour="composer-assets"` 的扩态钮，钉底条隐藏 attach 钮会污染测量）。dock 的 12px rail 对应 `ml-[3px]`/`mr-[3px]`——同一法律两个取值。
@@ -98,7 +98,7 @@ Home 示例预填可编辑的普通语言。旧配方卡和货架布局保留在
 - **右发丝线与同底分层**：`Sidebar` 保留 primitive 的 `border-r` 并显式发 `border-sidebar-border`（Tailwind v4 默认 border 色 = currentColor，必须显式 token）。`--sidebar == --background`，不为导航区永久另起底色；层级由选中/hover 的 `sidebar-accent`、留白、内容表面与发丝线共同承担。
 - 结构：
   - **Header**：只在展开形态渲染（PC 展开 + 移动 off-canvas）= logo lockup + 尾部 collapse 钮（全端，无 `md:hidden`）。无 "Invite members" 入口——无明确产品决策不得复活。
-  - **Content**：扁平导航（无组标题）：Home、My projects（`/projects`）。Personas（`/personas`）入口隐藏（路由存活，随定位/memory 运营端迭代回归；composer 的 Persona 钮同批隐藏）。项目网格住 `/projects`，不在 home（home = composer + 配方货架）。
+  - **Content**：扁平导航（无组标题）：`首页`（`/home`）、`发现`（`/discover`）、`资产库`（`/assets`），桌面端另含 `创作者运营`（`/ops`）。Personas（`/personas`）入口隐藏（路由存活，随定位/memory 运营端迭代回归；composer 的 Persona 钮同批隐藏）。`/home` 专注单屏创作台（问候语 + 4 卡精选叠扇 + Composer + 直达 `/discover` 入口），全屏样片与模板画廊独立驻留 `/discover`。
   - **Footer**：用户头像开 **account console**——`Popover`，永不 `DropdownMenu`（它承载内联控件）：身份头（avatar + name + email）→ inset **账户块——当前只放可点击 Credits 余额入口**（`formatCredits`，点击 `openSettings("credits")`；settings 永不混进账户块；订阅未开放时不出现 Subscription / Free plan / Upgrade）→ **偏好**行（标签行 + 尾部控件——主题与语言使用 affectUI Classic Segmented Control，与个人偏好共享选项和账户数据。Settings 行打开共享 `SettingsDialog`。弹窗内使用 affectUI AppShell 的 Flat 布局，宽度上限 69rem。桌面使用可调宽度的分组侧栏；仅在窄屏提供侧栏开关，用抽屉切换分区。设置标题为静态文本，弹窗由右上角关闭。个人资料与偏好分开，偏好页包含语言、外观与助手确认选项；渠道、点数、通知及账户安全各有入口。正文按官方 Profile 与 Preferences 的 760px 内容列和分组表单行呈现。余额入口与 Checkout 回调直达点数；渠道 OAuth 回调直达渠道。）→ 帮助区（replay tour——sessionStorage flag + `repurposer:replay-tour` 事件双通道送达，HomeComposer 消费先到者）→ logout。
   - **展开态 footer 行解剖**：`[avatar + name 单行]`——**一个容器持有 hover/open 填充**；trigger = **PopoverTrigger 原生 button 直挂类名**（不经 Button 组件——ghost variant 自带的 hover/aria-expanded 填充会与容器底色打架）；折叠 = 仅头像圆（+ tooltip，trigger 自带 `group-data-[state=collapsed]:hover:bg-sidebar-accent`）。订阅未开放时不显示升级 pill 或 pricing 链接。
 - **无全局 AppHeader（ADR-046，适用 md+）**：studio 桌面端无常驻顶栏——工具件住 account console（theme / language），**通知铃 = 内容区右上角唯一浮动 chrome chip**（圆角方块 chip + 未读点；右上角槽位全站保留——页面级控件永不占那个角）。**Home 余额例外 = 复用项目页同一个 `CreditsPill`，以裸件放在铃左侧**，点击打开其余额/充值/最近记录 popover；它不是第二个 chip，不新增余额组件或第二数据链。移动 Home 把同一裸件收进 MobileHeader 右侧组，≤400px 隐藏品牌文字以保住控件不溢出。**移动端（<md）例外 = MobileHeader**：玻璃（dock-surface + 发丝线，无 shadow——钉顶常驻 chrome 与 results dock 的停泊玻璃同种，overlay-surface 的浮层投影在通栏顶栏上是错误物种）sticky 顶栏全收编——左品牌锁up（点击回 /home），右 Projects / 铃（bare 无自带玻璃）/ 头像（同一个 AccountConsole popover）；两条导航条目不配底部 tab 栏，浮动触发器与浮动铃在 <md 双撤，侧栏抽屉不再可达。header 走 stacked 落位（SidebarInset 的首个 in-flow 子级），window-scroll 页内容自然从玻璃下滑过；**home 是唯一刻意例外**——scrollport 用 `-mt-14` 上探到玻璃下（根仍 `h-svh`），让 hero/卡片滚动时磨砂透影 read 出来，其钉顶 tabs 栏在 <md 读 `top-14` 补偿。项目页通过 App Shell 顶栏呈现项目名称、面包屑和工作台开关。手机上的工作台使用全屏面板。
@@ -109,8 +109,8 @@ Home 示例预填可编辑的普通语言。旧配方卡和货架布局保留在
 ## 8. 页面布局
 
 - 页面主体放 `SidebarInset` 内；禁自带 `min-h-screen w-full` 覆盖侧栏结构。
-- **`_app` 下页面用 `flex-1` 填满视口，永不 `min-h-svh` / `min-h-screen`**：`SidebarInset` 是 `min-h-svh` flex 列（无全局 header，ADR-046），`flex-1` 让页面贴着它；更高内容滚动窗口。**例外——home 是固定 app-shell 面**：根 `h-svh` 永不滚动；**一个内部 scrollport**（`no-scrollbar`）容纳一切——hero 舞台（纯 in-flow 随滚动离场）、composer（滚动坍缩 morph + 滚出后 fixed 钉底 stadium 条，§6 钉底律）与 gallery。未来任何固定面页面同形：根 `h-svh` + 恰好一个内部 scrollport。（落地页 `/` 在 `_app` 外——它的 `min-h-svh` 合法。）
-- 配方货架（两级 tab + 横滑货架）= **in-flow**，在 hero 簇之下自然排布；tabs 轨 `sticky top-0` 吸顶（顶部无其他占位，零测量），钉底 composer 与货架共存视口两端。
+- **`_app` 下页面用 `flex-1` 填满视口，永不 `min-h-svh` / `min-h-screen`**：`SidebarInset` 是 `min-h-svh` flex 列（无全局 header，ADR-046），`flex-1` 让页面贴着它。**`/home` 为锁死一屏的极简创作舞台**：根 `h-full` 内部居中排布问候语、4 卡旗舰叠扇 `HomeHeroDeck`、`HomeComposer` 与底部轻入口（无下方画廊干扰）。（落地页 `/` 在 `_app` 外——它的 `min-h-svh` 合法。）
+- **`/discover` 独立全屏画廊**：5-Tab 扁平分类栏 `sticky top-0` 吸顶（毛玻璃底色贴合 `--panel`），下方铺满自适应等高满宽 Justified Bento（零横向滚动与切边）；点击任意样片携带 `prefillDemo` 无刷新跳回 `/home` 顶部附件区预填。
 - **输入框独立层律**：输入组永远是独立层，永不与消息流融合——question / 确认 pill 作为自有磨砂层浮在它上方（同一 dock-surface 族）。
 - 工作手记直播时展开，Steps 固定在最后一条活跃工具行上方。最终回复首帧触发 460ms 整块收折。回复内 Worked 行的上下间距在桌面端各为 12px，手机端各为 6px，保留整行触摸区域。复制与评价操作栏的上下间距为其两倍，分别为 24px 和 12px。操作栏位于对话末尾时，由它提供滚动区底部留白。
 - 提问 Dock 为选项卡预留 8px 边缘，问题标题、页码、自由输入和底部操作保持可见，仅选项列表纵向滚动。
@@ -136,16 +136,24 @@ FlowView、ResultsCanvas 和多 Output 画廊的视觉规则已随默认入口�
 
 聊天里的 `OutputDeliveryCard` 展示真实封面，保留视频比例与竖屏高度上限，片名与时长各出现一次，封面无浮动操作按钮或外部框选。桌面点击封面直接打开右侧唯一作品舞台并自动起播（`autoPlay: true`，持久化到 `sessionStorage` 前自动剥离），移动端在正文内联播放。成片点评链接 `#workbench:output/<id>?t=14` 与草稿点评链接 `#workbench:version/<vid>?t=14` 均在同一作品 Tab（`movie:<composition_id>`）内定位并自动起播。
 
-**LiveBench v2 两态审片工作台（`MovieArtifactView`）**：按版本无缝切换 `Mp4MovieStage` 与 `LiveDraftMovieStage`（以 `artifact.key` 稳定挂载，AI 改版不重挂载、不打断展开态），仅在查看旧成片时提示「有更新草稿」并提供「切到实时草稿」原位切换，实时预览失败保留重试入口，下载与公开分享绑定同版成片。
-- **默认收起态（纯净看片）**：画面全宽展示；播控栏（`MediaTransportBar`）精简为播放/暂停、可点击引用的时间戳、带切点刻度的进度条、展开文稿与节奏详情钮（`Layers`）、静音（MP4 与 Live Draft 四总线 `FourBusWebAudio.setMuted` 对称）与单一「框选」钮（`Scan`；已合并旧 `Crosshair` 双按钮，支持在视频上直接单击定锚或拖拽拉框，四角取景器 + 暗遮罩 + 单元素聚光掏空）。
-- **展开态（纯 AffectUI 单色美学 + 横竖屏零浪费贴合 + 三层导演协同总谱）**：桌面端 `420ms`（`--aui-ease`）联动推宽右侧工作台并自动收起左侧边栏，收起时自动还原（遵守 `prefers-reduced-motion`）。**无论 9:16 竖屏、16:9 横屏还是 1:1/4:5，桌面展开态保持统一「左上视频 + 右上文稿 + 中缝 40px 播控协同总线 + 底部三层导演总谱」骨架，同时横竖屏分别紧贴画幅零浪费**：
-  - **左上主舞台（`flex-1`）**：横屏（`16:9`）按画面真实高度收紧上区、消除上下黑边；竖屏（`9:16` / `4:5`）左栏宽度紧贴 `(upperHeight - 24) * aspect + 28`、消除左右宽黑边并把宽幅还给右侧 `文稿`；展开/收起时 `<video>`/`<iframe>` 零重载且自动收起冗余独立播控条；
-  - **右上无框通栏提词文稿列**：采用 Opus Clip 风格**无套娃卡片连续整段排布（不分幕、无碎片标题框、仅底部 `.wb-script-scroll` 渐隐）**，紧密行距（`leading-5 py-0.5`）+ 单 GPU 滑动词 Tab 胶囊（`.wb-word-tab-pill`，零回流零闪烁）；悬停任意字词时底部总谱同步透视高亮该拍对应区间（`.wb-word-sync-veil`），纯视觉无口播片自动隐藏；
-  - **中缝全宽统一 Studio 播控与实时协同中枢（`40px`，`data-slot="studio-transport-spine"`）**：与下方三层轨道共用 `w-10 + gap-3` 左缘栅格（播放键与 `动效/画面/声景` 轨名左齐平、时间码与 `0:00` 刻度尺像素级对齐）；左侧集「播放/暂停 + 可点击引用时间码 `00:37.4 / 0:55` + 实时协同读数（当前分场 · 生效动效名 · 留白/拟音/乐段）」，右侧集「编排数 / 拟音数 / BPM + 纯单色四分轨 DAW 推子 + 收起详情 + 静音 + 框选」；
-  - **下方全宽纯 AffectUI 单色三层导演协同总谱（`CinemaMasteringDeck.tsx`，100% 原生 AffectUI 阶梯 `--inset` / `--background` / `--card` / `--muted` / `--border-*` / `--foreground` / `--aui-primary`，零自定义彩色轨道、零空字幕灰框，全舞台仅真实视频与抽帧带自然彩色）**：顶部 11px Inter `tabular-nums` 刻度尺与节拍点 → **① `动效`（可读视觉编排层）**：仅呈现真实叠层 `ProgramObject` / 叠图 / 调色（不把主视频底镜误标为切入镜头），以 AffectUI 单色胶囊（`.wb-craft-cue`）直出人话名称与关键帧微棱点（单击跳播入场帧、双击直弹该对象批注框）→ **② `画面`（多帧电影接触表）**：由 `videoFrameSampler.ts`（最高 24 帧连续抽帧）在宽镜头内自动平铺 2–5 帧真实画面 + `2px` 切缝 + 转场微标 + 10px 幕号角标（不与上方动效胶囊重复标题）→ `1px` 分界线 → **③ `声景`（统一单色声音与情绪总谱）**：过滤原始 `act_N` 工程编号，将人声气口镜像细波纹、配乐情绪弧线与有意义乐段名、0ms `留白` 斜纹真空窗与拟音瞬态落点针融于一图，与最右侧 26 段纯单色立体声 `dB` 电平柱（仅真实削波峰值亮一格 `--aui-danger`）及 1px `--aui-primary` 激光播放针垂直对穿。悬停 `动效` / `画面` / `声景` 分别弹出对应维度的 **AI 剪辑思路浮卡**（呈现动效工艺与视觉说明、镜头意图与转场、0ms 真空留白与 4-Stem 分轨编排解读）。
-  - **移动端**：上方紧凑节奏带 + 下方文稿抽屉（支持「划句」两步点选与长按起选）。
-- **统一浮层批注框与双向导演标记栈（`RegionNotePopover` & `DirectorPinOverlay`）**：画面点选/框选、文稿拖选词句（点词采用半开区间 `findActiveWordIndex` + 词内 `+5ms` 定位防错位，已移除行内场景标签与段落批注钮）、节奏带横拖选段与双击分场共用同一套 Portal 到 `document.body` 的防裁切浮层批注框——内嵌 0 积分语音口述麦克风（`VoiceDictationControl`，Esc 优先取消录音 `.ui-vr-pill`）、时间段 `▶` 试播、回车攒入 Composer（支持多处叠加）与 `⌘↵` 直发，并静默打包结构化多模态快照（`[time=... | scene=... | music=... | energy=...]`）至 `mention.quote`。已攒入 Composer 的本片批注通过 `WorkbenchContext.composerDraft` 实时双向同步为编号单色硬件标记（`① ② ③`），同步落位到视频画面空间框、逐字文稿行内、全片导览微轨与主时间轨；仅在有待改标记时在底部显出紧凑标记托盘（点标记跳播聚焦、`×` 原位移除对应 Composer 芯片、一键「交给 Rookie 修改」直发）。
-- **零卸载瞬切 A/B 对比上一版（Hold-to-Compare & Split-Screen Wipe）**：当同一作品存在更早版本的已导出成片 MP4 时，监看器顶栏自动浮现紧凑单色胶囊（单版本时 0px 隐藏）：按住「按住对比 vN」钮或键盘 `B` 键（自动避让输入框、编辑器、IME 与弹窗）即时将画面与音频同毫秒锁步切至上一版预加载 `<video>`（主 `<video>` 零卸载、松手瞬回）；点右侧「分屏」切换可拖动的垂直单色卷帘对比滑杆（支持鼠标/触控/方向键与 Esc 退出，开启框选自动退出防冲突）。
+**LiveBench v2 两态审片工作台（`MovieArtifactView`）**：按版本无缝切换 `Mp4MovieStage` 与 `LiveDraftMovieStage`（以 `artifact.key` 稳定挂载，AI 改版不重挂载、不打断展开态），仅在查看旧成片时提示「有更新草稿」并提供「切到实时草稿」原位切换，实时预览失败保留重试入口，下载与公开分享绑定同版成片。顶栏收敛为纯净交付动作组 **`存为模板 | 下载 分享 | 发往社媒`**（已将旧 `Compare` 按钮移出顶栏，存在更早版本已导出成片时仅静默保留键盘按住 `B` 键同毫秒瞬切对比，保持交付区克制无杂音）。
+- **Studio 三层色彩边界契约（Chrome vs Cinema Bipolar LUT vs Film Truth）**：
+  1. **Layer 1 · Studio 主操作台与 LiveBench 下区主控台（Chrome）**：100% 原生 AffectUI Clean 单色阶梯 + 唯一暖香槟金 `--warning`，严格遵守全站零 `ring-*`、零临时 alpha（禁 `bg-muted/50` 等）、零彩虹多色轨道；
+  2. **Layer 2 · 情绪蓝图双极电影 LUT（Cinema Bipolar LUT）**：**严格限定**仅用于编导稿 Tab 的 `DirectorAffectiveBlueprint` 与 LiveBench 右侧 `情绪蓝图` 独立视图——表达 RAM-4 效价极性时统一使用电影级冷暖双极谱：**冷钢岩蓝（Dark `#4F8FA6` / Light `#2E6A80`）↔ 静默锡银 ↔ 暖香槟金（`--warning`）**，严禁红绿股票涨跌色与高饱和荧光紫；
+  3. **Layer 3 · 影片物理真相色（Film Truth）**：仅限真实画面与物理采样色彩——视频主舞台、60 帧真实 `MovieBarcode` 色环、24–44 帧电影接触表与 `CuratedLook` 3×6px 真实胶片色点。
+- **默认收起态（纯净看片）**：画面全宽展示；「拖拽框选 · 指哪改哪」提示条收入视频画框内底部默认展示、hover 进画面平滑滑出避让；播控栏（`MediaTransportBar`）精简为播放/暂停、可点击引用的时间戳、带切点刻度的进度条、展开文稿与节奏详情钮（`Layers`）、静音（MP4 与 Live Draft 四总线 `FourBusWebAudio.setMuted` 对称）与单一「框选」钮（`Scan`；支持单击定锚或拖拽拉框，四角取景器 + 暗遮罩 + 单元素聚光掏空）。
+- **展开态（双平面导演总谱 Dual-Plane Director's Score × D3 情绪蓝图）**：桌面端 `420ms`（`--aui-ease`）联动推宽右侧工作台并自动收起左侧边栏，收起时自动还原（遵守 `prefers-reduced-motion`）。横竖屏均紧贴画幅零浪费：
+  - **左上主舞台（`flex-1`）**：底栏压缩释放更大监看面积；横屏（`16:9`）按画面真实高度收紧上区、消除上下黑边；竖屏（`9:16` / `4:5`）左栏宽度紧贴 `(upperHeight - 24) * aspect + 28` 并将宽幅还给右侧语义栏；展开/收起时 `<video>`/`<iframe>` 零重载；
+  - **右上语义平面（`文稿 | 情绪蓝图` 分段切换，无口播片 `节拍 | 情绪蓝图`）**：
+    - `文稿` / `节拍` 视图：顶部常驻与下区播控脊完成信息去重的 `LiveChoreographyLens` 实时编排镜（仅展示故事角色、完整无截断导演思路与 **Visual Look 色板锚点 3×6px 真实胶片色点**，清除冗余整幕按钮与重复能量数值）；下方承接置于固定留白外框（`pt-3 pb-4`、取消底部硬渐隐遮罩、活动词恒保持于滚动舒适区居中跟随）内的 Opus Clip 连续无框提词文稿（`**关键词**` 高亮、`0ms` 可点击留白呼吸符、静默 4px 协同锚点、单 GPU 暖金滑动词 Tab 胶囊 `.wb-word-tab-pill` 零闪烁；无口播片切换为可收折 `VisualBeatSheetPanel` 视觉节拍表）；
+    - `情绪蓝图` 视图（遵循 Layer 2 双极电影 LUT + Layer 3 `MovieBarcode`）：组合 **360° 电影 DNA 星盘**与 **Russell 2D 相空间 + `d3-contour` 密度等高线**，清晰呈现规划轨迹、L1 实测轨迹与 2D 偏差矢量，点击幕点或偏差矢量直接弹出统一批注框回流 Chat；编导稿 Tab 同步在 `<StyleFrames surface="document" />` 正下方嵌入同源可收折 **`DirectorAffectiveBlueprint`**（点击幕号定位编导稿对应正文）；
+  - **下层全宽纯 AffectUI 单色宏观地平线（`CinemaMasteringDeck.tsx`，严守 Layer 1 单色 + `--warning` 契约）**：
+    - **36px 极简 Studio 播控脊（`data-slot="studio-transport-spine"`）**：左齐播放/暂停 + 可点击引用时间码 + 实时情绪张力与阶段，右齐实时 `故事 · 动效 · 配乐 · 人声` 4 信号百分比读数 + 收起详情 / 静音 / 框选；
+    - **Band 1 · 全高 5 信号 `MonotoneX` 情绪地平线**：按实测真像素 `railWidth × horizonHeight` 建立 1:1 坐标系绘制无畸变 45° 斜纹「意图 vs 实测」差值带，以幕中心点经 `MonotoneX` 平滑插值生成连续 2D 预期曲线且与实测数据严格隔离（旧片缺规划时零伪造计划线），0 轴落精密 `0ms` 真空缺口与音效瞬态尖针，叠加 1D 弹性防碰撞结构锚点；
+    - **Band 2 · 上沿同步星座图 + 精装真彩接触表 + 右侧 3 柱 16 段实时声场台**：胶片上沿以单色 `◆` / `○` / `▏` 星座点标示咬合瞬间，下方平铺 24–44 帧真实画面接触表（2px 切缝与暖金微描边），右侧承接 `人声` / `配乐` / `音效` 3 柱 16 段 25fps 实时微刻度声场台。
+  - **移动端**：上方紧凑地平线 + 单行紧凑 `LiveChoreographyLens` + 下方文稿抽屉（支持「划句」两步点选与长按起选）。
+- **统一浮层批注框与双向导演标记栈（`RegionNotePopover` & `DirectorPinOverlay`）**：画面点选/框选、文稿拖选词句（点词采用半开区间 `findActiveWordIndex` + 词内 `+5ms` 定位防错位）、点击蓝图幕点/偏差矢量/声场柱与节奏带横拖选段共用同一套 Portal 到 `document.body` 的防裁切浮层批注框（三行齐边对齐、回车攒入 Composer 支持多处叠加、`⌘↵` 直发，静默打包多模态与 2D 情绪偏差快照至 `mention.quote`），并与 `WorkbenchContext.composerDraft` 实时双向同步为编号单色硬件标记（`① ② ③`）。
+- **静默键盘瞬切 A/B 对比（Hold `B` to Compare）**：当同一作品存在更早版本的已导出成片 MP4 时，不占顶栏按钮槽位，而是支持按住键盘 **`B`** 键（自动避让输入框、编辑器、IME 与弹窗）即时将画面与音频同毫秒锁步切至上一版预加载 `<video>`（主 `<video>` 零卸载、松手瞬回）。
 - **渐进式 Spotlight Tour（`Tour`）**：首次进视频触发 3 步引导（`框选` → `展开文稿与节奏详情` → `存为模板`）；首次展开详情触发 2 步引导（`逐字文稿` → `故事 × 情绪带`，纯视觉片自动仅展示节奏带），经 `tourVersionOf` 按文案哈希自动控版。
 - **一键存为模板（`PublishTemplateDialog.tsx`）**：播放器顶栏按关联状态切换「存为模板 / 覆盖发布模板」，弹窗严格采用 AffectUI Clean `Dialog`（`width={520}` + 原生 `footer` 槽位）、原生 `TextField` / `TextArea` / 全宽 `SegmentedControl fullWidth` / `Checkbox` / `Select`，按中英文标题自动预填对应名称框，并将时长同步槽与 Slug 收拢进可折叠高级区，遵守单色语义 token 规范。
 

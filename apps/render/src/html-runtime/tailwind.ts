@@ -4,7 +4,8 @@
  * Compiles only the utility classes referenced in the composition's HTML
  * program sources, injecting the project's global theme tokens (--color-bg,
  * --color-surface, --color-ink, --color-muted, --color-accent,
- * --color-accent-secondary, --color-line, --font-display, --font-sans) so
+ * --color-accent-secondary, --color-tone-cool, --color-tone-warm,
+ * --color-line, --font-display, --font-sans) so
  * changing global theme tokens restyles every HTML scene consistently without
  * rewriting code. Zero network requests; 100% deterministic offline & live.
  */
@@ -27,6 +28,8 @@ export type TailwindThemeTokens = {
   line: string;
   accent: string;
   accentSecondary: string;
+  toneCool: string;
+  toneWarm: string;
   fontDisplay: string;
   fontSans: string;
 };
@@ -39,6 +42,8 @@ const DEFAULT_TOKENS: TailwindThemeTokens = {
   line: "#2A2A32",
   accent: "#FF5A36",
   accentSecondary: "#38BDF8",
+  toneCool: "#5D9BB2",
+  toneWarm: "#E8B968",
   fontDisplay: "Inter, 'Noto Sans SC', sans-serif",
   fontSans: "Inter, 'Noto Sans SC', sans-serif",
 };
@@ -63,6 +68,8 @@ export function resolveThemeTokens(spec?: Pick<VideoSpec, "background" | "style"
     line: st?.line_color ?? DEFAULT_TOKENS.line,
     accent: st?.accent ?? DEFAULT_TOKENS.accent,
     accentSecondary: st?.accent_secondary ?? DEFAULT_TOKENS.accentSecondary,
+    toneCool: st?.tone_cool ?? DEFAULT_TOKENS.toneCool,
+    toneWarm: st?.tone_warm ?? DEFAULT_TOKENS.toneWarm,
     fontDisplay: safeFontToken(primaryFont, DEFAULT_TOKENS.fontDisplay),
     fontSans: safeFontToken(secondaryFont, DEFAULT_TOKENS.fontSans),
   };
@@ -85,6 +92,8 @@ async function getCompiler(tokens: TailwindThemeTokens) {
   --color-line: ${tokens.line};
   --color-accent: ${tokens.accent};
   --color-accent-secondary: ${tokens.accentSecondary};
+  --color-tone-cool: ${tokens.toneCool};
+  --color-tone-warm: ${tokens.toneWarm};
   --font-display: ${tokens.fontDisplay};
   --font-sans: ${tokens.fontSans};
 }

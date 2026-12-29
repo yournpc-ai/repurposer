@@ -1725,6 +1725,11 @@ class ConfigureTimelineArgs(BaseModel):
         pattern=r"^#[0-9a-fA-F]{6}$",
         description="Optional hex accent color override (contrast-checked automatically against canvas/surface).",
     )
+    accent_secondary: str | None = Field(
+        default=None,
+        pattern=r"^#[0-9a-fA-F]{6}$",
+        description="Optional secondary accent hex color for visual contrast & dual-series comparisons.",
+    )
     canvas_bg: str | None = Field(
         default=None, validation_alias=AliasChoices("canvas_bg", "background"),
         pattern=r"^#[0-9a-fA-F]{6}$",
@@ -1772,7 +1777,7 @@ def _build_configure_timeline_ops(
     extra: dict[str, Any] = {}
     settings = content.settings
     look = get_visual_look(args.look_id) if args.look_id else None
-    style_fields = {"accent_color", "canvas_bg", "theme"}
+    style_fields = {"accent_color", "accent_secondary", "canvas_bg", "theme"}
     requested_style = args.model_fields_set & (style_fields | {"update_captions"})
     if requested_style == {"canvas_bg"} and args.canvas_bg == settings.background:
         requested_style.clear()
@@ -1780,6 +1785,14 @@ def _build_configure_timeline_ops(
         style = settings.style.model_dump(exclude_none=True) if settings.style else {"canvas_bg": settings.background}
         if look is not None:
             style.update(look.to_composition_style().model_dump(exclude_none=True))
+        if requested_style & {"canvas_bg", "theme"}:
+            if (
+                look is None
+                or (args.canvas_bg and args.canvas_bg.upper() != look.recipe.palette.canvas_bg.upper())
+                or (args.theme and args.theme != look.recipe.palette.theme)
+            ):
+                style.pop("surface_bg", None)
+                style.pop("ink", None)
         style.update(args.model_dump(include=style_fields, exclude_none=True))
         ops, summary = composition_style_ops(content, **style, update_captions=args.update_captions)
         extra.update(style=summary["style"], style_summary=summary)
@@ -1823,7 +1836,7 @@ class SubtitleCueInput(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(
         min_length=1,
         max_length=600,
-        description="Cue text. Use a real newline '\\n' for bilingual subtitles and **keyword** for inline highlight.",
+        description="Cue text. Use a real newline '\\n' for bilingual subtitles. Plain text is the default baseline; optional **keyword** emphasis is available sparingly when genuinely needed (not every cue).",
     )
 
     @model_validator(mode="after")
@@ -1847,7 +1860,7 @@ class SetSubtitlesArgs(BaseModel):
         description=(
             "Optional ordered subtitle lines aligned monotonically across dialogue clips' measured word axes. "
             "Use a real newline '\\n' for bilingual subtitles (line 1 = spoken language matching audio, line 2 = translation). "
-            "Wrap key words in **double asterisks** to highlight them in highlight_color. "
+            "Keep most cues clean unhighlighted text by default; optional **double asterisks** highlight a word in highlight_color only for high-energy formats or 1–2 rare emotional turning points (never on every line). "
             "Omit to auto-chunk from the word axis (or to update style/render_mode in place when subtitles already exist)."
         ),
     )
@@ -1907,7 +1920,7 @@ class SetSubtitlesArgs(BaseModel):
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Primary subtitle fill hex color.")
     highlight_color: str | None = Field(
         default=None, pattern=r"^#[0-9a-fA-F]{6}$",
-        description="Highlight hex color for **keyword** inline emphasis and karaoke active words.",
+        description="Optional accent hex color used only when a cue explicitly contains **keyword** emphasis or karaoke is enabled.",
     )
     karaoke: bool | None = Field(
         default=None,
@@ -1919,11 +1932,11 @@ class SetSubtitlesArgs(BaseModel):
     text_transform: Literal["none", "uppercase"] | None = None
     secondary_line_scale: float | None = Field(
         default=None, ge=0.4, le=1.0, allow_inf_nan=False,
-        description="Scale factor for line 2+ in bilingual subtitles (e.g. 0.72).",
+        description="Scale factor for line 2+ in bilingual subtitles (default 0.90; use 0.92–1.0 for near-equal visual size).",
     )
     secondary_line_opacity: float | None = Field(
         default=None, ge=0.2, le=1.0, allow_inf_nan=False,
-        description="Opacity multiplier for line 2+ in bilingual subtitles (e.g. 0.85).",
+        description="Opacity multiplier for line 2+ in bilingual subtitles (default 1.0 so both languages match in color without graying).",
     )
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Backplate fill hex color.")
     clear_background: bool = Field(default=False, description="Set true to remove the subtitle backplate.")
@@ -2271,7 +2284,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_subtitles",
-        "Set, restyle, or clear the whole-film structured SubtitleTrack in one atomic call. Automatically aligns single-language or bilingual ('EN\\n中文') lines across ALL dialogue clips' measured word axes with uniform font_size, symmetric safe-zone framing, fit-content frosted glass/clean backplate, **keyword** inline highlight, and optional karaoke. Set render_mode='program' to expose ctx.subtitles to ProgramObject scenes for custom kinetic/3D subtitles.",
+        "Set, restyle, or clear the whole-film structured SubtitleTrack in one atomic call. Automatically aligns single-language or bilingual ('EN\\n中文') lines across ALL dialogue clips' measured word axes with uniform font_size, symmetric safe-zone framing, fit-content frosted glass/clean backplate, optional sparse **keyword** emphasis, and optional karaoke. Set render_mode='program' to expose ctx.subtitles to ProgramObject scenes for custom kinetic/3D subtitles.",
         SetSubtitlesArgs, "setSubtitles",
     ),
     _editor_tool(

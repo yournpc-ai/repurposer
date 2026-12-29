@@ -85,16 +85,17 @@ function computeRulerTicks(duration: number, railWidth: number): { majors: numbe
 
 function buildUpperCurvePaths(
   curve: number[],
+  svgW: number,
   baselineY: number,
   maxPeakHeight: number,
 ): { line: string; area: string; points: Point2D[]; floorPoints: Point2D[] } | null {
-  if (curve.length < 2) return null
+  if (curve.length < 2 || svgW <= 0) return null
   const points: Point2D[] = curve.map((v, i) => [
-    (i / (curve.length - 1)) * 100,
+    (i / (curve.length - 1)) * svgW,
     baselineY - clamp(v, 0, 1) * maxPeakHeight,
   ])
   const floorPoints: Point2D[] = curve.map((_, i) => [
-    (i / (curve.length - 1)) * 100,
+    (i / (curve.length - 1)) * svgW,
     baselineY,
   ])
   const line = monotoneXPath(points)
@@ -325,6 +326,10 @@ export function RhythmXRayStrip({
   const [horizonHeight, setHorizonHeight] = useState(88)
   const [hoverSeconds, setHoverSeconds] = useState<number | null>(null)
   const [hoverX, setHoverX] = useState<number>(0)
+  const [snappedTarget, setSnappedTarget] = useState<{
+    atSeconds: number
+    kind: "anchor" | "scene" | "node" | "sfx"
+  } | null>(null)
   const [isDragging, setIsDragging] = useState(false)
 
   const stripRef = useRef<HTMLElement>(null)
@@ -343,8 +348,10 @@ export function RhythmXRayStrip({
     const hEl = horizonRef.current
     if (!el && !hEl) return
     const sync = () => {
-      if (el && el.clientWidth > 0) setRailWidth(el.clientWidth)
-      if (hEl && hEl.clientHeight > 0) setHorizonHeight(hEl.clientHeight)
+      const nextW = hEl?.clientWidth || el?.clientWidth || 0
+      const nextH = hEl?.clientHeight || 0
+      if (nextW > 0) setRailWidth((prev) => (prev === nextW ? prev : nextW))
+      if (nextH > 0) setHorizonHeight((prev) => (prev === nextH ? prev : nextH))
     }
     sync()
     if (typeof ResizeObserver === "undefined") return
@@ -352,21 +359,22 @@ export function RhythmXRayStrip({
     if (el) ro.observe(el)
     if (hEl) ro.observe(hEl)
     return () => ro.disconnect()
-  }, [])
+  }, [loading, compact])
 
   const hasMusic = data.musicCurve.length >= 2
 
-  // Full-height Emotion Horizon geometry inside viewBox 0..100 x 0..36:
-  // Emotion Tension Mountain owns 100% of Band 1 (live Voice/Music/SFX meters live cleanly in the right Mix Dock).
-  const zeroAxisY = 35
-  const maxPeakHeight = 29
+  // Pixel-exact Emotion Horizon geometry (Problem A fix: zero aspect distortion or stretched 45° hatch!)
+  const svgW = Math.max(100, Math.round(railWidth))
+  const svgH = compact ? 36 : Math.max(48, Math.round(horizonHeight))
+  const zeroAxisY = compact ? 35 : Math.max(24, svgH - 2)
+  const maxPeakHeight = compact ? 29 : Math.max(20, Math.round(svgH * (29 / 36)))
 
-  // Upper mountain renders the 5-signal Story × Motion × Music/SFX × Voice × Vacuum Emotion Tension curve (MonotoneX).
+  // Upper mountain renders the pure measured Emotion Tension curve (MonotoneX).
   const upperCurve =
     data.energyCurve.length >= 2 ? data.energyCurve : hasMusic ? data.musicCurve : []
   const upperPaths = useMemo(
-    () => buildUpperCurvePaths(upperCurve, zeroAxisY, maxPeakHeight),
-    [upperCurve, zeroAxisY, maxPeakHeight],
+    () => buildUpperCurvePaths(upperCurve, svgW, zeroAxisY, maxPeakHeight),
+    [upperCurve, svgW, zeroAxisY, maxPeakHeight],
   )
   const alignedPlannedCurve = useMemo(
     () =>
@@ -376,8 +384,8 @@ export function RhythmXRayStrip({
     [upperCurve.length, data.plannedEnergyCurve],
   )
   const plannedPaths = useMemo(
-    () => buildUpperCurvePaths(alignedPlannedCurve, zeroAxisY, maxPeakHeight),
-    [alignedPlannedCurve, zeroAxisY, maxPeakHeight],
+    () => buildUpperCurvePaths(alignedPlannedCurve, svgW, zeroAxisY, maxPeakHeight),
+    [alignedPlannedCurve, svgW, zeroAxisY, maxPeakHeight],
   )
   const differencePaths = useMemo(() => {
     if (!upperPaths || !plannedPaths || upperPaths.points.length !== plannedPaths.points.length) {
@@ -393,15 +401,15 @@ export function RhythmXRayStrip({
   // D3 1D synchronous collision-free label placement (Peak + Flat + Prominent Vacuum) with exact curve leader dots.
   const relaxedAnchors = useMemo(() => {
     if (compact || duration <= 0 || railWidth <= 0) return []
-    const sampleYRatio = (sec: number) => {
-      if (upperCurve.length < 2) return 0.5
+    const sampleCurveY = (sec: number) => {
+      if (upperCurve.length < 2) return svgH * 0.5
       const idx = clamp(
         Math.round((sec / duration) * (upperCurve.length - 1)),
         0,
         upperCurve.length - 1,
       )
       const val = upperCurve[idx]
-      return (zeroAxisY - clamp(val, 0, 1) * maxPeakHeight) / 36
+      return zeroAxisY - clamp(val, 0, 1) * maxPeakHeight
     }
 
     type AnchorNode = {
@@ -431,8 +439,8 @@ export function RhythmXRayStrip({
         end: anchor.end,
         label,
         targetX: (anchor.atSeconds / duration) * railWidth,
-        curveY: sampleYRatio(anchor.atSeconds) * horizonHeight,
-        width: anchor.kind === "peak" ? 78 : anchor.deficit != null ? 98 : 88,
+        curveY: sampleCurveY(anchor.atSeconds),
+        width: anchor.kind === "peak" ? 84 : anchor.deficit != null ? 108 : 92,
       })
     }
 
@@ -450,13 +458,67 @@ export function RhythmXRayStrip({
         end: bestVac.end,
         label: t("workbench.timeline.anchorVacuum", { seconds: secSpan.toFixed(1) }),
         targetX: (mid / duration) * railWidth,
-        curveY: sampleYRatio(mid) * horizonHeight,
-        width: 70,
+        curveY: sampleCurveY(mid),
+        width: 78,
       })
     }
 
     return relaxLabels1D(rawNodes, 0, railWidth, 8, 36)
-  }, [compact, data.curveAnchors, data.vacuums, duration, horizonHeight, maxPeakHeight, railWidth, t, upperCurve, zeroAxisY])
+  }, [compact, data.curveAnchors, data.vacuums, duration, maxPeakHeight, railWidth, svgH, t, upperCurve, zeroAxisY])
+
+  // Magnetic snap targets: curve anchors (Peak / Deficit / Vacuum), scene cuts, SFX needles & choreography diamonds.
+  const snapTargets = useMemo(() => {
+    if (duration <= 0) return []
+    const items: Array<{ atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx"; priority: number }> = []
+    for (const node of relaxedAnchors) {
+      items.push({ atSeconds: node.atSeconds, kind: "anchor", priority: 3 })
+    }
+    for (const vw of data.vacuums) {
+      items.push({ atSeconds: vw.start, kind: "anchor", priority: 2.7 })
+      items.push({ atSeconds: vw.end, kind: "anchor", priority: 2.7 })
+    }
+    for (const sc of data.scenes.slice(1)) {
+      items.push({ atSeconds: sc.start, kind: "scene", priority: 2.4 })
+    }
+    const sfxList =
+      data.sfxHits.length > 0
+        ? data.sfxHits.map((s) => s.start)
+        : data.accentTicks.filter((tk) => tk.kind === "sfx").map((tk) => tk.atSeconds)
+    for (const at of sfxList) {
+      items.push({ atSeconds: at, kind: "sfx", priority: 2.0 })
+    }
+    for (const cn of data.choreographyNodes.filter((n) => n.kind !== "vacuum").slice(0, 64)) {
+      items.push({ atSeconds: cn.atSeconds, kind: "node", priority: 1.5 })
+    }
+    return items
+  }, [data.accentTicks, data.choreographyNodes, data.scenes, data.sfxHits, data.vacuums, duration, relaxedAnchors])
+
+  const resolveSnappedSeconds = useCallback(
+    (rawSec: number, disableSnap = false): {
+      seconds: number
+      snapped: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx" } | null
+    } => {
+      if (disableSnap || duration <= 0 || railWidth <= 0 || snapTargets.length === 0) {
+        return { seconds: rawSec, snapped: null }
+      }
+      const SNAP_RADIUS_PX = 8
+      const pxPerSec = railWidth / duration
+      let best: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx"; score: number } | null = null
+      for (const target of snapTargets) {
+        const distPx = Math.abs(target.atSeconds - rawSec) * pxPerSec
+        if (distPx <= SNAP_RADIUS_PX) {
+          // Favor curve anchors & cuts over dense micro-nodes when overlapping inside the 8px magnet zone.
+          const score = distPx - target.priority * 1.35
+          if (!best || score < best.score) {
+            best = { atSeconds: target.atSeconds, kind: target.kind, score }
+          }
+        }
+      }
+      if (!best) return { seconds: rawSec, snapped: null }
+      return { seconds: best.atSeconds, snapped: { atSeconds: best.atSeconds, kind: best.kind } }
+    },
+    [duration, railWidth, snapTargets],
+  )
 
   const ruler = useMemo(
     () => (compact ? { majors: [], step: 5 } : computeRulerTicks(duration, railWidth)),
@@ -487,8 +549,13 @@ export function RhythmXRayStrip({
   )
   const hoveredScene = telemetry.activeScene
 
-  const updateHover = (next: number | null, clientX?: number) => {
+  const updateHover = (
+    next: number | null,
+    clientX?: number,
+    snapped: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx" } | null = null,
+  ) => {
     setHoverSeconds(next)
+    setSnappedTarget(next === null ? null : snapped)
     onHoverSecondsChange?.(next)
     if (next !== null && clientX !== undefined && stripRef.current) {
       const rect = stripRef.current.getBoundingClientRect()
@@ -502,6 +569,14 @@ export function RhythmXRayStrip({
     const rect = el.getBoundingClientRect()
     if (rect.width <= 0) return 0
     return clamp(((clientX - rect.left) / rect.width) * duration, 0, duration)
+  }
+
+  const clientXForSeconds = (sec: number): number | undefined => {
+    const el = railRef.current
+    if (!el || duration <= 0) return undefined
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0) return undefined
+    return rect.left + (clamp(sec, 0, duration) / duration) * rect.width
   }
 
   const rangeViewportRect = (start: number, end: number): ViewportAnchorRect | null => {
@@ -530,7 +605,9 @@ export function RhythmXRayStrip({
     if (duration <= 0 || (event.pointerType === "mouse" && event.button !== 0)) return
     const targetEl = event.target as HTMLElement | null
     if (targetEl?.closest("[data-timeline-handle='true']")) return
-    const tSec = secondsAtClientX(event.clientX)
+    const rawSec = secondsAtClientX(event.clientX)
+    const { seconds: tSec, snapped } = resolveSnappedSeconds(rawSec, event.altKey)
+    setSnappedTarget(snapped)
     dragRef.current = {
       pointerId: event.pointerId,
       anchorSeconds: tSec,
@@ -541,9 +618,10 @@ export function RhythmXRayStrip({
   }
 
   const handleRailPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const tSec = secondsAtClientX(event.clientX)
+    const rawSec = secondsAtClientX(event.clientX)
+    const { seconds: tSec, snapped } = resolveSnappedSeconds(rawSec, event.altKey)
     if (event.pointerType === "mouse") {
-      updateHover(tSec, event.clientX)
+      updateHover(tSec, snapped ? (clientXForSeconds(tSec) ?? event.clientX) : event.clientX, snapped)
     }
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
@@ -578,7 +656,8 @@ export function RhythmXRayStrip({
     if (!drag.dragged) {
       onSeek(drag.anchorSeconds)
     } else if (!compact) {
-      const endSec = secondsAtClientX(event.clientX)
+      const rawEndSec = secondsAtClientX(event.clientX)
+      const { seconds: endSec } = resolveSnappedSeconds(rawEndSec, event.altKey)
       const a = Math.min(drag.anchorSeconds, endSec)
       const b = Math.max(drag.anchorSeconds, endSec)
       if (b - a >= MIN_RANGE_SECONDS) {
@@ -1027,14 +1106,14 @@ export function RhythmXRayStrip({
             >
               <span
                 aria-hidden="true"
-                style={{ top: `${(zeroAxisY / 36) * 100}%` }}
+                style={{ top: `${(zeroAxisY / svgH) * 100}%` }}
                 className="pointer-events-none absolute inset-x-0 h-px bg-border-strong opacity-60"
               />
               {upperPaths ? (
                 <svg
                   aria-hidden="true"
                   data-slot="emotion-energy-curve"
-                  viewBox="0 0 100 36"
+                  viewBox={`0 0 ${svgW} ${svgH}`}
                   preserveAspectRatio="none"
                   className="pointer-events-none absolute inset-0 h-full w-full text-warning"
                 >
@@ -1043,9 +1122,8 @@ export function RhythmXRayStrip({
                     d={upperPaths.line}
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="1.2"
+                    strokeWidth="1.25"
                     opacity="0.78"
-                    vectorEffect="non-scaling-stroke"
                   />
                 </svg>
               ) : null}
@@ -1155,12 +1233,12 @@ export function RhythmXRayStrip({
                 data-slot="bipolar-emotion-horizon"
                 className="wb-soundscape-well relative min-h-14 w-full flex-1 overflow-hidden rounded-md text-foreground"
               >
-                {/* MonotoneX Emotion Arc + Intent-vs-Actual Difference Horizon (diagonal hatch deficit + warm surplus) */}
+                {/* MonotoneX Emotion Arc + Intent-vs-Actual Difference Horizon (pixel-exact 45° hatch deficit + warm surplus) */}
                 {upperPaths ? (
                   <svg
                     aria-hidden="true"
                     data-slot="emotion-energy-curve"
-                    viewBox="0 0 100 36"
+                    viewBox={`0 0 ${svgW} ${svgH}`}
                     preserveAspectRatio="none"
                     className="pointer-events-none absolute inset-0 h-full w-full text-warning"
                   >
@@ -1169,8 +1247,22 @@ export function RhythmXRayStrip({
                         <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
                         <stop offset="100%" stopColor="currentColor" stopOpacity="0.01" />
                       </linearGradient>
-                      <pattern id={hatchId} width="2.2" height="2.2" patternTransform="rotate(-45)" patternUnits="userSpaceOnUse">
-                        <line x1="0" y1="0" x2="0" y2="2.2" stroke="var(--foreground)" strokeOpacity="0.28" strokeWidth="0.45" />
+                      <pattern
+                        id={hatchId}
+                        width="7"
+                        height="7"
+                        patternTransform="rotate(-45)"
+                        patternUnits="userSpaceOnUse"
+                      >
+                        <line
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="7"
+                          stroke="var(--foreground)"
+                          strokeOpacity="0.28"
+                          strokeWidth="1.15"
+                        />
                       </pattern>
                       {differencePaths ? (
                         <>
@@ -1198,19 +1290,18 @@ export function RhythmXRayStrip({
                       d={upperPaths.line}
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.4"
-                      opacity="0.86"
-                      vectorEffect="non-scaling-stroke"
+                      strokeWidth="1.5"
+                      opacity="0.88"
                     />
                   </svg>
                 ) : null}
 
-                {/* Upper Overlay: Planned Director Emotion Arc (dashed 1px — reveals Intent vs Reality gaps) */}
+                {/* Upper Overlay: Planned Director Emotion Arc (smooth MonotoneX dashed 1.1px — reveals Intent vs Reality gaps) */}
                 {plannedPaths ? (
                   <svg
                     aria-hidden="true"
                     data-slot="planned-emotion-curve"
-                    viewBox="0 0 100 36"
+                    viewBox={`0 0 ${svgW} ${svgH}`}
                     preserveAspectRatio="none"
                     className="pointer-events-none absolute inset-0 h-full w-full text-foreground"
                   >
@@ -1218,10 +1309,9 @@ export function RhythmXRayStrip({
                       d={plannedPaths.line}
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1"
-                      strokeDasharray="3 2.5"
-                      opacity="0.42"
-                      vectorEffect="non-scaling-stroke"
+                      strokeWidth="1.1"
+                      strokeDasharray="4 3"
+                      opacity="0.44"
                     />
                   </svg>
                 ) : null}
@@ -1236,7 +1326,7 @@ export function RhythmXRayStrip({
                         style={{
                           left: pct(vw.start, duration),
                           width: `max(6px, ${pct(vw.end - vw.start, duration)})`,
-                          height: `${(zeroAxisY / 36) * 100}%`,
+                          height: `${(zeroAxisY / svgH) * 100}%`,
                         }}
                         className="wb-vacuum-hatch pointer-events-none absolute top-0 z-10 border-x border-dashed border-strong bg-inset"
                       />
@@ -1265,25 +1355,32 @@ export function RhythmXRayStrip({
                     <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
                       {relaxedAnchors.map((node) => {
                         const isPeak = node.kind === "peak"
+                        const isSnapped = Boolean(
+                          snappedTarget && Math.abs(snappedTarget.atSeconds - node.atSeconds) < 0.02,
+                        )
                         const pillBottom = 22
                         const targetY = clamp(node.curveY, pillBottom + 4, Math.max(pillBottom + 4, horizonHeight - 4))
+                        const x1Pct = `${clamp((node.x / Math.max(1, railWidth)) * 100, 0, 100)}%`
+                        const x2Pct = pct(node.atSeconds, duration)
                         return (
                           <g key={`ldr:${node.id}`}>
                             <line
-                              x1={node.x}
+                              x1={x1Pct}
                               y1={pillBottom}
-                              x2={node.targetX}
+                              x2={x2Pct}
                               y2={targetY - 2}
-                              stroke={isPeak ? "var(--warning)" : "var(--foreground)"}
-                              strokeOpacity={isPeak ? 0.72 : 0.34}
-                              strokeWidth={1}
+                              stroke={isPeak || isSnapped ? "var(--warning)" : "var(--foreground)"}
+                              strokeOpacity={isSnapped ? 0.9 : isPeak ? 0.72 : 0.34}
+                              strokeWidth={isSnapped ? 1.25 : 1}
                               strokeDasharray={node.kind === "vacuum" ? "2 2" : undefined}
                             />
                             <circle
-                              cx={node.targetX}
+                              cx={x2Pct}
                               cy={targetY}
-                              r={2.2}
-                              fill={isPeak ? "var(--warning)" : "var(--foreground)"}
+                              r={isSnapped ? 3.8 : 2.4}
+                              fill={isPeak || isSnapped ? "var(--warning)" : "var(--foreground)"}
+                              stroke={isSnapped ? "var(--background)" : undefined}
+                              strokeWidth={isSnapped ? 1.2 : undefined}
                             />
                           </g>
                         )
@@ -1302,7 +1399,7 @@ export function RhythmXRayStrip({
                               e.stopPropagation()
                               onSeek(node.atSeconds)
                             }}
-                            style={{ left: `${node.x}px` }}
+                            style={{ left: `${clamp((node.x / Math.max(1, railWidth)) * 100, 0, 100)}%` }}
                             className="wb-micro-badge pointer-events-auto absolute top-1 -translate-x-1/2 cursor-pointer whitespace-nowrap rounded-sm border border-warning bg-card px-1.5 py-0.5 text-warning shadow-resting"
                           >
                             {node.label}
@@ -1321,7 +1418,7 @@ export function RhythmXRayStrip({
                               e.stopPropagation()
                               onSeek(node.atSeconds)
                             }}
-                            style={{ left: `${node.x}px` }}
+                            style={{ left: `${clamp((node.x / Math.max(1, railWidth)) * 100, 0, 100)}%` }}
                             className="wb-micro-badge pointer-events-auto absolute top-1 -translate-x-1/2 cursor-pointer whitespace-nowrap rounded-sm border border-subtle bg-background px-1.5 py-0.5 text-muted-foreground transition-colors hover:border-strong hover:text-foreground"
                           >
                             {node.label}
@@ -1351,7 +1448,7 @@ export function RhythmXRayStrip({
                                 { start: nextRange.start, end: nextRange.end },
                               )
                             }}
-                            style={{ left: `${node.x}px` }}
+                            style={{ left: `${clamp((node.x / Math.max(1, railWidth)) * 100, 0, 100)}%` }}
                             className="wb-micro-badge pointer-events-auto absolute top-1 -translate-x-1/2 cursor-pointer whitespace-nowrap rounded-sm border border-subtle bg-card px-1.5 py-0.5 text-muted-foreground transition-colors hover:border-warning hover:text-foreground"
                           >
                             {node.label}
@@ -1380,7 +1477,7 @@ export function RhythmXRayStrip({
                           title={hit.label || undefined}
                           style={{
                             left: pct(hit.at, duration),
-                            bottom: `${((36 - zeroAxisY) / 36) * 100}%`,
+                            bottom: `${((svgH - zeroAxisY) / svgH) * 100}%`,
                           }}
                           className={cn(
                             "pointer-events-none absolute z-15 flex h-2.5 -translate-x-1/2 flex-col items-center transition-opacity",
@@ -1412,7 +1509,10 @@ export function RhythmXRayStrip({
                     .filter((n) => n.kind !== "vacuum")
                     .slice(0, 64)
                     .map((node) => {
-                      const near = Math.abs(inspectSeconds - node.atSeconds) <= 0.45
+                      const isSnapped = Boolean(
+                        snappedTarget && Math.abs(snappedTarget.atSeconds - node.atSeconds) < 0.02,
+                      )
+                      const near = isSnapped || Math.abs(inspectSeconds - node.atSeconds) <= 0.45
                       return (
                         <span
                           key={node.id}
@@ -1420,7 +1520,8 @@ export function RhythmXRayStrip({
                           data-node-kind={node.kind}
                           style={{ left: pct(node.atSeconds, duration) }}
                           className={cn(
-                            "pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 bg-foreground transition-opacity",
+                            "pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 transition-all",
+                            isSnapped ? "bg-warning scale-125" : "bg-foreground",
                             node.kind === "motion"
                               ? "size-[3.5px] rotate-45"
                               : node.kind === "camera"
@@ -1653,12 +1754,16 @@ export function RhythmXRayStrip({
               </div>
             ) : null}
 
-            {/* Full-Height Vertical Sync Laser on Hover */}
+            {/* Full-Height Vertical Sync Laser on Hover (locks warm-gold when magnetically snapped) */}
             {hoverSeconds !== null && duration > 0 ? (
               <div
                 aria-hidden="true"
+                data-snapped={snappedTarget ? snappedTarget.kind : "false"}
                 style={{ left: pct(hoverSeconds, duration) }}
-                className="pointer-events-none absolute top-4.5 bottom-0 z-20 w-px bg-foreground opacity-28"
+                className={cn(
+                  "pointer-events-none absolute top-4.5 bottom-0 z-20 w-px transition-colors",
+                  snappedTarget ? "bg-warning opacity-85" : "bg-foreground opacity-28",
+                )}
               />
             ) : null}
           </div>

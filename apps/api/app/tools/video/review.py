@@ -732,6 +732,33 @@ def _minor_highlight_shift(observed: str) -> bool:
     return float(shift[1]) < (500 if shift[2].lower() in {"ms", "毫秒"} else 0.5)
 
 
+_DURATION_SUBJECT_RE = re.compile(
+    r"(?:成片|视频|全片|总|输出|草稿)?(?:时长|长度)"
+    r"|\b(?:total|video|film|output|final|cut|clip)?\s*(?:duration|runtime|length)\b",
+    re.I,
+)
+_DURATION_OVERRUN_RE = re.compile(
+    r"(?:超过|超出|超标|多出|多\s*\d|长于|偏长|偏差|超出目标|超时)"
+    r"|\b(?:exceed(?:s|ed|ing)?|longer\s+than|over\s+(?:the\s+)?(?:target|requested|\d+)|above\s+(?:the\s+)?target|beyond\s+(?:the\s+)?target|overrun)\b",
+    re.I,
+)
+_NON_DURATION_HARD_DEFECT_RE = re.compile(
+    r"(?:黑屏|空洞|卡死|僵死|静音|削波|爆音|裁[剪切]|截断|遮挡|重叠|错别字|错字|拼写|漏用|错用|重影|穿帮)"
+    r"|\b(?:black\s+(?:screen|frame)|blank\s+frame|frozen|freeze|silent|silence|clipping|truncat\w*|cut\s+off|occlu\w*|overlap\w*|typo|misspell\w*|wrong\s+(?:name|price|number|logo|asset)|missing\s+(?:asset|clip|audio|voice|narration))\b",
+    re.I,
+)
+
+
+def _duration_overrun_only(observed: str, evidence: str | None = None) -> bool:
+    """Target duration in a brief is a pacing ballpark, never a hard correctness block."""
+    combined = f"{observed} {evidence or ''}"
+    if not _DURATION_SUBJECT_RE.search(observed):
+        return False
+    if not _DURATION_OVERRUN_RE.search(combined):
+        return False
+    return not _NON_DURATION_HARD_DEFECT_RE.search(observed)
+
+
 def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
     """Server owns evidence identity, coverage and severity ceilings on both paths."""
     fps = float(_fps(spec))
@@ -804,7 +831,9 @@ def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
                    "suggestion": "Verify the missing modality before drawing a conclusion."}
         # A difference from the planned staging is advisory. Hard requirements
         # and missing key actions are reported as correctness issues.
-        if category == "commitment" or (
+        if category == "correctness" and _duration_overrun_only(item.observed, item.evidence):
+            category = "preference"
+        elif category == "commitment" or (
             category == "correctness" and (item.kind == "aesthetic_suggestion" or _minor_highlight_shift(item.observed))
         ):
             category = "upgrade"
@@ -1422,6 +1451,48 @@ def _reviewer_craft_skills(active_skills: Sequence[str] = ()) -> str:
     return "\n\n".join(sections)
 
 
+def _compact_affective_for_reviewer(
+    raw_motion: dict[str, Any] | None,
+    diagnostics: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """Strip bulky 60-point arrays from motion_telemetry and extract concise affective/color summaries."""
+    diag = diagnostics if isinstance(diagnostics, dict) else {}
+    mt = raw_motion if isinstance(raw_motion, dict) else None
+    compact_mt: dict[str, Any] | None = None
+    if mt:
+        compact_mt = {
+            k: v
+            for k, v in mt.items()
+            if k not in {"affective_telemetry", "affective_structure", "color_telemetry"}
+        } or None
+
+    raw_struct = (mt or {}).get("affective_structure") or diag.get("affective_structure")
+    aff_struct: dict[str, Any] | None = None
+    if isinstance(raw_struct, dict) and (
+        raw_struct.get("stagnant_block_windows")
+        or raw_struct.get("physical_turns_s")
+        or raw_struct.get("bookend_echo")
+    ):
+        aff_struct = {
+            "physical_turns_s": list(raw_struct.get("physical_turns_s") or [])[:8],
+            "stagnant_block_windows": list(raw_struct.get("stagnant_block_windows") or [])[:4],
+            "bookend_echo": bool(raw_struct.get("bookend_echo")),
+            "bookend_similarity": raw_struct.get("bookend_similarity"),
+        }
+
+    raw_color = (mt or {}).get("color_telemetry") or diag.get("color_telemetry")
+    col_tel: dict[str, Any] | None = None
+    if isinstance(raw_color, dict) and raw_color.get("warnings"):
+        col_tel = {
+            "oversaturated_ratio": raw_color.get("oversaturated_ratio"),
+            "hue_cluster_count": raw_color.get("hue_cluster_count"),
+            "cross_scene_bg_drift": raw_color.get("cross_scene_bg_drift"),
+            "warnings": list(raw_color.get("warnings") or [])[:6],
+        }
+
+    return compact_mt, aff_struct, col_tel
+
+
 async def review_video(
     db: AsyncSession,
     *,
@@ -1596,6 +1667,20 @@ async def review_video(
                 return "error", []
 
         audio_critic_task = asyncio.create_task(_run_output_audio_critic())
+    output_motion_telemetry: dict[str, Any] | None = None
+    try:
+        from app.tools.video.preview import motion_energy_telemetry
+
+        output_motion_telemetry = await asyncio.to_thread(motion_energy_telemetry, video, spec)
+    except Exception:
+        output_motion_telemetry = None
+    _, output_aff_struct, output_col_tel = _compact_affective_for_reviewer(output_motion_telemetry)
+    det_checks_payload = inspection.model_dump(mode="json")
+    if output_aff_struct:
+        det_checks_payload["affective_structure"] = output_aff_struct
+    if output_col_tel:
+        det_checks_payload["color_telemetry"] = output_col_tel
+
     try:
         await report_progress("review")
         answer = await video_reviewer.call(
@@ -1608,7 +1693,7 @@ async def review_video(
             presentation_mode=mode,
             editorial_rhythm=json.dumps(rhythm, ensure_ascii=False, separators=(",", ":")),
             frame_facts=_frame_facts(review_frames, spec) or "[]",
-            deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
+            deterministic_checks=json.dumps(det_checks_payload, ensure_ascii=False),
             motion_review=json.dumps({"access": access, "sequence": motion_sampling}, ensure_ascii=False),
             previous_review_facts=json.dumps(_previous_review_facts(previous_report), ensure_ascii=False),
             craft_skills=craft_skills,
@@ -1641,8 +1726,22 @@ async def review_video(
     # Merge on the database row so a concurrent writer of another quality key survives.
     existing_quality = case((func.jsonb_typeof(Output.quality) == "object", Output.quality),
                             else_=cast({}, JSONB))
+    update_values: dict[str, Any] = {
+        "quality": existing_quality.op("||")(cast({"content_review": report}, JSONB)),
+    }
+    output_aff_tel = (
+        output_motion_telemetry.get("affective_telemetry")
+        if isinstance(output_motion_telemetry, dict)
+        else None
+    )
+    if isinstance(output_aff_tel, dict) and not (output.payload or {}).get("affective_telemetry"):
+        existing_payload = case((func.jsonb_typeof(Output.payload) == "object", Output.payload),
+                                else_=cast({}, JSONB))
+        update_values["payload"] = existing_payload.op("||")(
+            cast({"affective_telemetry": output_aff_tel}, JSONB)
+        )
     await db.execute(update(Output).where(Output.id == output.id).values(
-        quality=existing_quality.op("||")(cast({"content_review": report}, JSONB))
+        **update_values
     ).execution_options(synchronize_session=False))
     await db.commit()
     return report
@@ -1926,6 +2025,8 @@ async def run_preview_director_review(
         )
         if k in diagnostics
     }
+    raw_mt = evidence.get("motion_telemetry") or diagnostics.get("motion_telemetry")
+    compact_mt, aff_struct, col_tel = _compact_affective_for_reviewer(raw_mt, diagnostics)
     det_checks = {
         "audio_windows": windows,
         "audio_health": diagnostics.get("audio_health") or {},
@@ -1935,7 +2036,9 @@ async def run_preview_director_review(
         "layout_checks": diagnostics.get("layout_checks") or [],
         "av_sync_deltas": diagnostics.get("av_sync_deltas") or [],
         "portrait_cover_crops": diagnostics.get("portrait_cover_crops") or [],
-        **({"motion_telemetry": evidence.get("motion_telemetry") or diagnostics["motion_telemetry"]} if (evidence.get("motion_telemetry") or diagnostics.get("motion_telemetry")) else {}),
+        **({"motion_telemetry": compact_mt} if compact_mt else {}),
+        **({"affective_structure": aff_struct} if aff_struct else {}),
+        **({"color_telemetry": col_tel} if col_tel else {}),
         **({"dom_telemetry": evidence.get("dom_telemetry") or diagnostics["dom_telemetry"]} if (evidence.get("dom_telemetry") or diagnostics.get("dom_telemetry")) else {}),
     }
     from app.agents.tool_progress import report_progress

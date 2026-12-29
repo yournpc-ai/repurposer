@@ -81,6 +81,7 @@ async def video_version_read(
     include_waveforms: bool = False,
 ) -> dict[str, Any]:
     """The explicit version read face (§2.2) with its canonical storyboard."""
+    resolved_output = None
     if output_id is not None:
         from app.models.tables import Output, Project
         output = await db.get(Output, output_id)
@@ -88,6 +89,7 @@ async def video_version_read(
         if (project is None or project.user_id != owner_id
                 or output.composition_version_id is None):
             raise VideoServiceError("This output has no accessible editable video version")
+        resolved_output = output
         version_id = output.composition_version_id
     composition, version = await get_video_version(
         db, owner_id=owner_id, version_id=version_id, composition_id=composition_id
@@ -113,18 +115,71 @@ async def video_version_read(
         if words:
             read["words"] = words
     if include_waveforms:
+        from sqlalchemy import select
+
+        from app.editing.affective_analysis import get_cached_version_affective_telemetry
         from app.editing.director_score import build_director_score
+        from app.models.tables import Message, Output, Project
 
         read["waveforms"] = {
             str(source_id): profile["envelope"] for source_id, fact in facts.items()
             if fact["owner_id"] == owner_id and (profile := fact["meta"].get("audio_profile"))
         }
         read["music_arc"] = _music_arc_projection(content, facts, owner_id)
+
+        affective_telemetry: dict[str, Any] | None = None
+        if resolved_output is not None and isinstance(resolved_output.payload, dict):
+            raw_aff = resolved_output.payload.get("affective_telemetry")
+            if isinstance(raw_aff, dict):
+                affective_telemetry = raw_aff
+        if affective_telemetry is None:
+            latest_out_payload = await db.scalar(
+                select(Output.payload)
+                .join(Project, Project.id == Output.project_id)
+                .where(
+                    Output.composition_version_id == version.id,
+                    Output.type == "video",
+                    Project.user_id == owner_id,
+                )
+                .order_by(Output.created_at.desc())
+                .limit(1)
+            )
+            if isinstance(latest_out_payload, dict) and isinstance(latest_out_payload.get("affective_telemetry"), dict):
+                affective_telemetry = latest_out_payload["affective_telemetry"]
+        if affective_telemetry is None:
+            affective_telemetry = get_cached_version_affective_telemetry(
+                str(version.id), version.content_digest
+            )
+
+        approved_arc_beats: list[dict[str, Any]] | None = None
+        try:
+            approved_ref = ((version.creative_state or {}).get("commitments") or {}).get("approved")
+            if isinstance(approved_ref, dict) and approved_ref.get("message_id") and approved_ref.get("document_id"):
+                approved_msg = await db.get(Message, UUID(str(approved_ref["message_id"])))
+                if approved_msg and approved_msg.blocks:
+                    doc_block = next(
+                        (
+                            b for b in approved_msg.blocks
+                            if isinstance(b, dict)
+                            and b.get("kind") == "director_script"
+                            and b.get("id") == approved_ref["document_id"]
+                        ),
+                        None,
+                    )
+                    if isinstance(doc_block, dict) and isinstance(doc_block.get("arc_beats"), list):
+                        approved_arc_beats = doc_block["arc_beats"]
+        except Exception:
+            approved_arc_beats = None
+
         read["director_score"] = build_director_score(
             content,
             payload,
             creative_state=version.creative_state,
             music_arc=read["music_arc"],
+            affective_telemetry=affective_telemetry,
+            approved_arc_beats=approved_arc_beats,
+            waveforms=read["waveforms"],
+            words=read.get("words"),
         )
     read["is_current"] = composition.current_version_id == version.id
     read["current_version_id"] = str(composition.current_version_id)

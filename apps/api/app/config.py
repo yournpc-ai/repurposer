@@ -195,15 +195,16 @@ class Settings(BaseSettings):
     # header §3). render_concurrency caps simultaneous renders per worker process
     # (the contended resource is headless Chrome in the render service; 2 keeps
     # one Chrome crash from stalling the queue while bounding memory).
-    # render_timeout_seconds fences one render-service POST: the film baseline is
-    # ≈46s for a 26s film (local spike, ~1.75× realtime), but the SAME fence
-    # covers video production, where longer sources legitimately render for
-    # minutes. 1800s includes the shared 12-minute upload retry budget.
+    # render_timeout_seconds fences one render-service POST (both full-film
+    # review renders warming scene-cache and formal worker exports). High-craft
+    # 60fps WebGPU path-traced / 3D renders can legitimately run for hours, so
+    # the default ceiling is 8 hours (28800s); live disconnect AbortControllers
+    # and worker heartbeats govern real health instead of an artificial 30m cut.
     render_concurrency: int = 3
     export_max_running_per_user: int = 2
     export_max_queued_per_user: int = 12
     export_max_queued_global: int = 48
-    render_timeout_seconds: int = 1800
+    render_timeout_seconds: int = 28800
 
 
     # ASR (faster-whisper, self-hosted — EU/GDPR; CTranslate2, no torch)

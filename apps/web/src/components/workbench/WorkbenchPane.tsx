@@ -107,6 +107,7 @@ import {
   type DirectorPin,
 } from "@/lib/directorPins"
 import { useVideoFilmstrip } from "@/lib/videoFrameSampler"
+import { DirectorAffectiveBlueprint } from "./DirectorAffectiveBlueprint"
 import { DirectorPinTray, SpatialDirectorPinsOverlay } from "./DirectorPinOverlay"
 import { LiveRuntimeIframePlayer } from "./LiveRuntimeIframePlayer"
 import {
@@ -365,7 +366,6 @@ function Mp4MovieStage({
   const [annotating, setAnnotating] = useState(Boolean(selectRegion))
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
   const [draggingRegion, setDraggingRegion] = useState(false)
-  const [monitorHovered, setMonitorHovered] = useState(false)
   const [wipePct, setWipePct] = useState(50)
 
   const abVisible = Boolean(previousCut && (compareActive || splitWipeActive))
@@ -638,10 +638,6 @@ function Mp4MovieStage({
         >
           <div
             ref={frameContainerRef}
-            onPointerEnter={(e) => {
-              if (e.pointerType !== "touch") setMonitorHovered(true)
-            }}
-            onPointerLeave={() => setMonitorHovered(false)}
             className="relative shrink-0"
             style={{
               width: `min(100cqw, ${100 * aspect}cqh)`,
@@ -860,7 +856,7 @@ function Mp4MovieStage({
               />
             ) : null}
             <AnnotateHintPill
-              visible={!monitorHovered && !region && !draggingRegion && !abVisible}
+              visible={annotating && !region && !draggingRegion && !abVisible}
               label={t("chat.outputViewer.annotateHint")}
             />
           </div>
@@ -1165,6 +1161,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const [movieSize, setMovieSize] = useState({ width: 960, height: 760 })
   const [userUpperHeight, setUserUpperHeight] = useState<number | null>(null)
   const [resizingUpper, setResizingUpper] = useState(false)
+  const [userScriptWidth, setUserScriptWidth] = useState<number | null>(null)
+  const [resizingScript, setResizingScript] = useState(false)
   const [selectedTimelineRange, setSelectedTimelineRange] =
     useState<TimelineSelectedRange | null>(null)
   const [hoveredScriptSpan, setHoveredScriptSpan] =
@@ -1190,6 +1188,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
 
   useEffect(() => {
     setUserUpperHeight(null)
+    setUserScriptWidth(null)
     setSelectedTimelineRange(null)
     setHoveredScriptSpan(null)
     setHoveredHorizonSeconds(null)
@@ -1720,8 +1719,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     Math.min(440, Math.round(movieSize.height * 0.45)),
   )
   const landscapeRightWidth = showScriptColumn
-    ? Math.round(Math.max(296, Math.min(372, movieSize.width * 0.32)))
-    : Math.round(Math.max(256, Math.min(308, movieSize.width * 0.28)))
+    ? Math.round(Math.max(360, Math.min(460, movieSize.width * 0.38)))
+    : Math.round(Math.max(320, Math.min(400, movieSize.width * 0.34)))
   const landscapeLeftWell = Math.max(
     280,
     movieSize.width - (showRightColumn ? landscapeRightWidth : 0),
@@ -1746,7 +1745,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         )
       : autoUpperHeight
 
-  const studioScriptWidth = useMemo(() => {
+  const autoScriptWidth = useMemo(() => {
     if (!showRightColumn) return 0
     if (effectiveAspect < 0.95) {
       const fittedLeftWidth = Math.round(
@@ -1759,11 +1758,44 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         ),
       )
       return Math.round(
-        Math.max(304, Math.min(movieSize.width - 252, movieSize.width - fittedLeftWidth)),
+        Math.max(360, Math.min(movieSize.width - 240, movieSize.width - fittedLeftWidth)),
       )
     }
     return landscapeRightWidth
   }, [showRightColumn, effectiveAspect, activeUpperHeight, movieSize.width, landscapeRightWidth])
+
+  const studioScriptWidth = useMemo(() => {
+    if (!showRightColumn) return 0
+    if (userScriptWidth == null) return autoScriptWidth
+    const maxW = Math.max(280, movieSize.width - 300)
+    return Math.round(Math.max(260, Math.min(maxW, userScriptWidth)))
+  }, [showRightColumn, userScriptWidth, autoScriptWidth, movieSize.width])
+
+  const handleScriptResizePointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      const startX = e.clientX
+      const startWidth = studioScriptWidth
+      const maxW = Math.max(280, movieSize.width - 300)
+      setResizingScript(true)
+      const onMove = (ev: PointerEvent) => {
+        setUserScriptWidth(
+          Math.round(Math.max(260, Math.min(maxW, startWidth + (startX - ev.clientX)))),
+        )
+      }
+      const onUp = () => {
+        setResizingScript(false)
+        window.removeEventListener("pointermove", onMove)
+        window.removeEventListener("pointerup", onUp)
+        window.removeEventListener("pointercancel", onUp)
+      }
+      window.addEventListener("pointermove", onMove)
+      window.addEventListener("pointerup", onUp)
+      window.addEventListener("pointercancel", onUp)
+    },
+    [studioScriptWidth, movieSize.width],
+  )
 
   const handleUpperResizePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -2034,12 +2066,21 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                 animate={{ opacity: 1, width: studioScriptWidth }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, width: 0 }}
                 transition={
-                  resizingUpper || prefersReducedMotion
+                  resizingUpper || resizingScript || prefersReducedMotion
                     ? { duration: 0 }
                     : { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
                 }
-                className="order-2 flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-subtle"
+                style={resizingScript ? { width: studioScriptWidth } : undefined}
+                className="relative order-2 flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-subtle"
               >
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize video and inspector split"
+                  onPointerDown={handleScriptResizePointerDown}
+                  onDoubleClick={() => setUserScriptWidth(null)}
+                  className="absolute inset-y-0 -left-1 z-30 w-2 cursor-col-resize transition-colors hover:bg-accent"
+                />
                 {showScriptColumn ? (
                   <HumanScriptPanel
                     data={semanticTimeline}
@@ -2047,6 +2088,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                     currentSeconds={currentTime}
                     playing={isPlaying}
                     inspectSecondsOverride={hoveredHorizonSeconds}
+                    stripFrames={filmstrip.stripFrames}
                     selectedRange={selectedTimelineRange}
                     onSelectedRangeChange={setSelectedTimelineRange}
                     onHoverSpanChange={setHoveredScriptSpan}
@@ -2062,6 +2104,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                   <VisualBeatSheetPanel
                     data={semanticTimeline}
                     inspectSeconds={hoveredHorizonSeconds ?? currentTime}
+                    currentSeconds={currentTime}
+                    stripFrames={filmstrip.stripFrames}
                     onSeek={timelineSeek}
                     onPause={timelinePause}
                     onHoverSpanChange={setHoveredScriptSpan}
@@ -2231,13 +2275,79 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
 }
 
 function MarkdownArtifactView({
+  id,
   title,
   subtitle,
   content,
   frames,
+  arc_beats,
 }: RegisteredMarkdownDocument) {
   const { t } = useTranslation()
+  const ctx = useOptionalWorkbench()
+  const workbench = ctx?.workbench
+  const articleRef = useRef<HTMLElement>(null)
   const [copied, setCopied] = useState(false)
+
+  // If a rendered composition version is linked to this director script, load its affective telemetry lazily.
+  const linkedVersion = useMemo(() => {
+    for (const comp of workbench?.compositions ?? []) {
+      const match = comp.versions.find((v) => v.script_id === id)
+      if (match) return match
+    }
+    return null
+  }, [workbench?.compositions, id])
+
+  const [linkedStoryboard, setLinkedStoryboard] = useState<{
+    versionId: string
+    data: RawStoryboardRead
+  } | null>(null)
+
+  useEffect(() => {
+    if (!linkedVersion?.version_id) return
+    const versionId = linkedVersion.version_id
+    const abort = new AbortController()
+    void apiFetch(`/api/v1/chat/video/versions/${versionId}/storyboard`, {
+      toast: false,
+      signal: abort.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return
+        const data: RawStoryboardRead = await res.json()
+        if (!abort.signal.aborted) setLinkedStoryboard({ versionId, data })
+      })
+      .catch(() => {})
+    return () => abort.abort()
+  }, [linkedVersion?.version_id])
+
+  const linkedTimeline = useMemo(() => {
+    if (!linkedVersion || linkedStoryboard?.versionId !== linkedVersion.version_id) return null
+    const parsed = extractSemanticTimeline(linkedStoryboard.data, linkedVersion.duration_seconds)
+    return parsed.affectiveModel.measuredSamples.length >= 4 || parsed.affectiveModel.plannedBeats.length >= 2
+      ? parsed
+      : null
+  }, [linkedVersion, linkedStoryboard])
+
+  const showBlueprint = Boolean(linkedTimeline || (arc_beats && arc_beats.length >= 2))
+
+  const handleSelectBeat = useCallback((beatNumber: number, beatTitle: string) => {
+    const root = articleRef.current
+    if (!root) return
+    const headings = Array.from(root.querySelectorAll<HTMLElement>("h3, h2"))
+    if (headings.length === 0) return
+    const numStr = String(beatNumber)
+    const titleNeedle = beatTitle.trim().toLowerCase()
+    const actRegex = new RegExp(`(?:act\\s*0?${numStr}\\b|第\\s*0?${numStr}\\s*[幕场]|^0?${numStr}[\\s.·:：-])`, "i")
+    const target =
+      headings.find((h) => {
+        const text = (h.textContent ?? "").trim()
+        return actRegex.test(text) || (titleNeedle.length >= 3 && text.toLowerCase().includes(titleNeedle))
+      }) ??
+      Array.from(root.querySelectorAll<HTMLElement>("h3"))[beatNumber - 1] ??
+      null
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "start" })
+    }
+  }, [])
 
   const hasLeadingH1 = useMemo(
     () => /^#\s+\S/.test(content.trimStart()),
@@ -2360,12 +2470,24 @@ function MarkdownArtifactView({
         </Button>
       </div>
       <div className="flex-1 overflow-y-auto px-7 pt-6 pb-12 thin-scroll">
-        <article className="ui-th-message ui-markdown max-w-none text-sm leading-relaxed text-foreground [&_h1]:pr-20">
+        <article
+          ref={articleRef}
+          className="ui-th-message ui-markdown max-w-none text-sm leading-relaxed text-foreground [&_h1]:pr-20"
+        >
           {!hasLeadingH1 ? <h1>{title}</h1> : null}
           {subtitle && !content.includes(subtitle) ? (
             <p className="-mt-1 mb-2 text-xs text-muted-foreground">{subtitle}</p>
           ) : null}
           <StyleFrames frames={frames} surface="document" />
+          {showBlueprint ? (
+            <DirectorAffectiveBlueprint
+              mode="document"
+              timeline={linkedTimeline}
+              arcBeats={arc_beats}
+              seedSwatches={linkedTimeline?.visualLook?.swatches}
+              onSelectBeat={handleSelectBeat}
+            />
+          ) : null}
           <Streamdown mode="static" components={markdownComponents} plugins={streamdownPlugins}>
             {content}
           </Streamdown>
@@ -2525,7 +2647,6 @@ function FrameArtifactView({
   const [annotating, setAnnotating] = useState(false)
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
   const [draggingRegion, setDraggingRegion] = useState(false)
-  const [frameHovered, setFrameHovered] = useState(false)
   const label = title?.trim() || t("mentions.types.proposal_frame")
 
   useEffect(() => {
@@ -2667,10 +2788,6 @@ function FrameArtifactView({
         ) : url ? (
           <div
             ref={frameContainerRef}
-            onPointerEnter={(e) => {
-              if (e.pointerType !== "touch") setFrameHovered(true)
-            }}
-            onPointerLeave={() => setFrameHovered(false)}
             className="relative flex max-h-full max-w-full items-center justify-center"
           >
             <div className="relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-lg border border-subtle bg-muted">
@@ -2734,7 +2851,7 @@ function FrameArtifactView({
         )}
         {url ? (
           <AnnotateHintPill
-            visible={!frameHovered && !region && !draggingRegion}
+            visible={annotating && !region && !draggingRegion}
             label={t("chat.outputViewer.annotateHint")}
           />
         ) : null}
@@ -3229,6 +3346,7 @@ export function WorkbenchPane({
             subtitle={activeArtifact.subtitle}
             content={activeArtifact.content}
             frames={activeArtifact.frames}
+            arc_beats={activeArtifact.arc_beats}
           />
         ) : activeArtifact.kind === "asset" ? (
           <UniversalAssetView assetId={activeArtifact.assetId} />

@@ -169,11 +169,23 @@ export interface ProposalFrame {
   input_digest: string
 }
 
+export interface RawDirectorArcBeat {
+  title: string
+  time_window?: string | null
+  story_role?: string | null
+  causal_shift?: string | null
+  arousal: number
+  valence?: number | null
+  sound_role?: string | null
+  breath_s?: number | null
+}
+
 export interface DirectorScriptBlock {
   kind: "director_script"
   unresolved?: string[]
   review_scope?: "script" | "style"
   frames?: ProposalFrame[]
+  arc_beats?: RawDirectorArcBeat[]
   id: string
   title: string
   subtitle?: string | null

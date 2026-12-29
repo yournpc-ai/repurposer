@@ -1678,10 +1678,16 @@ class PlanTurn:
         doc_title = params.document.title.strip()
         link_title = re.sub(r"[\[\]\r\n]", " ", doc_title).strip() or "📄"
         link = f"[{link_title}](#workbench:document/{doc_id})"
+        arc_beats_dump = (
+            [b.model_dump(mode="json") for b in params.document.arc_beats]
+            if params.document.arc_beats
+            else None
+        )
         block = {
             "kind": "director_script", "id": doc_id, "title": doc_title,
             "subtitle": (params.document.subtitle or "").strip() or None,
             "content": params.document.content.strip(), "awaiting_approval": params.awaiting_approval,
+            **({"arc_beats": arc_beats_dump} if arc_beats_dump else {}),
         }
         self.document_ids.add(doc_id)
         self._submitted_proposal = {
@@ -1715,6 +1721,13 @@ class PlanTurn:
         }
         if material["frames"]:
             receipt["frame_ids"] = [f["snapshot_id"] for f in material["frames"]]
+        if arc_beats_dump:
+            try:
+                from app.editing.affective_analysis import diagnose_blueprint_beats
+
+                receipt["blueprint_diagnostics"] = diagnose_blueprint_beats(arc_beats_dump)
+            except Exception:
+                pass
         return ToolObservation(json.dumps(receipt, ensure_ascii=False), context_lifetime="turn", persist=False)
 
     def _proposal_reply(self, prose: str, end: bool = True) -> str:

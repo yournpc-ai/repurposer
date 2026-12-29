@@ -22,6 +22,8 @@ export type DomTelemetry = {
   text_overlap_pairs: Array<{ a: string; b: string; overlap_pct: number }>;
   bottom_zone_text_nodes?: Array<{ text: string; top_pct: number; bottom_pct: number }>;
   subtitle_canvas_clash?: { edge_ratio: number; contrast_span: number; boxed: boolean };
+  canvas_word_count?: number;
+  canvas_text_area_ratio?: number;
   foreground_coverage_ratio: number;
 };
 
@@ -71,6 +73,8 @@ function domTelemetryExpression(width: number, height: number): string {
     const bottomZone = [];
     const portrait = H > W;
     const textBoxes = [];
+    let canvasWordCount = 0;
+    let canvasTextArea = 0;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     let node;
@@ -100,7 +104,13 @@ function domTelemetryExpression(width: number, height: number): string {
         else if (r.bottom > H + 3) edge = "bottom";
         if (edge) clipped.push({ text: text.slice(0, 40), edge });
       }
-      if (portrait && bottomZone.length < 6 && vis.bottom > H * 0.78 && !el.closest("[data-rookie-subtitles]")) {
+      const isSubText = Boolean(el.closest("[data-rookie-subtitles]"));
+      if (!isSubText) {
+        const latin = text.match(/[A-Za-z0-9]+(?:['’.-][A-Za-z0-9]+)*/g);
+        const cjk = text.match(/[\\u4e00-\\u9fff\\u3040-\\u30ff\\uac00-\\ud7af]/g);
+        canvasWordCount += (latin ? latin.length : 0) + (cjk ? Math.ceil(cjk.length / 2) : 0);
+      }
+      if (portrait && bottomZone.length < 6 && vis.bottom > H * 0.78 && !isSubText) {
         bottomZone.push({
           text: text.slice(0, 40),
           top_pct: Math.round((vis.top / H) * 1000) / 10,
@@ -108,31 +118,51 @@ function domTelemetryExpression(width: number, height: number): string {
         });
       }
       if (textBoxes.length < 80) {
-        textBoxes.push({
-          text: text.slice(0, 40),
-          el,
-          l: Math.max(0, vis.left),
-          t: Math.max(0, vis.top),
-          r: Math.min(W, vis.right),
-          b: Math.min(H, vis.bottom),
-        });
+        const lineRects = [];
+        for (const cr of Array.from(range.getClientRects())) {
+          if (cr.width <= 0 || cr.height <= 0) continue;
+          const cv = clipByOverflow(el, cr);
+          if (!cv) continue;
+          const l = Math.max(0, cv.left);
+          const t = Math.max(0, cv.top);
+          const ri = Math.min(W, cv.right);
+          const b = Math.min(H, cv.bottom);
+          const area = Math.max(0, ri - l) * Math.max(0, b - t);
+          if (area > 0) lineRects.push({ l, t, r: ri, b, area });
+        }
+        if (lineRects.length === 0) {
+          const l = Math.max(0, vis.left);
+          const t = Math.max(0, vis.top);
+          const ri = Math.min(W, vis.right);
+          const b = Math.min(H, vis.bottom);
+          const area = Math.max(0, ri - l) * Math.max(0, b - t);
+          if (area > 0) lineRects.push({ l, t, r: ri, b, area });
+        }
+        const totalArea = lineRects.reduce((sum, item) => sum + item.area, 0);
+        if (totalArea > 0) {
+          if (!isSubText) canvasTextArea += totalArea;
+          textBoxes.push({ text: text.slice(0, 40), el, rects: lineRects, area: totalArea });
+        }
       }
     }
     const overlaps = [];
     for (let i = 0; i < textBoxes.length && overlaps.length < 6; i++) {
       const a = textBoxes[i];
-      const areaA = Math.max(0, a.r - a.l) * Math.max(0, a.b - a.t);
-      if (areaA <= 0) continue;
       for (let j = i + 1; j < textBoxes.length && overlaps.length < 6; j++) {
         const b = textBoxes[j];
         if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
-        const ix = Math.min(a.r, b.r) - Math.max(a.l, b.l);
-        const iy = Math.min(a.b, b.b) - Math.max(a.t, b.t);
-        if (ix <= 0 || iy <= 0) continue;
-        const areaB = Math.max(0, b.r - b.l) * Math.max(0, b.b - b.t);
-        const smaller = Math.min(areaA, areaB);
+        let interArea = 0;
+        for (const ra of a.rects) {
+          for (const rb of b.rects) {
+            const ix = Math.min(ra.r, rb.r) - Math.max(ra.l, rb.l);
+            const iy = Math.min(ra.b, rb.b) - Math.max(ra.t, rb.t);
+            if (ix > 0 && iy > 0) interArea += ix * iy;
+          }
+        }
+        if (interArea <= 0) continue;
+        const smaller = Math.min(a.area, b.area);
         if (smaller <= 0) continue;
-        const frac = (ix * iy) / smaller;
+        const frac = Math.min(1, interArea / smaller);
         if (frac > 0.15) {
           overlaps.push({ a: a.text, b: b.text, overlap_pct: Math.round(frac * 1000) / 10 });
         }
@@ -275,6 +305,8 @@ function domTelemetryExpression(width: number, height: number): string {
       text_overlap_pairs: overlaps,
       ...(bottomZone.length > 0 ? { bottom_zone_text_nodes: bottomZone } : {}),
       ...(subCanvasClash ? { subtitle_canvas_clash: subCanvasClash } : {}),
+      canvas_word_count: canvasWordCount,
+      canvas_text_area_ratio: Math.round(Math.min(1, canvasTextArea / stageArea) * 10000) / 10000,
       foreground_coverage_ratio: Math.round(coverage * 10000) / 10000,
     };
   })()`;
@@ -304,9 +336,17 @@ export function adaptiveShardLimit(spec: VideoSpec): number {
   if (maxDim < 1280) return renderCap;
   const hasGlobalPost = Boolean(spec.post_process);
   let hasHeavyClipFx = false;
+  let hasPathTracer = false;
   for (const track of spec.tracks) {
     for (const clip of track.clips) {
       if (clip.object.kind === "audio") continue;
+      if (
+        clip.object.kind === "program" &&
+        typeof clip.object.source === "string" &&
+        /\b(?:createPathTracer|WebGPUPathTracer)\b/.test(clip.object.source)
+      ) {
+        hasPathTracer = true;
+      }
       const fx = clip.object.visual_fx;
       if (
         (fx && (fx.fisheye || fx.thermal || fx.gradient_map || fx.posterize)) ||
@@ -321,34 +361,67 @@ export function adaptiveShardLimit(spec: VideoSpec): number {
         )
       ) {
         hasHeavyClipFx = true;
-        break;
       }
     }
-    if (hasHeavyClipFx) break;
   }
+  // WebGPU PathTracer + OIDN UNet allocates large GPU buffers per tab; keep at
+  // most 1 active path-traced page per Chrome GPU process to prevent VRAM thrashing.
+  if (hasPathTracer) return Math.min(renderCap, chromePoolSize);
   if (maxDim >= 1800 && hasGlobalPost && hasHeavyClipFx) return Math.min(renderCap, chromePoolSize);
   if (hasGlobalPost || hasHeavyClipFx) return Math.min(renderCap, chromePoolSize * 2);
   return renderCap;
 }
-const waiting: Array<() => void> = [];
-async function withPageSlot<T>(run: () => Promise<T>, highPriority = false) {
+const waiting: Array<{ resolve: () => void; reject: (err: Error) => void; signal?: AbortSignal; onAbort?: () => void }> = [];
+function abortError(reason = "Render aborted"): Error {
+  const err = new Error(reason);
+  err.name = "AbortError";
+  return err;
+}
+function checkAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw abortError();
+}
+async function withPageSlot<T>(run: () => Promise<T>, highPriority = false, signal?: AbortSignal) {
+  checkAborted(signal);
   if (activePages === pageLimit) {
-    await new Promise<void>(resolve => {
-      if (highPriority) waiting.unshift(resolve);
-      else waiting.push(resolve);
+    await new Promise<void>((resolve, reject) => {
+      const waiter: { resolve: () => void; reject: (err: Error) => void; signal?: AbortSignal; onAbort?: () => void } = {
+        resolve,
+        reject,
+        signal,
+      };
+      if (signal) {
+        waiter.onAbort = () => {
+          const idx = waiting.indexOf(waiter);
+          if (idx !== -1) waiting.splice(idx, 1);
+          reject(abortError());
+        };
+        signal.addEventListener("abort", waiter.onAbort, { once: true });
+      }
+      if (highPriority) waiting.unshift(waiter);
+      else waiting.push(waiter);
     });
   } else {
     activePages++;
   }
-  try { return await run(); }
-  finally {
+  try {
+    checkAborted(signal);
+    return await run();
+  } finally {
     const next = waiting.shift();
-    if (next) next(); else activePages--;
+    if (next) {
+      if (next.signal && next.onAbort) next.signal.removeEventListener("abort", next.onAbort);
+      next.resolve();
+    } else {
+      activePages--;
+    }
   }
 }
 
 export type RenderRangeOptions = {
   frameFormat?: FrameFormat;
+  frameStride?: number;
+  scale?: number;
+  signal?: AbortSignal;
 };
 
 async function encode(
@@ -357,11 +430,12 @@ async function encode(
   draw: (write: (bytes: Buffer) => Promise<void>) => Promise<void>,
   options: RenderRangeOptions,
 ) {
+  checkAborted(options.signal);
   const [{ ffmpeg }, hardware] = await Promise.all([mediaBinaries(), detectHardware()]);
   const inputCodec = options.frameFormat === "png" ? "png" : "mjpeg";
   const child = spawn(ffmpeg, ["-nostdin", "-hide_banner", "-v", "error", "-f", "image2pipe", "-c:v", inputCodec,
     "-framerate", `${fps.num}/${fps.den}`, "-threads", "1", "-i", "pipe:0", "-an",
-    "-vf", "scale=out_color_matrix=bt709", ...hardware.videoEncoder.outputArgs(),
+    "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709", ...hardware.videoEncoder.outputArgs(),
     "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
     "-movie_timescale", String(fps.num), "-video_track_timescale", String(fps.num), "-y", file],
   { stdio: ["pipe", "ignore", "pipe"] });
@@ -372,16 +446,23 @@ async function encode(
     child.once("error", resolve);
     child.once("close", resolve);
   });
+  const onAbort = () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  };
+  options.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     await draw(async bytes => {
+      checkAborted(options.signal);
       if (streamError || child.exitCode !== null || child.signalCode !== null) throw new Error("Frame encoder stopped: " + stderr, { cause: streamError });
       // A write callback bounds retained output to one frame, even when the encoder exits mid-write.
       await new Promise<void>((resolve, reject) => child.stdin.write(bytes, error => error ? reject(error) : resolve()));
     });
+    checkAborted(options.signal);
     child.stdin.end();
     const code = await closed;
     if (code !== 0) throw new Error("Frame encoder exited " + code + ": " + stderr);
   } finally {
+    options.signal?.removeEventListener("abort", onAbort);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await closed;
   }
@@ -474,7 +555,11 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
     await warmChromePool();
   } catch (error) { await close(); throw error; }
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/${manifest.entry}`;
-  const pageFrames = manifest.scenes.some(s => s.heavy_3d) ? 120 : 600;
+  const hasPathTracer = spec.tracks.some(t =>
+    t.clips.some(c => c.object.kind === "program" && typeof c.object.source === "string" && /\b(?:createPathTracer|WebGPUPathTracer)\b/.test(c.object.source)),
+  );
+  // Keep path-traced pages warm across 300 frames so BVH + OIDN UNet aren't rebuilt every 120 frames.
+  const pageFrames = hasPathTracer ? 300 : manifest.scenes.some(s => s.heavy_3d) ? 120 : 600;
   async function planReuse() {
     // Compare the exact normalized spec embedded in this page, independent of caller mutations.
     if (!assets.has("assets/spec.json")) return () => false;
@@ -489,22 +574,28 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
   }
   let reusePlan: ReturnType<typeof planReuse> | undefined;
   async function captureWindows(frames: readonly number[], receive: (frame: number, bytes: Buffer, telemetry?: DomTelemetry) => void | Promise<void>,
-    options: { sample?: ReadonlySet<number>; singlePage?: boolean; scale?: number; frameFormat?: FrameFormat; collectDomTelemetry?: boolean } = {}) {
+    options: { sample?: ReadonlySet<number>; singlePage?: boolean; scale?: number; frameFormat?: FrameFormat; collectDomTelemetry?: boolean; signal?: AbortSignal; extraInit?: string } = {}) {
     if (frames.some(n => !Number.isSafeInteger(n) || n < 0 || n >= manifest.duration_frames)) throw new RangeError("Invalid capture frame");
     const windowSize = options.singlePage ? frames.length : pageFrames;
     const contiguous = !options.sample && frames.length > 1 && frames.every((f, i) => f === frames[0] + i);
     const canReuse = contiguous && await (reusePlan ??= planReuse());
     const telemetryExpr = options.collectDomTelemetry ? domTelemetryExpression(manifest.output.width, manifest.output.height) : undefined;
+    const pageInit = options.extraInit ? `${init}\n${options.extraInit}` : init;
     for (let i = 0; i < frames.length; i += windowSize) {
+      checkAborted(options.signal);
       const window = frames.slice(i, i + windowSize);
-      const page = await openPooledPage(url, manifest.output.width, manifest.output.height, init);
+      const page = await openPooledPage(url, manifest.output.width, manifest.output.height, pageInit);
+      const onAbort = () => { void page.close().catch(() => undefined); };
+      options.signal?.addEventListener("abort", onAbort, { once: true });
       try {
         let previous: Buffer | undefined;
         let previousTelemetry: DomTelemetry | undefined;
         let capturedFrames = 0, reusedFrames = 0;
         for (const frame of window) {
+          checkAborted(options.signal);
           const reuse = canReuse && previous && canReuse(frame);
           if (!reuse) await page.evaluate(`window.__ROOKIE_RUNTIME__.seek(${frame},${JSON.stringify(overrides[frame] ?? [])})`);
+          checkAborted(options.signal);
           for (const row of index[frame] ?? []) observe.source?.({ frame, clipId: row.clip_id, targetTicks: row.targetTicks,
             sourceIndex: row.sourceIndex, pts: row.pts, timeBase: row.timeBase, sha256: assets.get(row.asset_path)! });
           if (options.sample && !options.sample.has(frame)) continue;
@@ -521,25 +612,48 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
               }
             }
           }
+          checkAborted(options.signal);
           await receive(frame, previous, telemetryExpr ? previousTelemetry : undefined);
         }
         const gl = await page.evaluate<{ contextLosses: number; webglContexts: number }>("window.__ROOKIE_GL__");
         observe.page?.({ startFrame: window[0], endFrame: window.at(-1)! + 1, frames: window.length,
           totalFrames: capturedFrames + reusedFrames, capturedFrames, reusedFrames, ...gl });
         if (gl.contextLosses) throw new Error("WebGL context lost during frame capture");
-      } finally { await page.close(); }
+      } finally {
+        options.signal?.removeEventListener("abort", onAbort);
+        await page.close();
+      }
     }
   }
   function capture(...args: Parameters<typeof captureWindows>) {
-    return withPageSlot(() => captureWindows(...args), true);
+    return withPageSlot(() => captureWindows(...args), true, args[2]?.signal);
   }
   async function renderRange(start: number, end: number, file: string, options: RenderRangeOptions = {}) {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start || start < 0 || end > manifest.duration_frames)
       throw new RangeError("Invalid render range");
-    const allFrames = Array.from({ length: end - start }, (_, i) => start + i);
+    checkAborted(options.signal);
+    const stride = Math.max(1, Math.min(10, Math.round(options.frameStride ?? 1)));
+    const isProxy = stride > 1 || (options.scale !== undefined && options.scale < 1);
+    const shortPathtraceFrames = Number(process.env.ROOKIE_EXPORT_PATHTRACE_SHORT_FRAMES ?? 360);
+    // Keep TRUE hardware WebGPU PathTracing + Intel OIDN on ALL video exports
+    // (never silently fall back to washed-out raster PBR):
+    // - Short hero cuts (<=360 frames): 720p internal (2/3 scale), 6 samples, 4 bounces + OIDN
+    // - Long multi-act films (>360 frames): 540p internal (0.5 scale), 4 samples, 3 bounces + OIDN (~924ms/frame)
+    // - Stills / style frames (/preview-frames): full 1080p, full authored samples & bounces.
+    const extraInit = isProxy
+      ? "window.__ROOKIE_REVIEW_PROXY__=true;"
+      : manifest.duration_frames > shortPathtraceFrames
+        ? "window.__ROOKIE_VIDEO_EXPORT__=true;window.__ROOKIE_PT_PROFILE__={renderScale:0.5,samples:4,maxBounces:3};"
+        : "window.__ROOKIE_VIDEO_EXPORT__=true;window.__ROOKIE_PT_PROFILE__={renderScale:0.6667,samples:6,maxBounces:4};";
+    const allFrames: number[] = [];
+    for (let f = start; f < end; f += stride) allFrames.push(f);
+    const effFps = { num: spec.fps.num, den: spec.fps.den * stride };
     const temp = await fs.mkdtemp(path.join(scratch, "shards-"));
     try {
-      const shardCap = adaptiveShardLimit(spec);
+      // renderCachedScenes already runs up to chromePoolSize scenes in parallel;
+      // for path-traced multi-scene films, keep 1 shard per scene so total active
+      // WebGPU PathTracer + OIDN tabs never exceed chromePoolSize (prevents 4-tab VRAM thrashing).
+      const shardCap = hasPathTracer && manifest.scenes.length > 1 ? 1 : adaptiveShardLimit(spec);
       const count = Math.min(shardCap, Math.max(1, Math.ceil(allFrames.length / 30)));
       const shards = Array.from({ length: count }, (_, i) => {
         const lo = Math.floor(i * allFrames.length / count);
@@ -547,14 +661,15 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
         return { frames: allFrames.slice(lo, hi), name: "shard-" + i + ".mp4" };
       }).filter(s => s.frames.length > 0);
       const jobs = await Promise.allSettled(shards.map(shard =>
-        withPageSlot(() => encode(path.join(temp, shard.name), spec.fps, write =>
+        withPageSlot(() => encode(path.join(temp, shard.name), effFps, write =>
           captureWindows(shard.frames, async (frame, bytes) => {
             await observe.frame?.(frame, bytes);
             await write(bytes);
-          }, { frameFormat: options.frameFormat ?? "jpeg" }), options)),
+          }, { frameFormat: options.frameFormat ?? "jpeg", scale: options.scale, signal: options.signal, extraInit }), options), false, options.signal),
       ));
       for (const job of jobs) if (job.status === "rejected") throw job.reason;
-      const { num, den } = spec.fps;
+      checkAborted(options.signal);
+      const { num, den } = effFps;
       const us = (n: number) => Math.round(n * den * 1e6 / num);
       const lines = shards.map(s => `file ${s.name}\nduration ${us(s.frames.length) / 1e6}`);
       await fs.writeFile(path.join(temp, "list"), lines.join("\n") + "\n");

@@ -435,25 +435,31 @@ async def _review_saved_draft(turn, args):
     motion_telemetry = evidence.get("motion_telemetry") or {}
     if (not args.at_seconds and duration <= REVIEW_VIDEO_MAX_DURATION_SECONDS and reviewer_supports_video()
             and not any(item.type == MediaInputType.VIDEO for item in media)):
-        try:
-            video = await render_preview(spec)
-        except Exception as exc:
-            structlog.get_logger().warning("review_video_preview_failed", version_id=str(version_id),
-                                           error=type(exc).__name__)
-        else:
-            fitted = await asyncio.to_thread(fit_review_video_bytes, video, REVIEW_VIDEO_MAX_BYTES)
-            if fitted:
-                if not motion_telemetry:
-                    motion_telemetry = await asyncio.to_thread(motion_energy_telemetry, video, spec)
-                has_images = any(item.type != MediaInputType.VIDEO for item in media)
-                media = (review_video_input(fitted), *media)
-                evidence = {
-                    **evidence,
-                    "visual_evidence_mode": "native_video_stream+contact_sheet" if has_images else "native_video_stream",
-                    **({"motion_telemetry": motion_telemetry} if motion_telemetry else {}),
-                }
-                if hasattr(turn, "_editor_last_preview_bundle") and isinstance(turn._editor_last_preview_bundle, dict):
-                    turn._editor_last_preview_bundle.update(media=media, evidence=evidence)
+        video = await render_preview(spec)
+        fitted = await asyncio.to_thread(fit_review_video_bytes, video, REVIEW_VIDEO_MAX_BYTES)
+        if fitted:
+            def _probe_audio_stream(raw: bytes) -> bool:
+                import io
+                import av
+                try:
+                    with av.open(io.BytesIO(raw)) as container:
+                        return bool(container.streams.audio)
+                except Exception:
+                    return False
+
+            has_audio = await asyncio.to_thread(_probe_audio_stream, fitted)
+            if not motion_telemetry:
+                motion_telemetry = await asyncio.to_thread(motion_energy_telemetry, video, spec)
+            has_images = any(item.type != MediaInputType.VIDEO for item in media)
+            media = (review_video_input(fitted), *media)
+            evidence = {
+                **evidence,
+                "video_has_audio_stream": has_audio,
+                "visual_evidence_mode": "native_video_stream+contact_sheet" if has_images else "native_video_stream",
+                **({"motion_telemetry": motion_telemetry} if motion_telemetry else {}),
+            }
+            if hasattr(turn, "_editor_last_preview_bundle") and isinstance(turn._editor_last_preview_bundle, dict):
+                turn._editor_last_preview_bundle.update(media=media, evidence=evidence)
     elif not motion_telemetry:
         cached_video = next((m for m in media if m.type == MediaInputType.VIDEO), None)
         if cached_video and getattr(cached_video, "data_url", None):
@@ -469,6 +475,32 @@ async def _review_saved_draft(turn, args):
 
     if motion_telemetry:
         diagnostics["motion_telemetry"] = motion_telemetry
+        aff_tel = motion_telemetry.get("affective_telemetry")
+        if isinstance(aff_tel, dict):
+            from app.editing.affective_analysis import cache_version_affective_telemetry
+
+            cache_version_affective_telemetry(str(version_id), ver.content_digest, aff_tel)
+            # Feed RAM-4 planned-vs-measured diagnostics into the reviewer's deterministic_checks
+            # so Round-1 review can turn measured arousal/valence/structural collapses into concrete upgrades.
+            try:
+                async with AsyncSessionLocal() as aff_db:
+                    aff_read = await video_version_read(
+                        aff_db,
+                        owner_id=owner,
+                        version_id=version_id,
+                        include_dialogue=True,
+                        include_waveforms=True,
+                    )
+                aff_model = ((aff_read.get("director_score") or {}).get("affective_model") or {})
+                if aff_model:
+                    diagnostics["affective_model"] = {
+                        "arc_shape": aff_model.get("arc_shape"),
+                        "diagnostics": (aff_model.get("diagnostics") or [])[:6],
+                        "ssm_summary": aff_model.get("ssm_summary"),
+                        "color_telemetry": aff_model.get("color_telemetry"),
+                    }
+            except Exception:
+                pass
     compact_dom = summarize_dom_telemetry(evidence.get("dom_telemetry"))
     if compact_dom:
         diagnostics["dom_telemetry"] = compact_dom
@@ -554,6 +586,11 @@ async def _review_saved_draft(turn, args):
         observed = list(last.get("windows", ())) if last.get("version_id") == str(version_id) else []
         if window not in observed:
             observed.append(window)
+        aff_tel_for_preview = (
+            motion_telemetry.get("affective_telemetry")
+            if isinstance(motion_telemetry, dict)
+            else None
+        )
         turn._editor_last_preview = {
             **(last if last.get("version_id") == str(version_id) else {}),
             **base,
@@ -566,6 +603,7 @@ async def _review_saved_draft(turn, args):
             "sample_seconds": times,
             "visual_evidence_mode": mode,
             "audio_available_to_model": report["evidence_scope"]["audio_available_to_model"],
+            **({"affective_telemetry": aff_tel_for_preview} if isinstance(aff_tel_for_preview, dict) else {}),
         }
     record = {
         "composition_id": str(work.id),
@@ -1175,6 +1213,73 @@ async def prepare_video_materials_seat(
     )
 
 
+def _parse_arc_time_window(raw: Any) -> tuple[float, float] | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    m = re.search(r"(\d{1,2}):(\d{2}(?:\.\d+)?)\s*[-–—~至]\s*(\d{1,2}):(\d{2}(?:\.\d+)?)", raw)
+    if not m:
+        return None
+    s0 = int(m.group(1)) * 60 + float(m.group(2))
+    s1 = int(m.group(3)) * 60 + float(m.group(4))
+    return (s0, max(s0, s1)) if s1 >= s0 else None
+
+
+def _backfill_ledger_from_arc_beats(
+    ledger: DirectorLedger,
+    arc_beats: list[dict[str, Any]] | None,
+) -> DirectorLedger:
+    """Gently backfill missing emotion_valence / emotion_energy from approved DirectorDocument.arc_beats."""
+    if not arc_beats:
+        return ledger
+    beats = [b for b in arc_beats if isinstance(b, dict)]
+    if not beats:
+        return ledger
+    plans = ledger.scene_material_plan
+    if not any(p.emotion_valence is None or p.emotion_energy is None or p.causal_shift is None for p in plans):
+        return ledger
+
+    total_plans = len(plans)
+    updated_plans = []
+    changed = False
+    for idx, plan in enumerate(plans):
+        if plan.emotion_valence is not None and plan.emotion_energy is not None and plan.causal_shift is not None:
+            updated_plans.append(plan)
+            continue
+        matched: dict[str, Any] | None = None
+        p_win = _parse_arc_time_window(plan.time_window) or _parse_arc_time_window(plan.scene)
+        if p_win is not None:
+            best_overlap = 0.0
+            for b in beats:
+                b_win = _parse_arc_time_window(b.get("time_window"))
+                if b_win is None:
+                    continue
+                ov = max(0.0, min(p_win[1], b_win[1]) - max(p_win[0], b_win[0]))
+                if ov > best_overlap:
+                    best_overlap = ov
+                    matched = b
+            if best_overlap < 0.25:
+                matched = None
+        if matched is None:
+            if len(beats) == total_plans:
+                matched = beats[idx]
+            else:
+                mapped = min(len(beats) - 1, int((idx / max(1, total_plans)) * len(beats)))
+                matched = beats[mapped]
+        patch: dict[str, Any] = {}
+        if plan.emotion_valence is None and isinstance(matched.get("valence"), (int, float)) and not isinstance(matched.get("valence"), bool):
+            patch["emotion_valence"] = round(max(-1.0, min(1.0, float(matched["valence"]))), 4)
+        if plan.emotion_energy is None and isinstance(matched.get("arousal"), (int, float)) and not isinstance(matched.get("arousal"), bool):
+            patch["emotion_energy"] = max(1, min(10, int(round(float(matched["arousal"])))))
+        if plan.causal_shift is None and isinstance(matched.get("causal_shift"), str) and matched["causal_shift"].strip():
+            patch["causal_shift"] = matched["causal_shift"].strip()[:200]
+        if patch:
+            updated_plans.append(plan.model_copy(update=patch))
+            changed = True
+        else:
+            updated_plans.append(plan)
+    return ledger.model_copy(update={"scene_material_plan": updated_plans}) if changed else ledger
+
+
 async def freeze_director_ledger_seat(turn, ledger: DirectorLedger) -> ToolObservation:
     from sqlalchemy.orm.attributes import set_committed_value
 
@@ -1198,6 +1303,31 @@ async def freeze_director_ledger_seat(turn, ledger: DirectorLedger) -> ToolObser
         except ValueError as exc:
             return ToolObservation(str(exc), ok=False)
         state = scoped_state(getattr(turn, "creative_review", None), state)
+        approved_arc_beats: list[dict[str, Any]] | None = None
+        cfacts = getattr(turn, "creative_facts", None)
+        if isinstance(cfacts, dict):
+            for key in ("approved", "pending"):
+                doc = (cfacts.get(key) or {}).get("document") if isinstance(cfacts.get(key), dict) else None
+                if isinstance(doc, dict) and isinstance(doc.get("arc_beats"), list) and doc["arc_beats"]:
+                    approved_arc_beats = doc["arc_beats"]
+                    break
+        if approved_arc_beats is None and state.commitments and state.commitments.approved:
+            approved_ref = state.commitments.approved
+            approved_msg = await db.get(Message, approved_ref.message_id)
+            if approved_msg and approved_msg.blocks:
+                doc_block = next(
+                    (
+                        b
+                        for b in approved_msg.blocks
+                        if isinstance(b, dict)
+                        and b.get("kind") == "director_script"
+                        and b.get("id") == approved_ref.document_id
+                    ),
+                    None,
+                )
+                if isinstance(doc_block, dict) and isinstance(doc_block.get("arc_beats"), list) and doc_block["arc_beats"]:
+                    approved_arc_beats = doc_block["arc_beats"]
+        ledger = _backfill_ledger_from_arc_beats(ledger, approved_arc_beats)
         pending.creative_state = seal_creative_state(state.model_copy(update={"director_ledger": ledger}))
         owned.pending_brief = pending.model_dump(mode="json")
         committed = owned.pending_brief

@@ -350,19 +350,24 @@ def compile_video_scrub(
     except (CompileError, ValueError):
         return {"status": "unavailable", "reason": "preview_compile_failed", "scope": scope}
     # A partial seek must not restart a drawing or compress the entire animation into the selection.
+    # For a full-composition review (offset == 0 and full duration), omit the no-op scrub dict so
+    # review_video and export_video produce byte-identical VideoSpecs and share 100% of scene-cache & artifacts.
     originals = {c.clip_id: c for t in content.timeline.tracks for c in t.clips}
     settings = content.settings
     clock = (settings.timebase, settings.fps.num, settings.fps.den)
     offset = ticks_to_frames(round(scope["source_range_seconds"]["start"] * settings.timebase), *clock)
-    for track in spec["tracks"]:
-        for clip in track["clips"]:
-            if clip["object"]["kind"] == "program":
-                window = originals[clip["clip_id"]].range
-                clip["object"]["scrub"] = {
-                    "offset": offset, "start": ticks_to_frames(window.start, *clock),
-                    "end": ticks_to_frames(window.end, *clock),
-                    "duration": ticks_to_frames(max(c.range.end for c in originals.values()), *clock),
-                }
+    full_duration = ticks_to_frames(max(c.range.end for c in originals.values()), *clock) if originals else 0
+    is_partial = offset > 0 or int(spec.get("duration_frames") or 0) != full_duration
+    if is_partial:
+        for track in spec["tracks"]:
+            for clip in track["clips"]:
+                if clip["object"]["kind"] == "program":
+                    window = originals[clip["clip_id"]].range
+                    clip["object"]["scrub"] = {
+                        "offset": offset, "start": ticks_to_frames(window.start, *clock),
+                        "end": ticks_to_frames(window.end, *clock),
+                        "duration": full_duration,
+                    }
     return {"status": "ready", "video_spec": spec, "scope": scope}
 
 
@@ -451,14 +456,19 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
         from app.tools.video.preparation import ensure_font_resources
         await ensure_font_resources({font["digest"] for font in spec["fonts"]})
     endpoint = settings.render_url.removesuffix("/render") + "/" + route
-    # Full MP4 renders share apps/render's scene cache with export_video; frame probes stay tightly bounded.
-    preview_timeout = min(900.0 if route == "render-mp4" else 60.0, float(settings.render_timeout_seconds))
+    # Full MP4 renders share apps/render's scene cache with export_video and can legitimately
+    # run for hours on 60fps WebGPU path-traced / 3D films; frame probes get 10m headroom.
+    render_request_timeout = (
+        float(settings.render_timeout_seconds)
+        if route == "render-mp4"
+        else min(600.0, float(settings.render_timeout_seconds))
+    )
     last_exc: httpx.HTTPError | None = None
     from app.observability import trace_headers
 
     for attempt in range(2):
         try:
-            async with httpx.AsyncClient(timeout=preview_timeout, trust_env=False) as client:
+            async with httpx.AsyncClient(timeout=render_request_timeout, trust_env=False) as client:
                 response = await client.post(endpoint, json={"spec": spec, **fields}, headers=trace_headers())
                 response.raise_for_status()
                 return response
@@ -478,13 +488,11 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
             ) from exc
         except httpx.HTTPError as exc:
             last_exc = exc
-            # The renderer keeps computing after a read timeout. Resubmitting
-            # the same job delays the fallback frames behind its own work.
             if attempt == 0 and not isinstance(exc, httpx.ReadTimeout):
                 await asyncio.sleep(1.0)
                 continue
-            raise ScrubTargetError(f"Preview renderer request failed ({type(exc).__name__}).") from exc
-    raise ScrubTargetError(f"Preview renderer request failed ({type(last_exc).__name__}).")
+            raise ScrubTargetError(f"Render service request failed ({type(exc).__name__}).") from exc
+    raise ScrubTargetError(f"Render service request failed ({type(last_exc).__name__}).")
 
 
 async def render_preview(spec: dict) -> bytes:
@@ -690,7 +698,14 @@ def summarize_dom_telemetry(entries: list[dict[str, Any]] | None) -> list[dict[s
         sub_canvas_clash = entry.get("subtitle_canvas_clash")
         cov = entry.get("foreground_coverage_ratio")
         low_cov = isinstance(cov, (int, float)) and not isinstance(cov, bool) and cov < 0.02
-        if not (tiny or clipped or overlaps or bottom_zone or sub_canvas_clash or low_cov):
+        word_count = entry.get("canvas_word_count")
+        text_area = entry.get("canvas_text_area_ratio")
+        text_overload = (
+            isinstance(word_count, (int, float))
+            and not isinstance(word_count, bool)
+            and word_count > 36
+        )
+        if not (tiny or clipped or overlaps or bottom_zone or sub_canvas_clash or low_cov or text_overload):
             continue
         row: dict[str, Any] = {}
         if entry.get("frame") is not None:
@@ -709,6 +724,11 @@ def summarize_dom_telemetry(entries: list[dict[str, Any]] | None) -> list[dict[s
             row["subtitle_canvas_clash"] = sub_canvas_clash
         if low_cov:
             row["foreground_coverage_ratio"] = round(float(cov), 4)
+        if text_overload:
+            row["canvas_word_count"] = int(word_count)
+            if isinstance(text_area, (int, float)) and not isinstance(text_area, bool):
+                row["canvas_text_area_ratio"] = round(float(text_area), 4)
+            row["warning"] = "canvas_text_overload"
         compact.append(row)
     return compact[:8]
 
@@ -723,6 +743,13 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
     import numpy as np
     from PIL import Image
 
+    from app.editing.affective_analysis import (
+        analyze_rgb_frame_oklab,
+        compute_ssm_structure,
+        compute_visual_valence_series,
+        summarize_color_telemetry,
+    )
+
     if not video_bytes:
         return {}
     fps_spec = spec.get("fps") or {}
@@ -733,6 +760,7 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
 
     samples: list[tuple[float, Any]] = []
     stds: list[float] = []
+    frame_stats: list[dict[str, Any]] = []
     total_duration = spec_duration
     try:
         with av.open(io.BytesIO(video_bytes)) as container:
@@ -773,6 +801,7 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
                 # Max per-channel std-dev catches solid frames and faint dot grids on flat backgrounds.
                 max_ch_std = float(np.max(np.std(arr.astype(np.float32), axis=(0, 1))))
                 stds.append(max_ch_std)
+                frame_stats.append(analyze_rgb_frame_oklab(arr))
                 next_t = t + step
                 if len(samples) >= max_samples:
                     break
@@ -791,6 +820,7 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
     body_end = max(0.0, total_duration - 1.5)
     body_ratios: list[float] = []
     core_ratios: list[float] = []
+    pair_motions: list[float] = []
     high_change_ts: list[float] = []
     static_hold_windows: list[dict[str, float]] = []
     static_start: float | None = None
@@ -811,9 +841,11 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
 
     for (t_prev, prev), (t_curr, curr) in zip(samples, samples[1:]):
         if prev.shape != curr.shape:
+            pair_motions.append(0.0)
             continue
         diff = np.max(np.abs(curr.astype(np.int16) - prev.astype(np.int16)), axis=2)
         changed = float(np.mean(diff > 16))
+        pair_motions.append(changed)
         h, w = diff.shape
         y0, y1 = h // 4, max(h // 4 + 1, h - h // 4)
         x0, x1 = w // 4, max(w // 4 + 1, w - w // 4)
@@ -838,6 +870,88 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
         if (curr_t - prev_t) < 0.35:
             flash_cuts.append(round(curr_t, 3))
 
+    samples_t = [round(t, 3) for t, _ in samples]
+    motion_series = (
+        [round(pair_motions[0], 4), *[round(m, 4) for m in pair_motions]]
+        if pair_motions
+        else [0.0 for _ in samples]
+    )
+    luma_series = [round(float(s["luma"]), 4) for s in frame_stats]
+    warmth_series = [round(float(s["warmth"]), 4) for s in frame_stats]
+    chroma_series = [round(float(s["chroma"]), 4) for s in frame_stats]
+    barcode_hexes = [str(s["barcode_hex"]) for s in frame_stats]
+    color_telemetry = summarize_color_telemetry(frame_stats)
+    visual_valence_series = compute_visual_valence_series(frame_stats)
+
+    # Build 24 physical feature vectors [arousal_proxy, (v_vis+1)/2, cog_proxy, motion] for SSM.
+    # Guardrail: arousal_proxy NEVER uses pixel chroma.
+    visual_cuts_s: list[float] = []
+    visual_spans: list[tuple[float, float]] = []
+    audio_spans: list[tuple[float, float, str]] = []
+    for track in spec.get("tracks") or []:
+        tkind = track.get("kind")
+        trole = str(track.get("role") or "")
+        for clip in track.get("clips") or []:
+            sf = int(clip.get("start_frame") or 0)
+            ef = int(clip.get("end_frame") or sf)
+            c0 = sf / max(1e-6, fps)
+            c1 = ef / max(1e-6, fps)
+            if tkind == "visual":
+                if sf > 0:
+                    visual_cuts_s.append(c0)
+                visual_spans.append((c0, c1))
+            elif tkind == "audio":
+                audio_spans.append((c0, c1, trole))
+    rhythm = spec.get("rhythm") or {}
+    speech_words_s: list[float] = [
+        float(w.get("start_s", w.get("start", 0.0)))
+        for w in (rhythm.get("speech_words") or [])
+        if isinstance(w, dict) and isinstance(w.get("start_s", w.get("start")), (int, float))
+    ]
+    sub_cues = ((spec.get("subtitles") or {}).get("cues") or []) if isinstance(spec.get("subtitles"), dict) else []
+
+    raw_vectors: list[list[float]] = []
+    for i, t in enumerate(samples_t):
+        m_raw = motion_series[i] if i < len(motion_series) else 0.0
+        m_norm = min(1.0, m_raw * 2.5)
+        v_vis = visual_valence_series[i] if i < len(visual_valence_series) else 0.0
+        cuts_near = sum(1 for ct in visual_cuts_s if abs(ct - t) <= 1.5)
+        cut_proxy = min(1.0, cuts_near / 2.5)
+        has_music = any(c0 <= t <= c1 and role == "music" for c0, c1, role in audio_spans)
+        has_sfx = any(abs(c0 - t) <= 0.5 and role in {"effect", "sfx", "foley"} for c0, c1, role in audio_spans)
+        has_voice = any(c0 <= t <= c1 and role in {"dialogue", "speech", "voice"} for c0, c1, role in audio_spans)
+        audio_proxy = min(1.0, (0.45 if has_music else 0.0) + (0.30 if has_voice else 0.0) + (0.35 if has_sfx else 0.0))
+        arousal_proxy = min(1.0, 0.52 * m_norm + 0.24 * cut_proxy + 0.24 * audio_proxy)
+
+        active_vis = sum(1 for c0, c1 in visual_spans if c0 <= t <= c1)
+        if speech_words_s:
+            words_near = sum(1 for wt in speech_words_s if abs(wt - t) <= 1.0)
+            word_proxy = min(1.0, words_near / 6.0)
+        elif sub_cues:
+            sub_active = any(
+                float(c.get("start_s", 0.0)) <= t <= float(c.get("end_s", 0.0))
+                for c in sub_cues if isinstance(c, dict)
+            )
+            word_proxy = 0.55 if sub_active else 0.0
+        else:
+            word_proxy = 0.45 if has_voice else 0.0
+        cog_proxy = min(1.0, 0.50 * word_proxy + 0.30 * min(1.0, active_vis / 4.0) + 0.20 * m_norm)
+        raw_vectors.append([arousal_proxy, (v_vis + 1.0) / 2.0, cog_proxy, m_norm])
+
+    affective_structure = compute_ssm_structure(raw_vectors, total_duration) if len(raw_vectors) >= 2 else None
+    affective_telemetry: dict[str, Any] = {
+        "duration_s": round(total_duration, 3),
+        "samples_t": samples_t,
+        "motion_series": motion_series,
+        "luma_series": luma_series,
+        "warmth_series": warmth_series,
+        "chroma_series": chroma_series,
+        "visual_valence_series": visual_valence_series,
+        "barcode_hexes": barcode_hexes,
+        **({"color_telemetry": color_telemetry} if color_telemetry else {}),
+        **({"affective_structure": affective_structure} if affective_structure else {}),
+    }
+
     median_ratio = float(statistics.median(body_ratios)) if body_ratios else 0.0
     median_core = float(statistics.median(core_ratios)) if core_ratios else 0.0
     return {
@@ -848,6 +962,9 @@ def motion_energy_telemetry(video_bytes: bytes, spec: dict[str, Any]) -> dict[st
         "static_hold_windows": static_hold_windows[:8],
         "near_blank_timestamps": near_blank_timestamps[:8],
         "flash_cuts": flash_cuts[:8],
+        "affective_telemetry": affective_telemetry,
+        **({"color_telemetry": color_telemetry} if color_telemetry else {}),
+        **({"affective_structure": affective_structure} if affective_structure else {}),
     }
 
 
@@ -1152,6 +1269,15 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
                 decoded_samples = _decode_mp4_sample_frames(raw_video_bytes, indices, fps, float(bounds["start"]))
                 pixel_checks = pixel_readchecks(decoded_samples, spec, window_start_seconds=float(bounds["start"]))
                 motion_telemetry = await asyncio.to_thread(motion_energy_telemetry, raw_video_bytes, spec)
+                if isinstance(motion_telemetry, dict) and isinstance(motion_telemetry.get("affective_telemetry"), dict):
+                    from app.editing.affective_analysis import cache_version_affective_telemetry
+
+                    prov = spec.get("provenance") if isinstance(spec.get("provenance"), dict) else {}
+                    cache_version_affective_telemetry(
+                        str(version_id),
+                        str(prov.get("content_digest") or ""),
+                        motion_telemetry["affective_telemetry"],
+                    )
                 video_sha = hashlib.sha256(video_bytes).hexdigest()
                 video_media = MediaInput(
                     type=MediaInputType.VIDEO,
@@ -2051,20 +2177,26 @@ def _text_box_overflow_check(clip: dict[str, Any]) -> dict[str, Any] | None:
 
 def _layout_checks(spec):
     """Compare native static layout boxes in their visible half-open frame windows."""
+    from app.editing.safe_zones import resolve_safe_zone
+
     checks, texts, cards = [], [], []
     transitions = spec.get("transitions") or []
     portrait = spec["height"] > spec["width"]
+    safe_margins = resolve_safe_zone(spec.get("safe_zone_profile"), portrait=portrait)
 
     def _check_portrait_safe_zone(cid, start, end, bounds):
-        if not portrait:
+        if not portrait or not safe_margins.has_feed_chrome:
             return
         left, top, right, bottom = bounds
         zones = []
-        if top < spec["height"] * 0.115:
+        if top < spec["height"] * safe_margins.top_ratio:
             zones.append("top_ui_bar")
-        if bottom > spec["height"] * 0.785:
+        if bottom > spec["height"] * (1.0 - safe_margins.bottom_ratio):
             zones.append("bottom_feed_ui")
-        if right > spec["width"] * 0.875 and bottom > spec["height"] * 0.48:
+        if (
+            right > spec["width"] * (1.0 - safe_margins.right_ratio)
+            and bottom > spec["height"] * safe_margins.right_rail_start_y_ratio
+        ):
             zones.append("right_action_rail")
         if zones:
             checks.append({
