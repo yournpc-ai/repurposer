@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
@@ -7,15 +7,14 @@ import { useStudioHeader } from "@/components/StudioHeaderContext"
 import { useOptionalStudioSidePanel } from "@/components/StudioSidePanelContext"
 import { ExtensionInstallDisclosure } from "@/components/automations/ExtensionInstallDisclosure"
 import { AnalyticsLoopSection } from "@/components/ops/AnalyticsLoopSection"
-import { CommunityLeadsSection } from "@/components/ops/CommunityLeadsSection"
-import { CreatorProfileSection } from "@/components/ops/CreatorProfileSection"
+import { BrandProfileDialog } from "@/components/ops/CreatorProfileSection"
 import { PublishHubSection } from "@/components/ops/PublishHubSection"
-import { ViralRadarSection } from "@/components/ops/ViralRadarSection"
+import { ScoutingInboxSection } from "@/components/ops/ScoutingInboxSection"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
-import { Layers, Monitor, PanelRight, RefreshCw } from "@/components/ui/icons"
+import { Layers, Monitor, PanelRight, RefreshCw, SlidersHorizontal } from "@/components/ui/icons"
 import { Popover } from "@/components/ui/popover-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select, type SelectOption } from "@/components/ui/select-clean"
@@ -39,41 +38,50 @@ import {
 import { PlatformIcon } from "@/components/publish/PlatformIcon"
 import { cn } from "@/lib/utils"
 
-type OpsTab = "publish" | "intel" | "analytics" | "guardrails"
-type IntelSubTab = "leads" | "radar"
-type SearchOpsTab = OpsTab | "leads" | "radar" | "profiles"
+type OpsTab = "publish" | "intel" | "analytics"
+type SearchOpsTab = OpsTab | "leads" | "radar" | "guardrails" | "profiles"
 
 const VALID_SEARCH_TABS = new Set<SearchOpsTab>([
   "publish",
   "intel",
   "analytics",
-  "guardrails",
   "leads",
   "radar",
+  "guardrails",
   "profiles",
 ])
 
 interface OpsSearch {
   tab?: SearchOpsTab
+  projectId?: string
+  outputId?: string
 }
 
 function resolveSearchTab(raw?: SearchOpsTab): {
   tab: OpsTab
-  intelSubTab?: IntelSubTab
+  openProfilesDialog?: boolean
 } {
-  if (raw === "leads") return { tab: "intel", intelSubTab: "leads" }
-  if (raw === "radar") return { tab: "intel", intelSubTab: "radar" }
-  if (raw === "profiles") return { tab: "guardrails" }
-  if (raw === "intel" || raw === "analytics" || raw === "guardrails" || raw === "publish") {
-    return { tab: raw }
+  if (raw === "leads" || raw === "radar" || raw === "intel") return { tab: "intel" }
+  if (raw === "analytics") return { tab: "analytics" }
+  if (raw === "guardrails" || raw === "profiles") {
+    return { tab: "publish", openProfilesDialog: true }
   }
   return { tab: "publish" }
 }
 
 export const Route = createFileRoute("/_app/ops")({
   validateSearch: (search: Record<string, unknown>): OpsSearch => {
-    const raw = typeof search.tab === "string" ? search.tab : ""
-    return VALID_SEARCH_TABS.has(raw as SearchOpsTab) ? { tab: raw as SearchOpsTab } : {}
+    const out: OpsSearch = {}
+    if (typeof search.tab === "string" && VALID_SEARCH_TABS.has(search.tab as SearchOpsTab)) {
+      out.tab = search.tab as SearchOpsTab
+    }
+    if (typeof search.projectId === "string" && search.projectId.trim()) {
+      out.projectId = search.projectId.trim()
+    }
+    if (typeof search.outputId === "string" && search.outputId.trim()) {
+      out.outputId = search.outputId.trim()
+    }
+    return out
   },
   component: OpsPage,
 })
@@ -113,28 +121,37 @@ function readPlatformSession(
 }
 
 function OpsPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { isDesktop } = useDesktopShell()
+  const navigate = useNavigate()
   const search = Route.useSearch()
   const ops = getDesktopOpsBridge()
   const sidePanel = useOptionalStudioSidePanel()
+  const lang: "zh" | "en" = i18n.language.startsWith("zh") ? "zh" : "en"
 
   const initialRoute = resolveSearchTab(search.tab)
   const [tab, setTab] = useState<OpsTab>(initialRoute.tab)
-  const [intelSubTab, setIntelSubTab] = useState<IntelSubTab>(
-    initialRoute.intelSubTab ?? "leads",
+  const [profilesDialogOpen, setProfilesDialogOpen] = useState<boolean>(
+    Boolean(initialRoute.openProfilesDialog),
   )
   const [loading, setLoading] = useState(false)
   const [chromePopoverOpen, setChromePopoverOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [todayLeadsCount, setTodayLeadsCount] = useState(0)
+  const [returnProjectId, setReturnProjectId] = useState<string | null>(search.projectId ?? null)
+
+  useEffect(() => {
+    if (search.projectId) {
+      setReturnProjectId(search.projectId)
+    }
+  }, [search.projectId])
 
   useEffect(() => {
     if (!search.tab || !VALID_SEARCH_TABS.has(search.tab)) return
     const resolved = resolveSearchTab(search.tab)
     setTab(resolved.tab)
-    if (resolved.intelSubTab) {
-      setIntelSubTab(resolved.intelSubTab)
+    if (resolved.openProfilesDialog) {
+      setProfilesDialogOpen(true)
     }
   }, [search.tab])
 
@@ -151,7 +168,7 @@ function OpsPage() {
   const headerSlot = useMemo(
     () => ({
       left: (
-        <div className="flex items-center gap-2 px-1 text-[13px] font-medium text-foreground">
+        <div className="flex items-center gap-2 px-1 text-sm font-medium text-foreground">
           <Layers className="size-4 text-muted-foreground" />
           <span>{t("ops.title")}</span>
         </div>
@@ -168,7 +185,7 @@ function OpsPage() {
       try {
         const leadsBridge = desktopBridge()?.leads
         const [ov, profs, wl, viral, pubs, snaps, leadsSum] = await Promise.all([
-          ops.getOverview(),
+          ops.getOverview(lang),
           ops.listProfiles(),
           ops.listWatchlist(profileOverride ?? undefined),
           ops.listViralItems({ limit: 100 }),
@@ -195,13 +212,14 @@ function OpsPage() {
             null
           setActiveProfileId((prev) => prev ?? fallbackDefault)
         }
+        window.dispatchEvent(new Event("rookie:ops-changed"))
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
       } finally {
         setLoading(false)
       }
     },
-    [ops, t],
+    [lang, ops, t],
   )
 
   useEffect(() => {
@@ -262,6 +280,15 @@ function OpsPage() {
     }
   }
 
+  const clearHandoffSearch = useCallback(() => {
+    if (!search.projectId && !search.outputId) return
+    void navigate({
+      to: "/ops",
+      search: { tab: "publish" },
+      replace: true,
+    })
+  }, [navigate, search.outputId, search.projectId])
+
   const extConnected = Boolean(browserStatus?.extensionConnected)
 
   const signedInCount = useMemo(
@@ -278,6 +305,15 @@ function OpsPage() {
     viralItems.filter((item) => item.status === "new" || item.status === "saved").length
 
   const intelBadgeCount = pendingViralCount + todayLeadsCount
+
+  const activeProfile = useMemo(
+    () =>
+      (activeProfileId ? profiles.find((p) => p.id === activeProfileId) : null) ??
+      profiles.find((p) => p.isDefault) ??
+      profiles[0] ??
+      null,
+    [activeProfileId, profiles],
+  )
 
   if (!isDesktop || !ops) {
     return (
@@ -313,11 +349,11 @@ function OpsPage() {
 
   return (
     <div className="rookie-semantic-badges flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
-      {/* Compact Command Bar (exact 48px height aligned with right sidebar hairline) */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-5">
+      {/* Flat 48px Command Bar — AffectUI underline tabs + quiet trailing tools */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-subtle px-5">
         <SegmentedControl<OpsTab>
           size="sm"
-          variant="tray"
+          variant="underline"
           kind="tabs"
           aria-label={t("ops.title")}
           value={tab}
@@ -326,27 +362,22 @@ function OpsPage() {
             {
               value: "publish",
               label: t("ops.tabs.publish"),
-              badge: publications.length > 0 ? publications.length : undefined,
+              count: publications.length > 0 ? publications.length : undefined,
             },
             {
               value: "intel",
               label: t("ops.tabs.intel"),
-              badge: intelBadgeCount > 0 ? intelBadgeCount : undefined,
+              count: intelBadgeCount > 0 ? intelBadgeCount : undefined,
             },
             {
               value: "analytics",
               label: t("ops.tabs.analytics"),
             },
-            {
-              value: "guardrails",
-              label: t("ops.tabs.guardrails"),
-              badge: profiles.length > 0 ? profiles.length : undefined,
-            },
           ]}
         />
 
-        <div className="flex items-center gap-2">
-          <div className="w-44">
+        <div className="flex items-center gap-1.5">
+          <div className="w-40">
             <Select
               size="sm"
               aria-label={t("ops.profileSwitcher.label")}
@@ -356,9 +387,19 @@ function OpsPage() {
             />
           </div>
 
+          <IconButton
+            variant="ghost"
+            size="sm"
+            icon={<SlidersHorizontal className="size-3.5" />}
+            label={t("ops.v2.manageProfiles")}
+            onClick={() => setProfilesDialogOpen(true)}
+          />
+
+          <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border-subtle" />
+
           <div className="relative">
             <Button
-              variant="secondary"
+              variant="ghost"
               size="sm"
               onClick={() => setChromePopoverOpen((open) => !open)}
             >
@@ -367,7 +408,7 @@ function OpsPage() {
                   aria-hidden="true"
                   className={cn(
                     "size-1.5 rounded-full",
-                    extConnected ? "bg-emerald-500" : "bg-muted-foreground/50",
+                    extConnected ? "bg-success" : "bg-muted-foreground",
                   )}
                 />
                 <span>
@@ -418,9 +459,9 @@ function OpsPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-2.5 rounded-lg border border-subtle bg-muted/20 p-2.5">
+                <div className="flex flex-col gap-2.5 border-t border-subtle pt-2.5">
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-[11px] font-medium text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {t("ops.regions.global")}
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -428,7 +469,7 @@ function OpsPage() {
                     </div>
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-[11px] font-medium text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {t("ops.regions.cn")}
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -448,7 +489,7 @@ function OpsPage() {
           </div>
 
           <IconButton
-            variant="secondary"
+            variant="ghost"
             size="sm"
             icon={<RefreshCw className={loading ? "size-3.5 animate-spin" : "size-3.5"} />}
             label={t("ops.refresh")}
@@ -467,58 +508,43 @@ function OpsPage() {
         </div>
       </div>
 
-      {/* Full-Height Active Domain Body */}
+      {/* Full-Height Active Domain Body — 0 Nested Sub-Tabs */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {tab === "publish" ? (
           <PublishHubSection
             ops={ops}
             publications={publications}
             activeProfileId={activeProfileId}
+            activeProfile={activeProfile}
+            initialProjectId={search.projectId ?? null}
+            initialOutputId={search.outputId ?? null}
+            onConsumedHandoff={clearHandoffSearch}
+            onReturnToProject={
+              returnProjectId
+                ? () => {
+                    const pid = returnProjectId
+                    setReturnProjectId(null)
+                    void navigate({
+                      to: "/projects/$id",
+                      params: { id: pid },
+                    })
+                  }
+                : undefined
+            }
             onChanged={() => refreshAll(activeProfileId)}
           />
         ) : null}
 
         {tab === "intel" ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex shrink-0 items-center justify-between border-b border-subtle px-5 py-2">
-              <SegmentedControl<IntelSubTab>
-                size="sm"
-                variant="tray"
-                kind="tabs"
-                aria-label={t("ops.tabs.intel")}
-                value={intelSubTab}
-                onChange={setIntelSubTab}
-                options={[
-                  {
-                    value: "leads",
-                    label: t("ops.radar.subTabLeads"),
-                    badge: todayLeadsCount > 0 ? todayLeadsCount : undefined,
-                  },
-                  {
-                    value: "radar",
-                    label: t("ops.radar.subTabRadar"),
-                    badge: pendingViralCount > 0 ? pendingViralCount : undefined,
-                  },
-                ]}
-              />
-            </div>
-
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              {intelSubTab === "leads" ? (
-                <CommunityLeadsSection
-                  onSummaryChange={(sum) => setTodayLeadsCount(sum.leads)}
-                />
-              ) : (
-                <ViralRadarSection
-                  ops={ops}
-                  watchlist={watchlist}
-                  viralItems={viralItems}
-                  activeProfileId={activeProfileId}
-                  onChanged={() => refreshAll(activeProfileId)}
-                />
-              )}
-            </div>
-          </div>
+          <ScoutingInboxSection
+            ops={ops}
+            watchlist={watchlist}
+            viralItems={viralItems}
+            activeProfileId={activeProfileId}
+            activeProfile={activeProfile}
+            onLeadsCountChange={setTodayLeadsCount}
+            onChanged={() => refreshAll(activeProfileId)}
+          />
         ) : null}
 
         {tab === "analytics" ? (
@@ -530,16 +556,16 @@ function OpsPage() {
             onChanged={() => refreshAll(activeProfileId)}
           />
         ) : null}
-
-        {tab === "guardrails" ? (
-          <CreatorProfileSection
-            ops={ops}
-            profiles={profiles}
-            activeProfileId={activeProfileId}
-            onChanged={() => refreshAll(activeProfileId)}
-          />
-        ) : null}
       </div>
+
+      <BrandProfileDialog
+        open={profilesDialogOpen}
+        onOpenChange={setProfilesDialogOpen}
+        ops={ops}
+        profiles={profiles}
+        activeProfileId={activeProfileId}
+        onChanged={() => refreshAll(activeProfileId)}
+      />
     </div>
   )
 }

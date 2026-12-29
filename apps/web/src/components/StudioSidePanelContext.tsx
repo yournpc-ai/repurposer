@@ -35,6 +35,10 @@ interface StudioSidePanelContextValue {
   setWidth: (w: number) => void
   resizing: boolean
   setResizing: (r: boolean) => void
+  headerTitle: ReactNode
+  setHeaderTitle: (title: ReactNode) => void
+  headerActions: ReactNode
+  setHeaderActions: (actions: ReactNode) => void
 }
 
 const StudioSidePanelContext = createContext<StudioSidePanelContextValue | null>(null)
@@ -59,6 +63,8 @@ export function StudioSidePanelProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(true)
   const [width, setWidth] = useState<number>(readStoredWidth)
   const [resizing, setResizing] = useState(false)
+  const [headerTitle, setHeaderTitle] = useState<ReactNode>(null)
+  const [headerActions, setHeaderActions] = useState<ReactNode>(null)
 
   const toggleOpen = useCallback(() => {
     setIsOpen((prev) => !prev)
@@ -77,8 +83,12 @@ export function StudioSidePanelProvider({ children }: { children: ReactNode }) {
       setWidth,
       resizing,
       setResizing,
+      headerTitle,
+      setHeaderTitle,
+      headerActions,
+      setHeaderActions,
     }),
-    [hostEl, hasContent, isOpen, toggleOpen, width, resizing],
+    [hostEl, hasContent, isOpen, toggleOpen, width, resizing, headerTitle, headerActions],
   )
 
   return (
@@ -90,6 +100,25 @@ export function StudioSidePanelProvider({ children }: { children: ReactNode }) {
 
 export function useOptionalStudioSidePanel() {
   return useContext(StudioSidePanelContext)
+}
+
+export function useStudioSidePanelHeader(title: ReactNode, actions?: ReactNode) {
+  const ctx = useOptionalStudioSidePanel()
+  const setHeaderTitle = ctx?.setHeaderTitle
+  const setHeaderActions = ctx?.setHeaderActions
+  useEffect(() => {
+    if (!setHeaderTitle || !setHeaderActions) return
+    setHeaderTitle(title)
+    setHeaderActions(actions ?? null)
+  }, [setHeaderTitle, setHeaderActions, title, actions])
+
+  useEffect(() => {
+    if (!setHeaderTitle || !setHeaderActions) return
+    return () => {
+      setHeaderTitle(null)
+      setHeaderActions(null)
+    }
+  }, [setHeaderTitle, setHeaderActions])
 }
 
 /**
@@ -117,8 +146,19 @@ export function StudioSidePanelHost({
   )
 
   if (!ctx) return null
-  const { hasContent, isOpen, width, setWidth, resizing, setResizing, setHostEl } = ctx
+  const {
+    hasContent,
+    isOpen,
+    width,
+    setWidth,
+    resizing,
+    setResizing,
+    setHostEl,
+    headerTitle,
+    headerActions,
+  } = ctx
   const visible = hasContent && isOpen
+  const resolvedTitle = headerTitle ?? t("ops.publish.inspectorTitle")
 
   const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -164,7 +204,7 @@ export function StudioSidePanelHost({
               : { type: "spring", stiffness: 420, damping: 36 }
           }
           style={{ width }}
-          className="rookie-semantic-badges relative hidden min-h-0 shrink-0 flex-col overflow-hidden border-l border-border bg-background md:flex"
+          className="rookie-semantic-badges relative hidden min-h-0 shrink-0 flex-col overflow-hidden border-l border-subtle bg-background md:flex"
         >
           {/* Left-edge drag-resize handle (matches Chat WorkbenchPane) */}
           <div
@@ -174,21 +214,28 @@ export function StudioSidePanelHost({
             onPointerDown={onResizePointerDown}
             className={cn(
               "absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize transition-colors",
-              resizing ? "bg-foreground/20" : "hover:bg-foreground/15",
+              resizing ? "bg-accent" : "hover:bg-accent",
             )}
           />
-          {/* Level 48px Right Inspector Bar (matches affectUI AppShell / agent-skills red-box header) */}
-          <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-            <span className="inline-flex h-6 items-center rounded-md bg-foreground/[0.04] px-2 text-[12px] font-medium text-foreground/85">
-              {t("ops.publish.inspectorTitle")}
-            </span>
-            <IconButton
-              variant="ghost"
-              size="sm"
-              icon={<PanelRight className="size-3.5" />}
-              label={t("workbench.close")}
-              onClick={() => ctx.setIsOpen(false)}
-            />
+          {/* Single 48px Right Inspector Bar — flat AffectUI AppShell header */}
+          <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-subtle px-4">
+            <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
+              {typeof resolvedTitle === "string" ? (
+                <span className="truncate">{resolvedTitle}</span>
+              ) : (
+                resolvedTitle
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {headerActions}
+              <IconButton
+                variant="ghost"
+                size="sm"
+                icon={<PanelRight className="size-3.5" />}
+                label={t("workbench.close")}
+                onClick={() => ctx.setIsOpen(false)}
+              />
+            </div>
           </div>
           <div
             ref={setHostEl}
@@ -208,11 +255,16 @@ export function StudioSidePanelHost({
 export function StudioSidePanelPortal({
   children,
   fallbackClassName,
+  title,
+  actions,
 }: {
   children: ReactNode
   fallbackClassName?: string
+  title?: ReactNode
+  actions?: ReactNode
 }) {
   const ctx = useOptionalStudioSidePanel()
+  useStudioSidePanelHeader(title ?? null, actions)
 
   useEffect(() => {
     if (!ctx) return
@@ -227,10 +279,22 @@ export function StudioSidePanelPortal({
     return (
       <aside
         className={cn(
-          "flex min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-subtle bg-card/30 lg:w-[420px] lg:border-t-0 lg:border-l",
+          "flex min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-subtle bg-card lg:w-[420px] lg:border-t-0 lg:border-l",
           fallbackClassName,
         )}
       >
+        {(title || actions) ? (
+          <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-subtle px-4">
+            <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
+              {typeof title === "string" ? (
+                <span className="truncate">{title}</span>
+              ) : (
+                title
+              )}
+            </div>
+            {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
+          </div>
+        ) : null}
         {children}
       </aside>
     )

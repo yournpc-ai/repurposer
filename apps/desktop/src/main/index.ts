@@ -39,6 +39,8 @@ import { installAppMenu } from "./menu"
 import { LocalCliModelStore } from "./models/cliStore"
 import { LocalModelRelay } from "./models/relay"
 import { LocalProviderStore, type SecretCipher } from "./models/store"
+import { OpsAiService } from "./ops/ai"
+import { CloudOutputStager } from "./ops/cloudStaging"
 import { createOpsIpcAdapter, type OpsIpcBridge } from "./ops/ipcAdapter"
 import { OpsService } from "./ops/service"
 import { OpsStore } from "./ops/store"
@@ -81,6 +83,8 @@ let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
 let currentLocale: DesktopLocale = "en"
+let lastTrustedUrl: string = config.startUrl
+const rendererCrashTimestamps: number[] = []
 let services: {
   ledger: Ledger
   runner: AgentRunner
@@ -95,6 +99,8 @@ let services: {
   extensionBridge: ExtensionBridgeServer
   browser: CommunityBrowserService
   sessions: LocalSessionService
+  opsAi: OpsAiService
+  cloudStager: CloudOutputStager
   ops: OpsService
   opsIpc: OpsIpcBridge
   localRender: LocalRenderService
@@ -244,11 +250,34 @@ function createWindow(): BrowserWindow {
   win.once("ready-to-show", () => win.show())
   win.webContents.on("did-finish-load", () => {
     const loadedUrl = win.webContents.getURL()
-    if (isTrustedUrl(loadedUrl, config)) void syncLocaleFromSessionCookie(loadedUrl)
+    if (isTrustedUrl(loadedUrl, config)) {
+      lastTrustedUrl = loadedUrl
+      void syncLocaleFromSessionCookie(loadedUrl)
+    }
     if (undeliveredSession && sendToPage(IPC.authSession, undeliveredSession)) undeliveredSession = null
+  })
+  win.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    if (isMainFrame && isTrustedUrl(url, config)) lastTrustedUrl = url
   })
   win.webContents.on("did-fail-load", (_event, code, _desc, url, isMainFrame) => {
     if (isMainFrame && code !== ERR_ABORTED && !isOfflinePage(url)) showOffline(url || config.startUrl)
+  })
+  win.webContents.on("render-process-gone", (_event, details) => {
+    console.error(`[desktop] renderer process gone: reason=${details.reason} exitCode=${details.exitCode}`)
+    if (quitting || win.isDestroyed() || details.reason === "clean-exit") return
+    const now = Date.now()
+    while (rendererCrashTimestamps.length > 0 && now - rendererCrashTimestamps[0]! > 30_000) {
+      rendererCrashTimestamps.shift()
+    }
+    rendererCrashTimestamps.push(now)
+    const targetUrl = isTrustedUrl(lastTrustedUrl, config) ? lastTrustedUrl : config.startUrl
+    if (rendererCrashTimestamps.length <= 3) {
+      setTimeout(() => {
+        if (!quitting && !win.isDestroyed()) void win.loadURL(targetUrl)
+      }, 400)
+    } else {
+      showOffline(targetUrl)
+    }
   })
   // Closing hides to the tray so local work keeps running; Quit lives in the tray menu.
   win.on("close", (event) => {
@@ -334,7 +363,12 @@ function openLocalAssetsInApp(): void {
 }
 
 function showWindow(): void {
-  if (!mainWindow) mainWindow = createWindow()
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createWindow()
+  } else if (mainWindow.webContents.isCrashed()) {
+    const targetUrl = isTrustedUrl(lastTrustedUrl, config) ? lastTrustedUrl : config.startUrl
+    void mainWindow.loadURL(targetUrl)
+  }
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
@@ -576,13 +610,18 @@ function registerIpc(): void {
     svc().relay.syncAuth(parsed)
     svc().projectKeys.syncAuth(parsed)
     svc().tasks.syncAuth(parsed)
+    svc().opsAi.syncAuth(parsed)
+    svc().cloudStager.syncAuth(parsed)
   })
   handle(IPC.filesListFolders, () => svc().folders.list())
   handle(IPC.filesPickFolder, async () => {
-    const res = await dialog.showOpenDialog(mainWindow ?? undefined, {
-      properties: ["openDirectory", "createDirectory"],
+    const dialogOpts = {
+      properties: ["openDirectory", "createDirectory"] as Array<"openDirectory" | "createDirectory">,
       title: "Authorize local media folder for Rookie",
-    })
+    }
+    const res = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts)
     if (!res.canceled && res.filePaths[0]) {
       return svc().folders.add(res.filePaths[0])
     }
@@ -597,23 +636,35 @@ function registerIpc(): void {
   handle(IPC.browserLogout, (platform) => svc().browser.logout(v.communityPlatform(platform)))
   handle(IPC.browserOpenReply, (input) => svc().browser.openReplyInBrowser(v.openReplyInput(input)))
   handle(IPC.browserInstallExtension, () => svc().browser.openExtensionInstall())
-  handle(IPC.opsGetOverview, () => svc().opsIpc.getOverview())
+  handle(IPC.opsGetOverview, (lang) => svc().opsIpc.getOverview(lang))
   handle(IPC.opsListProfiles, () => svc().opsIpc.listProfiles())
   handle(IPC.opsUpsertProfile, (input) => svc().opsIpc.upsertProfile(input))
   handle(IPC.opsSetDefaultProfile, (id) => svc().opsIpc.setDefaultProfile(id))
   handle(IPC.opsRemoveProfile, (id) => svc().opsIpc.removeProfile(id))
   handle(IPC.opsListWatchlist, (profileId) => svc().opsIpc.listWatchlist(profileId))
-  handle(IPC.opsUpsertWatchlist, (input) => svc().opsIpc.upsertWatchlist(input))
-  handle(IPC.opsRemoveWatchlist, (id) => svc().opsIpc.removeWatchlist(id))
-  handle(IPC.opsScanWatchlistAccount, (id) => svc().opsIpc.scanWatchlistAccount(id))
+  handle(IPC.opsUpsertWatchlist, (input) => {
+    const saved = svc().opsIpc.upsertWatchlist(input)
+    svc().scheduler.syncSchedules()
+    return saved
+  })
+  handle(IPC.opsRemoveWatchlist, (id) => {
+    svc().opsIpc.removeWatchlist(id)
+    svc().scheduler.syncSchedules()
+  })
+  handle(IPC.opsScanWatchlistAccount, (id, opts) => svc().opsIpc.scanWatchlistAccount(id, opts))
   handle(IPC.opsListViralItems, (opts) => svc().opsIpc.listViralItems(opts))
   handle(IPC.opsUpdateViralItemStatus, (id, status) => svc().opsIpc.updateViralItemStatus(id, status))
+  handle(IPC.opsPatchViralItem, (id, patch) => svc().opsIpc.patchViralItem(id, patch))
+  handle(IPC.opsListProjectOutputs, (projectId) => svc().opsIpc.listProjectOutputs(projectId))
+  handle(IPC.opsStageCloudOutput, (input) => svc().opsIpc.stageCloudOutput(input))
   handle(IPC.opsGeneratePlatformCopies, (input) => svc().opsIpc.generatePlatformCopies(input))
+  handle(IPC.opsRefinePlatformCopy, (input) => svc().opsIpc.refinePlatformCopy(input))
   handle(IPC.opsListPublications, (opts) => svc().opsIpc.listPublications(opts))
   handle(IPC.opsCreatePublishBatch, (input) => svc().opsIpc.createPublishBatch(input))
   handle(IPC.opsUpdatePublication, (id, patch) => svc().opsIpc.updatePublication(id, patch))
   handle(IPC.opsRemovePublication, (id) => svc().opsIpc.removePublication(id))
   handle(IPC.opsLaunchPublishPrefill, (id) => svc().opsIpc.launchPublishPrefill(id))
+  handle(IPC.opsLaunchBatchPrefill, (input) => svc().opsIpc.launchBatchPrefill(input))
   handle(IPC.opsPickMediaFile, async (kind) => {
     const isImage = kind === "image"
     const filters = isImage
@@ -632,6 +683,8 @@ function registerIpc(): void {
   handle(IPC.opsListMetricSnapshots, (pubId, limit) => svc().opsIpc.listMetricSnapshots(pubId, limit))
   handle(IPC.opsRecordMetricSnapshot, (input) => svc().opsIpc.recordMetricSnapshot(input))
   handle(IPC.opsSyncCreatorMetrics, (platform) => svc().opsIpc.syncCreatorMetrics(platform))
+  handle(IPC.opsSyncAllCreatorMetrics, () => svc().opsIpc.syncAllCreatorMetrics())
+  handle(IPC.opsGenerateAiReview, (opts) => svc().opsIpc.generateAiReview(opts))
   handle(IPC.renderGetCapabilities, (forceRefresh) => svc().localRender.getCapabilities(Boolean(forceRefresh)))
   handle(IPC.renderGetStatus, () => svc().localRender.getStatus())
   handle(IPC.renderEnsureLocal, () => svc().localRender.ensureStarted())
@@ -662,9 +715,14 @@ function registerIpc(): void {
 /** Send to the main window only while it shows a trusted Rookie page. */
 function sendToPage(channel: string, payload: unknown): boolean {
   const contents = mainWindow?.webContents
-  if (!contents || contents.isDestroyed() || !isTrustedUrl(contents.getURL(), config)) return false
-  contents.send(channel, payload)
-  return true
+  if (!contents || contents.isDestroyed() || contents.isCrashed() || !contents.mainFrame) return false
+  if (!isTrustedUrl(contents.getURL(), config)) return false
+  try {
+    contents.send(channel, payload)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function handleDeepLink(url: string): void {
@@ -722,15 +780,7 @@ function broadcast(event: AutomationRunEvent): void {
       const n = new Notification({ title, body })
       n.on("click", () => {
         showWindow()
-        if (event.run.projectId && event.run.sessionId) {
-          sendToPage(IPC.appAction, {
-            type: "open-conversation",
-            projectId: event.run.projectId,
-            sessionId: event.run.sessionId,
-          } satisfies DesktopAppAction)
-        } else {
-          sendToPage(IPC.appAction, "open-automations" satisfies DesktopAppAction)
-        }
+        sendToPage(IPC.appAction, "open-automations" satisfies DesktopAppAction)
       })
       n.show()
     }
@@ -780,10 +830,13 @@ function startServices(): void {
     encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
     decrypt: (enc) => safeStorage.decryptString(Buffer.from(enc, "base64")),
   }
+  const opsStore = new OpsStore(ledger.getDatabase())
+  opsStore.seedDefaults()
   const tasks = new TaskService(ledger, runner, workRoot, broadcast, {
     apiOrigin: config.apiOrigin,
     dataDir,
     browser,
+    getDefaultProfile: () => opsStore.getDefaultProfile(),
     emitAgentEvent,
   })
   const scheduler = new AutomationScheduler({ ledger, tasks })
@@ -870,15 +923,36 @@ function startServices(): void {
     emit: emitAgentEvent,
     isExternalRunning: (sid) => tasks.isSessionRunning(sid),
   })
-  const opsStore = new OpsStore(ledger.getDatabase())
-  opsStore.seedDefaults()
+  const opsAi = new OpsAiService({
+    apiOrigin: config.apiOrigin,
+    workRoot,
+    dataDir,
+    runner,
+    getEnabledModels: async () => {
+      const [apiModels, cliList] = await Promise.all([
+        Promise.resolve(models.listEnabledModels()),
+        cliModels.listEnabledModels(),
+      ])
+      return [
+        ...cliList.map((m) => ({ id: m.id, kind: "cli" as const })),
+        ...apiModels.map((m) => ({ id: m.id, kind: "api_key" as const })),
+      ]
+    },
+  })
+  const cloudStager = new CloudOutputStager({
+    apiOrigin: config.apiOrigin,
+    cacheRoot: join(dataDir, "ops-media"),
+  })
   const ops = new OpsService({
     store: opsStore,
     bridge: extensionBridge,
+    ai: opsAi,
+    cloudStager,
     copyText: (text) => clipboard.writeText(text),
     openExternal: (url) => openExternally(url),
     revealInFinder: (filePath) => shell.showItemInFolder(filePath),
   })
+  scheduler.attachOps(opsStore, ops)
   const opsIpc = createOpsIpcAdapter(ops)
   const localRender = new LocalRenderService({
     dataDir,
@@ -939,6 +1013,8 @@ function startServices(): void {
     extensionBridge,
     browser,
     sessions,
+    opsAi,
+    cloudStager,
     ops,
     opsIpc,
     localRender,

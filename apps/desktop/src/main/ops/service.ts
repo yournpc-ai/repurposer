@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { extname } from "node:path"
 
+import type { NextTopicSuggestion, OpsAiReviewOutput, OpsAiRunnerLike } from "./ai"
+import type { CloudOutputStager, ProjectOutputSummary, StagedCloudOutput } from "./cloudStaging"
 import {
   adaptCopyForPlatform,
   ALL_SOCIAL_PLATFORMS,
@@ -67,9 +70,11 @@ export interface OpsExtensionBridgeLike {
     followerCount?: number | null
     items: Array<{
       title: string
-      postUrl: string
+      postUrl?: string
+      url?: string
       author?: string
       publishedAt?: string
+      publishedText?: string
       views?: number
       likes?: number
       bookmarks?: number
@@ -83,8 +88,19 @@ export interface OpsExtensionBridgeLike {
   }): Promise<{
     needsLogin?: boolean
     captchaDetected?: boolean
-    items: Array<{
+    items?: Array<{
       postUrl?: string
+      url?: string
+      title?: string
+      views?: number
+      likes?: number
+      bookmarks?: number
+      comments?: number
+      shares?: number
+    }>
+    posts?: Array<{
+      postUrl?: string
+      url?: string
       title?: string
       views?: number
       likes?: number
@@ -99,10 +115,36 @@ export interface OpsExtensionBridgeLike {
 export interface OpsServiceDeps {
   store: OpsStore
   bridge: OpsExtensionBridgeLike
+  ai?: OpsAiRunnerLike
+  cloudStager?: CloudOutputStager
+  batchStaggerMs?: number
   copyText?: (text: string) => void
   openExternal?: (url: string) => void
   revealInFinder?: (filePath: string) => void
   fileExists?: (filePath: string) => boolean
+}
+
+export interface RefinePlatformCopyInput {
+  platform: SocialPlatformId
+  title: string
+  body: string
+  tags?: string[]
+  profileId?: string | null
+  mode?: "shorten" | "polish"
+  language?: "zh" | "en"
+}
+
+export interface BatchPrefillResult {
+  total: number
+  openedCount: number
+  blockedCount: number
+  results: PublishPrefillResult[]
+}
+
+export interface SyncAllCreatorMetricsResult {
+  syncedCount: number
+  promotedCount: number
+  checkedPlatforms: SocialPlatformId[]
 }
 
 export interface GeneratePlatformCopiesInput {
@@ -124,6 +166,7 @@ export interface GeneratedPlatformCopy {
 }
 
 export interface CreatePublishBatchInput {
+  batchId?: string | null
   profileId?: string | null
   projectId?: string | null
   outputId?: string | null
@@ -169,6 +212,7 @@ export interface SyncCreatorMetricsResult {
   platform: SocialPlatformId
   fetchedCount: number
   matchedCount: number
+  promotedCount: number
   snapshots: MetricSnapshot[]
   needsLogin: boolean
   captchaDetected: boolean
@@ -294,17 +338,47 @@ function inferHookType(title: string): string {
   return "direct_value"
 }
 
-function buildHookBreakdown(item: {
-  title: string
-  snippet?: string
-  views: number
-  likes: number
-  bookmarks: number
-}): ViralHookBreakdown {
+function stripBannedPhrases(text: string, bannedWords: readonly string[]): string {
+  let out = text
+  const defaults = ["100%", "绝对第一", "全网最强", "必火", "guaranteed", "best ever"]
+  for (const raw of [...bannedWords, ...defaults]) {
+    const w = raw.trim()
+    if (!w) continue
+    const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    out = out.replace(new RegExp(escaped, "gi"), "")
+  }
+  return out.replace(/[ \t]{2,}/g, " ").trim()
+}
+
+function buildHookBreakdown(
+  item: {
+    title: string
+    snippet?: string
+    views: number
+    likes: number
+    bookmarks: number
+  },
+  lang: "zh" | "en" = "zh",
+): ViralHookBreakdown {
   const saveRatio = computeSaveRatio(item.bookmarks, item.likes)
   const hookType = inferHookType(item.title)
   const openingLine = (item.snippet?.split(/\n|[。！？.!?]/)[0] || item.title).trim().slice(0, 120)
   const coreValue = item.snippet?.trim().slice(0, 180) || item.title
+  if (lang === "en") {
+    const whyItWorked =
+      saveRatio >= 0.4
+        ? `High save-to-like ratio (${saveRatio}), indicating strong utility and replay value.`
+        : item.views > 0
+          ? `Strong engagement velocity using a ${hookType} headline.`
+          : `Clear ${hookType} angle suited for a fast response cut.`
+    return {
+      hookType,
+      openingLine,
+      coreValue,
+      ctaPattern: saveRatio >= 0.4 ? "Save for later + comment for workflow" : "Follow for next breakdown",
+      whyItWorked,
+    }
+  }
   const whyItWorked =
     saveRatio >= 0.4
       ? `高收藏比（${saveRatio}），说明内容具备强工具性与复看价值。`
@@ -320,14 +394,32 @@ function buildHookBreakdown(item: {
   }
 }
 
-function buildComposerPrompt(params: {
-  platform: SocialPlatformId
-  title: string
-  author: string
-  hook: ViralHookBreakdown
-  profile: CreatorProfile | null
-}): string {
+function buildComposerPrompt(
+  params: {
+    platform: SocialPlatformId
+    title: string
+    author: string
+    hook: ViralHookBreakdown
+    profile: CreatorProfile | null
+  },
+  lang: "zh" | "en" = "zh",
+): string {
   const spec = getSocialPlatformSpec(params.platform)
+  if (lang === "en") {
+    const platformName = spec?.name ?? params.platform
+    const niche = params.profile?.niche ?? "AI video creation and product growth"
+    const audience = params.profile?.audience ?? "creators and indie product teams"
+    const tone = params.profile?.toneGuidelines ?? "direct, crisp, concrete"
+    const cta = params.profile?.ctaGoal ?? "invite saves and follows"
+    return [
+      `Create an original short video inspired by the high-performing ${platformName} post "${params.title}" (by ${params.author}).`,
+      `Opening hook (${params.hook.hookType}): "${params.hook.openingLine}".`,
+      `Core angle: adapt for "${niche}", speaking to "${audience}".`,
+      `Tone & style: ${tone}.`,
+      `Aspect ratio: ${spec?.aspectRatioHint ?? "9:16"}. Ending CTA: ${cta}.`,
+      `Use fresh examples and concrete visual proof rather than copying the source word-for-word.`,
+    ].join("\n")
+  }
   const platformName = spec?.nameZh ?? params.platform
   const niche = params.profile?.niche ?? "AI 视频创作与增长"
   const audience = params.profile?.audience ?? "内容创作者与独立产品团队"
@@ -344,8 +436,11 @@ function buildComposerPrompt(params: {
 }
 
 export class OpsService {
-  private readonly store: OpsStore
+  readonly store: OpsStore
   private readonly bridge: OpsExtensionBridgeLike
+  private readonly ai?: OpsAiRunnerLike
+  private readonly cloudStager?: CloudOutputStager
+  private readonly batchStaggerMs: number
   private readonly copyText?: (text: string) => void
   private readonly openExternal?: (url: string) => void
   private readonly revealInFinder?: (filePath: string) => void
@@ -354,6 +449,9 @@ export class OpsService {
   constructor(deps: OpsServiceDeps) {
     this.store = deps.store
     this.bridge = deps.bridge
+    this.ai = deps.ai
+    this.cloudStager = deps.cloudStager
+    this.batchStaggerMs = deps.batchStaggerMs ?? 900
     this.copyText = deps.copyText
     this.openExternal = deps.openExternal
     this.revealInFinder = deps.revealInFinder
@@ -404,7 +502,11 @@ export class OpsService {
     this.store.removeWatchlist(id)
   }
 
-  async scanWatchlistAccount(accountId: string): Promise<ScanWatchlistResult> {
+  async scanWatchlistAccount(
+    accountId: string,
+    opts?: { language?: "zh" | "en" },
+  ): Promise<ScanWatchlistResult> {
+    const lang: "zh" | "en" = opts?.language === "en" ? "en" : "zh"
     const account = this.store.getWatchlistAccount(accountId)
     if (!account) {
       return {
@@ -497,28 +599,70 @@ export class OpsService {
     const existingUrls = new Set(this.store.listViralItems({ platform: account.platform, limit: 500 }).map((i) => i.postUrl))
     const newItems: ViralItem[] = []
 
-    for (const rawItem of scoutResult.items) {
-      if (!rawItem.postUrl || !rawItem.title) continue
+    const validRaw = scoutResult.items
+      .map((r) => ({ ...r, postUrl: (r.postUrl ?? r.url ?? "").trim() }))
+      .filter((r) => Boolean(r.postUrl && r.title))
+    const freshCandidates = validRaw.filter((r) => !existingUrls.has(r.postUrl))
+    const aiAnalysisByUrl = new Map<string, { hookBreakdown: ViralHookBreakdown; composerPrompt: string }>()
+    if (this.ai && freshCandidates.length > 0) {
+      try {
+        const aiAnalyses = await this.ai.analyzeViralBatch({
+          platform: account.platform,
+          profile,
+          language: lang,
+          items: freshCandidates.map((r) => ({
+            postUrl: r.postUrl,
+            title: r.title,
+            author: r.author || account.displayName || account.handle,
+            snippet: r.snippet,
+            views: r.views ?? 0,
+            likes: r.likes ?? 0,
+            bookmarks: r.bookmarks ?? 0,
+          })),
+        })
+        for (const a of aiAnalyses ?? []) {
+          aiAnalysisByUrl.set(a.postUrl, {
+            hookBreakdown: a.hookBreakdown,
+            composerPrompt: a.composerPrompt,
+          })
+        }
+      } catch {
+        // Fallback to deterministic analysis below
+      }
+    }
+
+    for (const rawItem of validRaw) {
       const views = rawItem.views ?? 0
       const likes = rawItem.likes ?? 0
       const bookmarks = rawItem.bookmarks ?? 0
       const comments = rawItem.comments ?? 0
       const velocityScore = computeVelocityScore(views, effectiveFollowers, likes, bookmarks)
-      const hookBreakdown = buildHookBreakdown({
-        title: rawItem.title,
-        snippet: rawItem.snippet,
-        views,
-        likes,
-        bookmarks,
-      })
       const author = rawItem.author || account.displayName || account.handle
-      const composerPrompt = buildComposerPrompt({
-        platform: account.platform,
-        title: rawItem.title,
-        author,
-        hook: hookBreakdown,
-        profile,
-      })
+      const aiHit = aiAnalysisByUrl.get(rawItem.postUrl)
+      const hookBreakdown =
+        aiHit?.hookBreakdown ??
+        buildHookBreakdown(
+          {
+            title: rawItem.title,
+            snippet: rawItem.snippet,
+            views,
+            likes,
+            bookmarks,
+          },
+          lang,
+        )
+      const composerPrompt =
+        aiHit?.composerPrompt ||
+        buildComposerPrompt(
+          {
+            platform: account.platform,
+            title: rawItem.title,
+            author,
+            hook: hookBreakdown,
+            profile,
+          },
+          lang,
+        )
 
       const wasExisting = existingUrls.has(rawItem.postUrl)
       const saved = this.store.upsertViralItem({
@@ -527,7 +671,7 @@ export class OpsService {
         postUrl: rawItem.postUrl,
         author,
         title: rawItem.title,
-        publishedAt: rawItem.publishedAt ?? null,
+        publishedAt: rawItem.publishedAt ?? rawItem.publishedText ?? null,
         views,
         likes,
         bookmarks,
@@ -562,34 +706,136 @@ export class OpsService {
     return this.store.updateViralItemStatus(id, status)
   }
 
+  patchViralItem(id: string, patch: { status?: ViralItemStatus; projectId?: string | null }): ViralItem | null {
+    return this.store.patchViralItem(id, patch)
+  }
+
+  // --- Cloud Output Staging ----------------------------------------------
+
+  async listProjectOutputs(projectId: string): Promise<ProjectOutputSummary[]> {
+    if (!this.cloudStager) return []
+    return this.cloudStager.listProjectOutputs(projectId)
+  }
+
+  async stageCloudOutput(input: { projectId: string; outputId?: string | null }): Promise<StagedCloudOutput> {
+    if (!this.cloudStager) {
+      throw new Error("Cloud output stager is not configured")
+    }
+    return this.cloudStager.stageCloudOutput(input)
+  }
+
   // --- Copy Adaptation & Publications ------------------------------------
 
-  generatePlatformCopies(input: GeneratePlatformCopiesInput): GeneratedPlatformCopy[] {
+  async generatePlatformCopies(input: GeneratePlatformCopiesInput): Promise<GeneratedPlatformCopy[]> {
     const profile = (input.profileId ? this.store.getProfile(input.profileId) : null) ?? this.store.getDefaultProfile()
     const mergedTags = normalizeHashtags(
       [...(input.baseTags ?? []), ...(profile?.keywords ?? [])],
       20,
     )
+    const lang: "zh" | "en" = input.language ?? (/[\u4e00-\u9fff]/.test(`${input.sourceTitle} ${input.sourceSummary}`) ? "zh" : "en")
+    const defaultAiLabel = profile ? profile.guardrails.aiDisclosure !== "off" : true
+
+    const aiByPlatform = new Map<SocialPlatformId, GeneratedPlatformCopy>()
+    if (this.ai) {
+      try {
+        const aiGenerated = await this.ai.generatePlatformCopies({
+          sourceTitle: input.sourceTitle,
+          sourceSummary: input.sourceSummary,
+          platforms: input.platforms,
+          profile,
+          baseTags: mergedTags,
+          language: lang,
+        })
+        for (const c of aiGenerated ?? []) {
+          aiByPlatform.set(c.platform, {
+            platform: c.platform,
+            title: c.title,
+            body: c.body,
+            tags: c.tags,
+            aiLabeled: c.aiLabeled,
+            profileId: profile?.id ?? null,
+          })
+        }
+      } catch {
+        // Fallback deterministically below
+      }
+    }
 
     return input.platforms.map((platform) => {
+      const fromAi = aiByPlatform.get(platform)
+      if (fromAi) return fromAi
       const adapted = adaptCopyForPlatform({
         platform,
-        sourceTitle: input.sourceTitle,
-        sourceSummary: input.sourceSummary,
+        sourceTitle: profile?.bannedWords.length
+          ? stripBannedPhrases(input.sourceTitle, profile.bannedWords)
+          : input.sourceTitle,
+        sourceSummary: profile?.bannedWords.length
+          ? stripBannedPhrases(input.sourceSummary, profile.bannedWords)
+          : input.sourceSummary,
         tags: mergedTags,
         toneGuidelines: profile?.toneGuidelines,
         ctaGoal: profile?.ctaGoal,
-        language: input.language,
+        language: lang,
       })
       return {
         platform,
         title: adapted.title,
         body: adapted.body,
         tags: adapted.tags,
-        aiLabeled: adapted.aiLabeled,
+        aiLabeled: defaultAiLabel,
         profileId: profile?.id ?? null,
       }
     })
+  }
+
+  async refinePlatformCopy(input: RefinePlatformCopyInput): Promise<GeneratedPlatformCopy> {
+    const spec = getSocialPlatformSpec(input.platform)
+    if (!spec) throw new Error(`Unsupported platform: ${input.platform}`)
+    const profile = (input.profileId ? this.store.getProfile(input.profileId) : null) ?? this.store.getDefaultProfile()
+    const lang: "zh" | "en" = input.language ?? (/[\u4e00-\u9fff]/.test(`${input.title} ${input.body}`) ? "zh" : "en")
+    const mode = input.mode ?? "shorten"
+
+    if (this.ai) {
+      try {
+        const refined = await this.ai.refinePlatformCopy({
+          platform: input.platform,
+          title: input.title,
+          body: input.body,
+          tags: input.tags ?? [],
+          profile,
+          mode,
+          language: lang,
+        })
+        if (refined) {
+          return {
+            ...refined,
+            profileId: profile?.id ?? null,
+          }
+        }
+      } catch {
+        // deterministic fallback below
+      }
+    }
+
+    const cleanTitle = stripBannedPhrases(input.title, profile?.bannedWords ?? [])
+    const cleanBody = stripBannedPhrases(input.body, profile?.bannedWords ?? [])
+    const clampedTitle =
+      cleanTitle.length <= spec.titleMaxLen
+        ? cleanTitle
+        : `${cleanTitle.slice(0, Math.max(1, spec.titleMaxLen - 1)).trimEnd()}…`
+    const clampedBody =
+      cleanBody.length <= spec.bodyMaxLen
+        ? cleanBody
+        : `${cleanBody.slice(0, Math.max(1, spec.bodyMaxLen - 1)).trimEnd()}…`
+
+    return {
+      platform: input.platform,
+      title: clampedTitle,
+      body: clampedBody,
+      tags: normalizeHashtags(input.tags ?? [], spec.maxTags),
+      aiLabeled: profile ? profile.guardrails.aiDisclosure !== "off" : true,
+      profileId: profile?.id ?? null,
+    }
   }
 
   listPublications(opts?: {
@@ -618,9 +864,11 @@ export class OpsService {
   }
 
   createPublishBatch(input: CreatePublishBatchInput): PublicationRecord[] {
+    const batchId = input.batchId?.trim() || randomUUID()
     return input.copies.map((copy) => {
       const spec = getSocialPlatformSpec(copy.platform)
       return this.store.upsertPublication({
+        batchId,
         profileId: input.profileId ?? null,
         projectId: input.projectId ?? null,
         outputId: input.outputId ?? null,
@@ -635,6 +883,46 @@ export class OpsService {
         status: "draft",
       })
     })
+  }
+
+  async launchBatchPrefill(input: {
+    batchId?: string | null
+    publicationIds?: string[]
+  }): Promise<BatchPrefillResult> {
+    let targets: PublicationRecord[] = []
+    if (Array.isArray(input.publicationIds) && input.publicationIds.length > 0) {
+      targets = input.publicationIds
+        .map((id) => this.store.getPublication(id))
+        .filter((p): p is PublicationRecord => Boolean(p && p.status !== "published"))
+    } else if (input.batchId) {
+      targets = this.store
+        .listPublications({ limit: 500 })
+        .filter((p) => p.batchId === input.batchId && p.status !== "published")
+    }
+
+    const results: PublishPrefillResult[] = []
+    let openedCount = 0
+    let blockedCount = 0
+
+    for (let i = 0; i < targets.length; i++) {
+      if (i > 0 && this.batchStaggerMs > 0) {
+        await new Promise((r) => setTimeout(r, this.batchStaggerMs))
+      }
+      const res = await this.launchPublishPrefill(targets[i]!.id)
+      results.push(res)
+      if (res.ok && !res.needsLogin && !res.captchaDetected) {
+        openedCount += 1
+      } else {
+        blockedCount += 1
+      }
+    }
+
+    return {
+      total: targets.length,
+      openedCount,
+      blockedCount,
+      results,
+    }
   }
 
   async launchPublishPrefill(publicationId: string): Promise<PublishPrefillResult> {
@@ -809,6 +1097,7 @@ export class OpsService {
         platform,
         fetchedCount: 0,
         matchedCount: 0,
+        promotedCount: 0,
         snapshots: [],
         needsLogin: false,
         captchaDetected: false,
@@ -822,6 +1111,7 @@ export class OpsService {
         platform,
         fetchedCount: 0,
         matchedCount: 0,
+        promotedCount: 0,
         snapshots: [],
         needsLogin: false,
         captchaDetected: false,
@@ -841,6 +1131,7 @@ export class OpsService {
         platform,
         fetchedCount: 0,
         matchedCount: 0,
+        promotedCount: 0,
         snapshots: [],
         needsLogin: false,
         captchaDetected: false,
@@ -854,13 +1145,15 @@ export class OpsService {
         platform,
         fetchedCount: 0,
         matchedCount: 0,
+        promotedCount: 0,
         snapshots: [],
         needsLogin: Boolean(result.needsLogin),
         captchaDetected: Boolean(result.captchaDetected),
       }
     }
 
-    if (result.items.length === 0 && result.diagnostic) {
+    const rawItems = result.items ?? result.posts ?? []
+    if (rawItems.length === 0 && result.diagnostic) {
       // Log non-sensitive page/API diagnostic to desktop main stdout for live DOM tuning.
       console.info(`[ops:syncCreatorMetrics:${platform}] 0 items (${result.diagnostic})`)
     }
@@ -876,10 +1169,11 @@ export class OpsService {
     }
 
     const snapshots: MetricSnapshot[] = []
+    let promotedCount = 0
     const defaultProfileId = this.store.getDefaultProfile()?.id ?? null
-    for (const item of result.items) {
+    for (const item of rawItems) {
       const rawTitle = (item.title ?? "").trim()
-      const rawUrl = (item.postUrl ?? "").trim()
+      const rawUrl = (item.postUrl ?? item.url ?? "").trim()
       if (!rawTitle && !rawUrl) continue
 
       const normalizedUrl = normalizeUrlForMatch(rawUrl)
@@ -888,7 +1182,28 @@ export class OpsService {
         (normalizedUrl ? byUrl.get(normalizedUrl) : undefined) ??
         (normalizedTitle ? byTitle.get(normalizedTitle) : undefined)
 
-      if (!matched) {
+      if (matched) {
+        // Auto-promote awaiting_user / prefilled / draft records to published when seen live in Creator Studio!
+        const shouldPromote = matched.status !== "published"
+        const shouldBackfillUrl = Boolean(rawUrl && !matched.publishedUrl)
+        if (shouldPromote || shouldBackfillUrl) {
+          const patched = this.store.patchPublication(matched.id, {
+            ...(shouldPromote
+              ? {
+                  status: "published",
+                  publishedAt: matched.publishedAt ?? new Date().toISOString(),
+                }
+              : {}),
+            ...(shouldBackfillUrl ? { publishedUrl: rawUrl } : {}),
+          })
+          if (patched) {
+            matched = patched
+            if (normalizedUrl) byUrl.set(normalizedUrl, patched)
+            if (normalizedTitle) byTitle.set(normalizedTitle, patched)
+          }
+          if (shouldPromote) promotedCount += 1
+        }
+      } else {
         matched = this.store.upsertPublication({
           profileId: defaultProfileId,
           platform,
@@ -896,6 +1211,7 @@ export class OpsService {
           body: "",
           status: "published",
           publishedUrl: rawUrl || null,
+          publishedAt: new Date().toISOString(),
           notes: "Imported from creator studio",
           deliveryMode: spec.defaultDeliveryMode,
         })
@@ -921,11 +1237,135 @@ export class OpsService {
     return {
       ok: true,
       platform,
-      fetchedCount: result.items.length,
+      fetchedCount: rawItems.length,
       matchedCount: snapshots.length,
+      promotedCount,
       snapshots,
       needsLogin: false,
       captchaDetected: false,
+    }
+  }
+
+  async syncAllCreatorMetrics(): Promise<SyncAllCreatorMetricsResult> {
+    const statuses = this.bridge.getPlatformStatuses?.() ?? {}
+    const signedIn = ALL_SOCIAL_PLATFORMS.filter((id) => Boolean(statuses[id]))
+    const targets = signedIn.length > 0 ? signedIn : [...ALL_SOCIAL_PLATFORMS]
+
+    let syncedCount = 0
+    let promotedCount = 0
+    const checkedPlatforms: SocialPlatformId[] = []
+
+    for (const platform of targets) {
+      const res = await this.syncCreatorMetrics(platform)
+      checkedPlatforms.push(platform)
+      if (res.ok) {
+        syncedCount += res.matchedCount
+        promotedCount += res.promotedCount
+      }
+    }
+
+    return {
+      syncedCount,
+      promotedCount,
+      checkedPlatforms,
+    }
+  }
+
+  async generateAiReview(opts?: {
+    language?: "zh" | "en"
+    force?: boolean
+  }): Promise<OpsAiReviewOutput & { updatedAt: string }> {
+    const lang: "zh" | "en" = opts?.language === "en" ? "en" : "zh"
+    const publications = this.store.listPublications({ limit: 500 })
+    const latestMetrics = this.store.latestMetricByPublication()
+    const published = publications.filter((p) => p.status === "published")
+
+    const digestKey = published
+      .map((p) => {
+        const m = latestMetrics[p.id]
+        return `${p.id}:${m?.id ?? "0"}:${m?.views ?? 0}:${m?.likes ?? 0}:${m?.bookmarks ?? 0}`
+      })
+      .join("|")
+
+    if (!opts?.force) {
+      const cached = this.store.getAiReview(lang)
+      if (cached && cached.digestKey === digestKey) {
+        let suggestions: NextTopicSuggestion[] = []
+        try {
+          suggestions = JSON.parse(cached.suggestionsJson) as NextTopicSuggestion[]
+        } catch {
+          suggestions = []
+        }
+        return {
+          summaryText: cached.summaryText,
+          suggestions,
+          updatedAt: cached.updatedAt,
+        }
+      }
+    }
+
+    const profile = this.store.getDefaultProfile()
+    if (this.ai && published.length > 0) {
+      try {
+        const aiOut = await this.ai.generateWeeklyReview({
+          profile,
+          language: lang,
+          publications,
+          latestMetrics,
+        })
+        if (aiOut && aiOut.summaryText) {
+          const saved = this.store.saveAiReview({
+            digestKey,
+            language: lang,
+            summaryText: aiOut.summaryText,
+            suggestionsJson: JSON.stringify(aiOut.suggestions),
+          })
+          return {
+            summaryText: aiOut.summaryText,
+            suggestions: aiOut.suggestions,
+            updatedAt: saved.updatedAt,
+          }
+        }
+      } catch {
+        // Fallback to locale-clean digest below
+      }
+    }
+
+    const digest = this.buildWeeklyDigest(publications, latestMetrics, lang)
+    const fallbackSummary = this.formatLocalizedDigest(digest, lang)
+    const top = digest.topPublications[0]
+    const bestPlat: SocialPlatformId = digest.bestPlatform ?? profile?.platforms[0] ?? "xiaohongshu"
+    const fallbackSuggestions: NextTopicSuggestion[] =
+      published.length === 0
+        ? []
+        : [
+            {
+              title:
+                lang === "en"
+                  ? `Part 2 follow-up: ${top?.title ?? "Workflow deep dive"}`
+                  : `系列衍生：${top?.title ?? "高留存实操拆解"}（进阶篇）`,
+              platform: bestPlat,
+              rationale:
+                lang === "en"
+                  ? "Build directly on your highest-retention work while audience momentum is warm."
+                  : "承接当前播放与收藏表现最好的作品做连续痛点拆解，复利最高。",
+              composerPrompt:
+                lang === "en"
+                  ? `Create a crisp 35-second follow-up video building on "${top?.title ?? "our latest workflow"}", opening with a concrete before/after proof in the first 3 seconds for ${profile?.audience ?? "creators"}.`
+                  : `延续《${top?.title ?? "上期爆款工作流"}》制作一条 35 秒进阶实操短片，前 3 秒直接给前后对比结果，面向「${profile?.audience ?? "创作者"}」讲透一个可直接照抄的步骤。`,
+            },
+          ]
+
+    const saved = this.store.saveAiReview({
+      digestKey,
+      language: lang,
+      summaryText: fallbackSummary,
+      suggestionsJson: JSON.stringify(fallbackSuggestions),
+    })
+    return {
+      summaryText: fallbackSummary,
+      suggestions: fallbackSuggestions,
+      updatedAt: saved.updatedAt,
     }
   }
 
@@ -980,9 +1420,59 @@ export class OpsService {
     }
   }
 
+  formatLocalizedDigest(digest: WeeklyDigest, lang: "zh" | "en" = "zh"): string {
+    const lines: string[] = []
+    if (lang === "en") {
+      lines.push(
+        `Published ${digest.publishedCount} works (${digest.measuredCount} with tracked snapshots): ${digest.totalViews.toLocaleString()} views · ${digest.totalLikes.toLocaleString()} likes · ${digest.totalBookmarks.toLocaleString()} saves · ${digest.totalComments.toLocaleString()} comments.`,
+      )
+      if (digest.bestPlatform) {
+        const spec = getSocialPlatformSpec(digest.bestPlatform)
+        lines.push(`Top platform: ${spec?.name ?? digest.bestPlatform} (avg save/like ratio ${digest.avgSaveRatio}).`)
+      }
+      if (digest.topPublications.length > 0) {
+        lines.push("", "Top performing works:")
+        for (const item of digest.topPublications.slice(0, 3)) {
+          const spec = getSocialPlatformSpec(item.platform)
+          lines.push(
+            `- [${spec?.name ?? item.platform}] ${item.title} (${item.views.toLocaleString()} views · ${item.bookmarks.toLocaleString()} saves)`,
+          )
+        }
+      }
+      if (digest.tips.length > 0) {
+        lines.push("", "Next iteration notes:")
+        for (const tip of digest.tips) lines.push(`- ${tip}`)
+      }
+      return lines.join("\n")
+    }
+
+    lines.push(
+      `已发布 ${digest.publishedCount} 条作品（${digest.measuredCount} 条已有指标），累计播放 ${digest.totalViews.toLocaleString()} · 点赞 ${digest.totalLikes.toLocaleString()} · 收藏 ${digest.totalBookmarks.toLocaleString()} · 评论 ${digest.totalComments.toLocaleString()}。`,
+    )
+    if (digest.bestPlatform) {
+      const spec = getSocialPlatformSpec(digest.bestPlatform)
+      lines.push(`表现最佳平台：${spec?.nameZh ?? digest.bestPlatform}（平均收藏点赞比 ${digest.avgSaveRatio}）。`)
+    }
+    if (digest.topPublications.length > 0) {
+      lines.push("", "高表现作品：")
+      for (const item of digest.topPublications.slice(0, 3)) {
+        const spec = getSocialPlatformSpec(item.platform)
+        lines.push(
+          `- [${spec?.nameZh ?? item.platform}] ${item.title}（播放 ${item.views.toLocaleString()} · 收藏 ${item.bookmarks.toLocaleString()}）`,
+        )
+      }
+    }
+    if (digest.tips.length > 0) {
+      lines.push("", "下轮选题建议：")
+      for (const tip of digest.tips) lines.push(`- ${tip}`)
+    }
+    return lines.join("\n")
+  }
+
   private buildWeeklyDigest(
     publications: PublicationRecord[],
     latestMetrics: Record<string, MetricSnapshot>,
+    lang: "zh" | "en" = "zh",
   ): WeeklyDigest {
     let totalViews = 0
     let totalLikes = 0
@@ -1030,7 +1520,25 @@ export class OpsService {
     const avgSaveRatio = measuredCount > 0 ? Math.round((saveRatioSum / measuredCount) * 100) / 100 : 0
     const tips: string[] = []
     if (measuredCount === 0) {
-      tips.push("发布后记得回填链接并记录 24h / 72h 数据快照，系统才能给出复盘建议。")
+      tips.push(
+        lang === "en"
+          ? "Sync your Creator Studio dashboards or record 24h / 72h snapshots after publishing to unlock performance insights."
+          : "发布后同步创作者后台或记录 24h / 72h 数据快照，系统即可给出复盘建议。",
+      )
+    } else if (lang === "en") {
+      if (bestPlatform) {
+        const spec = getSocialPlatformSpec(bestPlatform)
+        tips.push(`Strongest view traction is on ${spec?.name ?? bestPlatform} — double down on its opening hook cadence.`)
+      }
+      if (avgSaveRatio >= 0.35) {
+        tips.push(`Average save-to-like ratio is ${avgSaveRatio}: checklist and workflow cuts are resonating well for reusable templates.`)
+      } else if (totalViews > 0) {
+        tips.push("Save-to-like ratio has room to grow — surface a concrete reusable takeaway in the first 3 seconds.")
+      }
+      const top = topCandidates[0]
+      if (top && top.views > 0) {
+        tips.push(`Top work: "${top.title}" (${top.views} views / ${top.bookmarks} saves) — consider 1-2 follow-up angles.`)
+      }
     } else {
       if (bestPlatform) {
         const spec = getSocialPlatformSpec(bestPlatform)

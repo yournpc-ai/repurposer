@@ -1,18 +1,15 @@
-import { useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { useNavigate } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
-import { Badge } from "@/components/ui/badge-clean"
 import { StudioSidePanelPortal } from "@/components/StudioSidePanelContext"
 import { Button } from "@/components/ui/button-clean"
-import {
-  CompactBreakdown,
-  type BreakdownItem,
-} from "@/components/ui/compact-breakdown-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import {
   Check,
+  Clapperboard,
   Copy,
   ExternalLink,
   Globe,
@@ -20,18 +17,20 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Sparkles,
   ThumbsUp,
 } from "@/components/ui/icons"
 import { Select, type SelectOption } from "@/components/ui/select-clean"
-import { StatCard } from "@/components/ui/stat-card-clean"
 import { TextArea } from "@/components/ui/text-area-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { TrendChart, type TrendSeries } from "@/components/ui/trend-chart-clean"
+import { apiFetch } from "@/lib/api"
 import {
   SOCIAL_PLATFORM_CATALOG,
   formatCompactMetric,
   type DesktopMetricSnapshot,
   type DesktopMetricWindowTag,
+  type DesktopNextTopicSuggestion,
   type DesktopOpsBridge,
   type DesktopPublicationRecord,
   type SocialPlatformId,
@@ -49,22 +48,23 @@ interface AnalyticsLoopSectionProps {
 
 type ActiveMetric = "views" | "likes" | "bookmarks" | "comments"
 
+// Strictly follows UI_GUIDELINES.md §10: chart-1..chart-5 fixed semantic palette, zero hardcoded hex/neon.
 const METRIC_COLORS: Record<ActiveMetric, string> = {
-  views: "var(--aui-blue, #0190fe)",
-  likes: "var(--aui-pink, #ee3e9e)",
-  bookmarks: "var(--aui-amber, #e8b000)",
-  comments: "var(--aui-teal, #13b3a0)",
+  views: "var(--chart-1)",
+  likes: "var(--chart-2)",
+  bookmarks: "var(--chart-3)",
+  comments: "var(--chart-4)",
 }
 
-const PLATFORM_COLORS: Record<SocialPlatformId, string> = {
-  youtube: "var(--aui-blue, #0190fe)",
-  x: "rgba(0, 96, 226, 0.58)",
-  tiktok: "var(--aui-teal, #13b3a0)",
-  instagram: "var(--aui-pink, #ee3e9e)",
-  xiaohongshu: "var(--aui-amber, #e8b000)",
-  douyin: "var(--aui-purple, #a651f0)",
-  bilibili: "var(--aui-green, #5fc88a)",
-  channels: "rgba(120, 128, 142, 0.72)",
+const PLATFORM_CHART_TOKENS: Record<SocialPlatformId, string> = {
+  youtube: "var(--chart-1)",
+  xiaohongshu: "var(--chart-2)",
+  douyin: "var(--chart-3)",
+  x: "var(--chart-4)",
+  tiktok: "var(--chart-1)",
+  bilibili: "var(--chart-2)",
+  instagram: "var(--chart-3)",
+  channels: "var(--chart-5)",
 }
 
 function parseOptionalNumber(raw: string): number | null {
@@ -80,7 +80,7 @@ function formatRoundedMetric(value: number): string {
 
 function getDateKey(iso: string): string {
   if (/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso.slice(5, 10)
-  return iso.slice(0, 10) || "—"
+  return iso.slice(0, 10) || "--"
 }
 
 function getTimeKey(iso: string): string {
@@ -95,11 +95,21 @@ export function AnalyticsLoopSection({
   snapshots,
   onChanged,
 }: AnalyticsLoopSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const navigate = useNavigate()
+  const lang: "zh" | "en" = i18n.language.startsWith("zh") ? "zh" : "en"
+
   const [activeMetric, setActiveMetric] = useState<ActiveMetric>("views")
   const [selectedPubId, setSelectedPubId] = useState<string | null>(null)
   const [copiedDigest, setCopiedDigest] = useState(false)
   const [syncingPlatform, setSyncingPlatform] = useState<SocialPlatformId | null>(null)
+  const [syncingAll, setSyncingAll] = useState(false)
+
+  // AI review & next-video suggestions
+  const [aiSummary, setAiSummary] = useState<string>("")
+  const [aiSuggestions, setAiSuggestions] = useState<DesktopNextTopicSuggestion[]>([])
+  const [refreshingAi, setRefreshingAi] = useState(false)
+  const [shootingSuggestionIdx, setShootingSuggestionIdx] = useState<number | null>(null)
 
   // Manual snapshot dialog
   const [snapshotTarget, setSnapshotTarget] =
@@ -118,6 +128,29 @@ export function AnalyticsLoopSection({
     () => publications.filter((p) => p.status === "published"),
     [publications],
   )
+
+  const loadAiReview = useCallback(
+    async (force = false) => {
+      if (!ops.generateAiReview || publishedWorks.length === 0) return
+      if (force) setRefreshingAi(true)
+      try {
+        const res = await ops.generateAiReview({ language: lang, force })
+        setAiSummary(res.summaryText)
+        setAiSuggestions(res.suggestions)
+      } catch {
+        // fallback to overview weeklyDigest
+      } finally {
+        if (force) setRefreshingAi(false)
+      }
+    },
+    [lang, ops, publishedWorks.length],
+  )
+
+  useEffect(() => {
+    void loadAiReview(false)
+  }, [loadAiReview, snapshots.length])
+
+  const effectiveDigest = aiSummary.trim() || weeklyDigest
 
   const effectiveSelectedPubId = useMemo(() => {
     if (publishedWorks.length === 0) return null
@@ -261,7 +294,9 @@ export function AnalyticsLoopSection({
     return { chartLabels: labels, chartTooltipLabels: tooltipLabels, chartSeries: series }
   }, [activeMetric, activeMetricLabel, snapshots, t])
 
-  const breakdownItems = useMemo<BreakdownItem[]>(() => {
+  const breakdownItems = useMemo<
+    Array<{ id: SocialPlatformId; label: string; value: number; color: string }>
+  >(() => {
     const totals = new Map<SocialPlatformId, number>()
     for (const snap of effectiveLatestSnapshots) {
       const val = snap[activeMetric]
@@ -274,20 +309,40 @@ export function AnalyticsLoopSection({
         id: platform,
         label: t(`ops.platforms.${platform}`),
         value,
-        color: PLATFORM_COLORS[platform],
+        color: PLATFORM_CHART_TOKENS[platform],
       }))
       .sort((a, b) => b.value - a.value)
   }, [activeMetric, effectiveLatestSnapshots, t])
 
   const handleCopyDigest = async () => {
-    if (!weeklyDigest.trim()) return
+    if (!effectiveDigest.trim()) return
     try {
-      await navigator.clipboard.writeText(weeklyDigest)
+      await navigator.clipboard.writeText(effectiveDigest)
       setCopiedDigest(true)
       toast.success(t("ops.analytics.digestCopied"))
       window.setTimeout(() => setCopiedDigest(false), 1800)
     } catch {
       toast.error(t("common.requestFailed"))
+    }
+  }
+
+  const handleSyncAll = async () => {
+    if (!ops.syncAllCreatorMetrics) return
+    setSyncingAll(true)
+    try {
+      const res = await ops.syncAllCreatorMetrics()
+      toast.success(
+        t("ops.v2.syncAllDone", {
+          snapshots: res.syncedCount,
+          promoted: res.promotedCount,
+        }),
+      )
+      await onChanged()
+      await loadAiReview(true)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    } finally {
+      setSyncingAll(false)
     }
   }
 
@@ -317,6 +372,27 @@ export function AnalyticsLoopSection({
       toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
     } finally {
       setSyncingPlatform(null)
+    }
+  }
+
+  const handleShootSuggestion = async (item: DesktopNextTopicSuggestion, idx: number) => {
+    setShootingSuggestionIdx(idx)
+    try {
+      const res = await apiFetch("/api/v1/projects", {
+        method: "POST",
+        body: JSON.stringify({ title: item.title.slice(0, 80) }),
+      })
+      if (!res.ok) throw new Error(t("common.requestFailed"))
+      const created = (await res.json()) as { id: string }
+      void navigate({
+        to: "/projects/$id",
+        params: { id: created.id },
+        state: { prefillPrompt: item.composerPrompt } as never,
+      })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    } finally {
+      setShootingSuggestionIdx(null)
     }
   }
 
@@ -369,100 +445,120 @@ export function AnalyticsLoopSection({
     ? (latestSnapshotByPubId.get(selectedPub.id) ?? selectedPub.latestMetrics ?? null)
     : null
 
+  const breakdownMax = useMemo(
+    () => Math.max(1, ...breakdownItems.map((item) => item.value)),
+    [breakdownItems],
+  )
+  const breakdownTotal = useMemo(
+    () => breakdownItems.reduce((sum, item) => sum + item.value, 0),
+    [breakdownItems],
+  )
+
+  const metricStripItems: Array<{
+    id: ActiveMetric
+    label: string
+    icon: ReactNode
+    value: number
+    sub?: string
+  }> = [
+    {
+      id: "views",
+      label: t("ops.analytics.metricViews"),
+      icon: <Globe className="size-3.5" />,
+      value: aggregates.totalViews,
+      sub:
+        aggregates.avgCompletion !== null
+          ? `${t("ops.analytics.avgCompletion")} ${aggregates.avgCompletion.toFixed(1)}%`
+          : undefined,
+    },
+    {
+      id: "likes",
+      label: t("ops.analytics.metricLikes"),
+      icon: <ThumbsUp className="size-3.5" />,
+      value: aggregates.totalLikes,
+      sub:
+        aggregates.engagementRate !== null
+          ? `${t("ops.analytics.engagementRate")} ${aggregates.engagementRate.toFixed(1)}%`
+          : undefined,
+    },
+    {
+      id: "bookmarks",
+      label: t("ops.analytics.metricBookmarks"),
+      icon: <Save className="size-3.5" />,
+      value: aggregates.totalBookmarks,
+    },
+    {
+      id: "comments",
+      label: t("ops.analytics.metricComments"),
+      icon: <MessageSquarePlus className="size-3.5" />,
+      value: aggregates.totalComments,
+    },
+  ]
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-      {/* Center Pane: Visual Dashboard + Published Works Table */}
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 py-4">
-        {/* Interactive Metric Selector Cards */}
+      {/* Center Pane — Edge-to-Edge Flat AffectUI agent-analytics Layout (Zero Cards) */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {/* 1. Four Figures in One Hairline-Divided Strip */}
         <div
           role="tablist"
           aria-label={t("ops.analytics.trendTitle")}
-          className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+          className="grid shrink-0 grid-cols-2 divide-y divide-border-subtle border-b border-subtle lg:grid-cols-4 lg:divide-x lg:divide-y-0"
         >
-          <StatCard
-            className="h-full"
-            label={t("ops.analytics.metricViews")}
-            icon={<Globe className="size-3.5" />}
-            value={aggregates.totalViews}
-            format={formatRoundedMetric}
-            selected={activeMetric === "views"}
-            onClick={() => setActiveMetric("views")}
-            hitProps={{
-              role: "tab",
-              "aria-selected": activeMetric === "views",
-            }}
-            footer={
-              aggregates.avgCompletion !== null
-                ? `${t("ops.analytics.avgCompletion")}: ${aggregates.avgCompletion.toFixed(1)}%`
-                : undefined
-            }
-          />
-          <StatCard
-            className="h-full"
-            label={t("ops.analytics.metricLikes")}
-            icon={<ThumbsUp className="size-3.5" />}
-            value={aggregates.totalLikes}
-            format={formatRoundedMetric}
-            selected={activeMetric === "likes"}
-            onClick={() => setActiveMetric("likes")}
-            hitProps={{
-              role: "tab",
-              "aria-selected": activeMetric === "likes",
-            }}
-            footer={
-              aggregates.engagementRate !== null
-                ? `${t("ops.analytics.engagementRate")}: ${aggregates.engagementRate.toFixed(1)}%`
-                : undefined
-            }
-          />
-          <StatCard
-            className="h-full"
-            label={t("ops.analytics.metricBookmarks")}
-            icon={<Save className="size-3.5" />}
-            value={aggregates.totalBookmarks}
-            format={formatRoundedMetric}
-            selected={activeMetric === "bookmarks"}
-            onClick={() => setActiveMetric("bookmarks")}
-            hitProps={{
-              role: "tab",
-              "aria-selected": activeMetric === "bookmarks",
-            }}
-          />
-          <StatCard
-            className="h-full"
-            label={t("ops.analytics.metricComments")}
-            icon={<MessageSquarePlus className="size-3.5" />}
-            value={aggregates.totalComments}
-            format={formatRoundedMetric}
-            selected={activeMetric === "comments"}
-            onClick={() => setActiveMetric("comments")}
-            hitProps={{
-              role: "tab",
-              "aria-selected": activeMetric === "comments",
-            }}
-          />
+          {metricStripItems.map((m) => {
+            const isSelected = activeMetric === m.id
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => setActiveMetric(m.id)}
+                className={cn(
+                  "relative flex cursor-pointer flex-col gap-1 px-5 py-3.5 text-left transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2",
+                  isSelected &&
+                    "after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-foreground",
+                )}
+              >
+                <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>{m.label}</span>
+                  <span className="text-muted-foreground">{m.icon}</span>
+                </span>
+                <span className="flex items-baseline gap-2">
+                  <b className="font-mono text-lg font-medium tabular-nums text-foreground">
+                    {formatRoundedMetric(m.value)}
+                  </b>
+                  {m.sub ? (
+                    <span className="truncate text-xs text-muted-foreground tabular-nums">
+                      {m.sub}
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+            )
+          })}
         </div>
 
-        {/* 2-Column Visual Intelligence Row */}
-        <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
-          <div className="flex flex-col gap-3 rounded-xl bg-foreground/[0.02] p-4 lg:col-span-7">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-[13px] font-medium text-foreground">
+        {/* 2. Flat Split Trend Chart + Platform Meter Share (Single Hairline Divider) */}
+        <div className="grid shrink-0 grid-cols-1 border-b border-subtle lg:grid-cols-12">
+          <div className="flex flex-col gap-3 px-5 py-4 lg:col-span-8">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h2 className="text-xs font-medium text-foreground">
                   {t("ops.analytics.trendTitle")}
                 </h2>
-                <p className="mt-0.5 text-[12px] text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {t("ops.analytics.trendDesc")}
-                </p>
+                </span>
               </div>
-              <Badge tone="neutral" size="md">
+              <span className="shrink-0 text-xs font-medium text-muted-foreground">
                 {activeMetricLabel}
-              </Badge>
+              </span>
             </div>
-            <div className="flex flex-1 flex-col justify-center pt-1">
+            <div className="pt-1">
               <TrendChart
                 variant="area"
-                height={200}
+                height={210}
                 labels={chartLabels}
                 tooltipLabels={chartTooltipLabels}
                 series={chartSeries}
@@ -473,55 +569,83 @@ export function AnalyticsLoopSection({
             </div>
           </div>
 
-          <div className="lg:col-span-5">
-            <CompactBreakdown
-              className="h-full !max-w-none"
-              title={t("ops.analytics.breakdownTitle")}
-              items={breakdownItems}
-              format={formatRoundedMetric}
-              totalLabel={t("ops.analytics.breakdownTotalLabel")}
-              footer={
-                breakdownItems.length === 0 ? (
-                  <span className="text-xs text-muted-foreground">
-                    {t("ops.analytics.breakdownEmpty")}
-                  </span>
-                ) : undefined
-              }
-            />
+          <div className="flex flex-col gap-3 border-t border-subtle px-5 py-4 lg:col-span-4 lg:border-t-0 lg:border-l">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-xs font-medium text-foreground">
+                {t("ops.analytics.breakdownTitle")}
+              </h2>
+              {breakdownTotal > 0 ? (
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {formatRoundedMetric(breakdownTotal)}
+                </span>
+              ) : null}
+            </div>
+
+            {breakdownItems.length === 0 ? (
+              <p className="py-6 text-xs text-muted-foreground">
+                {t("ops.analytics.breakdownEmpty")}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3 pt-1">
+                {breakdownItems.map((item) => (
+                  <div key={item.id} className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 text-foreground">
+                        <PlatformIcon platform={item.id} className="size-3.5 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <span className="shrink-0 font-mono font-medium tabular-nums text-foreground">
+                        {formatRoundedMetric(item.value)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.max(4, (item.value / breakdownMax) * 100)}%`,
+                          backgroundColor: item.color,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Published Works Performance Table */}
-        <div className="flex flex-col gap-2">
-          <div>
-            <h2 className="text-[13px] font-medium text-foreground">
+        {/* 3. Flat Published Works Table (AffectUI .ui-aan-table) */}
+        <div className="flex flex-1 flex-col gap-2 px-5 py-4">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2 className="text-xs font-medium text-foreground">
               {t("ops.analytics.tableTitle")}
             </h2>
-            <p className="mt-0.5 text-[12px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {t("ops.analytics.tableDesc")}
-            </p>
+            </span>
           </div>
 
           {publishedWorks.length === 0 ? (
             <EmptyState
+              bare
               icon={<RefreshCw className="size-6" />}
               title={t("ops.analytics.emptyTitle")}
               text={t("ops.analytics.emptyText")}
             />
           ) : (
-            <div className="overflow-x-auto border-t border-border/50">
-              <table className="w-full min-w-[700px] border-collapse text-left text-[12.5px]">
+            <div className="thin-scroll overflow-x-auto">
+              <table className="w-full min-w-[700px] border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-border text-[11.5px] font-medium text-muted-foreground/70">
-                    <th className="px-2.5 py-2.5 font-medium">{t("ops.analytics.colWork")}</th>
-                    <th className="px-2.5 py-2.5 font-medium">{t("ops.analytics.colPlatform")}</th>
-                    <th className="px-2.5 py-2.5 font-medium">{t("ops.analytics.colWindow")}</th>
-                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colViews")}</th>
-                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colLikes")}</th>
-                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colBookmarks")}</th>
-                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colComments")}</th>
-                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colCompletion")}</th>
-                    <th className="px-2.5 py-2.5 text-right font-medium">{t("ops.analytics.colActions")}</th>
+                  <tr className="border-b border-subtle text-xs font-medium text-muted-foreground">
+                    <th className="px-2 py-2 font-medium">{t("ops.analytics.colWork")}</th>
+                    <th className="px-2 py-2 font-medium">{t("ops.analytics.colPlatform")}</th>
+                    <th className="px-2 py-2 font-medium">{t("ops.analytics.colWindow")}</th>
+                    <th className="px-2 py-2 text-right font-medium">{t("ops.analytics.colViews")}</th>
+                    <th className="px-2 py-2 text-right font-medium">{t("ops.analytics.colLikes")}</th>
+                    <th className="px-2 py-2 text-right font-medium">{t("ops.analytics.colBookmarks")}</th>
+                    <th className="px-2 py-2 text-right font-medium">{t("ops.analytics.colComments")}</th>
+                    <th className="px-2 py-2 text-right font-medium">{t("ops.analytics.colCompletion")}</th>
+                    <th className="px-2 py-2 text-right font-medium">{t("ops.analytics.colActions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -534,15 +658,13 @@ export function AnalyticsLoopSection({
                         key={pub.id}
                         onClick={() => setSelectedPubId(pub.id)}
                         className={cn(
-                          "cursor-pointer border-b border-border transition-colors last:border-b-0",
-                          isSelected
-                            ? "bg-foreground/[0.05]"
-                            : "hover:bg-foreground/[0.03]",
+                          "cursor-pointer border-b border-subtle transition-colors last:border-b-0",
+                          isSelected ? "bg-muted" : "hover:bg-accent",
                         )}
                       >
-                        <td className="max-w-[220px] px-2.5 py-3">
-                          <div className="flex flex-col gap-0.5">
-                            <span className="truncate text-[13px] font-medium text-foreground">
+                        <td className="max-w-[240px] px-2 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-xs font-medium text-foreground">
                               {pub.title || t("common.untitled")}
                             </span>
                             {pub.publishedUrl ? (
@@ -550,52 +672,46 @@ export function AnalyticsLoopSection({
                                 href={pub.publishedUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                aria-label={t("ops.analytics.openPublished")}
                                 onClick={(e) => e.stopPropagation()}
-                                className="inline-flex w-fit items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline"
+                                className="shrink-0 text-muted-foreground hover:text-foreground"
                               >
                                 <ExternalLink className="size-3" />
-                                <span>{t("ops.analytics.openPublished")}</span>
                               </a>
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-2.5 py-3 text-[12px] text-muted-foreground">
+                        <td className="px-2 py-2.5 text-xs text-muted-foreground">
                           <span className="inline-flex items-center gap-1.5">
                             <PlatformIcon platform={pub.platform} className="size-3.5" />
                             <span>{t(`ops.platforms.${pub.platform}`)}</span>
                           </span>
                         </td>
-                        <td className="px-2.5 py-3">
-                          {snap ? (
-                            <Badge tone="neutral">
-                              {t(`ops.analytics.window.${snap.windowTag}`)}
-                            </Badge>
-                          ) : (
-                            <span className="text-[12px] text-muted-foreground/75">
-                              {t("ops.analytics.noSnapshot")}
-                            </span>
-                          )}
+                        <td className="px-2 py-2.5 text-xs text-muted-foreground">
+                          {snap
+                            ? t(`ops.analytics.window.${snap.windowTag}`)
+                            : t("ops.analytics.noSnapshot")}
                         </td>
-                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums text-foreground">
                           {formatCompactMetric(snap?.views)}
                         </td>
-                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums text-foreground">
                           {formatCompactMetric(snap?.likes)}
                         </td>
-                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums text-foreground">
                           {formatCompactMetric(snap?.bookmarks)}
                         </td>
-                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums text-foreground">
                           {formatCompactMetric(snap?.comments)}
                         </td>
-                        <td className="px-2.5 py-3 text-right font-mono tabular-nums text-foreground">
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums text-foreground">
                           {typeof snap?.completionRate === "number"
                             ? `${snap.completionRate.toFixed(1)}%`
                             : "--"}
                         </td>
-                        <td className="px-2.5 py-3 text-right">
+                        <td className="px-2 py-2.5 text-right">
                           <Button
-                            variant="secondary"
+                            variant="ghost"
                             size="sm"
                             icon={<Plus className="size-3.5" />}
                             onClick={(e) => {
@@ -616,24 +732,38 @@ export function AnalyticsLoopSection({
         </div>
       </div>
 
-      {/* Right Persistent Inspector: Sync, Selected Work Snapshots & Digest */}
-      <StudioSidePanelPortal fallbackClassName="lg:w-[400px] xl:w-[430px]">
-        <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-5 py-4">
-          {/* 1. Creator Studio Quick Sync */}
-          <section className="flex shrink-0 flex-col gap-3">
+      {/* Right Single-Header Inspector — Flat Sync, 2px Left-Line AI Review & Flat Topic Rows */}
+      <StudioSidePanelPortal
+        title={t("ops.analytics.digestTitle")}
+        fallbackClassName="lg:w-[400px] xl:w-[430px]"
+      >
+        <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
+          {/* 1. 1-Click Sync All + Quiet Flat Per-Platform Triggers */}
+          <section className="flex shrink-0 flex-col gap-2.5">
             <div>
-              <h3 className="text-[13px] font-medium text-foreground">
+              <h3 className="text-xs font-medium text-foreground">
                 {t("ops.analytics.syncTitle")}
               </h3>
-              <p className="mt-0.5 text-[12px] text-muted-foreground">
+              <p className="mt-0.5 text-xs text-muted-foreground">
                 {t("ops.analytics.syncDesc")}
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
+            {ops.syncAllCreatorMetrics ? (
+              <Button
+                variant="primary"
+                size="sm"
+                loading={syncingAll}
+                icon={<RefreshCw className="size-3.5" />}
+                onClick={() => void handleSyncAll()}
+              >
+                {syncingAll ? t("ops.v2.syncingAll") : t("ops.v2.syncAllPlatforms")}
+              </Button>
+            ) : null}
+            <div className="grid grid-cols-2 gap-1 pt-0.5">
               {SOCIAL_PLATFORM_CATALOG.map((platform) => (
                 <Button
                   key={platform.id}
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   className="justify-start truncate"
                   loading={syncingPlatform === platform.id}
@@ -650,107 +780,116 @@ export function AnalyticsLoopSection({
             </div>
           </section>
 
-          {/* 2. Selected Work Snapshots */}
-          <section className="flex shrink-0 flex-col gap-3 border-t border-border pt-5">
+          {/* 2. Real AI Review (2px Hairline Accent) & Flat Next-Video Rows (Zero Cards) */}
+          <section className="flex shrink-0 flex-col gap-3 border-t border-subtle pt-4">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[13px] font-medium text-foreground">
+              <h3 className="text-xs font-medium text-foreground">
+                {t("ops.analytics.digestTitle")}
+              </h3>
+              <div className="flex shrink-0 items-center gap-1">
+                {ops.generateAiReview && publishedWorks.length > 0 ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={refreshingAi}
+                    icon={<Sparkles className="size-3.5" />}
+                    onClick={() => void loadAiReview(true)}
+                  >
+                    {refreshingAi
+                      ? t("ops.v2.refreshingAiReview")
+                      : t("ops.v2.refreshAiReview")}
+                  </Button>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!effectiveDigest.trim()}
+                  icon={
+                    copiedDigest ? (
+                      <Check className="size-3.5" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )
+                  }
+                  onClick={() => void handleCopyDigest()}
+                >
+                  {copiedDigest ? t("common.copied") : t("ops.analytics.copyDigest")}
+                </Button>
+              </div>
+            </div>
+
+            {effectiveDigest.trim() ? (
+              <p className="whitespace-pre-line border-l-2 border-subtle pl-3.5 text-xs leading-relaxed text-foreground">
+                {effectiveDigest}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {t("ops.analytics.digestEmpty")}
+              </p>
+            )}
+
+            {aiSuggestions.length > 0 ? (
+              <div className="flex flex-col gap-1 pt-1">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("ops.v2.nextTopicsTitle")}
+                </span>
+                <ul className="m-0 flex list-none flex-col divide-y divide-border-subtle p-0">
+                  {aiSuggestions.map((sug, idx) => (
+                    <li
+                      key={`${sug.platform}:${idx}`}
+                      className="flex items-start justify-between gap-3 py-2.5 first:pt-1.5 last:pb-0.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                          <PlatformIcon platform={sug.platform} className="size-3.5 shrink-0" />
+                          <span className="truncate">{sug.title}</span>
+                        </div>
+                        {sug.rationale ? (
+                          <p className="text-xs text-muted-foreground">{sug.rationale}</p>
+                        ) : null}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="shrink-0"
+                        loading={shootingSuggestionIdx === idx}
+                        icon={<Clapperboard className="size-3.5" />}
+                        onClick={() => void handleShootSuggestion(sug, idx)}
+                      >
+                        {t("ops.v2.shootSuggestion")}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </section>
+
+          {/* 3. Selected Work Snapshots — Flat Property Grid & Hairline History */}
+          <section className="flex shrink-0 flex-col gap-2.5 border-t border-subtle pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-medium text-foreground">
                 {t("ops.analytics.inspectorWorkTitle")}
               </h3>
               {selectedPub ? (
-                <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                   <PlatformIcon platform={selectedPub.platform} className="size-3.5" />
                   <span>{t(`ops.platforms.${selectedPub.platform}`)}</span>
                 </span>
               ) : null}
             </div>
             {!selectedPub ? (
-              <p className="text-[12px] leading-relaxed text-muted-foreground">
+              <p className="text-xs leading-relaxed text-muted-foreground">
                 {t("ops.analytics.inspectorWorkEmpty")}
               </p>
             ) : (
               <div className="flex flex-col gap-3">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[13px] font-medium text-foreground">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-medium text-foreground">
                     {selectedPub.title || t("common.untitled")}
                   </span>
-                  {selectedPub.publishedUrl ? (
-                    <a
-                      href={selectedPub.publishedUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex w-fit items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline"
-                    >
-                      <ExternalLink className="size-3" />
-                      <span>{t("ops.analytics.openPublished")}</span>
-                    </a>
-                  ) : null}
-                </div>
-
-                {selectedPubLatestSnap ? (
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-[10px] bg-foreground/[0.025] px-3 py-2.5 text-[11.5px]">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <dt className="text-muted-foreground">{t("ops.analytics.colViews")}</dt>
-                      <dd className="font-mono font-medium tabular-nums text-foreground">
-                        {formatCompactMetric(selectedPubLatestSnap.views)}
-                      </dd>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <dt className="text-muted-foreground">{t("ops.analytics.colLikes")}</dt>
-                      <dd className="font-mono font-medium tabular-nums text-foreground">
-                        {formatCompactMetric(selectedPubLatestSnap.likes)}
-                      </dd>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <dt className="text-muted-foreground">{t("ops.analytics.colBookmarks")}</dt>
-                      <dd className="font-mono font-medium tabular-nums text-foreground">
-                        {formatCompactMetric(selectedPubLatestSnap.bookmarks)}
-                      </dd>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <dt className="text-muted-foreground">{t("ops.analytics.colComments")}</dt>
-                      <dd className="font-mono font-medium tabular-nums text-foreground">
-                        {formatCompactMetric(selectedPubLatestSnap.comments)}
-                      </dd>
-                    </div>
-                    {typeof selectedPubLatestSnap.completionRate === "number" ? (
-                      <div className="col-span-2 border-t border-border pt-1.5 text-[11.5px] text-muted-foreground tabular-nums">
-                        {`${t("ops.analytics.avgCompletion")}: ${selectedPubLatestSnap.completionRate.toFixed(1)}%`}
-                      </div>
-                    ) : null}
-                  </dl>
-                ) : (
-                  <p className="text-[12px] text-muted-foreground">
-                    {t("ops.analytics.noSnapshot")}
-                  </p>
-                )}
-
-                {selectedPubSnapshots.length > 0 ? (
-                  <div className="flex flex-col">
-                    {selectedPubSnapshots.slice(0, 5).map((snap) => (
-                      <div
-                        key={snap.id}
-                        className="flex items-center justify-between gap-2 border-b border-border py-2 text-[11.5px] last:border-b-0"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <Badge tone="neutral">
-                            {t(`ops.analytics.window.${snap.windowTag}`)}
-                          </Badge>
-                          <span className="truncate font-mono text-[11px] text-muted-foreground">
-                            {getDateKey(snap.capturedAt)}
-                            {getTimeKey(snap.capturedAt) ? ` ${getTimeKey(snap.capturedAt)}` : ""}
-                          </span>
-                        </div>
-                        <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-foreground/85">
-                          {`${formatCompactMetric(snap.views)} / ${formatCompactMetric(snap.likes)}`}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-
-                <div>
                   <Button
-                    variant="primary"
+                    variant="ghost"
                     size="sm"
                     icon={<Plus className="size-3.5" />}
                     onClick={() => openSnapshotDialog(selectedPub)}
@@ -758,45 +897,67 @@ export function AnalyticsLoopSection({
                     {t("ops.analytics.recordSnapshot")}
                   </Button>
                 </div>
-              </div>
-            )}
-          </section>
 
-          {/* 3. Weekly Feedback Digest */}
-          <section className="flex shrink-0 flex-col gap-3 border-t border-border pt-5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="text-[13px] font-medium text-foreground">
-                  {t("ops.analytics.digestTitle")}
-                </h3>
-                <p className="mt-0.5 text-[12px] text-muted-foreground">
-                  {t("ops.analytics.digestDesc")}
-                </p>
+                {selectedPubLatestSnap ? (
+                  <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{t("ops.analytics.colViews")}</dt>
+                      <dd className="m-0 font-mono font-medium tabular-nums text-foreground">
+                        {formatCompactMetric(selectedPubLatestSnap.views)}
+                      </dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{t("ops.analytics.colLikes")}</dt>
+                      <dd className="m-0 font-mono font-medium tabular-nums text-foreground">
+                        {formatCompactMetric(selectedPubLatestSnap.likes)}
+                      </dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{t("ops.analytics.colBookmarks")}</dt>
+                      <dd className="m-0 font-mono font-medium tabular-nums text-foreground">
+                        {formatCompactMetric(selectedPubLatestSnap.bookmarks)}
+                      </dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{t("ops.analytics.colComments")}</dt>
+                      <dd className="m-0 font-mono font-medium tabular-nums text-foreground">
+                        {formatCompactMetric(selectedPubLatestSnap.comments)}
+                      </dd>
+                    </div>
+                    {selectedPubLatestSnap.notes ? (
+                      <div className="col-span-2 border-l-2 border-subtle pl-2.5 text-xs text-muted-foreground">
+                        {selectedPubLatestSnap.notes}
+                      </div>
+                    ) : null}
+                  </dl>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {t("ops.analytics.noSnapshot")}
+                  </p>
+                )}
+
+                {selectedPubSnapshots.length > 0 ? (
+                  <div className="flex flex-col divide-y divide-border-subtle border-t border-subtle pt-1">
+                    {selectedPubSnapshots.slice(0, 5).map((snap) => (
+                      <div
+                        key={snap.id}
+                        className="flex items-center justify-between gap-2 py-1.5 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                          <span>{t(`ops.analytics.window.${snap.windowTag}`)}</span>
+                          <span className="truncate font-mono">
+                            {getDateKey(snap.capturedAt)}
+                            {getTimeKey(snap.capturedAt) ? ` ${getTimeKey(snap.capturedAt)}` : ""}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono tabular-nums text-foreground">
+                          {`${formatCompactMetric(snap.views)} / ${formatCompactMetric(snap.likes)}`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!weeklyDigest.trim()}
-                icon={
-                  copiedDigest ? (
-                    <Check className="size-3.5" />
-                  ) : (
-                    <Copy className="size-3.5" />
-                  )
-                }
-                onClick={() => void handleCopyDigest()}
-              >
-                {copiedDigest ? t("common.copied") : t("ops.analytics.copyDigest")}
-              </Button>
-            </div>
-            {weeklyDigest.trim() ? (
-              <pre className="whitespace-pre-wrap rounded-[10px] bg-foreground/[0.025] p-3 font-mono text-[11.5px] leading-relaxed text-foreground/90">
-                {weeklyDigest}
-              </pre>
-            ) : (
-              <p className="text-[12px] text-muted-foreground">
-                {t("ops.analytics.digestEmpty")}
-              </p>
             )}
           </section>
         </div>

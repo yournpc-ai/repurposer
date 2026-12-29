@@ -37,17 +37,25 @@ export type {
 } from "../main/sessions/types"
 export type {
   OpsIpcBridge,
+  RendererAiReviewResult,
+  RendererBatchPrefillResult,
+  RendererCreatorGuardrailConfig,
   RendererCreatorProfile,
   RendererCreatorProfileInput,
   RendererGeneratedPlatformCopy,
+  RendererGuardrailPolicyMode,
   RendererMetricSnapshot,
   RendererMetricSnapshotInput,
+  RendererNextTopicSuggestion,
   RendererOpsOverview,
+  RendererProjectOutputSummary,
   RendererPublicationPatch,
   RendererPublicationRecord,
   RendererPublishDeliveryMode,
   RendererPublishPrefillResult,
   RendererScanWatchlistResult,
+  RendererStagedCloudOutput,
+  RendererSyncAllMetricsResult,
   RendererSyncMetricsResult,
   RendererViralHookBreakdown,
   RendererViralItem,
@@ -99,16 +107,21 @@ import type {
   StartLocalTurnInput,
 } from "../main/sessions/types"
 import type {
+  RendererAiReviewResult,
+  RendererBatchPrefillResult,
   RendererCreatorProfile,
   RendererCreatorProfileInput,
   RendererGeneratedPlatformCopy,
   RendererMetricSnapshot,
   RendererMetricSnapshotInput,
   RendererOpsOverview,
+  RendererProjectOutputSummary,
   RendererPublicationPatch,
   RendererPublicationRecord,
   RendererPublishPrefillResult,
   RendererScanWatchlistResult,
+  RendererStagedCloudOutput,
+  RendererSyncAllMetricsResult,
   RendererSyncMetricsResult,
   RendererViralItem,
   RendererViralItemStatus,
@@ -183,16 +196,23 @@ export const IPC = {
   opsScanWatchlistAccount: "rookie:ops.scanWatchlistAccount",
   opsListViralItems: "rookie:ops.listViralItems",
   opsUpdateViralItemStatus: "rookie:ops.updateViralItemStatus",
+  opsPatchViralItem: "rookie:ops.patchViralItem",
+  opsListProjectOutputs: "rookie:ops.listProjectOutputs",
+  opsStageCloudOutput: "rookie:ops.stageCloudOutput",
   opsGeneratePlatformCopies: "rookie:ops.generatePlatformCopies",
+  opsRefinePlatformCopy: "rookie:ops.refinePlatformCopy",
   opsListPublications: "rookie:ops.listPublications",
   opsCreatePublishBatch: "rookie:ops.createPublishBatch",
   opsUpdatePublication: "rookie:ops.updatePublication",
   opsRemovePublication: "rookie:ops.removePublication",
   opsLaunchPublishPrefill: "rookie:ops.launchPublishPrefill",
+  opsLaunchBatchPrefill: "rookie:ops.launchBatchPrefill",
   opsPickMediaFile: "rookie:ops.pickMediaFile",
   opsListMetricSnapshots: "rookie:ops.listMetricSnapshots",
   opsRecordMetricSnapshot: "rookie:ops.recordMetricSnapshot",
   opsSyncCreatorMetrics: "rookie:ops.syncCreatorMetrics",
+  opsSyncAllCreatorMetrics: "rookie:ops.syncAllCreatorMetrics",
+  opsGenerateAiReview: "rookie:ops.generateAiReview",
   renderGetCapabilities: "rookie:render.getCapabilities",
   renderGetStatus: "rookie:render.getStatus",
   renderEnsureLocal: "rookie:render.ensureLocal",
@@ -295,7 +315,7 @@ export interface RookieDesktopBridge {
     onChanged(listener: (status: CommunityBrowserStatus) => void): () => void
   }
   readonly ops: {
-    getOverview(): Promise<RendererOpsOverview>
+    getOverview(lang?: "zh" | "en"): Promise<RendererOpsOverview>
     listProfiles(): Promise<RendererCreatorProfile[]>
     upsertProfile(input: RendererCreatorProfileInput): Promise<RendererCreatorProfile>
     setDefaultProfile(id: string): Promise<RendererCreatorProfile | null>
@@ -303,13 +323,22 @@ export interface RookieDesktopBridge {
     listWatchlist(profileId?: string): Promise<RendererWatchlistAccount[]>
     upsertWatchlist(input: RendererWatchlistAccountInput): Promise<RendererWatchlistAccount>
     removeWatchlist(id: string): Promise<void>
-    scanWatchlistAccount(id: string): Promise<RendererScanWatchlistResult>
+    scanWatchlistAccount(id: string, opts?: { language?: "zh" | "en" }): Promise<RendererScanWatchlistResult>
     listViralItems(opts?: {
       platform?: SocialPlatformId
       status?: RendererViralItemStatus
       limit?: number
     }): Promise<RendererViralItem[]>
     updateViralItemStatus(id: string, status: RendererViralItemStatus): Promise<RendererViralItem | null>
+    patchViralItem(
+      id: string,
+      patch: { status?: RendererViralItemStatus; projectId?: string | null },
+    ): Promise<RendererViralItem | null>
+    listProjectOutputs(projectId: string): Promise<RendererProjectOutputSummary[]>
+    stageCloudOutput(input: {
+      projectId: string
+      outputId?: string | null
+    }): Promise<RendererStagedCloudOutput>
     generatePlatformCopies(input: {
       sourceTitle: string
       sourceSummary: string
@@ -318,12 +347,22 @@ export interface RookieDesktopBridge {
       baseTags?: string[]
       language?: "zh" | "en"
     }): Promise<RendererGeneratedPlatformCopy[]>
+    refinePlatformCopy(input: {
+      platform: SocialPlatformId
+      title: string
+      body: string
+      tags?: string[]
+      profileId?: string | null
+      mode?: "shorten" | "polish"
+      language?: "zh" | "en"
+    }): Promise<RendererGeneratedPlatformCopy>
     listPublications(opts?: {
       platform?: SocialPlatformId
       status?: PublicationStatus
       limit?: number
     }): Promise<RendererPublicationRecord[]>
     createPublishBatch(input: {
+      batchId?: string | null
       profileId?: string | null
       projectId?: string | null
       outputId?: string | null
@@ -340,10 +379,16 @@ export interface RookieDesktopBridge {
     updatePublication(id: string, patch: RendererPublicationPatch): Promise<RendererPublicationRecord | null>
     removePublication(id: string): Promise<void>
     launchPublishPrefill(publicationId: string): Promise<RendererPublishPrefillResult>
+    launchBatchPrefill(input: {
+      batchId?: string | null
+      publicationIds?: string[]
+    }): Promise<RendererBatchPrefillResult>
     pickMediaFile(kind: "video" | "image"): Promise<string | null>
     listMetricSnapshots(publicationId?: string, limit?: number): Promise<RendererMetricSnapshot[]>
     recordMetricSnapshot(input: RendererMetricSnapshotInput): Promise<RendererMetricSnapshot>
     syncCreatorMetrics(platform: SocialPlatformId): Promise<RendererSyncMetricsResult>
+    syncAllCreatorMetrics(): Promise<RendererSyncAllMetricsResult>
+    generateAiReview(opts?: { language?: "zh" | "en"; force?: boolean }): Promise<RendererAiReviewResult>
   }
   readonly render: {
     getCapabilities(forceRefresh?: boolean): Promise<DesktopRenderCapabilities>

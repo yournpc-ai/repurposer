@@ -5,6 +5,7 @@ import { HugeiconsIcon, type HugeiconsProps, type IconSvgElement } from "@hugeic
 import {
   Alert02Icon,
   AlertCircleIcon,
+  AppleIcon,
   ArrowDown01Icon,
   ArrowDown02Icon,
   ArrowLeft01Icon,
@@ -126,6 +127,7 @@ function createAppIcon(icon: IconSvgElement, displayName: string): AppIcon {
 }
 
 export const AlertCircle = createAppIcon(AlertCircleIcon, "AlertCircle")
+export const Apple = createAppIcon(AppleIcon, "Apple")
 export const ArrowDown = createAppIcon(ArrowDown02Icon, "ArrowDown")
 export const ArrowDownIcon = createAppIcon(ArrowDown02Icon, "ArrowDownIcon")
 export const ArrowLeft = createAppIcon(ArrowLeft02Icon, "ArrowLeft")

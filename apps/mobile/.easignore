@@ -1,0 +1,10 @@
+/node_modules/
+/.expo/
+/android/
+/ios/
+.DS_Store
+*.log
+!src/lib/
+!src/lib/**
+!modules/
+!modules/**

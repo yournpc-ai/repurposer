@@ -6,8 +6,9 @@ import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { AlertDialog, Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
+import { IconButton } from "@/components/ui/icon-button-clean"
 import {
-  ArrowUpRight, Download, FolderOpen, Globe, Layers, LayoutGrid, Library, Lock, MessageSquarePlus, Mic, Music2, Pencil, Search, Sparkles, Trash2, Upload, Video,
+  ArrowUpRight, Download, FileText, Folder, FolderOpen, Globe, Layers, LayoutGrid, Library, Lock, MessageSquarePlus, Mic, Music2, Pencil, Plus, Save, Search, Sparkles, Trash2, Upload, Video,
 } from "@/components/ui/icons"
 import { Pagination } from "@/components/ui/pagination-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
@@ -24,6 +25,8 @@ import {
   templateToDemo,
   type CompositionTemplateSummary,
 } from "@/lib/templates"
+import { LibraryDocModal, MarkdownDocEditor } from "@/components/assets/MarkdownDocEditor"
+import { getLibraryDoc, updateLibraryDoc, type LibraryDocRecord } from "@/lib/libraryDocs"
 import { formatDuration, formatRelativeTime } from "@/lib/utils"
 
 const LazySlotPreviewDialog = lazy(() =>
@@ -216,21 +219,26 @@ export function AssetsPage() {
   const navigate = useNavigate()
   const bridge = desktopBridge()
   const recorderBridge = bridge?.recorder
+  const filesBridge = bridge?.files
   const hasLocalRecordings = Boolean(recorderBridge?.listRecordings)
+  const hasAuthorizedFolders = Boolean(filesBridge?.listAuthorizedFolders)
+  const hasLocalTab = hasLocalRecordings || hasAuthorizedFolders
   const isMacDesktop = bridge?.env.platform === "darwin"
-  const availableCategories = hasLocalRecordings ? desktopCategories : baseCategories
+  const availableCategories = hasLocalTab ? desktopCategories : baseCategories
   const initialTab = (() => {
     const search = typeof window !== "undefined" ? window.location.search : ""
     if (!search) return "all" as Category
     const raw = new URLSearchParams(search).get("tab")
     if (raw === "templates" || raw === "skills") return "skills" as Category
-    if (raw === "local" && hasLocalRecordings) return "local" as Category
+    if (raw === "local" && hasLocalTab) return "local" as Category
     if (raw && (availableCategories as readonly string[]).includes(raw)) return raw as Category
     return "all" as Category
   })()
   const [entries, setEntries] = useState<Entry[] | null>(null)
   const [localEntries, setLocalEntries] = useState<Entry[]>([])
   const [localLoaded, setLocalLoaded] = useState(!hasLocalRecordings)
+  const [authorizedFolders, setAuthorizedFolders] = useState<string[]>([])
+  const [pickingFolder, setPickingFolder] = useState(false)
   const [total, setTotal] = useState(0)
   const [hasAny, setHasAny] = useState(false)
   const [loadingPage, setLoadingPage] = useState(false)
@@ -240,6 +248,7 @@ export function AssetsPage() {
   const [debouncedQuery, setDebouncedQuery] = useState("")
   const [page, setPage] = useState(1)
   const [preview, setPreview] = useState<Entry | null>(null)
+  const [newDocOpen, setNewDocOpen] = useState(false)
   const [templates, setTemplates] = useState<CompositionTemplateSummary[] | null>(null)
   const [templatesLoading, setTemplatesLoading] = useState(false)
   const [templatesFailed, setTemplatesFailed] = useState(false)
@@ -261,6 +270,46 @@ export function AssetsPage() {
       setLocalLoaded(true)
     }
   }, [recorderBridge])
+
+  useEffect(() => {
+    if (!filesBridge?.listAuthorizedFolders) return
+    let active = true
+    void filesBridge
+      .listAuthorizedFolders()
+      .then((folders) => {
+        if (active) setAuthorizedFolders(folders)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [filesBridge])
+
+  const handleAddAuthorizedFolder = useCallback(async () => {
+    if (!filesBridge?.pickAuthorizedFolder) return
+    setPickingFolder(true)
+    try {
+      const next = await filesBridge.pickAuthorizedFolder()
+      setAuthorizedFolders(next)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+    } finally {
+      setPickingFolder(false)
+    }
+  }, [filesBridge, t])
+
+  const handleRemoveAuthorizedFolder = useCallback(
+    async (folderPath: string) => {
+      if (!filesBridge?.removeAuthorizedFolder) return
+      try {
+        const next = await filesBridge.removeAuthorizedFolder(folderPath)
+        setAuthorizedFolders(next)
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t("common.requestFailed"))
+      }
+    },
+    [filesBridge, t],
+  )
 
   useEffect(() => {
     if (!recorderBridge?.listRecordings) return
@@ -500,6 +549,10 @@ export function AssetsPage() {
                 {t("assetsPage.recordScreen")}
               </Button>
             ) : null}
+            <Button size="sm" variant="secondary" icon={<FileText />}
+              onClick={() => setNewDocOpen(true)}>
+              {t("assetsPage.docs.newButton")}
+            </Button>
             <Button size="sm" variant="primary" icon={<Upload />} loading={uploading}
               onClick={() => uploadInput.current?.click()}>{t("common.upload")}</Button>
             <input type="file" hidden ref={uploadInput} accept={ASSETS_ACCEPT} onChange={async event => {
@@ -580,36 +633,90 @@ export function AssetsPage() {
               </div>
             )
           ) : tab === "local" ? (
-            !localLoaded ? (
-              <Loading label={t("common.loading")} className={grid}>
-                {[120, 96, 136, 108].map(width => (
-                  <div key={width} aria-hidden className="grid gap-2">
-                    <div className="aspect-video"><Skeleton width="100%" height="100%" radius={12} /></div>
-                    <Skeleton width={width} height={12} />
-                    <Skeleton width={88} height={9} />
-                  </div>
-                ))}
-              </Loading>
-            ) : filteredLocalEntries.length === 0 ? (
-              debouncedQuery ? (
-                <EmptyState icon={<Search />} title={t("assetsPage.noResultsTitle")} text={t("assetsPage.noResultsDesc")}
-                  action={<Button variant="secondary" onClick={resetFilters}>{t("projects.resetFilters")}</Button>} />
-              ) : (
-                <EmptyState icon={<Video />} title={t("assetsPage.localEmptyTitle")} text={t("assetsPage.localEmptyDesc")}
-                  action={isMacDesktop && recorderBridge?.openOverlay ? (
-                    <Button variant="primary" icon={<Video />} onClick={() => void recorderBridge.openOverlay()}>
-                      {t("assetsPage.recordScreen")}
+            <div className="space-y-6">
+              {hasAuthorizedFolders ? (
+                <div className="border-b border-subtle pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <h2 className="text-xs font-medium text-foreground">
+                        {t("automations.folders.title")}
+                      </h2>
+                      <span className="text-xs text-muted-foreground">
+                        {t("automations.folders.subtitle")}
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={pickingFolder}
+                      icon={<Plus className="size-3.5" />}
+                      onClick={() => void handleAddAuthorizedFolder()}
+                    >
+                      {t("automations.actions.addFolder")}
                     </Button>
-                  ) : undefined} />
-              )
-            ) : (
-              <div className={grid}>
-                {filteredLocalEntries.map(entry => (
-                  <GalleryCard key={`local:${entry.id}`} entry={entry}
-                    onPreview={() => setPreview(entry)} onUse={() => void handleUseInChat(entry)} />
-                ))}
-              </div>
-            )
+                  </div>
+                  {authorizedFolders.length === 0 ? (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      {t("automations.folders.empty")}
+                    </p>
+                  ) : (
+                    <ul className="mt-2 divide-y divide-border-subtle">
+                      {authorizedFolders.map((folderPath) => (
+                        <li
+                          key={folderPath}
+                          className="flex min-h-9 items-center justify-between gap-3 rounded-md px-2 transition-colors hover:bg-accent"
+                        >
+                          <span className="inline-flex min-w-0 items-center gap-2 font-mono text-xs text-foreground">
+                            <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="truncate" title={folderPath}>
+                              {folderPath}
+                            </span>
+                          </span>
+                          <IconButton
+                            size="sm"
+                            variant="ghost"
+                            icon={<Trash2 className="size-3.5" />}
+                            label={t("common.delete")}
+                            onClick={() => void handleRemoveAuthorizedFolder(folderPath)}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : null}
+
+              {!localLoaded ? (
+                <Loading label={t("common.loading")} className={grid}>
+                  {[120, 96, 136, 108].map(width => (
+                    <div key={width} aria-hidden className="grid gap-2">
+                      <div className="aspect-video"><Skeleton width="100%" height="100%" radius={12} /></div>
+                      <Skeleton width={width} height={12} />
+                      <Skeleton width={88} height={9} />
+                    </div>
+                  ))}
+                </Loading>
+              ) : filteredLocalEntries.length === 0 ? (
+                debouncedQuery ? (
+                  <EmptyState icon={<Search />} title={t("assetsPage.noResultsTitle")} text={t("assetsPage.noResultsDesc")}
+                    action={<Button variant="secondary" onClick={resetFilters}>{t("projects.resetFilters")}</Button>} />
+                ) : (
+                  <EmptyState icon={<Video />} title={t("assetsPage.localEmptyTitle")} text={t("assetsPage.localEmptyDesc")}
+                    action={isMacDesktop && recorderBridge?.openOverlay ? (
+                      <Button variant="primary" icon={<Video />} onClick={() => void recorderBridge.openOverlay()}>
+                        {t("assetsPage.recordScreen")}
+                      </Button>
+                    ) : undefined} />
+                )
+              ) : (
+                <div className={grid}>
+                  {filteredLocalEntries.map(entry => (
+                    <GalleryCard key={`local:${entry.id}`} entry={entry}
+                      onPreview={() => setPreview(entry)} onUse={() => void handleUseInChat(entry)} />
+                  ))}
+                </div>
+              )}
+            </div>
           ) : failed && !(tab === "all" && filteredLocalEntries.length > 0) ? (
             <EmptyState title={t("common.requestFailed")}
               action={<Button variant="secondary" onClick={() => void fetchLibrary()}>{t("credits.retry")}</Button>} />
@@ -657,6 +764,7 @@ export function AssetsPage() {
 
       {preview && (
         <AssetPreview entry={preview} onClose={() => setPreview(null)} onUse={() => void handleUseInChat(preview)}
+          onDocSaved={() => void fetchLibrary({ page })}
           onDelete={() => {
             if (preview.category === "local") {
               setPreview(null)
@@ -671,6 +779,16 @@ export function AssetsPage() {
             else void fetchLibrary({ page: nextPage })
           }} />
       )}
+      {newDocOpen ? (
+        <LibraryDocModal
+          open={newDocOpen}
+          onOpenChange={setNewDocOpen}
+          onSaved={async () => {
+            resetFilters()
+            await fetchLibrary({ category: "all", q: "", page: 1 })
+          }}
+        />
+      ) : null}
 
       {slotPreviewTemplate ? (
         <Suspense fallback={null}>
@@ -848,10 +966,11 @@ function GalleryCard({ entry, onPreview, onUse }: { entry: Entry; onPreview: () 
   )
 }
 
-function AssetPreview({ entry, onClose, onUse, onDelete }: {
+function AssetPreview({ entry, onClose, onUse, onDocSaved, onDelete }: {
   entry: Entry
   onClose: () => void
   onUse: () => void
+  onDocSaved?: () => void
   onDelete: () => void
 }) {
   const { t } = useTranslation()
@@ -859,14 +978,65 @@ function AssetPreview({ entry, onClose, onUse, onDelete }: {
   const [downloading, setDownloading] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const isLocal = entry.category === "local"
+  const isEditableLibraryDoc = entry.category === "uploads" && entry.mediaKind === "document" && !entry.projectId
+  const [docRecord, setDocRecord] = useState<LibraryDocRecord | null>(null)
+  const [docLoading, setDocLoading] = useState(isEditableLibraryDoc)
+  const [docTitle, setDocTitle] = useState(entry.title)
+  const [docContent, setDocContent] = useState("")
+  const [docSaving, setDocSaving] = useState(false)
   const path = deletePath(entry)
   const canDelete = Boolean(path) || (isLocal && Boolean(desktopBridge()?.recorder?.deleteRecording))
   const projectId = entry.projectId
 
+  useEffect(() => {
+    if (!isEditableLibraryDoc) return
+    let active = true
+    setDocLoading(true)
+    void getLibraryDoc(entry.id)
+      .then((doc) => {
+        if (!active) return
+        if (doc) {
+          setDocRecord(doc)
+          setDocTitle(doc.title)
+          setDocContent(doc.content)
+        }
+      })
+      .finally(() => {
+        if (active) setDocLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [entry.id, isEditableLibraryDoc])
+
+  const docDirty =
+    docRecord !== null && (docTitle.trim() !== docRecord.title || docContent !== docRecord.content)
+
+  const handleSaveDoc = useCallback(async () => {
+    if (!docRecord || !docTitle.trim()) return
+    setDocSaving(true)
+    try {
+      const updated = await updateLibraryDoc(docRecord.id, {
+        title: docTitle.trim(),
+        content: docContent,
+        mode: "replace",
+      })
+      setDocRecord(updated)
+      setDocTitle(updated.title)
+      setDocContent(updated.content)
+      toast.success(t("assetsPage.docs.saved"))
+      onDocSaved?.()
+    } catch {
+      // apiFetch reports error
+    } finally {
+      setDocSaving(false)
+    }
+  }, [docContent, docRecord, docTitle, onDocSaved, t])
+
   return (
     <>
-      <Dialog open onOpenChange={open => { if (!open) onClose() }} width={820}
-        title={<span className="block truncate" title={entry.title}>{entry.title}</span>}
+      <Dialog open onOpenChange={open => { if (!open) onClose() }} width={isEditableLibraryDoc ? 880 : 820}
+        title={<span className="block truncate" title={docTitle || entry.title}>{docTitle || entry.title}</span>}
         closeLabel={t("common.close")}
         footer={
           <div className="flex w-full flex-wrap items-center justify-end gap-2">
@@ -877,6 +1047,18 @@ function AssetPreview({ entry, onClose, onUse, onDelete }: {
                 </Button>
               </div>
             )}
+            {docRecord ? (
+              <Button
+                size="sm"
+                variant={docDirty ? "primary" : "secondary"}
+                icon={<Save className="size-3.5" />}
+                loading={docSaving}
+                disabled={!docDirty}
+                onClick={() => void handleSaveDoc()}
+              >
+                {t("common.save")}
+              </Button>
+            ) : null}
             {isLocal && desktopBridge()?.recorder?.revealRecording && (
               <Button size="sm" variant="secondary" icon={<FolderOpen />}
                 onClick={() => void desktopBridge()?.recorder?.revealRecording(entry.filename)}>
@@ -887,6 +1069,26 @@ function AssetPreview({ entry, onClose, onUse, onDelete }: {
               <Button size="sm" variant="ghost" icon={<ArrowUpRight />}
                 onClick={() => void navigate({ to: "/projects/$id", params: { id: projectId } })}>
                 {t("assetsPage.openProject")}
+              </Button>
+            )}
+            {entry.category === "exports" && projectId && Boolean(desktopBridge()?.ops) && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Layers />}
+                onClick={() => {
+                  onClose()
+                  void navigate({
+                    to: "/ops",
+                    search: {
+                      tab: "publish",
+                      projectId,
+                      outputId: entry.id,
+                    } as never,
+                  })
+                }}
+              >
+                {t("workbench.player.sendToOps")}
               </Button>
             )}
             {!isLocal && entry.previewUrl && (
@@ -912,6 +1114,27 @@ function AssetPreview({ entry, onClose, onUse, onDelete }: {
             aria-label={entry.title} className="max-h-[70svh] w-full bg-black object-contain" />
         ) : entry.mediaKind === "audio" && entry.previewUrl ? (
           <AudioPreview url={entry.previewUrl} title={entry.title} />
+        ) : isEditableLibraryDoc ? (
+          docLoading ? (
+            <Loading label={t("common.loading")}><Skeleton width="100%" height={240} /></Loading>
+          ) : docRecord ? (
+            <div className="flex flex-col gap-3">
+              <TextField
+                label={t("assetsPage.docs.titleLabel")}
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+              />
+              <MarkdownDocEditor
+                value={docContent}
+                onChange={setDocContent}
+                defaultMode="preview"
+                minRows={12}
+                onSaveShortcut={() => void handleSaveDoc()}
+              />
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">{entry.description || t(`mentions.fileType.${entry.mediaKind}`)}</p>
+          )
         ) : (
           <p className="text-sm text-muted-foreground">{entry.description || t(`mentions.fileType.${entry.mediaKind}`)}</p>
         )}

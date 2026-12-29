@@ -403,4 +403,60 @@ describe("AssetsPage (/assets)", () => {
       fetchSpy.mockRestore()
     }
   })
+
+  it("manages Authorized Local Folders in Local tab and sends exported video to Creator Ops on Desktop", async () => {
+    const listAuthorizedFolders = vi.fn().mockResolvedValue(["/Users/test/Videos/Raw"])
+    const pickAuthorizedFolder = vi.fn().mockResolvedValue([
+      "/Users/test/Videos/Raw",
+      "/Users/test/Videos/B-Roll",
+    ])
+    const removeAuthorizedFolder = vi
+      .fn()
+      .mockResolvedValue(["/Users/test/Videos/B-Roll"])
+    const prevDesktop = window.rookieDesktop
+    ;(window as unknown as { rookieDesktop: unknown }).rookieDesktop = {
+      env: { isDesktop: true, appVersion: "0.0.1", platform: "darwin" },
+      files: {
+        listAuthorizedFolders,
+        pickAuthorizedFolder,
+        removeAuthorizedFolder,
+      },
+      ops: {
+        getOverview: vi.fn(),
+      },
+    }
+    try {
+      showLibrary()
+      await screen.findByText("OxValue Final Cut")
+
+      // 1. Exported video preview offers 1-click "Distribute / 发往社媒" handoff to /ops
+      fireEvent.click(screen.getByText("OxValue Final Cut"))
+      const exportDialog = within(screen.getByRole("dialog"))
+      fireEvent.click(exportDialog.getByText("workbench.player.sendToOps"))
+      expect(navigateMock).toHaveBeenCalledWith({
+        to: "/ops",
+        search: {
+          tab: "publish",
+          projectId: "proj-1",
+          outputId: "out-1",
+        },
+      })
+
+      // 2. Local tab renders Authorized Local Folders with add & remove
+      fireEvent.click(screen.getByRole("tab", { name: "assetsPage.tabs.local" }))
+      expect(await screen.findByText("/Users/test/Videos/Raw")).toBeTruthy()
+
+      fireEvent.click(button("automations.actions.addFolder"))
+      expect(await screen.findByText("/Users/test/Videos/B-Roll")).toBeTruthy()
+      expect(pickAuthorizedFolder).toHaveBeenCalledOnce()
+
+      const deleteBtns = screen.getAllByRole("button", { name: "common.delete" })
+      fireEvent.click(deleteBtns[0]!)
+      await waitFor(() =>
+        expect(removeAuthorizedFolder).toHaveBeenCalledWith("/Users/test/Videos/Raw"),
+      )
+    } finally {
+      window.rookieDesktop = prevDesktop
+    }
+  })
 })

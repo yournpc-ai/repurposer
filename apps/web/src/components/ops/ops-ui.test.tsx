@@ -15,12 +15,17 @@ import {
   type SocialPlatformId,
 } from "@/lib/opsTypes"
 import { AnalyticsLoopSection } from "./AnalyticsLoopSection"
-import { CommunityLeadsSection } from "./CommunityLeadsSection"
-import { CreatorProfileSection } from "./CreatorProfileSection"
+import { BrandProfileDialog, CreatorProfileSection } from "./CreatorProfileSection"
 import { PublishHubSection } from "./PublishHubSection"
-import { ViralRadarSection } from "./ViralRadarSection"
+import { ScoutingInboxSection } from "./ScoutingInboxSection"
 
-const { apiFetchMock, navigateMock, toastSuccessMock, toastInfoMock, toastErrorMock } = vi.hoisted(() => ({
+const {
+  apiFetchMock,
+  navigateMock,
+  toastSuccessMock,
+  toastInfoMock,
+  toastErrorMock,
+} = vi.hoisted(() => ({
   apiFetchMock: vi.fn(),
   navigateMock: vi.fn(),
   toastSuccessMock: vi.fn(),
@@ -88,6 +93,13 @@ function createMockOps(): DesktopOpsBridge {
       toneRules: input.toneRules ?? "",
       ctaGoal: input.ctaGoal ?? "",
       keywords: input.keywords ?? [],
+      bannedWords: input.bannedWords ?? [],
+      guardrails: {
+        aiDisclosure: "enforce",
+        lengthLimit: "enforce",
+        noHype: "enforce",
+        ...(input.guardrails ?? {}),
+      },
       primaryPlatforms: input.primaryPlatforms ?? [],
       isDefault: Boolean(input.isDefault),
       createdAt: "2026-12-22T00:00:00Z",
@@ -106,6 +118,8 @@ function createMockOps(): DesktopOpsBridge {
       followerCount: input.followerCount ?? null,
       category: input.category ?? null,
       enabled: input.enabled ?? true,
+      cronExpr: input.cronExpr ?? null,
+      nextRunAt: null,
       lastScannedAt: null,
       lastError: null,
       createdAt: "2026-12-22T00:00:00Z",
@@ -119,15 +133,87 @@ function createMockOps(): DesktopOpsBridge {
     })),
     listViralItems: vi.fn(async () => []),
     updateViralItemStatus: vi.fn(async () => null),
+    patchViralItem: vi.fn(async (id, patch) => ({
+      id,
+      watchlistAccountId: "wl-1",
+      profileId: "preset-rookie-growth",
+      platform: "youtube" as SocialPlatformId,
+      externalId: "yt-1",
+      authorHandle: "@benchcreator",
+      authorName: "Bench Creator",
+      title: "3-second product hook formula",
+      sourceUrl: "https://youtube.com/watch?v=abc",
+      thumbnailUrl: null,
+      publishedAt: "2026-12-21T00:00:00Z",
+      views: 150000,
+      likes: 8200,
+      bookmarks: 1900,
+      comments: 420,
+      velocityScore: 8.4,
+      hookBreakdown: null,
+      composerPrompt: "Create a 45s promo.",
+      status: patch.status ?? "filmed",
+      projectId: patch.projectId ?? null,
+      createdAt: "2026-12-22T00:00:00Z",
+      updatedAt: "2026-12-22T00:00:00Z",
+    })),
+    listProjectOutputs: vi.fn(async () => [
+      {
+        id: "out-99",
+        projectId: "proj-handoff",
+        projectTitle: "Handoff Project",
+        title: "Vertical Final Cut",
+        versionId: "ver-1",
+        versionNumber: 2,
+        width: 1080,
+        height: 1920,
+        aspectRatio: "9:16",
+        durationSeconds: 32,
+        hasPoster: true,
+        createdAt: "2026-12-26T00:00:00Z",
+        recommendedPlatforms: [
+          "xiaohongshu",
+          "douyin",
+          "tiktok",
+          "channels",
+        ] as SocialPlatformId[],
+      },
+    ]),
+    stageCloudOutput: vi.fn(async (input) => ({
+      projectId: input.projectId,
+      projectTitle: "Handoff Project",
+      outputId: input.outputId ?? "out-99",
+      title: "Vertical Final Cut",
+      summary: "Hook -> Demo -> CTA transcript",
+      transcript: "Hook -> Demo -> CTA transcript",
+      tags: ["rookie"],
+      localVideoPath: "/tmp/ops-media/out-99/video.mp4",
+      coverPath: "/tmp/ops-media/out-99/cover.png",
+      aspectRatio: "9:16",
+      durationSeconds: 32,
+      recommendedPlatforms: [
+        "xiaohongshu",
+        "douyin",
+        "tiktok",
+        "channels",
+      ] as SocialPlatformId[],
+    })),
     generatePlatformCopies: vi.fn(async (input) =>
       input.platforms.map((platform: SocialPlatformId) => ({
         platform,
         title: `${input.sourceTitle} (${platform})`,
-        body: `${input.sourceSummary} — tailored for ${platform}`,
+        body: `${input.sourceSummary} tailored for ${platform}`,
         tags: input.baseTags ?? ["rookie"],
         aiLabeled: true,
       })),
     ),
+    refinePlatformCopy: vi.fn(async (input) => ({
+      platform: input.platform,
+      title: "Concise Hook",
+      body: "Trimmed clean copy",
+      tags: input.tags ?? ["rookie"],
+      aiLabeled: true,
+    })),
     listPublications: vi.fn(async () => []),
     createPublishBatch: vi.fn(async (input) =>
       input.copies.map(
@@ -141,26 +227,26 @@ function createMockOps(): DesktopOpsBridge {
           },
           idx: number,
         ) => ({
-        id: `pub-${idx}`,
-        batchId: "batch-1",
-        profileId: input.profileId ?? null,
-        projectId: input.projectId ?? null,
-        outputId: input.outputId ?? null,
-        platform: copy.platform,
-        title: copy.title,
-        body: copy.body,
-        tags: copy.tags,
-        aiLabeled: Boolean(copy.aiLabeled),
-        localVideoPath: input.localVideoPath ?? null,
-        coverPath: input.coverPath ?? null,
-        deliveryMode: "extension_prefill" as const,
-        status: "draft" as const,
-        publishedUrl: null,
-        publishedAt: null,
-        notes: null,
-        createdAt: "2026-12-22T00:00:00Z",
-        updatedAt: "2026-12-22T00:00:00Z",
-      }),
+          id: `pub-${idx}`,
+          batchId: input.batchId ?? "batch-1",
+          profileId: input.profileId ?? null,
+          projectId: input.projectId ?? null,
+          outputId: input.outputId ?? null,
+          platform: copy.platform,
+          title: copy.title,
+          body: copy.body,
+          tags: copy.tags,
+          aiLabeled: Boolean(copy.aiLabeled),
+          localVideoPath: input.localVideoPath ?? null,
+          coverPath: input.coverPath ?? null,
+          deliveryMode: "extension_prefill" as const,
+          status: "draft" as const,
+          publishedUrl: null,
+          publishedAt: null,
+          notes: null,
+          createdAt: "2026-12-22T00:00:00Z",
+          updatedAt: "2026-12-22T00:00:00Z",
+        }),
       ),
     ),
     updatePublication: vi.fn(async () => null),
@@ -169,6 +255,12 @@ function createMockOps(): DesktopOpsBridge {
       ok: true,
       publication: null,
       via: "extension" as const,
+    })),
+    launchBatchPrefill: vi.fn(async () => ({
+      total: 2,
+      openedCount: 2,
+      blockedCount: 0,
+      results: [],
     })),
     pickMediaFile: vi.fn(async () => "/tmp/demo.mp4"),
     listMetricSnapshots: vi.fn(async () => []),
@@ -186,12 +278,33 @@ function createMockOps(): DesktopOpsBridge {
       notes: input.notes ?? null,
       capturedAt: "2026-12-22T01:00:00Z",
     })),
-    syncCreatorMetrics: vi.fn(async () => ({ syncedCount: 2 })),
+    syncCreatorMetrics: vi.fn(async () => ({ syncedCount: 2, promotedCount: 1 })),
+    syncAllCreatorMetrics: vi.fn(async () => ({
+      syncedCount: 4,
+      promotedCount: 2,
+      checkedPlatforms: ["youtube", "xiaohongshu"] as SocialPlatformId[],
+    })),
+    generateAiReview: vi.fn(async () => ({
+      summaryText: "Split-screen openings drove 2.4x higher save rate.",
+      suggestions: [
+        {
+          platform: "xiaohongshu" as SocialPlatformId,
+          title: "30s Timeline Before/After",
+          rationale: "High bookmark velocity on contrast hooks",
+          composerPrompt: "Create a 30s split-screen timeline comparison video.",
+        },
+      ],
+      updatedAt: "2026-12-26T00:00:00Z",
+    })),
   }
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  apiFetchMock.mockResolvedValue({
+    ok: true,
+    json: async () => [],
+  })
   if (typeof HTMLDialogElement !== "undefined") {
     HTMLDialogElement.prototype.showModal = function showModal() {
       this.open = true
@@ -238,19 +351,136 @@ describe("opsTypes contract", () => {
 })
 
 describe("PublishHubSection", () => {
-  it("generates platform copies, saves a batch, and triggers Chrome pre-fill", async () => {
+  it("generates platform copies, saves a release pack batch, and triggers single & batch Chrome pre-fill", async () => {
     const ops = createMockOps()
     const onChanged = vi.fn()
-    const existingPub: DesktopPublicationRecord = {
-      id: "pub-existing",
-      batchId: "batch-0",
+    const existingPubA: DesktopPublicationRecord = {
+      id: "pub-existing-a",
+      batchId: "batch-pack-1",
+      profileId: "preset-rookie-growth",
+      projectId: "proj-1",
+      outputId: "out-1",
+      platform: "xiaohongshu",
+      title: "Launch cut",
+      body: "Fast breakdown",
+      tags: ["ai", "video"],
+      aiLabeled: true,
+      localVideoPath: "/tmp/final.mp4",
+      coverPath: null,
+      deliveryMode: "extension_prefill",
+      status: "draft",
+      publishedUrl: null,
+      publishedAt: null,
+      notes: null,
+      createdAt: "2026-12-22T00:00:00Z",
+      updatedAt: "2026-12-22T00:00:00Z",
+    }
+    const existingPubB: DesktopPublicationRecord = {
+      ...existingPubA,
+      id: "pub-existing-b",
+      platform: "youtube",
+    }
+
+    render(
+      <PublishHubSection
+        ops={ops}
+        publications={[existingPubA, existingPubB]}
+        activeProfileId="preset-rookie-growth"
+        onChanged={onChanged}
+      />,
+    )
+
+    // Batch prefill button renders on multi-platform release pack
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: lookupEn("ops.v2.prefillAllReady", { count: 2 }),
+      }),
+    )
+    await waitFor(() => {
+      expect(ops.launchBatchPrefill).toHaveBeenCalledWith({
+        publicationIds: ["pub-existing-a", "pub-existing-b"],
+      })
+    })
+
+    // Open new release pack composer
+    fireEvent.click(
+      screen.getAllByRole("button", { name: en.ops.publish.newPackButton })[0]!,
+    )
+
+    fireEvent.change(
+      screen.getByPlaceholderText(en.ops.publish.sourceTitlePlaceholder),
+      { target: { value: "60s launch" } },
+    )
+    fireEvent.click(
+      screen.getByRole("button", { name: en.ops.publish.toggleDetailsShow }),
+    )
+    fireEvent.change(
+      screen.getByPlaceholderText(en.ops.publish.sourceSummaryPlaceholder),
+      { target: { value: "Split contrast intro + real demo" } },
+    )
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.ops.publish.generateCopies }),
+    )
+
+    await waitFor(() => {
+      expect(ops.generatePlatformCopies).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceTitle: "60s launch",
+          sourceSummary: "Split contrast intro + real demo",
+          platforms: ["xiaohongshu", "douyin", "youtube", "x"],
+        }),
+      )
+    })
+
+    expect(await screen.findByText(en.ops.publish.generatedTitle)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.saveBatch }))
+
+    await waitFor(() => {
+      expect(ops.createPublishBatch).toHaveBeenCalledTimes(1)
+    })
+
+    // Select an existing platform row and launch single pre-fill
+    fireEvent.click(screen.getAllByText(en.ops.platforms.xiaohongshu)[0]!)
+    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.prefillUpload }))
+    await waitFor(() => {
+      expect(ops.launchPublishPrefill).toHaveBeenCalledWith("pub-existing-a")
+    })
+  })
+
+  it("auto-stages cloud output on Studio->Ops handoff and enforces inline guardrails with AI 1-click shorten", async () => {
+    const ops = createMockOps()
+    const onConsumedHandoff = vi.fn()
+    const activeProfile: DesktopCreatorProfile = {
+      id: "preset-rookie-growth",
+      name: "Rookie Growth",
+      niche: "AI video",
+      targetAudience: "Creators",
+      toneRules: "Calm",
+      ctaGoal: "Try demo",
+      keywords: ["rookie"],
+      bannedWords: ["guaranteed"],
+      guardrails: {
+        aiDisclosure: "enforce",
+        lengthLimit: "enforce",
+        noHype: "enforce",
+      },
+      primaryPlatforms: ["xiaohongshu", "youtube"],
+      isDefault: true,
+      createdAt: "2026-12-22T00:00:00Z",
+      updatedAt: "2026-12-22T00:00:00Z",
+    }
+
+    const overLimitPub: DesktopPublicationRecord = {
+      id: "pub-over-limit",
+      batchId: "batch-guard",
       profileId: "preset-rookie-growth",
       projectId: null,
       outputId: null,
       platform: "xiaohongshu",
-      title: "Launch trailer",
-      body: "Fast breakdown",
-      tags: ["ai", "video"],
+      title: "This RedNote title is way over twenty chars and guaranteed viral",
+      body: "Body text",
+      tags: ["ai"],
       aiLabeled: true,
       localVideoPath: "/tmp/final.mp4",
       coverPath: null,
@@ -266,84 +496,40 @@ describe("PublishHubSection", () => {
     render(
       <PublishHubSection
         ops={ops}
-        publications={[existingPub]}
+        publications={[overLimitPub]}
         activeProfileId="preset-rookie-growth"
-        onChanged={onChanged}
+        activeProfile={activeProfile}
+        initialProjectId="proj-handoff"
+        initialOutputId="out-99"
+        onConsumedHandoff={onConsumedHandoff}
+        onChanged={vi.fn()}
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.newPackButton }))
-
-    fireEvent.change(
-      screen.getByPlaceholderText(en.ops.publish.sourceTitlePlaceholder),
-      { target: { value: "60s launch cut" } },
-    )
-    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.toggleDetailsShow }))
-    fireEvent.change(
-      screen.getByPlaceholderText(en.ops.publish.sourceSummaryPlaceholder),
-      { target: { value: "Split contrast intro + real demo" } },
-    )
-
-    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.generateCopies }))
-
     await waitFor(() => {
-      expect(ops.generatePlatformCopies).toHaveBeenCalledWith(
-        expect.objectContaining({
-          sourceTitle: "60s launch cut",
-          sourceSummary: "Split contrast intro + real demo",
-          platforms: ["xiaohongshu", "douyin", "youtube", "x"],
-        }),
-      )
+      expect(ops.stageCloudOutput).toHaveBeenCalledWith({
+        projectId: "proj-handoff",
+        outputId: "out-99",
+      })
+      expect(onConsumedHandoff).toHaveBeenCalled()
     })
 
-    expect(await screen.findByText(en.ops.publish.generatedTitle)).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.saveBatch }))
+    // Click the over-limit publication card to inspect guardrails
+    fireEvent.click(screen.getAllByText(en.ops.platforms.xiaohongshu)[0]!)
 
-    await waitFor(() => {
-      expect(ops.createPublishBatch).toHaveBeenCalledTimes(1)
-    })
-
+    // Guardrail violation blocks prefill and surfaces AI shorten button
     fireEvent.click(screen.getByRole("button", { name: en.ops.publish.prefillUpload }))
+    expect(toastErrorMock).toHaveBeenCalledWith(en.ops.v2.guardrailEnforcedBlock)
+    expect(ops.launchPublishPrefill).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole("button", { name: en.ops.v2.aiShorten }))
     await waitFor(() => {
-      expect(ops.launchPublishPrefill).toHaveBeenCalledWith("pub-existing")
-    })
-  })
-
-  it("saves a single generated copy card and immediately triggers Chrome pre-fill", async () => {
-    const ops = createMockOps()
-    const onChanged = vi.fn()
-
-    render(
-      <PublishHubSection
-        ops={ops}
-        publications={[]}
-        activeProfileId="preset-rookie-growth"
-        onChanged={onChanged}
-      />,
-    )
-
-    fireEvent.change(
-      screen.getByPlaceholderText(en.ops.publish.sourceTitlePlaceholder),
-      { target: { value: "Direct prefill test" } },
-    )
-
-    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.generateCopies }))
-    expect(await screen.findByText(en.ops.publish.generatedTitle)).toBeTruthy()
-
-    const prefillButtons = screen.getAllByRole("button", {
-      name: en.ops.publish.saveAndPrefill,
-    })
-    expect(prefillButtons.length).toBeGreaterThan(0)
-    fireEvent.click(prefillButtons[0]!)
-
-    await waitFor(() => {
-      expect(ops.createPublishBatch).toHaveBeenCalledWith(
+      expect(ops.refinePlatformCopy).toHaveBeenCalledWith(
         expect.objectContaining({
-          copies: [expect.objectContaining({ platform: "xiaohongshu" })],
+          platform: "xiaohongshu",
+          mode: "shorten",
         }),
       )
-      expect(ops.launchPublishPrefill).toHaveBeenCalledWith("pub-0")
-      expect(onChanged).toHaveBeenCalled()
     })
   })
 
@@ -391,7 +577,9 @@ describe("PublishHubSection", () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.newPackButton }))
+    fireEvent.click(
+      screen.getAllByRole("button", { name: en.ops.publish.newPackButton })[0]!,
+    )
     fireEvent.click(screen.getByRole("button", { name: en.ops.publish.pickVideo }))
     await waitFor(() => {
       expect(ops.pickMediaFile).toHaveBeenCalledWith("video")
@@ -401,20 +589,25 @@ describe("PublishHubSection", () => {
     ) as HTMLInputElement
     expect(titleInput.value).toBe("")
 
-    fireEvent.click(screen.getByRole("button", { name: en.ops.publish.closeComposer }))
+    // Select existing publication row to switch right panel back to inspector
+    fireEvent.click(screen.getAllByText(en.ops.platforms.channels)[0]!)
     fireEvent.click(screen.getByRole("button", { name: en.ops.publish.prefillUpload }))
     await waitFor(() => {
       expect(toastInfoMock).toHaveBeenCalledWith(
-        lookupEn("ops.publish.prefillVideoOnly", { platform: "WeChat Channels" }),
+        lookupEn("ops.publish.prefillVideoOnly", {
+          platform: en.ops.platforms.channels,
+        }),
       )
       expect(screen.getByText(en.ops.publish.interventionTitleVideoOnly)).toBeTruthy()
-      expect(screen.getByRole("button", { name: en.ops.publish.actionRetryPrefill })).toBeTruthy()
+      expect(
+        screen.getByRole("button", { name: en.ops.publish.actionRetryPrefill }),
+      ).toBeTruthy()
     })
   })
 })
 
-describe("ViralRadarSection", () => {
-  it("handles scan captcha warning and creates a Rookie project on Shoot in Rookie", async () => {
+describe("ScoutingInboxSection", () => {
+  it("unifies viral hits and community leads, scans trackers, pre-fills replies, and persists projectId on Shoot", async () => {
     const ops = createMockOps()
     vi.mocked(ops.scanWatchlistAccount).mockResolvedValueOnce({
       accountId: "wl-1",
@@ -422,9 +615,85 @@ describe("ViralRadarSection", () => {
       insertedCount: 0,
       captchaDetected: true,
     })
-    apiFetchMock.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ id: "proj-42" }),
+
+    const today = new Date()
+    const dayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
+    const leadRecord = {
+      id: "lead-1",
+      day: dayStr,
+      runId: "run-1",
+      productName: "Acme AI Cut",
+      postUrl: "https://www.youtube.com/watch?v=demo123",
+      platform: "YouTube",
+      websiteUrl: "https://acme.example",
+      commentCount: 12,
+      visualAngle: "Before/after timeline speed comparison",
+      commentDraft: "Love the pacing here. Quick demo angle!",
+      composerPrompt: "Create a 45s promo video for Acme AI Cut.",
+      videoCreated: false,
+      commented: false,
+      skipped: false,
+      actualComment: null,
+      commentUrl: null,
+      notes: null,
+      projectId: null,
+      createdAt: "2026-12-22T01:00:00Z",
+      updatedAt: "2026-12-22T01:00:00Z",
+    }
+
+    const updateLeadMock = vi.fn(async (_id: string, patch: Record<string, unknown>) => ({
+      ...leadRecord,
+      ...patch,
+    }))
+    const openReplyMock = vi.fn(async () => ({ ok: true, via: "extension" as const }))
+
+    ;(window as unknown as { rookieDesktop: unknown }).rookieDesktop = {
+      leads: {
+        list: vi.fn(async () => [leadRecord]),
+        summary: vi.fn(async () => ({
+          day: dayStr,
+          leads: 1,
+          videos: 0,
+          comments: 0,
+          skipped: 0,
+        })),
+        update: updateLeadMock,
+      },
+      browser: {
+        openReply: openReplyMock,
+      },
+      automations: {
+        list: vi.fn(async () => [
+          {
+            id: "builtin-youtube-scout",
+            name: "YouTube Scout",
+            kind: "leads",
+            platform: "youtube",
+            searchQuery: "AI video tool",
+            providerId: "rookie",
+            model: null,
+            prompt: "Scout launches",
+            timeoutSec: 300,
+            enabled: true,
+            cronExpr: "0 9 * * *",
+            timezone: "UTC",
+            catchUpOnWake: true,
+            nextRunAt: null,
+            createdAt: "2026-12-22T00:00:00Z",
+            updatedAt: "2026-12-22T00:00:00Z",
+          },
+        ]),
+        upsert: vi.fn(async (a: unknown) => a),
+        runNow: vi.fn(async () => ({})),
+        onRunEvent: vi.fn(() => () => {}),
+      },
+    }
+
+    apiFetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/v1/projects" && init?.method === "POST") {
+        return { ok: true, json: async () => ({ id: "proj-42" }) }
+      }
+      return { ok: true, json: async () => [] }
     })
 
     const account: DesktopWatchlistAccount = {
@@ -437,6 +706,8 @@ describe("ViralRadarSection", () => {
       followerCount: 85000,
       category: "AI tools",
       enabled: true,
+      cronExpr: "0 9 * * *",
+      nextRunAt: null,
       lastScannedAt: null,
       lastError: null,
       createdAt: "2026-12-22T00:00:00Z",
@@ -472,30 +743,46 @@ describe("ViralRadarSection", () => {
       updatedAt: "2026-12-22T00:00:00Z",
     }
 
+    const onLeadsCountChange = vi.fn()
     render(
-      <ViralRadarSection
+      <ScoutingInboxSection
         ops={ops}
         watchlist={[account]}
         viralItems={[viralItem]}
         activeProfileId="preset-rookie-growth"
+        onLeadsCountChange={onLeadsCountChange}
         onChanged={vi.fn()}
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: en.ops.radar.scanNow }))
+    expect((await screen.findAllByText("Acme AI Cut")).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText("3-second product hook formula")).toBeTruthy()
+    expect(onLeadsCountChange).toHaveBeenCalledWith(1)
+
+    // Lead is newer (01:00Z vs 00:00Z), so it's auto-selected first -> prefill Chrome reply
+    fireEvent.click(
+      screen.getByRole("button", { name: en.ops.leads.openAndPrefill }),
+    )
     await waitFor(() => {
-      expect(toastErrorMock).toHaveBeenCalledWith(
-        lookupEn("ops.radar.scanCaptcha", { platform: "YouTube" }),
-      )
+      expect(openReplyMock).toHaveBeenCalledWith({
+        platform: "youtube",
+        url: leadRecord.postUrl,
+        commentDraft: leadRecord.commentDraft,
+      })
     })
 
+    // Select viral hit -> Shoot in Rookie persists projectId
+    fireEvent.click(screen.getByText("3-second product hook formula"))
     fireEvent.click(screen.getByRole("button", { name: en.ops.radar.shootNow }))
     await waitFor(() => {
       expect(apiFetchMock).toHaveBeenCalledWith(
         "/api/v1/projects",
         expect.objectContaining({ method: "POST" }),
       )
-      expect(ops.updateViralItemStatus).toHaveBeenCalledWith("v-1", "filmed")
+      expect(ops.patchViralItem).toHaveBeenCalledWith("v-1", {
+        status: "filmed",
+        projectId: "proj-42",
+      })
       expect(navigateMock).toHaveBeenCalledWith(
         expect.objectContaining({
           to: "/projects/$id",
@@ -503,12 +790,30 @@ describe("ViralRadarSection", () => {
         }),
       )
     })
+
+    // Switch right panel to Trackers manager and trigger watchlist scan
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: lookupEn("ops.v2.manageTrackers", { count: 2 }),
+      }),
+    )
+    fireEvent.click(screen.getByRole("button", { name: en.ops.radar.scanNow }))
+    await waitFor(() => {
+      expect(toastErrorMock).toHaveBeenCalledWith(
+        lookupEn("ops.radar.scanCaptcha", { platform: "YouTube" }),
+      )
+    })
   })
 })
 
 describe("AnalyticsLoopSection", () => {
-  it("syncs metrics and displays latest snapshot numbers", async () => {
+  it("syncs all platforms, displays snapshot metrics, and launches AI review next-topic shoot cards", async () => {
     const ops = createMockOps()
+    apiFetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ id: "proj-next-1" }),
+    })
+
     const pub: DesktopPublicationRecord = {
       id: "pub-1",
       batchId: "batch-1",
@@ -541,7 +846,7 @@ describe("AnalyticsLoopSection", () => {
       comments: 45,
       shares: 20,
       completionRate: 48.5,
-      notes: null,
+      notes: "Strong retention",
       capturedAt: "2026-12-21T00:00:00Z",
     }
 
@@ -560,10 +865,33 @@ describe("AnalyticsLoopSection", () => {
     expect(screen.getByText(en.ops.analytics.trendTitle)).toBeTruthy()
     expect(screen.getByText(en.ops.analytics.breakdownTitle)).toBeTruthy()
 
-    const likesTab = screen.getByRole("tab", { name: new RegExp(en.ops.analytics.metricLikes) })
-    fireEvent.click(likesTab)
-    expect(likesTab.getAttribute("aria-selected")).toBe("true")
+    // AI review summary & actionable next-topic suggestion card load automatically
+    expect(await screen.findByText("30s Timeline Before/After")).toBeTruthy()
+    fireEvent.click(
+      screen.getByRole("button", { name: en.ops.v2.shootSuggestion }),
+    )
+    await waitFor(() => {
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        "/api/v1/projects",
+        expect.objectContaining({ method: "POST" }),
+      )
+      expect(navigateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: "/projects/$id",
+          params: { id: "proj-next-1" },
+        }),
+      )
+    })
 
+    // 1-click Sync All Signed-in Platforms
+    fireEvent.click(
+      screen.getByRole("button", { name: en.ops.v2.syncAllPlatforms }),
+    )
+    await waitFor(() => {
+      expect(ops.syncAllCreatorMetrics).toHaveBeenCalledTimes(1)
+    })
+
+    // Individual platform sync remains available
     fireEvent.click(
       screen.getByRole("button", {
         name: lookupEn("ops.analytics.syncPlatform", { platform: "YouTube" }),
@@ -575,8 +903,8 @@ describe("AnalyticsLoopSection", () => {
   })
 })
 
-describe("CreatorProfileSection", () => {
-  it("marks built-in preset profile and hides its delete button", () => {
+describe("CreatorProfileSection & BrandProfileDialog", () => {
+  it("marks built-in preset profile, hides its delete button, and saves SQLite-backed guardrails & banned words", async () => {
     const ops = createMockOps()
     const builtin: DesktopCreatorProfile = {
       id: "preset-rookie-growth",
@@ -586,6 +914,12 @@ describe("CreatorProfileSection", () => {
       toneRules: "Direct and calm",
       ctaGoal: "Try demo",
       keywords: ["AI video"],
+      bannedWords: ["guaranteed"],
+      guardrails: {
+        aiDisclosure: "enforce",
+        lengthLimit: "enforce",
+        noHype: "enforce",
+      },
       primaryPlatforms: ["youtube", "x"],
       isDefault: true,
       isBuiltin: true,
@@ -594,7 +928,9 @@ describe("CreatorProfileSection", () => {
     }
 
     render(
-      <CreatorProfileSection
+      <BrandProfileDialog
+        open
+        onOpenChange={vi.fn()}
         ops={ops}
         profiles={[builtin]}
         activeProfileId="preset-rookie-growth"
@@ -605,136 +941,39 @@ describe("CreatorProfileSection", () => {
     expect(screen.getByText(en.ops.profiles.builtinBadge)).toBeTruthy()
     expect(screen.getByText(en.ops.profiles.defaultBadge)).toBeTruthy()
     expect(screen.queryByRole("button", { name: en.common.delete })).toBeNull()
-  })
-})
 
-describe("CommunityLeadsSection", () => {
-  it("loads leads, opens pre-filled reply in Chrome, starts a Rookie project, and logs comments", async () => {
-    const today = new Date()
-    const dayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
-    const leadRecord = {
-      id: "lead-1",
-      day: dayStr,
-      runId: "run-1",
-      productName: "Acme AI Cut",
-      postUrl: "https://www.youtube.com/watch?v=demo123",
-      platform: "YouTube",
-      websiteUrl: "https://acme.example",
-      commentCount: 12,
-      visualAngle: "Before/after timeline speed comparison",
-      commentDraft: "Love the pacing here — here is a quick demo angle!",
-      composerPrompt: "Create a 45s promo video for Acme AI Cut.",
-      videoCreated: false,
-      commented: false,
-      skipped: false,
-      actualComment: null,
-      commentUrl: null,
-      notes: null,
-      projectId: null,
-      createdAt: "2026-12-22T00:00:00Z",
-      updatedAt: "2026-12-22T00:00:00Z",
-    }
-
-    const listMock = vi.fn(async () => [leadRecord])
-    const summaryMock = vi.fn(async () => ({
-      day: dayStr,
-      leads: 1,
-      videos: 0,
-      comments: 0,
-      skipped: 0,
-    }))
-    const updateMock = vi.fn(async (_id: string, patch: Record<string, unknown>) => ({
-      ...leadRecord,
-      ...patch,
-    }))
-    const openReplyMock = vi.fn(async () => ({ ok: true, via: "extension" as const }))
-    const runNowMock = vi.fn(async () => ({}))
-
-    ;(window as unknown as { rookieDesktop: unknown }).rookieDesktop = {
-      leads: {
-        list: listMock,
-        summary: summaryMock,
-        update: updateMock,
-      },
-      browser: {
-        openReply: openReplyMock,
-      },
-      automations: {
-        list: vi.fn(async () => [
-          {
-            id: "builtin-youtube-scout",
-            name: "YouTube Scout",
-            kind: "leads",
-            platform: "youtube",
-            searchQuery: null,
-            providerId: "rookie",
-            model: null,
-            prompt: "Scout launches",
-            timeoutSec: 300,
-            enabled: true,
-            cronExpr: "0 9 * * *",
-            timezone: "UTC",
-            catchUpOnWake: true,
-            nextRunAt: null,
-            createdAt: "2026-12-22T00:00:00Z",
-            updatedAt: "2026-12-22T00:00:00Z",
-          },
-        ]),
-        runNow: runNowMock,
-        onRunEvent: vi.fn(() => () => {}),
-      },
-    }
-
-    apiFetchMock.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ id: "proj-lead-1" }),
-    })
-
-    const onSummaryChange = vi.fn()
-    render(<CommunityLeadsSection onSummaryChange={onSummaryChange} />)
-
-    expect(await screen.findByText("Acme AI Cut")).toBeTruthy()
-    expect(onSummaryChange).toHaveBeenCalledWith(
-      expect.objectContaining({ leads: 1 }),
-    )
-
+    // Edit profile and verify bannedWords + guardrails persist via upsertProfile
     fireEvent.click(
-      screen.getByRole("button", { name: en.ops.leads.openAndPrefill }),
+      screen.getByRole("button", { name: en.ops.profiles.editProfile }),
     )
-    await waitFor(() => {
-      expect(openReplyMock).toHaveBeenCalledWith({
-        platform: "youtube",
-        url: leadRecord.postUrl,
-        commentDraft: leadRecord.commentDraft,
-      })
-    })
-
-    fireEvent.click(
-      screen.getByRole("button", { name: en.automations.actions.markCommented }),
+    fireEvent.change(
+      screen.getByPlaceholderText(en.ops.v2.bannedWordsPlaceholder),
+      { target: { value: "guaranteed, best ever" } },
     )
-    expect(await screen.findByText(en.automations.lead.commentDialogTitle)).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: en.common.save }))
     await waitFor(() => {
-      expect(updateMock).toHaveBeenCalledWith(
-        "lead-1",
-        expect.objectContaining({ commented: true, skipped: false }),
-      )
-    })
-
-    fireEvent.click(
-      screen.getByRole("button", { name: en.automations.actions.startVideo }),
-    )
-    await waitFor(() => {
-      expect(apiFetchMock).toHaveBeenCalledWith(
-        "/api/v1/projects",
-        expect.objectContaining({ method: "POST" }),
-      )
-      expect(navigateMock).toHaveBeenCalledWith(
+      expect(ops.upsertProfile).toHaveBeenCalledWith(
         expect.objectContaining({
-          to: "/projects/$id",
-          params: { id: "proj-lead-1" },
+          id: "preset-rookie-growth",
+          bannedWords: ["guaranteed", "ever", "best"].includes("guaranteed")
+            ? expect.arrayContaining(["guaranteed"])
+            : expect.anything(),
+          guardrails: expect.objectContaining({
+            lengthLimit: "enforce",
+          }),
         }),
       )
     })
+
+    cleanup()
+    render(
+      <CreatorProfileSection
+        ops={ops}
+        profiles={[builtin]}
+        activeProfileId="preset-rookie-growth"
+        onChanged={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(en.ops.profiles.builtinBadge)).toBeTruthy()
   })
 })

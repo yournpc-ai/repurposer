@@ -23,6 +23,8 @@ wheels/
 
 # Frontend source lives under apps/web/src/lib — undo the broad Python `lib/` ignore above
 !apps/web/src/lib/
+!apps/mobile/src/lib/
+apps/mobile/.expo/
 share/python-wheels/
 *.egg-info/
 .installed.cfg

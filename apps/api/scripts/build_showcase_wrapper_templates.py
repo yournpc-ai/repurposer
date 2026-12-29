@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Build, audit, persist, and visually verify the 6 standalone S1–S6 showcase wrapper CompositionTemplates.
+"""Build, audit, persist, and visually verify the 7 standalone S1–S7 showcase wrapper CompositionTemplates.
 
-Design standard (zero AI slop — pure #FFFFFF gallery canvas, real media only, zero progress bars):
-- S1 (tpl-s1-studio-split, 9:16, public): Left rough + right hero final + single clean CTA line + real bottom workspace media slot.
+Design standard (zero AI slop — crisp #F4F4F6 / #FFFFFF gallery canvas, real media only, zero progress bars):
+- S1 (tpl-s1-studio-split, 9:16, public): Left rough + right hero final + single clean CTA line + 3D-tilted real bottom workspace recording slot (safe-zone cleared).
 - S2 (tpl-s2-clean-dual-compare, 9:16, private): Symmetrical A/B dual compare + clean editorial prompt card (no dock, no progress bar).
 - S3 (tpl-s3-landscape-dual-frame, 16:9, public): Pure white landscape dual-frame Rough vs Final showcase (no dock, no progress bar).
 - S4 (tpl-s4-media-prompt-reveal, 9:16, public): Pure white 4 raw assets fan + clean input box -> pure white hero film reveal with top mini thumbs.
 - S5 (tpl-s5-prompt-film-reveal, 9:16, private): Pure white clean prompt/URL input box + floating 16:9 hero film + subtle caption (zero waveform/progress).
 - S6 (tpl-s6-split-input-cta, 9:16, public): Left rough + right hero final + signature white rounded Input Box with circular ↑ button + subtitle.
+- S7 (tpl-s7-vertical-prompt-reveal, 9:16, public): Centered elevated 9:16 vertical hero film + signature rounded Prompt Input Box below (ideal for prompt-only explainers & zodiac/MBTI shorts).
 
 Usage:
     cd apps/api
@@ -149,32 +150,36 @@ export function render(ctx) {
 
   const enterL = ctx.spring(0.0, { stiffness: 260, damping: 28 });
   const enterR = ctx.spring(0.05, { stiffness: 250, damping: 27 });
+  const enterW = ctx.spring(0.10, { stiffness: 230, damping: 26 });
 
   return `
-    <div style="position:relative;width:1080px;height:1920px;overflow:hidden;background:#FFFFFF;font-family:'Inter','Noto Sans SC',sans-serif;">
-      <!-- Left compact dark pill badge above rough_video (x=32, y=288, w=430, h=764) -->
+    <div style="position:relative;width:1080px;height:1920px;overflow:hidden;background:#F4F4F6;font-family:'Inter','Noto Sans SC',sans-serif;">
+      <!-- Left compact dark pill badge above rough_video (x=32, y=224, w=430, h=764) -->
       ${leftBadge ? `
-      <div style="position:absolute;left:32px;top:228px;display:inline-flex;align-items:center;gap:8px;padding:8px 18px;border-radius:12px;background:#1C1C1E;color:#FFFFFF;font-size:21px;font-weight:600;letter-spacing:-0.01em;transform:translateY(${((1 - enterL) * 10).toFixed(1)}px);opacity:${enterL.toFixed(3)};">
+      <div style="position:absolute;left:32px;top:164px;display:inline-flex;align-items:center;gap:8px;padding:8px 18px;border-radius:12px;background:#1C1C1E;color:#FFFFFF;font-size:21px;font-weight:600;letter-spacing:-0.01em;transform:translateY(${((1 - enterL) * 10).toFixed(1)}px);opacity:${enterL.toFixed(3)};">
         <span style="width:8px;height:8px;border-radius:999px;background:#A1A1AA;display:inline-block;"></span>
         <span>${leftBadge}</span>
       </div>` : ""}
 
       <!-- Natural soft shadow bed for left rough card -->
-      <div style="position:absolute;left:32px;top:288px;width:430px;height:764px;border-radius:26px;background:#F4F4F5;box-shadow:0 18px 46px rgba(0,0,0,0.12);"></div>
+      <div style="position:absolute;left:32px;top:224px;width:430px;height:764px;border-radius:26px;background:#E8E8EC;box-shadow:0 18px 46px rgba(0,0,0,0.12);"></div>
 
-      <!-- Right compact pill badge above elevated final_video (x=492, y=194, w=556, h=988) -->
+      <!-- Right compact pill badge above elevated final_video (x=492, y=132, w=556, h=988) -->
       ${rightBadge ? `
-      <div style="position:absolute;left:492px;top:134px;display:inline-flex;align-items:center;gap:8px;padding:8px 20px;border-radius:12px;background:#18181B;color:#FFFFFF;font-size:22px;font-weight:600;letter-spacing:-0.01em;transform:translateY(${((1 - enterR) * 10).toFixed(1)}px);opacity:${enterR.toFixed(3)};">
+      <div style="position:absolute;left:492px;top:72px;display:inline-flex;align-items:center;gap:8px;padding:8px 20px;border-radius:12px;background:#18181B;color:#FFFFFF;font-size:22px;font-weight:600;letter-spacing:-0.01em;transform:translateY(${((1 - enterR) * 10).toFixed(1)}px);opacity:${enterR.toFixed(3)};">
         <span style="width:9px;height:9px;border-radius:999px;background:#22C55E;display:inline-block;"></span>
         <span>${rightBadge}</span>
       </div>` : ""}
 
       <!-- Natural soft elevated shadow bed for right hero card -->
-      <div style="position:absolute;left:492px;top:194px;width:556px;height:988px;border-radius:28px;background:#F4F4F5;box-shadow:0 28px 68px rgba(0,0,0,0.18), 0 6px 18px rgba(0,0,0,0.08);"></div>
+      <div style="position:absolute;left:492px;top:132px;width:556px;height:988px;border-radius:28px;background:#E8E8EC;box-shadow:0 28px 68px rgba(0,0,0,0.18), 0 6px 18px rgba(0,0,0,0.08);"></div>
 
-      <!-- Single clean editorial CTA / credit line (zero dots/icons/clutter) -->
+      <!-- Single clean editorial CTA / credit line (zero clutter) -->
       ${ctaLine ? `
-      <div style="position:absolute;left:48px;right:48px;top:1224px;text-align:center;font-size:32px;font-weight:500;color:#111111;letter-spacing:-0.015em;line-height:1.25;">${ctaLine}</div>` : ""}
+      <div style="position:absolute;left:48px;right:48px;top:1148px;text-align:center;font-size:28px;font-weight:500;color:#27272A;letter-spacing:-0.015em;line-height:1.25;opacity:${enterW.toFixed(3)};">${ctaLine}</div>` : ""}
+
+      <!-- Grounded ambient floor shadow beneath 3D-tilted workspace deck (y=1200..1670, clears bottom 250px HUD safe zone) -->
+      <div style="position:absolute;left:110px;top:1624px;width:860px;height:44px;border-radius:999px;background:radial-gradient(ellipse at center, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.08) 52%, rgba(0,0,0,0) 78%);opacity:${enterW.toFixed(3)};"></div>
     </div>
   `;
 }
@@ -454,6 +459,51 @@ export function render(ctx) {
 """.strip()
 
 
+S7_VERTICAL_PROMPT_REVEAL_SOURCE = r"""
+export function render(ctx) {
+  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const badge = esc(ctx.vars.badge || "Rookie");
+  const promptRaw = String(ctx.vars.prompt || "做一支关于天蝎座男生会容易共情吗的 60 秒心理科普短视频");
+  const subNote = esc(ctx.vars.sub_note || "");
+
+  const t = ctx.localTime;
+  const enterTop = ctx.spring(0.0, { stiffness: 250, damping: 27 });
+  const enterBox = ctx.spring(0.08, { stiffness: 230, damping: 26 });
+  const typeFrac = Math.max(0, Math.min(1, t / 1.4));
+  const shown = esc(promptRaw.slice(0, Math.max(1, Math.round(promptRaw.length * typeFrac))));
+  const caret = typeFrac < 0.99 || Math.floor(t * 4) % 2 === 0;
+
+  return `
+    <div style="position:relative;width:1080px;height:1920px;overflow:hidden;background:#F4F4F6;font-family:'Inter','Noto Sans SC',sans-serif;">
+      <!-- Centered compact badge above 9:16 vertical hero film (x=234, y=144, w=612, h=1088) -->
+      ${badge ? `
+      <div style="position:absolute;left:234px;top:82px;width:612px;display:flex;justify-content:center;transform:translateY(${((1 - enterTop) * 10).toFixed(1)}px);opacity:${enterTop.toFixed(3)};">
+        <div style="display:inline-flex;align-items:center;gap:8px;padding:8px 22px;border-radius:12px;background:#18181B;color:#FFFFFF;font-size:22px;font-weight:600;">
+          <span style="width:9px;height:9px;border-radius:999px;background:#22C55E;display:inline-block;"></span>
+          <span>${badge}</span>
+        </div>
+      </div>` : ""}
+
+      <!-- Natural elevated shadow bed for centered 9:16 hero film -->
+      <div style="position:absolute;left:234px;top:144px;width:612px;height:1088px;border-radius:30px;background:#E8E8EC;box-shadow:0 32px 76px rgba(0,0,0,0.18), 0 8px 22px rgba(0,0,0,0.08);"></div>
+
+      <!-- Signature white rounded Prompt Input Box cleanly placed below (clears bottom 350px HUD safe zone) -->
+      <div style="position:absolute;left:64px;top:1286px;width:952px;min-height:104px;border-radius:52px;background:#FFFFFF;border:1.5px solid #E4E4E7;box-shadow:0 16px 44px rgba(0,0,0,0.08);padding:16px 18px 16px 36px;display:flex;align-items:center;justify-content:space-between;gap:22px;transform:translateY(${((1 - enterBox) * 16).toFixed(1)}px);opacity:${enterBox.toFixed(3)};">
+        <div style="flex:1;font-size:29px;font-weight:500;line-height:1.38;color:#111111;letter-spacing:-0.015em;word-break:break-word;">
+          ${shown}${caret ? `<span style="display:inline-block;width:3px;height:29px;background:#111111;margin-left:4px;vertical-align:-4px;border-radius:2px;"></span>` : ""}
+        </div>
+        <div style="width:72px;height:72px;flex-shrink:0;border-radius:999px;background:#0A84FF;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;box-shadow:0 6px 18px rgba(10,132,255,0.30);">↑</div>
+      </div>
+
+      <!-- Optional subtle grey caption underneath -->
+      ${subNote ? `
+      <div style="position:absolute;left:72px;right:72px;top:1430px;text-align:center;font-size:26px;font-weight:400;color:#71717A;letter-spacing:-0.01em;opacity:${enterBox.toFixed(3)};">${subNote}</div>` : ""}
+    </div>
+  `;
+}
+""".strip()
+
+
 # ============================================================================
 # Static file server + media prep
 # ============================================================================
@@ -590,11 +640,11 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
         for i in range(1, 5)
     ]
 
-    # ---------- S1: 9:16 Pure White Studio Split + Real Workspace Media Slot ----------
+    # ---------- S1: 9:16 Gallery Studio Split + 3D-Tilted Real Workspace Media Slot ----------
     s1_vars = {
         "left_badge": "Before",
         "right_badge": "Rookie",
-        "cta_line": 'Comment "RAW" for raw clip',
+        "cta_line": "Edit by Rookie",
     }
     s1_sha = _audit_program_live(render_base, S1_SHELL_SOURCE, s1_vars)
     s1_facts = {vr_sid: vr_fact, vf_sid: vf_fact, ws_sid: ws_fact}
@@ -609,7 +659,7 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                     clips=[Clip(
                         clip_id="shell_bg", scene_id="s1", range=TimeRange(start=0, end=dur_v),
                         object=ProgramObject(
-                            kind="program", object_id="obj_s1_shell", label="Pure White Studio Canvas",
+                            kind="program", object_id="obj_s1_shell", label="Gallery Studio Split Canvas",
                             source=S1_SHELL_SOURCE, sha256=s1_sha, template_vars=s1_vars,
                             layout={"x": 0, "y": 0, "width": 1080, "height": 1920},
                         ),
@@ -623,7 +673,7 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                             source={"snapshot_id": vr_sid, "snapshot_digest": vr_fact["digest"], "source_range": {"start": 0, "end": dur_v}},
                             object={
                                 "kind": "video", "object_id": "obj_s1_rough", "fit": "cover", "muted": True,
-                                "layout": {"x": 32, "y": 288, "width": 430, "height": 764},
+                                "layout": {"x": 32, "y": 224, "width": 430, "height": 764},
                                 "frame": {"corner_radius": 26, "shadow": "soft"},
                             },
                         ),
@@ -637,7 +687,7 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                             source={"snapshot_id": vf_sid, "snapshot_digest": vf_fact["digest"], "source_range": {"start": 0, "end": dur_v}},
                             object={
                                 "kind": "video", "object_id": "obj_s1_final", "fit": "cover", "muted": False,
-                                "layout": {"x": 492, "y": 194, "width": 556, "height": 988},
+                                "layout": {"x": 492, "y": 132, "width": 556, "height": 988},
                                 "frame": {"corner_radius": 28, "shadow": "elevated"},
                             },
                         ),
@@ -651,8 +701,9 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                             source={"snapshot_id": ws_sid, "snapshot_digest": ws_fact["digest"], "source_range": {"start": 0, "end": dur_v}},
                             object={
                                 "kind": "video", "object_id": "obj_s1_ws", "fit": "cover", "muted": True,
-                                "layout": {"x": 64, "y": 1296, "width": 952, "height": 490},
-                                "frame": {"corner_radius": 28, "border_width": 8, "border_color": "#141416", "shadow": "elevated"},
+                                "layout": {"x": 64, "y": 1200, "width": 952, "height": 456},
+                                "transform": {"rotate_x": 11.0, "perspective": 1100.0},
+                                "frame": {"corner_radius": 26, "border_width": 10, "border_color": "#141416", "shadow": "elevated"},
                             },
                         ),
                     ],
@@ -932,6 +983,47 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
         },
     )
 
+    # ---------- S7: 9:16 Vertical Pure-Prompt Film Reveal + Signature Bottom Prompt Input Box ----------
+    s7_vars = {
+        "badge": "Rookie",
+        "prompt": "做一支关于天蝎座男生会容易共情吗的 60 秒心理科普短视频",
+        "sub_note": "1 句提示词 · 全程 AI 剪辑成片",
+    }
+    s7_sha = _audit_program_live(render_base, S7_VERTICAL_PROMPT_REVEAL_SOURCE, s7_vars)
+    s7_facts = {vf_sid: vf_fact}
+    s7_content = CompositionContent(
+        settings={"width": 1080, "height": 1920, "fps": {"num": 30}},
+        sources=[{"snapshot_id": sid, "snapshot_digest": f["digest"]} for sid, f in s7_facts.items()],
+        scenes=[{"scene_id": "s1", "range": {"start": 0, "end": dur_v}}],
+        timeline={
+            "tracks": [
+                Track(
+                    track_id="shell", kind="visual", role="main", order=0,
+                    clips=[Clip(
+                        clip_id="shell_bg", scene_id="s1", range=TimeRange(start=0, end=dur_v),
+                        object=ProgramObject(
+                            kind="program", object_id="obj_s7_shell", label="Vertical Prompt Reveal Canvas",
+                            source=S7_VERTICAL_PROMPT_REVEAL_SOURCE, sha256=s7_sha, template_vars=s7_vars,
+                            layout={"x": 0, "y": 0, "width": 1080, "height": 1920},
+                        ),
+                    )],
+                ),
+                Track(
+                    track_id="hero", kind="visual", role="overlay", order=1,
+                    clips=[Clip(
+                        clip_id="final_video", scene_id="s1", range=TimeRange(start=0, end=dur_v),
+                        source={"snapshot_id": vf_sid, "snapshot_digest": vf_fact["digest"], "source_range": {"start": 0, "end": dur_v}},
+                        object={
+                            "kind": "video", "object_id": "obj_s7_final", "fit": "cover", "muted": False,
+                            "layout": {"x": 234, "y": 144, "width": 612, "height": 1088},
+                            "frame": {"corner_radius": 30, "shadow": "elevated"},
+                        },
+                    )],
+                ),
+            ],
+        },
+    )
+
     return [
         {
             "code": "S1",
@@ -1053,6 +1145,24 @@ def _build_all_specs(render_base: str, sample_media: dict[str, Path]) -> list[di
                 {"slot": "sub_caption", "text": "And I'll send you the raw video"},
             ],
             "preview_frames": [12, 60],
+        },
+        {
+            "code": "S7",
+            "slug": "tpl-s7-vertical-prompt-reveal",
+            "name": "9:16 Vertical Film + Prompt Input Box",
+            "name_zh": "竖屏成片 + 底部提示词输入框",
+            "description": "Clean gallery 9:16 showcase pairing a centered vertical finished film on top with the original prompt Input Box below (for prompt-only explainers and vertical shorts).",
+            "visibility": "public",
+            "duration_sync_slot": "final_video",
+            "content": s7_content,
+            "facts": s7_facts,
+            "test_bindings": [
+                {"slot": "final_video", "media_key": "vert_final"},
+                {"slot": "badge", "text": "Rookie"},
+                {"slot": "prompt", "text": "做一支关于天蝎座男生会容易共情吗的 60 秒心理科普短视频"},
+                {"slot": "sub_note", "text": "1 句提示词 · 全程 AI 剪辑成片"},
+            ],
+            "preview_frames": [12, 54],
         },
     ]
 

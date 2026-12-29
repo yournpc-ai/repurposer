@@ -1,24 +1,29 @@
 # Open in Agent 与 Rookie Desktop——统一架构与迭代合同
 
-> Status: ACTIVE（更新于 2026-12-26 · 已并入主仓 `main`，包含 **本机 CLI 统一接入 `PlanTurn` 共用前置层（Turn-Scoped MCP）**、**桌面端统一多语言（跟随 `repurposer-lang` 实时切换）**、**macOS 原生录屏（`⇧⌘6`）与本机资产库（`/assets?tab=local`）**、**本地渲染路由与硬件探测（`LocalRenderService`）**、**Creator Ops 创作者运营工作台**、**8 平台 Chrome 伴侣扩展 v0.2.2**、**Web/Desktop 统一 4-Tab 模型选择器**、**原生 macOS 单色 Retina 菜单栏模板图标**）· 所有 **Open in Agent**、**Rookie Desktop** 与 **创作者自媒体运营（`/ops`）** 迭代的唯一权威架构与施工合同。早期 Codex 隔离验证与五秒换镜基线归档于 [Rookie for Agents](rookie-for-agents.md)；全局排期归 [PROGRESS §0](../PROGRESS.md#0-当前里程碑与施工序列)。
+> Status: ACTIVE（更新于 2026-12-29 · 已并入主仓 `main`，包含 **M2.7 运营闭环升级：个人资料库可编辑 Markdown 心法飞轮、海外免登录巡检、`AI 完整看视频 / 拆博主主页`（B 站 & 抖音优先 + 全球平台）、一等 Chat Agent 工具 `export_platform_variants`（4 模式全球 9 平台快速派生）、S1–S7 对话自动装框模板、Instagram 扩展自动建帖、以及 Rookie Mobile 独立安卓伴侣端（AffectUI Clean 暗色、包名直跳、分 2 次剪贴板、横竖屏提词 & 系统级固定悬浮提词窗、分享收链入库）**）· 所有 **Open in Agent**、**Rookie Desktop**、**Rookie Mobile** 与 **创作者自媒体运营（`/ops`）** 迭代的唯一权威架构与施工合同。早期 Codex 隔离验证与五秒换镜基线归档于 [Rookie for Agents](rookie-for-agents.md)；全局排期归 [PROGRESS §0](../PROGRESS.md#0-当前里程碑与施工序列)。
 
 ---
 
 ## 0. 北极星、轨道边界与产品铁律
 
-### 0.1 北极星：桌面端闭环运营 + 自带额度零积分剪片
+### 0.1 北极星：桌面端闭环运营 + 自带额度零积分剪片 + Pro 商业分层
 
-本线的核心目标有两条并行主轴：
-1. **社区增长闭环**：用 Rookie Desktop 稳定完成 **「后台巡检社区（YouTube / X / 全网）→ 自动建会话与右侧社区线索工作台 → 一键用 Rookie 开拍回应短片 / 主 Chrome 预填评论人工发送 → 记账复盘」**。
-2. **自带额度全能力剪片**：支持用户自带 **API Key（方案 A）** 或 **本机 CLI 订阅（方案 B：agy / Claude Code）** 驱动 Rookie 完整的视频剪辑、网页采集、素材管理与预览能力（推理 0 积分，仅云端媒体生成与正式 MP4 导出按原规则计费）。
+本线的核心目标有三条主轴：
+1. **创作者自媒体运营闭环（Creator Ops）**：用 Rookie Desktop 稳定跑通 **「定时追踪源（关键词社区 + 对标账号）静默入箱 → 选模板/进 Studio 开拍 → 审片台一键将成片 MP4 + 封面 + 台词送入 `/ops` → 真 AI 生成 8 平台母语级文案 + 主 Chrome 一键批量预填（人工点击发布）→ 一键同步创作者后台数据自动回写已发布 + 真 AI 复盘反哺下期开拍」**。
+2. **自带额度全能力剪片**：支持用户自带 **API Key（方案 A）** 或 **本机 CLI 订阅（方案 B：agy / Claude Code）** 驱动 Rookie 完整的视频剪辑、网页采集、素材管理与预览能力（推理 0 积分，云端媒体生成按原规则计费）。
+3. **Desktop 商业分层（Free vs Pro vs 云端积分双轨 · 冷启动期 `pro_gate` 默认放行）**：
+   - **Free（桌面基础版 ·「打开 AI 之前」零成本共创钩子）**：
+     - **过稿前 Local 模型免费**：支持接入本机模型（BYOK / 本机 CLI `agy` & `claude-code`）0 积分完成前期取证、多轮 `ask_user` 共创讨论与双栏编导稿（`submit_proposal`）打磨（零服务器推理成本，让用户先把方案磨到极致）；同时免费开放 **`⇧⌘6` macOS 原生框选录屏 + 本机资产库**与 `/ops` 浏览预览；
+     - **定稿开工（`record_creative_decision` 进入正式制作阶段）二选一**：非 Pro 用户批准编导稿进入制作时，既可**在同一会话内一键无缝切回云端 API 模型按量扣积分完成制作与导出**（依托 `PlanTurn` 统一前置层零上下文丢失），也可升级 Pro 继续用本机模型全程制作；
+   - **Pro（桌面专业月订，PLANNED 门控）**：解锁 ① **本机模型（BYOK / 本机 CLI）全程正式制作 + 本机 60fps 零积分无限极速导出**、② **私有母版模板保存/批量换料 + Pro 高级模板库**、③ **Creator Ops 8 平台批量一键预填、定时追踪源巡检与跨平台数据同步复盘**；同时附带**等值月度基础云端媒体积分**（覆盖 `ACE-Step` 配乐 / `Qwen3-TTS` 配音 / `Seedance` 补镜头），并配套 **Pro 积分包充值阶梯加赠 + 社媒发布回填 / 公开模板被复用赚积分** 双轮激励飞轮。
 
 ### 0.2 轨道边界与单助手减法原则
 
-- **与成片主线解耦**：成片审美、导演提示词、渲染内核画质与原生 Chat 制片体验由成片主线独立演进。本线只管「桌面壳、本机模型/CLI 接入、Direct MCP 能力桥接、定时任务与浏览器协同、Web 外跳与插件分发」，**直接复用主线 `EDITOR_TOOLS` / 技能 / 渲染器，绝不另造第二套剪辑引擎**。
-- **单助手原则**：一条片子内不拆多 Bot；桌面端只有「同步做片子」与「异步定时巡检」两种节奏，且定时任务每次运行直接沉淀为侧栏标准会话 + 右侧工作台 Tab，与正常聊天完全同构。
+- **与成片主线解耦**：成片审美、导演提示词、渲染内核画质与原生 Chat 制片体验由成片主线独立演进。本线只管「桌面壳、本机模型/CLI 接入、Direct MCP 能力桥接、创作者运营台与浏览器协同、Web 外跳与插件分发」，**直接复用主线 `EDITOR_TOOLS` / 技能 / 渲染器，绝不另造第二套剪辑引擎**。
+- **单助手与零工程污染原则**：一条片子内不拆多 Bot；后台定时巡检结果**只沉淀进本地 SQLite 与 `/ops?tab=intel` 收件箱（侧栏「运营台」未读计数 + 原生通知直达）**，**严禁后台巡检自动调用 `POST /api/v1/projects` 新建空白云端工程污染左侧视频项目树**——仅在用户挑中选题/线索点击「一键开拍」时才真正创建视频项目。
 - **Monorepo 与职责边界**：
   - 同仓包含 `apps/desktop`（Electron + TypeScript，**零运行时 npm 依赖**）与 `apps/browser-extension`（Chrome MV3 伴侣扩展，**零构建步骤**），已在主仓 `main` 直接维护并与本地 `:3000`/`:8000`/`:3001` 服务协同开发。
-  - Desktop 以远程外壳加载 `apps/web`，不维护第二套前端；`apps/web` **零 Electron 运行时硬耦合**（纯 Web 环境下 `window.rookieDesktop === undefined`，定时任务、桌面顶栏、本地模型页签、本机录屏标签全部自动隐藏）。
+  - Desktop 以远程外壳加载 `apps/web`，不维护第二套前端；`apps/web` **零 Electron 运行时硬耦合**（纯 Web 环境下 `window.rookieDesktop === undefined`，运营台、桌面顶栏、本地模型页签、本机录屏标签全部自动隐藏）。
 
 ---
 
@@ -28,11 +33,9 @@
 flowchart LR
     A["定时任务 / 手动运行<br/>YouTube · X · 全网"] --> B["3 档浏览器协同抓 live 动态<br/>Chrome 扩展 / YouTube 公开直连 / 内置隔离窗口"]
     B --> C["统一执行引擎<br/>Rookie 云端 / BYOK / 本机 CLI"]
-    C --> D["自动建 Rookie Project<br/>+ 侧栏 local:* 会话 + Markdown 简报"]
-    C --> E["桌面端 SQLite 台账<br/>leads（按日/按 runId）"]
-    D --> F["右侧工作台「社区线索」Tab<br/>CommunityLeadsPane"]
-    E --> F
-    F --> G["一键「填入输入框开拍」<br/>同会话直接用 Rookie 拍回应短片"]
+    C --> D["本地 SQLite 台账与简报<br/>leads · local_sessions（零空白云端工程）"]
+    D --> F["/ops?tab=intel 统一收件箱<br/>侧栏运营台未读计数 + 原生通知直达"]
+    F --> G["一键「选模板 / 进 Studio 开拍」<br/>用户主动确认时才创建 Rookie Project"]
     F --> H["一键「浏览器打开并预填评论」<br/>主 Chrome 预填草稿 · 人工点击发送"]
 ```
 
@@ -47,13 +50,12 @@ flowchart LR
 - **内置模板**（[templates.ts](../../apps/desktop/src/main/tasks/templates.ts)）：`builtin-youtube-scout`（YouTube 热门视频巡检）、`builtin-x-scout`（X 社区动态巡检）、`builtin-daily-leads`（每日全网推广线索）；可编辑不可删除。
 - **调度与唤醒**（[scheduler.ts](../../apps/desktop/src/main/tasks/scheduler.ts)）：本地 Cron 调度器 + macOS `powerMonitor`（`resume` / `unlock-screen`）唤醒补跑（跨触发点**至多补跑 1 次**，绝不刷屏）；前端采用人类可读频率选择器（每天 / 工作日 / 每周 / 每隔几小时 / 仅手动），**绝不向用户暴露原始 Cron 字符串**。
 
-### 1.2 自动会话化与右侧工作台交互
+### 1.2 静默入箱与一键开拍闭环（零工程树污染）
 
-- 每次定时任务启动，[TaskService](../../apps/desktop/src/main/tasks/service.ts) 自动调用 `POST /api/v1/projects` 建项并创建侧栏 `local:*` 会话，实时推送 `TurnView` 进度帧；完成后：
-  - 会话正文输出结构化 Markdown 简报；
-  - Sidebar 后台完成会话自动亮起**蓝色未读圆点**（点击查看后消除）；
-  - 系统原生通知点击直跳对应 `/projects/$projectId?c=$sessionId`；
-  - 打开该会话时，右侧工作台自动打开 **「社区线索」Tab**（[CommunityLeadsPane.tsx](../../apps/web/src/components/workbench/CommunityLeadsPane.tsx)），支持一键预填评论（人工发送）、一键填入当前会话 Composer 开拍、标记已评论/跳过；若平台缺登录态则在会话与侧栏优雅提示引导，绝不强弹登录窗口打扰用户。
+- 每次定时巡检或对标账号扫描启动，[TaskService](../../apps/desktop/src/main/tasks/service.ts) 与 [AutomationScheduler](../../apps/desktop/src/main/tasks/scheduler.ts) 自动注入当前默认品牌档案（赛道、受众、语气与关键词），仅将线索与结构化 Markdown 简报写入本地 SQLite（**不自动调用 `POST /api/v1/projects` 创建空白云端工程**）：
+  - 侧栏「运营台」图标实时汇总待处理选题、社区线索与待确认发布单数量；
+  - 系统原生通知点击直跳 `/ops?tab=intel`；
+  - 用户在 `/ops?tab=intel` 统一收件箱可一键在主 Chrome 打开原帖预填评论（人工点击发送），或任选一等 `CompositionTemplate` / 空白时间轴点击「一键开拍」创建 Rookie 工程并持久化 `projectId`；若平台缺登录态则优雅提示引导，绝不强弹登录窗口打扰用户。
 
 ---
 
@@ -91,19 +93,22 @@ flowchart LR
 
 ---
 
-## 3.5 Creator Ops 创作者运营工作台与 8 平台 L1 预填分发（已落码 · 实机跑通 6+ 平台）
+## 3.5 Creator Ops 创作者运营工作台与 8 平台 L1 预填分发（v2 闭环已落码）
 
-在保留独立 `/automations`（定时任务调度器）的前提下，新增桌面端专属 `/ops`（**创作者运营中心**），覆盖全球 + 国内 **8 大视频平台**（海外：YouTube、X、TikTok、Instagram；国内：小红书、抖音、B站、微信视频号）。
+桌面端侧栏顶级导航按 2027 减法原则收敛为 **3 项（`首页 /home` | `资产库 /assets` | `运营台 /ops`）**：移除侧栏独立 `/automations` 入口（旧路由重定向至 `/ops?tab=intel`，`授权本地目录` 迁归 `/assets?tab=local`，清理 `DesktopCommandSearch.tsx` 残留 `/presets`），统一由 `/ops` 覆盖全球 + 国内 **8 大视频平台**（海外：YouTube、X、TikTok、Instagram；国内：小红书、抖音、B站、微信视频号）。
 
-### 3.5.1 本地存储与领域服务（共享 `desktop.db`）
-- **5 张新表**（[apps/desktop/src/main/ops/store.ts](../../apps/desktop/src/main/ops/store.ts)）：
-  - `creator_profiles`（创作者档案，内置不可删预设 `preset-rookie-growth`）
-  - `watchlist_accounts`（7 个可巡检平台的对标账号池；微信视频号显式标记 `supportsScout = false`）
-  - `viral_items`（高增速爆款池，含流速评分、`ViralHookBreakdown` 三段拆解与一键开拍 `composerPrompt`）
-  - `publications`（多平台分发台账，含本地 MP4/封面路径、AI 标识、状态机 `draft | prefilled | awaiting_user | published | failed`，**绝不自动标记 `published`**）
-  - `metric_snapshots`（24h / 72h / 7d / 手动复盘快照，自动汇总每周复盘摘要）
+### 3.5.1 本地存储、真 AI 驱动与领域服务（共享 `desktop.db`）
+- **核心表与 v2 演进字段**（[apps/desktop/src/main/ops/store.ts](../../apps/desktop/src/main/ops/store.ts) + [ledger/store.ts](../../apps/desktop/src/main/ledger/store.ts)）：
+  - `creator_profiles`（品牌档案，内置不可删预设 `preset-rookie-growth`；v2 扩充自定义禁词 `banned_words` 与内联护栏策略，替代浏览器 `localStorage` 孤岛开关）
+  - `watchlist_accounts` & `automations`（v2 统一为可设人类可读周期 + `powerMonitor` 唤醒补跑至多 1 次的**追踪源**，覆盖关键词社区巡检与 7 个可巡检平台对标账号；微信视频号显式标记 `supportsScout = false`，清退无关泛化 `general` Cron）
+  - `viral_items` & `leads`（高增速爆款与社区互动线索池，v2 补齐 `viral_items.project_id` 持久化防重复建项，支持按「全部 / 爆款跟拍 / 评论互动」统一收件箱检索）
+  - `publications`（多平台分发台账，v2 补齐 `batch_id` 按「单支视频发布包」聚合，含本地缓存 MP4/封面路径、AI 标识、状态机 `draft | prefilled | awaiting_user | published | failed`，**预填阶段绝不自动标记 `published`**，仅在用户人工确认或创作者后台数据同步命中已发作品时晋升 `published` 并回填 `published_url`）
+  - `metric_snapshots`（24h / 72h / 7d / 后台同步快照，修复 `ipcAdapter` 对 `notes` 读写透传）
+- **Studio 成片直通与全自动真 AI 覆盖（v2 核心升级）**：
+  - **Studio ↔ Ops 双端直通与真机手机安全区实机 Mockup**：审片台 [WorkbenchPane.tsx](../../apps/web/src/components/workbench/WorkbenchPane.tsx) 播放器顶栏新增桌面端「发往社媒」入口，一键携带 `projectId`/`outputId` 跳入 `/ops?tab=publish`，主进程自动将云端 Output MP4 与定制封面 PNG 缓存至本地受管目录（`ops-media/<outputId>/`）、提取真实 `SubtitleTrack` 台词与分镜摘要并按画幅预勾选平台；`/ops` 发布台（[PublishHubSection.tsx](../../apps/web/src/components/ops/PublishHubSection.tsx)）与 Workbench 竖屏监看共享单源平台安全区规范（[platformSafeZones.ts](../../apps/web/src/lib/platformSafeZones.ts)）与交互式真机预览组件 [PlatformPhonePreview.tsx](../../apps/web/src/components/ops/PlatformPhonePreview.tsx)（支持「真机 App HUD / 安全区标尺 / 纯净画面」三态切换、实时播放视频与实时绑定草稿标题/正文/`#tags`），方便创作者在发往 TikTok / Instagram Reels / YouTube Shorts / 抖音 / 小红书 / 微信视频号前所见即所得校验遮挡。
+  - **全自动真 AI 替代静态硬拼**：多平台文案改写（`generatePlatformCopies`）、对标扫描入库时的爆款拆解（单批聚合结构化调用落盘缓存）与数据页复盘周报（按最新快照摘要缓存），**统一调用桌面端三轨模型执行器**（跟随当前默认模型：本机 CLI/BYOK 0 积分、云端模型实测 token 计费，严格跟随当前 UI `zh`/`en` 语种，仅保留离线确定性兜底）。
 - **核心服务与 IPC**（[platforms.ts](../../apps/desktop/src/main/ops/platforms.ts)、[service.ts](../../apps/desktop/src/main/ops/service.ts)、[ipcAdapter.ts](../../apps/desktop/src/main/ops/ipcAdapter.ts)）：
-  - 暴露预加载命名空间 `window.rookieDesktop.ops`（21 个 IPC 通道，镜像于 [apps/web/src/lib/opsTypes.ts](../../apps/web/src/lib/opsTypes.ts)）。
+  - 暴露预加载命名空间 `window.rookieDesktop.ops`（镜像于 [apps/web/src/lib/opsTypes.ts](../../apps/web/src/lib/opsTypes.ts)）。
   - **一次性安全本地媒体分发**（[extensionBridge.ts](../../apps/desktop/src/main/browser/extensionBridge.ts)）：`GET http://127.0.0.1:47318/media/<one-time-token>` 严格校验 `X-Rookie-Extension: 1` 与 `chrome-extension://` Origin，用后即焚；扩展通过 `DataTransfer` 跨进程安全注入各平台 `<input type="file">`。
   - **快速健康检查**：`GET /ping` 毫秒级响应（彻底消除弹窗连接状态等 20s 长轮询假离线）。
 
@@ -111,24 +116,39 @@ flowchart LR
 - 目录：[apps/browser-extension/](../../apps/browser-extension/)（零构建步骤，8 个独立驱动 `drivers/{youtube,x,tiktok,instagram,xiaohongshu,douyin,bilibili,channels}.js` + `drivers/index.js` + affectUI 风格 `popup.html`/`popup.js`）。
 - **核心能力（L1 人工确认铁律：永不点击发布/发送/发表按钮）**：
   - 实时检测 8 平台登录态（Cookie 永不离开 Chrome，仅报布尔位）；
-  - **本地视频 + 原生文案预填**：
+  - **本地视频 + 原生文案预填**（支持单平台预填与单支视频发布包**一键按节拍批量打开已勾选平台预填**）：
     - **X**：桌面端直接生成原生 `https://x.com/intent/post?text=...` + `[role="dialog"]` 选区兜底 + 自动挂载本地 MP4（已实机验证 47s 视频 + 文案一次到位）；
     - **YouTube Studio**：穿透 Shadow DOM 收集 `#textbox[contenteditable="true"]` 精准写入标题 + 说明（覆写裸文件名）+ 自动上传 MP4（已实机验证）；
     - **TikTok / B站**：自动上传 MP4 + 标题/文案预填（已实机验证）；
     - **小红书**：兼容新版标题与 TipTap/ProseMirror 正文编辑器（`ClipboardEvent("paste")` 优先）+ 180s `MutationObserver` 防覆盖延时补填；
     - **微信视频号**：穿透 `<wujie-app>` Shadow DOM + 同源 `iframe`，使用 `el.ownerDocument` / `defaultView` 跨 frame 注入文件与短标题/视频描述 + 微信扫码检测；
     - **抖音**：穿透 Shadow DOM / 同源 `iframe`，区分主站与 `creator.douyin.com` 独立登录/扫码态，非破坏性识别「未发布视频草稿」提示并回传非敏感诊断日志；
-  - **只读创作者后台数据同步**：支持同源只读读取作品数据并自动导入未匹配作品。
+  - **只读创作者后台数据同步**：支持一键同步全部已登录平台作品数据、自动导入未匹配作品，并将命中待确认发布单自动回写为 `published` + 补齐真实作品链接。
 
-### 3.5.3 扁平去卡片化三栏 Studio UI 规范（`/ops` 与 `/automations` 统一标准）
-- **统一单白底画布 + 1px 细线右面板**（[StudioSidePanelContext.tsx](../../apps/web/src/components/StudioSidePanelContext.tsx)、[_app.tsx](../../apps/web/src/routes/_app.tsx)）：
-  - 与「资产库」对齐为同一块完整圆角白底主画布（不留割裂灰缝；侧栏已与 `main` 对齐移除 `/presets` 预设库）；中栏与右栏以 **1px 竖向细线（`border-l border-border`）** 隔开，左右顶栏严格齐平在 **48px（`h-12`）**，右上角配备 `PanelRight` 折叠/展开按钮，支持左边缘拖拽调宽与宽度持久化。
-- **彻底去卡片化（`agent-guardrails` + `agent-skills` 视觉语言）**：
-  - 全站 `/ops` 与 `/automations` **零 `<Card>` 框套框、零原生 `<button>/<input>/<select>/<textarea>`**（全部 affectUI Clean 组件 + Hugeicons）；
-  - 纯靠**字重对比 + 留白 spacing + 顶部 6px 分段状态条 + 56px 扁平网格行 + 22×22 微阴影图标贴片 + 内缩 1px 细线（悬停/选中隐去并浮起 3% 浅灰底）**表达层级；
-  - **拒绝 3 秒消失的敷衍 Toast**：预填遇到未登录 / 扫码 / 验证码 / 仅传了视频文案未命中时，在右栏顶部持久展示琥珀/红色「需要你介入」阻塞块 + 3 步执行轨迹 +「我已处理，立即重试」「复制完整文案」「标记已发布」动作；
-  - **4 个运营任务域**（[_app.ops.tsx](../../apps/web/src/routes/_app.ops.tsx)）：① **分发看板**（[PublishHubSection.tsx](../../apps/web/src/components/ops/PublishHubSection.tsx)，看板 3 泳道 + 列表视图 + 右栏精修/介入/新建包）、② **爆款与线索**（[CommunityLeadsSection.tsx](../../apps/web/src/components/ops/CommunityLeadsSection.tsx) + [ViralRadarSection.tsx](../../apps/web/src/components/ops/ViralRadarSection.tsx)）、③ **数据复盘**（[AnalyticsLoopSection.tsx](../../apps/web/src/components/ops/AnalyticsLoopSection.tsx)，`StatCard` + `TrendChart` + `CompactBreakdown`）、④ **品牌规范**（[CreatorProfileSection.tsx](../../apps/web/src/components/ops/CreatorProfileSection.tsx)，`agent-guardrails` 规则开关含「人工发布硬锁」+ 实时文案护栏试测器）。
-  - **同步升级的独立定时任务页**（[_app.automations.tsx](../../apps/web/src/routes/_app.automations.tsx)）：取消弹窗编辑，改为右栏实时配置 + 失败完整报错直显与一键重试。
+### 3.5.3 扁平 3-Tab Studio UI 规范（严格对齐 `docs/UI_GUIDELINES.md`）
+- **单一动态 48px 右面板顶栏**（[StudioSidePanelContext.tsx](../../apps/web/src/components/StudioSidePanelContext.tsx)、[_app.tsx](../../apps/web/src/routes/_app.tsx)）：
+  - 与「资产库」对齐为同一块完整圆角主画布；中栏与右栏以 **1px 竖向细线（`border-l border-subtle`）** 隔开，左右顶栏严格齐平在 **48px（`h-12`）**；右栏顶栏动态承接当前子域标题与头部操作（彻底消除写死 `ops.publish.inspectorTitle` 与子面板内部双层叠床 `border-b` 顶栏），支持左边缘拖拽调宽与宽度持久化。
+- **遵循 Studio 灰梯、色彩与字号红线（[UI_GUIDELINES.md](../UI_GUIDELINES.md)）**：
+  - 零 `<Card>` 框套框、零原生 `<button>/<input>/<select>/<textarea>`（全部 affectUI Clean 组件 + Hugeicons）；
+  - **禁用可见 `border-border` 与一次性临时 alpha（`bg-muted/20`、`bg-foreground/[0.025]` 等）**：结构边界统一用 `border-subtle`，表面分层统一用实色 `bg-muted` / `bg-card` 阶梯 token 与 `shadow-resting` / `shadow-raised`；文字尺寸吃全局 `text-xs` / `text-sm` 阶梯（禁手写 `text-[10.5px]`～`text-[13px]`）；一切 `overflow-x-auto` 表格显式接入 `thin-scroll` 横向滚动条常显律；
+  - **冷静黑白灰主体 + 极克制语义锚点 + `chart-1..5`**：彻底清除 `#ee3e9e` / `#a651f0` 等硬编码霓虹色值；主体保持黑白灰阶梯，仅在「扩展在线 / 已发布 / 需介入阻塞」点缀规范语义色（`success` / `warning` / `destructive`），数据图表严格采用 `chart-1..5` 固定分类色并配齐图例与下方数据表；
+  - **拒绝 3 秒消失的敷衍 Toast**：预填遇到未登录 / 扫码 / 验证码 / 仅传视频文案未命中时，在右栏顶部持久展示「需要你介入」阻塞块 + 3 步执行轨迹 +「我已处理，立即重试」「复制完整文案」「标记已发布」动作；
+  - **3 个零嵌套无卡片（AffectUI Flat）一级运营域 + 顶栏品牌档案**（[_app.ops.tsx](../../apps/web/src/routes/_app.ops.tsx)）：
+    - **顶栏**：左侧 `variant="underline"` 3-Tab 下划线滑块，右侧**品牌档案切换与管理弹窗**（对标 AffectUI `agent-permissions` 无框发丝线权限行）+ Chrome 扩展 8 平台状态浮层 + 刷新；
+    - ① **社媒分发**（`publish`，对标 AffectUI `agent-tasks`）：零外层/内层卡片框，采用可折叠分组头（`GroupHead`）+ 40px 固定列对齐平台行（`TaskRow`：平台 + 标题与灰字摘要单行 + 状态），右栏采用无框 `<dl>` 属性行与 `2px` 左侧竖线护栏/阻塞提示 + 一键批量/单平台 Chrome 预填；
+    - ② **巡检与选题**（`intel`，对标 AffectUI `mail-inbox` + `agent-schedules`）：单行紧凑统一收件箱 + 右栏 `2px` 竖线爆款拆解、「选模板/一键开拍」、「Chrome 预填评论」及无框发丝线追踪源定时周期列表；
+    - ③ **数据复盘**（`analytics`，对标 AffectUI `agent-analytics`）：通栏 4 列发丝线指标条（`1.5px` 底部激活线）+ 通栏分栏 `chart-1..5` `TrendChart` 与 `6px` 平台占比横条 + 无框作品表现表 + 右栏 `2px` 竖线真 AI 复盘与无框发丝线下期选题行。
+
+### 3.5.4 运营闭环 v2.7：职责清晰边界、AI 深度看片拆博主、多平台快速派生 Tool 与 Rookie Mobile（2026-12-29 已落码）
+
+本轮围绕真实双号起号运营（账号 1：Rookie AI 剪辑前后对比展示；账号 2：四维人格科普短片 × 横屏合集，面向国内 + 海外全球发行），确立了 **「资产库 / 运营台 / Chat 导演工具 / 移动端伴侣」四层零混杂边界**：
+
+| 层级 | 唯一职责 | 本轮落码核心能力 |
+| :--- | :--- | :--- |
+| **资产库 `/assets`** | 纯粹存储、预览、编辑文档与管理（**绝不混入运营抓包或拆博主按钮**） | 个人可编辑 Markdown 文档 CRUD（`GET/POST/PUT /api/v1/assets/library/docs`，复用 `Asset(type=PAST_MATERIAL)`，支持 `replace \| append`、Streamdown `edit \| split \| preview` 编辑预览与对话 `@` 引用：[library.py](../../apps/api/app/pipeline/routes/library.py)、[MarkdownDocEditor.tsx](../../apps/web/src/components/assets/MarkdownDocEditor.tsx)） |
+| **运营工作台 `/ops`** | 情报搜集、拆博主、心法沉淀、多平台分发与复盘 | ① **品牌心法飞轮**：`creator_profiles` 增 `playbook_markdown` / `linked_doc_ids_json`，全链路注入文案改写、爆款拆解、周报复盘与定时巡检；`/ops?tab=intel` 一键「存入资料库（新建/追加）」；<br/>② **海外免登录搜索需求巡检**（[overseasScout.ts](../../apps/desktop/src/main/tasks/overseasScout.ts)）：并行抓取 YouTube 搜索联想词、YouTube/Shorts 近期高播、Reddit 高评论比争议帖与 HN 讨论，驱动 `builtin-search-demand-scout` 每日搜索词反推选题；<br/>③ **AI 完整看视频 / 拆博主主页**（`POST /api/v1/assets/library/watch-url`，入口在 [ScoutingInboxSection.tsx](../../apps/web/src/components/ops/ScoutingInboxSection.tsx)，引擎在 [video_watch.py](../../apps/api/app/pipeline/video_watch.py)）：B 站 & 抖音分享口令优先 + 全球平台，支持 `yt-dlp`、B 站公开热评、抖音 Playwright 兜底、本地 `faster-whisper` ASR、`ffmpeg` 全片代理压制（≤11MB）与 `gemini-4-neon` 完整观影拉片，结果自动归档为资产库情报文档；<br/>④ **多平台变体快速导出 UI**（[PublishHubSection.tsx](../../apps/web/src/components/ops/PublishHubSection.tsx)）+ Instagram 扩展自动点新建与 180s Caption 监听预填（[instagram.js](../../apps/browser-extension/drivers/instagram.js)） |
+| **Chat 导演工具层** | 对话内一句话完成成片包装与多平台衍生 | ① **一等工具 `export_platform_variants`**（注册于 [editor.py](../../apps/api/app/chat/editor.py) `EDITOR_TOOLS`、API `POST /api/v1/outputs/{id}/platform-variants`、实现 [platform_variants.py](../../apps/api/app/pipeline/platform_variants.py)）：在已有完整成片上秒级批量导出国内外 9 平台（抖音/小红书/视频号/B站/YouTube Shorts/YouTube/Instagram Reels/TikTok/X）的 4 种模式——`exact`（原画极速无损复制）、`subtle_dedup`（平台专属微缩放/调色/微裁与独立 SHA-256 去重）、`reframe_pad`（16:9↔9:16↔3:4 暗色模糊背景居中适配）、`reframe_crop`（满屏裁剪），产出均为正式 `Output` 同步至 `/assets`、`/ops` 与手机端；<br/>② **展示壳模板 S1–S7 与多轮对话自动装框**（[build_showcase_wrapper_templates.py](../../apps/api/scripts/build_showcase_wrapper_templates.py)、[conversation_package.py](../../apps/api/app/templates/conversation_package.py)）：升级 S1 匹配 `@iimranedits` 3D 倾角工作区底屏，新增 S7 竖屏纯提示词片壳，支持从任意会话自动提取初始输入、原始素材与最终成片一键推荐并填充槽位 |
+| **移动端伴侣 `apps/mobile`** | 真机 5G 外出录口播、发移动端专属平台、随时收链与改心法（**零无障碍、零账号风控**） | 独立 Expo SDK 58 Android 工程（AffectUI Clean 暗色、不纳入根 `pnpm-workspace.yaml`）：<br/>① **原生包名直跳模块** `modules/rookie-direct-share`（`ACTION_SEND` + `setPackage` + 独立 `RookieDirectShareFileProvider`，跳过系统选应用弹窗直达目标上传页）；<br/>② **分 2 次写入剪贴板**（小红书/抖音/视频号/YouTube 先正文+标签、420ms 后再标题，适配三星/安卓剪贴板历史；IG/TikTok/X 单条合并，支持页内切换）；<br/>③ **横屏 16:9 + 竖屏 9:16 口播提词器 & 系统级固定悬浮提词窗**（[RookieFloatingPrompterController.kt](../../apps/mobile/modules/rookie-direct-share/android/src/main/java/ai/rookie/mobile/directshare/RookieFloatingPrompterController.kt)，走标准 `TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE`，可配合三星原相机/轻颜/抖音横竖屏录制）；<br/>④ **Android 系统分享 → Rookie Mobile**（[withShareTarget.js](../../apps/mobile/plugins/withShareTarget.js)）：刷 B 站/抖音/YouTube/IG 点系统分享直接触发「AI 完整看完并总结入库」；<br/>⑤ 手机端「全球 5 平台快速派生」与局域网 `http://` 明文放行（`usesCleartextTraffic="true"`） |
 
 ### 3.6 统一 4-Tab 模型选择器与 `b.ai` / MiniMax 双轨目录（已落码 · Web & Desktop 一套代码）
 - **Web 与 Desktop 100% 同源**：彻底统一至 [ComposerModelPicker.tsx](../../apps/web/src/components/composer/ComposerModelPicker.tsx) + [model-picker-clean.tsx](../../apps/web/src/components/ui/model-picker-clean.tsx)（旧 `DesktopModelPicker` 不再作为独立选择器，仅复用其 `QuotaDonutRing`/`QuotaWindowRow`）。
@@ -199,7 +219,7 @@ flowchart TD
 - **窗口、导航与菜单栏图标**：
   - macOS `titleBarStyle: "hiddenInset"` + `DesktopTopBar`（红绿灯留空、侧栏开关、前进/后退、`⌘K` 全局命令搜索、右侧工作台页签条透传、窗口几何持久化）；UA 携带 `RookieDesktop/<version>` 让 `apps/web` SSR 首屏即渲染桌面壳，零闪烁。
   - **原生 macOS 菜单栏模板图标**：从 [LogoMark.tsx](../../apps/web/src/components/LogoMark.tsx) 的 `LOGO_GLYPH_PATH` 抽出纯折带 `R` 剪影（[trayTemplate.svg](../../apps/desktop/src/main/assets/trayTemplate.svg)），生成无振铃 `18×18`（`@1x`）与 `36×36`（`@2x` Retina）纯黑 Alpha 模板图，[index.ts](../../apps/desktop/src/main/index.ts#L468-L471) 在 macOS 直接加载 `trayTemplate.png`（不经 `.resize()` 保留 `@2x` 清晰度）并调用 `icon.setTemplateImage(true)`，自动随浅/深色菜单栏反色；Windows/Linux 保留彩色 `tray.png`。
-  - **本地渲染探测与路径解析**（[localRender.ts](../../apps/desktop/src/main/render/localRender.ts)）：`resolveDefaultWorkspaceRoot()` 自上而下探测仓根，确保源码态（`src/main/render/`）与打包态（`dist/main.cjs`）均可稳定定位 `scratch/ffmpeg-static/ffmpeg` 与 `apps/render/src/server.ts`。
+  - **本地渲染探测、Studio WebGPU 分级标准与路径解析**（[localRender.ts](../../apps/desktop/src/main/render/localRender.ts)）：`resolveDefaultWorkspaceRoot()` 自上而下探测仓根，确保源码态（`src/main/render/`）与打包态（`dist/main.cjs`）均可稳定定位 `scratch/ffmpeg-static/ffmpeg` 与 `apps/render/src/server.ts`；`DesktopRenderCapabilities` 新增 `angleBackend`（macOS 默认 `metal`、Windows 默认 `d3d12`、Linux 默认 `swiftshader`/可选 `vulkan`）与 `webgpuReady`，启动本地 render worker 时透传 `ROOKIE_ANGLE_BACKEND`，使 Desktop 用户零安装 Blender/Python 即可在本机 GPU 享受硬件 `WebGPURenderer` + `WebGPUPathTracer` + 内置 `1.8 MB` Intel `OIDNDenoiser` 物理光追导出。
   - **桌面端统一多语言（`zh` / `en`）**：[i18n.ts](../../apps/desktop/src/main/i18n.ts) 统一管理顶部菜单栏 Tray、macOS 应用菜单（[menu.ts](../../apps/desktop/src/main/menu.ts)）、录屏浮层与系统通知文案；启动时从 `repurposer-lang` cookie 读取并持久化 `locale.json`，Web 内切换语言时经 `app.setLocale` 实时推送主进程并原地重建 Tray 与应用菜单。
   - **macOS 原生录屏与本机资产库**（[recorder/service.ts](../../apps/desktop/src/main/recorder/service.ts)、[recorder/localLibrary.ts](../../apps/desktop/src/main/recorder/localLibrary.ts)）：
     - 通过 Tray 或全局快捷键 `⇧⌘6` 唤起独立隔离分区 `rookie-recorder-overlay` 的透明虚线框选浮层（独立预加载脚本 [recorderOverlay.ts](../../apps/desktop/src/preload/recorderOverlay.ts)，绝不暴露 `window.rookieDesktop`），调用系统原生权限申请（仅保留 macOS 原生「录屏与系统录音」/麦克风弹窗，严禁绕过 TCC），由 `/usr/sbin/screencapture` 捕获并经本机 `ffmpeg` 快速封装落盘至 `~/Movies/Rookie Recordings`（同时自动加入授权目录）。
@@ -243,7 +263,7 @@ flowchart TD
 - `leads`：`list`, `listByRun`, `update`, `summary`
 - `files`：`listAuthorizedFolders`, `pickAuthorizedFolder`, `removeAuthorizedFolder`
 - `browser`：`getStatus`, `openLogin`, `logout`, `openReply`, `installExtension`, `onChanged`
-- `ops`：创作者运营 21 个通道（`getOverview`、`listProfiles`/`upsertProfile`/`setDefaultProfile`/`removeProfile`、`listWatchlist`/`upsertWatchlist`/`removeWatchlist`/`scanWatchlistAccount`、`listViralItems`/`updateViralItemStatus`、`generatePlatformCopies`/`listPublications`/`createPublishBatch`/`updatePublication`/`removePublication`/`launchPublishPrefill`/`pickMediaFile`、`listMetricSnapshots`/`recordMetricSnapshot`/`syncCreatorMetrics`）
+- `ops`：创作者运营 28 个通道（`getOverview`、`listProfiles`/`upsertProfile`/`setDefaultProfile`/`removeProfile`、`listWatchlist`/`upsertWatchlist`/`removeWatchlist`/`scanWatchlistAccount`、`listViralItems`/`updateViralItemStatus`/`patchViralItem`、`listProjectOutputs`/`stageCloudOutput`、`generatePlatformCopies`/`refinePlatformCopy`/`listPublications`/`createPublishBatch`/`updatePublication`/`removePublication`/`launchPublishPrefill`/`launchBatchPrefill`/`pickMediaFile`、`listMetricSnapshots`/`recordMetricSnapshot`/`syncCreatorMetrics`/`syncAllCreatorMetrics`/`generateAiReview`）
 - `render`：本地渲染路由（`getCapabilities`, `getStatus`, `ensureLocal`, `stopLocal`）
 - `recorder`：原生录屏与本机资产库（`getState`, `openOverlay`, `stop`, `cancel`, `openFolder`, `revealLast`, `listRecordings`, `deleteRecording`, `revealRecording`, `onChanged`）
 
@@ -274,10 +294,12 @@ flowchart TD
 |---|---|---|---|---|
 | **M1 · 原生桌面壳与 CLI 底座** | Electron 原生壳（`hiddenInset`、顶栏、`⌘K`、原生 macOS 单色 Retina 模板菜单栏图标、OAuth PKCE、Onboarding）、登录 Shell PATH 解析、SQLite 台账、一键开拍 | **已并入 `main` 并实机跑通壳体** | Desktop 104/104 单测、Web 核心与 Studio 契约单测全绿、API OAuth 16 单测；`smoke` / `smoke:auth` 与 macOS 菜单栏模板图标实机通过 | 连接生产域名验证真实 Google/GitHub OAuth 回跳、Live 预览 iframe 桥隔离与框选回归 |
 | **M2 · 定时任务、Cron 与 3 档浏览器协同** | `/automations` 工作台、统一 3 额度任务引擎、本地 Cron + macOS 休眠唤醒补跑（最多 1 次）、自动建侧栏会话 + 右侧「社区线索」Tab + 未读蓝点、Chrome MV3 伴侣扩展 + 3 档协同 | **核心已并入 `main`，Chrome 扩展已实机连上 YouTube** | `scheduler.test.ts`、`service.test.ts`、`extensionBridge.test.ts`（含多 Profile 隔离防闪烁）、`communityBrowser.test.ts` 全通过 | ① 实机走完 X / YouTube 完整巡检 → 侧栏会话 → 右侧线索预填评论 → 填入 Composer 开拍出片闭环；② 本人账号发布交接（§5.2）；③ Chrome 扩展打包上架 Web Store（可选） |
-| **M2.5 · Creator Ops 创作者运营中心、扩展 v0.2.2 与统一模型选择器** | `/ops` 与 `/automations` 扁平去卡片化三栏工作台、5 张 Ops SQLite 表、8 平台 MV3 伴侣扩展、统一 Web/Desktop 4-Tab 模型选择器（本机订阅置顶脱离速度表 + 触发器深度 + Hover 思考控制 + Rookie `<LogoMark>` / Seedance 图标 + `b.ai`/MiniMax 双轨目录） | **已并入 `main`，6+ 平台实机跑通** | Desktop 104/104 单测、API `test_bai_provider_and_billing` 21/21、Web `ComposerModelPicker` / `composerModels` / `ops-ui` / `parity` / `monochrome-studio` 全绿、扩展 11 个 JS `node --check` 全绿 | 刷新扩展至 `0.2.2` 复验抖音上传诊断；验证 `minimax-h3-image` / `seedance-2.6/2.0/2.0-mini` 实机出图出视频 |
+| **M2.5 · Creator Ops v1 基线、扩展 v0.2.2 与统一模型选择器** | `/ops` 初版三栏工作台、5 张 Ops SQLite 表、8 平台 MV3 伴侣扩展、统一 Web/Desktop 4-Tab 模型选择器（本机订阅置顶脱离速度表 + 触发器深度 + Hover 思考控制 + Rookie `<LogoMark>` / Seedance 图标 + `b.ai`/MiniMax 双轨目录） | **已并入 `main`，6+ 平台实机跑通** | Desktop 104/104 单测、API `test_bai_provider_and_billing` 21/21、Web `ComposerModelPicker` / `composerModels` / `ops-ui` / `parity` / `monochrome-studio` 全绿、扩展 11 个 JS `node --check` 全绿 | 刷新扩展至 `0.2.2` 复验抖音上传诊断；验证 `minimax-h3-image` / `seedance-2.6/2.0/2.0-mini` 实机出图出视频 |
+| **M2.6 · Creator Ops 2.0 闭环重构、真 AI 覆盖与 UI 规范对齐（W1–W4）** | ① **W1**：侧栏 4→3 收口（合并 `/automations` 入 `/ops?tab=intel`、授权目录迁 `/assets?tab=local`）、3 扁平一级 Tab + 顶栏 `BrandProfileDialog`、根治右栏双顶栏与 `UI_GUIDELINES.md` 灰梯/色彩/`chart-1..5`/`thin-scroll` 违例、审片台 `WorkbenchPane` 与 `/assets` 导出预览一键「发往社媒」自动缓存 MP4/封面与字幕直通（`CloudOutputStager`）；② **W2**：`publications.batch_id` 单作品发布包聚合、`OpsAiService` 三轨真 AI 多平台文案改写 + 内联字数/禁词护栏与「AI 一键缩字」、一键按节拍批量连开 Chrome 预填；③ **W3**：「巡检与选题」（`ScoutingInboxSection`）统一追踪源定时调度、零空白云端工程树污染、真 AI 批量爆款拆解、`viral_items.project_id` 持久化与选模板一键开拍；④ **W4**：一键全平台数据同步自动晋升 `published` + 补齐链接、`metric_snapshots.notes` 修复、真 AI 复盘产出可开拍下期选题卡 + `DesktopEntitlement` Pro 门控开关预埋（冷启动默认放行） | **已落码并通过双端单测与 `tsc` 零报错验收** | Desktop `ops` + `tasks` **30/30** 单测、`apps/desktop` `tsc --noEmit` **0 报错** + `build.mjs` 通过；Web `tsc --noEmit` **0 报错** + `ops-ui`（8/8）、`_app.assets`（10/10）、`monochrome-studio`（12/12）、`parity`（4/4）与 `WorkbenchPane` 全绿 | 真机走通一次 Studio 导出成片 → 一键「发往社媒」自动落盘 MP4/封面 → 8 平台批量预填 → 一键同步创作者后台数据自动回写已发布回归 |
+| **M2.7 · 全球分发工具化、AI 深度看片拆博主与 Rookie Mobile 伴侣端** | ① 资产库个人可编辑 Markdown 文档（Streamdown）与品牌心法闭环飞轮；② 海外免登录公开平台巡检（YouTube 联想词 + Shorts + Reddit 争议帖 + HN）；③ `video_watch` B 站/抖音/全球单视频与博主主页深度看片拆解（归位 `/ops` 情报页）；④ 4 模式全球 9 平台快速导出升级为一等 Chat Agent 工具 `export_platform_variants` + `/ops` 发布台触发；⑤ Showcase 包装模板 S1–S7 与多轮对话自动装框；⑥ `apps/mobile` Expo SDK 58 独立安卓 App（原生包名直跳、分 2 次剪贴板、横竖屏提词与系统级固定悬浮提词窗、`Share -> Rookie` 看片入库） | **已落码并通过 API / Desktop / Web / Mobile 全套本地验证（待统一打新版独立 APK）** | API `pytest` **10/10**（含真实 `ffmpeg` 四模式编码与 `export_platform_variants` 工具注册校验）；Desktop `tsc` + `ops`/`tasks` 单测全绿；Web `tsc` + **22/22**（`ops-ui` / `_app.assets` / `parity`）；Mobile `tsc` + **5/5** + 680 模块 Hermes 打包 + EAS 首版 APK 验证通过 | 全部需求定稿后统一触发一次 EAS 独立 APK 构建并实机回归悬浮提词窗、分 2 次剪贴板与 `Share -> Rookie` |
 | **M3 · 方案 A：本机 API Key 多厂商中继** | Keychain 加密存 Key、白名单转发器、`/api/v1/desktop/llm-relay` WS 反向通道、原生 Anthropic/OpenAI/Gemini/MiniMax/DeepSeek Provider、0 积分计量、独立 worker 护栏 | **已并入 `main`** | `test_desktop_relay.py`、`test_llm_providers_multi.py`、Desktop `store.test.ts` 全通过；`video_reviewer` 已切动态路由（优先跟随主模型，不支持看片自动隔离回落 MiniMax） | ① 修复 `preview.py` 纯文本模型审片回退；② 实机跑通 1 条 BYOK 成片回合 |
 | **M4 · 方案 B：本机 CLI 订阅统一接入 `PlanTurn` 持久做片** | `POST /api/v1/chat` 统一前置层 + `desktop_cli_loop.py` Turn-Scoped MCP、`RelayCliExecutor` 持久 `agy --acp`/`ClaudeSessionRunner`（KV Cache 复用）、`#/$defs` 内联与 `ask_user` 校验、`rookie_<hex>` 权限仲裁、Live Proposal 流式提案 + CoverFlow 无跳变 + 取消分镜表自动弹出、完整 `turn_trace`/0 积分计量/ContextVar 透传/独立 worker 保护 | **已并入 `main` 并完成真实口播/科普 1080p@60fps 全链路导片验收** | API Desktop/CLI/LiveProposal/StepGated 单测、Desktop **104/104** 单测、Web `DirectorScriptCard`/`WorkFold`/`WorkbenchPane` 等单测全绿 | 持续回归 Studio 手改与多轮续改三向接力 |
-| **M4.5 · 桌面端统一多语言、macOS 原生录屏与本机资产库 + 本地渲染探测** | `i18n.ts`（Tray/应用菜单/录屏浮层/通知实时跟随 `repurposer-lang`）、macOS `⇧⌘6` 透明框选录屏（`rookie-recorder-overlay` 隔离浮层、仅原生系统权限流、`screencapture` + 本机 `ffmpeg`）、`LocalRecordingsLibrary`（`127.0.0.1` 令牌 `206 Range` 播放与封面提取）直入 `/assets?tab=local` 与一键带入新对话、`LocalRenderService` 打包态根路径修复 | **已落码并启动运行** | Desktop `helpers.test.ts`、`localLibrary.test.ts`、`localRender.test.ts`（全套 **104/104**）+ Web `_app.assets.test.tsx` 等全绿 | 真机完成一次完整框选录屏 → `/assets?tab=local` 播放 → 一键带入对话闭环回归；后续清理 `apps/desktop` 历史遗留 24 条 `tsc` 债 |
+| **M4.5 · 桌面端统一多语言、macOS 原生录屏与本机资产库 + 本地渲染探测** | `i18n.ts`（Tray/应用菜单/录屏浮层/通知实时跟随 `repurposer-lang`）、macOS `⇧⌘6` 透明框选录屏（`rookie-recorder-overlay` 隔离浮层、仅原生系统权限流、`screencapture` + 本机 `ffmpeg`）、`LocalRecordingsLibrary`（`127.0.0.1` 令牌 `206 Range` 播放与封面提取）直入 `/assets?tab=local` 与一键带入新对话、`LocalRenderService` 打包态根路径修复 | **已落码并启动运行** | Desktop `helpers.test.ts`、`localLibrary.test.ts`、`localRender.test.ts` + Web `_app.assets.test.tsx` 全绿，`apps/desktop` `tsc --noEmit` 已清零 | 真机完成一次完整框选录屏 → `/assets?tab=local` 播放 → 一键带入对话闭环回归 |
 | **M5 · 剩余 Direct MCP + Web Open in Agent + 插件包** | 补齐模板/风格帧/抠像 MCP 工具、`OpenInAgentMenu.tsx` 聚焦 4 宿主（WorkBuddy / ChatGPT / Claude / Gemini）与 deeplink 兜底、标准插件公开包 | **待开工** | 53+7 零积分工具已就位且 `/api/v1/agent/skill.md` 已同步 | 补齐模板/风格帧/抠像 MCP 工具、改造 Web `OpenInAgentMenu`、产出标准插件清单 |
 | **M6 · 付费交接、打包分发与跨平台** | `rookie_request_export` 确认锚点交接、Codex CLI 接入、macOS `.dmg` 签名公证 + 自动更新、Windows 适配、Phase 2 本地渲染评估 | **待开工** | `rookie_quote_export` 报价工具已就位 | 签名公证流水线、Windows 壳适配与正式发布演练 |
 
@@ -294,7 +316,10 @@ flowchart TD
   - ❌ **SSE 或前端 UI 展示模型思考流（reasoning/thinking）**——架构红线，只传 tool 调用与正文回复；
   - ❌ **为扩展安装新开多余的 `127.0.0.1` 引导网页标签页**——统一使用桌面端卡片内联展开组件；
   - ❌ **模型选择器降级回退成裸露的独立 `深度 ⌄`（`ReasoningEffortPill`）形态**——加载态只显示安静骨架，绝不闪变；
-  - ❌ **侧栏 `/presets`（预设库）入口与 `b.ai` DeepSeek 默认项**——均已对齐产品决策移除。
+  - ❌ **侧栏 `/presets`（预设库）入口、侧栏独立 `/automations` 重复入口、泛化 `general` Cron 与 `b.ai` DeepSeek 默认项**——均已对齐减法决策移除或收口；
+  - ❌ **后台定时巡检自动调 `POST /api/v1/projects` 新建空白云端工程污染左侧项目树**——巡检结果只入 `/ops?tab=intel` 收件箱，仅用户主动点「一键开拍」才建项；
+  - ❌ **在资产库 `/assets` 混入运营抓取/拆博主按钮或手机端启用 `AccessibilityService` 模拟点击**——资产库只管存储与文档编辑，拆博主与分发归位 `/ops`，多平台快速派生归位一等 Agent Tool；手机端只使用标准 `ACTION_SEND + setPackage` 与 `TYPE_APPLICATION_OVERLAY`（0 风控风险）；
+  - ❌ **伪 AI 字符串硬拼冒充模型生成、单语种硬编码中文复盘、以及悬空不接入分发拦截的 `localStorage` 护栏测试玩具框**。
 - **长期不可逾越红线**：
   - 不触碰成片主线导演提示词、渲染画质与主观审美；
   - 不做无人值守社媒自动发帖/评论/点赞，不绕过验证码，不托管多账号，不把 Chrome 原始 Cookie 传出浏览器；

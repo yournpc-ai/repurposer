@@ -94,6 +94,7 @@ export interface ScoutProfileInput {
   profileUrl?: string
   handle?: string
   maxItems?: number
+  maxResults?: number
 }
 
 export interface ScoutProfileResult {
@@ -101,16 +102,20 @@ export interface ScoutProfileResult {
   profileUrl?: string
   needsLogin: boolean
   captchaDetected?: boolean
+  followerCount?: number | null
   items: Array<{
-    platform: string
+    platform?: string
     title: string
-    url: string
+    url?: string
+    postUrl?: string
     author?: string
     snippet?: string
+    publishedAt?: string
     publishedText?: string
     metricsText?: string
     views?: number
     likes?: number
+    bookmarks?: number
     comments?: number
   }>
   error?: string
@@ -127,14 +132,28 @@ export interface ReadCreatorMetricsResult {
   captchaDetected?: boolean
   metrics: Record<string, number | string>
   posts?: Array<{
-    title: string
+    title?: string
     url?: string
+    postUrl?: string
     publishedText?: string
     views?: number
     likes?: number
+    bookmarks?: number
     comments?: number
     shares?: number
   }>
+  items?: Array<{
+    title?: string
+    url?: string
+    postUrl?: string
+    publishedText?: string
+    views?: number
+    likes?: number
+    bookmarks?: number
+    comments?: number
+    shares?: number
+  }>
+  diagnostic?: string
   extractedAt: string
   error?: string
 }

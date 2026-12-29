@@ -102,6 +102,14 @@ export const SOCIAL_PLATFORM_CATALOG: readonly SocialPlatformCatalogItem[] = [
   },
 ] as const
 
+export type DesktopGuardrailPolicyMode = "enforce" | "monitor" | "off"
+
+export interface DesktopCreatorGuardrailConfig {
+  aiDisclosure: DesktopGuardrailPolicyMode
+  lengthLimit: DesktopGuardrailPolicyMode
+  noHype: DesktopGuardrailPolicyMode
+}
+
 export interface DesktopCreatorProfile {
   id: string
   name: string
@@ -109,7 +117,11 @@ export interface DesktopCreatorProfile {
   targetAudience: string
   toneRules: string
   ctaGoal: string
+  playbookMarkdown?: string
+  linkedDocIds?: string[]
   keywords: string[]
+  bannedWords?: string[]
+  guardrails?: DesktopCreatorGuardrailConfig
   primaryPlatforms: SocialPlatformId[]
   isDefault: boolean
   isBuiltin?: boolean
@@ -124,7 +136,11 @@ export interface DesktopCreatorProfileInput {
   targetAudience?: string
   toneRules?: string
   ctaGoal?: string
+  playbookMarkdown?: string
+  linkedDocIds?: string[]
   keywords?: string[]
+  bannedWords?: string[]
+  guardrails?: Partial<DesktopCreatorGuardrailConfig>
   primaryPlatforms?: SocialPlatformId[]
   isDefault?: boolean
 }
@@ -139,6 +155,8 @@ export interface DesktopWatchlistAccount {
   followerCount: number | null
   category: string | null
   enabled: boolean
+  cronExpr?: string | null
+  nextRunAt?: string | null
   lastScannedAt: string | null
   lastError: string | null
   createdAt: string
@@ -155,6 +173,8 @@ export interface DesktopWatchlistAccountInput {
   followerCount?: number | null
   category?: string | null
   enabled?: boolean
+  cronExpr?: string | null
+  nextRunAt?: string | null
 }
 
 export interface DesktopViralHookBreakdown {
@@ -327,8 +347,65 @@ export interface DesktopScanWatchlistResult {
   error?: string
 }
 
+export interface DesktopProjectOutputSummary {
+  id: string
+  projectId: string
+  projectTitle: string
+  title: string
+  versionId: string | null
+  versionNumber: number | null
+  width: number | null
+  height: number | null
+  aspectRatio: string
+  durationSeconds: number | null
+  hasPoster: boolean
+  createdAt: string | null
+  recommendedPlatforms: SocialPlatformId[]
+}
+
+export interface DesktopStagedCloudOutput {
+  projectId: string
+  projectTitle: string
+  outputId: string
+  title: string
+  summary: string
+  transcript: string
+  tags: string[]
+  aspectRatio: string
+  durationSeconds: number | null
+  localVideoPath: string | null
+  coverPath: string | null
+  recommendedPlatforms: SocialPlatformId[]
+}
+
+export interface DesktopNextTopicSuggestion {
+  title: string
+  platform: SocialPlatformId
+  rationale: string
+  composerPrompt: string
+}
+
+export interface DesktopAiReviewResult {
+  summaryText: string
+  suggestions: DesktopNextTopicSuggestion[]
+  updatedAt: string
+}
+
+export interface DesktopBatchPrefillResult {
+  total: number
+  openedCount: number
+  blockedCount: number
+  results: DesktopPublishPrefillResult[]
+}
+
+export interface DesktopSyncAllMetricsResult {
+  syncedCount: number
+  promotedCount: number
+  checkedPlatforms: SocialPlatformId[]
+}
+
 export interface DesktopOpsBridge {
-  getOverview(): Promise<DesktopOpsOverview>
+  getOverview(lang?: "zh" | "en"): Promise<DesktopOpsOverview>
   listProfiles(): Promise<DesktopCreatorProfile[]>
   upsertProfile(input: DesktopCreatorProfileInput): Promise<DesktopCreatorProfile>
   setDefaultProfile(id: string): Promise<DesktopCreatorProfile | null>
@@ -336,7 +413,10 @@ export interface DesktopOpsBridge {
   listWatchlist(profileId?: string): Promise<DesktopWatchlistAccount[]>
   upsertWatchlist(input: DesktopWatchlistAccountInput): Promise<DesktopWatchlistAccount>
   removeWatchlist(id: string): Promise<void>
-  scanWatchlistAccount(id: string): Promise<DesktopScanWatchlistResult>
+  scanWatchlistAccount(
+    id: string,
+    opts?: { language?: "zh" | "en" },
+  ): Promise<DesktopScanWatchlistResult>
   listViralItems(opts?: {
     platform?: SocialPlatformId
     status?: DesktopViralItemStatus
@@ -346,6 +426,15 @@ export interface DesktopOpsBridge {
     id: string,
     status: DesktopViralItemStatus,
   ): Promise<DesktopViralItem | null>
+  patchViralItem?(
+    id: string,
+    patch: { status?: DesktopViralItemStatus; projectId?: string | null },
+  ): Promise<DesktopViralItem | null>
+  listProjectOutputs?(projectId: string): Promise<DesktopProjectOutputSummary[]>
+  stageCloudOutput?(input: {
+    projectId: string
+    outputId?: string | null
+  }): Promise<DesktopStagedCloudOutput>
   generatePlatformCopies(input: {
     sourceTitle: string
     sourceSummary: string
@@ -354,12 +443,22 @@ export interface DesktopOpsBridge {
     baseTags?: string[]
     language?: "zh" | "en"
   }): Promise<DesktopGeneratedPlatformCopy[]>
+  refinePlatformCopy?(input: {
+    platform: SocialPlatformId
+    title: string
+    body: string
+    tags?: string[]
+    profileId?: string | null
+    mode?: "shorten" | "polish"
+    language?: "zh" | "en"
+  }): Promise<DesktopGeneratedPlatformCopy>
   listPublications(opts?: {
     platform?: SocialPlatformId
     status?: DesktopPublicationStatus
     limit?: number
   }): Promise<DesktopPublicationRecord[]>
   createPublishBatch(input: {
+    batchId?: string | null
     profileId?: string | null
     projectId?: string | null
     outputId?: string | null
@@ -379,6 +478,10 @@ export interface DesktopOpsBridge {
   ): Promise<DesktopPublicationRecord | null>
   removePublication(id: string): Promise<void>
   launchPublishPrefill(publicationId: string): Promise<DesktopPublishPrefillResult>
+  launchBatchPrefill?(input: {
+    batchId?: string | null
+    publicationIds?: string[]
+  }): Promise<DesktopBatchPrefillResult>
   pickMediaFile(kind: "video" | "image"): Promise<string | null>
   listMetricSnapshots(
     publicationId?: string,
@@ -389,10 +492,16 @@ export interface DesktopOpsBridge {
   ): Promise<DesktopMetricSnapshot>
   syncCreatorMetrics(platform: SocialPlatformId): Promise<{
     syncedCount: number
+    promotedCount?: number
     needsLogin?: boolean
     captchaDetected?: boolean
     error?: string
   }>
+  syncAllCreatorMetrics?(): Promise<DesktopSyncAllMetricsResult>
+  generateAiReview?(opts?: {
+    language?: "zh" | "en"
+    force?: boolean
+  }): Promise<DesktopAiReviewResult>
 }
 
 /**

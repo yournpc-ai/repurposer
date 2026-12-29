@@ -1,3 +1,5 @@
+import type { NextTopicSuggestion } from "./ai"
+import type { ProjectOutputSummary, StagedCloudOutput } from "./cloudStaging"
 import {
   ALL_SOCIAL_PLATFORMS,
   getSocialPlatformSpec,
@@ -5,16 +7,19 @@ import {
   type SocialPlatformId,
 } from "./platforms"
 import type { OpsService, WeeklyDigest } from "./service"
-import type {
-  CreatorProfile,
-  MetricSnapshot,
-  MetricWindowTag,
-  PublicationRecord,
-  PublicationStatus,
-  PublishDeliveryMode,
-  ViralItem,
-  ViralItemStatus,
-  WatchlistAccount,
+import {
+  DEFAULT_CREATOR_GUARDRAILS,
+  type CreatorGuardrailConfig,
+  type CreatorProfile,
+  type GuardrailPolicyMode,
+  type MetricSnapshot,
+  type MetricWindowTag,
+  type PublicationRecord,
+  type PublicationStatus,
+  type PublishDeliveryMode,
+  type ViralItem,
+  type ViralItemStatus,
+  type WatchlistAccount,
 } from "./store"
 
 /**
@@ -22,6 +27,31 @@ import type {
  * Keeps the domain layer (`OpsStore` / `OpsService`) clean while guaranteeing
  * validated, strictly shaped payloads across the Electron IPC boundary.
  */
+export type RendererGuardrailPolicyMode = GuardrailPolicyMode
+export type RendererCreatorGuardrailConfig = CreatorGuardrailConfig
+export type RendererProjectOutputSummary = ProjectOutputSummary
+export type RendererStagedCloudOutput = StagedCloudOutput
+export type RendererNextTopicSuggestion = NextTopicSuggestion
+
+export interface RendererAiReviewResult {
+  summaryText: string
+  suggestions: RendererNextTopicSuggestion[]
+  updatedAt: string
+}
+
+export interface RendererBatchPrefillResult {
+  total: number
+  openedCount: number
+  blockedCount: number
+  results: RendererPublishPrefillResult[]
+}
+
+export interface RendererSyncAllMetricsResult {
+  syncedCount: number
+  promotedCount: number
+  checkedPlatforms: SocialPlatformId[]
+}
+
 export interface RendererCreatorProfile {
   id: string
   name: string
@@ -29,7 +59,11 @@ export interface RendererCreatorProfile {
   targetAudience: string
   toneRules: string
   ctaGoal: string
+  playbookMarkdown: string
+  linkedDocIds: string[]
   keywords: string[]
+  bannedWords: string[]
+  guardrails: RendererCreatorGuardrailConfig
   primaryPlatforms: SocialPlatformId[]
   isDefault: boolean
   isBuiltin?: boolean
@@ -44,7 +78,11 @@ export interface RendererCreatorProfileInput {
   targetAudience?: string
   toneRules?: string
   ctaGoal?: string
+  playbookMarkdown?: string
+  linkedDocIds?: string[]
   keywords?: string[]
+  bannedWords?: string[]
+  guardrails?: Partial<RendererCreatorGuardrailConfig>
   primaryPlatforms?: SocialPlatformId[]
   isDefault?: boolean
 }
@@ -59,6 +97,8 @@ export interface RendererWatchlistAccount {
   followerCount: number | null
   category: string | null
   enabled: boolean
+  cronExpr: string | null
+  nextRunAt: string | null
   lastScannedAt: string | null
   lastError: string | null
   createdAt: string
@@ -75,6 +115,8 @@ export interface RendererWatchlistAccountInput {
   followerCount?: number | null
   category?: string | null
   enabled?: boolean
+  cronExpr?: string | null
+  nextRunAt?: string | null
 }
 
 export interface RendererViralHookBreakdown {
@@ -225,13 +267,14 @@ export interface RendererScanWatchlistResult {
 
 export interface RendererSyncMetricsResult {
   syncedCount: number
+  promotedCount?: number
   needsLogin?: boolean
   captchaDetected?: boolean
   error?: string
 }
 
 export interface OpsIpcBridge {
-  getOverview(): RendererOpsOverview
+  getOverview(lang?: unknown): RendererOpsOverview
   listProfiles(): RendererCreatorProfile[]
   upsertProfile(raw: unknown): RendererCreatorProfile
   setDefaultProfile(id: unknown): RendererCreatorProfile | null
@@ -239,18 +282,25 @@ export interface OpsIpcBridge {
   listWatchlist(profileId?: unknown): RendererWatchlistAccount[]
   upsertWatchlist(raw: unknown): RendererWatchlistAccount
   removeWatchlist(id: unknown): void
-  scanWatchlistAccount(id: unknown): Promise<RendererScanWatchlistResult>
+  scanWatchlistAccount(id: unknown, opts?: unknown): Promise<RendererScanWatchlistResult>
   listViralItems(opts?: unknown): RendererViralItem[]
   updateViralItemStatus(id: unknown, status: unknown): RendererViralItem | null
-  generatePlatformCopies(raw: unknown): RendererGeneratedPlatformCopy[]
+  patchViralItem(id: unknown, rawPatch: unknown): RendererViralItem | null
+  listProjectOutputs(projectId: unknown): Promise<RendererProjectOutputSummary[]>
+  stageCloudOutput(raw: unknown): Promise<RendererStagedCloudOutput>
+  generatePlatformCopies(raw: unknown): Promise<RendererGeneratedPlatformCopy[]>
+  refinePlatformCopy(raw: unknown): Promise<RendererGeneratedPlatformCopy>
   listPublications(opts?: unknown): RendererPublicationRecord[]
   createPublishBatch(raw: unknown): RendererPublicationRecord[]
   updatePublication(id: unknown, rawPatch: unknown): RendererPublicationRecord | null
   removePublication(id: unknown): void
   launchPublishPrefill(id: unknown): Promise<RendererPublishPrefillResult>
+  launchBatchPrefill(raw: unknown): Promise<RendererBatchPrefillResult>
   listMetricSnapshots(publicationId?: unknown, limit?: unknown): RendererMetricSnapshot[]
   recordMetricSnapshot(raw: unknown): RendererMetricSnapshot
   syncCreatorMetrics(platform: unknown): Promise<RendererSyncMetricsResult>
+  syncAllCreatorMetrics(): Promise<RendererSyncAllMetricsResult>
+  generateAiReview(raw?: unknown): Promise<RendererAiReviewResult>
 }
 
 const VALID_WINDOWS: readonly MetricWindowTag[] = ["24h", "72h", "7d", "manual"]
@@ -314,7 +364,11 @@ function mapProfile(p: CreatorProfile): RendererCreatorProfile {
     targetAudience: p.audience,
     toneRules: p.toneGuidelines,
     ctaGoal: p.ctaGoal,
+    playbookMarkdown: p.playbookMarkdown ?? "",
+    linkedDocIds: p.linkedDocIds ?? [],
     keywords: p.keywords,
+    bannedWords: p.bannedWords,
+    guardrails: p.guardrails ?? DEFAULT_CREATOR_GUARDRAILS,
     primaryPlatforms: p.platforms,
     isDefault: p.isDefault,
     isBuiltin: p.id === "preset-rookie-growth",
@@ -334,6 +388,8 @@ function mapWatchlist(w: WatchlistAccount, lastError: string | null = null): Ren
     followerCount: w.followerCount,
     category: w.category || null,
     enabled: w.enabled,
+    cronExpr: w.cronExpr,
+    nextRunAt: w.nextRunAt,
     lastScannedAt: w.lastCheckedAt,
     lastError,
     createdAt: w.createdAt,
@@ -380,7 +436,7 @@ function mapViralItem(v: ViralItem, profileId: string | null): RendererViralItem
     hookBreakdown,
     composerPrompt: v.composerPrompt,
     status: toRendererViralStatus(v.status),
-    projectId: null,
+    projectId: v.projectId,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
   }
@@ -410,7 +466,7 @@ function mapSnapshot(s: MetricSnapshot, platform: SocialPlatformId): RendererMet
     comments: s.comments,
     shares: s.shares,
     completionRate: s.completionRate,
-    notes: null,
+    notes: s.notes,
     capturedAt: s.capturedAt,
   }
 }
@@ -421,7 +477,7 @@ function mapPublication(
 ): RendererPublicationRecord {
   return {
     id: p.id,
-    batchId: null,
+    batchId: p.batchId,
     profileId: p.profileId,
     projectId: p.projectId,
     outputId: p.outputId,
@@ -483,7 +539,8 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
   }
 
   return {
-    getOverview(): RendererOpsOverview {
+    getOverview(lang?: unknown): RendererOpsOverview {
+      const resolvedLang: "zh" | "en" = lang === "en" ? "en" : "zh"
       const ov = ops.getOverview()
       const pubs = ops.listPublications({ limit: 500 })
       const latestMap = ops.store.latestMetricByPublication()
@@ -509,6 +566,9 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
         breakdownMap.set(pub.platform, bucket)
       }
 
+      const cachedAi = ops.store.getAiReview(resolvedLang)
+      const weeklyDigest = cachedAi?.summaryText || ops.formatLocalizedDigest(ov.weeklyDigest, resolvedLang)
+
       return {
         watchlistCount: ov.counts.watchlist,
         pendingViralCount: ov.counts.viralNew + ov.counts.viralSaved,
@@ -516,7 +576,7 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
         draftCount: ov.counts.draft + ov.counts.prefilled + ov.counts.awaitingUser,
         totalViews: ov.weeklyDigest.totalViews,
         activeProfileId: ov.defaultProfile?.id ?? null,
-        weeklyDigest: formatWeeklyDigestText(ov.weeklyDigest),
+        weeklyDigest,
         platformBreakdown: Array.from(breakdownMap.values()),
       }
     },
@@ -531,6 +591,20 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
       const keywords = Array.isArray(v.keywords)
         ? v.keywords.filter((k): k is string => typeof k === "string" && k.trim().length > 0).slice(0, 30)
         : undefined
+      const bannedWords = Array.isArray(v.bannedWords)
+        ? v.bannedWords.filter((k): k is string => typeof k === "string" && k.trim().length > 0).slice(0, 50)
+        : undefined
+      let guardrails: Partial<CreatorGuardrailConfig> | undefined
+      if (v.guardrails && typeof v.guardrails === "object") {
+        const g = v.guardrails as Record<string, unknown>
+        const validMode = (m: unknown): GuardrailPolicyMode | undefined =>
+          m === "enforce" || m === "monitor" || m === "off" ? m : undefined
+        guardrails = {
+          ...(validMode(g.aiDisclosure) ? { aiDisclosure: validMode(g.aiDisclosure) } : {}),
+          ...(validMode(g.lengthLimit) ? { lengthLimit: validMode(g.lengthLimit) } : {}),
+          ...(validMode(g.noHype) ? { noHype: validMode(g.noHype) } : {}),
+        }
+      }
       const rawPlatforms = Array.isArray(v.primaryPlatforms)
         ? v.primaryPlatforms
         : Array.isArray(v.platforms)
@@ -540,14 +614,27 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
         ? rawPlatforms.filter((p): p is SocialPlatformId => isSocialPlatformId(p))
         : undefined
 
+      const linkedDocIds = Array.isArray(v.linkedDocIds)
+        ? v.linkedDocIds
+            .filter((k): k is string => typeof k === "string" && k.trim().length > 0)
+            .map((k) => k.trim())
+            .slice(0, 20)
+        : undefined
+      const playbookMarkdown =
+        v.playbookMarkdown !== undefined ? optStr(v.playbookMarkdown, 50_000) ?? "" : undefined
+
       const saved = ops.upsertProfile({
         id: optStr(v.id, 128),
         name,
-        niche: optStr(v.niche, 300),
-        audience: optStr(v.targetAudience ?? v.audience, 300),
-        toneGuidelines: optStr(v.toneRules ?? v.toneGuidelines, 1000),
-        ctaGoal: optStr(v.ctaGoal, 300),
+        niche: optStr(v.niche, 300) ?? "",
+        audience: optStr(v.targetAudience ?? v.audience, 300) ?? "",
+        toneGuidelines: optStr(v.toneRules ?? v.toneGuidelines, 1000) ?? "",
+        ctaGoal: optStr(v.ctaGoal, 300) ?? "",
+        ...(playbookMarkdown !== undefined ? { playbookMarkdown } : {}),
+        ...(linkedDocIds !== undefined ? { linkedDocIds } : {}),
         keywords,
+        bannedWords,
+        guardrails,
         platforms: platforms && platforms.length > 0 ? platforms : undefined,
         isDefault: typeof v.isDefault === "boolean" ? v.isDefault : undefined,
       })
@@ -589,6 +676,8 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
         followerCount: optInt(v.followerCount) ?? null,
         category: optStr(v.category, 80) ?? "",
         enabled: typeof v.enabled === "boolean" ? v.enabled : true,
+        ...(v.cronExpr !== undefined ? { cronExpr: optNullableStr(v.cronExpr, 64) ?? null } : {}),
+        ...(v.nextRunAt !== undefined ? { nextRunAt: optNullableStr(v.nextRunAt, 64) ?? null } : {}),
       })
       return mapWatchlist(saved, lastScanErrors.get(saved.id) ?? null)
     },
@@ -599,9 +688,13 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
       ops.removeWatchlist(targetId)
     },
 
-    async scanWatchlistAccount(id: unknown): Promise<RendererScanWatchlistResult> {
+    async scanWatchlistAccount(id: unknown, opts?: unknown): Promise<RendererScanWatchlistResult> {
       const targetId = reqStr(id, "id", 128)
-      const res = await ops.scanWatchlistAccount(targetId)
+      const lang: "zh" | "en" =
+        opts && typeof opts === "object" && (opts as { language?: unknown }).language === "en"
+          ? "en"
+          : "zh"
+      const res = await ops.scanWatchlistAccount(targetId, { language: lang })
       lastScanErrors.set(targetId, res.error ?? null)
       return {
         accountId: res.accountId,
@@ -635,10 +728,33 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
       return mapViralItem(updated, wl?.profileId ?? null)
     },
 
-    generatePlatformCopies(raw: unknown): RendererGeneratedPlatformCopy[] {
+    patchViralItem(id: unknown, rawPatch: unknown): RendererViralItem | null {
+      const targetId = reqStr(id, "id", 128)
+      const v = (rawPatch ?? {}) as Record<string, unknown>
+      const status = v.status !== undefined ? toStoreViralStatus(v.status) : undefined
+      const projectId = v.projectId !== undefined ? optNullableStr(v.projectId, 128) : undefined
+      const updated = ops.patchViralItem(targetId, { status, projectId })
+      if (!updated) return null
+      const wl = updated.watchlistId ? ops.store.getWatchlistAccount(updated.watchlistId) : null
+      return mapViralItem(updated, wl?.profileId ?? null)
+    },
+
+    async listProjectOutputs(projectId: unknown): Promise<RendererProjectOutputSummary[]> {
+      return ops.listProjectOutputs(reqStr(projectId, "projectId", 128))
+    },
+
+    async stageCloudOutput(raw: unknown): Promise<RendererStagedCloudOutput> {
+      const v = (raw ?? {}) as Record<string, unknown>
+      return ops.stageCloudOutput({
+        projectId: reqStr(v.projectId, "projectId", 128),
+        outputId: optNullableStr(v.outputId, 128) ?? null,
+      })
+    },
+
+    async generatePlatformCopies(raw: unknown): Promise<RendererGeneratedPlatformCopy[]> {
       const v = (raw ?? {}) as Record<string, unknown>
       const sourceTitle = reqStr(v.sourceTitle, "sourceTitle", 400)
-      const sourceSummary = optStr(v.sourceSummary, 4000) ?? ""
+      const sourceSummary = optStr(v.sourceSummary, 8000) ?? ""
       const platforms = Array.isArray(v.platforms)
         ? v.platforms.filter((p): p is SocialPlatformId => isSocialPlatformId(p))
         : []
@@ -648,23 +764,51 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
         : undefined
       const language = v.language === "en" ? "en" : "zh"
 
-      return ops
-        .generatePlatformCopies({
-          sourceTitle,
-          sourceSummary,
-          platforms,
-          profileId: optStr(v.profileId, 128),
-          baseTags,
-          language,
-        })
-        .map((c) => ({
-          platform: c.platform,
-          title: c.title,
-          body: c.body,
-          tags: c.tags,
-          aiLabeled: c.aiLabeled,
-          aspectRatioHint: getSocialPlatformSpec(c.platform)?.aspectRatioHint,
-        }))
+      const copies = await ops.generatePlatformCopies({
+        sourceTitle,
+        sourceSummary,
+        platforms,
+        profileId: optStr(v.profileId, 128),
+        baseTags,
+        language,
+      })
+      return copies.map((c) => ({
+        platform: c.platform,
+        title: c.title,
+        body: c.body,
+        tags: c.tags,
+        aiLabeled: c.aiLabeled,
+        aspectRatioHint: getSocialPlatformSpec(c.platform)?.aspectRatioHint,
+      }))
+    },
+
+    async refinePlatformCopy(raw: unknown): Promise<RendererGeneratedPlatformCopy> {
+      const v = (raw ?? {}) as Record<string, unknown>
+      const platform = parsePlatform(v.platform)
+      const title = optStr(v.title, 400) ?? ""
+      const body = optStr(v.body, 8000) ?? ""
+      const tags = Array.isArray(v.tags)
+        ? v.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0).slice(0, 30)
+        : []
+      const mode: "shorten" | "polish" = v.mode === "polish" ? "polish" : "shorten"
+      const language: "zh" | "en" = v.language === "en" ? "en" : "zh"
+      const c = await ops.refinePlatformCopy({
+        platform,
+        title,
+        body,
+        tags,
+        profileId: optNullableStr(v.profileId, 128) ?? null,
+        mode,
+        language,
+      })
+      return {
+        platform: c.platform,
+        title: c.title,
+        body: c.body,
+        tags: c.tags,
+        aiLabeled: c.aiLabeled,
+        aspectRatioHint: getSocialPlatformSpec(c.platform)?.aspectRatioHint,
+      }
     },
 
     listPublications(opts?: unknown): RendererPublicationRecord[] {
@@ -704,6 +848,7 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
         }
       })
       const created = ops.createPublishBatch({
+        batchId: optNullableStr(v.batchId, 128) ?? null,
         profileId: optNullableStr(v.profileId, 128) ?? null,
         projectId: optNullableStr(v.projectId, 128) ?? null,
         outputId: optNullableStr(v.outputId, 128) ?? null,
@@ -766,6 +911,35 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
       }
     },
 
+    async launchBatchPrefill(raw: unknown): Promise<RendererBatchPrefillResult> {
+      const v = (raw ?? {}) as Record<string, unknown>
+      const batchId = optNullableStr(v.batchId, 128) ?? null
+      const publicationIds = Array.isArray(v.publicationIds)
+        ? v.publicationIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).slice(0, 32)
+        : undefined
+      const res = await ops.launchBatchPrefill({ batchId, publicationIds })
+      const latestMap = ops.store.latestMetricByPublication()
+      return {
+        total: res.total,
+        openedCount: res.openedCount,
+        blockedCount: res.blockedCount,
+        results: res.results.map((r) => {
+          const pub = ops.store.getPublication(r.publicationId)
+          return {
+            ok: r.ok,
+            publication: pub ? mapPublication(pub, latestMap[pub.id]) : null,
+            via: r.via === "none" ? "clipboard" : r.via,
+            uploadUrl: r.uploadUrl ?? undefined,
+            fileAttached: r.fileAttached,
+            fieldsFilled: r.fieldsFilled,
+            needsLogin: r.needsLogin,
+            captchaDetected: r.captchaDetected,
+            error: r.error,
+          }
+        }),
+      }
+    },
+
     listMetricSnapshots(publicationId?: unknown, limit?: unknown): RendererMetricSnapshot[] {
       const pid = optStr(publicationId, 128)
       const cap =
@@ -793,6 +967,7 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
         comments: optInt(v.comments) ?? 0,
         shares: optInt(v.shares) ?? 0,
         completionRate: optFloat(v.completionRate) ?? null,
+        notes: optNullableStr(v.notes, 2000) ?? null,
       })
       const pub = ops.store.getPublication(publicationId)
       return mapSnapshot(snap, pub?.platform ?? (isSocialPlatformId(v.platform) ? v.platform : "youtube"))
@@ -802,10 +977,22 @@ export function createOpsIpcAdapter(ops: OpsService): OpsIpcBridge {
       const res = await ops.syncCreatorMetrics(parsePlatform(platform))
       return {
         syncedCount: res.matchedCount,
+        promotedCount: res.promotedCount,
         needsLogin: res.needsLogin || undefined,
         captchaDetected: res.captchaDetected || undefined,
         error: res.error,
       }
+    },
+
+    async syncAllCreatorMetrics(): Promise<RendererSyncAllMetricsResult> {
+      return ops.syncAllCreatorMetrics()
+    },
+
+    async generateAiReview(raw?: unknown): Promise<RendererAiReviewResult> {
+      const v = (raw ?? {}) as Record<string, unknown>
+      const language: "zh" | "en" = v.language === "en" ? "en" : "zh"
+      const force = v.force === true
+      return ops.generateAiReview({ language, force })
     },
   }
 }

@@ -5,6 +5,15 @@ import type { AutomationInput } from "../ledger/store"
 export const YOUTUBE_SCOUT_ID = "builtin-youtube-scout"
 export const X_SCOUT_ID = "builtin-x-scout"
 export const DAILY_LEADS_ID = "builtin-daily-leads"
+export const SEARCH_DEMAND_SCOUT_ID = "builtin-search-demand-scout"
+
+export const SEARCH_DEMAND_SCOUT_PROMPT = `你正在执行「海外优先 · 用户搜索需求反推选题」每日定时巡检任务。
+请紧密围绕上方注入的当前品牌档案（赛道、目标受众、核心搜索关键词与账号运营心法），优先从海外公开平台实时抓取到的 \`local_context.overseas_scout\`（包含 **YouTube 真实搜索联想词、YouTube / Shorts 近期高播放视频、Reddit 高争议高评论帖、Hacker News 讨论**）出发，反推 4–6 条高完播短视频选题情报：
+- **海外优先**：优先提炼 YouTube / YouTube Shorts / Reddit / X / TikTok 英文及华语海外受众真实在搜的长尾痛点词与高评论争议帖（高评论比的话题极易引发评论区吵架），必须附上真实可打开的来源链接，绝不编造 URL；
+- 对每条线索提炼：用户在搜什么核心困惑、评论区最容易吵起来的对立观点是什么、如何做成 25–38 秒强钩子高完播竖屏短片（或适合归入哪类 16:9 横屏口播合集）；
+- 严禁出现品牌档案中的禁词或低质营销话术。
+
+请调用 emit_leads 输出结构化选题线索（productName=反推的爆款短视频标题或核心搜索痛点、platform=来源平台名如 YouTube/Reddit/X、postUrl=真实来源链接、visualAngle=3秒强钩子 + 评论区争议点 + 建议视觉呈现方式、commentDraft=可直接用于互动或置顶引导评论区讨论的一句话、composerPrompt=严格按账号心法写好的可直接丢进 Rookie 开拍的完整脚本/导演指令），并在 summary 中给出今日海外搜索趋势简报（Markdown）。`
 
 export const YOUTUBE_SCOUT_PROMPT = `你正在为 Rookie（AI 视频剪辑与创作助手）执行 YouTube 社区巡检任务。
 请基于后台浏览器刚抓取到的最新 YouTube 视频列表（已附在 local_context.browser_items 中），筛选出最值得互动或拍回应短片的 4-6 条视频：
@@ -71,6 +80,20 @@ export const BUILTIN_TASKS: AutomationInput[] = [
     providerId: "rookie",
     model: null,
     prompt: DAILY_LEADS_PROMPT,
+    timeoutSec: 900,
+    enabled: true,
+    cronExpr: "0 9 * * *",
+    catchUpOnWake: true,
+  },
+  {
+    id: SEARCH_DEMAND_SCOUT_ID,
+    name: "搜索词反推选题巡检",
+    kind: "leads",
+    platform: "web",
+    searchQuery: null,
+    providerId: "rookie",
+    model: null,
+    prompt: SEARCH_DEMAND_SCOUT_PROMPT,
     timeoutSec: 900,
     enabled: true,
     cronExpr: "0 9 * * *",

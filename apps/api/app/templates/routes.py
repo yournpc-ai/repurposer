@@ -14,6 +14,12 @@ from app.providers import storage
 from app.skills.routes import _render_slot_preview
 from app.skills.slot_preview import SlotManifestItem, format_slot_checklist
 from app.skills.templatize import resolve_template_media
+from app.templates.conversation_package import (
+    build_conversation_slot_bindings,
+    extract_conversation_showcase_context,
+    package_conversation_with_template,
+    recommend_showcase_template,
+)
 from app.templates.service import (
     create_template_from_version,
     get_accessible_template,
@@ -158,6 +164,76 @@ async def create_template(
     row = await create_template_from_version(db, owner_id=current_user.id, **body.model_dump())
     links = await resolve_template_host_links(db, [row], owner_id=current_user.id)
     return _summary_of(row, current_user.id, links.get(row.id))
+
+
+class PackageFromConversationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    template_id: UUID | None = None
+    template_slug: str | None = Field(default=None, max_length=128)
+    output_id: UUID | None = None
+    target_project_id: UUID | None = None
+    workspace_source_id: UUID | None = None
+    workspace_asset_id: UUID | None = None
+    text_overrides: dict[str, str] | None = None
+    slot_overrides: list[dict[str, Any]] | None = None
+    composition_name: str | None = Field(default=None, max_length=160)
+
+
+@templates_router.get("/from-conversation/{conversation_id}/preview")
+async def preview_conversation_showcase_package(
+    conversation_id: UUID,
+    output_id: UUID | None = Query(default=None),
+    template_id: UUID | None = Query(default=None),
+    template_slug: str | None = Query(default=None),
+    has_workspace_recording: bool = Query(default=False),
+    db: DBDep = None,
+    current_user: User = Depends(get_current_user_required),
+) -> dict[str, Any]:
+    """Dry-run extraction from a conversation: opening prompt, raw inputs, final video, and recommended template."""
+    ctx = await extract_conversation_showcase_context(
+        db,
+        owner_id=current_user.id,
+        conversation_id=conversation_id,
+        output_id=output_id,
+    )
+    rec = recommend_showcase_template(ctx, has_workspace_recording=has_workspace_recording)
+    resolved_tpl: CompositionTemplate | None = None
+    if template_id is not None:
+        resolved_tpl = await get_accessible_template(db, owner_id=current_user.id, template_id=template_id)
+    else:
+        rows = await list_accessible_templates(db, owner_id=current_user.id, include_public=True)
+        target_slug = (template_slug or rec.recommended_slug).strip()
+        resolved_tpl = next((r for r in rows if r.slug == target_slug), None)
+
+    auto_bindings: list[dict[str, Any]] = []
+    if resolved_tpl is not None:
+        slots = list((resolved_tpl.blueprint or {}).get("slots") or [])
+        auto_bindings = build_conversation_slot_bindings(slots, ctx)
+
+    return {
+        "extracted": ctx.to_dict(),
+        "recommendation": rec.to_dict(),
+        "resolved_template_id": str(resolved_tpl.id) if resolved_tpl else None,
+        "resolved_template_slug": resolved_tpl.slug if resolved_tpl else None,
+        "auto_bindings": auto_bindings,
+    }
+
+
+@templates_router.post("/from-conversation/{conversation_id}/instantiate", status_code=status.HTTP_201_CREATED)
+async def instantiate_showcase_from_conversation(
+    conversation_id: UUID,
+    body: PackageFromConversationRequest,
+    db: DBDep = None,
+    current_user: User = Depends(get_current_user_required),
+) -> dict[str, Any]:
+    """Package a finished conversation (prompt + original inputs + delivered video) into a showcase template."""
+    return await package_conversation_with_template(
+        db,
+        owner_id=current_user.id,
+        conversation_id=conversation_id,
+        **body.model_dump(),
+    )
 
 
 @templates_router.get("/{template_id}")

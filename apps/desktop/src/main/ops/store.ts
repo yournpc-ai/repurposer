@@ -9,6 +9,19 @@ export type { PublishDeliveryMode }
 export type ViralItemStatus = "new" | "saved" | "produced" | "dismissed"
 export type PublicationStatus = "draft" | "prefilled" | "awaiting_user" | "published" | "failed"
 export type MetricWindowTag = "24h" | "72h" | "7d" | "manual"
+export type GuardrailPolicyMode = "enforce" | "monitor" | "off"
+
+export interface CreatorGuardrailConfig {
+  aiDisclosure: GuardrailPolicyMode
+  lengthLimit: GuardrailPolicyMode
+  noHype: GuardrailPolicyMode
+}
+
+export const DEFAULT_CREATOR_GUARDRAILS: CreatorGuardrailConfig = {
+  aiDisclosure: "enforce",
+  lengthLimit: "enforce",
+  noHype: "enforce",
+}
 
 export interface CreatorProfile {
   id: string
@@ -17,7 +30,11 @@ export interface CreatorProfile {
   audience: string
   toneGuidelines: string
   ctaGoal: string
+  playbookMarkdown: string
+  linkedDocIds: string[]
   keywords: string[]
+  bannedWords: string[]
+  guardrails: CreatorGuardrailConfig
   platforms: SocialPlatformId[]
   isDefault: boolean
   createdAt: string
@@ -31,7 +48,11 @@ export interface CreatorProfileInput {
   audience: string
   toneGuidelines: string
   ctaGoal: string
+  playbookMarkdown?: string
+  linkedDocIds?: string[]
   keywords?: string[]
+  bannedWords?: string[]
+  guardrails?: Partial<CreatorGuardrailConfig>
   platforms?: SocialPlatformId[]
   isDefault?: boolean
 }
@@ -46,6 +67,8 @@ export interface WatchlistAccount {
   followerCount: number | null
   category: string
   enabled: boolean
+  cronExpr: string | null
+  nextRunAt: string | null
   lastCheckedAt: string | null
   createdAt: string
   updatedAt: string
@@ -61,6 +84,8 @@ export interface WatchlistAccountInput {
   followerCount?: number | null
   category?: string
   enabled?: boolean
+  cronExpr?: string | null
+  nextRunAt?: string | null
 }
 
 export interface ViralHookBreakdown {
@@ -87,6 +112,7 @@ export interface ViralItem {
   hookBreakdown: ViralHookBreakdown | null
   composerPrompt: string
   status: ViralItemStatus
+  projectId: string | null
   createdAt: string
   updatedAt: string
 }
@@ -107,10 +133,12 @@ export interface ViralItemInput {
   hookBreakdown?: ViralHookBreakdown | null
   composerPrompt?: string
   status?: ViralItemStatus
+  projectId?: string | null
 }
 
 export interface PublicationRecord {
   id: string
+  batchId: string | null
   profileId: string | null
   projectId: string | null
   outputId: string | null
@@ -133,6 +161,7 @@ export interface PublicationRecord {
 
 export interface PublicationInput {
   id?: string
+  batchId?: string | null
   profileId?: string | null
   projectId?: string | null
   outputId?: string | null
@@ -152,6 +181,7 @@ export interface PublicationInput {
 }
 
 export interface PublicationPatch {
+  batchId?: string | null
   profileId?: string | null
   projectId?: string | null
   outputId?: string | null
@@ -181,6 +211,7 @@ export interface MetricSnapshot {
   shares: number
   avgWatchSec: number | null
   completionRate: number | null
+  notes: string | null
   rawJson: string | null
 }
 
@@ -196,7 +227,16 @@ export interface MetricSnapshotInput {
   shares?: number
   avgWatchSec?: number | null
   completionRate?: number | null
+  notes?: string | null
   rawJson?: string | null
+}
+
+export interface StoredAiReview {
+  digestKey: string
+  language: "zh" | "en"
+  summaryText: string
+  suggestionsJson: string
+  updatedAt: string
 }
 
 const OPS_SCHEMA = `
@@ -290,7 +330,14 @@ CREATE TABLE IF NOT EXISTS metric_snapshots (
   completion_rate REAL,
   raw_json TEXT
 );
-CREATE INDEX IF NOT EXISTS metric_snapshots_pub_time ON metric_snapshots(publication_id, captured_at DESC);
+CREATE TABLE IF NOT EXISTS ops_ai_reviews (
+  cache_key TEXT PRIMARY KEY,
+  digest_key TEXT NOT NULL,
+  language TEXT NOT NULL,
+  summary_text TEXT NOT NULL,
+  suggestions_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL
+);
 `
 
 type Row = Record<string, unknown>
@@ -348,6 +395,25 @@ function asWindowTag(raw: unknown): MetricWindowTag {
   return "manual"
 }
 
+function parseGuardrailMode(raw: unknown, fallback: GuardrailPolicyMode): GuardrailPolicyMode {
+  if (raw === "enforce" || raw === "monitor" || raw === "off") return raw
+  return fallback
+}
+
+function parseGuardrailConfig(raw: unknown): CreatorGuardrailConfig {
+  if (typeof raw !== "string" || !raw.trim()) return { ...DEFAULT_CREATOR_GUARDRAILS }
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    return {
+      aiDisclosure: parseGuardrailMode(parsed.aiDisclosure, DEFAULT_CREATOR_GUARDRAILS.aiDisclosure),
+      lengthLimit: parseGuardrailMode(parsed.lengthLimit, DEFAULT_CREATOR_GUARDRAILS.lengthLimit),
+      noHype: parseGuardrailMode(parsed.noHype, DEFAULT_CREATOR_GUARDRAILS.noHype),
+    }
+  } catch {
+    return { ...DEFAULT_CREATOR_GUARDRAILS }
+  }
+}
+
 function toCreatorProfile(r: Row): CreatorProfile {
   return {
     id: String(r.id),
@@ -356,7 +422,11 @@ function toCreatorProfile(r: Row): CreatorProfile {
     audience: String(r.audience),
     toneGuidelines: String(r.tone_guidelines),
     ctaGoal: String(r.cta_goal),
+    playbookMarkdown: typeof r.playbook_markdown === "string" ? r.playbook_markdown : "",
+    linkedDocIds: parseStringArray(r.linked_doc_ids_json),
     keywords: parseStringArray(r.keywords_json),
+    bannedWords: parseStringArray(r.banned_words_json),
+    guardrails: parseGuardrailConfig(r.guardrails_json),
     platforms: parsePlatformArray(r.platforms_json),
     isDefault: num(r.is_default) === 1,
     createdAt: String(r.created_at),
@@ -375,6 +445,8 @@ function toWatchlistAccount(r: Row): WatchlistAccount {
     followerCount: optNum(r.follower_count),
     category: String(r.category ?? ""),
     enabled: num(r.enabled) !== 0,
+    cronExpr: str(r.cron_expr),
+    nextRunAt: str(r.next_run_at),
     lastCheckedAt: str(r.last_checked_at),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
@@ -398,6 +470,7 @@ function toViralItem(r: Row): ViralItem {
     hookBreakdown: parseHookBreakdown(r.hook_breakdown_json),
     composerPrompt: String(r.composer_prompt ?? ""),
     status: asViralStatus(r.status),
+    projectId: str(r.project_id),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   }
@@ -406,6 +479,7 @@ function toViralItem(r: Row): ViralItem {
 function toPublication(r: Row): PublicationRecord {
   return {
     id: String(r.id),
+    batchId: str(r.batch_id),
     profileId: str(r.profile_id),
     projectId: str(r.project_id),
     outputId: str(r.output_id),
@@ -440,6 +514,7 @@ function toMetricSnapshot(r: Row): MetricSnapshot {
     shares: num(r.shares),
     avgWatchSec: optNum(r.avg_watch_sec),
     completionRate: optNum(r.completion_rate),
+    notes: str(r.notes),
     rawJson: str(r.raw_json),
   }
 }
@@ -451,6 +526,44 @@ export class OpsStore {
   ) {
     this.db.exec("PRAGMA foreign_keys = ON;")
     this.db.exec(OPS_SCHEMA)
+    this.db.exec("CREATE INDEX IF NOT EXISTS metric_snapshots_pub_time ON metric_snapshots(publication_id, captured_at DESC);")
+    this.migrateColumns()
+  }
+
+  private migrateColumns(): void {
+    const hasCol = (table: string, col: string) =>
+      (this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).some((r) => String(r.name) === col)
+
+    if (!hasCol("creator_profiles", "banned_words_json")) {
+      this.db.exec("ALTER TABLE creator_profiles ADD COLUMN banned_words_json TEXT NOT NULL DEFAULT '[]'")
+    }
+    if (!hasCol("creator_profiles", "guardrails_json")) {
+      this.db.exec(
+        `ALTER TABLE creator_profiles ADD COLUMN guardrails_json TEXT NOT NULL DEFAULT '${JSON.stringify(DEFAULT_CREATOR_GUARDRAILS)}'`,
+      )
+    }
+    if (!hasCol("creator_profiles", "playbook_markdown")) {
+      this.db.exec("ALTER TABLE creator_profiles ADD COLUMN playbook_markdown TEXT NOT NULL DEFAULT ''")
+    }
+    if (!hasCol("creator_profiles", "linked_doc_ids_json")) {
+      this.db.exec("ALTER TABLE creator_profiles ADD COLUMN linked_doc_ids_json TEXT NOT NULL DEFAULT '[]'")
+    }
+    if (!hasCol("watchlist_accounts", "cron_expr")) {
+      this.db.exec("ALTER TABLE watchlist_accounts ADD COLUMN cron_expr TEXT")
+    }
+    if (!hasCol("watchlist_accounts", "next_run_at")) {
+      this.db.exec("ALTER TABLE watchlist_accounts ADD COLUMN next_run_at TEXT")
+    }
+    if (!hasCol("viral_items", "project_id")) {
+      this.db.exec("ALTER TABLE viral_items ADD COLUMN project_id TEXT")
+    }
+    if (!hasCol("publications", "batch_id")) {
+      this.db.exec("ALTER TABLE publications ADD COLUMN batch_id TEXT")
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS publications_batch ON publications(batch_id)")
+    if (!hasCol("metric_snapshots", "notes")) {
+      this.db.exec("ALTER TABLE metric_snapshots ADD COLUMN notes TEXT")
+    }
   }
 
   private stamp(): string {
@@ -524,6 +637,13 @@ export class OpsStore {
       const id = input.id ?? randomUUID()
       const existing = input.id ? this.getProfile(input.id) : null
       const keywords = input.keywords ?? existing?.keywords ?? []
+      const bannedWords = input.bannedWords ?? existing?.bannedWords ?? []
+      const playbookMarkdown = input.playbookMarkdown ?? existing?.playbookMarkdown ?? ""
+      const linkedDocIds = input.linkedDocIds ?? existing?.linkedDocIds ?? []
+      const guardrails: CreatorGuardrailConfig = {
+        ...(existing?.guardrails ?? DEFAULT_CREATOR_GUARDRAILS),
+        ...(input.guardrails ?? {}),
+      }
       const platforms = input.platforms ?? existing?.platforms ?? []
       const isDefault = input.isDefault ?? existing?.isDefault ?? false
       if (isDefault) {
@@ -533,16 +653,22 @@ export class OpsStore {
         .prepare(
           `INSERT INTO creator_profiles (
              id, name, niche, audience, tone_guidelines, cta_goal,
-             keywords_json, platforms_json, is_default, created_at, updated_at
+             playbook_markdown, linked_doc_ids_json,
+             keywords_json, banned_words_json, guardrails_json, platforms_json,
+             is_default, created_at, updated_at
            )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              name = excluded.name,
              niche = excluded.niche,
              audience = excluded.audience,
              tone_guidelines = excluded.tone_guidelines,
              cta_goal = excluded.cta_goal,
+             playbook_markdown = excluded.playbook_markdown,
+             linked_doc_ids_json = excluded.linked_doc_ids_json,
              keywords_json = excluded.keywords_json,
+             banned_words_json = excluded.banned_words_json,
+             guardrails_json = excluded.guardrails_json,
              platforms_json = excluded.platforms_json,
              is_default = excluded.is_default,
              updated_at = excluded.updated_at`,
@@ -554,7 +680,11 @@ export class OpsStore {
           input.audience,
           input.toneGuidelines,
           input.ctaGoal,
+          playbookMarkdown,
+          JSON.stringify(linkedDocIds),
           JSON.stringify(keywords),
+          JSON.stringify(bannedWords),
+          JSON.stringify(guardrails),
           JSON.stringify(platforms),
           isDefault ? 1 : 0,
           now,
@@ -602,13 +732,16 @@ export class OpsStore {
     const followerCount = input.followerCount !== undefined ? input.followerCount : (existing?.followerCount ?? null)
     const category = input.category !== undefined ? input.category : (existing?.category ?? "")
     const enabled = input.enabled ?? existing?.enabled ?? true
+    const cronExpr = input.cronExpr !== undefined ? input.cronExpr : (existing?.cronExpr ?? null)
+    const nextRunAt = input.nextRunAt !== undefined ? input.nextRunAt : (existing?.nextRunAt ?? null)
     this.db
       .prepare(
         `INSERT INTO watchlist_accounts (
            id, profile_id, platform, handle, display_name, profile_url,
-           follower_count, category, enabled, last_checked_at, created_at, updated_at
+           follower_count, category, enabled, cron_expr, next_run_at,
+           last_checked_at, created_at, updated_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            profile_id = excluded.profile_id,
            platform = excluded.platform,
@@ -618,6 +751,8 @@ export class OpsStore {
            follower_count = excluded.follower_count,
            category = excluded.category,
            enabled = excluded.enabled,
+           cron_expr = excluded.cron_expr,
+           next_run_at = excluded.next_run_at,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -630,11 +765,17 @@ export class OpsStore {
         followerCount,
         category,
         enabled ? 1 : 0,
+        cronExpr,
+        nextRunAt,
         existing?.lastCheckedAt ?? null,
         now,
         now,
       )
     return this.getWatchlistAccount(id)!
+  }
+
+  setWatchlistNextRun(id: string, nextRunAt: string | null): void {
+    this.db.prepare("UPDATE watchlist_accounts SET next_run_at = ? WHERE id = ?").run(nextRunAt, id)
   }
 
   removeWatchlist(id: string): void {
@@ -688,15 +829,16 @@ export class OpsStore {
           : null
     const composerPrompt =
       input.composerPrompt !== undefined ? input.composerPrompt : (existing?.composerPrompt ?? "")
+    const projectId = input.projectId !== undefined ? input.projectId : (existing?.projectId ?? null)
 
     this.db
       .prepare(
         `INSERT INTO viral_items (
            id, watchlist_id, platform, post_url, author, title, published_at,
            views, likes, bookmarks, comments, velocity_score,
-           hook_breakdown_json, composer_prompt, status, created_at, updated_at
+           hook_breakdown_json, composer_prompt, status, project_id, created_at, updated_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(post_url) DO UPDATE SET
            watchlist_id = excluded.watchlist_id,
            platform = excluded.platform,
@@ -711,6 +853,7 @@ export class OpsStore {
            hook_breakdown_json = excluded.hook_breakdown_json,
            composer_prompt = excluded.composer_prompt,
            status = excluded.status,
+           project_id = excluded.project_id,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -729,6 +872,7 @@ export class OpsStore {
         hookJson,
         composerPrompt,
         status,
+        projectId,
         now,
         now,
       )
@@ -737,7 +881,19 @@ export class OpsStore {
   }
 
   updateViralItemStatus(id: string, status: ViralItemStatus): ViralItem | null {
-    this.db.prepare("UPDATE viral_items SET status = ?, updated_at = ? WHERE id = ?").run(status, this.stamp(), id)
+    return this.patchViralItem(id, { status })
+  }
+
+  patchViralItem(id: string, patch: { status?: ViralItemStatus; projectId?: string | null }): ViralItem | null {
+    const fields: Array<[string, unknown]> = []
+    if (patch.status !== undefined) fields.push(["status", patch.status])
+    if (patch.projectId !== undefined) fields.push(["project_id", patch.projectId])
+    if (fields.length > 0) {
+      const sets = fields.map(([col]) => `${col} = ?`).join(", ")
+      this.db
+        .prepare(`UPDATE viral_items SET ${sets}, updated_at = ? WHERE id = ?`)
+        .run(...fields.map(([, v]) => v as never), this.stamp(), id)
+    }
     const row = this.db.prepare("SELECT * FROM viral_items WHERE id = ?").get(id) as Row | undefined
     return row ? toViralItem(row) : null
   }
@@ -781,6 +937,7 @@ export class OpsStore {
     const now = this.stamp()
     const id = input.id ?? randomUUID()
     const existing = input.id ? this.getPublication(input.id) : null
+    const batchId = input.batchId !== undefined ? input.batchId : (existing?.batchId ?? null)
     const profileId = input.profileId !== undefined ? input.profileId : (existing?.profileId ?? null)
     const projectId = input.projectId !== undefined ? input.projectId : (existing?.projectId ?? null)
     const outputId = input.outputId !== undefined ? input.outputId : (existing?.outputId ?? null)
@@ -798,12 +955,13 @@ export class OpsStore {
     this.db
       .prepare(
         `INSERT INTO publications (
-           id, profile_id, project_id, output_id, local_video_path, cover_path,
+           id, batch_id, profile_id, project_id, output_id, local_video_path, cover_path,
            platform, delivery_mode, title, body, tags_json, ai_labeled, status,
            published_url, remote_work_id, notes, published_at, created_at, updated_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
+           batch_id = excluded.batch_id,
            profile_id = excluded.profile_id,
            project_id = excluded.project_id,
            output_id = excluded.output_id,
@@ -824,6 +982,7 @@ export class OpsStore {
       )
       .run(
         id,
+        batchId,
         profileId,
         projectId,
         outputId,
@@ -848,6 +1007,7 @@ export class OpsStore {
 
   patchPublication(id: string, patch: PublicationPatch): PublicationRecord | null {
     const fields: Array<[string, unknown]> = []
+    if (patch.batchId !== undefined) fields.push(["batch_id", patch.batchId])
     if (patch.profileId !== undefined) fields.push(["profile_id", patch.profileId])
     if (patch.projectId !== undefined) fields.push(["project_id", patch.projectId])
     if (patch.outputId !== undefined) fields.push(["output_id", patch.outputId])
@@ -888,8 +1048,8 @@ export class OpsStore {
         `INSERT INTO metric_snapshots (
            id, publication_id, captured_at, window_tag,
            views, likes, bookmarks, comments, shares,
-           avg_watch_sec, completion_rate, raw_json
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           avg_watch_sec, completion_rate, notes, raw_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -903,6 +1063,7 @@ export class OpsStore {
         input.shares ?? 0,
         input.avgWatchSec ?? null,
         input.completionRate ?? null,
+        input.notes ?? null,
         input.rawJson ?? null,
       )
     const row = this.db.prepare("SELECT * FROM metric_snapshots WHERE id = ?").get(id) as Row
@@ -940,5 +1101,42 @@ export class OpsStore {
       out[snap.publicationId] = snap
     }
     return out
+  }
+
+  getAiReview(language: "zh" | "en"): StoredAiReview | null {
+    const row = this.db
+      .prepare("SELECT * FROM ops_ai_reviews WHERE cache_key = ?")
+      .get(`weekly:${language}`) as Row | undefined
+    if (!row) return null
+    return {
+      digestKey: String(row.digest_key),
+      language: row.language === "en" ? "en" : "zh",
+      summaryText: String(row.summary_text),
+      suggestionsJson: String(row.suggestions_json ?? "[]"),
+      updatedAt: String(row.updated_at),
+    }
+  }
+
+  saveAiReview(input: {
+    digestKey: string
+    language: "zh" | "en"
+    summaryText: string
+    suggestionsJson: string
+  }): StoredAiReview {
+    const now = this.stamp()
+    const key = `weekly:${input.language}`
+    this.db
+      .prepare(
+        `INSERT INTO ops_ai_reviews (cache_key, digest_key, language, summary_text, suggestions_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET
+           digest_key = excluded.digest_key,
+           language = excluded.language,
+           summary_text = excluded.summary_text,
+           suggestions_json = excluded.suggestions_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(key, input.digestKey, input.language, input.summaryText, input.suggestionsJson, now)
+    return this.getAiReview(input.language)!
   }
 }

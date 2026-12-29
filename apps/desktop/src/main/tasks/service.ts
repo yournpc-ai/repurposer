@@ -14,8 +14,11 @@ import {
   type Ledger,
   type RunTrigger,
 } from "../ledger/store"
+import type { CreatorProfile } from "../ops/store"
 import type { DesktopAgentStreamEvent } from "../sessions/types"
 import { LEADS_SCHEMA, normalizeLeads, type Lead } from "./leads"
+import { scoutOverseasDemand } from "./overseasScout"
+import { SEARCH_DEMAND_SCOUT_ID } from "./templates"
 
 export type AutomationRunEvent =
   | { type: "started"; run: AutomationRun }
@@ -41,6 +44,7 @@ export interface TaskServiceOptions {
   apiOrigin?: string
   dataDir?: string
   browser?: BrowserScouter
+  getDefaultProfile?: () => CreatorProfile | null
   emitAgentEvent?: (ev: DesktopAgentStreamEvent) => void
   fetchImpl?: typeof fetch
   today?: () => string
@@ -95,6 +99,7 @@ export class TaskService {
   private readonly apiOrigin: string
   private readonly fetchImpl: typeof fetch
   private readonly browser?: BrowserScouter
+  private readonly getDefaultProfile?: () => CreatorProfile | null
   private readonly emitAgentEvent?: (ev: DesktopAgentStreamEvent) => void
   private readonly today: () => string
   private readonly defaultModelPath?: string
@@ -113,6 +118,7 @@ export class TaskService {
     this.apiOrigin = (opts.apiOrigin ?? "http://127.0.0.1:8018").replace(/\/+$/, "")
     this.fetchImpl = opts.fetchImpl ?? fetch
     this.browser = opts.browser
+    this.getDefaultProfile = opts.getDefaultProfile
     this.emitAgentEvent = opts.emitAgentEvent
     this.today = opts.today ?? (() => localDay())
     if (opts.dataDir) {
@@ -191,28 +197,39 @@ export class TaskService {
     }
   }
 
-  private async createProjectForRun(title: string): Promise<string | null> {
-    if (!this.authToken) return null
-    try {
-      const res = await this.fetchImpl(`${this.apiOrigin}/api/v1/projects`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.authToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ title: title.slice(0, 120) }),
-      })
-      if (!res.ok) return null
-      const json = (await res.json()) as { id?: string }
-      return typeof json.id === "string" && json.id ? json.id : null
-    } catch {
-      return null
+  private buildEffectivePrompt(task: Automation): string {
+    const profile = this.getDefaultProfile?.() ?? null
+    if (!profile) return task.prompt
+    if (profile.id === "preset-rookie-growth" && task.id !== SEARCH_DEMAND_SCOUT_ID && !profile.playbookMarkdown?.trim()) {
+      return task.prompt
     }
+    const lines = [
+      `[Active Creator Brand Profile: ${profile.name}]`,
+      `Niche: ${profile.niche}`,
+      `Target Audience: ${profile.audience}`,
+      `Tone & Rules: ${profile.toneGuidelines}`,
+      `CTA Goal: ${profile.ctaGoal}`,
+    ]
+    if (profile.keywords.length > 0) {
+      lines.push(`User Search Keywords / Topics: ${profile.keywords.join(", ")}`)
+    }
+    if (profile.bannedWords.length > 0) {
+      lines.push(`Forbidden Words (NEVER use): ${profile.bannedWords.join(", ")}`)
+    }
+    if (profile.playbookMarkdown?.trim()) {
+      lines.push(`Channel Operating Playbook:\n${profile.playbookMarkdown.trim().slice(0, 3200)}`)
+    }
+    lines.push("")
+    return `${lines.join("\n")}${task.prompt}`
   }
 
   runNow(taskId: string, trigger: RunTrigger = "manual"): AutomationRun {
-    const task = this.ledger.getAutomation(taskId)
-    if (!task) throw new Error("Unknown task")
+    const baseTask = this.ledger.getAutomation(taskId)
+    if (!baseTask) throw new Error("Unknown task")
+    const task: Automation = {
+      ...baseTask,
+      prompt: this.buildEffectivePrompt(baseTask),
+    }
     const target = this.resolveExecutionTarget(task)
     const run = this.ledger.startRun(task.id, target.providerId, trigger)
     if (!run) throw new TaskBusyError()
@@ -232,123 +249,23 @@ export class TaskService {
 
     entry.done = (async () => {
       const day = /^\d{4}-\d{2}-\d{2}$/.test(this.today()) ? this.today() : localDay()
-      const shortDate = day.slice(5)
-      const sessionTitle = `⏰ ${task.name} · ${shortDate}`
-      const startedAtMs = Date.now()
-      const turnId = `turn_${randomUUID()}`
-
-      // 1. Create a real Rookie Project + Sidebar local conversation for this run
-      let projectId: string | null = null
-      let sessionId: string | null = null
-      let seq = 0
-
-      const workItems: Array<Record<string, unknown>> = []
-      const buildTurn = (
-        status: "working" | "completed" | "failed" | "stopped",
-        finalText?: string,
-        needsLoginPlatform?: CommunityPlatform,
-      ): Record<string, unknown> => ({
-        turn_id: turnId,
-        run_id: run.id,
-        seq,
-        status,
-        automation_meta: {
-          run_id: run.id,
-          task_id: task.id,
-          task_name: task.name,
-          platform: task.platform,
-          ...(needsLoginPlatform ? { needs_login_platform: needsLoginPlatform } : {}),
-        },
-        user: {
-          text: task.searchQuery
-            ? `[定时任务] ${task.name} · 关键词：${task.searchQuery}`
-            : `[定时任务] ${task.name}`,
-          at: startedAtMs,
-        },
-        work: {
-          collapsed: status !== "working",
-          started_at_ms: startedAtMs,
-          elapsed_ms: Math.max(0, Date.now() - startedAtMs),
-          items: workItems,
-        },
-        ...(finalText !== undefined
-          ? { final_reply: { text: finalText, streaming: status === "working" } }
-          : {}),
-      })
-
-      const syncTurn = (
-        status: "working" | "completed" | "failed" | "stopped",
-        finalText?: string,
-        needsLoginPlatform?: CommunityPlatform,
-      ) => {
-        if (!projectId || !sessionId) return
-        seq += 1
-        const turn = buildTurn(status, finalText, needsLoginPlatform)
-        this.ledger.upsertLocalTurn(sessionId, turnId, seq, turn)
-        this.emitAgentEvent?.({
-          type: "frame",
-          sessionId,
-          projectId,
-          frame: {
-            kind: "turn",
-            conversation_id: sessionId,
-            turn_id: turnId,
-            seq,
-            turn,
-          },
-        })
-      }
-
-      const pushToolStep = (label: string, status: "active" | "done" | "failed" = "done") => {
-        const callId = `call_${randomUUID().slice(0, 8)}`
-        workItems.push({
-          id: `run_${callId}`,
-          kind: "action_run",
-          status: status === "active" ? "running" : "done",
-          summary: label,
-          active_label: label,
-          started_at_ms: Date.now(),
-          elapsed_ms: 0,
-          calls: [{ id: callId, label, status }],
-        })
-        syncTurn("working")
-        return callId
-      }
-
       let needsLoginPlatform: CommunityPlatform | undefined
 
       try {
-        projectId = await this.createProjectForRun(sessionTitle)
-        if (projectId) {
-          const createdSession = this.ledger.createLocalSession({
-            projectId,
-            providerId: target.cliProvider ?? "agy",
-            model: target.model,
-            title: sessionTitle,
-          })
-          sessionId = createdSession.id
-          this.runningSessions.add(sessionId)
-          this.ledger.setRunConversation(run.id, projectId, sessionId)
-          syncTurn("working")
-          this.emitAgentEvent?.({ type: "sessions_changed", projectId })
-        }
-
         if (runCancelled) {
-          syncTurn("stopped", "已手动停止本次巡检。")
           this.ledger.finishRun(run.id, { status: "cancelled" })
           return
         }
 
-        // 2. For YouTube & X tasks, run silent background browser scouting first
+        // 1. For YouTube & X tasks, run silent background browser scouting first (zero empty Cloud Project creation!)
         let localContext: Record<string, unknown> | null = null
         if ((task.platform === "youtube" || task.platform === "x") && this.browser) {
           const query = task.searchQuery?.trim() || task.name
           const platformLabel = task.platform === "youtube" ? "YouTube" : "X"
-          pushToolStep(`后台浏览器巡检 ${platformLabel}：${query}`, "active")
           this.emit({
             type: "progress",
             runId: run.id,
-            event: { type: "tool", name: `browser_scout_${task.platform}`, input: { query } },
+            event: { kind: "tool", name: `browser_scout_${task.platform}`, state: "running" },
           })
           const scoutAbort = new AbortController()
           cancelActive = () => {
@@ -358,22 +275,13 @@ export class TaskService {
           const scout = await this.browser.scout(task.platform, query, 8, scoutAbort.signal)
 
           if (runCancelled) {
-            syncTurn("stopped", "已手动停止本次巡检。")
             this.ledger.finishRun(run.id, { status: "cancelled" })
             return
           }
 
           if (scout.needsLogin) {
             needsLoginPlatform = task.platform
-            const loginMarkdown = [
-              `## 需要连接已登录的 ${platformLabel} 浏览器`,
-              "",
-              `当前尚未检测到可用的 **${platformLabel}** 登录态，已暂停本次巡检以避免弹窗打扰。`,
-              "",
-              `- **推荐（直接复用你主 Chrome 的登录状态）**：在右侧「**社区线索**」边栏点击 **去 Chrome 安装扩展**，按打开的引导页把高亮的扩展文件夹拖进 Chrome 即可零重复登录协同。`,
-              `- **备选（独立隔离环境）**：点击右侧边栏的 **内置窗口登录 ${platformLabel}**，完成后点击 **重新运行**。`,
-            ].join("\n")
-            syncTurn("completed", loginMarkdown, task.platform)
+            const loginMarkdown = `Sign in to ${platformLabel} in Chrome (or built-in browser) to continue scouting.`
             this.ledger.finishRun(run.id, { status: "succeeded", text: loginMarkdown })
             return
           }
@@ -385,22 +293,47 @@ export class TaskService {
             browser_items: scout.items,
             ...(scout.error ? { browser_error: scout.error } : {}),
           }
-          const viaLabel =
-            scout.via === "extension"
-              ? "（Chrome 扩展）"
-              : scout.via === "public_http"
-                ? "（公开直连）"
-                : "（内置浏览器）"
-          pushToolStep(`已从 ${platformLabel} 抓取 ${scout.items.length} 条最新动态${viaLabel}`, "done")
+        }
+
+        // 1b. For search-demand scout, pre-fetch zero-login overseas signals (YouTube autocomplete + Shorts/videos + Reddit debates + HN)
+        if (!localContext && task.id === SEARCH_DEMAND_SCOUT_ID) {
+          const profile = this.getDefaultProfile?.() ?? null
+          const queries = [
+            ...(task.searchQuery?.trim() ? [task.searchQuery.trim()] : []),
+            ...(profile?.keywords ?? []).slice(0, 3),
+            ...(profile?.niche ? [profile.niche] : []),
+          ].filter(Boolean)
+          this.emit({
+            type: "progress",
+            runId: run.id,
+            event: { kind: "tool", name: "overseas_public_scout", state: "running" },
+          })
+          const scoutAbort = new AbortController()
+          cancelActive = () => {
+            runCancelled = true
+            scoutAbort.abort()
+          }
+          const overseas = await scoutOverseasDemand({
+            queries,
+            fetchImpl: this.fetchImpl,
+            signal: scoutAbort.signal,
+          })
+          if (runCancelled) {
+            this.ledger.finishRun(run.id, { status: "cancelled" })
+            return
+          }
+          localContext = {
+            platform: "overseas_public",
+            overseas_scout: overseas,
+          }
         }
 
         if (runCancelled) {
-          syncTurn("stopped", "已手动停止本次巡检。")
           this.ledger.finishRun(run.id, { status: "cancelled" })
           return
         }
 
-        // 3. Execute analysis & draft generation via Rookie Cloud / BYOK / Host CLI
+        // 2. Execute analysis & draft generation via Rookie Cloud / BYOK / Host CLI
         const outcome =
           target.mode === "cli"
             ? await this.runViaCli(
@@ -410,9 +343,7 @@ export class TaskService {
                 target.cliProvider!,
                 target.cliInnerModel,
                 localContext,
-                (ev) => {
-                  if (ev.type === "tool") pushToolStep(`调用工具 ${ev.name}`, "done")
-                },
+                () => {},
                 (fn) => {
                   cancelActive = fn
                 },
@@ -423,9 +354,7 @@ export class TaskService {
                 day,
                 target.model,
                 localContext,
-                (ev) => {
-                  if (ev.type === "tool") pushToolStep(`调用工具 ${ev.name}`, "done")
-                },
+                () => {},
                 (fn) => {
                   cancelActive = fn
                 },
@@ -438,25 +367,12 @@ export class TaskService {
           finalMarkdown = buildLeadsMarkdownBrief(task, day, leads, outcome.text)
         }
 
-        syncTurn(
-          outcome.status === "succeeded"
-            ? "completed"
-            : outcome.status === "cancelled"
-              ? "stopped"
-              : "failed",
-          finalMarkdown || outcome.error || "任务已完成。",
-        )
         this.ledger.finishRun(run.id, { ...outcome, text: finalMarkdown || outcome.text })
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        syncTurn("failed", `任务执行失败：${msg}`)
         this.ledger.finishRun(run.id, { status: "failed", error: msg })
       } finally {
         this.handles.delete(run.id)
-        if (sessionId) {
-          this.runningSessions.delete(sessionId)
-          if (projectId) this.emitAgentEvent?.({ type: "sessions_changed", projectId })
-        }
         const settled = this.ledger.getRun(run.id)
         if (settled) {
           this.emit({
@@ -600,12 +516,12 @@ export class TaskService {
           return
         }
         if (evName === "tool" && typeof data.name === "string") {
-          const ev: AgentEvent = { type: "tool", name: data.name, input: data.input }
+          const ev: AgentEvent = { kind: "tool", name: data.name, state: "running" }
           onProgress(ev)
           this.emit({ type: "progress", runId, event: ev })
         } else if (evName === "text" && typeof data.delta === "string") {
           fullText += data.delta
-          const ev: AgentEvent = { type: "text", delta: data.delta }
+          const ev: AgentEvent = { kind: "text", text: data.delta }
           onProgress(ev)
           this.emit({ type: "progress", runId, event: ev })
         } else if (evName === "result") {
@@ -616,17 +532,10 @@ export class TaskService {
             usage = {
               inputTokens: typeof u.inputTokens === "number" ? u.inputTokens : undefined,
               outputTokens: typeof u.outputTokens === "number" ? u.outputTokens : undefined,
-              costUsd: typeof u.costUsd === "number" ? u.costUsd : undefined,
             }
           }
-          const ev: AgentEvent = { type: "result", text: fullText, structured, usage }
-          onProgress(ev)
-          this.emit({ type: "progress", runId, event: ev })
         } else if (evName === "error") {
           errorMsg = typeof data.message === "string" ? data.message : "Automation failed"
-          const ev: AgentEvent = { type: "error", message: errorMsg }
-          onProgress(ev)
-          this.emit({ type: "progress", runId, event: ev })
         }
       }
 

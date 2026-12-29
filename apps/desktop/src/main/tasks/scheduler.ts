@@ -1,4 +1,6 @@
 import type { Automation, Ledger, RunTrigger } from "../ledger/store"
+import type { OpsService } from "../ops/service"
+import type { OpsStore, WatchlistAccount } from "../ops/store"
 import { TaskBusyError, type TaskService } from "./service"
 
 interface ParsedCron {
@@ -16,7 +18,8 @@ function parseField(raw: string, min: number, max: number, normalizeDow = false)
   for (const part of raw.split(",")) {
     const trimmed = part.trim()
     if (!trimmed) return null
-    const [rangePart, stepPart] = trimmed.split("/")
+    const [rangePart = "", stepPart] = trimmed.split("/")
+    if (!rangePart) return null
     const step = stepPart === undefined ? 1 : Number(stepPart)
     if (!Number.isInteger(step) || step <= 0) return null
 
@@ -127,6 +130,8 @@ export function nextCronDate(cronExpr: string, afterDate: Date): Date | null {
 export interface AutomationSchedulerOptions {
   ledger: Ledger
   tasks: Pick<TaskService, "runNow">
+  opsStore?: OpsStore
+  ops?: Pick<OpsService, "scanWatchlistAccount">
   now?: () => Date
   tickIntervalMs?: number
 }
@@ -145,9 +150,20 @@ export class AutomationScheduler {
   private readonly tickIntervalMs: number
   private timer: NodeJS.Timeout | null = null
 
+  private opsStore?: OpsStore
+  private ops?: Pick<OpsService, "scanWatchlistAccount">
+
   constructor(private readonly options: AutomationSchedulerOptions) {
     this.nowFn = options.now ?? (() => new Date())
     this.tickIntervalMs = options.tickIntervalMs ?? 30_000
+    this.opsStore = options.opsStore
+    this.ops = options.ops
+  }
+
+  attachOps(opsStore: OpsStore, ops: Pick<OpsService, "scanWatchlistAccount">): void {
+    this.opsStore = opsStore
+    this.ops = ops
+    this.syncSchedules()
   }
 
   start(): void {
@@ -173,6 +189,11 @@ export class AutomationScheduler {
     const now = this.nowFn()
     for (const task of this.options.ledger.listAutomations()) {
       this.ensureNextRun(task, now)
+    }
+    if (this.opsStore) {
+      for (const account of this.opsStore.listWatchlist()) {
+        this.ensureWatchlistNextRun(account, now)
+      }
     }
   }
 
@@ -214,7 +235,43 @@ export class AutomationScheduler {
         // Other errors are non-fatal for sibling scheduled tasks.
       }
     }
+
+    if (this.opsStore && this.ops) {
+      for (const account of this.opsStore.listWatchlist()) {
+        if (!account.enabled || !account.cronExpr) {
+          if (account.nextRunAt !== null) {
+            this.opsStore.setWatchlistNextRun(account.id, null)
+          }
+          continue
+        }
+        const nextIso = this.ensureWatchlistNextRun(account, now)
+        if (!nextIso) continue
+        const dueAt = new Date(nextIso)
+        if (Number.isNaN(dueAt.getTime()) || dueAt > now) continue
+
+        const following = nextCronDate(account.cronExpr, now)
+        this.opsStore.setWatchlistNextRun(account.id, following ? following.toISOString() : null)
+        void this.ops.scanWatchlistAccount(account.id).catch(() => {})
+        triggered.push(`watchlist:${account.id}`)
+      }
+    }
+
     return triggered
+  }
+
+  private ensureWatchlistNextRun(account: WatchlistAccount, now: Date): string | null {
+    if (!this.opsStore) return null
+    if (!account.enabled || !account.cronExpr) {
+      if (account.nextRunAt !== null) this.opsStore.setWatchlistNextRun(account.id, null)
+      return null
+    }
+    if (account.nextRunAt && !Number.isNaN(new Date(account.nextRunAt).getTime())) {
+      return account.nextRunAt
+    }
+    const next = nextCronDate(account.cronExpr, now)
+    const iso = next ? next.toISOString() : null
+    this.opsStore.setWatchlistNextRun(account.id, iso)
+    return iso
   }
 
   private ensureNextRun(task: Automation, now: Date): string | null {

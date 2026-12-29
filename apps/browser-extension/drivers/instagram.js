@@ -10,7 +10,7 @@ export const instagramDriver = {
   supportsScout: false,
   supportsReply: false,
 
-  // L1 Prefill Handoff ONLY: NEVER click Share!
+  // L1 Prefill Handoff ONLY: NEVER click Share / Post!
   prefillPublish(payload = {}) {
     const bodyText = (document.body?.innerText || "").slice(0, 1800)
     if (
@@ -23,6 +23,29 @@ export const instagramDriver = {
       return { fieldsFilled: [], needsLogin: true, captchaDetected: false, fileInputFound: false }
     }
 
+    // Instagram hides its file input until the "+ Create" modal is opened.
+    const findFileInput = () =>
+      document.querySelector('input[type="file"][accept*="video"], input[type="file"][accept*="mp4"], input[type="file"]')
+
+    if (!findFileInput()) {
+      const candidates = Array.from(document.querySelectorAll('a, button, [role="button"], [role="link"]'))
+      const createBtn = candidates.find((el) => {
+        const label = (el.getAttribute("aria-label") || el.textContent || "").trim().toLowerCase()
+        const svgLabel = (el.querySelector("svg")?.getAttribute("aria-label") || "").trim().toLowerCase()
+        return (
+          label === "create" ||
+          label === "new post" ||
+          label === "创建" ||
+          label === "新帖子" ||
+          svgLabel === "new post" ||
+          svgLabel === "新帖子"
+        )
+      })
+      if (createBtn && typeof createBtn.click === "function") {
+        createBtn.click()
+      }
+    }
+
     const fieldsFilled = []
     const title = (payload.title || "").trim()
     const body = (payload.body || "").trim()
@@ -30,27 +53,42 @@ export const instagramDriver = {
     const tagLine = tags.length > 0 && !tags.every((t) => body.includes(`#${t}`)) ? tags.map((t) => `#${t}`).join(" ") : ""
     const caption = [title && !body.startsWith(title) ? title : "", body, tagLine].filter(Boolean).join("\n\n").trim()
 
-    if (caption) {
+    const writeCaption = () => {
+      if (!caption) return false
       const box = document.querySelector(
-        'textarea[aria-label*="caption" i], div[contenteditable="true"][aria-label*="caption" i], [role="textbox"][contenteditable="true"]',
+        'textarea[aria-label*="caption" i], div[contenteditable="true"][aria-label*="caption" i], div[contenteditable="true"][aria-label*="说明" i], [role="textbox"][contenteditable="true"]',
       )
-      if (box) {
-        box.focus()
-        if (box.tagName === "TEXTAREA") {
-          const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set
-          if (setter) setter.call(box, caption.slice(0, 2200))
-          else box.value = caption.slice(0, 2200)
-          box.dispatchEvent(new Event("input", { bubbles: true }))
-          box.dispatchEvent(new Event("change", { bubbles: true }))
-        } else {
-          document.execCommand("insertText", false, caption.slice(0, 2200))
-          box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: caption.slice(0, 2200) }))
-        }
-        fieldsFilled.push("body")
+      if (!box) return false
+      const currentText = (box.tagName === "TEXTAREA" ? box.value : box.textContent || "").trim()
+      if (currentText.length >= Math.min(20, caption.length)) return true
+      box.focus()
+      if (box.tagName === "TEXTAREA") {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set
+        if (setter) setter.call(box, caption.slice(0, 2200))
+        else box.value = caption.slice(0, 2200)
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+        box.dispatchEvent(new Event("change", { bubbles: true }))
+      } else {
+        document.execCommand("insertText", false, caption.slice(0, 2200))
+        box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: caption.slice(0, 2200) }))
       }
+      return true
     }
 
-    const fileInputFound = Boolean(document.querySelector('input[type="file"][accept*="video"], input[type="file"]'))
+    if (writeCaption()) {
+      fieldsFilled.push("body")
+    } else if (caption) {
+      // Watch for the Caption step after the user uploads video & clicks Next -> Next (up to 180s)
+      const observer = new MutationObserver(() => {
+        if (writeCaption()) {
+          observer.disconnect()
+        }
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      setTimeout(() => observer.disconnect(), 180_000)
+    }
+
+    const fileInputFound = Boolean(findFileInput())
     return { fieldsFilled, needsLogin: false, captchaDetected: false, fileInputFound }
   },
 }

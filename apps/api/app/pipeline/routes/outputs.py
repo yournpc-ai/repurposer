@@ -328,3 +328,107 @@ async def delete_output(
     await db.commit()
     if owns_video and not await export_file_referenced(db, video_key, output_id):
         await storage.delete(video_key)
+
+
+class PlatformVariantTargetBody(BaseModel):
+    platform: str
+    mode: str | None = None
+    target_aspect: str | None = None
+
+
+class PlatformVariantsRequest(BaseModel):
+    targets: list[PlatformVariantTargetBody]
+
+
+class ExportedVariantResponseItem(BaseModel):
+    output_id: UUID
+    platform: str
+    platform_label: str
+    mode: str
+    aspect: str
+    width: int
+    height: int
+    duration_seconds: float | None = None
+    title: str
+    video_url: str | None = None
+    poster_url: str | None = None
+    sha256: str
+
+
+class PlatformVariantsResponse(BaseModel):
+    source_output_id: UUID
+    variants: list[ExportedVariantResponseItem]
+
+
+@router.post("/{output_id}/platform-variants", response_model=PlatformVariantsResponse)
+async def create_platform_variants(
+    output_id: UUID,
+    body: PlatformVariantsRequest,
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+) -> PlatformVariantsResponse:
+    """Fast multi-platform adaptation & export from a single completed master Output MP4."""
+    from app.pipeline.platform_variants import (
+        PLATFORM_VARIANT_PRESETS,
+        VariantTargetRequest,
+        export_platform_variants_for_output,
+    )
+
+    if not body.targets:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "请至少选择一个目标发布平台。")
+
+    parsed_targets: list[VariantTargetRequest] = []
+    valid_modes = {"exact", "subtle_dedup", "reframe_pad", "reframe_crop"}
+    valid_aspects = {"source", "9:16", "16:9", "3:4", "1:1"}
+    for item in body.targets[:9]:
+        if item.platform not in PLATFORM_VARIANT_PRESETS:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"不支持的目标平台：{item.platform}")
+        if item.mode is not None and item.mode not in valid_modes:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"不支持的适配模式：{item.mode}")
+        if item.target_aspect is not None and item.target_aspect not in valid_aspects:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"不支持的画幅：{item.target_aspect}")
+        parsed_targets.append(
+            VariantTargetRequest(
+                platform=item.platform,  # type: ignore[arg-type]
+                mode=item.mode,  # type: ignore[arg-type]
+                target_aspect=item.target_aspect,  # type: ignore[arg-type]
+            )
+        )
+
+    owner_id = UUID(str(current_user.id))
+    source_output = await get_output_for_user(db, output_id, owner_id)
+    try:
+        exported = await export_platform_variants_for_output(
+            db,
+            owner_id=owner_id,
+            source_output=source_output,
+            targets=parsed_targets,
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"多平台变体导出失败：{str(exc)[:220]}",
+        ) from exc
+
+    return PlatformVariantsResponse(
+        source_output_id=source_output.id,
+        variants=[
+            ExportedVariantResponseItem(
+                output_id=v.output_id,
+                platform=v.platform,
+                platform_label=v.platform_label,
+                mode=v.mode,
+                aspect=v.aspect,
+                width=v.width,
+                height=v.height,
+                duration_seconds=v.duration_seconds,
+                title=v.title,
+                video_url=v.video_url,
+                poster_url=v.poster_url,
+                sha256=v.sha256,
+            )
+            for v in exported
+        ],
+    )

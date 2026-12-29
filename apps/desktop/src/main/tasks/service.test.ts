@@ -24,7 +24,7 @@ function makeSseResponse(events: Array<{ event: string; data: unknown }>): Respo
   })
 }
 
-test("TaskService scouts YouTube in background browser, creates a Sidebar project conversation, saves leads, and formats Markdown brief", async () => {
+test("TaskService scouts YouTube in background browser, saves leads into local inbox without polluting cloud projects, and formats Markdown brief", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rookie-tasksvc-"))
   const ledger = new Ledger(join(dir, "desktop.db"))
   const events: AutomationRunEvent[] = []
@@ -126,9 +126,15 @@ test("TaskService scouts YouTube in background browser, creates a Sidebar projec
     if (doneEv.type === "finished") {
       assert.equal(doneEv.run.status, "succeeded")
       assert.equal(doneEv.run.leadCount, 1)
-      assert.equal(doneEv.run.projectId, "proj-yt-1")
-      assert.ok(doneEv.run.sessionId?.startsWith("local:"))
+      assert.equal(doneEv.run.projectId, null)
+      assert.equal(doneEv.run.sessionId, null)
     }
+
+    // Verify ZERO empty cloud projects were created during background scouting
+    assert.equal(
+      calls.some((c) => c.url.endsWith("/api/v1/projects")),
+      false,
+    )
 
     // Verify browser_items passed to Rookie API
     const runCall = calls.find((c) => c.url.endsWith("/api/v1/automations/run"))!
@@ -136,20 +142,11 @@ test("TaskService scouts YouTube in background browser, creates a Sidebar projec
     const ctx = runCall.body.local_context as { browser_items: Array<{ url: string }> }
     assert.equal(ctx.browser_items[0]?.url, "https://www.youtube.com/watch?v=abc123")
 
-    // Verify Sidebar conversation & turn saved with Markdown brief and automation_meta
-    const sessions = ledger.listLocalSessions("proj-yt-1")
-    assert.equal(sessions.length, 1)
-    const turns = ledger.listLocalTurns(sessions[0]!.id)
-    assert.equal(turns.length, 1)
-    const meta = turns[0]?.automation_meta as { run_id: string; platform: string }
-    assert.equal(meta.run_id, started.id)
-    assert.equal(meta.platform, "youtube")
-
     // Verify leads queryable by runId
     const byRun = ledger.listLeadsByRun(started.id)
     assert.equal(byRun.length, 1)
     assert.equal(byRun[0]?.productName, "CreatorLab · AI Editing")
-    assert.ok(agentEvents.some((e) => e.type === "sessions_changed" && e.projectId === "proj-yt-1"))
+    assert.equal(agentEvents.length, 0)
   } finally {
     await service.dispose()
     ledger.close()
@@ -216,10 +213,7 @@ test("TaskService gracefully pauses inside the conversation when X requires logi
     assert.equal(doneEv.type, "finished")
     if (doneEv.type === "finished") {
       assert.equal(doneEv.needsLoginPlatform, "x")
-      assert.equal(doneEv.run.projectId, "proj-x-login")
-      const turns = ledger.listLocalTurns(doneEv.run.sessionId!)
-      const meta = turns[0]?.automation_meta as { needs_login_platform?: string }
-      assert.equal(meta.needs_login_platform, "x")
+      assert.equal(doneEv.run.projectId, null)
     }
   } finally {
     await service.dispose()

@@ -2102,7 +2102,7 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
         description,
         args,
         terminal=False,
-        batchable=name != "export_video",
+        batchable=name not in {"export_video", "export_platform_variants"},
         independent_media=name in {"extract_subject", "generate_voice", "generate_music", "generate_video", "generate_image"},
         snapshot_read=name in {"inspect_timeline", "inspect_clip"},
         presentation=ToolPresentation(
@@ -2174,6 +2174,50 @@ class InstantiateTemplateArgs(BaseModel):
     )
 
 
+class PlatformVariantTargetArg(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    platform: Literal[
+        "douyin",
+        "xiaohongshu",
+        "channels",
+        "bilibili",
+        "youtube_shorts",
+        "youtube",
+        "instagram_reels",
+        "tiktok",
+        "x",
+    ] = Field(..., description="Target domestic or global distribution platform.")
+    mode: Literal["exact", "subtle_dedup", "reframe_pad", "reframe_crop"] | None = Field(
+        default=None,
+        description=(
+            "Adaptation mode: 'exact' (bit-exact fast stream copy), 'subtle_dedup' (imperceptible micro-zoom/color/trim "
+            "fresh encode for cross-platform dedup), 'reframe_pad' (16:9<->9:16<->3:4 with blurred ambient backdrop), "
+            "or 'reframe_crop' (full-bleed center crop). Defaults to platform recommended mode."
+        ),
+    )
+    target_aspect: Literal["source", "9:16", "16:9", "3:4", "1:1"] | None = Field(
+        default=None,
+        description="Optional output aspect ratio override (defaults to source for exact/subtle_dedup or platform default for reframe).",
+    )
+
+
+class ExportPlatformVariantsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    output_id: str | None = Field(
+        default=None,
+        max_length=80,
+        description="Optional completed master Output UUID. Omit to automatically use the latest exported video in this project.",
+    )
+    targets: list[PlatformVariantTargetArg] = Field(
+        ...,
+        min_length=1,
+        max_length=9,
+        description="List of target platforms and adaptation modes to fast-export from the master video.",
+    )
+
+
 EDITOR_TOOLS = (
     _editor_tool(
         "export_video",
@@ -2181,6 +2225,14 @@ EDITOR_TOOLS = (
         "By default, attach a bespoke standalone poster/cover PNG via cover_frame (HTML + Tailwind v4 + global @theme tokens + crisp speaker/product image + bold hook headline, no dialogue captions) "
         "so the delivered card, share preview, downloadable cover PNG, and MP4 file thumbnail (attached_pic) look Instagram/YouTube-ready without altering 0:00 playback. Billing follows user settings.",
         ExportVideoArgs, "exportVideo",
+    ),
+    _editor_tool(
+        "export_platform_variants",
+        "Fast-export global multi-platform variants (Douyin, Xiaohongshu, WeChat Channels, Bilibili, YouTube Shorts, YouTube, Instagram Reels, TikTok, X) "
+        "directly from an already exported complete MP4 in seconds without re-rendering from scratch. Supports 4 modes: "
+        "'exact' (unchanged stream copy), 'subtle_dedup' (imperceptible micro-variation per platform), 'reframe_pad' (blurred backdrop 16:9<->9:16<->3:4), and 'reframe_crop' (full-bleed crop). "
+        "Omit output_id to automatically use the project's latest completed export.",
+        ExportPlatformVariantsArgs, "exportPlatformVariants",
     ),
     _editor_tool(
         "set_sequence",
@@ -5483,6 +5535,84 @@ async def execute_editor(turn, name, args, *, statements=()):
             ),
             images=images,
         )
+    if name == "export_platform_variants":
+        from sqlalchemy import select as sa_select
+        from app.models.schemas import RenderStatus
+        from app.models.tables import Output
+        from app.pipeline.platform_variants import (
+            VariantTargetRequest,
+            export_platform_variants_for_output,
+        )
+        from app.platform.project_context import get_output_for_user
+
+        if not turn.project:
+            return ToolObservation("A project with an exported video is required to export platform variants.", ok=False)
+
+        async with AsyncSessionLocal() as db:
+            owner_id = turn.project.user_id
+            source_output: Output | None = None
+            if args.output_id:
+                try:
+                    source_output = await get_output_for_user(db, UUID(args.output_id), owner_id)
+                except Exception:
+                    return ToolObservation(f"Exported output '{args.output_id}' not found.", ok=False)
+            else:
+                source_output = await db.scalar(
+                    sa_select(Output)
+                    .where(
+                        Output.project_id == turn.project.id,
+                        Output.type == "video",
+                        Output.render_status == RenderStatus.COMPLETED,
+                    )
+                    .order_by(Output.created_at.desc())
+                    .limit(1)
+                )
+            if source_output is None:
+                return ToolObservation(
+                    "No completed MP4 export exists in this project yet. Call export_video first, then call export_platform_variants.",
+                    ok=False,
+                )
+            parsed_targets = [
+                VariantTargetRequest(
+                    platform=t.platform,
+                    mode=t.mode,
+                    target_aspect=t.target_aspect,
+                )
+                for t in args.targets
+            ]
+            try:
+                exported = await export_platform_variants_for_output(
+                    db,
+                    owner_id=owner_id,
+                    source_output=source_output,
+                    targets=parsed_targets,
+                )
+            except Exception as exc:
+                return ToolObservation(f"Multi-platform variant export failed: {exc}", ok=False)
+
+        return ToolObservation(
+            json.dumps(
+                {
+                    "source_output_id": str(source_output.id),
+                    "exported_count": len(exported),
+                    "variants": [
+                        {
+                            "output_id": str(v.output_id),
+                            "platform": v.platform,
+                            "platform_label": v.platform_label,
+                            "mode": v.mode,
+                            "aspect": v.aspect,
+                            "width": v.width,
+                            "height": v.height,
+                            "title": v.title,
+                            "sha256": v.sha256[:12],
+                        }
+                        for v in exported
+                    ],
+                },
+                ensure_ascii=False,
+            )
+        )
     if name == "instantiate_template":
         from app.models.tables import Project
         from app.skills.store import SkillNotFoundError, get_fill_template_version
@@ -6183,7 +6313,36 @@ async def execute_editor(turn, name, args, *, statements=()):
                 )
                 orig_src_start_s = prior_arranged_offset_s + (orig_src_start / SOURCE_TIMEBASE)
 
-                effective_acts = list(args.acts)
+                effective_acts = list(args.acts or [])
+                acts_derived_from_arc = False
+                if not effective_acts:
+                    from app.tools.music.stems import derive_default_music_acts
+
+                    raw_plan_beats: list[dict[str, Any]] = []
+                    cs = version.creative_state if isinstance(version.creative_state, dict) else {}
+                    ledger_plans = ((cs.get("director_ledger") or {}).get("scene_material_plan") or [])
+                    if isinstance(ledger_plans, list) and ledger_plans:
+                        raw_plan_beats = [p for p in ledger_plans if isinstance(p, dict)]
+                    if not raw_plan_beats:
+                        cfacts = getattr(turn, "creative_facts", None)
+                        if isinstance(cfacts, dict):
+                            for k in ("approved", "pending"):
+                                doc = (cfacts.get(k) or {}).get("document") if isinstance(cfacts.get(k), dict) else None
+                                if isinstance(doc, dict) and isinstance(doc.get("arc_beats"), list) and doc["arc_beats"]:
+                                    raw_plan_beats = [b for b in doc["arc_beats"] if isinstance(b, dict)]
+                                    break
+                    fallback_dur = (
+                        (target_clip.range.end - target_clip.range.start) / rate
+                        if target_clip is not None
+                        else max((c.range.end for t in content.timeline.tracks for c in t.clips), default=0) / rate
+                    )
+                    effective_acts = derive_default_music_acts(raw_plan_beats, fallback_dur or None)
+                    if not effective_acts:
+                        raise ValueError(
+                            "Pass acts=[...] or freeze a director ledger / approved arc_beats before auto-arranging stems."
+                        )
+                    acts_derived_from_arc = True
+
                 arrange_source_start_s = 0.0
                 arrange_target_duration_s: float | None = None
                 if target_clip is not None:
@@ -6214,6 +6373,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                     source_start_s=arrange_source_start_s,
                     target_duration_s=arrange_target_duration_s,
                 )
+                if acts_derived_from_arc:
+                    arranged["acts_source"] = "derived_from_arc"
+                    arranged["derived_acts"] = [a.model_dump(mode="json") for a in effective_acts]
                 if target_clip is not None:
                     from app.editing.timing import output_ticks_to_source_ticks
 

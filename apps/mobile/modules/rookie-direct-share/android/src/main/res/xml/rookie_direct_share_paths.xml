@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+  <cache-path name="rookie_cache" path="." />
+  <files-path name="rookie_files" path="." />
+  <external-cache-path name="rookie_ext_cache" path="." />
+</paths>

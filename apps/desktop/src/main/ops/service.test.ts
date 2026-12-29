@@ -24,6 +24,7 @@ function createEnv(bridgeOverrides: Partial<OpsExtensionBridgeLike> = {}) {
   const service = new OpsService({
     store,
     bridge,
+    batchStaggerMs: 0,
     copyText: (text) => clipboard.push(text),
     openExternal: (url) => openedUrls.push(url),
     revealInFinder: (filePath) => revealedFiles.push(filePath),
@@ -108,9 +109,9 @@ test("scanWatchlistAccount blocks unsupported platform (channels) and passes log
   assert.equal(needsLogin.scannedCount, 0)
 })
 
-test("generatePlatformCopies and createPublishBatch create draft records for multiple platforms", () => {
+test("generatePlatformCopies and createPublishBatch create grouped release pack records with shared batchId", async () => {
   const { service } = createEnv()
-  const copies = service.generatePlatformCopies({
+  const copies = await service.generatePlatformCopies({
     sourceTitle: "Rookie 一键多平台分发",
     sourceSummary: "导入原片自动切高光。\n一次生成8个平台文案。",
     platforms: ["youtube", "x", "xiaohongshu", "douyin"],
@@ -132,7 +133,13 @@ test("generatePlatformCopies and createPublishBatch create draft records for mul
     copies,
   })
   assert.equal(batch.length, 4)
-  assert.ok(batch.every((p) => p.status === "draft" && p.projectId === "proj-42"))
+  const sharedBatchId = batch[0]!.batchId
+  assert.ok(sharedBatchId && sharedBatchId.length > 0)
+  assert.ok(
+    batch.every(
+      (p) => p.status === "draft" && p.projectId === "proj-42" && p.batchId === sharedBatchId,
+    ),
+  )
 })
 
 test("launchPublishPrefill attaches media via extension and never auto-marks published", async () => {
@@ -307,4 +314,61 @@ test("syncCreatorMetrics matches by URL or title, auto-imports unmatched works, 
   assert.equal(overview.weeklyDigest.totalBookmarks, 215)
   assert.equal(overview.weeklyDigest.bestPlatform, "youtube")
   assert.ok(overview.weeklyDigest.tips.length >= 2)
+})
+
+test("syncCreatorMetrics auto-promotes awaiting_user records to published and backfills publishedUrl", async () => {
+  const { service, store } = createEnv({
+    readCreatorMetrics: async () => ({
+      items: [
+        {
+          title: "Template Cut #1",
+          postUrl: "https://www.xiaohongshu.com/explore/live888",
+          views: 8400,
+          likes: 310,
+          bookmarks: 520,
+          comments: 29,
+        },
+      ],
+    }),
+  })
+
+  const pending = service.upsertPublication({
+    platform: "xiaohongshu",
+    title: "Template Cut #1",
+    body: "Draft prefilled in Chrome",
+    status: "awaiting_user",
+    publishedUrl: null,
+  })
+
+  const sync = await service.syncCreatorMetrics("xiaohongshu")
+  assert.equal(sync.ok, true)
+  assert.equal(sync.promotedCount, 1)
+
+  const updated = store.getPublication(pending.id)
+  assert.equal(updated?.status, "published")
+  assert.equal(updated?.publishedUrl, "https://www.xiaohongshu.com/explore/live888")
+  assert.ok(updated?.publishedAt)
+})
+
+test("launchBatchPrefill opens all ready platforms in a release pack", async () => {
+  const openedPlatforms: string[] = []
+  const { service } = createEnv({
+    openPublishPrefill: async (params) => {
+      openedPlatforms.push(params.platform)
+      return { opened: true, fileAttached: true, fieldsFilled: ["title", "body"] }
+    },
+  })
+
+  const batch = service.createPublishBatch({
+    copies: [
+      { platform: "xiaohongshu", title: "XHS", body: "Body 1" },
+      { platform: "youtube", title: "YT", body: "Body 2" },
+    ],
+  })
+
+  const res = await service.launchBatchPrefill({ batchId: batch[0]!.batchId })
+  assert.equal(res.total, 2)
+  assert.equal(res.openedCount, 2)
+  assert.equal(res.blockedCount, 0)
+  assert.deepEqual(openedPlatforms, ["xiaohongshu", "youtube"])
 })

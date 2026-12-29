@@ -13,13 +13,14 @@ with strict owner-scoped authorization.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+import re
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import load_only
 
@@ -172,6 +173,90 @@ class AssetDownloadUrlResponse(BaseModel):
 
     url: str
     expires_in: int
+
+
+LibraryDocKind = Literal["note", "playbook", "intel", "topics"]
+
+
+class LibraryDocResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    title: str
+    content: str
+    tags: list[str] = []
+    doc_kind: LibraryDocKind = "note"
+    source_url: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class CreateLibraryDocRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(default="", max_length=200_000)
+    tags: list[str] = Field(default_factory=list, max_length=24)
+    doc_kind: LibraryDocKind = "note"
+    source_url: str | None = Field(default=None, max_length=1000)
+
+
+class UpdateLibraryDocRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    content: str | None = Field(default=None, max_length=200_000)
+    tags: list[str] | None = Field(default=None, max_length=24)
+    doc_kind: LibraryDocKind | None = None
+    mode: Literal["replace", "append"] = "replace"
+
+
+def _doc_filename(title: str) -> str:
+    cleaned = re.sub(r"[^\w\u4e00-\u9fff.-]+", "-", title.strip()).strip("-.")
+    stem = (cleaned or "document")[:80]
+    return stem if stem.lower().endswith(".md") else f"{stem}.md"
+
+
+def _normalize_doc_tags(raw: list[str] | None) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw or []:
+        t = str(item or "").strip().lstrip("#")[:40]
+        if not t:
+            continue
+        key = t.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(t)
+        if len(out) >= 24:
+            break
+    return out
+
+
+def _doc_response(asset: Asset, content_override: str | None = None) -> LibraryDocResponse:
+    meta = asset.meta if isinstance(asset.meta, dict) else {}
+    raw_kind = meta.get("doc_kind")
+    doc_kind: LibraryDocKind = raw_kind if raw_kind in ("note", "playbook", "intel", "topics") else "note"
+    raw_tags = meta.get("tags") if isinstance(meta.get("tags"), list) else []
+    updated_raw = meta.get("updated_at")
+    updated_at: datetime | None = asset.created_at
+    if isinstance(updated_raw, str) and updated_raw.strip():
+        try:
+            updated_at = datetime.fromisoformat(updated_raw.replace("Z", "+00:00"))
+        except ValueError:
+            updated_at = asset.created_at
+    raw_url = meta.get("source_url")
+    return LibraryDocResponse(
+        id=asset.id,
+        title=(asset.title or asset.display_name or "Untitled").strip(),
+        content=content_override if content_override is not None else (asset.extracted_text or ""),
+        tags=[str(t) for t in raw_tags if isinstance(t, str) and t.strip()],
+        doc_kind=doc_kind,
+        source_url=str(raw_url).strip() if isinstance(raw_url, str) and raw_url.strip() else None,
+        created_at=asset.created_at,
+        updated_at=updated_at,
+    )
 
 
 def _safe_int(val: object) -> int | None:
@@ -805,3 +890,256 @@ async def download_asset(
     url = await presign_download(asset.file_url, ttl=ttl, filename=raw_name)
     response.headers["Cache-Control"] = "private, no-store"
     return AssetDownloadUrlResponse(url=url, expires_in=ttl)
+
+
+@router.get("/library/docs", response_model=list[LibraryDocResponse])
+async def list_library_docs(
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+    doc_kind: Annotated[LibraryDocKind | None, Query()] = None,
+) -> list[LibraryDocResponse]:
+    """List the user's editable permanent Markdown documents stored in their personal library."""
+    owner_id = UUID(str(current_user.id))
+    rows = list(
+        await db.scalars(
+            select(Asset)
+            .where(
+                Asset.user_id == owner_id,
+                Asset.project_id.is_(None),
+                Asset.persona_id.is_(None),
+                Asset.type == AssetType.PAST_MATERIAL,
+            )
+            .order_by(Asset.created_at.desc(), Asset.id)
+            .limit(_MAX_LIBRARY_ITEMS)
+        )
+    )
+    docs = [_doc_response(row) for row in rows]
+    if doc_kind is not None:
+        docs = [d for d in docs if d.doc_kind == doc_kind]
+    docs.sort(key=lambda d: (d.updated_at or d.created_at or datetime.min.replace(tzinfo=timezone.utc)).timestamp(), reverse=True)
+    return docs
+
+
+@router.post("/library/docs", response_model=LibraryDocResponse, status_code=status.HTTP_201_CREATED)
+async def create_library_doc(
+    body: CreateLibraryDocRequest,
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+) -> LibraryDocResponse:
+    """Create a new editable Markdown document in the user's personal asset library."""
+    owner_id = UUID(str(current_user.id))
+    asset_id = uuid4()
+    title = body.title.strip()
+    content = body.content
+    tags = _normalize_doc_tags(body.tags)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    filename = _doc_filename(title)
+    key = storage.library_key(owner_id, asset_id, filename)
+    raw_bytes = content.encode("utf-8")
+    await storage.save(key, raw_bytes, content_type="text/markdown; charset=utf-8", create_only=True)
+    meta = {
+        "doc_kind": body.doc_kind,
+        "tags": tags,
+        "size_bytes": len(raw_bytes),
+        "updated_at": now_iso,
+        **({"source_url": body.source_url.strip()} if body.source_url and body.source_url.strip() else {}),
+    }
+    asset = Asset(
+        id=asset_id,
+        user_id=owner_id,
+        type=AssetType.PAST_MATERIAL,
+        file_url=key,
+        title=title,
+        extracted_text=content,
+        meta=meta,
+        processing_status=AssetStatus.COMPLETED,
+        processed_at=datetime.now(timezone.utc),
+    )
+    db.add(asset)
+    await db.commit()
+    await db.refresh(asset)
+    return _doc_response(asset)
+
+
+@router.get("/library/docs/{asset_id}", response_model=LibraryDocResponse)
+async def get_library_doc(
+    asset_id: UUID,
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+) -> LibraryDocResponse:
+    """Read an editable personal library Markdown document."""
+    owner_id = UUID(str(current_user.id))
+    asset = await db.scalar(
+        select(Asset).where(
+            Asset.id == asset_id,
+            Asset.user_id == owner_id,
+            Asset.project_id.is_(None),
+            Asset.persona_id.is_(None),
+            Asset.type == AssetType.PAST_MATERIAL,
+        )
+    )
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    content = asset.extracted_text
+    if content is None and asset.file_url:
+        try:
+            content = (await storage.read(asset.file_url)).decode("utf-8", errors="replace")
+        except Exception:
+            content = ""
+    return _doc_response(asset, content_override=content or "")
+
+
+@router.put("/library/docs/{asset_id}", response_model=LibraryDocResponse)
+async def update_library_doc(
+    asset_id: UUID,
+    body: UpdateLibraryDocRequest,
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+) -> LibraryDocResponse:
+    """Update (replace or append to) an editable personal library Markdown document."""
+    owner_id = UUID(str(current_user.id))
+    asset = await db.scalar(
+        select(Asset)
+        .where(
+            Asset.id == asset_id,
+            Asset.user_id == owner_id,
+            Asset.project_id.is_(None),
+            Asset.persona_id.is_(None),
+            Asset.type == AssetType.PAST_MATERIAL,
+        )
+        .with_for_update()
+    )
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    if body.title is not None:
+        asset.title = body.title.strip()
+
+    existing_content = asset.extracted_text or ""
+    if body.content is not None:
+        if body.mode == "append" and existing_content.strip():
+            addition = body.content.lstrip("\n")
+            next_content = f"{existing_content.rstrip()}\n\n---\n\n{addition}"
+        else:
+            next_content = body.content
+    else:
+        next_content = existing_content
+
+    if len(next_content) > 200_000:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Document exceeds 200,000 character limit")
+
+    meta = dict(asset.meta or {})
+    if body.tags is not None:
+        meta["tags"] = _normalize_doc_tags(body.tags)
+    if body.doc_kind is not None:
+        meta["doc_kind"] = body.doc_kind
+
+    raw_bytes = next_content.encode("utf-8")
+    key = asset.file_url or storage.library_key(owner_id, asset.id, _doc_filename(asset.title or "document"))
+    await storage.save(key, raw_bytes, content_type="text/markdown; charset=utf-8")
+    asset.file_url = key
+    asset.extracted_text = next_content
+    meta["size_bytes"] = len(raw_bytes)
+    meta["updated_at"] = datetime.now(timezone.utc).isoformat()
+    asset.meta = meta
+    asset.processing_status = AssetStatus.COMPLETED
+    asset.processed_at = datetime.now(timezone.utc)
+
+    await db.commit()
+    await db.refresh(asset)
+    return _doc_response(asset)
+
+
+class WatchUrlRequest(BaseModel):
+    url: str = Field(..., min_length=4, max_length=2000)
+    focus_prompt: str | None = Field(default=None, max_length=1000)
+    max_videos: int = Field(default=3, ge=1, le=5)
+    save_to_library: bool = True
+
+
+class WatchUrlResponse(BaseModel):
+    mode: Literal["video", "profile"]
+    platform: str
+    title: str
+    creator: str | None = None
+    source_url: str
+    watched_videos: list[dict]
+    summary_markdown: str
+    tags: list[str]
+    warnings: list[str] = Field(default_factory=list)
+    saved_doc: LibraryDocResponse | None = None
+
+
+@router.post("/library/watch-url", response_model=WatchUrlResponse)
+async def watch_url_and_summarize(
+    body: WatchUrlRequest,
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+) -> WatchUrlResponse:
+    """Watch a Bilibili / Douyin / YouTube / TikTok / X video or creator profile end-to-end
+    with Rookie's multimodal video model and optionally archive the breakdown into Library Docs.
+    """
+    from app.pipeline.video_watch import VideoWatchError, watch_and_summarize_url
+
+    owner_id = UUID(str(current_user.id))
+    try:
+        analysis = await watch_and_summarize_url(
+            body.url,
+            focus_prompt=body.focus_prompt,
+            max_videos=body.max_videos,
+        )
+    except VideoWatchError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"视频观看与拆解失败：{str(exc)[:220]}",
+        ) from exc
+
+    saved_doc: LibraryDocResponse | None = None
+    if body.save_to_library:
+        asset_id = uuid4()
+        now_dt = datetime.now(timezone.utc)
+        tags = _normalize_doc_tags(analysis.tags)
+        raw_bytes = analysis.summary_markdown.encode("utf-8")
+        key = storage.library_key(owner_id, asset_id, _doc_filename(analysis.title))
+        await storage.save(key, raw_bytes, content_type="text/markdown; charset=utf-8")
+        asset = Asset(
+            id=asset_id,
+            user_id=owner_id,
+            project_id=None,
+            persona_id=None,
+            type=AssetType.PAST_MATERIAL,
+            title=analysis.title[:160],
+            file_url=key,
+            extracted_text=analysis.summary_markdown,
+            processing_status=AssetStatus.COMPLETED,
+            processed_at=now_dt,
+            meta={
+                "doc_kind": "intel",
+                "tags": tags,
+                "source_url": analysis.source_url,
+                "watched_mode": analysis.mode,
+                "watched_platform": analysis.platform,
+                "watched_count": len(analysis.watched_videos),
+                "size_bytes": len(raw_bytes),
+                "updated_at": now_dt.isoformat(),
+            },
+        )
+        db.add(asset)
+        await db.commit()
+        await db.refresh(asset)
+        saved_doc = _doc_response(asset)
+
+    return WatchUrlResponse(
+        mode="profile" if analysis.mode == "profile" else "video",
+        platform=analysis.platform,
+        title=analysis.title,
+        creator=analysis.creator,
+        source_url=analysis.source_url,
+        watched_videos=analysis.watched_videos,
+        summary_markdown=analysis.summary_markdown,
+        tags=analysis.tags,
+        warnings=analysis.warnings,
+        saved_doc=saved_doc,
+    )
