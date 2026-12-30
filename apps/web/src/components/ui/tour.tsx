@@ -30,6 +30,7 @@ export interface TourProps {
   steps: TourStep[]
   open: boolean
   onOpenChange: (open: boolean) => void
+  onStepChange?: (index: number, step: TourStep) => void
   onComplete?: () => void
   onSkip?: () => void
   /** Custom primary button label for the final step (defaults to t("tour.done")). */
@@ -42,6 +43,7 @@ export function Tour({
   steps,
   open,
   onOpenChange,
+  onStepChange,
   onComplete,
   onSkip,
   doneLabel,
@@ -82,13 +84,32 @@ export function Tour({
   )
 
   const goNext = React.useCallback(() => {
-    if (index >= stepsRef.current.length - 1) finish("complete")
-    else setIndex((i) => i + 1)
-  }, [index, finish])
+    const list = stepsRef.current
+    if (index >= list.length - 1) {
+      finish("complete")
+      return
+    }
+    const next = index + 1
+    onStepChange?.(next, list[next])
+    setIndex(next)
+  }, [index, finish, onStepChange])
 
   const goPrev = React.useCallback(() => {
-    setIndex((i) => Math.max(0, i - 1))
-  }, [])
+    const list = stepsRef.current
+    if (index <= 0) return
+    const prev = index - 1
+    onStepChange?.(prev, list[prev])
+    setIndex(prev)
+  }, [index, onStepChange])
+
+  // Notify caller on initial open so step-dependent tabs can mount before resolution.
+  const wasOpenRef = React.useRef(false)
+  React.useEffect(() => {
+    if (open && !wasOpenRef.current && stepsRef.current[0]) {
+      onStepChange?.(0, stepsRef.current[0])
+    }
+    wasOpenRef.current = open
+  }, [open, onStepChange])
 
   // Resolve the current step's target; auto-skip steps with no matching
   // element. If nothing is showable, close silently (no complete/skip fired).
@@ -104,6 +125,7 @@ export function Tour({
       return
     }
     if (i !== index) {
+      onStepChange?.(i, list[i])
       setIndex(i)
       return
     }
@@ -113,7 +135,7 @@ export function Tour({
       block: "center",
       behavior: reducedMotion ? "auto" : "smooth",
     })
-  }, [open, index, reducedMotion, onOpenChange])
+  }, [open, index, reducedMotion, onOpenChange, onStepChange])
 
   // Track the highlight rect: scroll, resize, target size changes, and target
   // removal (advance when the element leaves the DOM mid-tour).

@@ -1181,6 +1181,7 @@ export function RhythmXRayStrip({
     () => (
       <div
         data-slot="timeline-lane-story"
+        data-tour="workbench-expanded-frames"
         className="relative h-[48px] min-h-[44px] max-h-[54px] w-full shrink-0 overflow-hidden"
       >
         {data.scenes.length > 0 && duration > 0 ? (
@@ -1266,6 +1267,7 @@ export function RhythmXRayStrip({
       <aside
         aria-label={t("workbench.timeline.mixDockTitle")}
         data-slot="audio-mix-dock"
+        data-tour="workbench-expanded-mix"
         className="hidden w-[126px] shrink-0 flex-col border-l border-subtle pl-2.5 select-none sm:flex"
       >
         <div className="flex h-4.5 shrink-0 items-start justify-center gap-1.5 border-b border-subtle pl-[22px] pt-[1px]">
@@ -1899,6 +1901,7 @@ export function RhythmXRayStrip({
               <div
                 ref={horizonRef}
                 data-slot="bipolar-emotion-horizon"
+                data-tour="workbench-expanded-arc"
                 className="wb-soundscape-well relative min-h-14 w-full flex-1 overflow-hidden rounded-md text-foreground"
               >
                 {/* MonotoneX Emotion Arc + Planned Arc (memoized static SVGs, never re-diffed on hover) */}

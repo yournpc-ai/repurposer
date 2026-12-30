@@ -328,6 +328,7 @@ export function LiveChoreographyLens({
   return (
     <div
       data-slot="live-choreography-lens"
+      data-tour="workbench-expanded-lens"
       className={cn(
         "flex shrink-0 flex-col gap-1.5 border-b border-subtle bg-inset px-3.5 py-2.5",
         className,
@@ -426,6 +427,9 @@ export interface VisualBeatSheetPanelProps {
     previewSpan?: { start: number; end: number } | null,
   ) => void
   onCollapse?: () => void
+  /** Optional controlled right-panel view (`beats` | `blueprint`) so guided tours can switch tabs cleanly. */
+  activeView?: "beats" | "blueprint"
+  onActiveViewChange?: (view: "beats" | "blueprint") => void
   className?: string
 }
 
@@ -443,14 +447,22 @@ export function VisualBeatSheetPanel({
   onHoverSpanChange,
   onOpenAnnotation,
   onCollapse,
+  activeView,
+  onActiveViewChange,
   className,
 }: VisualBeatSheetPanelProps) {
   const { t } = useTranslation()
-  const [rightView, setRightView] = useState<"beats" | "blueprint">("beats")
+  const [internalView, setInternalView] = useState<"beats" | "blueprint">("beats")
+  const rightView = activeView ?? internalView
+  const setRightView = (next: "beats" | "blueprint") => {
+    setInternalView(next)
+    onActiveViewChange?.(next)
+  }
 
   return (
     <div
       data-slot="visual-beat-sheet"
+      data-tour={rightView === "blueprint" ? "workbench-expanded-blueprint" : "workbench-expanded-beats"}
       className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background", className)}
     >
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-subtle px-3.5">

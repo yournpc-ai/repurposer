@@ -174,18 +174,53 @@ const ANNOTATE_TOUR_STEPS: TourStepDef[] = [
 ]
 const EXPANDED_TOUR_STEPS: TourStepDef[] = [
   {
-    target: '[data-tour="workbench-expanded-script"]',
-    titleKey: "workbench.tour.expandedTitle",
-    descKey: "workbench.tour.expandedDesc",
-    side: "right",
+    target: '[data-tour="workbench-expanded-lens"]',
+    titleKey: "workbench.tour.expandedLensTitle",
+    descKey: "workbench.tour.expandedLensDesc",
+    side: "left",
     align: "start",
   },
   {
-    target: '[data-tour="workbench-expanded-rhythm"]',
+    target: '[data-tour="workbench-expanded-script"]',
+    titleKey: "workbench.tour.expandedTitle",
+    descKey: "workbench.tour.expandedDesc",
+    side: "left",
+    align: "center",
+  },
+  {
+    target: '[data-tour="workbench-expanded-beats"]',
+    titleKey: "workbench.tour.expandedBeatsTitle",
+    descKey: "workbench.tour.expandedBeatsDesc",
+    side: "left",
+    align: "center",
+  },
+  {
+    target: '[data-tour="workbench-expanded-blueprint"]',
+    titleKey: "workbench.tour.expandedBlueprintTitle",
+    descKey: "workbench.tour.expandedBlueprintDesc",
+    side: "left",
+    align: "start",
+  },
+  {
+    target: '[data-tour="workbench-expanded-arc"]',
     titleKey: "workbench.tour.expandedRhythmTitle",
     descKey: "workbench.tour.expandedRhythmDesc",
     side: "top",
     align: "center",
+  },
+  {
+    target: '[data-tour="workbench-expanded-frames"]',
+    titleKey: "workbench.tour.expandedFramesTitle",
+    descKey: "workbench.tour.expandedFramesDesc",
+    side: "top",
+    align: "center",
+  },
+  {
+    target: '[data-tour="workbench-expanded-mix"]',
+    titleKey: "workbench.tour.expandedMixTitle",
+    descKey: "workbench.tour.expandedMixDesc",
+    side: "left",
+    align: "end",
   },
 ]
 const ANNOTATE_TOUR_VERSION = tourVersionOf(ANNOTATE_TOUR_STEPS, enLocale.workbench.tour)
@@ -1167,6 +1202,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
   const [hoveredScriptSpan, setHoveredScriptSpan] =
     useState<{ start: number; end: number } | null>(null)
   const [hoveredHorizonSeconds, setHoveredHorizonSeconds] = useState<number | null>(null)
+  const [expandedRightView, setExpandedRightView] = useState<"script" | "blueprint">("script")
+  const prevRightViewBeforeTourRef = useRef<"script" | "blueprint" | null>(null)
   const [visualBeatsOpen, setVisualBeatsOpen] = useState(true)
   const [pendingTimelineNote, setPendingTimelineNote] =
     useState<TimelinePendingAnnotation | null>(null)
@@ -1191,6 +1228,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     setSelectedTimelineRange(null)
     setHoveredScriptSpan(null)
     setHoveredHorizonSeconds(null)
+    setExpandedRightView("script")
     setVisualBeatsOpen(true)
     setPendingTimelineNote(null)
     setPreviewingRange(false)
@@ -1697,18 +1735,46 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     onCiteRange: handleCiteRange,
   }
 
+  const finishExpandedTour = useCallback(() => {
+    markExpandedTourSeen()
+    if (prevRightViewBeforeTourRef.current !== null) {
+      setExpandedRightView(prevRightViewBeforeTourRef.current)
+      prevRightViewBeforeTourRef.current = null
+    }
+  }, [markExpandedTourSeen])
+
+  const handleExpandedTourStepChange = useCallback((_index: number, step: TourStep) => {
+    if (prevRightViewBeforeTourRef.current === null) {
+      prevRightViewBeforeTourRef.current = expandedRightView
+    }
+    if (step.target === '[data-tour="workbench-expanded-blueprint"]') {
+      setExpandedRightView("blueprint")
+    } else if (
+      step.target === '[data-tour="workbench-expanded-lens"]' ||
+      step.target === '[data-tour="workbench-expanded-script"]' ||
+      step.target === '[data-tour="workbench-expanded-beats"]'
+    ) {
+      setExpandedRightView("script")
+    }
+  }, [expandedRightView])
+
   const expandedTourSteps = useMemo<TourStep[]>(
     () =>
-      EXPANDED_TOUR_STEPS.filter(
-        (s) => s.target !== '[data-tour="workbench-expanded-script"]' || showScriptColumn,
-      ).map((s) => ({
+      EXPANDED_TOUR_STEPS.filter((s) => {
+        if (s.target === '[data-tour="workbench-expanded-script"]') return showScriptColumn
+        if (s.target === '[data-tour="workbench-expanded-beats"]') return !showScriptColumn && showRightColumn
+        if (s.target === '[data-tour="workbench-expanded-blueprint"]') return !isMobile && showRightColumn
+        if (s.target === '[data-tour="workbench-expanded-mix"]') return !isMobile
+        if (s.target === '[data-tour="workbench-expanded-lens"]') return !isMobile && showRightColumn
+        return true
+      }).map((s) => ({
         target: s.target,
         title: t(s.titleKey),
         description: t(s.descKey),
-        side: !isMobile && s.target === '[data-tour="workbench-expanded-script"]' ? "left" : "top",
+        side: isMobile ? "top" : s.side,
         align: s.align,
       })),
-    [t, isMobile, showScriptColumn],
+    [t, isMobile, showScriptColumn, showRightColumn],
   )
 
   const monitorPad = 24
@@ -2097,6 +2163,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                     pins={directorPins}
                     focusedPinKey={focusedPinKey}
                     onFocusPin={handleFocusPin}
+                    activeView={expandedRightView}
+                    onActiveViewChange={setExpandedRightView}
                     tourId="workbench-expanded-script"
                   />
                 ) : (
@@ -2109,6 +2177,8 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                     onPause={timelinePause}
                     onHoverSpanChange={setHoveredScriptSpan}
                     onOpenAnnotation={handleOpenTimelineAnnotation}
+                    activeView={expandedRightView === "blueprint" ? "blueprint" : "beats"}
+                    onActiveViewChange={(v) => setExpandedRightView(v === "blueprint" ? "blueprint" : "script")}
                     onCollapse={() => setVisualBeatsOpen(false)}
                   />
                 )}
@@ -2262,9 +2332,10 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
         steps={expandedTourSteps}
         open={expandedTourOpen && tourAllowed && timelineExpanded}
         onOpenChange={setExpandedTourOpen}
+        onStepChange={handleExpandedTourStepChange}
         doneLabel={t("workbench.tour.gotIt")}
-        onComplete={markExpandedTourSeen}
-        onSkip={markExpandedTourSeen}
+        onComplete={finishExpandedTour}
+        onSkip={finishExpandedTour}
       />
     </div>
   )

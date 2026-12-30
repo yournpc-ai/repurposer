@@ -1123,14 +1123,27 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
 
       expect(window.localStorage.getItem("repurposer-workbench-annotate-tour")).toBeTruthy()
 
-      // Expanding the script & rhythm details for the first time triggers Expanded 2-step Tour.
+      // Expanding the script & rhythm details for the first time triggers the upgraded 6-step Expanded Tour
+      // (Live Lens -> Script & cue dots -> Blueprint auto-switch -> Emotion Arc -> Filmstrip -> Mix Dock).
       fireEvent.click(screen.getByRole("button", { name: "workbench.timeline.expand" }))
       expect(
-        await screen.findByText("workbench.tour.expandedTitle", undefined, { timeout: 2500 }),
+        await screen.findByText("workbench.tour.expandedLensTitle", undefined, { timeout: 2500 }),
       ).toBeTruthy()
       fireEvent.click(screen.getByRole("button", { name: "tour.next" }))
 
+      expect(await screen.findByText("workbench.tour.expandedTitle")).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "tour.next" }))
+
+      expect(await screen.findByText("workbench.tour.expandedBlueprintTitle")).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "tour.next" }))
+
       expect(await screen.findByText("workbench.tour.expandedRhythmTitle")).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "tour.next" }))
+
+      expect(await screen.findByText("workbench.tour.expandedFramesTitle")).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "tour.next" }))
+
+      expect(await screen.findByText("workbench.tour.expandedMixTitle")).toBeTruthy()
       fireEvent.click(screen.getByRole("button", { name: "workbench.tour.gotIt" }))
       expect(window.localStorage.getItem("repurposer-workbench-expanded-tour")).toBeTruthy()
     } finally {

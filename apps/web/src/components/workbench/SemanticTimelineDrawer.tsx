@@ -211,6 +211,9 @@ export interface HumanScriptPanelProps {
   onHoverSpanChange?: (span: { start: number; end: number } | null) => void
   /** Optional close button shown on portrait desktop console header. */
   onClose?: () => void
+  /** Optional controlled right-panel view (`script` | `blueprint`) so guided tours can showcase Blueprint live. */
+  activeView?: "script" | "blueprint"
+  onActiveViewChange?: (view: "script" | "blueprint") => void
   className?: string
 }
 
@@ -239,6 +242,8 @@ export function HumanScriptPanel({
   onFocusPin,
   onHoverSpanChange,
   onClose,
+  activeView,
+  onActiveViewChange,
   className,
 }: HumanScriptPanelProps) {
   const { t } = useTranslation()
@@ -248,7 +253,12 @@ export function HumanScriptPanel({
   const scrollViewportRef = useRef<HTMLDivElement>(null)
   const flowRef = useRef<HTMLDivElement>(null)
   const wordElsRef = useRef<Map<number, HTMLButtonElement>>(new Map())
-  const [rightView, setRightView] = useState<"script" | "blueprint">("script")
+  const [internalRightView, setInternalRightView] = useState<"script" | "blueprint">("script")
+  const rightView = activeView ?? internalRightView
+  const setRightView = (next: "script" | "blueprint") => {
+    setInternalRightView(next)
+    onActiveViewChange?.(next)
+  }
   const [userScrolledAway, setUserScrolledAway] = useState(false)
   const [phraseSelectMode, setPhraseSelectMode] = useState(false)
   const [wordRangeAnchor, setWordRangeAnchor] = useState<number | null>(null)
@@ -594,7 +604,7 @@ export function HumanScriptPanel({
   return (
     <div
       data-slot="human-script-panel"
-      data-tour={tourId}
+      data-tour={rightView === "blueprint" ? "workbench-expanded-blueprint" : undefined}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background",
         embedded && "border-t border-subtle",
@@ -708,11 +718,14 @@ export function HumanScriptPanel({
 
           {/* Unified Opus Clip–style continuous transcript canvas (no scene splits; every word is a zero-reflow tab) */}
           {loading ? (
-            <div className="flex flex-1 items-center justify-center py-6">
+            <div data-tour={tourId} className="flex flex-1 items-center justify-center py-6">
               <Spinner size={16} label={t("common.loading")} />
             </div>
           ) : !data.hasTranscript ? (
-            <div className="flex flex-1 items-center justify-center px-5 py-8 text-center text-xs text-muted-foreground">
+            <div
+              data-tour={tourId}
+              className="flex flex-1 items-center justify-center px-5 py-8 text-center text-xs text-muted-foreground"
+            >
               {t("workbench.timeline.emptyTranscript")}
             </div>
           ) : (
@@ -737,6 +750,7 @@ export function HumanScriptPanel({
               else wordDragRef.current = null
             }}
             data-slot="script-continuous-canvas"
+            data-tour={tourId}
             className={cn(
               "wb-script-scroll min-h-0 flex-1 overflow-y-auto thin-scroll",
               embedded ? "px-3.5 pt-2 pb-5" : "px-4 pt-2 pb-6",
