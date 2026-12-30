@@ -596,6 +596,10 @@
           </svg>
         </button>
 
+        <button type="button" class="options-btn" id="btn-screenshot" style="background: rgba(255,255,255,0.12); color: #fff; font-weight: 500;">
+          <span data-i18n="screenshotButton">圆角截图</span>
+        </button>
+
         <button type="button" class="record-btn" id="btn-record">
           <span data-i18n="recordButton">录制</span>
           <span class="record-timer-chip" id="record-timer-chip" style="display: none">
@@ -630,6 +634,7 @@
         const btnRegion = document.getElementById("btn-region")
         const btnSnapRookie = document.getElementById("btn-snap-rookie")
         const btnClose = document.getElementById("btn-close")
+        const btnScreenshot = document.getElementById("btn-screenshot")
         const btnRecord = document.getElementById("btn-record")
         const recordTimerChip = document.getElementById("record-timer-chip")
         const recordTimerText = document.getElementById("record-timer-text")
@@ -654,6 +659,7 @@
             tipRegion: "录制选定区域",
             tipSnapRookie: "框选 Rookie 窗口",
             optionsLabel: "选项",
+            screenshotButton: "圆角截图",
             recordButton: "录制",
             countdownCancel: "按 Esc 取消",
             selectionAria: "录屏区域",
@@ -679,6 +685,7 @@
             tipRegion: "Record selected region",
             tipSnapRookie: "Snap to Rookie window",
             optionsLabel: "Options",
+            screenshotButton: "Rounded Shot",
             recordButton: "Record",
             countdownCancel: "Press Esc to cancel",
             selectionAria: "Recording area",
@@ -857,6 +864,18 @@
           }
         }
 
+        function captureRoundedScreenshot() {
+          if (countingDown) return
+          setOptionsOpen(false)
+          if (api && typeof api.captureScreenshot === "function") {
+            void api.captureScreenshot({
+              target: mode === "fullscreen" ? "fullscreen" : "region",
+              localRect: mode === "region" ? clampRect(rect) : null,
+              rounded: true,
+            })
+          }
+        }
+
         function cancelOverlay() {
           if (api) void api.cancel()
         }
@@ -938,6 +957,7 @@
         // Toolbar buttons
         btnClose.addEventListener("click", cancelOverlay)
         countdownCancelBtn.addEventListener("click", cancelOverlay)
+        btnScreenshot.addEventListener("click", captureRoundedScreenshot)
         btnRecord.addEventListener("click", startRecording)
 
         btnFullscreen.addEventListener("click", () => {

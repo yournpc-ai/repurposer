@@ -9,7 +9,6 @@ import {
   useOptionalStudioSidePanel,
 } from "@/components/StudioSidePanelContext"
 import { Button } from "@/components/ui/button-clean"
-import { Checkbox } from "@/components/ui/checkbox-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import {
@@ -30,8 +29,8 @@ import {
   ExternalLink,
   Film,
   FolderOpen,
-  Globe,
   Image,
+  Play,
   Plus,
   Save,
   SlidersHorizontal,
@@ -65,7 +64,11 @@ import {
 } from "@/lib/opsTypes"
 import { PlatformIcon, PlatformTile } from "@/components/publish/PlatformIcon"
 import { PlatformPhonePreview } from "@/components/ops/PlatformPhonePreview"
-import { MultiPlatformExportModal } from "@/components/assets/WatchAndVariantModals"
+import {
+  exportPlatformVariants,
+  type VariantAdaptMode,
+  type VariantPlatformId,
+} from "@/lib/libraryDocs"
 import type { SafeZonePreviewPlatform } from "@/lib/platformSafeZones"
 import { cn } from "@/lib/utils"
 
@@ -104,8 +107,36 @@ interface PrefillRunTrace {
   updatedAt: string
 }
 
-type StatusBucket = "all" | "needs_you" | "queue" | "published"
 type RightPaneMode = "inspector" | "composer"
+type InlineVariantMode = "source" | "subtle_dedup" | "reframe_pad" | "reframe_crop"
+
+function toVariantPlatformId(
+  platform: SocialPlatformId,
+  stagedAspect: string | null,
+): VariantPlatformId {
+  if (platform === "instagram") return "instagram_reels"
+  if (platform === "youtube") {
+    return stagedAspect === "9:16" ? "youtube_shorts" : "youtube"
+  }
+  return platform
+}
+
+function defaultTargetAspectForPlatform(
+  platform: VariantPlatformId,
+  mode: VariantAdaptMode,
+): "source" | "9:16" | "16:9" | "3:4" {
+  if (mode === "subtle_dedup" || mode === "exact") return "source"
+  switch (platform) {
+    case "youtube":
+    case "bilibili":
+    case "x":
+      return "16:9"
+    case "xiaohongshu":
+      return "3:4"
+    default:
+      return "9:16"
+  }
+}
 
 interface GuardrailViolation {
   id: string
@@ -154,6 +185,47 @@ const PLATFORM_CAPS: Record<SocialPlatformId, { titleMax: number; bodyMax: numbe
 }
 
 const DEFAULT_HYPE_WORDS = ["100%", "绝对第一", "全网最强", "必火", "guaranteed", "best ever"]
+
+const UUID_LIKE_RE =
+  /^[\da-f]{8}[\s-][\da-f]{1,4}(?:[\s-][\da-f]{1,4})*(?:[\s-][\da-f]{1,12})?(?:\.[a-z0-9]{2,5})?(?:\.{3}|…)?$/i
+
+function isUuidLikeText(raw: string | null | undefined): boolean {
+  const s = (raw ?? "").trim()
+  return Boolean(s) && UUID_LIKE_RE.test(s)
+}
+
+function cleanDisplayTitle(
+  rawTitle: string | null | undefined,
+  fallbackTitle: string,
+): string {
+  const trimmed = (rawTitle ?? "").trim()
+  if (!trimmed || isUuidLikeText(trimmed)) return fallbackTitle
+  return trimmed
+}
+
+function cleanDisplaySnippet(rawBody: string | null | undefined): string {
+  const compact = (rawBody ?? "").replace(/\s+/g, " ").trim()
+  if (!compact) return ""
+  return compact
+    .replace(
+      /[\da-f]{8}[\s-][\da-f]{4}(?:[\s-][\da-f]{1,12})*(?:\.{3}|…)?/gi,
+      "",
+    )
+    .replace(/^[\s—·|,，。:：-]+/, "")
+    .replace(/\s*[—·|]\s*(?=[—·|]|$)/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+}
+
+interface RecentCloudExportCard {
+  id: string
+  projectId: string
+  projectTitle: string | null
+  title: string
+  posterUrl: string | null
+  durationSeconds: number | null
+  parentOutputId: string | null
+}
 
 function statusBadgeTone(status: DesktopPublicationStatus): BadgeTone {
   switch (status) {
@@ -276,25 +348,90 @@ export function PublishHubSection({
   const navigate = useNavigate()
   const sidePanel = useOptionalStudioSidePanel()
 
-  const [statusBucket, setStatusBucket] = useState<StatusBucket>("all")
   const [rightMode, setRightMode] = useState<RightPaneMode>(() =>
     initialProjectId || publications.length === 0 ? "composer" : "inspector",
   )
+  const userToggledModeRef = useRef(Boolean(initialProjectId))
   const [selectedPubId, setSelectedPubId] = useState<string | null>(
     () => publications[0]?.id ?? null,
   )
   const [runTraces, setRunTraces] = useState<Record<string, PrefillRunTrace>>({})
+  const [recentExports, setRecentExports] = useState<RecentCloudExportCard[]>([])
+
+  // When async SQLite publications hydrate after mount, auto-focus the inspector so the
+  // existing publish packs and an empty composer form never fight for attention on first load.
+  useEffect(() => {
+    if (
+      publications.length > 0 &&
+      !initialProjectId &&
+      !userToggledModeRef.current &&
+      rightMode === "composer"
+    ) {
+      setRightMode("inspector")
+      setSelectedPubId((prev) => prev ?? publications[0]!.id)
+    }
+  }, [initialProjectId, publications, rightMode])
+
+  useEffect(() => {
+    let active = true
+    void Promise.resolve(
+      apiFetch("/api/v1/assets/library?category=exports&page=1&page_size=12", {
+        toast: false,
+      }),
+    )
+      .then(async (res) => {
+        if (!active || !res || !res.ok) return
+        const data = (await res.json()) as {
+          exports?: Array<{
+            id?: string
+            project_id?: string
+            project_title?: string | null
+            title?: string
+            poster_url?: string | null
+            duration_seconds?: number | null
+            parent_output_id?: string | null
+          }>
+        }
+        const rows = Array.isArray(data.exports) ? data.exports : []
+        const masters = rows
+          .filter(
+            (r): r is NonNullable<typeof r> & { id: string; project_id: string } =>
+              Boolean(r?.id && r?.project_id && !r.parent_output_id),
+          )
+          .slice(0, 6)
+          .map((r) => ({
+            id: r.id,
+            projectId: r.project_id,
+            projectTitle: r.project_title ?? null,
+            title: cleanDisplayTitle(r.title, r.project_title || t("ops.publish.untitledVideo")),
+            posterUrl: r.poster_url ?? null,
+            durationSeconds:
+              typeof r.duration_seconds === "number" ? r.duration_seconds : null,
+            parentOutputId: r.parent_output_id ?? null,
+          }))
+        if (active) setRecentExports(masters)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [t])
 
   // Composer state
   const [recentProjects, setRecentProjects] = useState<Array<{ id: string; title: string }>>([])
   const [selectedProjectId, setSelectedProjectId] = useState<string>(initialProjectId ?? "")
   const [projectOutputs, setProjectOutputs] = useState<DesktopProjectOutputSummary[]>([])
   const [selectedOutputId, setSelectedOutputId] = useState<string>(initialOutputId ?? "")
-  const [variantModalOpen, setVariantModalOpen] = useState(false)
+  const [playbackUrlByOutputId, setPlaybackUrlByOutputId] = useState<Record<string, string>>({})
+  const [variantMode, setVariantMode] = useState<InlineVariantMode>("source")
+  const [exportingVariants, setExportingVariants] = useState(false)
   const [stagingCloud, setStagingCloud] = useState(false)
   const [stagedAspect, setStagedAspect] = useState<string | null>(null)
   const [composerPreviewPlatform, setComposerPreviewPlatform] =
     useState<SafeZonePreviewPlatform>("tiktok")
+  const [showComposerPreview, setShowComposerPreview] = useState(false)
+  const [showSourcePicker, setShowSourcePicker] = useState(false)
+  const [showDevicePreview, setShowDevicePreview] = useState(false)
   const [showOptionalDetails, setShowOptionalDetails] = useState(false)
   const [sourceTitle, setSourceTitle] = useState("")
   const [sourceSummary, setSourceSummary] = useState("")
@@ -447,28 +584,8 @@ export function PublishHubSection({
     [runTraces],
   )
 
-  const bucketCounts = useMemo(() => {
-    let needsYou = 0
-    let queue = 0
-    let published = 0
-    for (const pub of publications) {
-      if (isPubNeedsYou(pub)) needsYou += 1
-      else if (pub.status === "published") published += 1
-      else queue += 1
-    }
-    return { all: publications.length, needsYou, queue, published }
-  }, [isPubNeedsYou, publications])
-
   const filteredPublications = useMemo(() => {
     return publications.filter((pub) => {
-      if (statusBucket === "needs_you" && !isPubNeedsYou(pub)) return false
-      if (statusBucket === "published" && pub.status !== "published") return false
-      if (
-        statusBucket === "queue" &&
-        (pub.status === "published" || isPubNeedsYou(pub))
-      ) {
-        return false
-      }
       if (
         selectedPlatformFilters.length > 0 &&
         !selectedPlatformFilters.includes(pub.platform)
@@ -483,13 +600,7 @@ export function PublishHubSection({
       }
       return true
     })
-  }, [
-    isPubNeedsYou,
-    publications,
-    selectedPlatformFilters,
-    selectedStatusFilters,
-    statusBucket,
-  ])
+  }, [publications, selectedPlatformFilters, selectedStatusFilters])
 
   // Group publications into Single-Video Release Packs!
   const releasePacks = useMemo<ReleasePackGroup[]>(() => {
@@ -516,12 +627,26 @@ export function PublishHubSection({
         else if (isPubNeedsYou(item)) needsYouCount += 1
         else readyCount += 1
       }
+      const matchedExport = lead.outputId
+        ? recentExports.find((e) => e.id === lead.outputId)
+        : null
+      const matchedProject = lead.projectId
+        ? recentProjects.find((p) => p.id === lead.projectId)
+        : null
+      const rawBasename = fileBasename(lead.localVideoPath)
+      const safeFileLabel =
+        rawBasename && !isUuidLikeText(rawBasename) ? rawBasename : null
+      const fallbackTitle =
+        matchedExport?.title ||
+        matchedProject?.title ||
+        safeFileLabel ||
+        t("ops.publish.untitledVideo")
       out.push({
         groupKey,
         batchId: lead.batchId,
         projectId: lead.projectId,
         outputId: lead.outputId,
-        primaryTitle: lead.title || fileBasename(lead.localVideoPath) || t("common.untitled"),
+        primaryTitle: cleanDisplayTitle(lead.title, fallbackTitle),
         localVideoPath: items.find((i) => i.localVideoPath)?.localVideoPath ?? null,
         coverPath: items.find((i) => i.coverPath)?.coverPath ?? null,
         items,
@@ -531,7 +656,7 @@ export function PublishHubSection({
       })
     }
     return out
-  }, [filteredPublications, isPubNeedsYou, t])
+  }, [filteredPublications, isPubNeedsYou, recentExports, recentProjects, t])
 
   const [foldedGroups, setFoldedGroups] = useState<Record<string, boolean>>({})
 
@@ -546,6 +671,33 @@ export function PublishHubSection({
     }
     return filteredPublications[0] ?? null
   }, [filteredPublications, selectedPubId])
+
+  const fetchedPlaybackIdsRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    const ids = [selectedOutputId, selectedPub?.outputId].filter(
+      (id): id is string => Boolean(id) && !fetchedPlaybackIdsRef.current.has(id!),
+    )
+    if (ids.length === 0) return
+    let active = true
+    for (const id of ids) {
+      fetchedPlaybackIdsRef.current.add(id)
+      void Promise.resolve(apiFetch(`/api/v1/outputs/${id}/playback`, { toast: false }))
+        .then(async (res) => {
+          if (!active || !res || !res.ok) return
+          const data = (await res.json()) as { url?: string | null }
+          const resolved = typeof data?.url === "string" ? data.url.trim() : ""
+          if (!active || !resolved) return
+          setPlaybackUrlByOutputId((prev) =>
+            prev[id] === resolved ? prev : { ...prev, [id]: resolved },
+          )
+        })
+        .catch(() => {})
+    }
+    return () => {
+      active = false
+    }
+  }, [selectedOutputId, selectedPub?.outputId])
 
   useEffect(() => {
     if (!selectedPub) {
@@ -596,6 +748,7 @@ export function PublishHubSection({
       if (!picked) return
       if (kind === "video") {
         setLocalVideoPath(picked)
+        setShowSourcePicker(false)
         if (!sourceTitle.trim()) {
           const inferredTitle = fileBasename(picked)
             .replace(/\.[^.]+$/, "")
@@ -613,9 +766,10 @@ export function PublishHubSection({
     }
   }
 
-  const handleSelectProject = async (projectId: string) => {
+  const handleSelectProject = async (projectId: string, preferredOutputId?: string) => {
     setSelectedProjectId(projectId)
-    setSelectedOutputId("")
+    setSelectedOutputId(preferredOutputId ?? "")
+    setShowSourcePicker(false)
     setProjectOutputs([])
     const found = recentProjects.find((p) => p.id === projectId)
     if (found) setSourceTitle(found.title)
@@ -623,17 +777,24 @@ export function PublishHubSection({
       try {
         const list = await ops.listProjectOutputs(projectId)
         setProjectOutputs(list)
-        if (list[0]) {
-          await applyStagedCloudOutput(projectId, list[0].id)
+        const targetId =
+          (preferredOutputId && list.some((o) => o.id === preferredOutputId)
+            ? preferredOutputId
+            : list[0]?.id) ?? preferredOutputId
+        if (targetId) {
+          await applyStagedCloudOutput(projectId, targetId)
         }
       } catch {
         // fallback to title only when offline
       }
+    } else if (preferredOutputId) {
+      await applyStagedCloudOutput(projectId, preferredOutputId)
     }
   }
 
   const handleSelectOutput = async (outputId: string) => {
     setSelectedOutputId(outputId)
+    setShowSourcePicker(false)
     if (selectedProjectId) {
       await applyStagedCloudOutput(selectedProjectId, outputId)
     }
@@ -831,6 +992,66 @@ export function PublishHubSection({
     [t],
   )
 
+  const syncCopiesToCloudOutput = useCallback(
+    (
+      outputId: string | null | undefined,
+      entries: Array<{
+        platform: SocialPlatformId
+        title: string
+        body: string
+        tags: string[]
+        aiLabeled: boolean
+      }>,
+    ) => {
+      if (!outputId || entries.length === 0) return
+      const copies: Record<
+        string,
+        { title: string; body: string; tags: string[]; ai_labeled: boolean }
+      > = {}
+      for (const item of entries) {
+        copies[item.platform] = {
+          title: item.title.trim(),
+          body: item.body.trim(),
+          tags: item.tags.map(normalizeTag).filter(Boolean),
+          ai_labeled: Boolean(item.aiLabeled),
+        }
+      }
+      void Promise.resolve(
+        apiFetch(`/api/v1/outputs/${outputId}/platform-copies`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ copies }),
+          toast: false,
+        }),
+      ).catch(() => {})
+    },
+    [],
+  )
+
+  const triggerInlineVariantExport = useCallback(
+    async (outputId: string, platforms: SocialPlatformId[], mode: InlineVariantMode) => {
+      if (mode === "source" || platforms.length === 0) return
+      setExportingVariants(true)
+      try {
+        const targets = platforms.map((pid) => {
+          const vpid = toVariantPlatformId(pid, stagedAspect)
+          return {
+            platform: vpid,
+            mode,
+            target_aspect: defaultTargetAspectForPlatform(vpid, mode),
+          }
+        })
+        const res = await exportPlatformVariants(outputId, targets)
+        toast.success(t("assetsPage.variants.doneToast", { count: res.variants.length }))
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t("assetsPage.variants.failed"))
+      } finally {
+        setExportingVariants(false)
+      }
+    },
+    [stagedAspect, t],
+  )
+
   const handleSaveBatch = async () => {
     if (draftCopies.length === 0) {
       toast.error(t("ops.publish.copiesRequired"))
@@ -838,20 +1059,29 @@ export function PublishHubSection({
     }
     setSavingBatch(true)
     try {
+      const normalizedCopies = draftCopies.map((c) => ({
+        platform: c.platform,
+        title: c.title.trim(),
+        body: c.body.trim(),
+        tags: c.tags.map(normalizeTag).filter(Boolean),
+        aiLabeled: c.aiLabeled,
+      }))
       const saved = await ops.createPublishBatch({
         profileId: activeProfileId,
         projectId: selectedProjectId || null,
         outputId: selectedOutputId || null,
         localVideoPath,
         coverPath,
-        copies: draftCopies.map((c) => ({
-          platform: c.platform,
-          title: c.title.trim(),
-          body: c.body.trim(),
-          tags: c.tags.map(normalizeTag).filter(Boolean),
-          aiLabeled: c.aiLabeled,
-        })),
+        copies: normalizedCopies,
       })
+      syncCopiesToCloudOutput(selectedOutputId, normalizedCopies)
+      if (selectedOutputId && variantMode !== "source") {
+        void triggerInlineVariantExport(
+          selectedOutputId,
+          normalizedCopies.map((c) => c.platform),
+          variantMode,
+        )
+      }
       toast.success(t("ops.publish.batchSaved", { count: saved.length }))
       setDraftCopies([])
       if (saved[0]) {
@@ -881,22 +1111,25 @@ export function PublishHubSection({
 
     setSavingPrefillPlatform(draft.platform)
     try {
+      const singleCopy = {
+        platform: draft.platform,
+        title: draft.title.trim(),
+        body: draft.body.trim(),
+        tags: draft.tags.map(normalizeTag).filter(Boolean),
+        aiLabeled: draft.aiLabeled,
+      }
       const saved = await ops.createPublishBatch({
         profileId: activeProfileId,
         projectId: selectedProjectId || null,
         outputId: selectedOutputId || null,
         localVideoPath,
         coverPath,
-        copies: [
-          {
-            platform: draft.platform,
-            title: draft.title.trim(),
-            body: draft.body.trim(),
-            tags: draft.tags.map(normalizeTag).filter(Boolean),
-            aiLabeled: draft.aiLabeled,
-          },
-        ],
+        copies: [singleCopy],
       })
+      syncCopiesToCloudOutput(selectedOutputId, [singleCopy])
+      if (selectedOutputId && variantMode !== "source") {
+        void triggerInlineVariantExport(selectedOutputId, [singleCopy.platform], variantMode)
+      }
       const created = saved[0]
       if (created) {
         const res = await ops.launchPublishPrefill(created.id)
@@ -915,12 +1148,20 @@ export function PublishHubSection({
     if (!selectedPub) return false
     setSavingInspector(true)
     try {
-      await ops.updatePublication(selectedPub.id, {
+      const updatedCopy = {
+        platform: selectedPub.platform,
         title: inspTitle.trim(),
         body: inspBody.trim(),
         tags: inspTags.map(normalizeTag).filter(Boolean),
         aiLabeled: inspAiLabeled,
+      }
+      await ops.updatePublication(selectedPub.id, {
+        title: updatedCopy.title,
+        body: updatedCopy.body,
+        tags: updatedCopy.tags,
+        aiLabeled: updatedCopy.aiLabeled,
       })
+      syncCopiesToCloudOutput(selectedPub.outputId, [updatedCopy])
       toast.success(t("ops.publish.editsSaved"))
       await onChanged()
       return true
@@ -1205,12 +1446,9 @@ export function PublishHubSection({
   const activeTrace = selectedPub ? runTraces[selectedPub.id] : undefined
   const showIntervention =
     Boolean(selectedPub) &&
-    (Boolean(activeTrace) ||
-      selectedPub?.status === "awaiting_user" ||
-      selectedPub?.status === "failed")
+    (Boolean(activeTrace) || selectedPub?.status === "failed")
   const effectiveBlockerKind: PrefillBlockerKind | null = showIntervention
-    ? (activeTrace?.kind ??
-      (selectedPub?.status === "failed" ? "error" : "awaiting_publish"))
+    ? (activeTrace?.kind ?? "error")
     : null
   const isDangerIntervention =
     effectiveBlockerKind === "captcha" || effectiveBlockerKind === "error"
@@ -1270,74 +1508,96 @@ export function PublishHubSection({
       </div>
     ) : null
 
+  const newPackButton = (
+    <Button
+      variant={effectiveRightMode === "composer" ? "secondary" : "primary"}
+      size="sm"
+      icon={<Plus className="size-3.5" />}
+      onClick={() => {
+        userToggledModeRef.current = true
+        setRightMode("composer")
+        sidePanel?.setIsOpen(true)
+      }}
+    >
+      {t("ops.publish.newPackButton")}
+    </Button>
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
       {/* Center Column — Flat AffectUI agent-tasks Foldable Grouped Tree (Zero Cards) */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-subtle px-5 py-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <SegmentedControl<StatusBucket>
-              size="sm"
-              variant="buttons"
-              value={statusBucket}
-              onChange={setStatusBucket}
-              options={[
-                {
-                  value: "all",
-                  label: t("ops.v2.filterAll"),
-                  count: bucketCounts.all > 0 ? bucketCounts.all : undefined,
-                },
-                {
-                  value: "needs_you",
-                  label: t("ops.publish.colNeedsYou"),
-                  count: bucketCounts.needsYou > 0 ? bucketCounts.needsYou : undefined,
-                },
-                {
-                  value: "queue",
-                  label: t("ops.publish.colQueue"),
-                  count: bucketCounts.queue > 0 ? bucketCounts.queue : undefined,
-                },
-                {
-                  value: "published",
-                  label: t("ops.publish.colPublished"),
-                  count: bucketCounts.published > 0 ? bucketCounts.published : undefined,
-                },
-              ]}
-            />
-
-            <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border-subtle" />
-
-            <div className="relative">
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<SlidersHorizontal className="size-3.5" />}
-                onClick={() => setFilterOpen((open) => !open)}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <span>{t("ops.publish.filterButton")}</span>
-                  {activeFilterCount > 0 ? (
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {activeFilterCount}
-                    </span>
-                  ) : null}
-                </span>
-              </Button>
-              <Popover
-                unstyled
-                open={filterOpen}
-                onClose={() => setFilterOpen(false)}
-                align="start"
-              >
-                <FilterMenu
-                  groups={filterGroups}
-                  value={filterValue}
-                  onChange={setFilterValue}
-                  title={t("ops.publish.filterButton")}
-                  hints={false}
-                />
-              </Popover>
+        {/* Quick-launch strip: recent cloud master exports with crisp 16:9 cover thumbnails */}
+        {recentExports.length > 0 ? (
+          <div className="shrink-0 border-b border-subtle px-5 py-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                {t("ops.publish.recentExportsTitle")}
+              </span>
+              {newPackButton}
             </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {recentExports.slice(0, 3).map((exp) => {
+                const isActive = selectedOutputId === exp.id && effectiveRightMode === "composer"
+                return (
+                  <div
+                    key={exp.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      userToggledModeRef.current = true
+                      setRightMode("composer")
+                      sidePanel?.setIsOpen(true)
+                      void handleSelectProject(exp.projectId, exp.id)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault()
+                        userToggledModeRef.current = true
+                        setRightMode("composer")
+                        sidePanel?.setIsOpen(true)
+                        void handleSelectProject(exp.projectId, exp.id)
+                      }
+                    }}
+                    className={cn(
+                      "group flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg p-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2",
+                      isActive ? "bg-muted" : "hover:bg-accent",
+                    )}
+                  >
+                    <div className="relative aspect-video w-full overflow-hidden rounded-md bg-muted">
+                      {exp.posterUrl ? (
+                        <img
+                          src={exp.posterUrl}
+                          alt=""
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-full w-full items-center justify-center">
+                          <Film className="size-4 text-muted-foreground" />
+                        </span>
+                      )}
+                      {exp.durationSeconds ? (
+                        <span className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1.5 py-0.5 text-xs leading-none font-medium text-white tabular-nums">
+                          {`${Math.round(exp.durationSeconds)}s`}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="truncate px-0.5 text-xs font-medium text-foreground">
+                      {exp.title}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Publish Queue section header — title & active chips left, Filters right */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 pt-3 pb-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("ops.publish.queueTitle")}
+            </span>
 
             {selectedPlatformFilters.map((platformId) => (
               <Badge key={`plat-${platformId}`} tone="neutral" className="gap-1.5 pr-1">
@@ -1375,17 +1635,42 @@ export function PublishHubSection({
             ) : null}
           </div>
 
-          <Button
-            variant={effectiveRightMode === "composer" ? "secondary" : "primary"}
-            size="sm"
-            icon={<Plus className="size-3.5" />}
-            onClick={() => {
-              setRightMode("composer")
-              sidePanel?.setIsOpen(true)
-            }}
-          >
-            {t("ops.publish.newPackButton")}
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {publications.length > 0 ? (
+              <div className="relative">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<SlidersHorizontal className="size-3.5" />}
+                  onClick={() => setFilterOpen((open) => !open)}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{t("ops.publish.filterButton")}</span>
+                    {activeFilterCount > 0 ? (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {activeFilterCount}
+                      </span>
+                    ) : null}
+                  </span>
+                </Button>
+                <Popover
+                  unstyled
+                  open={filterOpen}
+                  onClose={() => setFilterOpen(false)}
+                  align="end"
+                >
+                  <FilterMenu
+                    groups={filterGroups}
+                    value={filterValue}
+                    onChange={setFilterValue}
+                    title={t("ops.publish.filterButton")}
+                    hints={false}
+                  />
+                </Popover>
+              </div>
+            ) : null}
+            {recentExports.length === 0 ? newPackButton : null}
+          </div>
         </div>
 
         {publications.length === 0 ? (
@@ -1409,15 +1694,22 @@ export function PublishHubSection({
             {releasePacks.map((pack) => {
               const isOpen = !foldedGroups[pack.groupKey]
               const unpubCount = pack.items.length - pack.publishedCount
+              const packPosterUrl =
+                (pack.outputId
+                  ? recentExports.find((e) => e.id === pack.outputId)?.posterUrl
+                  : null) ?? null
+              const packBasename = fileBasename(pack.localVideoPath)
+              const showCleanFilename =
+                Boolean(packBasename) && !isUuidLikeText(packBasename)
               return (
                 <section key={pack.groupKey} className="flex flex-col">
                   {/* Flat GroupHead (AffectUI agent-tasks .ui-at-ghead) */}
-                  <div className="flex min-h-8 items-center justify-between gap-2 rounded-md px-2 transition-colors hover:bg-accent">
+                  <div className="flex min-h-10 items-center justify-between gap-2 rounded-md px-2 py-1 transition-colors hover:bg-accent">
                     <button
                       type="button"
                       aria-expanded={isOpen}
                       onClick={() => toggleFoldGroup(pack.groupKey)}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 text-left focus-visible:outline-2 focus-visible:-outline-offset-2"
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-0.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2"
                     >
                       <ChevronDown
                         className={cn(
@@ -1425,35 +1717,45 @@ export function PublishHubSection({
                           !isOpen && "-rotate-90",
                         )}
                       />
-                      <Film className="size-3.5 shrink-0 text-muted-foreground" />
+                      {packPosterUrl ? (
+                        <img
+                          src={packPosterUrl}
+                          alt=""
+                          className="h-7 w-10 shrink-0 rounded-sm bg-muted object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-7 w-10 shrink-0 items-center justify-center rounded-sm bg-muted">
+                          <Film className="size-3.5 text-muted-foreground" />
+                        </span>
+                      )}
                       <span className="truncate text-xs font-medium text-foreground">
                         {pack.primaryTitle}
                       </span>
                       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                         {`${pack.publishedCount}/${pack.items.length}`}
                       </span>
-                      {pack.localVideoPath ? (
+                      {showCleanFilename ? (
                         <span className="hidden truncate text-xs text-muted-foreground sm:inline">
-                          {`· ${fileBasename(pack.localVideoPath)}`}
+                          {`· ${packBasename}`}
                         </span>
                       ) : null}
                     </button>
 
                     <div className="flex shrink-0 items-center gap-1">
                       {pack.projectId ? (
-                        <button
-                          type="button"
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<ArrowUpRight className="size-3" />}
                           onClick={() =>
                             void navigate({
                               to: "/projects/$id",
                               params: { id: pack.projectId! },
                             })
                           }
-                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                         >
-                          <span>{t("ops.v2.openSourceProject")}</span>
-                          <ArrowUpRight className="size-3" />
-                        </button>
+                          {t("ops.v2.openSourceProject")}
+                        </Button>
                       ) : null}
                       {unpubCount > 1 ? (
                         <Button
@@ -1504,21 +1806,16 @@ export function PublishHubSection({
 
                             <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
                               <span className="truncate text-xs text-foreground">
-                                {pub.title}
+                                {cleanDisplayTitle(pub.title, pack.primaryTitle)}
                               </span>
-                              {pub.body ? (
+                              {cleanDisplaySnippet(pub.body) ? (
                                 <span className="hidden truncate text-xs text-muted-foreground sm:inline">
-                                  {pub.body.replace(/\s+/g, " ")}
+                                  {cleanDisplaySnippet(pub.body)}
                                 </span>
                               ) : null}
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-2.5">
-                              {pub.localVideoPath ? (
-                                <span className="hidden font-mono text-xs text-muted-foreground sm:inline">
-                                  MP4
-                                </span>
-                              ) : null}
+                            <div className="flex shrink-0 items-center gap-2">
                               {renderCardStatusBadge(pub)}
                             </div>
                           </div>
@@ -1540,6 +1837,32 @@ export function PublishHubSection({
         fallbackClassName="lg:w-[420px] xl:w-[450px]"
       >
         {effectiveRightMode === "composer" ? (
+          (() => {
+            const hasStagedMedia = Boolean(selectedOutputId || localVideoPath)
+            const stagedExportCard = selectedOutputId
+              ? recentExports.find((e) => e.id === selectedOutputId) ?? null
+              : null
+            const matchedProjectOutput = selectedOutputId
+              ? projectOutputs.find((o) => o.id === selectedOutputId) ?? null
+              : null
+            const stagedDisplayTitle =
+              stagedExportCard?.title ||
+              matchedProjectOutput?.title ||
+              (localVideoPath
+                ? cleanDisplayTitle(
+                    fileBasename(localVideoPath),
+                    t("ops.publish.untitledVideo"),
+                  )
+                : t("ops.publish.untitledVideo"))
+            const stagedDuration =
+              stagedExportCard?.durationSeconds ?? matchedProjectOutput?.durationSeconds ?? null
+            const stagedMetaParts = [
+              stagedAspect,
+              stagedDuration ? `${Math.round(stagedDuration)}s` : null,
+              localVideoPath ? "MP4" : null,
+            ].filter(Boolean)
+
+            return (
           <>
             <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
               {stagingCloud ? (
@@ -1548,59 +1871,121 @@ export function PublishHubSection({
                 </p>
               ) : null}
 
-              {recentProjects.length > 0 ? (
-                <Select
-                  label={t("ops.publish.importProjectLabel")}
-                  placeholder={t("ops.publish.importProjectPlaceholder")}
-                  value={selectedProjectId}
-                  onChange={(id) => void handleSelectProject(id)}
-                  options={recentProjects.map((p) => ({ value: p.id, label: p.title }))}
-                />
-              ) : null}
+              {/* Layer 1: Source Media — 1 crisp hero card when staged, compact picker otherwise */}
+              {hasStagedMedia && !showSourcePicker ? (
+                <div className="flex items-start gap-3 rounded-lg bg-muted p-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowComposerPreview((v) => !v)}
+                    aria-label={
+                      showComposerPreview
+                        ? t("ops.publish.hidePreviewShort")
+                        : t("ops.publish.previewShort")
+                    }
+                    className="group relative aspect-video w-24 shrink-0 cursor-pointer overflow-hidden rounded-md bg-background focus-visible:outline-2 focus-visible:-outline-offset-2"
+                  >
+                    {stagedExportCard?.posterUrl ? (
+                      <img
+                        src={stagedExportCard.posterUrl}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center">
+                        <Film className="size-4 text-muted-foreground" />
+                      </span>
+                    )}
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 transition-opacity group-hover:opacity-100">
+                      <Play className="size-4 text-white" />
+                    </span>
+                  </button>
 
-              {projectOutputs.length > 0 ? (
-                <div className="flex flex-col gap-2">
-                  <Select
-                    label={t("ops.v2.selectOutputLabel")}
-                    placeholder={t("ops.v2.selectOutputPlaceholder")}
-                    value={selectedOutputId}
-                    onChange={(id) => void handleSelectOutput(id)}
-                    options={projectOutputs.map((o) => ({
-                      value: o.id,
-                      label: `${o.title} · ${o.aspectRatio}`,
-                    }))}
-                  />
-                  {selectedOutputId ? (
-                    <div className="flex justify-end">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="truncate text-xs font-medium text-foreground">
+                      {stagedDisplayTitle}
+                    </span>
+                    {stagedMetaParts.length > 0 ? (
+                      <span className="truncate text-xs text-muted-foreground tabular-nums">
+                        {stagedMetaParts.join(" · ")}
+                      </span>
+                    ) : null}
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
                       <Button
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
-                        icon={<Globe className="size-3.5" />}
-                        onClick={() => setVariantModalOpen(true)}
+                        onClick={() => setShowSourcePicker(true)}
                       >
-                        {t("assetsPage.variants.button")}
+                        {t("ops.publish.changeSource")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={<Play className="size-3" />}
+                        onClick={() => setShowComposerPreview((v) => !v)}
+                      >
+                        {showComposerPreview
+                          ? t("ops.publish.hidePreviewShort")
+                          : t("ops.publish.previewShort")}
                       </Button>
                     </div>
-                  ) : null}
+                  </div>
                 </div>
-              ) : null}
-
-              {/* Flat Property Rows (AffectUI .ui-at-task__props) instead of boxed drop cards */}
-              <dl className="grid gap-1 border-b border-subtle pb-3 text-xs">
-                <div className="grid min-h-8 grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-2">
-                  <dt className="text-muted-foreground">
-                    {t("ops.publish.videoFileLabel")}
-                  </dt>
-                  <dd className="m-0 flex min-w-0 items-center gap-1.5 text-foreground">
-                    <Film className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">
-                      {localVideoPath
-                        ? fileBasename(localVideoPath)
-                        : t("ops.publish.noFileSelected")}
+              ) : (
+                <div className="flex flex-col gap-2.5 rounded-lg bg-muted p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("ops.publish.sourceSectionLabel")}
                     </span>
-                  </dd>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {localVideoPath ? (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={<FolderOpen className="size-3.5" />}
+                        onClick={() => void handlePickMedia("video")}
+                      >
+                        {t("ops.publish.pickVideo")}
+                      </Button>
+                      {hasStagedMedia ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setShowSourcePicker(false)}
+                        >
+                          {t("common.cancel")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {recentProjects.length > 0 ? (
+                    <Select
+                      aria-label={t("ops.publish.importProjectLabel")}
+                      placeholder={t("ops.publish.importProjectPlaceholder")}
+                      value={selectedProjectId}
+                      onChange={(id) => void handleSelectProject(id)}
+                      options={recentProjects.map((p) => ({ value: p.id, label: p.title }))}
+                    />
+                  ) : null}
+
+                  {projectOutputs.length > 1 ? (
+                    <Select
+                      aria-label={t("ops.v2.selectOutputLabel")}
+                      placeholder={t("ops.v2.selectOutputPlaceholder")}
+                      value={selectedOutputId}
+                      onChange={(id) => void handleSelectOutput(id)}
+                      options={projectOutputs.map((o) => ({
+                        value: o.id,
+                        label: `${o.title} · ${o.aspectRatio}`,
+                      }))}
+                    />
+                  ) : null}
+
+                  {localVideoPath ? (
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="flex min-w-0 items-center gap-1.5 truncate">
+                        <Film className="size-3.5 shrink-0" />
+                        <span className="truncate">{fileBasename(localVideoPath)}</span>
+                      </span>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -1608,62 +1993,45 @@ export function PublishHubSection({
                       >
                         {t("ops.publish.clearFile")}
                       </Button>
-                    ) : null}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<FolderOpen className="size-3.5" />}
-                      onClick={() => void handlePickMedia("video")}
-                    >
-                      {t("ops.publish.pickVideo")}
-                    </Button>
-                  </div>
-                </div>
-
-                {showOptionalDetails ? (
-                  <div className="grid min-h-8 grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-2">
-                    <dt className="text-muted-foreground">
-                      {t("ops.publish.coverFileLabel")}
-                    </dt>
-                    <dd className="m-0 flex min-w-0 items-center gap-1.5 text-foreground">
-                      <Image className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">
-                        {coverPath
-                          ? fileBasename(coverPath)
-                          : t("ops.publish.noFileSelected")}
-                      </span>
-                    </dd>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {coverPath ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setCoverPath(null)}
-                        >
-                          {t("ops.publish.clearFile")}
-                        </Button>
-                      ) : null}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={<FolderOpen className="size-3.5" />}
-                        onClick={() => void handlePickMedia("image")}
-                      >
-                        {t("ops.publish.pickCover")}
-                      </Button>
                     </div>
-                  </div>
-                ) : null}
-              </dl>
+                  ) : null}
+                </div>
+              )}
 
-              <TextField
-                label={t("ops.publish.sourceTitleLabel")}
-                placeholder={t("ops.publish.sourceTitlePlaceholder")}
-                value={sourceTitle}
-                onChange={(e) => setSourceTitle(e.target.value)}
-              />
+              {/* On-demand Live Device Preview (collapsed by default to keep form focused) */}
+              {showComposerPreview && draftCopies.length === 0 && hasStagedMedia ? (
+                <PlatformPhonePreview
+                  platform={
+                    selectedPlatforms.includes(composerPreviewPlatform as SocialPlatformId)
+                      ? composerPreviewPlatform
+                      : (selectedPlatforms[0] ?? "tiktok")
+                  }
+                  onPlatformChange={setComposerPreviewPlatform}
+                  platforms={selectedPlatforms}
+                  videoUrl={
+                    selectedOutputId
+                      ? (playbackUrlByOutputId[selectedOutputId] ?? null)
+                      : null
+                  }
+                  posterUrl={stagedExportCard?.posterUrl ?? null}
+                  videoFilename={localVideoPath ? fileBasename(localVideoPath) : null}
+                  aspectRatio={stagedAspect}
+                  title={sourceTitle}
+                  body={sourceSummary}
+                  tags={baseTags}
+                  accountHandle={activeProfile?.name}
+                />
+              ) : null}
 
-              <div className="flex flex-col gap-3">
+              {/* Layer 2: Headline & Optional Details */}
+              <div className="flex flex-col gap-2.5">
+                <TextField
+                  label={t("ops.publish.sourceTitleLabel")}
+                  placeholder={t("ops.publish.sourceTitlePlaceholder")}
+                  value={sourceTitle}
+                  onChange={(e) => setSourceTitle(e.target.value)}
+                />
+
                 <div>
                   <Button
                     variant="ghost"
@@ -1686,7 +2054,7 @@ export function PublishHubSection({
                 </div>
 
                 {showOptionalDetails ? (
-                  <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-3 pt-0.5">
                     <TextArea
                       label={t("ops.publish.sourceSummaryLabel")}
                       placeholder={t("ops.publish.sourceSummaryPlaceholder")}
@@ -1702,55 +2070,121 @@ export function PublishHubSection({
                       onChange={setBaseTags}
                       normalize={normalizeTag}
                     />
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                        <Image className="size-3.5 shrink-0" />
+                        <span className="truncate">
+                          {coverPath
+                            ? fileBasename(coverPath)
+                            : t("ops.publish.coverFileLabel")}
+                        </span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {coverPath ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setCoverPath(null)}
+                          >
+                            {t("ops.publish.clearFile")}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<FolderOpen className="size-3.5" />}
+                          onClick={() => void handlePickMedia("image")}
+                        >
+                          {t("ops.publish.pickCover")}
+                        </Button>
+                      </div>
+                    </div>
                   </div>
                 ) : null}
               </div>
 
-              <div className="flex flex-col gap-2.5 border-t border-subtle pt-3">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("ops.publish.targetPlatformsLabel")}
-                </span>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-                  {SOCIAL_PLATFORM_CATALOG.map((platform) => (
-                    <Checkbox
-                      key={platform.id}
-                      label={
-                        <span className="inline-flex items-center gap-1.5 text-xs">
-                          <PlatformIcon platform={platform.id} className="size-3.5" />
-                          <span>{t(`ops.platforms.${platform.id}`)}</span>
-                        </span>
-                      }
-                      description={platform.aspectRatioHint}
-                      checked={selectedPlatforms.includes(platform.id)}
-                      onChange={() => togglePlatform(platform.id)}
-                    />
-                  ))}
+              {/* Layer 3: Target Platforms — Compact 2-Column Toggle Chips */}
+              <div className="flex flex-col gap-2 border-t border-subtle pt-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {t("ops.publish.targetPlatformsLabel")}
+                  </span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {`${selectedPlatforms.length}/${SOCIAL_PLATFORM_CATALOG.length}`}
+                  </span>
                 </div>
-              </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {SOCIAL_PLATFORM_CATALOG.map((platform) => {
+                    const checked = selectedPlatforms.includes(platform.id)
+                    return (
+                      <button
+                        key={platform.id}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={checked}
+                        title={platform.aspectRatioHint}
+                        onClick={() => togglePlatform(platform.id)}
+                        className={cn(
+                          "flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-md px-2.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2",
+                          checked
+                            ? "bg-accent font-medium text-foreground ring-1 ring-inset ring-foreground/20"
+                            : "bg-transparent text-muted-foreground ring-1 ring-inset ring-border-subtle hover:bg-muted hover:text-foreground",
+                        )}
+                      >
+                        <PlatformIcon platform={platform.id} className="size-3.5 shrink-0" />
+                        <span className="truncate">{t(`ops.platforms.${platform.id}`)}</span>
+                        {checked ? (
+                          <Check className="ml-auto size-3.5 shrink-0 text-foreground" />
+                        ) : null}
+                      </button>
+                    )
+                  })}
+                </div>
 
-              {draftCopies.length === 0 && (selectedOutputId || localVideoPath) ? (
-                <PlatformPhonePreview
-                  platform={
-                    selectedPlatforms.includes(composerPreviewPlatform as SocialPlatformId) ||
-                    composerPreviewPlatform === "clean"
-                      ? composerPreviewPlatform
-                      : (selectedPlatforms[0] ?? "tiktok")
-                  }
-                  onPlatformChange={setComposerPreviewPlatform}
-                  platforms={[...selectedPlatforms, "clean"]}
-                  videoUrl={
-                    selectedOutputId
-                      ? `/api/v1/outputs/${selectedOutputId}/playback`
-                      : null
-                  }
-                  videoFilename={localVideoPath ? fileBasename(localVideoPath) : null}
-                  aspectRatio={stagedAspect}
-                  title={sourceTitle}
-                  body={sourceSummary}
-                  tags={baseTags}
-                  accountHandle={activeProfile?.name}
-                />
-              ) : null}
+                {/* Unified Video Adaptation — reuses Target platforms directly (no duplicate modal) */}
+                {selectedOutputId ? (
+                  <div className="mt-1 flex flex-col gap-1.5">
+                    <Select
+                      size="sm"
+                      label={t("ops.publish.videoAdaptLabel")}
+                      value={variantMode}
+                      onChange={(val) => setVariantMode(val as InlineVariantMode)}
+                      options={[
+                        { value: "source", label: t("ops.publish.videoAdaptSource") },
+                        { value: "subtle_dedup", label: t("ops.publish.videoAdaptDedup") },
+                        { value: "reframe_pad", label: t("ops.publish.videoAdaptPad") },
+                        { value: "reframe_crop", label: t("ops.publish.videoAdaptCrop") },
+                      ]}
+                    />
+                    {variantMode !== "source" && selectedPlatforms.length > 0 ? (
+                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="truncate">
+                          {t("ops.publish.videoAdaptAutoHint", {
+                            count: selectedPlatforms.length,
+                          })}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="shrink-0"
+                          loading={exportingVariants}
+                          onClick={() =>
+                            void triggerInlineVariantExport(
+                              selectedOutputId,
+                              selectedPlatforms,
+                              variantMode,
+                            )
+                          }
+                        >
+                          {exportingVariants
+                            ? t("ops.publish.videoAdaptExporting")
+                            : t("ops.publish.videoAdaptExportNow")}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
 
               {generating ? (
                 <ThinkingLoader
@@ -1838,26 +2272,29 @@ export function PublishHubSection({
                     </div>
                   ) : null}
 
-                  <PlatformPhonePreview
-                    platform={activeDraft.platform}
-                    onPlatformChange={(pid) => {
-                      if (pid !== "clean" && draftCopies.some((c) => c.platform === pid)) {
-                        setActiveDraftPlatform(pid as SocialPlatformId)
+                  {showComposerPreview ? (
+                    <PlatformPhonePreview
+                      platform={activeDraft.platform}
+                      onPlatformChange={(pid) => {
+                        if (pid !== "clean" && draftCopies.some((c) => c.platform === pid)) {
+                          setActiveDraftPlatform(pid as SocialPlatformId)
+                        }
+                      }}
+                      platforms={draftCopies.map((c) => c.platform)}
+                      videoUrl={
+                        selectedOutputId
+                          ? (playbackUrlByOutputId[selectedOutputId] ?? null)
+                          : null
                       }
-                    }}
-                    platforms={draftCopies.map((c) => c.platform)}
-                    videoUrl={
-                      selectedOutputId
-                        ? `/api/v1/outputs/${selectedOutputId}/playback`
-                        : null
-                    }
-                    videoFilename={localVideoPath ? fileBasename(localVideoPath) : null}
-                    aspectRatio={stagedAspect}
-                    title={activeDraft.title}
-                    body={activeDraft.body}
-                    tags={activeDraft.tags}
-                    accountHandle={activeProfile?.name}
-                  />
+                      posterUrl={stagedExportCard?.posterUrl ?? null}
+                      videoFilename={localVideoPath ? fileBasename(localVideoPath) : null}
+                      aspectRatio={stagedAspect}
+                      title={activeDraft.title}
+                      body={activeDraft.body}
+                      tags={activeDraft.tags}
+                      accountHandle={activeProfile?.name}
+                    />
+                  ) : null}
 
                   <TextField
                     label={`${t("ops.publish.copyTitleLabel")} (${activeDraft.title.length}/${PLATFORM_CAPS[activeDraft.platform].titleMax})`}
@@ -1924,13 +2361,18 @@ export function PublishHubSection({
               ) : null}
             </div>
 
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-subtle px-5 py-3">
-              <span className="min-w-0 truncate text-xs text-muted-foreground">
-                {canGenerate ? t("ops.publish.inspectorTitle") : t("ops.publish.readyHint")}
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t border-subtle px-5 py-3">
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums">
+                {canGenerate
+                  ? t("ops.publish.selectedPlatformsCount", {
+                      count: selectedPlatforms.length,
+                    })
+                  : t("ops.publish.readyHint")}
               </span>
               <Button
                 variant="primary"
                 size="sm"
+                className="shrink-0"
                 disabled={!canGenerate}
                 loading={generating}
                 icon={<Sparkles className="size-3.5" />}
@@ -1942,6 +2384,8 @@ export function PublishHubSection({
               </Button>
             </div>
           </>
+            )
+          })()
         ) : !selectedPub || !selectedMeta ? (
           <EmptyState
             bare
@@ -1963,45 +2407,28 @@ export function PublishHubSection({
         ) : (
           <>
             <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
-              {/* Flat Property List (AffectUI TaskPanel .ui-at-task__props) */}
-              <dl className="grid gap-1 border-b border-subtle pb-3 text-xs">
-                <div className="grid min-h-7 grid-cols-[76px_minmax(0,1fr)] items-center gap-2">
-                  <dt className="text-muted-foreground">
-                    {t("ops.publish.filterPlatform")}
-                  </dt>
-                  <dd className="m-0 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                      <PlatformTile platform={selectedPub.platform} />
-                      <span>{t(`ops.platforms.${selectedPub.platform}`)}</span>
-                    </span>
-                    {renderCardStatusBadge(selectedPub)}
-                  </dd>
+              {/* Compact 1-Row Status & Media Bar */}
+              <div className="flex items-center justify-between gap-2 border-b border-subtle pb-3 text-xs">
+                <div className="flex min-w-0 items-center gap-2">
+                  <PlatformTile platform={selectedPub.platform} />
+                  <span className="font-medium text-foreground">
+                    {t(`ops.platforms.${selectedPub.platform}`)}
+                  </span>
+                  {renderCardStatusBadge(selectedPub)}
                 </div>
-                <div className="grid min-h-7 grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-2">
-                  <dt className="text-muted-foreground">
-                    {t("ops.publish.videoFileLabel")}
-                  </dt>
-                  <dd className="m-0 flex min-w-0 items-center gap-1.5 text-foreground">
-                    <Film className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">
-                      {selectedPub.localVideoPath
-                        ? fileBasename(selectedPub.localVideoPath)
-                        : t("ops.publish.noFileSelected")}
-                    </span>
-                  </dd>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    loading={attachingVideo}
-                    icon={<FolderOpen className="size-3.5" />}
-                    onClick={() => void handleAttachVideoToSelected()}
-                  >
-                    {selectedPub.localVideoPath
-                      ? t("ops.publish.pickVideo")
-                      : t("ops.publish.attachVideoNow")}
-                  </Button>
-                </div>
-              </dl>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0"
+                  loading={attachingVideo}
+                  icon={<FolderOpen className="size-3.5" />}
+                  onClick={() => void handleAttachVideoToSelected()}
+                >
+                  {selectedPub.localVideoPath
+                    ? t("ops.publish.pickVideo")
+                    : t("ops.publish.attachVideoNow")}
+                </Button>
+              </div>
 
               {/* Flat 2px Left-Line Action-Required Intervention (Zero Boxed Card) */}
               {showIntervention && effectiveBlockerKind ? (
@@ -2161,23 +2588,6 @@ export function PublishHubSection({
               ) : null}
 
               <div className="flex flex-col gap-3.5">
-                <PlatformPhonePreview
-                  platform={selectedPub.platform}
-                  videoUrl={
-                    selectedPub.outputId
-                      ? `/api/v1/outputs/${selectedPub.outputId}/playback`
-                      : null
-                  }
-                  videoFilename={
-                    selectedPub.localVideoPath
-                      ? fileBasename(selectedPub.localVideoPath)
-                      : null
-                  }
-                  title={inspTitle}
-                  body={inspBody}
-                  tags={inspTags}
-                  accountHandle={activeProfile?.name}
-                />
                 <TextField
                   label={`${t("ops.publish.copyTitleLabel")} (${inspTitle.length}/${PLATFORM_CAPS[selectedPub.platform].titleMax})`}
                   value={inspTitle}
@@ -2197,6 +2607,54 @@ export function PublishHubSection({
                   onChange={setInspTags}
                   normalize={normalizeTag}
                 />
+
+                <div className="border-t border-subtle pt-2.5">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={
+                      <ChevronDown
+                        className={cn(
+                          "size-3.5 transition-transform",
+                          !showDevicePreview && "-rotate-90",
+                        )}
+                      />
+                    }
+                    onClick={() => setShowDevicePreview((v) => !v)}
+                  >
+                    {showDevicePreview
+                      ? t("ops.publish.hidePhonePreview")
+                      : t("ops.publish.showPhonePreview")}
+                  </Button>
+                  {showDevicePreview ? (
+                    <div className="mt-2.5">
+                      <PlatformPhonePreview
+                        platform={selectedPub.platform}
+                        videoUrl={
+                          selectedPub.outputId
+                            ? (playbackUrlByOutputId[selectedPub.outputId] ?? null)
+                            : null
+                        }
+                        posterUrl={
+                          selectedPub.outputId
+                            ? (recentExports.find((e) => e.id === selectedPub.outputId)
+                                ?.posterUrl ?? null)
+                            : null
+                        }
+                        videoFilename={
+                          selectedPub.localVideoPath &&
+                          !isUuidLikeText(fileBasename(selectedPub.localVideoPath))
+                            ? fileBasename(selectedPub.localVideoPath)
+                            : null
+                        }
+                        title={inspTitle}
+                        body={inspBody}
+                        tags={inspTags}
+                        accountHandle={activeProfile?.name}
+                      />
+                    </div>
+                  ) : null}
+                </div>
 
                 <div className="border-t border-subtle pt-3.5">
                   <Switch
@@ -2343,22 +2801,6 @@ export function PublishHubSection({
           </div>
         }
       />
-
-      {variantModalOpen && selectedOutputId ? (
-        <MultiPlatformExportModal
-          open
-          outputId={selectedOutputId}
-          outputTitle={
-            projectOutputs.find((o) => o.id === selectedOutputId)?.title ??
-            t("assetsPage.variants.title")
-          }
-          onClose={() => setVariantModalOpen(false)}
-          onExported={() => {
-            if (selectedProjectId) void handleSelectProject(selectedProjectId)
-            void onChanged()
-          }}
-        />
-      ) : null}
     </div>
   )
 }

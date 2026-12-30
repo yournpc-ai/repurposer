@@ -20,7 +20,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import load_only
 
@@ -103,6 +103,10 @@ class LibraryExportItem(BaseModel):
     duration_seconds: float | None = None
     width: int | None = None
     height: int | None = None
+    parent_output_id: UUID | None = None
+    target_platform: str | None = None
+    adaptation_mode: str | None = None
+    platform_copies: dict[str, dict[str, object]] = Field(default_factory=dict)
     created_at: datetime | None = None
 
 
@@ -199,6 +203,18 @@ class CreateLibraryDocRequest(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=24)
     doc_kind: LibraryDocKind = "note"
     source_url: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("source_url")
+    @classmethod
+    def _validate_source_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not re.match(r"^https?://", cleaned, re.IGNORECASE):
+            raise ValueError("source_url must start with http:// or https://")
+        return cleaned
 
 
 class UpdateLibraryDocRequest(BaseModel):
@@ -554,6 +570,23 @@ async def _library_media(
         )
         p_title = project_titles.get(out.project_id)
         duration_s, width, height = _output_duration_and_dims(out)
+        out_payload = out.payload if isinstance(out.payload, dict) else {}
+        out_pub = out.publishing if isinstance(out.publishing, dict) else {}
+        raw_parent = out_payload.get("parent_output_id")
+        parent_uuid: UUID | None = None
+        if isinstance(raw_parent, str) and raw_parent.strip():
+            try:
+                parent_uuid = UUID(raw_parent.strip())
+            except ValueError:
+                parent_uuid = None
+        raw_target_platform = out_payload.get("target_platform") or out_pub.get("target_platform")
+        raw_adapt_mode = out_payload.get("adaptation_mode") or out_pub.get("adaptation_mode")
+        raw_copies = out_pub.get("platform_copies")
+        platform_copies: dict[str, dict[str, object]] = {}
+        if isinstance(raw_copies, dict):
+            for k, v in raw_copies.items():
+                if isinstance(k, str) and isinstance(v, dict):
+                    platform_copies[k] = dict(v)
         exports.append(
             LibraryExportItem(
                 id=out.id,
@@ -568,6 +601,10 @@ async def _library_media(
                 duration_seconds=duration_s,
                 width=width,
                 height=height,
+                parent_output_id=parent_uuid,
+                target_platform=str(raw_target_platform).strip() if isinstance(raw_target_platform, str) and raw_target_platform.strip() else None,
+                adaptation_mode=str(raw_adapt_mode).strip() if isinstance(raw_adapt_mode, str) and raw_adapt_mode.strip() else None,
+                platform_copies=platform_copies,
                 created_at=out.created_at,
             )
         )
@@ -892,11 +929,23 @@ async def download_asset(
     return AssetDownloadUrlResponse(url=url, expires_in=ttl)
 
 
+def _validated_library_doc_key(owner_id: UUID, asset: Asset) -> str | None:
+    key = asset.file_url
+    if not isinstance(key, str) or not key.strip():
+        return None
+    expected_prefix = storage.library_dir(owner_id, asset.id) + "/"
+    if not key.startswith(expected_prefix) or ".." in key.split("/"):
+        return None
+    return key
+
+
 @router.get("/library/docs", response_model=list[LibraryDocResponse])
 async def list_library_docs(
     db: DBDep,
     current_user: User = Depends(get_current_user_required),
     doc_kind: Annotated[LibraryDocKind | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=_MAX_LIBRARY_ITEMS)] = 200,
+    include_content: Annotated[bool, Query()] = True,
 ) -> list[LibraryDocResponse]:
     """List the user's editable permanent Markdown documents stored in their personal library."""
     owner_id = UUID(str(current_user.id))
@@ -910,10 +959,10 @@ async def list_library_docs(
                 Asset.type == AssetType.PAST_MATERIAL,
             )
             .order_by(Asset.created_at.desc(), Asset.id)
-            .limit(_MAX_LIBRARY_ITEMS)
+            .limit(limit)
         )
     )
-    docs = [_doc_response(row) for row in rows]
+    docs = [_doc_response(row, content_override=None if include_content else "") for row in rows]
     if doc_kind is not None:
         docs = [d for d in docs if d.doc_kind == doc_kind]
     docs.sort(key=lambda d: (d.updated_at or d.created_at or datetime.min.replace(tzinfo=timezone.utc)).timestamp(), reverse=True)
@@ -981,9 +1030,10 @@ async def get_library_doc(
     if asset is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     content = asset.extracted_text
-    if content is None and asset.file_url:
+    valid_key = _validated_library_doc_key(owner_id, asset)
+    if content is None and valid_key:
         try:
-            content = (await storage.read(asset.file_url)).decode("utf-8", errors="replace")
+            content = (await storage.read(valid_key)).decode("utf-8", errors="replace")
         except Exception:
             content = ""
     return _doc_response(asset, content_override=content or "")
@@ -1015,7 +1065,15 @@ async def update_library_doc(
     if body.title is not None:
         asset.title = body.title.strip()
 
-    existing_content = asset.extracted_text or ""
+    valid_key = _validated_library_doc_key(owner_id, asset)
+    existing_content = asset.extracted_text
+    if existing_content is None and valid_key and (body.mode == "append" or body.content is None):
+        try:
+            existing_content = (await storage.read(valid_key)).decode("utf-8", errors="replace")
+        except Exception:
+            existing_content = ""
+    existing_content = existing_content or ""
+
     if body.content is not None:
         if body.mode == "append" and existing_content.strip():
             addition = body.content.lstrip("\n")
@@ -1035,7 +1093,7 @@ async def update_library_doc(
         meta["doc_kind"] = body.doc_kind
 
     raw_bytes = next_content.encode("utf-8")
-    key = asset.file_url or storage.library_key(owner_id, asset.id, _doc_filename(asset.title or "document"))
+    key = valid_key or storage.library_key(owner_id, asset.id, _doc_filename(asset.title or "document"))
     await storage.save(key, raw_bytes, content_type="text/markdown; charset=utf-8")
     asset.file_url = key
     asset.extracted_text = next_content
@@ -1101,7 +1159,8 @@ async def watch_url_and_summarize(
         asset_id = uuid4()
         now_dt = datetime.now(timezone.utc)
         tags = _normalize_doc_tags(analysis.tags)
-        raw_bytes = analysis.summary_markdown.encode("utf-8")
+        bounded_md = analysis.summary_markdown[:200_000]
+        raw_bytes = bounded_md.encode("utf-8")
         key = storage.library_key(owner_id, asset_id, _doc_filename(analysis.title))
         await storage.save(key, raw_bytes, content_type="text/markdown; charset=utf-8")
         asset = Asset(
@@ -1112,7 +1171,7 @@ async def watch_url_and_summarize(
             type=AssetType.PAST_MATERIAL,
             title=analysis.title[:160],
             file_url=key,
-            extracted_text=analysis.summary_markdown,
+            extracted_text=bounded_md,
             processing_status=AssetStatus.COMPLETED,
             processed_at=now_dt,
             meta={

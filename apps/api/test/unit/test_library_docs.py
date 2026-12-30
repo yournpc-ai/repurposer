@@ -99,3 +99,55 @@ async def test_create_get_append_and_replace_library_doc(monkeypatch):
     assert replaced.content == "# v2\n\n30 秒强钩子 + 评论区观点对立。"
     stored_key = next(iter(saved_blobs))
     assert saved_blobs[stored_key].decode("utf-8") == replaced.content
+
+
+def test_create_library_doc_rejects_non_http_source_url():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        lib_routes.CreateLibraryDocRequest(
+            title="Bad Link",
+            content="hello",
+            source_url="javascript:alert(1)",
+        )
+
+
+@pytest.mark.asyncio
+async def test_append_library_doc_preserves_storage_text_when_extracted_text_is_none(monkeypatch):
+    owner_id = uuid4()
+    asset_id = uuid4()
+    valid_key = lib_routes.storage.library_key(owner_id, asset_id, "legacy.md")
+    saved_blobs: dict[str, bytes] = {valid_key: b"# Legacy Content"}
+
+    async def fake_read(key: str) -> bytes:
+        return saved_blobs[key]
+
+    async def fake_save(key: str, data, content_type: str | None = None, create_only: bool = False):
+        saved_blobs[key] = bytes(data)
+        return key
+
+    monkeypatch.setattr(lib_routes.storage, "read", fake_read)
+    monkeypatch.setattr(lib_routes.storage, "save", fake_save)
+
+    db = _FakeDB()
+    asset = Asset(
+        id=asset_id,
+        user_id=owner_id,
+        type=AssetType.PAST_MATERIAL,
+        file_url=valid_key,
+        title="Legacy Doc",
+        extracted_text=None,
+        meta={"doc_kind": "note", "tags": []},
+        processing_status=AssetStatus.COMPLETED,
+    )
+    db.add(asset)
+
+    updated = await lib_routes.update_library_doc(
+        asset_id,
+        lib_routes.UpdateLibraryDocRequest(content="Appended section", mode="append"),
+        db=db,
+        current_user=SimpleNamespace(id=owner_id),
+    )
+    assert "# Legacy Content" in updated.content
+    assert "Appended section" in updated.content
+    assert saved_blobs[valid_key].decode("utf-8") == updated.content

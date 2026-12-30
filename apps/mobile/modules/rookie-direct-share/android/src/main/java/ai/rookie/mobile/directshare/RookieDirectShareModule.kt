@@ -12,11 +12,16 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 
 class RookieDirectShareModule : Module() {
-  private var pendingSharedText: String? = null
-  private var pendingSharedSubject: String? = null
+  companion object {
+    @Volatile
+    private var pendingSharedText: String? = null
 
-  private fun captureIntentIfTextShare(intent: Intent?) {
-    if (intent == null) return
+    @Volatile
+    private var pendingSharedSubject: String? = null
+  }
+
+  private fun captureIntentIfTextShare(intent: Intent?): Boolean {
+    if (intent == null) return false
     if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
       val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
       if (!text.isNullOrEmpty()) {
@@ -24,15 +29,24 @@ class RookieDirectShareModule : Module() {
         pendingSharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
         intent.removeExtra(Intent.EXTRA_TEXT)
         intent.removeExtra(Intent.EXTRA_SUBJECT)
+        return true
       }
     }
+    return false
   }
 
   override fun definition() = ModuleDefinition {
     Name("RookieDirectShare")
 
+    Events("onSharedText")
+
     OnNewIntent { intent ->
-      captureIntentIfTextShare(intent)
+      if (captureIntentIfTextShare(intent)) {
+        try {
+          sendEvent("onSharedText", mapOf("available" to true))
+        } catch (_: Exception) {
+        }
+      }
     }
 
     Function("isPackageInstalled") { packageName: String ->
@@ -131,47 +145,51 @@ class RookieDirectShareModule : Module() {
       val ctx = appContext.reactContext
         ?: return@AsyncFunction mapOf("launched" to false, "reason" to "no_context")
 
-      val parsed = Uri.parse(fileUri)
-      val contentUri: Uri = if (parsed.scheme == "content") {
-        parsed
-      } else {
-        val rawPath = parsed.path ?: fileUri.removePrefix("file://")
-        val file = File(rawPath)
-        if (!file.exists()) {
-          return@AsyncFunction mapOf("launched" to false, "reason" to "file_not_found")
+      try {
+        val parsed = Uri.parse(fileUri)
+        val contentUri: Uri = if (parsed.scheme == "content") {
+          parsed
+        } else {
+          val rawPath = parsed.path ?: fileUri.removePrefix("file://")
+          val file = File(rawPath)
+          if (!file.exists()) {
+            return@AsyncFunction mapOf("launched" to false, "reason" to "file_not_found")
+          }
+          val authority = "${ctx.packageName}.rookie.fileprovider"
+          FileProvider.getUriForFile(ctx, authority, file)
         }
-        val authority = "${ctx.packageName}.rookie.fileprovider"
-        FileProvider.getUriForFile(ctx, authority, file)
-      }
 
-      val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "video/mp4"
-        setPackage(packageName)
-        putExtra(Intent.EXTRA_STREAM, contentUri)
-        if (!title.isNullOrBlank()) {
-          putExtra(Intent.EXTRA_SUBJECT, title)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+          type = "video/mp4"
+          setPackage(packageName)
+          putExtra(Intent.EXTRA_STREAM, contentUri)
+          if (!title.isNullOrBlank()) {
+            putExtra(Intent.EXTRA_SUBJECT, title)
+          }
+          if (!text.isNullOrBlank()) {
+            putExtra(Intent.EXTRA_TEXT, text)
+          }
+          clipData = ClipData.newRawUri("Rookie Video", contentUri)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (!text.isNullOrBlank()) {
-          putExtra(Intent.EXTRA_TEXT, text)
+
+        val resolved = intent.resolveActivity(ctx.packageManager)
+        if (resolved == null) {
+          return@AsyncFunction mapOf("launched" to false, "reason" to "app_not_found")
         }
-        clipData = ClipData.newRawUri("Rookie Video", contentUri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
 
-      val resolved = intent.resolveActivity(ctx.packageManager)
-      if (resolved == null) {
-        return@AsyncFunction mapOf("launched" to false, "reason" to "app_not_found")
-      }
+        ctx.grantUriPermission(packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val activity = appContext.currentActivity
+        if (activity != null) {
+          activity.startActivity(intent)
+        } else {
+          ctx.startActivity(intent)
+        }
 
-      ctx.grantUriPermission(packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      val activity = appContext.currentActivity
-      if (activity != null) {
-        activity.startActivity(intent)
-      } else {
-        ctx.startActivity(intent)
+        mapOf("launched" to true, "mode" to "direct_package")
+      } catch (e: Exception) {
+        mapOf("launched" to false, "reason" to (e.message ?: "share_error"))
       }
-
-      mapOf("launched" to true, "mode" to "direct_package")
     }
   }
 }

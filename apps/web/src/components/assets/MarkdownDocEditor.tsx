@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Streamdown } from "streamdown"
 
@@ -182,6 +182,14 @@ export function LibraryDocModal({
   const [tagsText, setTagsText] = useState((initialDoc?.tags ?? []).join(", "))
   const [docKind, setDocKind] = useState<LibraryDocKind>(initialDoc?.doc_kind ?? defaultKind)
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setTitle(initialDoc?.title ?? "")
+    setContent(initialDoc?.content ?? "")
+    setTagsText((initialDoc?.tags ?? []).join(", "))
+    setDocKind(initialDoc?.doc_kind ?? defaultKind)
+  }, [defaultKind, initialDoc, open])
 
   const handleSave = useCallback(async () => {
     const cleanTitle = title.trim()

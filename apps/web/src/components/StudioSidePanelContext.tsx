@@ -20,8 +20,8 @@ import { PanelRight } from "@/components/ui/icons"
 import { cn } from "@/lib/utils"
 
 const WIDTH_STORAGE_KEY = "rookie-ops-side-panel-width"
-const DEFAULT_WIDTH = 390
-const MIN_WIDTH = 320
+const DEFAULT_WIDTH = 430
+const MIN_WIDTH = 360
 
 interface StudioSidePanelContextValue {
   hostEl: HTMLDivElement | null

@@ -1,5 +1,12 @@
 import type { StoredUser } from "./storage"
 
+export interface MobilePlatformCopy {
+  title?: string
+  body?: string
+  tags?: string[]
+  ai_labeled?: boolean
+}
+
 export interface MobileExportItem {
   id: string
   title: string
@@ -8,6 +15,10 @@ export interface MobileExportItem {
   video_url: string | null
   poster_url: string | null
   duration_seconds: number | null
+  parent_output_id?: string | null
+  target_platform?: string | null
+  adaptation_mode?: string | null
+  platform_copies?: Record<string, MobilePlatformCopy>
   created_at: string | null
 }
 
@@ -37,12 +48,29 @@ export class RookieApiClient {
     }
   }
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async request<T>(
+    path: string,
+    init: RequestInit = {},
+    timeoutMs = 25_000,
+  ): Promise<T> {
     const url = `${this.baseUrl}${path}`
-    const res = await fetch(url, {
-      ...init,
-      headers: this.headers((init.headers as Record<string, string>) ?? {}),
-    })
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    let res: Response
+    try {
+      res = await fetch(url, {
+        ...init,
+        signal: controller.signal,
+        headers: this.headers((init.headers as Record<string, string>) ?? {}),
+      })
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new Error(`请求超时（${Math.round(timeoutMs / 1000)}s），请检查服务器地址与网络连接`)
+      }
+      throw err
+    } finally {
+      clearTimeout(timer)
+    }
     if (!res.ok) {
       let detail = `HTTP ${res.status}`
       try {
@@ -77,11 +105,22 @@ export class RookieApiClient {
     return this.request("/api/v1/auth/profile")
   }
 
-  async listExports(limit = 30): Promise<MobileExportItem[]> {
+  async listExports(limit = 60): Promise<MobileExportItem[]> {
     const data = await this.request<{ exports?: MobileExportItem[] }>(
       `/api/v1/assets/library?category=exports&page=1&page_size=${limit}`,
     )
     return Array.isArray(data.exports) ? data.exports : []
+  }
+
+  async savePlatformCopies(
+    outputId: string,
+    copies: Record<string, MobilePlatformCopy>,
+  ): Promise<{ output_id: string; platform_copies: Record<string, MobilePlatformCopy> }> {
+    return this.request(`/api/v1/outputs/${outputId}/platform-copies`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ copies }),
+    })
   }
 
   async getExportDownloadUrl(outputId: string): Promise<string> {
@@ -100,10 +139,14 @@ export class RookieApiClient {
       type: "video/mp4",
     } as unknown as Blob)
 
-    return this.request("/api/v1/assets/library/materials", {
-      method: "POST",
-      body: form,
-    })
+    return this.request(
+      "/api/v1/assets/library/materials",
+      {
+        method: "POST",
+        body: form,
+      },
+      120_000,
+    )
   }
 
   async listDocs(docKind?: LibraryDocKind): Promise<MobileLibraryDoc[]> {
@@ -157,16 +200,20 @@ export class RookieApiClient {
     warnings: string[]
     saved_doc: MobileLibraryDoc | null
   }> {
-    return this.request("/api/v1/assets/library/watch-url", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: input.url,
-        focus_prompt: input.focus_prompt || undefined,
-        max_videos: input.max_videos ?? 3,
-        save_to_library: input.save_to_library ?? true,
-      }),
-    })
+    return this.request(
+      "/api/v1/assets/library/watch-url",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: input.url,
+          focus_prompt: input.focus_prompt || undefined,
+          max_videos: input.max_videos ?? 3,
+          save_to_library: input.save_to_library ?? true,
+        }),
+      },
+      240_000,
+    )
   }
 
   async exportPlatformVariants(
@@ -196,10 +243,14 @@ export class RookieApiClient {
       height: number
     }>
   }> {
-    return this.request(`/api/v1/outputs/${outputId}/platform-variants`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targets }),
-    })
+    return this.request(
+      `/api/v1/outputs/${outputId}/platform-variants`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targets }),
+      },
+      180_000,
+    )
   }
 }

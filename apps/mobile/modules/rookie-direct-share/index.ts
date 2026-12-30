@@ -38,6 +38,7 @@ interface RookieDirectShareNativeModule {
   ): Promise<FloatingPrompterResult>
   hideFloatingTeleprompter(): Promise<boolean>
   consumeSharedText(): SharedTextPayload | null
+  addListener?: (eventName: string, listener: (...args: unknown[]) => void) => { remove(): void }
 }
 
 const nativeMod =
@@ -150,5 +151,23 @@ export function consumeIncomingSharedText(): SharedTextPayload | null {
     return nativeMod.consumeSharedText()
   } catch {
     return null
+  }
+}
+
+export function subscribeIncomingSharedText(listener: () => void): () => void {
+  if (!nativeMod || typeof nativeMod.addListener !== "function") {
+    return () => {}
+  }
+  try {
+    const sub = nativeMod.addListener("onSharedText", () => listener())
+    return () => {
+      try {
+        sub.remove()
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+  } catch {
+    return () => {}
   }
 }

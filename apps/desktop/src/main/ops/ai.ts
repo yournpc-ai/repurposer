@@ -162,6 +162,59 @@ export class OpsAiService implements OpsAiRunnerLike {
     this.authToken = token && token.trim() ? token.trim() : null
   }
 
+  private async resolvePlaybookContext(
+    profile: CreatorProfile | null,
+    maxChars: number,
+  ): Promise<string> {
+    if (!profile) return ""
+    const sections: string[] = []
+    const linkedIds = Array.isArray(profile.linkedDocIds)
+      ? profile.linkedDocIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).slice(0, 4)
+      : []
+
+    if (linkedIds.length > 0 && this.authToken) {
+      const fetched = await Promise.all(
+        linkedIds.map(async (docId) => {
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 5000)
+          timer.unref()
+          try {
+            const res = await this.fetchImpl(
+              `${this.apiOrigin}/api/v1/assets/library/docs/${encodeURIComponent(docId)}`,
+              {
+                headers: { Authorization: `Bearer ${this.authToken}` },
+                signal: controller.signal,
+              },
+            )
+            if (!res.ok) return null
+            const data = (await res.json()) as { title?: unknown; content?: unknown }
+            const content = typeof data.content === "string" ? data.content.trim() : ""
+            if (!content) return null
+            const title = typeof data.title === "string" && data.title.trim() ? data.title.trim() : docId
+            return `### ${title}\n${content}`
+          } catch {
+            return null
+          } finally {
+            clearTimeout(timer)
+          }
+        }),
+      )
+      for (const block of fetched) {
+        if (block) sections.push(block)
+      }
+    }
+
+    const localPlaybook = profile.playbookMarkdown?.trim() || ""
+    if (localPlaybook) {
+      // Avoid repeating local snapshot when identical content was just fetched live from cloud.
+      const alreadyIncluded = sections.some((s) => s.includes(localPlaybook.slice(0, 120)))
+      if (!alreadyIncluded) {
+        sections.push(localPlaybook)
+      }
+    }
+    return sections.join("\n\n").slice(0, maxChars).trim()
+  }
+
   private readComposerDefaultModel(): string | null {
     if (!this.defaultModelPath || !existsSync(this.defaultModelPath)) return null
     try {
@@ -311,6 +364,7 @@ export class OpsAiService implements OpsAiRunnerLike {
       )
       .join("\n")
 
+    const livePlaybook = await this.resolvePlaybookContext(input.profile, 3200)
     const prompt = [
       "You are an expert multi-platform social video copywriter.",
       langInstruction,
@@ -324,9 +378,7 @@ export class OpsAiService implements OpsAiRunnerLike {
             `Target audience: ${input.profile.audience}`,
             `Tone & style rules: ${input.profile.toneGuidelines}`,
             `CTA goal: ${input.profile.ctaGoal}`,
-            input.profile.playbookMarkdown?.trim()
-              ? `Channel Playbook & Strategy:\n${input.profile.playbookMarkdown.trim().slice(0, 3200)}`
-              : "",
+            livePlaybook ? `Channel Playbook & Strategy:\n${livePlaybook}` : "",
           ]
             .filter(Boolean)
             .join("\n")
@@ -395,15 +447,14 @@ export class OpsAiService implements OpsAiRunnerLike {
       "guaranteed",
       "best ever",
     ]
+    const livePlaybook = await this.resolvePlaybookContext(input.profile, 1600)
     const prompt = [
       `Rewrite and tighten this ${spec.name} video post so it strictly obeys every platform cap and brand rule.`,
       `Language: ${input.language === "zh" ? "Simplified Chinese" : "English"}.`,
       `Hard limits: title MUST be <= ${spec.titleMaxLen} characters; body MUST be <= ${spec.bodyMaxLen} characters; max ${spec.maxTags} tags.`,
       `Remove any exaggerated or banned terms: ${bannedList.join(", ")}.`,
       input.profile?.toneGuidelines ? `Tone rules: ${input.profile.toneGuidelines}` : "",
-      input.profile?.playbookMarkdown?.trim()
-        ? `Channel Playbook:\n${input.profile.playbookMarkdown.trim().slice(0, 1600)}`
-        : "",
+      livePlaybook ? `Channel Playbook:\n${livePlaybook}` : "",
       "",
       `Current title (${input.title.length} chars): ${input.title}`,
       `Current body (${input.body.length} chars):\n${input.body}`,
@@ -452,14 +503,15 @@ export class OpsAiService implements OpsAiRunnerLike {
     const spec = getSocialPlatformSpec(input.platform)
     const langName = input.language === "zh" ? "Simplified Chinese" : "English"
 
+    const livePlaybook = await this.resolvePlaybookContext(input.profile, 2600)
     const prompt = [
       `Analyze these ${slice.length} high-performing ${spec?.name ?? input.platform} videos for a video creator.`,
       `Write all analysis fields and the ready-to-shoot Rookie video director prompt in ${langName}.`,
       input.profile
         ? [
             `Creator niche: ${input.profile.niche} | Audience: ${input.profile.audience} | Tone: ${input.profile.toneGuidelines} | CTA: ${input.profile.ctaGoal}`,
-            input.profile.playbookMarkdown?.trim()
-              ? `Channel Playbook (apply this lens when breaking down hooks and writing composerPrompt):\n${input.profile.playbookMarkdown.trim().slice(0, 2600)}`
+            livePlaybook
+              ? `Channel Playbook (apply this lens when breaking down hooks and writing composerPrompt):\n${livePlaybook}`
               : "",
           ]
             .filter(Boolean)
@@ -523,15 +575,14 @@ export class OpsAiService implements OpsAiRunnerLike {
     })
 
     const langName = input.language === "zh" ? "Simplified Chinese" : "English"
+    const livePlaybook = await this.resolvePlaybookContext(input.profile, 2600)
     const prompt = [
       "You are a data-driven short-form video growth strategist.",
       `Analyze the creator's published video metrics below and write everything in ${langName}.`,
       input.profile
         ? [
             `Creator profile: ${input.profile.name} | Niche: ${input.profile.niche} | Audience: ${input.profile.audience} | Tone: ${input.profile.toneGuidelines}`,
-            input.profile.playbookMarkdown?.trim()
-              ? `Channel Playbook & Content Rules:\n${input.profile.playbookMarkdown.trim().slice(0, 2600)}`
-              : "",
+            livePlaybook ? `Channel Playbook & Content Rules:\n${livePlaybook}` : "",
           ]
             .filter(Boolean)
             .join("\n")

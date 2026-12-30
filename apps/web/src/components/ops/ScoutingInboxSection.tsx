@@ -772,7 +772,7 @@ export function ScoutingInboxSection({
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-subtle px-5 py-2">
           <SegmentedControl<InboxFilter>
             size="sm"
-            variant="buttons"
+            variant="tray"
             value={filter}
             onChange={setFilter}
             options={[

@@ -5,11 +5,13 @@ import { promisify } from "node:util"
 
 import {
   BrowserWindow,
+  ClipboardItem as ElectronClipboardItem,
   Notification,
   clipboard,
   desktopCapturer,
   dialog,
   ipcMain,
+  nativeImage,
   screen,
   shell,
   systemPreferences,
@@ -21,16 +23,20 @@ import {
   DEFAULT_RECORDER_PREFS,
   RECORDER_OVERLAY_IPC,
   RECORDER_OVERLAY_PARTITION,
+  applyRoundedCornersToBgra,
   buildMacScreencaptureArgs,
+  buildMacScreenshotArgs,
   buildRemuxMp4Args,
   clampCaptureRect,
   computeDefaultSelectionRect,
   formatElapsedClock,
   formatRecordingBasename,
+  formatScreenshotBasename,
   globalToLocalRect,
   intersectRects,
   localToGlobalRect,
   sanitizeRecorderPrefs,
+  sanitizeScreenshotRequest,
   sanitizeStartRequest,
   type OverlayInitPayload,
   type RemuxMode,
@@ -39,6 +45,8 @@ import {
   type ScreenRecorderState,
   type ScreenRecorderStatus,
   type ScreenRect,
+  type ScreenshotCaptureRequest,
+  type ScreenshotCaptureResult,
 } from "./helpers"
 import type { LocalRecordingItem, LocalRecordingsLibrary } from "./localLibrary"
 
@@ -196,9 +204,152 @@ export class ScreenRecorderService {
 
     handleOverlay(RECORDER_OVERLAY_IPC.init, () => this.buildOverlayInitPayload())
     handleOverlay(RECORDER_OVERLAY_IPC.start, (raw) => this.handleOverlayStart(sanitizeStartRequest(raw)))
+    handleOverlay(RECORDER_OVERLAY_IPC.captureScreenshot, (raw) =>
+      this.captureScreenshot(sanitizeScreenshotRequest(raw)),
+    )
     handleOverlay(RECORDER_OVERLAY_IPC.cancel, () => this.cancel())
     handleOverlay(RECORDER_OVERLAY_IPC.openFolder, () => this.openOutputFolder())
     handleOverlay(RECORDER_OVERLAY_IPC.snapRookieWindow, () => this.snapToRookieWindowLocal())
+  }
+
+  async captureScreenshot(rawOpts?: ScreenshotCaptureRequest): Promise<ScreenshotCaptureResult> {
+    if (process.platform !== "darwin") {
+      return { ok: false, error: getDesktopStrings(this.getLocale()).recorder.macOnlyError }
+    }
+    const opts = sanitizeScreenshotRequest(rawOpts)
+    const overlayBounds =
+      this.overlayWindow && !this.overlayWindow.isDestroyed() ? this.overlayWindow.getBounds() : null
+    const displayBounds =
+      this.activeDisplayBounds ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds
+    const scaleFactor =
+      this.activeScaleFactor ||
+      screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).scaleFactor ||
+      2
+
+    // Close selection overlay cleanly before capturing screen pixels.
+    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+      this.closeOverlayWindow()
+      this.status = "idle"
+      this.emitState()
+      await sleep(140)
+    }
+
+    mkdirSync(this.outputDir, { recursive: true })
+    const filename = formatScreenshotBasename()
+    const outPath = join(this.outputDir, filename)
+    const rawTmpPath = join(this.outputDir, `.tmp-${Date.now()}-${filename}`)
+
+    try {
+      let capturedImage: Electron.NativeImage | null = null
+      let effectiveScale = scaleFactor
+
+      if (opts.target === "rookie-window") {
+        const win = this.getMainWindow()
+        if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) {
+          const disp = screen.getDisplayMatching(win.getBounds())
+          effectiveScale = disp.scaleFactor || 2
+          capturedImage = await win.webContents.capturePage()
+        }
+      }
+
+      if (!capturedImage) {
+        const granted = await this.ensureMacScreenPermission()
+        if (!granted) {
+          return { ok: false, error: getDesktopStrings(this.getLocale()).recorder.noVideoFileError }
+        }
+        const globalRect =
+          opts.target === "region" && opts.localRect && overlayBounds
+            ? localToGlobalRect(opts.localRect, overlayBounds, displayBounds)
+            : null
+        const args = buildMacScreenshotArgs({
+          target: opts.target === "region" && globalRect ? "region" : "fullscreen",
+          globalRect,
+          displayBounds,
+          outputPath: rawTmpPath,
+        })
+        await exec("/usr/sbin/screencapture", args, { timeout: 15_000 })
+        if (!fileNonEmpty(rawTmpPath)) {
+          return { ok: false, error: getDesktopStrings(this.getLocale()).recorder.emptyCaptureError }
+        }
+        capturedImage = nativeImage.createFromPath(rawTmpPath)
+      }
+
+      if (!capturedImage || capturedImage.isEmpty()) {
+        return { ok: false, error: getDesktopStrings(this.getLocale()).recorder.emptyCaptureError }
+      }
+
+      const rawBitmap = capturedImage.toBitmap({ scaleFactor: effectiveScale })
+      const logicalSize = capturedImage.getSize()
+      const pixelCount = Math.floor(rawBitmap.length / 4)
+      let pxW = Math.round(logicalSize.width * effectiveScale)
+      let pxH = Math.round(logicalSize.height * effectiveScale)
+      if (pxW * pxH !== pixelCount && logicalSize.width > 0 && logicalSize.height > 0) {
+        const ratio = Math.sqrt(pixelCount / (logicalSize.width * logicalSize.height))
+        pxW = Math.max(1, Math.round(logicalSize.width * ratio))
+        pxH = Math.max(1, Math.floor(pixelCount / pxW))
+      }
+
+      let finalImage = capturedImage
+      if (opts.rounded !== false && pxW > 0 && pxH > 0 && rawBitmap.length >= pxW * pxH * 4) {
+        const defaultRadiusPt = opts.target === "fullscreen" ? 20 : 16
+        const radiusPt = opts.cornerRadiusPt ?? defaultRadiusPt
+        const radiusPx = Math.round(radiusPt * (pxW / Math.max(1, logicalSize.width)))
+        const masked = applyRoundedCornersToBgra(rawBitmap, pxW, pxH, radiusPx)
+        finalImage = nativeImage.createFromBitmap(masked, {
+          width: pxW,
+          height: pxH,
+          scaleFactor: effectiveScale,
+        })
+      }
+
+      const pngBuffer = finalImage.toPNG()
+      writeFileSync(outPath, pngBuffer)
+      let copiedToClipboard = false
+      try {
+        await clipboard.write([
+          new ElectronClipboardItem({
+            "image/png": new Blob([new Uint8Array(pngBuffer)], { type: "image/png" }),
+          }),
+        ])
+        copiedToClipboard = true
+      } catch {
+        // Best-effort clipboard write; PNG is already saved in local asset library.
+      }
+      this.lastRecordingPath = outPath
+      this.lastError = null
+      await this.localLibrary.registerRecording(outPath, null).catch(() => null)
+      this.emitState()
+
+      const s = getDesktopStrings(this.getLocale()).recorder
+      if (Notification.isSupported()) {
+        const n = new Notification({
+          title: s.screenshotSavedTitle,
+          body: s.screenshotSavedBody(filename),
+          silent: true,
+        })
+        n.on("click", () => {
+          this.showMainWindow()
+          this.onOpenLocalAssets()
+        })
+        n.show()
+      }
+
+      return {
+        ok: true,
+        filePath: outPath,
+        filename,
+        width: pxW,
+        height: pxH,
+        copiedToClipboard,
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : getDesktopStrings(this.getLocale()).recorder.saveFailedError
+      this.lastError = msg
+      this.emitState()
+      return { ok: false, error: msg }
+    } finally {
+      safeUnlink(rawTmpPath)
+    }
   }
 
   private getRookieWindowBoundsOnActiveDisplay(): ScreenRect | null {

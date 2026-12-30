@@ -18,12 +18,14 @@ import { promisify } from "node:util"
 const exec = promisify(execFile)
 
 const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm", ".m4v"])
+const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp"])
 const THUMB_EXTS = new Set([".jpg", ".jpeg", ".webp", ".png"])
 
 export interface LocalRecordingItem {
   id: string
   filename: string
   title: string
+  mediaKind?: "video" | "image"
   filePath: string
   streamUrl: string
   posterUrl: string | null
@@ -54,7 +56,24 @@ export function isSafeRecordingFilename(name: string): boolean {
     return false
   }
   if (basename(name) !== name) return false
-  return VIDEO_EXTS.has(extname(name).toLowerCase())
+  const ext = extname(name).toLowerCase()
+  return VIDEO_EXTS.has(ext) || IMAGE_EXTS.has(ext)
+}
+
+function isLocalImageFilename(name: string): boolean {
+  return IMAGE_EXTS.has(extname(name).toLowerCase())
+}
+
+function readPngDimensions(filePath: string): { width: number | null; height: number | null } {
+  try {
+    const buf = readFileSync(filePath)
+    if (buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47) {
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
+    }
+  } catch {
+    // ignore malformed image header
+  }
+  return { width: null, height: null }
 }
 
 function isSafeThumbFilename(name: string): boolean {
@@ -317,6 +336,23 @@ export class LocalRecordingsLibrary {
     let height: number | null = null
     let posterName: string | null = null
 
+    if (isLocalImageFilename(filename)) {
+      const dims = readPngDimensions(filePath)
+      width = dims.width
+      height = dims.height
+      const meta: CachedMeta = {
+        sizeBytes: stats.size,
+        mtimeMs: stats.mtimeMs,
+        durationSeconds: null,
+        width,
+        height,
+        posterName: null,
+      }
+      this.cache[filename] = meta
+      this.saveCache()
+      return meta
+    }
+
     const tools = await this.resolveMediaTools().catch(() => ({ ffmpegPath: null, ffprobePath: null }))
     if (tools.ffprobePath) {
       try {
@@ -474,15 +510,22 @@ export class LocalRecordingsLibrary {
     const ext = extname(filename)
     const title = ext ? filename.slice(0, -ext.length) : filename
     const createdMs = stats.birthtimeMs > 0 ? stats.birthtimeMs : stats.mtimeMs
+    const isImage = isLocalImageFilename(filename)
+    const streamUrl = `${baseUrl}/${encodeURIComponent(filename)}`
     return {
       id: filename,
       filename,
       title,
+      mediaKind: isImage ? "image" : "video",
       filePath,
-      streamUrl: `${baseUrl}/${encodeURIComponent(filename)}`,
-      posterUrl: meta.posterName ? `${baseUrl}/thumbs/${encodeURIComponent(meta.posterName)}` : null,
+      streamUrl,
+      posterUrl: isImage
+        ? streamUrl
+        : meta.posterName
+          ? `${baseUrl}/thumbs/${encodeURIComponent(meta.posterName)}`
+          : null,
       sizeBytes: stats.size,
-      durationSeconds: meta.durationSeconds,
+      durationSeconds: isImage ? null : meta.durationSeconds,
       width: meta.width,
       height: meta.height,
       createdAt: new Date(createdMs).toISOString(),

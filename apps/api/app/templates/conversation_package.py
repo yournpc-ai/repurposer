@@ -636,9 +636,18 @@ async def extract_conversation_showcase_context(
     else:
         output_stmt = output_stmt.order_by(desc(Output.created_at))
 
-    outputs = (await db.scalars(output_stmt.limit(10))).all()
+    outputs = (await db.scalars(output_stmt.limit(20))).all()
+    # When no explicit output_id is given, prefer master exports over derived platform variants.
+    ordered_outputs = (
+        outputs
+        if output_id is not None
+        else [
+            *[o for o in outputs if not (o.payload or {}).get("parent_output_id")],
+            *[o for o in outputs if (o.payload or {}).get("parent_output_id")],
+        ]
+    )
     final_output: ExtractedFinalOutput | None = None
-    for out in outputs:
+    for out in ordered_outputs:
         files = out.files if isinstance(out.files, dict) else {}
         video_key = files.get("video")
         if isinstance(video_key, str) and video_key.strip():

@@ -21,19 +21,18 @@ import {
 
 const GLOBAL_VARIANT_PLATFORMS: Array<{
   id: VariantPlatformId
-  label: string
   region: "cn" | "global"
   hint: string
 }> = [
-  { id: "douyin", label: "抖音", region: "cn", hint: "9:16" },
-  { id: "xiaohongshu", label: "小红书", region: "cn", hint: "9:16 / 3:4" },
-  { id: "channels", label: "视频号", region: "cn", hint: "9:16" },
-  { id: "bilibili", label: "B站", region: "cn", hint: "16:9 / 原画" },
-  { id: "youtube_shorts", label: "YT Shorts", region: "global", hint: "9:16" },
-  { id: "instagram_reels", label: "IG Reels", region: "global", hint: "9:16" },
-  { id: "tiktok", label: "TikTok", region: "global", hint: "9:16" },
-  { id: "youtube", label: "YouTube", region: "global", hint: "16:9" },
-  { id: "x", label: "X", region: "global", hint: "H.264" },
+  { id: "douyin", region: "cn", hint: "9:16" },
+  { id: "xiaohongshu", region: "cn", hint: "9:16 / 3:4" },
+  { id: "channels", region: "cn", hint: "9:16" },
+  { id: "bilibili", region: "cn", hint: "16:9" },
+  { id: "youtube_shorts", region: "global", hint: "9:16" },
+  { id: "instagram_reels", region: "global", hint: "9:16" },
+  { id: "tiktok", region: "global", hint: "9:16" },
+  { id: "youtube", region: "global", hint: "16:9" },
+  { id: "x", region: "global", hint: "H.264" },
 ]
 
 export function WatchUrlModal({
@@ -261,8 +260,8 @@ export function MultiPlatformExportModal({
                   variant={active ? "primary" : "secondary"}
                   onClick={() => togglePlatform(p.id)}
                 >
-                  {p.label}
-                  <span className="ml-1 text-[11px] opacity-70">{p.hint}</span>
+                  {t(`assetsPage.variants.platformNames.${p.id}`)}
+                  <span className="ml-1 text-xs opacity-70">{p.hint}</span>
                 </Button>
               )
             })}
@@ -310,7 +309,7 @@ export function MultiPlatformExportModal({
             <span className="text-xs font-medium text-foreground">
               {t("assetsPage.variants.exportedListTitle")}
             </span>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-md border border-subtle bg-secondary/40">
+            <div className="divide-y divide-[var(--border-subtle)] rounded-md border border-subtle bg-muted">
               {exported.map((item) => (
                 <div key={item.output_id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
                   <div className="flex min-w-0 items-center gap-2">

@@ -104,6 +104,14 @@ export function AnalyticsLoopSection({
   const [copiedDigest, setCopiedDigest] = useState(false)
   const [syncingPlatform, setSyncingPlatform] = useState<SocialPlatformId | null>(null)
   const [syncingAll, setSyncingAll] = useState(false)
+  const [lastAllSync, setLastAllSync] = useState<{
+    time: string
+    platforms: number
+    snapshots: number
+  } | null>(null)
+  const [platformSyncBadges, setPlatformSyncBadges] = useState<
+    Partial<Record<SocialPlatformId, { text: string; tone: "ok" | "muted" | "warn" }>>
+  >({})
 
   // AI review & next-video suggestions
   const [aiSummary, setAiSummary] = useState<string>("")
@@ -331,6 +339,13 @@ export function AnalyticsLoopSection({
     setSyncingAll(true)
     try {
       const res = await ops.syncAllCreatorMetrics()
+      const now = new Date()
+      const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
+      setLastAllSync({
+        time: hhmm,
+        platforms: res.checkedPlatforms.length,
+        snapshots: res.syncedCount,
+      })
       toast.success(
         t("ops.v2.syncAllDone", {
           snapshots: res.syncedCount,
@@ -352,14 +367,34 @@ export function AnalyticsLoopSection({
     try {
       const res = await ops.syncCreatorMetrics(platform)
       if (res.captchaDetected) {
+        setPlatformSyncBadges((prev) => ({
+          ...prev,
+          [platform]: { text: t("ops.analytics.syncBadgeCaptcha"), tone: "warn" },
+        }))
         toast.error(t("ops.analytics.syncCaptcha", { platform: platformLabel }))
       } else if (res.needsLogin) {
+        setPlatformSyncBadges((prev) => ({
+          ...prev,
+          [platform]: { text: t("ops.analytics.syncBadgeLogin"), tone: "warn" },
+        }))
         toast.error(t("ops.analytics.syncNeedsLogin", { platform: platformLabel }))
       } else if (res.error) {
+        setPlatformSyncBadges((prev) => ({
+          ...prev,
+          [platform]: { text: "!", tone: "warn" },
+        }))
         toast.error(res.error)
       } else if (res.syncedCount === 0) {
+        setPlatformSyncBadges((prev) => ({
+          ...prev,
+          [platform]: { text: "0", tone: "muted" },
+        }))
         toast.info(t("ops.analytics.syncEmpty", { platform: platformLabel }))
       } else {
+        setPlatformSyncBadges((prev) => ({
+          ...prev,
+          [platform]: { text: `${res.syncedCount}`, tone: "ok" },
+        }))
         toast.success(
           t("ops.analytics.syncSucceeded", {
             platform: platformLabel,
@@ -753,30 +788,88 @@ export function AnalyticsLoopSection({
                 variant="primary"
                 size="sm"
                 loading={syncingAll}
+                disabled={Boolean(syncingPlatform)}
                 icon={<RefreshCw className="size-3.5" />}
                 onClick={() => void handleSyncAll()}
               >
                 {syncingAll ? t("ops.v2.syncingAll") : t("ops.v2.syncAllPlatforms")}
               </Button>
             ) : null}
+
+            {/* Persistent live progress & last-sync feedback */}
+            {syncingAll ? (
+              <div className="flex items-start gap-2 border-l-2 border-subtle pl-3 text-xs text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className="mt-1 size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500"
+                />
+                <span>{t("ops.analytics.syncRunningAllHint")}</span>
+              </div>
+            ) : syncingPlatform ? (
+              <div className="flex items-start gap-2 border-l-2 border-subtle pl-3 text-xs text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className="mt-1 size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500"
+                />
+                <span>
+                  {t("ops.analytics.syncRunningOneHint", {
+                    platform: t(`ops.platforms.${syncingPlatform}`),
+                  })}
+                </span>
+              </div>
+            ) : lastAllSync ? (
+              <div className="flex flex-col gap-1 border-l-2 border-subtle pl-3 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground tabular-nums">
+                  {t("ops.analytics.syncLastAllSummary", {
+                    time: lastAllSync.time,
+                    platforms: lastAllSync.platforms,
+                    snapshots: lastAllSync.snapshots,
+                  })}
+                </span>
+                {lastAllSync.snapshots === 0 ? (
+                  <span>{t("ops.analytics.syncLastAllZeroHint")}</span>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="grid grid-cols-2 gap-1 pt-0.5">
-              {SOCIAL_PLATFORM_CATALOG.map((platform) => (
-                <Button
-                  key={platform.id}
-                  variant="ghost"
-                  size="sm"
-                  className="justify-start truncate"
-                  loading={syncingPlatform === platform.id}
-                  icon={<PlatformIcon platform={platform.id} className="size-3.5" />}
-                  onClick={() => void handleSyncPlatform(platform.id)}
-                >
-                  {syncingPlatform === platform.id
-                    ? t("ops.analytics.syncing")
-                    : t("ops.analytics.syncPlatform", {
-                        platform: t(`ops.platforms.${platform.id}`),
-                      })}
-                </Button>
-              ))}
+              {SOCIAL_PLATFORM_CATALOG.map((platform) => {
+                const badge = platformSyncBadges[platform.id]
+                return (
+                  <Button
+                    key={platform.id}
+                    variant="ghost"
+                    size="sm"
+                    className="justify-between truncate"
+                    loading={syncingPlatform === platform.id}
+                    disabled={syncingAll}
+                    icon={<PlatformIcon platform={platform.id} className="size-3.5" />}
+                    onClick={() => void handleSyncPlatform(platform.id)}
+                  >
+                    <span className="truncate">
+                      {syncingPlatform === platform.id
+                        ? t("ops.analytics.syncing")
+                        : t("ops.analytics.syncPlatform", {
+                            platform: t(`ops.platforms.${platform.id}`),
+                          })}
+                    </span>
+                    {badge && syncingPlatform !== platform.id ? (
+                      <span
+                        className={cn(
+                          "ml-1 shrink-0 text-xs tabular-nums",
+                          badge.tone === "ok"
+                            ? "font-medium text-emerald-500"
+                            : badge.tone === "warn"
+                              ? "text-warning"
+                              : "text-muted-foreground",
+                        )}
+                      >
+                        {badge.text}
+                      </span>
+                    ) : null}
+                  </Button>
+                )
+              })}
             </div>
           </section>
 

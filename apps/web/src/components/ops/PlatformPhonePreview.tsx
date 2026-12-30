@@ -18,12 +18,25 @@ export interface PlatformSafeZoneOverlayProps {
   platform: SafeZonePreviewPlatform
   mode: PhonePreviewMode
   showGuides?: boolean
+  /** Force horizontal player chrome when previewing landscape video on multi-orientation platforms (e.g. YouTube 16:9). */
+  forceLandscapeChrome?: boolean
   title?: string
   body?: string
   tags?: string[]
   accountHandle?: string
   /** Smaller typography/spacing when rendered inside a compact phone bezel. */
   compact?: boolean
+}
+
+function isLandscapeAspect(aspectRatio?: string | null): boolean {
+  if (!aspectRatio) return false
+  const match = aspectRatio
+    .trim()
+    .match(/^(\d+(?:\.\d+)?)\s*[:/x×]\s*(\d+(?:\.\d+)?)$/i)
+  if (!match) return false
+  const w = Number(match[1])
+  const h = Number(match[2])
+  return Number.isFinite(w) && Number.isFinite(h) && w > h
 }
 
 function formatCaptionPreview(title?: string, body?: string, tags?: string[]): {
@@ -56,6 +69,7 @@ export function PlatformSafeZoneOverlay({
   platform,
   mode,
   showGuides = false,
+  forceLandscapeChrome = false,
   title,
   body,
   tags,
@@ -79,7 +93,7 @@ export function PlatformSafeZoneOverlay({
   const railTopPct = `${spec.rightRailStartY * 100}%`
 
   const isCn = platform === "douyin" || platform === "xiaohongshu" || platform === "channels" || platform === "bilibili"
-  const isLandscapeChrome = platform === "x" || platform === "bilibili"
+  const isLandscapeChrome = forceLandscapeChrome || platform === "x" || platform === "bilibili"
 
   const actionItems =
     platform === "youtube"
@@ -231,7 +245,13 @@ export function PlatformSafeZoneOverlay({
             <div className="flex items-center justify-between bg-gradient-to-b from-black/50 to-transparent px-3 py-2">
               <span className="font-semibold drop-shadow">{handle}</span>
               <span className="rounded bg-black/50 px-1.5 py-0.5 text-[9px] uppercase tracking-wider opacity-85">
-                {platform === "x" ? "X" : "Bilibili"}
+                {platform === "x"
+                  ? "X"
+                  : platform === "bilibili"
+                    ? "Bilibili"
+                    : platform === "youtube"
+                      ? "YouTube"
+                      : t(`ops.platforms.${platform}`)}
               </span>
             </div>
           )}
@@ -416,19 +436,26 @@ export function PlatformPhonePreview({
     setMuted(next)
   }
 
-  const screenAspectClass =
-    spec.viewportAspect === "3/4"
-      ? "aspect-[3/4]"
-      : spec.viewportAspect === "16/9"
-        ? "aspect-video"
-        : "aspect-[9/16]"
+  const videoIsLandscape = isLandscapeAspect(aspectRatio)
+  const supportsLandscape =
+    spec.viewportAspect === "16/9" || platform === "youtube" || platform === "clean"
+  const useLandscapeFrame =
+    spec.viewportAspect === "16/9" ||
+    (videoIsLandscape && (mode === "clean" || supportsLandscape))
 
-  const isPhoneFrame = spec.viewportAspect !== "16/9"
+  const screenAspectClass = useLandscapeFrame
+    ? "aspect-video"
+    : spec.viewportAspect === "3/4"
+      ? "aspect-[3/4]"
+      : "aspect-[9/16]"
+
+  const isPhoneFrame = !useLandscapeFrame
+  const switcherPlatforms = platforms.filter((pid) => pid !== "clean")
 
   return (
     <div
       data-slot="platform-phone-preview"
-      className={cn("flex flex-col gap-2.5 rounded-lg border border-subtle bg-muted/20 p-3", className)}
+      className={cn("flex flex-col gap-2.5 rounded-lg bg-muted p-3", className)}
     >
       {/* Header & View Mode Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -439,24 +466,23 @@ export function PlatformPhonePreview({
           <span>{t("ops.phonePreview.title")}</span>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <SegmentedControl<PhonePreviewMode>
-            size="sm"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { value: "hud", label: t("ops.phonePreview.modeHud") },
-              { value: "zones", label: t("ops.phonePreview.modeZones") },
-              { value: "clean", label: t("ops.phonePreview.modeClean") },
-            ]}
-          />
-        </div>
+        <SegmentedControl<PhonePreviewMode>
+          size="sm"
+          variant="tray"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "hud", label: t("ops.phonePreview.modeHud") },
+            { value: "zones", label: t("ops.phonePreview.modeZones") },
+            { value: "clean", label: t("ops.phonePreview.modeClean") },
+          ]}
+        />
       </div>
 
-      {/* Optional Platform Quick Switcher */}
-      {onPlatformChange && platforms.length > 1 ? (
+      {/* Optional Platform Quick Switcher (excludes duplicate Clean pill) */}
+      {onPlatformChange && switcherPlatforms.length > 1 ? (
         <div className="flex flex-wrap items-center gap-1">
-          {platforms.map((pid) => {
+          {switcherPlatforms.map((pid) => {
             const active = pid === platform
             return (
               <button
@@ -464,20 +490,14 @@ export function PlatformPhonePreview({
                 type="button"
                 onClick={() => onPlatformChange(pid)}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                  "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors",
                   active
-                    ? "border-foreground/30 bg-foreground text-background font-medium"
-                    : "border-subtle bg-background/60 text-muted-foreground hover:text-foreground",
+                    ? "bg-background font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
                 )}
               >
-                {pid !== "clean" ? (
-                  <PlatformIcon platform={pid as SocialPlatformId} className="size-3" />
-                ) : null}
-                <span>
-                  {pid === "clean"
-                    ? t("ops.phonePreview.cleanLabel")
-                    : t(`ops.platforms.${pid}`)}
-                </span>
+                <PlatformIcon platform={pid as SocialPlatformId} className="size-3" />
+                <span>{t(`ops.platforms.${pid}`)}</span>
               </button>
             )
           })}
@@ -485,13 +505,13 @@ export function PlatformPhonePreview({
       ) : null}
 
       {/* Device Frame */}
-      <div className="flex justify-center py-1">
+      <div className="flex justify-center py-0.5">
         <div
           className={cn(
             "relative overflow-hidden bg-zinc-950 shadow-floating",
             isPhoneFrame
-              ? "w-[228px] rounded-[28px] border-[5px] border-zinc-800"
-              : "w-full max-w-[360px] rounded-xl border-2 border-zinc-800",
+              ? "w-[196px] rounded-[26px] border-[4px] border-zinc-800"
+              : "w-full rounded-lg border border-zinc-800",
           )}
         >
           {/* Phone status bar + Dynamic Island */}
@@ -549,6 +569,7 @@ export function PlatformPhonePreview({
               platform={platform}
               mode={mode}
               showGuides={showGuides}
+              forceLandscapeChrome={useLandscapeFrame}
               title={title}
               body={body}
               tags={tags}
@@ -558,7 +579,12 @@ export function PlatformPhonePreview({
 
             {/* Minimal playback controls when a playable videoUrl is loaded */}
             {videoUrl ? (
-              <div className="absolute top-7 right-2 z-30 flex items-center gap-1">
+              <div
+                className={cn(
+                  "absolute right-2 z-30 flex items-center gap-1",
+                  isPhoneFrame ? "top-7" : "top-2",
+                )}
+              >
                 <button
                   type="button"
                   aria-label={playing ? t("workbench.player.pause") : t("workbench.player.play")}

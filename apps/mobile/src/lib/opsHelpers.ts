@@ -348,3 +348,195 @@ export function estimateTeleprompterDurationSec(script: string, charsPerSec = 4.
   const safeSpeed = Math.max(1.5, Math.min(10, charsPerSec))
   return Math.max(3, Math.round(cleaned.length / safeSpeed))
 }
+
+export interface MobilePlatformCopyData {
+  title?: string
+  body?: string
+  tags?: string[]
+  ai_labeled?: boolean
+}
+
+export interface MobileExportLike {
+  id: string
+  title: string
+  project_id: string
+  project_title: string | null
+  video_url: string | null
+  poster_url: string | null
+  duration_seconds: number | null
+  parent_output_id?: string | null
+  target_platform?: string | null
+  adaptation_mode?: string | null
+  platform_copies?: Record<string, MobilePlatformCopyData>
+  created_at: string | null
+}
+
+export interface MobileExportGroup<T extends MobileExportLike = MobileExportLike> {
+  groupId: string
+  displayTitle: string
+  master: T
+  variantsByPlatform: Partial<Record<MobilePlatformId, T>>
+  platformCopies: Partial<Record<MobilePlatformId, MobilePlatformCopyData>>
+  variantCount: number
+  cloudCopyCount: number
+  latestCreatedAt: string | null
+}
+
+export function normalizeVariantPlatformToMobile(raw?: string | null): MobilePlatformId | null {
+  const key = (raw ?? "").trim().toLowerCase()
+  switch (key) {
+    case "instagram":
+    case "instagram_reels":
+      return "instagram"
+    case "xiaohongshu":
+      return "xiaohongshu"
+    case "douyin":
+      return "douyin"
+    case "tiktok":
+      return "tiktok"
+    case "channels":
+      return "channels"
+    case "youtube":
+    case "youtube_shorts":
+      return "youtube"
+    case "x":
+      return "x"
+    default:
+      return null
+  }
+}
+
+function cleanGroupDisplayTitle(rawTitle: string): string {
+  // Strip derived variant suffix like " · 抖音(去重微调版)" when master is absent
+  return rawTitle.replace(/\s*·\s*[^·(]+\([^)]+\)\s*$/, "").trim() || rawTitle
+}
+
+function mergePlatformCopiesInto(
+  target: Partial<Record<MobilePlatformId, MobilePlatformCopyData>>,
+  source?: Record<string, MobilePlatformCopyData>,
+): void {
+  if (!source) return
+  for (const [rawKey, entry] of Object.entries(source)) {
+    const pid = normalizeVariantPlatformToMobile(rawKey)
+    if (!pid || !entry) continue
+    const hasContent = Boolean(
+      entry.title?.trim() || entry.body?.trim() || (Array.isArray(entry.tags) && entry.tags.length > 0),
+    )
+    if (!hasContent) continue
+    if (!target[pid]) {
+      target[pid] = {
+        title: entry.title?.trim() || "",
+        body: entry.body?.trim() || "",
+        tags: Array.isArray(entry.tags) ? entry.tags.filter(Boolean) : [],
+        ai_labeled: Boolean(entry.ai_labeled),
+      }
+    }
+  }
+}
+
+/**
+ * Collapses master exports and their derived multi-platform variants into 1 card per work
+ * so Mobile PublishScreen never shows 6 near-duplicate rows, and automatically binds
+ * dedicated variant MP4s + cloud-synced platform copies when switching platform tabs.
+ */
+export function groupExportsByMaster<T extends MobileExportLike>(items: T[]): MobileExportGroup<T>[] {
+  const byId = new Map<string, T>()
+  for (const item of items) {
+    byId.set(item.id, item)
+  }
+
+  const buckets = new Map<string, { master: T | null; children: T[] }>()
+  for (const item of items) {
+    const parentId = item.parent_output_id?.trim() || null
+    const groupKey = parentId || item.id
+    let bucket = buckets.get(groupKey)
+    if (!bucket) {
+      bucket = { master: null, children: [] }
+      buckets.set(groupKey, bucket)
+    }
+    if (!parentId) {
+      bucket.master = item
+    } else {
+      bucket.children.push(item)
+    }
+  }
+
+  const groups: MobileExportGroup<T>[] = []
+  for (const [groupKey, bucket] of buckets.entries()) {
+    const allMembers = [...(bucket.master ? [bucket.master] : []), ...bucket.children]
+    if (allMembers.length === 0) continue
+
+    const representative = bucket.master ?? bucket.children[0]!
+    const variantsByPlatform: Partial<Record<MobilePlatformId, T>> = {}
+    const platformCopies: Partial<Record<MobilePlatformId, MobilePlatformCopyData>> = {}
+
+    // Prefer master copies first, then merge any per-variant copies
+    if (bucket.master) {
+      mergePlatformCopiesInto(platformCopies, bucket.master.platform_copies)
+    }
+
+    // Sort children newest first so latest variant per platform wins
+    const sortedChildren = [...bucket.children].sort(
+      (a, b) => (Date.parse(b.created_at ?? "") || 0) - (Date.parse(a.created_at ?? "") || 0),
+    )
+    for (const child of sortedChildren) {
+      const pid = normalizeVariantPlatformToMobile(child.target_platform)
+      if (pid && !variantsByPlatform[pid]) {
+        variantsByPlatform[pid] = child
+      }
+      mergePlatformCopiesInto(platformCopies, child.platform_copies)
+    }
+
+    const latestCreatedAt = allMembers.reduce<string | null>((latest, cur) => {
+      if (!cur.created_at) return latest
+      if (!latest) return cur.created_at
+      return Date.parse(cur.created_at) > Date.parse(latest) ? cur.created_at : latest
+    }, null)
+
+    groups.push({
+      groupId: groupKey,
+      displayTitle: bucket.master
+        ? bucket.master.title
+        : cleanGroupDisplayTitle(representative.title),
+      master: representative,
+      variantsByPlatform,
+      platformCopies,
+      variantCount: Object.keys(variantsByPlatform).length,
+      cloudCopyCount: Object.keys(platformCopies).length,
+      latestCreatedAt,
+    })
+  }
+
+  groups.sort(
+    (a, b) =>
+      (Date.parse(b.latestCreatedAt ?? "") || 0) - (Date.parse(a.latestCreatedAt ?? "") || 0),
+  )
+  return groups
+}
+
+export function resolveExportForPlatform<T extends MobileExportLike>(
+  group: MobileExportGroup<T>,
+  platform: MobilePlatformId,
+): {
+  item: T
+  isDedicatedVariant: boolean
+  adaptationMode: string | null
+  cloudCopy: MobilePlatformCopyData | null
+} {
+  const dedicated = group.variantsByPlatform[platform] ?? null
+  const cloudCopy = group.platformCopies[platform] ?? null
+  if (dedicated) {
+    return {
+      item: dedicated,
+      isDedicatedVariant: true,
+      adaptationMode: dedicated.adaptation_mode ?? null,
+      cloudCopy,
+    }
+  }
+  return {
+    item: group.master,
+    isDedicatedVariant: false,
+    adaptationMode: null,
+    cloudCopy,
+  }
+}

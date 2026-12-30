@@ -9,12 +9,13 @@ export interface AppMenuHandlers {
   locale: DesktopLocale
   onAction: (action: DesktopAppAction) => void
   onStartRecording?: () => void
+  onCaptureRoundedShot?: () => void
   onCloseWindow: () => void
   onQuit: () => void
 }
 
 export function installAppMenu(handlers: AppMenuHandlers): void {
-  const { isMac, isDev, locale, onAction, onStartRecording, onCloseWindow, onQuit } = handlers
+  const { isMac, isDev, locale, onAction, onStartRecording, onCaptureRoundedShot, onCloseWindow, onQuit } = handlers
   const s = getDesktopStrings(locale).menu
   const template: MenuItemConstructorOptions[] = [
     ...(isMac
@@ -47,6 +48,15 @@ export function installAppMenu(handlers: AppMenuHandlers): void {
                 label: s.startRecording,
                 accelerator: "Shift+CmdOrCtrl+6",
                 click: onStartRecording,
+              },
+            ]
+          : []),
+        ...(isMac && onCaptureRoundedShot
+          ? [
+              {
+                label: s.captureRoundedShot,
+                accelerator: "Shift+CmdOrCtrl+7",
+                click: onCaptureRoundedShot,
               },
             ]
           : []),

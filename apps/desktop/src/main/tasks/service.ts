@@ -197,10 +197,62 @@ export class TaskService {
     }
   }
 
-  private buildEffectivePrompt(task: Automation): string {
+  private async fetchLivePlaybook(profile: CreatorProfile): Promise<string> {
+    const sections: string[] = []
+    const linkedIds = Array.isArray(profile.linkedDocIds)
+      ? profile.linkedDocIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).slice(0, 4)
+      : []
+
+    if (linkedIds.length > 0 && this.authToken) {
+      const fetched = await Promise.all(
+        linkedIds.map(async (docId) => {
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 5000)
+          timer.unref()
+          try {
+            const res = await this.fetchImpl(
+              `${this.apiOrigin}/api/v1/assets/library/docs/${encodeURIComponent(docId)}`,
+              {
+                headers: { Authorization: `Bearer ${this.authToken}` },
+                signal: controller.signal,
+              },
+            )
+            if (!res.ok) return null
+            const data = (await res.json()) as { title?: unknown; content?: unknown }
+            const content = typeof data.content === "string" ? data.content.trim() : ""
+            if (!content) return null
+            const title = typeof data.title === "string" && data.title.trim() ? data.title.trim() : docId
+            return `### ${title}\n${content}`
+          } catch {
+            return null
+          } finally {
+            clearTimeout(timer)
+          }
+        }),
+      )
+      for (const block of fetched) {
+        if (block) sections.push(block)
+      }
+    }
+
+    const localPlaybook = profile.playbookMarkdown?.trim() || ""
+    if (localPlaybook) {
+      const alreadyIncluded = sections.some((s) => s.includes(localPlaybook.slice(0, 120)))
+      if (!alreadyIncluded) sections.push(localPlaybook)
+    }
+    return sections.join("\n\n").slice(0, 3200).trim()
+  }
+
+  private async buildEffectivePrompt(task: Automation): Promise<string> {
     const profile = this.getDefaultProfile?.() ?? null
     if (!profile) return task.prompt
-    if (profile.id === "preset-rookie-growth" && task.id !== SEARCH_DEMAND_SCOUT_ID && !profile.playbookMarkdown?.trim()) {
+    const hasLinkedDocs = Array.isArray(profile.linkedDocIds) && profile.linkedDocIds.length > 0
+    if (
+      profile.id === "preset-rookie-growth" &&
+      task.id !== SEARCH_DEMAND_SCOUT_ID &&
+      !profile.playbookMarkdown?.trim() &&
+      !hasLinkedDocs
+    ) {
       return task.prompt
     }
     const lines = [
@@ -216,8 +268,9 @@ export class TaskService {
     if (profile.bannedWords.length > 0) {
       lines.push(`Forbidden Words (NEVER use): ${profile.bannedWords.join(", ")}`)
     }
-    if (profile.playbookMarkdown?.trim()) {
-      lines.push(`Channel Operating Playbook:\n${profile.playbookMarkdown.trim().slice(0, 3200)}`)
+    const livePlaybook = await this.fetchLivePlaybook(profile)
+    if (livePlaybook) {
+      lines.push(`Channel Operating Playbook:\n${livePlaybook}`)
     }
     lines.push("")
     return `${lines.join("\n")}${task.prompt}`
@@ -226,10 +279,7 @@ export class TaskService {
   runNow(taskId: string, trigger: RunTrigger = "manual"): AutomationRun {
     const baseTask = this.ledger.getAutomation(taskId)
     if (!baseTask) throw new Error("Unknown task")
-    const task: Automation = {
-      ...baseTask,
-      prompt: this.buildEffectivePrompt(baseTask),
-    }
+    const task: Automation = { ...baseTask }
     const target = this.resolveExecutionTarget(task)
     const run = this.ledger.startRun(task.id, target.providerId, trigger)
     if (!run) throw new TaskBusyError()
@@ -252,6 +302,7 @@ export class TaskService {
       let needsLoginPlatform: CommunityPlatform | undefined
 
       try {
+        task.prompt = await this.buildEffectivePrompt(baseTask)
         if (runCancelled) {
           this.ledger.finishRun(run.id, { status: "cancelled" })
           return

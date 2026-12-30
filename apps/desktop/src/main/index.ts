@@ -48,6 +48,7 @@ import { LocalRenderService } from "./render/localRender"
 import {
   RECORDER_GLOBAL_SHORTCUT,
   RECORDER_OVERLAY_PARTITION,
+  SCREENSHOT_GLOBAL_SHORTCUT,
   formatElapsedClock,
 } from "./recorder/helpers"
 import { LocalRecordingsLibrary } from "./recorder/localLibrary"
@@ -323,6 +324,9 @@ function refreshAppMenu(): void {
     onStartRecording: () => {
       void services?.recorder.openOverlay()
     },
+    onCaptureRoundedShot: () => {
+      void services?.recorder.captureScreenshot({ target: "rookie-window", rounded: true })
+    },
     onCloseWindow: () => {
       mainWindow?.close()
     },
@@ -422,6 +426,19 @@ function updateTrayMenu(): void {
           label: t.recordRookieWindow,
           click: () => {
             void services?.recorder.openOverlay({ snapRookieWindow: true })
+          },
+        },
+        {
+          label: t.captureRoundedWindow,
+          accelerator: SCREENSHOT_GLOBAL_SHORTCUT,
+          click: () => {
+            void services?.recorder.captureScreenshot({ target: "rookie-window", rounded: true })
+          },
+        },
+        {
+          label: t.captureRoundedFullscreen,
+          click: () => {
+            void services?.recorder.captureScreenshot({ target: "fullscreen", rounded: true })
           },
         },
         ...(recState.lastRecordingPath
@@ -696,6 +713,11 @@ function registerIpc(): void {
   handle(IPC.recorderOpenOverlay, (opts) => {
     const snap = Boolean(opts && typeof opts === "object" && (opts as { snapRookieWindow?: unknown }).snapRookieWindow)
     return svc().recorder.openOverlay({ snapRookieWindow: snap })
+  })
+  handle(IPC.recorderCaptureScreenshot, (opts) => {
+    return svc().recorder.captureScreenshot(
+      opts && typeof opts === "object" ? (opts as Record<string, unknown>) : undefined,
+    )
   })
   handle(IPC.recorderStop, () => svc().recorder.stop())
   handle(IPC.recorderCancel, () => svc().recorder.cancel())
@@ -1128,6 +1150,13 @@ if (!app.requestSingleInstanceLock()) {
       try {
         globalShortcut.register(RECORDER_GLOBAL_SHORTCUT, () => {
           void services?.recorder.openOverlay()
+        })
+      } catch {
+        // Shortcut may already be claimed by another app; Tray & File menu still work.
+      }
+      try {
+        globalShortcut.register(SCREENSHOT_GLOBAL_SHORTCUT, () => {
+          void services?.recorder.captureScreenshot({ target: "rookie-window", rounded: true })
         })
       } catch {
         // Shortcut may already be claimed by another app; Tray & File menu still work.

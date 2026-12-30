@@ -1,6 +1,7 @@
 package ai.rookie.mobile.directshare
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -29,6 +30,7 @@ import kotlin.math.roundToInt
 object RookieFloatingPrompterController {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var windowManager: WindowManager? = null
+  @Volatile
   private var rootView: LinearLayout? = null
   private var layoutParams: WindowManager.LayoutParams? = null
   private var scrollView: ScrollView? = null
@@ -79,7 +81,16 @@ object RookieFloatingPrompterController {
         fun dp(v: Int): Int = (v * density).roundToInt()
 
         val alphaInt = (opacity.coerceIn(0.32f, 0.94f) * 255f).roundToInt()
-        val container = LinearLayout(appContext).apply {
+        val container = object : LinearLayout(appContext) {
+          override fun onConfigurationChanged(newConfig: Configuration?) {
+            super.onConfigurationChanged(newConfig)
+            isLandscapeMode =
+              newConfig?.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+              appContext.resources.displayMetrics.widthPixels > appContext.resources.displayMetrics.heightPixels
+            orientBtn?.text = if (isLandscapeMode) "横" else "竖"
+            applyDimensions(appContext)
+          }
+        }.apply {
           orientation = LinearLayout.VERTICAL
           setPadding(dp(12), dp(8), dp(12), dp(10))
           background = GradientDrawable().apply {
@@ -237,10 +248,17 @@ object RookieFloatingPrompterController {
               true
             }
             MotionEvent.ACTION_MOVE -> {
-              lp.x = startX + (event.rawX - touchX).roundToInt()
-              lp.y = max(0, startY + (event.rawY - touchY).roundToInt())
+              val metrics = appContext.resources.displayMetrics
+              val maxX = max(0, metrics.widthPixels - lp.width)
+              val maxY = max(0, metrics.heightPixels - lp.height)
+              lp.x = (startX + (event.rawX - touchX).roundToInt()).coerceIn(0, maxX)
+              lp.y = (startY + (event.rawY - touchY).roundToInt()).coerceIn(0, maxY)
               try {
                 windowManager?.updateViewLayout(container, lp)
+              } catch (_: WindowManager.BadTokenException) {
+                removeInternal()
+              } catch (_: IllegalArgumentException) {
+                removeInternal()
               } catch (_: Exception) {
               }
               true
@@ -286,11 +304,17 @@ object RookieFloatingPrompterController {
     val lp = layoutParams ?: return
     val view = rootView ?: return
     val dims = computeOverlayRect(context, isLandscapeMode)
+    val metrics = context.resources.displayMetrics
     lp.width = dims.first
     lp.height = dims.second
-    lp.x = dims.third
+    lp.x = dims.third.coerceIn(0, max(0, metrics.widthPixels - lp.width))
+    lp.y = lp.y.coerceIn(0, max(0, metrics.heightPixels - lp.height))
     try {
       windowManager?.updateViewLayout(view, lp)
+    } catch (_: WindowManager.BadTokenException) {
+      removeInternal()
+    } catch (_: IllegalArgumentException) {
+      removeInternal()
     } catch (_: Exception) {
     }
   }
@@ -308,8 +332,12 @@ object RookieFloatingPrompterController {
     val view = rootView
     if (view != null) {
       try {
-        windowManager?.removeView(view)
+        windowManager?.removeViewImmediate(view)
       } catch (_: Exception) {
+        try {
+          windowManager?.removeView(view)
+        } catch (_: Exception) {
+        }
       }
     }
     rootView = null
@@ -319,5 +347,6 @@ object RookieFloatingPrompterController {
     playBtn = null
     speedBtn = null
     orientBtn = null
+    windowManager = null
   }
 }

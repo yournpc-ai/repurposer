@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
-import { Layers, Monitor, PanelRight, RefreshCw, SlidersHorizontal } from "@/components/ui/icons"
+import { Layers, Monitor, PanelRight, RefreshCw, Settings } from "@/components/ui/icons"
 import { Popover } from "@/components/ui/popover-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select, type SelectOption } from "@/components/ui/select-clean"
@@ -336,16 +336,45 @@ function OpsPage() {
     })),
   ]
 
-  const renderPlatformBadge = (platformId: SocialPlatformId) => {
+  const renderPlatformRow = (platformId: SocialPlatformId) => {
     const session = readPlatformSession(browserStatus, platformId)
     const connected = Boolean(session?.signedIn)
     return (
-      <Badge key={platformId} tone={connected ? "success" : "neutral"} dot className="gap-1.5">
-        <PlatformIcon platform={platformId} className="size-3" />
-        <span>{t(`ops.platforms.${platformId}`)}</span>
-      </Badge>
+      <div
+        key={platformId}
+        className="flex h-8 min-w-0 items-center justify-between gap-2 rounded-md bg-muted px-2.5"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <PlatformIcon
+            platform={platformId}
+            className={cn("size-3.5 shrink-0", !connected && "opacity-45")}
+          />
+          <span
+            className={cn(
+              "truncate text-xs",
+              connected ? "font-medium text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {t(`ops.platforms.${platformId}`)}
+          </span>
+        </span>
+        <span
+          aria-hidden="true"
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            connected ? "bg-emerald-500" : "bg-muted-foreground/35",
+          )}
+        />
+      </div>
     )
   }
+
+  const globalSignedInCount = GLOBAL_PLATFORMS.filter(
+    (p) => readPlatformSession(browserStatus, p.id)?.signedIn,
+  ).length
+  const cnSignedInCount = CN_PLATFORMS.filter(
+    (p) => readPlatformSession(browserStatus, p.id)?.signedIn,
+  ).length
 
   return (
     <div className="rookie-semantic-badges flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
@@ -390,7 +419,7 @@ function OpsPage() {
           <IconButton
             variant="ghost"
             size="sm"
-            icon={<SlidersHorizontal className="size-3.5" />}
+            icon={<Settings className="size-3.5" />}
             label={t("ops.v2.manageProfiles")}
             onClick={() => setProfilesDialogOpen(true)}
           />
@@ -408,7 +437,7 @@ function OpsPage() {
                   aria-hidden="true"
                   className={cn(
                     "size-1.5 rounded-full",
-                    extConnected ? "bg-success" : "bg-muted-foreground",
+                    extConnected ? "bg-emerald-500" : "bg-muted-foreground",
                   )}
                 />
                 <span>
@@ -456,24 +485,37 @@ function OpsPage() {
                         ? t("ops.statusStrip.hideGuide")
                         : t("ops.statusStrip.openGuide")}
                     </Button>
+                    <IconButton
+                      variant="ghost"
+                      size="sm"
+                      icon={<RefreshCw className={loading ? "size-3.5 animate-spin" : "size-3.5"} />}
+                      label={t("ops.refresh")}
+                      onClick={() => void refreshAll(activeProfileId)}
+                    />
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-2.5 border-t border-subtle pt-2.5">
+                <div className="flex flex-col gap-3 border-t border-subtle pt-3">
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-xs text-muted-foreground">
-                      {t("ops.regions.global")}
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {GLOBAL_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span>{t("ops.regions.global")}</span>
+                      <span className="tabular-nums">
+                        {`${globalSignedInCount}/${GLOBAL_PLATFORMS.length}`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {GLOBAL_PLATFORMS.map((p) => renderPlatformRow(p.id))}
                     </div>
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-xs text-muted-foreground">
-                      {t("ops.regions.cn")}
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {CN_PLATFORMS.map((p) => renderPlatformBadge(p.id))}
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span>{t("ops.regions.cn")}</span>
+                      <span className="tabular-nums">
+                        {`${cnSignedInCount}/${CN_PLATFORMS.length}`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {CN_PLATFORMS.map((p) => renderPlatformRow(p.id))}
                     </div>
                   </div>
                 </div>
@@ -488,13 +530,6 @@ function OpsPage() {
             </Popover>
           </div>
 
-          <IconButton
-            variant="ghost"
-            size="sm"
-            icon={<RefreshCw className={loading ? "size-3.5 animate-spin" : "size-3.5"} />}
-            label={t("ops.refresh")}
-            onClick={() => void refreshAll(activeProfileId)}
-          />
           {sidePanel?.hasContent && !sidePanel.isOpen ? (
             <IconButton
               variant="ghost"

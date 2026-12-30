@@ -14,10 +14,11 @@ import re
 import socket
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 import structlog
@@ -27,7 +28,12 @@ logger = structlog.get_logger()
 _MAX_DOWNLOAD_BYTES = 85 * 1024 * 1024  # 85 MB raw download cap per video
 _MAX_INLINE_VIDEO_BYTES = 11 * 1024 * 1024  # Keep base64 video payload safely under gateway limits
 _MAX_VIDEOS_PER_PROFILE = 5
-_URL_IN_TEXT_RE = re.compile(r"https?://[^\s\"'<>，。！？、）】\]]+", re.IGNORECASE)
+_MAX_REDIRECT_HOPS = 5
+_PER_VIDEO_WATCH_TIMEOUT_S = 180.0
+_WATCH_SEMAPHORE = asyncio.Semaphore(2)
+_WHISPER_MODEL_LOCK = threading.Lock()
+_WHISPER_MODEL: Any | None = None
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s\"'<>，。！？、）】]+", re.IGNORECASE)
 _VTT_TIMESTAMP_RE = re.compile(
     r"^(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3}\s*-->\s*(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3}"
 )
@@ -87,7 +93,10 @@ def extract_url_from_share_text(raw_input: str) -> str:
         return ""
     m = _URL_IN_TEXT_RE.search(text)
     if m:
-        return m.group(0).rstrip(").;,!?")
+        url = m.group(0).rstrip(").;,!?")
+        while url.endswith("]") and "[" not in url:
+            url = url[:-1]
+        return url
     return text
 
 
@@ -112,40 +121,61 @@ def detect_platform_from_url(url: str) -> str:
     return "Web"
 
 
+def _is_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    return bool(ip_obj.is_global and not ip_obj.is_multicast)
+
+
 def validate_public_watch_url(raw_input: str) -> str:
     url = extract_url_from_share_text(raw_input)
     if not url:
         raise VideoWatchError("请先粘贴博主主页或视频链接（支持直接粘贴抖音/B站整段分享口令）。")
     if not re.match(r"^https?://", url, re.IGNORECASE):
         url = f"https://{url}"
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError as exc:
+        raise VideoWatchError("链接格式不正确，请输入完整的 http/https 链接。") from exc
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise VideoWatchError("链接格式不正确，请输入完整的 http/https 链接。")
+    if parsed.username or parsed.password:
+        raise VideoWatchError("链接不允许包含认证凭据信息。")
 
     host = parsed.hostname.lower().strip(".")
-    if host in ("localhost", "0.0.0.0") or host.endswith(".local") or host.endswith(".internal"):
+    if (
+        host in ("localhost", "0.0.0.0")
+        or host.endswith(".local")
+        or host.endswith(".internal")
+        or host.endswith(".localhost")
+    ):
         raise VideoWatchError("仅支持分析公开外网链接，不允许访问本地/内网地址。")
 
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-            raise VideoWatchError("不允许访问内网 IP 地址。")
+        if not _is_public_ip(ip):
+            raise VideoWatchError("不允许访问内网或非公网 IP 地址。")
     except ValueError:
         try:
             infos = socket.getaddrinfo(host, None)
+            if not infos:
+                raise VideoWatchError("目标域名无法解析到有效公网地址。")
             for info in infos:
                 addr = ipaddress.ip_address(info[4][0])
-                if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved:
-                    raise VideoWatchError("目标域名解析到内网地址，已拒绝访问。")
-        except socket.gaierror:
-            pass
+                if not _is_public_ip(addr):
+                    raise VideoWatchError("目标域名解析到内网或非公网地址，已拒绝访问。")
+        except socket.gaierror as exc:
+            raise VideoWatchError("目标域名解析失败，请确认链接可公开访问。") from exc
 
     return url
 
 
 def is_likely_creator_profile_url(url: str) -> bool:
     """Heuristic for creator homepages/channels before yt-dlp flat extraction."""
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError as exc:
+        raise VideoWatchError("链接格式不正确，请输入完整的 http/https 链接。") from exc
     host = (parsed.hostname or "").lower()
     path = parsed.path.rstrip("/")
     if "bilibili.com" in host:
@@ -212,19 +242,28 @@ def parse_vtt_or_srt_to_transcript(raw_text: str, max_chars: int = 8000) -> str:
 
 
 def _resolve_short_redirect_sync(url: str) -> str:
-    """Follow b23.tv / v.douyin.com short redirects to canonical URLs safely."""
-    host = (urlparse(url).hostname or "").lower()
+    """Follow b23.tv / v.douyin.com short redirects hop-by-hop, validating every Location before fetching."""
+    current = validate_public_watch_url(url)
+    host = (urlparse(current).hostname or "").lower()
     if host not in ("b23.tv", "v.douyin.com", "xhslink.com", "vm.tiktok.com", "vt.tiktok.com"):
-        return url
+        return current
     try:
-        with httpx.Client(follow_redirects=True, timeout=12.0, headers={"User-Agent": _MOBILE_UA}) as client:
-            resp = client.get(url)
-            final_url = str(resp.url)
-            if final_url.startswith("http"):
-                return validate_public_watch_url(final_url)
-    except Exception:
-        pass
-    return url
+        with httpx.Client(follow_redirects=False, timeout=12.0, headers={"User-Agent": _MOBILE_UA}) as client:
+            for _ in range(_MAX_REDIRECT_HOPS):
+                resp = client.get(current)
+                if not resp.is_redirect:
+                    return current
+                location = resp.headers.get("location")
+                if not location:
+                    return current
+                next_url = urljoin(current, location.strip())
+                # Let VideoWatchError propagate immediately if a redirect targets internal addresses.
+                current = validate_public_watch_url(next_url)
+    except VideoWatchError:
+        raise
+    except httpx.HTTPError as exc:
+        logger.debug("short_redirect_http_skip", error=str(exc))
+    return current
 
 
 def _fetch_bilibili_hot_comments_sync(url: str, max_comments: int = 12) -> tuple[dict[str, Any], list[str]]:
@@ -284,12 +323,22 @@ def _get_ffmpeg_exe() -> str | None:
         return None
 
 
+def _get_whisper_model() -> Any:
+    global _WHISPER_MODEL  # noqa: PLW0603
+    if _WHISPER_MODEL is not None:
+        return _WHISPER_MODEL
+    with _WHISPER_MODEL_LOCK:
+        if _WHISPER_MODEL is None:
+            from faster_whisper import WhisperModel
+
+            _WHISPER_MODEL = WhisperModel("tiny", device="cpu", compute_type="int8")
+        return _WHISPER_MODEL
+
+
 def _transcribe_local_media_sync(src_path: Path, max_chars: int = 6000) -> str:
     """Fallback local faster-whisper ASR when Bilibili/Douyin videos lack subtitle tracks."""
     try:
-        from faster_whisper import WhisperModel
-
-        model = WhisperModel("tiny", device="cpu", compute_type="int8")
+        model = _get_whisper_model()
         segments, _ = model.transcribe(str(src_path), beam_size=1, vad_filter=True)
         lines: list[str] = []
         for seg in segments:
@@ -422,11 +471,47 @@ def _build_storyboard_jpeg(src_path: Path, cols: int = 3, rows: int = 4) -> byte
         return None
 
 
+def _stream_download_public_video_sync(vurl: str, dest_mp4: Path) -> bool:
+    """Validate every redirect hop and stream-download MP4 with strict _MAX_DOWNLOAD_BYTES cap."""
+    current = validate_public_watch_url(vurl)
+    headers = {"User-Agent": _MOBILE_UA, "Referer": "https://www.douyin.com/"}
+    with httpx.Client(follow_redirects=False, timeout=25.0, headers=headers) as client:
+        for _ in range(_MAX_REDIRECT_HOPS):
+            with client.stream("GET", current) as resp:
+                if resp.is_redirect:
+                    location = resp.headers.get("location")
+                    if not location:
+                        return False
+                    current = validate_public_watch_url(urljoin(current, location.strip()))
+                    continue
+                if resp.status_code != 200:
+                    return False
+                declared_len = resp.headers.get("content-length")
+                if declared_len and declared_len.isdigit() and int(declared_len) > _MAX_DOWNLOAD_BYTES:
+                    return False
+                total = 0
+                with dest_mp4.open("wb") as fh:
+                    for chunk in resp.iter_bytes(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        total += len(chunk)
+                        if total > _MAX_DOWNLOAD_BYTES:
+                            dest_mp4.unlink(missing_ok=True)
+                            return False
+                        fh.write(chunk)
+                if total <= 40_000:
+                    dest_mp4.unlink(missing_ok=True)
+                    return False
+                return True
+    return False
+
+
 def _douyin_playwright_fallback_sync(url: str, dest_mp4: Path) -> dict[str, Any] | None:
     """When yt-dlp hits Douyin fresh-cookie walls, render the mobile share page in Playwright
     to capture the real play URL, title, author, and download the MP4 cleanly."""
     m = _DOUYIN_ID_RE.search(url)
     share_url = f"https://www.iesdouyin.com/share/video/{m.group(1)}/" if m else url
+    share_url = validate_public_watch_url(share_url)
     try:
         from playwright.sync_api import sync_playwright
 
@@ -435,53 +520,61 @@ def _douyin_playwright_fallback_sync(url: str, dest_mp4: Path) -> dict[str, Any]
         creator = ""
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
-                user_agent=_MOBILE_UA,
-                viewport={"width": 390, "height": 844},
-                locale="zh-CN",
-            )
-            page = context.new_page()
+            try:
+                context = browser.new_context(
+                    user_agent=_MOBILE_UA,
+                    viewport={"width": 390, "height": 844},
+                    locale="zh-CN",
+                )
 
-            def _on_response(resp: Any) -> None:
-                try:
-                    ct = (resp.headers or {}).get("content-type", "")
-                    if "video/" in ct or ".mp4" in resp.url or "aweme/v1/play" in resp.url:
-                        video_candidates.append(resp.url)
-                except Exception:
-                    pass
+                def _guard_route(route: Any) -> None:
+                    req_url = str(route.request.url or "")
+                    if req_url.startswith(("data:", "blob:", "about:")):
+                        route.continue_()
+                        return
+                    try:
+                        validate_public_watch_url(req_url)
+                        route.continue_()
+                    except VideoWatchError:
+                        route.abort("blockedbyclient")
 
-            page.on("response", _on_response)
-            page.goto(share_url, wait_until="domcontentloaded", timeout=20000)
-            page.wait_for_timeout(2500)
+                context.route("**/*", _guard_route)
+                page = context.new_page()
 
-            dom_info = page.evaluate(
-                """() => {
-                  const v = document.querySelector('video');
-                  const src = v?.currentSrc || v?.src || v?.querySelector('source')?.src || '';
-                  const title = document.title || '';
-                  const desc = document.querySelector('meta[name="description"]')?.getAttribute('content') || '';
-                  return { src, title, desc };
-                }"""
-            )
-            if isinstance(dom_info, dict):
-                if dom_info.get("src"):
-                    video_candidates.insert(0, str(dom_info["src"]))
-                title = str(dom_info.get("desc") or dom_info.get("title") or "").strip()
-            browser.close()
+                def _on_response(resp: Any) -> None:
+                    try:
+                        ct = (resp.headers or {}).get("content-type", "")
+                        if "video/" in ct or ".mp4" in resp.url or "aweme/v1/play" in resp.url:
+                            video_candidates.append(resp.url)
+                    except Exception:
+                        pass
+
+                page.on("response", _on_response)
+                page.goto(share_url, wait_until="domcontentloaded", timeout=20000)
+                page.wait_for_timeout(2500)
+
+                dom_info = page.evaluate(
+                    """() => {
+                      const v = document.querySelector('video');
+                      const src = v?.currentSrc || v?.src || v?.querySelector('source')?.src || '';
+                      const title = document.title || '';
+                      const desc = document.querySelector('meta[name="description"]')?.getAttribute('content') || '';
+                      return { src, title, desc };
+                    }"""
+                )
+                if isinstance(dom_info, dict):
+                    if dom_info.get("src"):
+                        video_candidates.insert(0, str(dom_info["src"]))
+                    title = str(dom_info.get("desc") or dom_info.get("title") or "").strip()
+            finally:
+                browser.close()
 
         for vurl in video_candidates:
-            if not vurl.startswith("http"):
+            if not vurl.startswith(("http://", "https://")):
                 continue
             try:
-                with httpx.Client(
-                    follow_redirects=True,
-                    timeout=25.0,
-                    headers={"User-Agent": _MOBILE_UA, "Referer": "https://www.douyin.com/"},
-                ) as client:
-                    r = client.get(vurl)
-                    if r.status_code == 200 and len(r.content) > 40_000 and len(r.content) <= _MAX_DOWNLOAD_BYTES:
-                        dest_mp4.write_bytes(r.content)
-                        return {"title": title or "抖音视频", "creator": creator or None, "webpage_url": url}
+                if _stream_download_public_video_sync(vurl, dest_mp4):
+                    return {"title": title or "抖音视频", "creator": creator or None, "webpage_url": url}
             except Exception:
                 continue
     except Exception as exc:
@@ -492,10 +585,10 @@ def _douyin_playwright_fallback_sync(url: str, dest_mp4: Path) -> dict[str, Any]
 def _extract_flat_entries_sync(url: str, max_videos: int) -> dict[str, Any]:
     import yt_dlp
 
-    target = url
-    parsed = urlparse(url)
+    target = validate_public_watch_url(url)
+    parsed = urlparse(target)
     if "space.bilibili.com" in (parsed.hostname or "").lower() and not parsed.path.rstrip("/").endswith("/video"):
-        target = f"{url.rstrip('/')}/video"
+        target = f"{target.rstrip('/')}/video"
 
     ydl_opts: dict[str, Any] = {
         "quiet": True,
@@ -504,6 +597,7 @@ def _extract_flat_entries_sync(url: str, max_videos: int) -> dict[str, Any]:
         "playlistend": max(12, max_videos * 4),
         "socket_timeout": 20,
         "ignoreerrors": True,
+        "allowed_extractors": ["default", "-generic"],
         "http_headers": {
             "User-Agent": _DESKTOP_UA,
             **({"Referer": "https://www.bilibili.com/"} if "bilibili.com" in target else {}),
@@ -593,6 +687,8 @@ def _download_and_prepare_single_video_sync(raw_url: str) -> WatchedVideoEvidenc
             "format": "best[height<=480][ext=mp4]/bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480]/best",
             "merge_output_format": "mp4",
             "max_filesize": _MAX_DOWNLOAD_BYTES,
+            "allowed_extractors": ["default", "-generic"],
+            "match_filter": yt_dlp.utils.match_filter_func("!is_live"),
             "writesubtitles": True,
             "writeautomaticsub": True,
             "subtitleslangs": ["zh-Hans", "zh-CN", "ai-zh", "zh", "en", "en-US"],
@@ -634,6 +730,8 @@ def _download_and_prepare_single_video_sync(raw_url: str) -> WatchedVideoEvidenc
                         "quiet": True,
                         "no_warnings": True,
                         "skip_download": True,
+                        "allowed_extractors": ["default", "-generic"],
+                        "match_filter": yt_dlp.utils.match_filter_func("!is_live"),
                         "writesubtitles": True,
                         "writeautomaticsub": True,
                         "subtitleslangs": ["zh-Hans", "zh-CN", "ai-zh", "zh", "en", "en-US"],
@@ -867,103 +965,122 @@ async def watch_and_summarize_url(
     OR a creator homepage URL, actually watches the video(s), and returns a complete Markdown breakdown.
     """
     url = validate_public_watch_url(raw_url)
-    url = await asyncio.to_thread(_resolve_short_redirect_sync, url)
-    platform = detect_platform_from_url(url)
-    clamped_max = max(1, min(_MAX_VIDEOS_PER_PROFILE, int(max_videos or 3)))
-    client = llm_client or _select_watch_llm_client()
+    async with _WATCH_SEMAPHORE:
+        url = await asyncio.to_thread(_resolve_short_redirect_sync, url)
+        url = validate_public_watch_url(url)
+        platform = detect_platform_from_url(url)
+        clamped_max = max(1, min(_MAX_VIDEOS_PER_PROFILE, int(max_videos or 3)))
+        client = llm_client or _select_watch_llm_client()
 
-    all_warnings: list[str] = []
-    looks_like_profile = is_likely_creator_profile_url(url)
+        all_warnings: list[str] = []
+        looks_like_profile = is_likely_creator_profile_url(url)
 
-    target_urls: list[str] = [url]
-    creator_hint: str | None = None
-    mode: str = "video"
+        target_urls: list[str] = [url]
+        creator_hint: str | None = None
+        mode: str = "video"
 
-    if looks_like_profile:
-        try:
-            flat_info = await asyncio.to_thread(_extract_flat_entries_sync, url, clamped_max)
-            creator_hint, picked = _select_representative_urls(flat_info, clamped_max)
-            if picked:
-                mode = "profile"
-                target_urls = [p["url"] for p in picked]
-            else:
-                all_warnings.append("未能从该主页直接展开公开视频列表，将尝试作为单链接解析。")
-        except Exception as exc:
-            raise VideoWatchError(
-                f"无法抓取该博主主页的公开视频列表（{platform} 主页可能需要登录态）：{str(exc)[:180]}。可以直接贴入该博主 1–3 条代表视频的分享链接进行完整拉片。"
-            ) from exc
+        if looks_like_profile:
+            try:
+                flat_info = await asyncio.wait_for(
+                    asyncio.to_thread(_extract_flat_entries_sync, url, clamped_max),
+                    timeout=60.0,
+                )
+                creator_hint, picked = _select_representative_urls(flat_info, clamped_max)
+                safe_urls: list[str] = []
+                for p in picked:
+                    try:
+                        safe_urls.append(validate_public_watch_url(p["url"]))
+                    except VideoWatchError:
+                        continue
+                if safe_urls:
+                    mode = "profile"
+                    target_urls = safe_urls
+                else:
+                    all_warnings.append("未能从该主页直接展开公开视频列表，将尝试作为单链接解析。")
+            except Exception as exc:
+                raise VideoWatchError(
+                    f"无法抓取该博主主页的公开视频列表（{platform} 主页可能需要登录态）：{str(exc)[:180]}。可以直接贴入该博主 1–3 条代表视频的分享链接进行完整拉片。"
+                ) from exc
 
-    watched_evidences: list[WatchedVideoEvidence] = []
-    for v_url in target_urls:
-        try:
-            ev = await asyncio.to_thread(_download_and_prepare_single_video_sync, v_url)
-            watched_evidences.append(ev)
-            all_warnings.extend(ev.warnings)
-        except VideoWatchError as exc:
-            if mode == "video":
-                raise
-            all_warnings.append(f"跳过不可访问视频 {v_url}：{exc}")
+        watched_evidences: list[WatchedVideoEvidence] = []
+        for v_url in target_urls:
+            try:
+                safe_v_url = validate_public_watch_url(v_url)
+                ev = await asyncio.wait_for(
+                    asyncio.to_thread(_download_and_prepare_single_video_sync, safe_v_url),
+                    timeout=_PER_VIDEO_WATCH_TIMEOUT_S,
+                )
+                watched_evidences.append(ev)
+                all_warnings.extend(ev.warnings)
+            except TimeoutError as exc:
+                if mode == "video":
+                    raise VideoWatchError("视频拉取与预处理超时，请重试或换用较短的视频链接。") from exc
+                all_warnings.append(f"跳过超时视频 {v_url}")
+            except VideoWatchError as exc:
+                if mode == "video":
+                    raise
+                all_warnings.append(f"跳过不可访问视频 {v_url}：{exc}")
 
-    if not watched_evidences:
-        raise VideoWatchError("未能成功获取可观看的视频内容，请确认链接可公开访问或改贴单条视频链接。")
+        if not watched_evidences:
+            raise VideoWatchError("未能成功获取可观看的视频内容，请确认链接可公开访问或改贴单条视频链接。")
 
-    watched_summaries_meta = [
-        {
-            "url": ev.url,
-            "title": ev.title,
-            "creator": ev.creator,
-            "duration_seconds": ev.duration_seconds,
-            "view_count": ev.view_count,
-            "watched_video_stream": bool(ev.video_mp4_bytes),
-            "used_storyboard": bool(not ev.video_mp4_bytes and ev.storyboard_jpeg_bytes),
-            "has_transcript": bool(ev.transcript),
-        }
-        for ev in watched_evidences
-    ]
+        watched_summaries_meta = [
+            {
+                "url": ev.url,
+                "title": ev.title,
+                "creator": ev.creator,
+                "duration_seconds": ev.duration_seconds,
+                "view_count": ev.view_count,
+                "watched_video_stream": bool(ev.video_mp4_bytes),
+                "used_storyboard": bool(not ev.video_mp4_bytes and ev.storyboard_jpeg_bytes),
+                "has_transcript": bool(ev.transcript),
+            }
+            for ev in watched_evidences
+        ]
 
-    if mode == "video" or len(watched_evidences) == 1:
-        ev = watched_evidences[0]
-        summary_md = await _analyze_single_video_with_llm(client, ev, focus_prompt=focus_prompt)
-        title = f"拉片拆解 · {ev.title[:68]}"
-        tags = ["AI拉片", "视频拆解", platform]
-        if ev.creator:
-            tags.append(ev.creator[:24])
+        if mode == "video" or len(watched_evidences) == 1:
+            ev = watched_evidences[0]
+            summary_md = await _analyze_single_video_with_llm(client, ev, focus_prompt=focus_prompt)
+            title = f"拉片拆解 · {ev.title[:68]}"
+            tags = ["AI拉片", "视频拆解", platform]
+            if ev.creator:
+                tags.append(ev.creator[:24])
+            return WatchAnalysisResult(
+                mode="video",
+                platform=platform,
+                title=title,
+                creator=ev.creator or creator_hint,
+                source_url=url,
+                watched_videos=watched_summaries_meta,
+                summary_markdown=summary_md,
+                tags=tags,
+                warnings=all_warnings,
+            )
+
+        per_video_reports: list[tuple[WatchedVideoEvidence, str]] = []
+        for ev in watched_evidences:
+            report = await _analyze_single_video_with_llm(client, ev, focus_prompt=focus_prompt)
+            per_video_reports.append((ev, report))
+
+        creator_name = creator_hint or watched_evidences[0].creator or "目标博主"
+        summary_md = await _synthesize_profile_report_with_llm(
+            client,
+            creator_name=creator_name,
+            profile_url=url,
+            platform=platform,
+            per_video_reports=per_video_reports,
+            focus_prompt=focus_prompt,
+        )
+        title = f"博主拆解 · {creator_name[:48]}（已看 {len(per_video_reports)} 条）"
+        tags = ["AI拉片", "博主拆解", platform, creator_name[:24]]
         return WatchAnalysisResult(
-            mode="video",
+            mode="profile",
             platform=platform,
             title=title,
-            creator=ev.creator or creator_hint,
+            creator=creator_name,
             source_url=url,
             watched_videos=watched_summaries_meta,
             summary_markdown=summary_md,
             tags=tags,
             warnings=all_warnings,
         )
-
-    per_video_reports: list[tuple[WatchedVideoEvidence, str]] = []
-    for ev in watched_evidences:
-        report = await _analyze_single_video_with_llm(client, ev, focus_prompt=focus_prompt)
-        per_video_reports.append((ev, report))
-
-    creator_name = creator_hint or watched_evidences[0].creator or "目标博主"
-    summary_md = await _synthesize_profile_report_with_llm(
-        client,
-        creator_name=creator_name,
-        profile_url=url,
-        platform=platform,
-        per_video_reports=per_video_reports,
-        focus_prompt=focus_prompt,
-    )
-    title = f"博主拆解 · {creator_name[:48]}（已看 {len(per_video_reports)} 条）"
-    tags = ["AI拉片", "博主拆解", platform, creator_name[:24]]
-    return WatchAnalysisResult(
-        mode="profile",
-        platform=platform,
-        title=title,
-        creator=creator_name,
-        source_url=url,
-        watched_videos=watched_summaries_meta,
-        summary_markdown=summary_md,
-        tags=tags,
-        warnings=all_warnings,
-    )

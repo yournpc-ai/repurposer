@@ -22,8 +22,9 @@ test("desktop i18n normalizes locale and keeps tray/menu strings strictly langua
   assert.ok(!/[\u4e00-\u9fff]/.test(en.menu.startRecording))
 })
 
-test("isSafeRecordingFilename blocks traversal and non-video files", () => {
+test("isSafeRecordingFilename blocks traversal and non-media files while allowing screenshots", () => {
   assert.equal(isSafeRecordingFilename("Rookie-20261226-010203.mp4"), true)
+  assert.equal(isSafeRecordingFilename("Rookie-Shot-2026-12-30-010203.png"), true)
   assert.equal(isSafeRecordingFilename("clip.mov"), true)
   assert.equal(isSafeRecordingFilename(".tmp-hidden.mov"), false)
   assert.equal(isSafeRecordingFilename("../secret.mp4"), false)

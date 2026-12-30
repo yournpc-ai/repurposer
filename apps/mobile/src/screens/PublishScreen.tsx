@@ -29,8 +29,11 @@ import {
   buildSplitPlatformClipboard,
   checkCopyGuardrails,
   getPlatformSpec,
+  groupExportsByMaster,
   MOBILE_PLATFORMS,
+  resolveExportForPlatform,
   type MobileAccountPreset,
+  type MobileExportGroup,
   type MobilePlatformId,
 } from "../lib/opsHelpers"
 import { aui } from "../lib/theme"
@@ -40,25 +43,47 @@ interface PublishScreenProps {
   activeAccount: MobileAccountPreset
 }
 
+const ADAPT_MODE_LABELS: Record<string, string> = {
+  exact: "原画极速版",
+  subtle_dedup: "专属去重版",
+  reframe_pad: "模糊留白画幅版",
+  reframe_crop: "满屏裁剪画幅版",
+}
+
+interface PlatformDraftFields {
+  title: string
+  body: string
+  tagsText: string
+}
+
 export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
   const [items, setItems] = useState<MobileExportItem[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
 
-  const [selected, setSelected] = useState<MobileExportItem | null>(null)
-  const [platform, setPlatform] = useState<MobilePlatformId>("instagram")
-  const [splitCopy, setSplitCopy] = useState(false)
-  const [title, setTitle] = useState("")
-  const [body, setBody] = useState("")
-  const [tagsText, setTagsText] = useState("")
-  const [busyAction, setBusyAction] = useState<null | "primary" | "open">(null)
-  const [localVideoUri, setLocalVideoUri] = useState<string | null>(null)
-  const [savedToGallery, setSavedToGallery] = useState(false)
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
+  const [platform, setPlatform] = useState<MobilePlatformId>("douyin")
+  const [splitCopy, setSplitCopy] = useState(true)
+  const [draftsByPlatform, setDraftsByPlatform] = useState<
+    Partial<Record<MobilePlatformId, PlatformDraftFields>>
+  >({})
+  const [busyAction, setBusyAction] = useState<null | "primary" | "open" | "copy">(null)
+  const [localUriByOutputId, setLocalUriByOutputId] = useState<Record<string, string>>({})
+  const [savedGalleryByOutputId, setSavedGalleryByOutputId] = useState<Record<string, boolean>>({})
   const [exportingVariants, setExportingVariants] = useState(false)
+
+  const groups = useMemo<MobileExportGroup<MobileExportItem>[]>(
+    () => groupExportsByMaster(items),
+    [items],
+  )
+  const selectedGroup = useMemo(
+    () => (selectedGroupId ? groups.find((g) => g.groupId === selectedGroupId) ?? null : null),
+    [groups, selectedGroupId],
+  )
 
   const loadExports = useCallback(async () => {
     try {
-      const list = await api.listExports(30)
+      const list = await api.listExports(60)
       setItems(list)
     } catch (err) {
       Alert.alert("拉取成片失败", err instanceof Error ? err.message : "请检查网络")
@@ -72,16 +97,82 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
     void loadExports()
   }, [loadExports])
 
-  const openPublishSheet = (item: MobileExportItem) => {
+  const buildInitialFieldsForPlatform = useCallback(
+    (group: MobileExportGroup<MobileExportItem>, pid: MobilePlatformId): PlatformDraftFields => {
+      const cloud = group.platformCopies[pid]
+      if (cloud) {
+        return {
+          title: cloud.title || group.displayTitle || "",
+          body: cloud.body || "",
+          tagsText:
+            cloud.tags && cloud.tags.length > 0
+              ? cloud.tags.join(", ")
+              : activeAccount.defaultTags.join(", "),
+        }
+      }
+      return {
+        title: group.displayTitle || "",
+        body: group.master.project_title
+          ? `${group.master.project_title} · ${activeAccount.niche}`
+          : "",
+        tagsText: activeAccount.defaultTags.join(", "),
+      }
+    },
+    [activeAccount.defaultTags, activeAccount.niche],
+  )
+
+  const openPublishSheet = (group: MobileExportGroup<MobileExportItem>) => {
     void Haptics.selectionAsync()
-    setSelected(item)
-    setTitle(item.title || "")
-    setBody(item.project_title ? `${item.project_title} · ${activeAccount.niche}` : "")
-    setTagsText(activeAccount.defaultTags.join(", "))
-    setLocalVideoUri(null)
-    setSavedToGallery(false)
+    const preferredOrder: MobilePlatformId[] = [
+      "douyin",
+      "xiaohongshu",
+      "channels",
+      "instagram",
+      "tiktok",
+      "youtube",
+      "x",
+    ]
+    const initialPlatform =
+      preferredOrder.find((p) => Boolean(group.platformCopies[p] || group.variantsByPlatform[p])) ??
+      platform
+    const initialSpec = getPlatformSpec(initialPlatform)
+
+    const nextDrafts: Partial<Record<MobilePlatformId, PlatformDraftFields>> = {}
+    for (const p of MOBILE_PLATFORMS) {
+      nextDrafts[p.id] = buildInitialFieldsForPlatform(group, p.id)
+    }
+
+    setSelectedGroupId(group.groupId)
+    setPlatform(initialPlatform)
+    setSplitCopy(initialSpec.hasSeparateTitleField)
+    setDraftsByPlatform(nextDrafts)
     setBusyAction(null)
   }
+
+  const activeDraft = useMemo<PlatformDraftFields>(() => {
+    if (draftsByPlatform[platform]) return draftsByPlatform[platform]!
+    if (selectedGroup) return buildInitialFieldsForPlatform(selectedGroup, platform)
+    return { title: "", body: "", tagsText: activeAccount.defaultTags.join(", ") }
+  }, [activeAccount.defaultTags, buildInitialFieldsForPlatform, draftsByPlatform, platform, selectedGroup])
+
+  const updateActiveDraft = (patch: Partial<PlatformDraftFields>) => {
+    setDraftsByPlatform((prev) => ({
+      ...prev,
+      [platform]: {
+        ...activeDraft,
+        ...patch,
+      },
+    }))
+  }
+
+  const title = activeDraft.title
+  const body = activeDraft.body
+  const tagsText = activeDraft.tagsText
+
+  const resolvedTarget = useMemo(
+    () => (selectedGroup ? resolveExportForPlatform(selectedGroup, platform) : null),
+    [platform, selectedGroup],
+  )
 
   const parsedTags = useMemo(
     () =>
@@ -131,23 +222,48 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
     await Clipboard.setStringAsync(clipboardPayload.combinedText)
   }
 
+  const pruneCachedExports = (keepFileName: string) => {
+    try {
+      const cached = Paths.cache
+        .list()
+        .filter((entry): entry is File => entry instanceof File && entry.name.startsWith("rookie-") && entry.name.endsWith(".mp4"))
+      let kept = 0
+      for (const f of cached) {
+        if (f.name === keepFileName) continue
+        kept += 1
+        if (kept > 2) {
+          try {
+            f.delete()
+          } catch {
+            // ignore best-effort cache eviction failure
+          }
+        }
+      }
+    } catch {
+      // ignore cache listing failure
+    }
+  }
+
   const ensureLocalAndGallery = async (): Promise<string | null> => {
-    if (!selected) return null
-    let uri = localVideoUri
+    const targetItem = resolvedTarget?.item
+    if (!targetItem) return null
+    let uri = localUriByOutputId[targetItem.id] ?? null
     if (!uri) {
-      const signedUrl = await api.getExportDownloadUrl(selected.id)
-      const dest = new File(Paths.cache, `rookie-${selected.id}.mp4`)
+      const signedUrl = await api.getExportDownloadUrl(targetItem.id)
+      const fileName = `rookie-${targetItem.id}.mp4`
+      pruneCachedExports(fileName)
+      const dest = new File(Paths.cache, fileName)
       const downloaded = await File.downloadFileAsync(signedUrl, dest, { idempotent: true })
       if (!downloaded?.uri) throw new Error("下载未返回本地文件路径")
       uri = downloaded.uri
-      setLocalVideoUri(uri)
+      setLocalUriByOutputId((prev) => ({ ...prev, [targetItem.id]: uri! }))
     }
-    if (!savedToGallery) {
+    if (!savedGalleryByOutputId[targetItem.id]) {
       try {
         const perm = await MediaLibrary.requestPermissionsAsync(true)
         if (perm.granted) {
           await MediaLibrary.Asset.create(uri)
-          setSavedToGallery(true)
+          setSavedGalleryByOutputId((prev) => ({ ...prev, [targetItem.id]: true }))
         }
       } catch {
         // Keep flowing even if gallery write is declined
@@ -185,14 +301,20 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
 
       // In standalone Android APK: launch target app's upload screen directly via setPackage (zero chooser sheet!)
       if (directNativeReady) {
-        const direct = await shareVideoDirectlyToPackage({
-          fileUri: uri,
-          packageName: spec.androidPackage,
-          title: clipboardPayload.titleText,
-          text: splitCopy ? clipboardPayload.bodyText : clipboardPayload.combinedText,
-        })
-        if (direct.launched) {
-          return
+        const pkgCandidates =
+          platform === "tiktok"
+            ? [spec.androidPackage, "com.ss.android.ugc.trill"]
+            : [spec.androidPackage]
+        for (const packageName of pkgCandidates) {
+          const direct = await shareVideoDirectlyToPackage({
+            fileUri: uri,
+            packageName,
+            title: clipboardPayload.titleText,
+            text: splitCopy ? clipboardPayload.bodyText : clipboardPayload.combinedText,
+          })
+          if (direct.launched) {
+            return
+          }
         }
       }
 
@@ -232,12 +354,13 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
   }
 
   const handleQuickGlobalVariants = async (mode: "subtle_dedup" | "exact") => {
-    if (!selected) return
+    if (!selectedGroup) return
     setExportingVariants(true)
     try {
-      const res = await api.exportPlatformVariants(selected.id, [
+      const res = await api.exportPlatformVariants(selectedGroup.master.id, [
         { platform: "douyin", mode },
         { platform: "xiaohongshu", mode },
+        { platform: "channels", mode },
         { platform: "youtube_shorts", mode },
         { platform: "instagram_reels", mode },
         { platform: "tiktok", mode },
@@ -245,8 +368,8 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
       await loadExports()
       Alert.alert(
-        "全球多平台变体已导出",
-        `已为抖音、小红书、YT Shorts、IG Reels、TikTok 生成 ${res.variants.length} 条独立成片（${mode === "exact" ? "原画极速版" : "去重微调版"}），已刷新到成片列表顶部。`,
+        "多平台变体已就绪",
+        `已生成 ${res.variants.length} 条专属变体（${mode === "exact" ? "原画极速版" : "去重微调版"}），切换上方平台 Tab 将自动匹配对应 MP4。`,
       )
     } catch (err) {
       Alert.alert("批量派生失败", err instanceof Error ? err.message : "请检查网络")
@@ -256,14 +379,20 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
   }
 
   const handleCopyOnly = async () => {
-    await writeCaptionToClipboard()
-    void Haptics.selectionAsync()
-    Alert.alert(
-      splitCopy ? "已分 2 次写入剪贴板" : "文案已复制",
-      splitCopy
-        ? `① 直接粘贴 = 标题\n② 键盘剪贴板历史第 2 条 = 正文 + 标签`
-        : `已复制适配 ${spec.label} 的合并文案。`,
-    )
+    if (busyAction !== null) return
+    setBusyAction("copy")
+    try {
+      await writeCaptionToClipboard()
+      void Haptics.selectionAsync()
+      Alert.alert(
+        splitCopy ? "已分 2 次写入剪贴板" : "文案已复制",
+        splitCopy
+          ? `① 直接粘贴 = 标题\n② 键盘剪贴板历史第 2 条 = 正文 + 标签`
+          : `已复制适配 ${spec.label} 的合并文案。`,
+      )
+    } finally {
+      setBusyAction(null)
+    }
   }
 
   return (
@@ -274,8 +403,8 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
         </View>
       ) : (
         <FlatList
-          data={items}
-          keyExtractor={(item) => item.id}
+          data={groups}
+          keyExtractor={(group) => group.groupId}
           contentContainerStyle={styles.list}
           refreshControl={
             <RefreshControl
@@ -289,7 +418,9 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
           }
           ListHeaderComponent={
             <View style={styles.listHeader}>
-              <Text style={styles.metaTitle}>CLOUD EXPORTS · {items.length}</Text>
+              <Text style={styles.metaTitle}>
+                CLOUD EXPORTS · {groups.length} WORKS ({items.length} FILES)
+              </Text>
             </View>
           }
           ListEmptyComponent={
@@ -298,44 +429,65 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
               <Text style={styles.emptyText}>在 Studio 导出 MP4 后下拉刷新，即可一键发往各平台。</Text>
             </View>
           }
-          renderItem={({ item }) => (
-            <Pressable
-              style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-              onPress={() => openPublishSheet(item)}
-            >
-              {item.poster_url ? (
-                <Image source={{ uri: item.poster_url }} style={styles.thumb} />
-              ) : (
-                <View style={[styles.thumb, styles.thumbEmpty]}>
-                  <Text style={styles.thumbLabel}>MP4</Text>
+          renderItem={({ item: group }) => {
+            const lead = group.master
+            const poster =
+              lead.poster_url ||
+              Object.values(group.variantsByPlatform).find((v) => v?.poster_url)?.poster_url ||
+              null
+            return (
+              <Pressable
+                style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                onPress={() => openPublishSheet(group)}
+              >
+                {poster ? (
+                  <Image source={{ uri: poster }} style={styles.thumb} />
+                ) : (
+                  <View style={[styles.thumb, styles.thumbEmpty]}>
+                    <Text style={styles.thumbLabel}>MP4</Text>
+                  </View>
+                )}
+                <View style={styles.rowBody}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>
+                    {group.displayTitle}
+                  </Text>
+                  <Text style={styles.rowMeta} numberOfLines={1}>
+                    {lead.project_title || "未命名项目"}
+                    {lead.duration_seconds ? ` · ${Math.round(lead.duration_seconds)}s` : ""}
+                    {group.variantCount > 0 ? ` · ${group.variantCount} 平台变体` : ""}
+                    {group.cloudCopyCount > 0 ? ` · 已备文案` : ""}
+                  </Text>
                 </View>
-              )}
-              <View style={styles.rowBody}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {item.title}
-                </Text>
-                <Text style={styles.rowMeta} numberOfLines={1}>
-                  {item.project_title || "未命名项目"}
-                  {item.duration_seconds ? ` · ${Math.round(item.duration_seconds)}s` : ""}
-                </Text>
-              </View>
-              <AuiBadge label="发布" />
-            </Pressable>
-          )}
+                <AuiBadge
+                  label={group.cloudCopyCount > 0 ? "直发" : "发布"}
+                  tone={group.cloudCopyCount > 0 ? "solid" : "muted"}
+                />
+              </Pressable>
+            )
+          }}
         />
       )}
 
       {/* AffectUI Clean Flat Publish Sheet */}
-      <Modal visible={Boolean(selected)} animationType="slide" onRequestClose={() => setSelected(null)}>
+      <Modal
+        visible={Boolean(selectedGroup)}
+        animationType="slide"
+        onRequestClose={() => setSelectedGroupId(null)}
+      >
         <View style={styles.modalRoot}>
           <View style={styles.modalHeader}>
             <View style={styles.modalHeaderText}>
               <Text style={styles.metaTitle}>MOBILE HANDOFF</Text>
               <Text style={styles.modalTitle} numberOfLines={1}>
-                {selected?.title}
+                {selectedGroup?.displayTitle}
               </Text>
             </View>
-            <AuiButton label="关闭" variant="ghost" size="sm" onPress={() => setSelected(null)} />
+            <AuiButton
+              label="关闭"
+              variant="ghost"
+              size="sm"
+              onPress={() => setSelectedGroupId(null)}
+            />
           </View>
 
           <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
@@ -347,6 +499,8 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
             >
               {MOBILE_PLATFORMS.map((p) => {
                 const active = platform === p.id
+                const hasDedicated = Boolean(selectedGroup?.variantsByPlatform[p.id])
+                const hasCopy = Boolean(selectedGroup?.platformCopies[p.id])
                 return (
                   <Pressable
                     key={p.id}
@@ -359,11 +513,30 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
                   >
                     <Text style={[styles.platTabText, active && styles.platTabTextActive]}>
                       {p.label}
+                      {hasDedicated || hasCopy ? " ·" : ""}
                     </Text>
                   </Pressable>
                 )
               })}
             </ScrollView>
+
+            {resolvedTarget ? (
+              <View style={styles.matchStatusBar}>
+                <AuiBadge
+                  label={
+                    resolvedTarget.isDedicatedVariant
+                      ? `${spec.label}${ADAPT_MODE_LABELS[resolvedTarget.adaptationMode ?? ""] ?? "专属版"}`
+                      : "使用主成片 MP4"
+                  }
+                  tone={resolvedTarget.isDedicatedVariant ? "solid" : "muted"}
+                />
+                {resolvedTarget.cloudCopy ? (
+                  <AuiBadge label="已同步云端文案" tone="solid" />
+                ) : (
+                  <AuiBadge label="默认文案模板" tone="muted" />
+                )}
+              </View>
+            ) : null}
 
             {guardrails.length > 0 ? (
               <AuiCallout tone="danger">
@@ -379,7 +552,7 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
               label="标题"
               hint={`${title.trim().length}/${spec.titleMaxLen}`}
               value={title}
-              onChangeText={setTitle}
+              onChangeText={(next) => updateActiveDraft({ title: next })}
               placeholder="输入视频标题"
             />
 
@@ -387,7 +560,7 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
               label="正文文案"
               hint={`${body.trim().length}/${spec.bodyMaxLen}`}
               value={body}
-              onChangeText={setBody}
+              onChangeText={(next) => updateActiveDraft({ body: next })}
               multiline
               placeholder="输入钩子与互动引子"
             />
@@ -396,7 +569,7 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
               label="标签"
               hint={`最多 ${spec.maxTags} 个`}
               value={tagsText}
-              onChangeText={setTagsText}
+              onChangeText={(next) => updateActiveDraft({ tagsText: next })}
               placeholder="逗号分隔"
             />
 
@@ -455,7 +628,8 @@ export function PublishScreen({ api, activeAccount }: PublishScreenProps) {
               <AuiButton
                 variant="ghost"
                 size="sm"
-                label="仅复制文案"
+                label={busyAction === "copy" ? "复制中..." : "仅复制文案"}
+                disabled={busyAction !== null}
                 onPress={() => void handleCopyOnly()}
               />
               <AuiButton
@@ -535,6 +709,13 @@ const styles = StyleSheet.create({
   platTabActive: { borderBottomColor: aui.primary },
   platTabText: { color: aui.fgMeta, fontSize: 13, fontWeight: "500" },
   platTabTextActive: { color: aui.fg, fontWeight: "600" },
+  matchStatusBar: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 8,
+    paddingTop: 4,
+  },
   guardrailText: { color: aui.danger, fontSize: 12, fontWeight: "500" },
   splitToggleRow: {
     flexDirection: "row",

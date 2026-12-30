@@ -222,6 +222,7 @@ def test_real_ffmpeg_multi_platform_variants_produce_distinct_valid_mp4s(tmp_pat
 
 def test_export_platform_variants_is_registered_as_first_class_chat_tool():
     from app.chat.editor import EDITOR_NAMES, EDITOR_TOOLS
+    from app.platform.editor_mcp_bridge import EXCLUDED_EDITOR_TOOLS, MCP_TO_EDITOR_NAME
 
     assert "export_platform_variants" in EDITOR_NAMES
     tool = next(t for t in EDITOR_TOOLS if t.name == "export_platform_variants")
@@ -229,3 +230,166 @@ def test_export_platform_variants_is_registered_as_first_class_chat_tool():
     schema = tool.params_model.model_json_schema()
     assert "targets" in schema["properties"]
     assert "output_id" in schema["properties"]
+    # Must NOT be exposed silently via zero-credit read-hint Direct MCP bridge
+    assert "export_platform_variants" in EXCLUDED_EDITOR_TOOLS
+    assert "rookie_export_platform_variants" not in MCP_TO_EDITOR_NAME
+
+
+def test_validate_public_watch_url_blocks_cgnat_multicast_mapped_v6_and_userinfo(monkeypatch):
+    import socket as _socket
+
+    for bad in (
+        "http://100.64.0.1/internal",
+        "http://224.0.0.1/stream",
+        "http://[::ffff:127.0.0.1]:8000/",
+        "https://user:pass@www.bilibili.com/video/BV1xx411c7mD",
+    ):
+        with pytest.raises(VideoWatchError):
+            validate_public_watch_url(bad)
+
+    def _fail_dns(host, port):
+        raise _socket.gaierror("DNS resolution failed")
+
+    monkeypatch.setattr("app.pipeline.video_watch.socket.getaddrinfo", _fail_dns)
+    with pytest.raises(VideoWatchError):
+        validate_public_watch_url("http://nonexistent.invalid.tld.example/")
+
+
+def test_short_redirect_rejects_ssrf_location_without_swallowing(monkeypatch):
+    from app.pipeline import video_watch
+
+    class FakeResp:
+        is_redirect = True
+        headers = {"location": "http://169.254.169.254/latest/meta-data/"}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            assert kwargs.get("follow_redirects") is False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url):
+            return FakeResp()
+
+    monkeypatch.setattr(video_watch.httpx, "Client", FakeClient)
+    monkeypatch.setattr(video_watch.socket, "getaddrinfo", lambda host, port: [(2, 1, 6, "", ("1.1.1.1", 0))])
+
+    with pytest.raises(VideoWatchError):
+        video_watch._resolve_short_redirect_sync("https://b23.tv/abc123")
+
+
+def test_reframe_pad_handles_small_source_and_dedupes_targets(tmp_path: Path):
+    from app.pipeline.platform_variants import VariantTargetRequest, dedupe_variant_targets
+
+    deduped = dedupe_variant_targets(
+        [
+            VariantTargetRequest(platform="douyin", mode="subtle_dedup"),
+            VariantTargetRequest(platform="douyin", mode=None),  # same effective mode
+            VariantTargetRequest(platform="douyin", mode="exact"),
+        ]
+    )
+    assert len(deduped) == 2
+
+    ffmpeg = _get_ffmpeg_exe()
+    tiny_src = tmp_path / "tiny_80x80.mp4"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=80x80:d=1.2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(tiny_src),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    out = tmp_path / "tiny_x_pad.mp4"
+    cmd, ow, oh, _ = build_variant_ffmpeg_command(
+        ffmpeg_exe=ffmpeg,
+        src_path=tiny_src,
+        out_path=out,
+        src_w=80,
+        src_h=80,
+        src_duration_s=1.2,
+        has_audio=False,
+        preset=PLATFORM_VARIANT_PRESETS["x"],
+        mode="reframe_pad",
+        target_aspect="source",
+    )
+    res = subprocess.run(cmd, capture_output=True)
+    assert res.returncode == 0, res.stderr.decode(errors="ignore")
+    assert (ow, oh) == (80, 80)
+
+
+@pytest.mark.asyncio
+async def test_upsert_output_platform_copies_merges_and_validates(monkeypatch):
+    import importlib
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from fastapi import HTTPException
+
+    outputs_routes = importlib.import_module("app.pipeline.routes.outputs")
+
+    owner_id = uuid4()
+    out = SimpleNamespace(
+        id=uuid4(),
+        archived_at=None,
+        publishing={"title": "Master", "platform_copies": {"douyin": {"title": "Old DY", "body": "B", "tags": ["t1"], "ai_labeled": False}}},
+    )
+
+    class _FakeDB:
+        committed = False
+
+        async def commit(self):
+            self.committed = True
+
+        async def refresh(self, obj):
+            return None
+
+    async def fake_get_output(db, oid, uid):
+        assert oid == out.id and uid == owner_id
+        return out
+
+    monkeypatch.setattr(outputs_routes, "get_output_for_user", fake_get_output)
+    db = _FakeDB()
+    user = SimpleNamespace(id=owner_id)
+
+    res = await outputs_routes.upsert_output_platform_copies(
+        out.id,
+        outputs_routes.UpdatePlatformCopiesRequest(
+            copies={
+                "xiaohongshu": outputs_routes.PlatformCopyEntry(
+                    title="天蝎男冷战真相",
+                    body="四维人格拆解",
+                    tags=["#星座心理", "MBTI"],
+                )
+            }
+        ),
+        db=db,
+        current_user=user,
+    )
+    assert db.committed is True
+    assert "douyin" in res.platform_copies
+    assert res.platform_copies["xiaohongshu"].title == "天蝎男冷战真相"
+    assert res.platform_copies["xiaohongshu"].tags == ["星座心理", "MBTI"]
+
+    with pytest.raises(HTTPException) as exc_info:
+        await outputs_routes.upsert_output_platform_copies(
+            out.id,
+            outputs_routes.UpdatePlatformCopiesRequest(
+                copies={"invalid_platform": outputs_routes.PlatformCopyEntry(title="x")}
+            ),
+            db=db,
+            current_user=user,
+        )
+    assert exc_info.value.status_code == 422

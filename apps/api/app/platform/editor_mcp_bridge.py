@@ -36,6 +36,7 @@ from app.tools.research.capture import CaptureRequest
 EXCLUDED_EDITOR_TOOLS: frozenset[str] = frozenset(
     {
         "export_video",
+        "export_platform_variants",
         "generate_image",
         "generate_video",
         "generate_voice",

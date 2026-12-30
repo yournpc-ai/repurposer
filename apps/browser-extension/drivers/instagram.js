@@ -78,14 +78,37 @@ export const instagramDriver = {
     if (writeCaption()) {
       fieldsFilled.push("body")
     } else if (caption) {
+      // Disconnect any prior observer from an earlier prefill attempt so observers never stack.
+      if (window.__rookieIgCaptionObserver) {
+        try {
+          window.__rookieIgCaptionObserver.disconnect()
+        } catch {}
+        window.__rookieIgCaptionObserver = null
+      }
+      if (window.__rookieIgCaptionTimer) {
+        clearTimeout(window.__rookieIgCaptionTimer)
+        window.__rookieIgCaptionTimer = null
+      }
       // Watch for the Caption step after the user uploads video & clicks Next -> Next (up to 180s)
       const observer = new MutationObserver(() => {
         if (writeCaption()) {
           observer.disconnect()
+          window.__rookieIgCaptionObserver = null
+          if (window.__rookieIgCaptionTimer) {
+            clearTimeout(window.__rookieIgCaptionTimer)
+            window.__rookieIgCaptionTimer = null
+          }
         }
       })
+      window.__rookieIgCaptionObserver = observer
       observer.observe(document.body, { childList: true, subtree: true })
-      setTimeout(() => observer.disconnect(), 180_000)
+      window.__rookieIgCaptionTimer = setTimeout(() => {
+        observer.disconnect()
+        if (window.__rookieIgCaptionObserver === observer) {
+          window.__rookieIgCaptionObserver = null
+        }
+        window.__rookieIgCaptionTimer = null
+      }, 180_000)
     }
 
     const fileInputFound = Boolean(findFileInput())

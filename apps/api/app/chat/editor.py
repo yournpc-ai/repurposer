@@ -2200,6 +2200,21 @@ class PlatformVariantTargetArg(BaseModel):
         default=None,
         description="Optional output aspect ratio override (defaults to source for exact/subtle_dedup or platform default for reframe).",
     )
+    copy_title: str | None = Field(
+        default=None,
+        max_length=300,
+        description="Optional ready-to-post platform title synced to Rookie Mobile so the creator can publish with zero typing.",
+    )
+    copy_body: str | None = Field(
+        default=None,
+        max_length=6000,
+        description="Optional ready-to-post platform caption/body synced to Rookie Mobile.",
+    )
+    copy_tags: list[str] | None = Field(
+        default=None,
+        max_length=20,
+        description="Optional platform hashtags (without #) synced to Rookie Mobile.",
+    )
 
 
 class ExportPlatformVariantsArgs(BaseModel):
@@ -2229,9 +2244,9 @@ EDITOR_TOOLS = (
     _editor_tool(
         "export_platform_variants",
         "Fast-export global multi-platform variants (Douyin, Xiaohongshu, WeChat Channels, Bilibili, YouTube Shorts, YouTube, Instagram Reels, TikTok, X) "
-        "directly from an already exported complete MP4 in seconds without re-rendering from scratch. Supports 4 modes: "
-        "'exact' (unchanged stream copy), 'subtle_dedup' (imperceptible micro-variation per platform), 'reframe_pad' (blurred backdrop 16:9<->9:16<->3:4), and 'reframe_crop' (full-bleed crop). "
-        "Omit output_id to automatically use the project's latest completed export.",
+        "directly from an already exported complete master MP4 in seconds — use this instead of re-running export_video when the user asks for platform dedup or 16:9<->9:16<->3:4 reframing. "
+        "Supports 4 modes: 'exact' (unchanged stream copy), 'subtle_dedup' (imperceptible micro-variation per platform), 'reframe_pad' (blurred backdrop), and 'reframe_crop' (full-bleed crop). "
+        "Omit output_id to automatically use the project's latest master export (derived variants are skipped to avoid re-encoding a variant).",
         ExportPlatformVariantsArgs, "exportPlatformVariants",
     ),
     _editor_tool(
@@ -5539,8 +5554,10 @@ async def execute_editor(turn, name, args, *, statements=()):
         from sqlalchemy import select as sa_select
         from app.models.schemas import RenderStatus
         from app.models.tables import Output
+        from app.pipeline.outputs import is_delivered_output
         from app.pipeline.platform_variants import (
             VariantTargetRequest,
+            dedupe_variant_targets,
             export_platform_variants_for_output,
         )
         from app.platform.project_context import get_output_for_user
@@ -5553,33 +5570,50 @@ async def execute_editor(turn, name, args, *, statements=()):
             source_output: Output | None = None
             if args.output_id:
                 try:
-                    source_output = await get_output_for_user(db, UUID(args.output_id), owner_id)
+                    candidate = await get_output_for_user(db, UUID(args.output_id), owner_id)
                 except Exception:
                     return ToolObservation(f"Exported output '{args.output_id}' not found.", ok=False)
+                if candidate.archived_at is not None or getattr(candidate.render_status, "value", candidate.render_status) != RenderStatus.COMPLETED.value:
+                    return ToolObservation(f"Output '{args.output_id}' is not an active completed MP4 export.", ok=False)
+                source_output = candidate
             else:
-                source_output = await db.scalar(
-                    sa_select(Output)
-                    .where(
-                        Output.project_id == turn.project.id,
-                        Output.type == "video",
-                        Output.render_status == RenderStatus.COMPLETED,
+                candidates = list(
+                    await db.scalars(
+                        sa_select(Output)
+                        .where(
+                            Output.project_id == turn.project.id,
+                            Output.type == "video",
+                            Output.archived_at.is_(None),
+                            Output.render_status == RenderStatus.COMPLETED,
+                        )
+                        .order_by(Output.created_at.desc())
+                        .limit(25)
                     )
-                    .order_by(Output.created_at.desc())
-                    .limit(1)
+                )
+                # Prefer the latest master (non-variant) delivered export so repeated calls never nest variants.
+                source_output = (
+                    next((o for o in candidates if is_delivered_output(o) and not (o.payload or {}).get("parent_output_id")), None)
+                    or next((o for o in candidates if not (o.payload or {}).get("parent_output_id")), None)
+                    or (candidates[0] if candidates else None)
                 )
             if source_output is None:
                 return ToolObservation(
                     "No completed MP4 export exists in this project yet. Call export_video first, then call export_platform_variants.",
                     ok=False,
                 )
-            parsed_targets = [
-                VariantTargetRequest(
-                    platform=t.platform,
-                    mode=t.mode,
-                    target_aspect=t.target_aspect,
-                )
-                for t in args.targets
-            ]
+            parsed_targets = dedupe_variant_targets(
+                [
+                    VariantTargetRequest(
+                        platform=t.platform,
+                        mode=t.mode,
+                        target_aspect=t.target_aspect,
+                        copy_title=t.copy_title,
+                        copy_body=t.copy_body,
+                        copy_tags=t.copy_tags,
+                    )
+                    for t in args.targets
+                ]
+            )
             try:
                 exported = await export_platform_variants_for_output(
                     db,
@@ -5605,6 +5639,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                             "width": v.width,
                             "height": v.height,
                             "title": v.title,
+                            "video_url": v.video_url,
+                            "poster_url": v.poster_url,
                             "sha256": v.sha256[:12],
                         }
                         for v in exported

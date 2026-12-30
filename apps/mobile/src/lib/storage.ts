@@ -11,6 +11,10 @@ const KEY_USER = "rookie.auth_user"
 const KEY_ACCOUNTS = "rookie.account_presets"
 const KEY_ACTIVE_ACCOUNT = "rookie.active_account_id"
 
+export const DEFAULT_API_BASE_URL = normalizeBaseUrl(
+  process.env.EXPO_PUBLIC_API_BASE_URL || "https://rookie.neuronworks.co.uk",
+)
+
 export interface StoredUser {
   id: string
   email: string
@@ -20,7 +24,7 @@ export interface StoredUser {
 export async function loadApiBaseUrl(): Promise<string> {
   const saved = await SecureStore.getItemAsync(KEY_API_BASE)
   if (!saved || saved === "http://192.168.1.2:8000") {
-    return "http://192.168.0.104:8000"
+    return DEFAULT_API_BASE_URL
   }
   return normalizeBaseUrl(saved)
 }

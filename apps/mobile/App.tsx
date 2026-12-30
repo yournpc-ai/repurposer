@@ -14,7 +14,10 @@ import * as Haptics from "expo-haptics"
 import { StatusBar } from "expo-status-bar"
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context"
 
-import { consumeIncomingSharedText } from "./modules/rookie-direct-share"
+import {
+  consumeIncomingSharedText,
+  subscribeIncomingSharedText,
+} from "./modules/rookie-direct-share"
 import { AuiButton, AuiField } from "./src/components/AuiPrimitives"
 import { RookieApiClient } from "./src/lib/api"
 import {
@@ -24,6 +27,7 @@ import {
 } from "./src/lib/opsHelpers"
 import {
   clearSession,
+  DEFAULT_API_BASE_URL,
   loadAccounts,
   loadApiBaseUrl,
   loadSession,
@@ -42,7 +46,7 @@ type TabId = "publish" | "teleprompter" | "docs" | "settings"
 
 export default function App() {
   const [booting, setBooting] = useState(true)
-  const [baseUrl, setBaseUrl] = useState("http://192.168.0.104:8000")
+  const [baseUrl, setBaseUrl] = useState(DEFAULT_API_BASE_URL)
   const [token, setToken] = useState<string | null>(null)
   const [user, setUser] = useState<StoredUser | null>(null)
   const [accounts, setAccounts] = useState<MobileAccountPreset[]>(DEFAULT_ACCOUNT_PRESETS)
@@ -103,7 +107,11 @@ export default function App() {
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") checkShare()
     })
-    return () => sub.remove()
+    const unsubscribeNative = subscribeIncomingSharedText(checkShare)
+    return () => {
+      sub.remove()
+      unsubscribeNative()
+    }
   }, [token])
 
   const handleWatchIncomingShare = async () => {

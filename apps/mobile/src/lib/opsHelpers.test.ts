@@ -7,8 +7,10 @@ import {
   checkCopyGuardrails,
   DEFAULT_ACCOUNT_PRESETS,
   estimateTeleprompterDurationSec,
+  groupExportsByMaster,
   normalizeBaseUrl,
   parseSharedInboxPayload,
+  resolveExportForPlatform,
 } from "./opsHelpers"
 
 test("checkCopyGuardrails catches astrology banned words and platform caps", () => {
@@ -67,4 +69,86 @@ test("parseSharedInboxPayload extracts platform, URL, and markdown template from
   assert.equal(parsed.url, "https://www.youtube.com/shorts/abc123XYZ?feature=share")
   assert.ok(parsed.suggestedTitle.startsWith("YouTube 灵感 ·"))
   assert.ok(parsed.markdownBody.includes("https://www.youtube.com/shorts/abc123XYZ?feature=share"))
+})
+
+test("groupExportsByMaster collapses master + variants and resolves dedicated MP4 and cloud copy per platform", () => {
+  const groups = groupExportsByMaster([
+    {
+      id: "master-1",
+      title: "天蝎 INTJ 恐惧回避冷战拆解",
+      project_id: "proj-1",
+      project_title: "四维人格第 1 期",
+      video_url: "https://cdn.example/master-1.mp4",
+      poster_url: "https://cdn.example/master-1.jpg",
+      duration_seconds: 38,
+      parent_output_id: null,
+      target_platform: null,
+      adaptation_mode: null,
+      platform_copies: {
+        xiaohongshu: {
+          title: "天蝎男冷战不是不爱",
+          body: "恐惧回避+蓝黄性格的内耗防御机制。",
+          tags: ["星座心理", "MBTI"],
+        },
+      },
+      created_at: "2026-12-30T00:10:00Z",
+    },
+    {
+      id: "var-dy",
+      title: "天蝎 INTJ 恐惧回避冷战拆解 · 抖音(去重微调版)",
+      project_id: "proj-1",
+      project_title: "四维人格第 1 期",
+      video_url: "https://cdn.example/var-dy.mp4",
+      poster_url: "https://cdn.example/var-dy.jpg",
+      duration_seconds: 38,
+      parent_output_id: "master-1",
+      target_platform: "douyin",
+      adaptation_mode: "subtle_dedup",
+      platform_copies: {
+        douyin: {
+          title: "天蝎男一吵架就消失？其实他早就判了死刑",
+          body: "评论区报你的星座+MBTI+依恋型！",
+          tags: ["天蝎座", "依恋类型"],
+        },
+      },
+      created_at: "2026-12-30T00:12:00Z",
+    },
+    {
+      id: "var-ig",
+      title: "天蝎 INTJ 恐惧回避冷战拆解 · Instagram Reels(去重微调版)",
+      project_id: "proj-1",
+      project_title: "四维人格第 1 期",
+      video_url: "https://cdn.example/var-ig.mp4",
+      poster_url: "https://cdn.example/var-ig.jpg",
+      duration_seconds: 38,
+      parent_output_id: "master-1",
+      target_platform: "instagram_reels",
+      adaptation_mode: "subtle_dedup",
+      platform_copies: {},
+      created_at: "2026-12-30T00:13:00Z",
+    },
+  ])
+
+  assert.equal(groups.length, 1)
+  const g = groups[0]!
+  assert.equal(g.displayTitle, "天蝎 INTJ 恐惧回避冷战拆解")
+  assert.equal(g.variantCount, 2)
+  assert.equal(g.cloudCopyCount, 2)
+
+  // Douyin gets dedicated variant + Douyin cloud copy
+  const dy = resolveExportForPlatform(g, "douyin")
+  assert.equal(dy.item.id, "var-dy")
+  assert.equal(dy.isDedicatedVariant, true)
+  assert.equal(dy.cloudCopy?.title, "天蝎男一吵架就消失？其实他早就判了死刑")
+
+  // Instagram maps instagram_reels -> instagram dedicated variant
+  const ig = resolveExportForPlatform(g, "instagram")
+  assert.equal(ig.item.id, "var-ig")
+  assert.equal(ig.isDedicatedVariant, true)
+
+  // Xiaohongshu falls back to master MP4 while still delivering synced Xiaohongshu copy
+  const xhs = resolveExportForPlatform(g, "xiaohongshu")
+  assert.equal(xhs.item.id, "master-1")
+  assert.equal(xhs.isDedicatedVariant, false)
+  assert.equal(xhs.cloudCopy?.title, "天蝎男冷战不是不爱")
 })

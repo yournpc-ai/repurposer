@@ -19,6 +19,7 @@ export interface DesktopStrings {
     file: string
     newProject: string
     startRecording: string
+    captureRoundedShot: string
     closeWindow: string
     edit: string
     view: string
@@ -31,6 +32,8 @@ export interface DesktopStrings {
   tray: {
     startRecording: string
     recordRookieWindow: string
+    captureRoundedWindow: string
+    captureRoundedFullscreen: string
     stopRecording: (clock: string) => string
     cancelRecording: string
     savingTitle: string
@@ -54,6 +57,8 @@ export interface DesktopStrings {
     saveFailedError: string
     savedTitle: (clock: string) => string
     savedBody: (filename: string) => string
+    screenshotSavedTitle: string
+    screenshotSavedBody: (filename: string) => string
     micPermissionTitle: string
     micPermissionMessage: string
     micPermissionDetail: string
@@ -94,7 +99,8 @@ const ZH_STRINGS: DesktopStrings = {
     quit: "退出 Rookie",
     file: "文件",
     newProject: "新建项目",
-    startRecording: "开始录制屏幕…",
+    startRecording: "截屏 / 录屏…",
+    captureRoundedShot: "截 Rookie 圆角全图",
     closeWindow: "关闭窗口",
     edit: "编辑",
     view: "视图",
@@ -105,8 +111,10 @@ const ZH_STRINGS: DesktopStrings = {
     window: "窗口",
   },
   tray: {
-    startRecording: "● 开始录制屏幕…",
-    recordRookieWindow: "录制 Rookie 窗口…",
+    startRecording: "● 截屏 / 录制屏幕…",
+    recordRookieWindow: "框选 Rookie 窗口…",
+    captureRoundedWindow: "截 Rookie 圆角全图",
+    captureRoundedFullscreen: "截 Mac 圆角全屏",
     stopRecording: (clock) => `■ 停止录制 (${clock})`,
     cancelRecording: "取消录制（不保存）",
     savingTitle: " 保存录屏…",
@@ -130,6 +138,8 @@ const ZH_STRINGS: DesktopStrings = {
     saveFailedError: "保存录屏文件失败",
     savedTitle: (clock) => `录屏已存入本机资产库 · ${clock}`,
     savedBody: (filename) => `${filename}（点击进入资产库查看与使用）`,
+    screenshotSavedTitle: "圆角截图已复制并存入本机资产库",
+    screenshotSavedBody: (filename) => `${filename}（可直接 ⌘V 粘贴，或点击进资产库使用）`,
     micPermissionTitle: "需要「麦克风」权限",
     micPermissionMessage: "请在 macOS 系统设置中允许使用麦克风",
     micPermissionDetail: "前往：系统设置 → 隐私与安全性 → 麦克风，打开开关后重新开始录制。",
@@ -170,7 +180,8 @@ const EN_STRINGS: DesktopStrings = {
     quit: "Quit Rookie",
     file: "File",
     newProject: "New Project",
-    startRecording: "Record Screen…",
+    startRecording: "Capture / Record Screen…",
+    captureRoundedShot: "Rounded Rookie Screenshot",
     closeWindow: "Close Window",
     edit: "Edit",
     view: "View",
@@ -181,8 +192,10 @@ const EN_STRINGS: DesktopStrings = {
     window: "Window",
   },
   tray: {
-    startRecording: "● Record Screen…",
-    recordRookieWindow: "Record Rookie Window…",
+    startRecording: "● Capture / Record Screen…",
+    recordRookieWindow: "Capture Rookie Window…",
+    captureRoundedWindow: "Rounded Rookie Screenshot",
+    captureRoundedFullscreen: "Rounded Mac Fullscreen Shot",
     stopRecording: (clock) => `■ Stop Recording (${clock})`,
     cancelRecording: "Cancel Recording (Discard)",
     savingTitle: " Saving…",
@@ -206,6 +219,8 @@ const EN_STRINGS: DesktopStrings = {
     saveFailedError: "Failed to save recording",
     savedTitle: (clock) => `Recording saved to Local Assets · ${clock}`,
     savedBody: (filename) => `${filename} (click to open in Asset Library)`,
+    screenshotSavedTitle: "Rounded screenshot copied & saved",
+    screenshotSavedBody: (filename) => `${filename} (ready for ⌘V paste or Asset Library)`,
     micPermissionTitle: "Microphone Permission Required",
     micPermissionMessage: "Allow microphone access in macOS System Settings",
     micPermissionDetail: "Go to System Settings → Privacy & Security → Microphone and enable access.",

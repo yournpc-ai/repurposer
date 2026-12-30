@@ -340,6 +340,7 @@ export interface DesktopLocalRecording {
   id: string
   filename: string
   title: string
+  mediaKind?: "video" | "image"
   filePath: string
   streamUrl: string
   posterUrl: string | null
@@ -348,6 +349,16 @@ export interface DesktopLocalRecording {
   width: number | null
   height: number | null
   createdAt: string
+}
+
+export interface DesktopScreenshotResult {
+  ok: boolean
+  filePath?: string
+  filename?: string
+  width?: number
+  height?: number
+  copiedToClipboard?: boolean
+  error?: string
 }
 
 export interface DesktopRecorderState {
@@ -438,6 +449,11 @@ export interface RookieDesktopBridge {
   readonly recorder?: {
     getState(): Promise<DesktopRecorderState>
     openOverlay(opts?: { snapRookieWindow?: boolean }): Promise<DesktopRecorderState>
+    captureScreenshot?(opts?: {
+      target?: "rookie-window" | "fullscreen" | "region"
+      rounded?: boolean
+      cornerRadiusPt?: number
+    }): Promise<DesktopScreenshotResult>
     stop(): Promise<string | null>
     cancel(): Promise<void>
     openFolder(): Promise<void>

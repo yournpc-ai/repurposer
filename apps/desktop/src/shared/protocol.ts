@@ -132,7 +132,11 @@ import type {
   DesktopLocalRenderStatus,
   DesktopRenderCapabilities,
 } from "../main/render/localRender"
-import type { ScreenRecorderState } from "../main/recorder/helpers"
+import type {
+  ScreenRecorderState,
+  ScreenshotCaptureRequest,
+  ScreenshotCaptureResult,
+} from "../main/recorder/helpers"
 import type { LocalRecordingItem } from "../main/recorder/localLibrary"
 import type { DesktopLocale } from "../main/i18n"
 import type { SocialPlatformId } from "../main/ops/platforms"
@@ -219,6 +223,7 @@ export const IPC = {
   renderStopLocal: "rookie:render.stopLocal",
   recorderGetState: "rookie:recorder.getState",
   recorderOpenOverlay: "rookie:recorder.openOverlay",
+  recorderCaptureScreenshot: "rookie:recorder.captureScreenshot",
   recorderStop: "rookie:recorder.stop",
   recorderCancel: "rookie:recorder.cancel",
   recorderOpenFolder: "rookie:recorder.openFolder",
@@ -399,6 +404,7 @@ export interface RookieDesktopBridge {
   readonly recorder: {
     getState(): Promise<ScreenRecorderState>
     openOverlay(opts?: { snapRookieWindow?: boolean }): Promise<ScreenRecorderState>
+    captureScreenshot(opts?: ScreenshotCaptureRequest): Promise<ScreenshotCaptureResult>
     stop(): Promise<string | null>
     cancel(): Promise<void>
     openFolder(): Promise<void>

@@ -98,7 +98,7 @@ export function LoginScreen({ initialBaseUrl, onLoggedIn }: LoginScreenProps) {
           onChangeText={setBaseUrl}
           autoCapitalize="none"
           autoCorrect={false}
-          placeholder="http://192.168.0.104:8000"
+          placeholder="https://rookie.neuronworks.co.uk"
         />
 
         <AuiSegmented<"email" | "token">

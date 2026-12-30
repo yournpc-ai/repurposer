@@ -6,7 +6,7 @@ import secrets
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
 from app.dependencies import DBDep, get_current_user, get_current_user_required
@@ -330,10 +330,98 @@ async def delete_output(
         await storage.delete(video_key)
 
 
+class PlatformCopyEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    title: str = Field(default="", max_length=300)
+    body: str = Field(default="", max_length=6000)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+    ai_labeled: bool = False
+
+
+class UpdatePlatformCopiesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    copies: dict[str, PlatformCopyEntry] = Field(default_factory=dict)
+
+
+class PlatformCopiesResponse(BaseModel):
+    output_id: UUID
+    platform_copies: dict[str, PlatformCopyEntry]
+
+
+_VALID_COPY_PLATFORMS = frozenset(
+    {
+        "douyin",
+        "xiaohongshu",
+        "channels",
+        "bilibili",
+        "youtube_shorts",
+        "youtube",
+        "instagram_reels",
+        "instagram",
+        "tiktok",
+        "x",
+    }
+)
+
+
+@router.put("/{output_id}/platform-copies", response_model=PlatformCopiesResponse)
+async def upsert_output_platform_copies(
+    output_id: UUID,
+    body: UpdatePlatformCopiesRequest,
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+) -> PlatformCopiesResponse:
+    """Attach or update per-platform ready-to-post copy (title, body, tags) on an owned Output.
+
+    Stored directly in `Output.publishing["platform_copies"]` so Desktop `/ops`, Chat tools,
+    and Rookie Mobile share one cloud source of truth with zero extra DB tables.
+    """
+    owner_id = UUID(str(current_user.id))
+    output = await get_output_for_user(db, output_id, owner_id)
+    if output.archived_at is not None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Output not found")
+
+    pub = dict(output.publishing or {})
+    existing = dict(pub.get("platform_copies") or {}) if isinstance(pub.get("platform_copies"), dict) else {}
+
+    for raw_key, entry in body.copies.items():
+        key = raw_key.strip().lower()
+        if key not in _VALID_COPY_PLATFORMS:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Unsupported platform key: {raw_key}")
+        clean_tags = [
+            str(t).strip().lstrip("#")[:40]
+            for t in entry.tags
+            if isinstance(t, str) and str(t).strip().lstrip("#")
+        ][:20]
+        existing[key] = {
+            "title": entry.title.strip(),
+            "body": entry.body.strip(),
+            "tags": clean_tags,
+            "ai_labeled": bool(entry.ai_labeled),
+        }
+
+    pub["platform_copies"] = existing
+    output.publishing = pub
+    await db.commit()
+    await db.refresh(output)
+
+    normalized = {
+        k: PlatformCopyEntry.model_validate(v)
+        for k, v in existing.items()
+        if isinstance(v, dict)
+    }
+    return PlatformCopiesResponse(output_id=output.id, platform_copies=normalized)
+
+
 class PlatformVariantTargetBody(BaseModel):
     platform: str
     mode: str | None = None
     target_aspect: str | None = None
+    copy_title: str | None = Field(default=None, max_length=300)
+    copy_body: str | None = Field(default=None, max_length=6000)
+    copy_tags: list[str] | None = Field(default=None, max_length=30)
 
 
 class PlatformVariantsRequest(BaseModel):
@@ -368,9 +456,11 @@ async def create_platform_variants(
     current_user: User = Depends(get_current_user_required),
 ) -> PlatformVariantsResponse:
     """Fast multi-platform adaptation & export from a single completed master Output MP4."""
+    from app.models.schemas import RenderStatus
     from app.pipeline.platform_variants import (
         PLATFORM_VARIANT_PRESETS,
         VariantTargetRequest,
+        dedupe_variant_targets,
         export_platform_variants_for_output,
     )
 
@@ -380,7 +470,7 @@ async def create_platform_variants(
     parsed_targets: list[VariantTargetRequest] = []
     valid_modes = {"exact", "subtle_dedup", "reframe_pad", "reframe_crop"}
     valid_aspects = {"source", "9:16", "16:9", "3:4", "1:1"}
-    for item in body.targets[:9]:
+    for item in body.targets[:18]:
         if item.platform not in PLATFORM_VARIANT_PRESETS:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"不支持的目标平台：{item.platform}")
         if item.mode is not None and item.mode not in valid_modes:
@@ -392,11 +482,20 @@ async def create_platform_variants(
                 platform=item.platform,  # type: ignore[arg-type]
                 mode=item.mode,  # type: ignore[arg-type]
                 target_aspect=item.target_aspect,  # type: ignore[arg-type]
+                copy_title=item.copy_title,
+                copy_body=item.copy_body,
+                copy_tags=item.copy_tags,
             )
         )
+    parsed_targets = dedupe_variant_targets(parsed_targets)
 
     owner_id = UUID(str(current_user.id))
     source_output = await get_output_for_user(db, output_id, owner_id)
+    if source_output.archived_at is not None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "源视频已归档。")
+    render_status = getattr(source_output.render_status, "value", source_output.render_status)
+    if render_status != RenderStatus.COMPLETED.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "源视频尚未完成渲染导出。")
     try:
         exported = await export_platform_variants_for_output(
             db,

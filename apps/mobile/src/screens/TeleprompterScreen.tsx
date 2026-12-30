@@ -2,6 +2,7 @@ import React, { type ComponentRef, useEffect, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Modal,
   Pressable,
   ScrollView,
@@ -58,6 +59,9 @@ export function TeleprompterScreen({
   const cameraRef = useRef<CameraView>(null)
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null)
   const scrollOffsetRef = useRef(0)
+  const mountedRef = useRef(true)
+  const countdownActiveRef = useRef(false)
+  const recordedLandscapeRef = useRef(false)
 
   const [camPerm, requestCamPerm] = useCameraPermissions()
   const [micPerm, requestMicPerm] = useMicrophonePermissions()
@@ -77,6 +81,20 @@ export function TeleprompterScreen({
   const [editorOpen, setEditorOpen] = useState(false)
   const [docs, setDocs] = useState<MobileLibraryDoc[]>([])
   const [loadingDocs, setLoadingDocs] = useState(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        setOverlayActive(isFloatingTeleprompterRunning())
+      }
+    })
+    return () => {
+      mountedRef.current = false
+      countdownActiveRef.current = false
+      sub.remove()
+    }
+  }, [])
 
   useEffect(() => {
     if (initialScript) setScript(initialScript)
@@ -162,31 +180,45 @@ export function TeleprompterScreen({
   }
 
   const startRecordingFlow = async () => {
+    if (countdownActiveRef.current || recording) return
     if (!(await ensurePermissions())) return
+    if (!mountedRef.current) return
+
+    countdownActiveRef.current = true
+    recordedLandscapeRef.current = isLandscape
     setRecordedUri(null)
     resetScroll()
     setCountdown(3)
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
 
-    for (const next of [2, 1]) {
-      await new Promise((r) => setTimeout(r, 850))
-      setCountdown(next)
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-    }
-    await new Promise((r) => setTimeout(r, 850))
-    setCountdown(null)
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
-
-    setRecording(true)
     try {
+      for (const next of [2, 1]) {
+        await new Promise((r) => setTimeout(r, 850))
+        if (!mountedRef.current || !countdownActiveRef.current) return
+        setCountdown(next)
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+      }
+      await new Promise((r) => setTimeout(r, 850))
+      if (!mountedRef.current || !countdownActiveRef.current) return
+      setCountdown(null)
+      countdownActiveRef.current = false
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
+
+      setRecording(true)
       const video = await cameraRef.current?.recordAsync({ maxDuration: 180 })
-      if (video?.uri) {
+      if (mountedRef.current && video?.uri) {
         setRecordedUri(video.uri)
       }
     } catch (err) {
-      Alert.alert("录制中断", err instanceof Error ? err.message : "请重试")
+      if (mountedRef.current) {
+        Alert.alert("录制中断", err instanceof Error ? err.message : "请重试")
+      }
     } finally {
-      setRecording(false)
+      countdownActiveRef.current = false
+      if (mountedRef.current) {
+        setCountdown(null)
+        setRecording(false)
+      }
     }
   }
 
@@ -200,7 +232,8 @@ export function TeleprompterScreen({
     setUploading(true)
     try {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")
-      const orientTag = isLandscape ? "16x9" : "9x16"
+      const wasLandscape = recordedLandscapeRef.current
+      const orientTag = wasLandscape ? "16x9" : "9x16"
       const filename = `talking-head-${orientTag}-${stamp}.mp4`
       const uploaded = await api.uploadTalkingHeadVideo(recordedUri, filename)
 
@@ -209,8 +242,8 @@ export function TeleprompterScreen({
         await api
           .createDoc({
             title: `${scriptTitle.trim() || "口播逐字稿"} · ${stamp}`,
-            content: `# ${scriptTitle.trim() || "口播逐字稿"}\n\n- 对应原片资产：\`${uploaded.title}\` (\`${uploaded.id}\`)\n- 录制方向：${isLandscape ? "横屏 16:9" : "竖屏 9:16"}\n- 运营账号：${activeAccount.name}\n\n---\n\n${script.trim()}`,
-            tags: ["口播原稿", isLandscape ? "横屏口播" : "竖屏口播", ...activeAccount.defaultTags.slice(0, 2)],
+            content: `# ${scriptTitle.trim() || "口播逐字稿"}\n\n- 对应原片资产：\`${uploaded.title}\` (\`${uploaded.id}\`)\n- 录制方向：${wasLandscape ? "横屏 16:9" : "竖屏 9:16"}\n- 运营账号：${activeAccount.name}\n\n---\n\n${script.trim()}`,
+            tags: ["口播原稿", wasLandscape ? "横屏口播" : "竖屏口播", ...activeAccount.defaultTags.slice(0, 2)],
             doc_kind: "note",
           })
           .catch(() => {})
@@ -333,11 +366,11 @@ export function TeleprompterScreen({
         </View>
       ) : null}
 
-      {/* Studio controls: right vertical rail in Landscape, bottom bar in Portrait */}
+      {/* Studio controls: right vertical rail in Landscape while shooting; bottom bar in Portrait or post-record review */}
       <View
         style={[
-          isLandscape ? styles.controlsRailLandscape : styles.controlsBar,
-          isLandscape
+          isLandscape && !recordedUri ? styles.controlsRailLandscape : styles.controlsBar,
+          isLandscape && !recordedUri
             ? { right: Math.max(12, insets.right + 6) }
             : { paddingBottom: Math.max(16, insets.bottom + 8) },
         ]}
@@ -395,7 +428,12 @@ export function TeleprompterScreen({
             </View>
 
             <Pressable
-              style={[styles.recordBtn, recording && styles.recordBtnActive]}
+              style={[
+                styles.recordBtn,
+                recording && styles.recordBtnActive,
+                countdown !== null && { opacity: 0.45 },
+              ]}
+              disabled={countdown !== null}
               onPress={recording ? stopRecording : () => void startRecordingFlow()}
             >
               <View style={[styles.recordInner, recording && styles.recordInnerStop]} />

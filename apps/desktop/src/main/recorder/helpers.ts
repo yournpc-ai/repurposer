@@ -4,6 +4,24 @@
 export type ScreenRecorderMode = "region" | "fullscreen"
 export type ScreenRecorderCountdownSeconds = 0 | 3 | 5
 export type ScreenRecorderStatus = "idle" | "selecting" | "countdown" | "recording" | "processing"
+export type ScreenshotTarget = "rookie-window" | "fullscreen" | "region"
+
+export interface ScreenshotCaptureRequest {
+  target?: ScreenshotTarget
+  localRect?: ScreenRect | null
+  rounded?: boolean
+  cornerRadiusPt?: number
+}
+
+export interface ScreenshotCaptureResult {
+  ok: boolean
+  filePath?: string
+  filename?: string
+  width?: number
+  height?: number
+  copiedToClipboard?: boolean
+  error?: string
+}
 
 export interface ScreenRect {
   x: number
@@ -57,10 +75,12 @@ export interface OverlayInitPayload {
 
 export const RECORDER_OVERLAY_PARTITION = "rookie-recorder-overlay"
 export const RECORDER_GLOBAL_SHORTCUT = "CommandOrControl+Shift+6"
+export const SCREENSHOT_GLOBAL_SHORTCUT = "CommandOrControl+Shift+7"
 
 export const RECORDER_OVERLAY_IPC = {
   init: "rookie:recorder.overlay.init",
   start: "rookie:recorder.overlay.start",
+  captureScreenshot: "rookie:recorder.overlay.captureScreenshot",
   cancel: "rookie:recorder.overlay.cancel",
   openFolder: "rookie:recorder.overlay.openFolder",
   snapRookieWindow: "rookie:recorder.overlay.snapRookieWindow",
@@ -204,6 +224,107 @@ export function buildMacScreencaptureArgs(opts: {
   if (opts.showClicks) args.push("-k")
   args.push(opts.outputPath)
   return args
+}
+
+/** Build `/usr/sbin/screencapture` CLI arguments for a crisp silent macOS Retina PNG screenshot. */
+export function buildMacScreenshotArgs(opts: {
+  target: "fullscreen" | "region"
+  globalRect?: ScreenRect | null
+  displayBounds: ScreenRect
+  outputPath: string
+}): string[] {
+  const rect =
+    opts.target === "region" && opts.globalRect
+      ? clampCaptureRect(opts.globalRect, opts.displayBounds, 16)
+      : clampCaptureRect(opts.displayBounds, opts.displayBounds, 16)
+  return ["-x", "-t", "png", `-R${rect.x},${rect.y},${rect.width},${rect.height}`, opts.outputPath]
+}
+
+export function formatScreenshotBasename(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0")
+  const y = date.getFullYear()
+  const m = pad(date.getMonth() + 1)
+  const d = pad(date.getDate())
+  const hh = pad(date.getHours())
+  const mm = pad(date.getMinutes())
+  const ss = pad(date.getSeconds())
+  return `Rookie-Shot-${y}-${m}-${d}-${hh}${mm}${ss}.png`
+}
+
+export function sanitizeScreenshotRequest(raw: unknown): ScreenshotCaptureRequest {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
+  const target: ScreenshotTarget =
+    r.target === "fullscreen" || r.target === "region" || r.target === "rookie-window"
+      ? r.target
+      : "rookie-window"
+  const rounded = typeof r.rounded === "boolean" ? r.rounded : true
+  const cornerRadiusPt =
+    typeof r.cornerRadiusPt === "number" && Number.isFinite(r.cornerRadiusPt)
+      ? Math.max(0, Math.min(64, Math.round(r.cornerRadiusPt)))
+      : undefined
+  let localRect: ScreenRect | null = null
+  if (r.localRect && typeof r.localRect === "object") {
+    const lr = r.localRect as Record<string, unknown>
+    if (
+      typeof lr.x === "number" &&
+      typeof lr.y === "number" &&
+      typeof lr.width === "number" &&
+      typeof lr.height === "number"
+    ) {
+      localRect = { x: lr.x, y: lr.y, width: lr.width, height: lr.height }
+    }
+  }
+  return { target, localRect, rounded, cornerRadiusPt }
+}
+
+/**
+ * Apply smooth, antialiased macOS rounded corners to a premultiplied BGRA32 bitmap buffer.
+ * Only visits pixels inside the 4 corner bounding squares (4 * r^2 pixels total -> < 1ms on Retina).
+ */
+export function applyRoundedCornersToBgra(
+  bitmap: Buffer,
+  width: number,
+  height: number,
+  radiusPx: number,
+): Buffer {
+  const r = Math.max(0, Math.min(Math.round(radiusPx), Math.floor(Math.min(width, height) / 2)))
+  if (r <= 0 || width <= 0 || height <= 0 || bitmap.length < width * height * 4) {
+    return bitmap
+  }
+  const out = Buffer.from(bitmap)
+
+  const maskCorner = (cx: number, cy: number, xStart: number, xEnd: number, yStart: number, yEnd: number) => {
+    for (let y = yStart; y < yEnd; y++) {
+      const dy = y + 0.5 - cy
+      const dy2 = dy * dy
+      const rowOffset = y * width * 4
+      for (let x = xStart; x < xEnd; x++) {
+        const dx = x + 0.5 - cx
+        const dist = Math.sqrt(dx * dx + dy2)
+        if (dist <= r - 0.5) continue
+        const idx = rowOffset + x * 4
+        if (dist >= r + 0.5) {
+          out[idx] = 0
+          out[idx + 1] = 0
+          out[idx + 2] = 0
+          out[idx + 3] = 0
+        } else {
+          const coverage = Math.max(0, Math.min(1, r + 0.5 - dist))
+          out[idx] = Math.round(out[idx]! * coverage)
+          out[idx + 1] = Math.round(out[idx + 1]! * coverage)
+          out[idx + 2] = Math.round(out[idx + 2]! * coverage)
+          out[idx + 3] = Math.round(out[idx + 3]! * coverage)
+        }
+      }
+    }
+  }
+
+  // Top-left, Top-right, Bottom-left, Bottom-right corners
+  maskCorner(r, r, 0, r, 0, r)
+  maskCorner(width - r, r, width - r, width, 0, r)
+  maskCorner(r, height - r, 0, r, height - r, height)
+  maskCorner(width - r, height - r, width - r, width, height - r, height)
+  return out
 }
 
 export type RemuxMode = "copy" | "videotoolbox" | "libx264"

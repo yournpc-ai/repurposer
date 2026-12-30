@@ -140,6 +140,7 @@ function expose(): void {
     recorder: {
       getState: invoke(IPC.recorderGetState),
       openOverlay: invoke(IPC.recorderOpenOverlay),
+      captureScreenshot: invoke(IPC.recorderCaptureScreenshot),
       stop: invoke(IPC.recorderStop),
       cancel: invoke(IPC.recorderCancel),
       openFolder: invoke(IPC.recorderOpenFolder),

@@ -122,7 +122,7 @@ function mapLocalRecordingToEntry(rec: DesktopLocalRecording): Entry {
     filePath: rec.filePath,
     sizeBytes: rec.sizeBytes,
     title: rec.title,
-    mediaKind: "video",
+    mediaKind: rec.mediaKind === "image" ? "image" : "video",
     createdAt: rec.createdAt,
     previewUrl: rec.streamUrl,
     posterUrl: rec.posterUrl,

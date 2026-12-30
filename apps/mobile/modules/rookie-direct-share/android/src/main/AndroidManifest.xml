@@ -6,12 +6,37 @@
     <package android:name="com.xingin.xhs" />
     <package android:name="com.ss.android.ugc.aweme" />
     <package android:name="com.zhiliaoapp.musically" />
+    <package android:name="com.ss.android.ugc.trill" />
     <package android:name="com.tencent.mm" />
     <package android:name="com.google.android.youtube" />
     <package android:name="com.twitter.android" />
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="instagram" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="xhsdiscover" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="snssdk1128" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="snssdk1233" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="weixin" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="twitter" />
+    </intent>
   </queries>
 
-  <application android:usesCleartextTraffic="true">
+  <application>
     <provider
       android:name=".RookieDirectShareFileProvider"
       android:authorities="${applicationId}.rookie.fileprovider"
