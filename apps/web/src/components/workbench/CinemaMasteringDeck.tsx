@@ -52,42 +52,53 @@ const MIN_RANGE_SECONDS = 0.2
 const MIX_LED_SEGMENTS = 28
 
 /** Multi-stop studio PPM gradient anchored to canonical `--cinema-cool` (#4f8fa6) & `--aui-warning` (#efb44c). */
-function mixLedGradientColor(channel: "voice" | "music" | "sfx", ratio: number): string {
+function mixLedOklch(
+  channel: "voice" | "music" | "sfx",
+  ratio: number,
+): { fill: string; glow: string } {
   const u = clamp(ratio, 0, 1)
-  const { cool, warm } = CINEMA_BIPOLAR_PALETTE.dark
+  // Restrained cinema OKLCH [pos, L, C, H] trajectories — stays strictly inside Rookie's
+  // single-source `--cinema-cool` (oklch(0.618 0.086 221)) & `--cinema-warm` (oklch(0.802 0.142 79))
+  // families with subtle perceptual Hue + Chroma + Lightness evolution (no rainbow, no alpha fade).
   const stops: ReadonlyArray<[number, number, number, number]> =
     channel === "music"
       ? [
-          [0.0, 96, 66, 26],
-          [0.36, 178, 128, 48],
-          [0.72, warm[0], warm[1], warm[2]],
-          [1.0, 255, 240, 204],
+          [0.0, 0.46, 0.072, 64],
+          [0.4, 0.65, 0.118, 72],
+          [0.76, 0.802, 0.142, 79],
+          [1.0, 0.91, 0.088, 88],
         ]
       : channel === "voice"
         ? [
-            [0.0, 28, 54, 68],
-            [0.42, cool[0], cool[1], cool[2]],
-            [0.78, 134, 190, 210],
-            [1.0, 224, 240, 246],
+            [0.0, 0.45, 0.052, 232],
+            [0.4, 0.618, 0.086, 221],
+            [0.76, 0.75, 0.082, 208],
+            [1.0, 0.88, 0.045, 198],
           ]
         : [
-            [0.0, 74, 86, 100],
-            [0.45, 166, 178, 192],
-            [0.78, warm[0], warm[1], warm[2]],
-            [1.0, 255, 242, 210],
+            [0.0, 0.48, 0.008, 74],
+            [0.45, 0.66, 0.018, 78],
+            [0.78, 0.8, 0.095, 82],
+            [1.0, 0.92, 0.068, 88],
           ]
   for (let i = 0; i < stops.length - 1; i++) {
     const a = stops[i]
     const b = stops[i + 1]
     if (u <= b[0] || i === stops.length - 2) {
       const f = clamp((u - a[0]) / Math.max(1e-5, b[0] - a[0]), 0, 1)
-      const r = Math.round(a[1] + (b[1] - a[1]) * f)
-      const g = Math.round(a[2] + (b[2] - a[2]) * f)
-      const bl = Math.round(a[3] + (b[3] - a[3]) * f)
-      return `rgb(${r}, ${g}, ${bl})`
+      const l = a[1] + (b[1] - a[1]) * f
+      const c = a[2] + (b[2] - a[2]) * f
+      // Shortest-arc hue interpolation in OKLCH degrees
+      const dh = (((b[3] - a[3]) + 540) % 360) - 180
+      const h = (a[3] + dh * f + 360) % 360
+      const coords = `${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)}`
+      return {
+        fill: `oklch(${coords})`,
+        glow: `oklch(${coords} / 0.5)`,
+      }
     }
   }
-  return CINEMA_BIPOLAR_PALETTE.dark.warmHex
+  return { fill: "oklch(0.802 0.142 79)", glow: "oklch(0.802 0.142 79 / 0.5)" }
 }
 
 export interface TimelineSelectedRange {
@@ -2185,20 +2196,18 @@ export function RhythmXRayStrip({
                               const isTopLit = isLit && segIdx === litCount - 1 && litCount >= 2
                               const isPeakHold =
                                 !isLit && peakIdx >= 2 && segIdx === peakIdx
-                              const color = mixLedGradientColor(ch.id, u)
+                              const ledColor = mixLedOklch(ch.id, u)
                               const litStyle: CSSProperties | undefined = isLit
                                 ? {
-                                    backgroundColor: color,
-                                    opacity: isTopLit ? 1 : 0.78 + u * 0.22,
-                                    boxShadow: isTopLit
-                                      ? `0 0 6px ${color.replace("rgb(", "rgba(").replace(")", ", 0.45)")}`
-                                      : undefined,
+                                    backgroundColor: ledColor.fill,
+                                    opacity: 1,
+                                    boxShadow: isTopLit ? `0 0 6px ${ledColor.glow}` : undefined,
                                   }
                                 : isPeakHold
                                   ? {
-                                      backgroundColor: color,
-                                      opacity: 0.95,
-                                      boxShadow: `0 0 5px ${color.replace("rgb(", "rgba(").replace(")", ", 0.55)")}`,
+                                      backgroundColor: ledColor.fill,
+                                      opacity: 0.96,
+                                      boxShadow: `0 0 5px ${ledColor.glow}`,
                                     }
                                   : undefined
                               return (
