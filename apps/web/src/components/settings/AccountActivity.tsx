@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next"
 import { apiDelete, apiGet } from "@/lib/api"
 import { Button } from "@/components/ui/button-clean"
 import { Switch } from "@/components/ui/switch-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
 import { useAccountSettings } from "./account-settings-context"
+import { SettingsCardRowsSkeleton } from "./SettingsSkeletons"
 
 export function NotificationsSection() {
   const { t } = useTranslation()
@@ -79,10 +79,18 @@ export function SessionsSection() {
       setPending(null)
     }
   }
-  if (status === "loading") return <Spinner label={t("common.loading")} />
+  if (status === "loading") {
+    return (
+      <SettingsCardRowsSkeleton
+        label={t("common.loading")}
+        rows={3}
+        rightControl="button"
+      />
+    )
+  }
   if (status === "error")
     return (
-      <Button size="sm" onClick={() => setRevision((n) => n + 1)}>
+      <Button size="sm" variant="secondary" onClick={() => setRevision((n) => n + 1)}>
         {t("credits.retry")}
       </Button>
     )

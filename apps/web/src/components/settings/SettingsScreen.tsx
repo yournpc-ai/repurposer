@@ -13,7 +13,6 @@ import {
 import { AppShell } from "@/components/ui/app-shell"
 import { Avatar } from "@/components/ui/avatar-clean"
 import { Button } from "@/components/ui/button-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
 import { useAuth } from "@/lib/auth-context"
 import { useDesktopShell } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
@@ -25,6 +24,7 @@ import { ChannelsSection } from "./ChannelsSection"
 import { CreditsSection } from "./CreditsSection"
 import { ApiKeysSection } from "./ApiKeysSection"
 import { LocalModelsSection } from "./LocalModelsSection"
+import { NotificationsSkeleton } from "./SettingsSkeletons"
 import type { SettingsSectionId } from "./settings-dialog-context"
 
 const sections = {
@@ -180,7 +180,7 @@ export default function SettingsScreen({
               {t("credits.retry")}
             </Button>
           ) : (
-            <Spinner label={t("common.loading")} />
+            <NotificationsSkeleton label={t("common.loading")} />
           )
         ) : (
           <Body />

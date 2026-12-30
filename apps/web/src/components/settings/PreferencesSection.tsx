@@ -4,7 +4,7 @@ import { AppearanceChoice, LanguageChoice } from "./PreferenceChoices"
 import { AssistantSection } from "./AssistantSection"
 import { useAccountSettings } from "./account-settings-context"
 import { Button } from "@/components/ui/button-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
+import { AssistantPreferencesSkeleton } from "./SettingsSkeletons"
 import { useDesktopShell } from "@/lib/desktop"
 
 export function PreferencesSection() {
@@ -47,11 +47,13 @@ export function PreferencesSection() {
       {data ? (
         <AssistantSection />
       ) : failed ? (
-        <Button size="sm" onClick={reload}>
-          {t("credits.retry")}
-        </Button>
+        <section className="settings-group">
+          <Button size="sm" variant="secondary" onClick={reload}>
+            {t("credits.retry")}
+          </Button>
+        </section>
       ) : (
-        <Spinner label={t("common.loading")} />
+        <AssistantPreferencesSkeleton label={t("common.loading")} />
       )}
     </>
   )

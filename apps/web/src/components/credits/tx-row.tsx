@@ -254,13 +254,15 @@ export function SpendTableRow({ item }: { item: WalletTransaction }) {
 
   return (
     <tr className="border-b border-subtle transition-colors last:border-0 hover:bg-accent">
-      <td className="px-4 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+      <td className="px-3 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
         <CopyableId value={reference} />
       </td>
-      <td className="px-4 py-3 align-middle">
-        <p className="text-sm leading-5 whitespace-nowrap text-foreground">{getTitle(item)}</p>
+      <td className="px-3 py-3 align-middle">
+        <p className="max-w-[164px] truncate text-sm leading-5 text-foreground">
+          {getTitle(item)}
+        </p>
       </td>
-      <td className="px-4 py-3 align-middle">
+      <td className="px-3 py-3 align-middle">
         {outputs.length > 0 ? (
           <div className="flex flex-nowrap gap-1">
             {outputs.map((output) => (
@@ -273,15 +275,15 @@ export function SpendTableRow({ item }: { item: WalletTransaction }) {
           <span className="text-xs text-muted-foreground">—</span>
         )}
       </td>
-      <td className="px-4 py-3 align-middle">
-        <p className="text-xs whitespace-nowrap text-muted-foreground">
+      <td className="px-3 py-3 align-middle">
+        <p className="max-w-[144px] truncate text-xs text-muted-foreground">
           {item.project_name ?? "—"}
         </p>
       </td>
-      <td className="px-4 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+      <td className="px-3 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
         {formatTransactionTime(item.created_at, i18n.language)}
       </td>
-      <td className="px-4 py-3 text-right align-middle whitespace-nowrap">
+      <td className="px-3 py-3 text-right align-middle whitespace-nowrap">
         <SignedCredits amount={item.amount} />
       </td>
     </tr>
@@ -300,31 +302,31 @@ export function TopupTableRow({ item }: { item: WalletTransaction }) {
 
   return (
     <tr className="border-b border-subtle transition-colors last:border-0 hover:bg-accent">
-      <td className="px-4 py-3 align-middle">
+      <td className="px-3 py-3 align-middle">
         <p className="text-sm leading-5 whitespace-nowrap text-foreground">{getTitle(item)}</p>
       </td>
-      <td className="px-4 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+      <td className="px-3 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
         {item.payment_order_id ? (
           <CopyableId value={item.payment_order_id} />
         ) : (
           "—"
         )}
       </td>
-      <td className="px-4 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+      <td className="px-3 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
         {formatTransactionTime(item.paid_at ?? item.created_at, i18n.language)}
       </td>
-      <td className="px-4 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground">
+      <td className="px-3 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground">
         {provider}
       </td>
-      <td className="px-4 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+      <td className="px-3 py-3 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
         {item.payment_amount_minor != null && item.payment_currency
           ? formatMoney(item.payment_amount_minor, item.payment_currency, i18n.language)
           : "—"}
       </td>
-      <td className="px-4 py-3 text-right align-middle whitespace-nowrap">
+      <td className="px-3 py-3 text-right align-middle whitespace-nowrap">
         <SignedCredits amount={item.amount} />
       </td>
-      <td className="px-4 py-3 text-right align-middle whitespace-nowrap">
+      <td className="px-3 py-3 text-right align-middle whitespace-nowrap">
         <Badge tone="neutral">
           {t(isPurchase ? "credits.tx.success" : "credits.tx.credited")}
         </Badge>

@@ -2,16 +2,25 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { PlatformIcon, PLATFORM_LABELS } from "@/components/publish/PlatformIcon"
 import { Button } from "@/components/ui/button-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
 import { apiDelete } from "@/lib/api"
 import { connectChannel, PLATFORMS, useChannels } from "@/lib/channels"
 import type { ChannelPlatform } from "@/lib/types"
+import { SettingsCardRowsSkeleton } from "./SettingsSkeletons"
 
 export function ChannelsSection() {
   const { t } = useTranslation()
   const { refresh, accountFor, isConfigured, status } = useChannels()
   const [pending, setPending] = useState<ChannelPlatform | null>(null)
-  if (status === "loading") return <Spinner label={t("common.loading")} />
+  if (status === "loading") {
+    return (
+      <SettingsCardRowsSkeleton
+        label={t("common.loading")}
+        rows={2}
+        hasIcon
+        rightControl="button"
+      />
+    )
+  }
   if (status === "error")
     return (
       <Button size="sm" variant="secondary" className="self-start" onClick={refresh}>

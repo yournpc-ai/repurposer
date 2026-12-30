@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth-context"
 import { PlatformIcon, PLATFORM_LABELS } from "@/components/publish/PlatformIcon"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { Popover } from "@/components/ui/popover-clean"
+import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { apiFetch, apiPost } from "@/lib/api"
 import { connectChannel } from "@/lib/channels"
 
@@ -123,6 +124,7 @@ export function NotificationBell({ chip = true }: { chip?: boolean }) {
   const { t } = useTranslation()
   const { isAuthenticated } = useAuth()
   const [data, setData] = useState<NotificationList | null>(null)
+  const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
   const relativeTime = useRelativeTime()
 
@@ -132,6 +134,8 @@ export function NotificationBell({ chip = true }: { chip?: boolean }) {
       if (res.ok) setData(await res.json())
     } catch {
       // Polling must stay silent — the next tick retries.
+    } finally {
+      setLoading(false)
     }
   }, [])
 
@@ -169,7 +173,22 @@ export function NotificationBell({ chip = true }: { chip?: boolean }) {
       {unread > 0 && <span className="pointer-events-none absolute right-1 top-1 size-2 rounded-full bg-destructive" />}
       <Popover open={open} onClose={() => setOpen(false)} title={t("notifications.title")} align="end" width={384} focusOnOpen>
         <div className="max-h-96 divide-y divide-border overflow-y-auto thin-scroll">
-          {!data || data.items.length === 0 ? (
+          {!data && loading ? (
+            <Loading label={t("common.loading")} className="divide-y divide-border">
+              {[0, 1, 2].map((idx) => (
+                <div key={idx} className="flex gap-3 px-4 py-3">
+                  <div className="flex w-4 shrink-0 justify-center pt-1.5">
+                    <Skeleton width={8} height={8} radius="50%" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton line width={idx === 0 ? "58%" : idx === 1 ? "48%" : "64%"} height={12} />
+                    <Skeleton line width="82%" height={10} />
+                    <Skeleton line width={72} height={10} />
+                  </div>
+                </div>
+              ))}
+            </Loading>
+          ) : !data || data.items.length === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-muted-foreground">
               {t("notifications.empty")}
             </p>

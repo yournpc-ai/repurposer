@@ -12,13 +12,13 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { Dialog } from "@/components/ui/dialog-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
 import type { CreditTopupRequest } from "@/lib/credits"
 import { apiFetch, WALLET_REFRESH_EVENT } from "@/lib/api"
 import { fetchPaymentOrder } from "@/lib/payments"
 import { formatCredits } from "@/components/credits/tx-row"
 import { CreditTopupDialog } from "@/components/credits/CreditTopupDialog"
 import { CheckoutReturnDialog } from "@/components/credits/CheckoutReturnDialog"
+import { SettingsDialogSkeleton } from "./SettingsSkeletons"
 import {
   SettingsDialogContext,
   type ApiKeysSubTab,
@@ -344,13 +344,7 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
         width="min(69rem, 94vw)"
         className="account-settings"
       >
-        <Suspense
-          fallback={
-            <div className="settings-loading">
-              <Spinner label={t("common.loading")} />
-            </div>
-          }
-        >
+        <Suspense fallback={<SettingsDialogSkeleton label={t("common.loading")} />}>
           <SettingsScreen section={section} onSectionChange={setSection} />
         </Suspense>
       </Dialog>

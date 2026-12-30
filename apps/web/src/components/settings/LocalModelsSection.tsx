@@ -8,6 +8,7 @@ import { Check, ExternalLink, Lock, LogIn, Plus, RefreshCw, Trash2 } from "@/com
 import { QuotaWindowRow } from "@/components/composer/DesktopModelPicker"
 import { ModelBrandIcon } from "@/components/composer/ModelBrandIcons"
 import { Button } from "@/components/ui/button-clean"
+import { Skeleton } from "@/components/ui/skeleton-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import {
   desktopBridge,
@@ -16,6 +17,7 @@ import {
   type DesktopRelayStatus,
 } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
+import { LocalModelsSkeleton, SettingsCardRowsSkeleton } from "./SettingsSkeletons"
 
 function RelayBadge({ status }: { status: DesktopRelayStatus }) {
   const { t } = useTranslation()
@@ -28,7 +30,7 @@ function RelayBadge({ status }: { status: DesktopRelayStatus }) {
           ? { dot: "bg-red-400", label: status.error || t("localModels.relayError") }
           : { dot: "bg-muted-foreground/45", label: t("localModels.relayDisconnected") }
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
       <span className={cn("size-1.5 rounded-full", config.dot)} aria-hidden="true" />
       <span>{config.label}</span>
     </span>
@@ -554,6 +556,7 @@ export function LocalModelsSection() {
   const [providers, setProviders] = useState<DesktopLocalProviderView[]>([])
   const [cliProviders, setCliProviders] = useState<DesktopCliProviderView[]>([])
   const [relay, setRelay] = useState<DesktopRelayStatus>({ state: "disconnected" })
+  const [initialLoading, setInitialLoading] = useState(Boolean(bridge?.models))
   const [scanningCli, setScanningCli] = useState(false)
 
   const loadAll = useCallback(
@@ -571,6 +574,7 @@ export function LocalModelsSection() {
         setCliProviders(cliList)
         setRelay(status)
       } finally {
+        setInitialLoading(false)
         setScanningCli(false)
       }
     },
@@ -605,7 +609,11 @@ export function LocalModelsSection() {
           <span>{t("localModels.securityNote")}</span>
         </div>
         <div className="shrink-0">
-          <RelayBadge status={relay} />
+          {initialLoading ? (
+            <Skeleton width={92} height={24} radius={9999} />
+          ) : (
+            <RelayBadge status={relay} />
+          )}
         </div>
       </div>
 
@@ -630,8 +638,10 @@ export function LocalModelsSection() {
           </div>
         </div>
         <div className="flex flex-col gap-3">
-          {cliProviders.length > 0 && cliProviders.every((p) => p.scanned === false) ? (
-            <div className="flex flex-col items-start justify-between gap-3 rounded-xl border border-subtle bg-white/[0.02] p-4 sm:flex-row sm:items-center">
+          {initialLoading ? (
+            <LocalModelsSkeleton label={t("common.loading")} />
+          ) : cliProviders.length > 0 && cliProviders.every((p) => p.scanned === false) ? (
+            <div className="flex flex-col items-start justify-between gap-3 rounded-xl border border-subtle bg-muted p-4 sm:flex-row sm:items-center">
               <div className="min-w-0">
                 <div className="text-sm font-medium text-foreground">{t("localModels.cliNotScannedTitle")}</div>
                 <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
@@ -664,13 +674,22 @@ export function LocalModelsSection() {
         <h4>{t("localModels.apiKeysGroup")}</h4>
         <p className="mb-3 text-xs text-muted-foreground">{t("localModels.apiKeysHint")}</p>
         <div className="flex flex-col gap-3">
-          {providers.map((provider) => (
-            <ProviderCard
-              key={provider.id}
-              provider={provider}
-              onUpdated={(next) => setProviders((prev) => prev.map((p) => (p.id === next.id ? next : p)))}
+          {initialLoading ? (
+            <SettingsCardRowsSkeleton
+              label={t("common.loading")}
+              rows={2}
+              hasIcon
+              rightControl="field"
             />
-          ))}
+          ) : (
+            providers.map((provider) => (
+              <ProviderCard
+                key={provider.id}
+                provider={provider}
+                onUpdated={(next) => setProviders((prev) => prev.map((p) => (p.id === next.id ? next : p)))}
+              />
+            ))
+          )}
         </div>
       </div>
     </div>

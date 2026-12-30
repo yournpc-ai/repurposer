@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next"
 import { useAuth } from "@/lib/auth-context"
 import { Button } from "@/components/ui/button-clean"
 import { Popover } from "@/components/ui/popover-clean"
-import { Skeleton } from "@/components/ui/skeleton-clean"
+import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { apiFetch, WALLET_REFRESH_EVENT } from "@/lib/api"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import {
@@ -27,6 +27,7 @@ export function CreditsPill({ refreshKey }: { refreshKey: string }) {
   const { isAuthenticated } = useAuth()
   const { openSettings, openCreditTopup } = useSettingsDialog()
   const [wallet, setWallet] = useState<WalletState | null>(null)
+  const [walletLoading, setWalletLoading] = useState(true)
   const [items, setItems] = useState<WalletTransaction[] | null>(null)
   const [open, setOpen] = useState(false)
 
@@ -37,6 +38,8 @@ export function CreditsPill({ refreshKey }: { refreshKey: string }) {
       setWallet((await res.json()) as WalletState)
     } catch {
       /* silent — the pill keeps its last value (or "—") */
+    } finally {
+      setWalletLoading(false)
     }
   }, [])
 
@@ -106,9 +109,15 @@ export function CreditsPill({ refreshKey }: { refreshKey: string }) {
                 {t("credits.available")}
               </p>
               <div className="mt-1 flex flex-wrap items-baseline gap-2">
-                <p className="break-words text-[26px] leading-8 font-semibold tracking-tight tabular-nums text-foreground">
-                  {wallet ? formatCredits(wallet.balance, i18n.language) : "—"}
-                </p>
+                {wallet === null && walletLoading ? (
+                  <Loading label={t("common.loading")}>
+                    <Skeleton width={92} height={32} radius={6} />
+                  </Loading>
+                ) : (
+                  <p className="break-words text-[26px] leading-8 font-semibold tracking-tight tabular-nums text-foreground">
+                    {wallet ? formatCredits(wallet.balance, i18n.language) : "—"}
+                  </p>
+                )}
                 {wallet != null && wallet.held > 0 && (
                   <span className="rounded bg-card px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
                     {t("credits.heldInline", {
@@ -156,18 +165,18 @@ export function CreditsPill({ refreshKey }: { refreshKey: string }) {
 
             <div>
               {items === null ? (
-                <div className="space-y-1" aria-label={t("common.loading")}>
+                <Loading label={t("common.loading")} className="space-y-1">
                   {[0, 1, 2].map((idx) => (
                     <div key={idx} className="flex items-center gap-2.5 px-1.5 py-2">
-                      <Skeleton height={28} width={28} />
+                      <Skeleton height={28} width={28} radius={6} />
                       <div className="flex-1 space-y-1.5">
-                        <Skeleton height={13} width="55%" />
-                        <Skeleton height={10} width="35%" />
+                        <Skeleton line height={12} width="55%" />
+                        <Skeleton line height={10} width="35%" />
                       </div>
-                      <Skeleton height={13} width={40} />
+                      <Skeleton line height={12} width={40} />
                     </div>
                   ))}
-                </div>
+                </Loading>
               ) : items.length === 0 ? (
                 <p className="px-1.5 py-4 text-center text-xs text-muted-foreground">
                   {t("credits.tx.empty")}

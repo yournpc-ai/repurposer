@@ -9,12 +9,14 @@ import { Button } from "@/components/ui/button-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { Avatar } from "@/components/ui/avatar-clean"
 import { Info } from "@/components/ui/icons"
+import { ProfileCardSkeleton } from "./SettingsSkeletons"
 
 export function ProfileSection() {
   const { t } = useTranslation()
   const { isDesktop } = useDesktopShell()
   const { user, updateUser, refreshAuth } = useAuth()
   const [draft, setDraft] = useState<string | null>(null)
+  const [loading, setLoading] = useState(!user)
   const [saving, setSaving] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const latest = useRef(updateUser)
@@ -23,6 +25,7 @@ export function ProfileSection() {
   useEffect(() => {
     let active = true
     const version = edits.current
+    if (!user) setLoading(true)
     void apiGet("/api/v1/auth/profile", { toast: false })
       .then(async (res) => {
         if (!res.ok) return
@@ -30,6 +33,9 @@ export function ProfileSection() {
         if (active && version === edits.current) latest.current(profile)
       })
       .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false)
+      })
     return () => {
       active = false
     }
@@ -57,7 +63,10 @@ export function ProfileSection() {
         <Info size={15} aria-hidden />
         {t("settings.profileNote")}
       </p>
-      <div className="settings-card">
+      {loading && !user ? (
+        <ProfileCardSkeleton label={t("common.loading")} />
+      ) : (
+        <div className="settings-card">
         <div className="settings-row">
           <span>{t("settings.avatar")}</span>
           <Avatar size={40} name={user?.name || user?.email} />
@@ -121,6 +130,7 @@ export function ProfileSection() {
           </div>
         </div>
       </div>
+      )}
     </>
   )
 }

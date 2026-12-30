@@ -5,10 +5,13 @@ import { useTranslation } from "react-i18next"
 import { CircleCheck, X } from "@/components/ui/icons"
 
 import { Button } from "@/components/ui/button-clean"
+import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
 import { apiFetch, WALLET_REFRESH_EVENT } from "@/lib/api"
 import { formatMoney } from "@/lib/payments"
+import { cn } from "@/lib/utils"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
+import { CreditsTableSkeletonRows } from "@/components/settings/SettingsSkeletons"
 import {
   formatCredits,
   SpendTableRow,
@@ -40,6 +43,7 @@ interface TransactionPageState {
   total: number | null
   history: (string | null)[]
   loading: boolean
+  failed: boolean
 }
 
 const PAGE_SIZE = 10
@@ -52,15 +56,16 @@ function useTransactionPage(direction: TransactionDirection) {
     total: null,
     history: [null],
     loading: true,
+    failed: false,
   })
 
   const load = useCallback(
     async (cursor: string | null, history: (string | null)[]) => {
       const requestId = ++request.current
-      setState((current) => ({ ...current, loading: true }))
+      setState((current) => ({ ...current, loading: true, failed: false }))
       const fail = () => {
         if (requestId === request.current) {
-          setState((current) => ({ ...current, loading: false }))
+          setState((current) => ({ ...current, loading: false, failed: true }))
         }
       }
       try {
@@ -84,6 +89,7 @@ function useTransactionPage(direction: TransactionDirection) {
           total: data.total ?? null,
           history,
           loading: false,
+          failed: false,
         })
       } catch {
         fail()
@@ -175,6 +181,7 @@ export function CreditsSection() {
     openCreditTopup,
   } = useSettingsDialog()
   const [wallet, setWallet] = useState<WalletState | null>(null)
+  const [walletLoading, setWalletLoading] = useState(true)
   const topupPage = useTransactionPage("in")
   const spendPage = useTransactionPage("out")
   const reloadTopups = topupPage.reload
@@ -185,6 +192,8 @@ export function CreditsSection() {
       if (res.ok) setWallet((await res.json()) as WalletState)
     } catch {
       /* silent — the overview keeps its last value */
+    } finally {
+      setWalletLoading(false)
     }
   }, [])
 
@@ -259,9 +268,15 @@ export function CreditsSection() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="text-sm text-muted-foreground">{t("credits.available")}</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums">
-                {wallet ? formatCredits(wallet.balance, i18n.language) : "—"}
-              </p>
+              {wallet === null && walletLoading ? (
+                <Loading label={t("common.loading")} className="mt-1">
+                  <Skeleton width={116} height={32} radius={6} />
+                </Loading>
+              ) : (
+                <p className="mt-1 text-2xl font-semibold tabular-nums">
+                  {wallet ? formatCredits(wallet.balance, i18n.language) : "—"}
+                </p>
+              )}
               {wallet != null && wallet.held > 0 && (
                 <p className="mt-2 text-xs text-muted-foreground">
                   {t("credits.held")} · {formatCredits(wallet.held, i18n.language)}
@@ -297,73 +312,88 @@ export function CreditsSection() {
                 <tr className="border-b border-subtle">
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.type")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-44 px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.orderId")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-40 px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.paidAt")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-28 px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.provider")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-28 px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.paymentAmount")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-32 px-4 text-right text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-right text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.receivedCredits")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-24 px-4 text-right text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-right text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.status")}
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {topupPage.items === null ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-4 py-8 text-center text-xs text-muted-foreground"
-                    >
-                      …
-                    </td>
-                  </tr>
-                ) : topupPage.items.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-4 py-8 text-center text-xs text-muted-foreground"
-                    >
-                      {t("credits.tx.topupEmpty")}
-                    </td>
-                  </tr>
-                ) : (
-                  topupPage.items.map((item) => (
-                    <TopupTableRow key={item.id} item={item} />
-                  ))
-                )}
-              </tbody>
+              {topupPage.items === null && topupPage.loading ? (
+                <CreditsTableSkeletonRows
+                  variant="topup"
+                  label={t("common.loading")}
+                  rows={3}
+                />
+              ) : (
+                <tbody className={cn(topupPage.loading && "opacity-55 transition-opacity")}>
+                  {topupPage.items === null ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-3 py-6 text-center"
+                      >
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void topupPage.reload()}
+                        >
+                          {t("credits.retry")}
+                        </Button>
+                      </td>
+                    </tr>
+                  ) : topupPage.items.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-3 py-8 text-center text-xs text-muted-foreground"
+                      >
+                        {t("credits.tx.topupEmpty")}
+                      </td>
+                    </tr>
+                  ) : (
+                    topupPage.items.map((item) => (
+                      <TopupTableRow key={item.id} item={item} />
+                    ))
+                  )}
+                </tbody>
+              )}
             </table>
           </div>
           <TablePagination
@@ -391,67 +421,82 @@ export function CreditsSection() {
                 <tr className="border-b border-subtle">
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-40 px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.reference")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.creation")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-44 px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.outputs")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-36 px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.project")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-40 px-4 text-left text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-left text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.spentAt")}
                   </th>
                   <th
                     scope="col"
-                    className="h-10 whitespace-nowrap w-32 px-4 text-right text-xs font-medium text-muted-foreground"
+                    className="h-10 whitespace-nowrap px-3 text-right text-xs font-medium text-muted-foreground"
                   >
                     {t("credits.tx.amount")}
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {spendPage.items === null ? (
-                  <tr>
-                    <td
-                      colSpan={6}
-                      className="px-4 py-8 text-center text-xs text-muted-foreground"
-                    >
-                      …
-                    </td>
-                  </tr>
-                ) : spendPage.items.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={6}
-                      className="px-4 py-8 text-center text-xs text-muted-foreground"
-                    >
-                      {t("credits.tx.spendEmpty")}
-                    </td>
-                  </tr>
-                ) : (
-                  spendPage.items.map((item) => (
-                    <SpendTableRow key={item.id} item={item} />
-                  ))
-                )}
-              </tbody>
+              {spendPage.items === null && spendPage.loading ? (
+                <CreditsTableSkeletonRows
+                  variant="spend"
+                  label={t("common.loading")}
+                  rows={4}
+                />
+              ) : (
+                <tbody className={cn(spendPage.loading && "opacity-55 transition-opacity")}>
+                  {spendPage.items === null ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="px-3 py-6 text-center"
+                      >
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void spendPage.reload()}
+                        >
+                          {t("credits.retry")}
+                        </Button>
+                      </td>
+                    </tr>
+                  ) : spendPage.items.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="px-3 py-8 text-center text-xs text-muted-foreground"
+                      >
+                        {t("credits.tx.spendEmpty")}
+                      </td>
+                    </tr>
+                  ) : (
+                    spendPage.items.map((item) => (
+                      <SpendTableRow key={item.id} item={item} />
+                    ))
+                  )}
+                </tbody>
+              )}
             </table>
           </div>
           <TablePagination

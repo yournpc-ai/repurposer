@@ -27,7 +27,6 @@ import { IconButton } from "@/components/ui/icon-button-clean"
 import { AssetChips } from "@/components/home/AssetChips"
 import { ComposerUploadButton } from "@/components/composer/ComposerUploadButton"
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
-import { ComposerSnowOverlay } from "@/components/composer/ComposerSnowOverlay"
 import { ComposerModelPicker } from "@/components/composer/ComposerModelPicker"
 import { VoiceDictationControl } from "@/components/ui/voice-recorder-clean"
 import { useComposerModels } from "@/lib/composerModels"
@@ -390,7 +389,6 @@ export function HomeComposer({
         }}
         {...dropProps}
       >
-        <ComposerSnowOverlay />
         {/* Drop affordance — the floating pill (screenshot parity): centered
             over the card, pointer-events-none so the drop always lands on
             the shell. Frosted floating layer (overlay-surface family) with

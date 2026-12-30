@@ -5,7 +5,7 @@ import { Info } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button-clean"
-import { Skeleton } from "@/components/ui/skeleton-clean"
+import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
@@ -168,15 +168,15 @@ export function CreditPackagePicker({
 
   if (loading) {
     return (
-      <div className="space-y-5" aria-label={t("common.loading")}>
+      <Loading label={t("common.loading")} className="space-y-5">
         <div className="grid grid-cols-3 gap-2.5">
-          <Skeleton height={66} />
-          <Skeleton height={66} />
-          <Skeleton height={66} />
+          <Skeleton height={66} radius={8} />
+          <Skeleton height={66} radius={8} />
+          <Skeleton height={66} radius={8} />
         </div>
-        <Skeleton height={66} />
-        <Skeleton height={44} />
-      </div>
+        <Skeleton height={66} radius={8} />
+        <Skeleton height={44} radius={8} />
+      </Loading>
     )
   }
 

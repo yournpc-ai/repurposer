@@ -575,7 +575,7 @@
   height: min(42rem, 82dvh);
   min-height: 0;
 }
-.settings-loading { display: grid; place-items: center; }
+.settings-loading { display: flex; width: 100%; align-items: stretch; }
 .account-settings .settings-shell {
   --page: var(--settings-shell);
   --panel: var(--settings-panel);

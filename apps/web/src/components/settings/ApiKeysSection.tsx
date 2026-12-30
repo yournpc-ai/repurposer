@@ -11,11 +11,12 @@ import { EmptyState } from "@/components/ui/empty-state-clean"
 import { Check, Copy, FileText, Plus, Trash2 } from "@/components/ui/icons"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select } from "@/components/ui/select-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
+import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { publicApiOrigin, rookieMcpConfig } from "@/lib/mcpConfig"
 import { apiDelete, apiGet, apiPost } from "@/lib/api"
 import { useSettingsDialog, type ApiKeysSubTab } from "./settings-dialog-context"
+import { SettingsCardRowsSkeleton, SkillPreviewSkeleton } from "./SettingsSkeletons"
 
 interface ApiKeyItem {
   mcp_project_id?: string | null
@@ -39,10 +40,13 @@ export function ApiKeysSection() {
   const [access, setAccess] = useState("account")
   const [project, setProject] = useState("new")
   const [projects, setProjects] = useState<{ id: string; title: string }[]>([])
+  const [projectsLoaded, setProjectsLoaded] = useState(false)
+  const [projectsLoading, setProjectsLoading] = useState(false)
   const projectOnly = access !== "account"
   useEffect(() => {
     if (!projectOnly || apiKeysTab !== "keys") return
     let active = true
+    if (!projectsLoaded) setProjectsLoading(true)
     void apiGet("/api/v1/projects?include_thumbnail=false").then(async (res) => {
       if (!res.ok) return
       const items = await res.json()
@@ -53,9 +57,14 @@ export function ApiKeysSection() {
           setProject((cur) => (cur === "new" ? items[0].id : cur))
         }
       }
-    }).catch(() => {})
+    }).catch(() => {}).finally(() => {
+      if (active) {
+        setProjectsLoaded(true)
+        setProjectsLoading(false)
+      }
+    })
     return () => { active = false }
-  }, [projectOnly, apiKeysTab])
+  }, [projectOnly, apiKeysTab, projectsLoaded])
   const [name, setName] = useState("")
   const [creating, setCreating] = useState(false)
   const [revokingId, setRevokingId] = useState<string | null>(null)
@@ -207,16 +216,25 @@ export function ApiKeysSection() {
                   { value: "project", label: t("apiKeys.projectAccess") },
                 ]}
               />
-              {projectOnly && <Select
-                disabled={creating}
-                label={t("apiKeys.project")}
-                value={project}
-                onChange={(value) => { setProject(value); setFreshKey(null) }}
-                options={[
-                  ...projects.map((p) => ({ value: p.id, label: p.title, description: p.id })),
-                  { value: "new", label: t("conversations.newProject") },
-                ]}
-              />}
+              {projectOnly && (
+                projectsLoading ? (
+                  <Loading label={t("common.loading")} className="space-y-1.5">
+                    <Skeleton line width={56} height={11} />
+                    <Skeleton width="100%" height={36} radius={8} />
+                  </Loading>
+                ) : (
+                  <Select
+                    disabled={creating}
+                    label={t("apiKeys.project")}
+                    value={project}
+                    onChange={(value) => { setProject(value); setFreshKey(null) }}
+                    options={[
+                      ...projects.map((p) => ({ value: p.id, label: p.title, description: p.id })),
+                      { value: "new", label: t("conversations.newProject") },
+                    ]}
+                  />
+                )
+              )}
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {projectOnly ? t("apiKeys.projectHint") : t("apiKeys.accountHint")}
               </p>
@@ -289,66 +307,71 @@ export function ApiKeysSection() {
             </div>
           )}
 
-          <div className="settings-card">
-            {status === "loading" ? (
-              <div className="flex items-center justify-center py-10">
-                <Spinner label={t("common.loading")} />
-              </div>
-            ) : status === "error" ? (
-              <div className="flex items-center justify-center py-10">
-                <Button size="sm" variant="secondary" onClick={() => void loadKeys()}>
-                  {t("credits.retry")}
-                </Button>
-              </div>
-            ) : keys.length === 0 ? (
-              <div className="px-6 py-10">
-                <EmptyState
-                  bare
-                  icon={Key01Icon}
-                  title={t("apiKeys.empty")}
-                  text={t("apiKeys.selectKeyHint")}
-                />
-              </div>
-            ) : (
-              <ul>
-                {keys.map((item) => (
-                  <li key={item.id} className="settings-row">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <b>{item.name}</b>
-                        {item.mcp_project_id && <span className="text-xs text-muted-foreground">
-                          {t("apiKeys.projectAccess")}
-                        </span>}
-                        <Badge tone="neutral" size="sm">
-                          <span className="font-mono">{item.key_prefix}…</span>
-                        </Badge>
+          {status === "loading" ? (
+            <SettingsCardRowsSkeleton
+              label={t("common.loading")}
+              rows={3}
+              hasBadge
+              rightControl="button"
+            />
+          ) : (
+            <div className="settings-card">
+              {status === "error" ? (
+                <div className="flex items-center justify-center py-10">
+                  <Button size="sm" variant="secondary" onClick={() => void loadKeys()}>
+                    {t("credits.retry")}
+                  </Button>
+                </div>
+              ) : keys.length === 0 ? (
+                <div className="px-6 py-10">
+                  <EmptyState
+                    bare
+                    icon={Key01Icon}
+                    title={t("apiKeys.empty")}
+                    text={t("apiKeys.selectKeyHint")}
+                  />
+                </div>
+              ) : (
+                <ul>
+                  {keys.map((item) => (
+                    <li key={item.id} className="settings-row">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <b>{item.name}</b>
+                          {item.mcp_project_id && <span className="text-xs text-muted-foreground">
+                            {t("apiKeys.projectAccess")}
+                          </span>}
+                          <Badge tone="neutral" size="sm">
+                            <span className="font-mono">{item.key_prefix}…</span>
+                          </Badge>
+                        </div>
+                        <small>
+                          {t("apiKeys.createdAt", {
+                            date: new Date(item.created_at).toLocaleDateString(i18n.language),
+                          })}
+                          {" · "}
+                          {item.last_used_at
+                            ? t("apiKeys.lastUsed", {
+                                date: new Date(item.last_used_at).toLocaleString(i18n.language),
+                              })
+                            : t("apiKeys.neverUsed")}
+                        </small>
                       </div>
-                      <small>
-                        {t("apiKeys.createdAt", {
-                          date: new Date(item.created_at).toLocaleDateString(i18n.language),
-                        })}
-                        {" · "}
-                        {item.last_used_at
-                          ? t("apiKeys.lastUsed", {
-                              date: new Date(item.last_used_at).toLocaleString(i18n.language),
-                            })
-                          : t("apiKeys.neverUsed")}
-                      </small>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      icon={<Trash2 className="size-3.5" />}
-                      disabled={revokingId !== null}
-                      onClick={() => void handleRevoke(item.id)}
-                    >
-                      {revokingId === item.id ? t("apiKeys.revoking") : t("apiKeys.revoke")}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        icon={<Trash2 className="size-3.5" />}
+                        disabled={revokingId !== null}
+                        onClick={() => void handleRevoke(item.id)}
+                      >
+                        {revokingId === item.id ? t("apiKeys.revoking") : t("apiKeys.revoke")}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="settings-card">
@@ -382,7 +405,7 @@ export function ApiKeysSection() {
             {skillVisible && (
               <div className="rounded-md bg-muted p-3">
                 {skillLoading ? (
-                  <Spinner label={t("common.loading")} />
+                  <SkillPreviewSkeleton label={t("common.loading")} />
                 ) : (
                   <pre className="max-h-60 overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
                     {skillContent ?? ""}
