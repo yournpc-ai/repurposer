@@ -349,7 +349,7 @@ export function RhythmXRayStrip({
   sceneThumbs,
   stripFrames,
   hoverThumb = null,
-  onHoverSecondsChange,
+  onHoverSecondsChange: _onHoverSecondsChange,
   isPortrait = false,
   selectedRange,
   onSelectedRangeChange,
@@ -391,7 +391,6 @@ export function RhythmXRayStrip({
     snapped: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx" } | null
   } | null>(null)
   const lastHoveredSceneRef = useRef<SemanticTimelineData["scenes"][number] | null>(null)
-  const lastParentBucketRef = useRef<number | null>(null)
 
   useEffect(() => {
     return () => {
@@ -637,6 +636,12 @@ export function RhythmXRayStrip({
     () => sampleMomentTelemetry(data, inspectSeconds),
     [data, inspectSeconds],
   )
+  // Keep MIX PPM meters anchored to actual playhead (`currentSeconds`) so Arc hover
+  // never triggers cascading `setPeakHold` renders or 84-LED re-diffs.
+  const playheadTelemetry = useMemo(
+    () => sampleMomentTelemetry(data, currentSeconds),
+    [data, currentSeconds],
+  )
   const hoveredScene = telemetry.activeScene
   if (hoverSeconds !== null && hoveredScene) {
     lastHoveredSceneRef.current = hoveredScene
@@ -672,17 +677,6 @@ export function RhythmXRayStrip({
     return map
   }, [data.scenes, duration, isPortrait, railWidth, stripFrames])
 
-  const notifyParentHover = useCallback(
-    (next: number | null) => {
-      if (!onHoverSecondsChange) return
-      const bucket = next === null ? null : Math.round(next * 4) / 4
-      if (bucket === lastParentBucketRef.current) return
-      lastParentBucketRef.current = bucket
-      onHoverSecondsChange(bucket)
-    },
-    [onHoverSecondsChange],
-  )
-
   const commitHover = useCallback(
     (
       next: number | null,
@@ -691,13 +685,12 @@ export function RhythmXRayStrip({
     ) => {
       setHoverSeconds(next)
       setSnappedTarget(next === null ? null : snapped)
-      notifyParentHover(next)
       if (next !== null && clientX !== undefined && stripRef.current) {
         const rect = stripRef.current.getBoundingClientRect()
         setHoverX(clientX - rect.left)
       }
     },
-    [notifyParentHover],
+    [],
   )
 
   const updateHover = useCallback(
@@ -861,13 +854,13 @@ export function RhythmXRayStrip({
 
   const useLiveBuses = Boolean(liveAudioLevels?.separated && playing)
   const liveVoiceLevel = clamp(
-    useLiveBuses ? liveAudioLevels!.voice.rms : telemetry.voice,
+    useLiveBuses ? liveAudioLevels!.voice.rms : playheadTelemetry.voice,
     0,
     1,
   )
-  const liveMusicLevel = telemetry.inVacuum
+  const liveMusicLevel = playheadTelemetry.inVacuum
     ? 0
-    : clamp(useLiveBuses ? liveAudioLevels!.music.rms : telemetry.music, 0, 1)
+    : clamp(useLiveBuses ? liveAudioLevels!.music.rms : playheadTelemetry.music, 0, 1)
   const liveSfxLevel = clamp(
     useLiveBuses
       ? Math.max(
@@ -875,7 +868,7 @@ export function RhythmXRayStrip({
           liveAudioLevels!.foley.rms,
           liveAudioLevels!.sfx.transient ?? 0,
         )
-      : telemetry.sfx,
+      : playheadTelemetry.sfx,
     0,
     1,
   )
@@ -955,8 +948,8 @@ export function RhythmXRayStrip({
     if (typeof vMix?.gainDb === "number") {
       voiceDetails.push(t("workbench.timeline.mixGain", { db: formatDb(vMix.gainDb) }))
     }
-    if (telemetry.voicePaceWps !== null) {
-      voiceDetails.push(t("workbench.timeline.mixPace", { wps: telemetry.voicePaceWps.toFixed(1) }))
+    if (playheadTelemetry.voicePaceWps !== null) {
+      voiceDetails.push(t("workbench.timeline.mixPace", { wps: playheadTelemetry.voicePaceWps.toFixed(1) }))
     }
     voiceDetails.push(t("workbench.timeline.mixLevel", { pct: Math.round(liveVoiceLevel * 100) }))
 
@@ -985,11 +978,11 @@ export function RhythmXRayStrip({
       musicParams.push(t("workbench.timeline.mixDuck", { mode: mMix.duckMode }))
     }
     if (musicParams.length > 0) musicDetails.push(musicParams.join(" · "))
-    if (telemetry.inVacuum) {
+    if (playheadTelemetry.inVacuum) {
       musicDetails.push(t("workbench.timeline.mixVacuumActive"))
-    } else if (telemetry.stems) {
+    } else if (playheadTelemetry.stems) {
       musicDetails.push(
-        `${t("workbench.timeline.stemDrums")} ${Math.round(telemetry.stems.drums * 100)}% · ${t("workbench.timeline.stemBass")} ${Math.round(telemetry.stems.bass * 100)}% · ${t("workbench.timeline.stemMelodic")} ${Math.round(telemetry.stems.melodic * 100)}%`,
+        `${t("workbench.timeline.stemDrums")} ${Math.round(playheadTelemetry.stems.drums * 100)}% · ${t("workbench.timeline.stemBass")} ${Math.round(playheadTelemetry.stems.bass * 100)}% · ${t("workbench.timeline.stemMelodic")} ${Math.round(playheadTelemetry.stems.melodic * 100)}%`,
       )
     }
     musicDetails.push(t("workbench.timeline.mixLevel", { pct: Math.round(liveMusicLevel * 100) }))
@@ -997,9 +990,9 @@ export function RhythmXRayStrip({
     // SFX diagnostics (nearest real hit + gain/pitch/tone)
     const sfxDetails: string[] = []
     const sMix = data.audioMix.sfx
-    if (telemetry.nearbySfx) {
+    if (playheadTelemetry.nearbySfx) {
       sfxDetails.push(
-        `${formatClockSeconds(telemetry.nearbySfx.start)} · ${telemetry.nearbySfx.label || t("workbench.timeline.sfxHitFallback")}`,
+        `${formatClockSeconds(playheadTelemetry.nearbySfx.start)} · ${playheadTelemetry.nearbySfx.label || t("workbench.timeline.sfxHitFallback")}`,
       )
     } else {
       sfxDetails.push(t("workbench.timeline.mixNoSfx"))
@@ -1032,7 +1025,7 @@ export function RhythmXRayStrip({
         label: t("workbench.timeline.trackMusic"),
         level: liveMusicLevel,
         isWarm: true,
-        vacuum: telemetry.inVacuum,
+        vacuum: playheadTelemetry.inVacuum,
         details: musicDetails,
         summaryForMention: musicDetails.join("; "),
       },
@@ -1054,10 +1047,10 @@ export function RhythmXRayStrip({
     liveSfxLevel,
     liveVoiceLevel,
     t,
-    telemetry.inVacuum,
-    telemetry.nearbySfx,
-    telemetry.stems,
-    telemetry.voicePaceWps,
+    playheadTelemetry.inVacuum,
+    playheadTelemetry.nearbySfx,
+    playheadTelemetry.stems,
+    playheadTelemetry.voicePaceWps,
   ])
 
   const horizonCurveSvgs = useMemo(
@@ -1251,6 +1244,210 @@ export function RhythmXRayStrip({
     [data.scenes, duration, railWidth, sceneThumbs, tiledFramesByScene, t, commitRangeWithSnippet, onPause, onSeek, onOpenAnnotation],
   )
 
+  const audioMixDock = useMemo(
+    () => (
+      <aside
+        aria-label={t("workbench.timeline.mixDockTitle")}
+        data-slot="audio-mix-dock"
+        className="hidden w-[126px] shrink-0 flex-col border-l border-subtle pl-2.5 select-none sm:flex"
+      >
+        <div className="flex h-4.5 shrink-0 items-start justify-center gap-1.5 border-b border-subtle pl-[22px] pt-[1px]">
+          <span className="wb-meta-num leading-none text-muted-foreground opacity-65">
+            {t("workbench.timeline.mixDockTitle")}
+          </span>
+          {playheadTelemetry.inVacuum ? (
+            <span className="wb-micro-badge leading-none text-warning">
+              {t("workbench.timeline.vacuumBadge")}
+            </span>
+          ) : null}
+        </div>
+        <div className="relative mt-1.5 flex min-h-0 flex-1 items-stretch gap-1">
+          {/* Calibrated dB reference scale gutter (0 / -6 / -18 / -36 dB) pixel-aligned with LED bars */}
+          <div
+            aria-hidden="true"
+            className="relative mb-[17px] w-[18px] shrink-0 text-right font-mono text-[8.5px] leading-none tabular-nums text-muted-foreground opacity-45"
+          >
+            <span className="absolute top-0 right-0">0</span>
+            <span className="absolute top-[25%] right-0 -translate-y-1/2">-6</span>
+            <span className="absolute top-[62%] right-0 -translate-y-1/2">-18</span>
+            <span className="absolute right-0 bottom-0">-36</span>
+          </div>
+
+          <div className="relative grid min-h-0 flex-1 grid-cols-3 gap-1.5">
+            {/* Whisper-subtle -6 dB studio headroom reference hairline aligned pixel-exact with -6 tick */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 bottom-[17px] z-10"
+            >
+              <span
+                style={{ top: "25%" }}
+                className="absolute inset-x-0 h-px bg-foreground opacity-[0.09]"
+              />
+            </div>
+            {mixChannels.map((ch) => {
+              const heightPct = ch.vacuum ? 0 : Math.round(clamp(ch.level, 0, 1) * 100)
+              const peakPct = ch.vacuum ? 0 : Math.round(clamp(peakHold[ch.id], 0, 1) * 100)
+              const litCount =
+                heightPct > 0
+                  ? Math.max(1, Math.round((heightPct / 100) * MIX_LED_SEGMENTS))
+                  : 0
+              const peakIdx =
+                peakPct > 0
+                  ? Math.min(
+                      MIX_LED_SEGMENTS - 1,
+                      Math.max(0, Math.round((peakPct / 100) * MIX_LED_SEGMENTS) - 1),
+                    )
+                  : -1
+              const busLiveBins = useLiveBuses
+                ? ch.id === "voice"
+                  ? liveAudioLevels?.voice.bins
+                  : ch.id === "music"
+                    ? liveAudioLevels?.music.bins
+                    : liveAudioLevels?.sfx.bins
+                : undefined
+              const spectralBins = resolveSpectralBins(ch.id, ch.level, busLiveBins, {
+                inVacuum: ch.vacuum,
+                tone:
+                  ch.id === "music"
+                    ? data.audioMix.music?.tone
+                    : ch.id === "voice"
+                      ? data.audioMix.voice?.tone
+                      : data.audioMix.sfx?.tone,
+                stems: ch.id === "music" ? playheadTelemetry.stems : null,
+              })
+              const voiceRefBins =
+                ch.id === "music"
+                  ? resolveSpectralBins(
+                      "voice",
+                      liveVoiceLevel,
+                      useLiveBuses ? liveAudioLevels?.voice.bins : undefined,
+                      { inVacuum: playheadTelemetry.inVacuum },
+                    )
+                  : null
+              const tipContent = (
+                <div className="space-y-1 text-left">
+                  <div className="font-semibold">
+                    {ch.label} · {formatClockSeconds(currentSeconds)}
+                  </div>
+                  {ch.details.map((line, idx) => (
+                    <div key={idx} className="font-normal opacity-80">
+                      {line}
+                    </div>
+                  ))}
+                  <MiniSpectralProfile
+                    bins={spectralBins}
+                    voiceRefBins={voiceRefBins}
+                    lowLabel={t("workbench.timeline.spectralLow")}
+                    vocalLabel={t("workbench.timeline.spectralVocal")}
+                    highLabel={t("workbench.timeline.spectralHigh")}
+                  />
+                  <div className="pt-0.5 font-medium opacity-95">
+                    {t("workbench.timeline.mixClickHint", { channel: ch.label })}
+                  </div>
+                </div>
+              )
+              return (
+                <Tooltip key={ch.id} content={tipContent} side="left" delay={140}>
+                  <button
+                    type="button"
+                    data-slot="mix-meter-column"
+                    data-channel={ch.id}
+                    aria-label={`${ch.label} ${heightPct}%`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onPause()
+                      onOpenAnnotation(
+                        {
+                          kind: "audio_channel",
+                          channel: ch.id,
+                          atSeconds: currentSeconds,
+                          displayLabel: ch.label,
+                          settingsSummary: ch.summaryForMention,
+                        },
+                        rectFromElement(e.currentTarget),
+                        null,
+                      )
+                    }}
+                    className="group flex min-h-0 flex-col items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring rounded-xs"
+                  >
+                    <div
+                      className={cn(
+                        "relative flex w-3.5 min-h-0 flex-1 flex-col-reverse justify-between gap-[1.5px] rounded-[3px] px-[1px] py-[1.5px] transition-opacity",
+                        ch.vacuum ? "overflow-hidden border border-dashed border-strong" : "",
+                      )}
+                    >
+                      {ch.vacuum ? (
+                        <span
+                          aria-hidden="true"
+                          className="wb-vacuum-hatch pointer-events-none absolute inset-0 opacity-85"
+                        />
+                      ) : (
+                        Array.from({ length: MIX_LED_SEGMENTS }).map((_, segIdx) => {
+                          const u = segIdx / (MIX_LED_SEGMENTS - 1)
+                          const isLit = segIdx < litCount
+                          const isTopLit = isLit && segIdx === litCount - 1 && litCount >= 2
+                          const isPeakHold = !isLit && peakIdx >= 2 && segIdx === peakIdx
+                          const ledColor = mixLedOklch(ch.id, u)
+                          const litStyle: CSSProperties | undefined = isLit
+                            ? {
+                                backgroundColor: ledColor.fill,
+                                opacity: 1,
+                                boxShadow: isTopLit ? `0 0 6px ${ledColor.glow}` : undefined,
+                              }
+                            : isPeakHold
+                              ? {
+                                  backgroundColor: ledColor.fill,
+                                  opacity: 0.96,
+                                  boxShadow: `0 0 5px ${ledColor.glow}`,
+                                }
+                              : undefined
+                          return (
+                            <span
+                              key={segIdx}
+                              aria-hidden="true"
+                              data-lit={
+                                isPeakHold
+                                  ? "peak"
+                                  : !isLit
+                                    ? undefined
+                                    : isTopLit
+                                      ? "peak"
+                                      : ch.id
+                              }
+                              style={litStyle}
+                              className="wb-mix-led-slot block min-h-[1.5px] w-full flex-1 rounded-[1px]"
+                            />
+                          )
+                        })
+                      )}
+                    </div>
+                    <span className="wb-micro-badge whitespace-nowrap text-[9.5px] leading-none tracking-tight text-muted-foreground transition-colors group-hover:text-foreground">
+                      {ch.label}
+                    </span>
+                  </button>
+                </Tooltip>
+              )
+            })}
+          </div>
+        </div>
+      </aside>
+    ),
+    [
+      t,
+      playheadTelemetry.inVacuum,
+      playheadTelemetry.stems,
+      mixChannels,
+      peakHold,
+      useLiveBuses,
+      liveAudioLevels,
+      data.audioMix,
+      liveVoiceLevel,
+      currentSeconds,
+      onPause,
+      onOpenAnnotation,
+    ],
+  )
+
   return (
     <section
       ref={stripRef}
@@ -1368,6 +1565,14 @@ export function RhythmXRayStrip({
               className="hidden min-w-0 flex-1 items-center justify-between gap-3 overflow-hidden sm:flex"
             >
               <div className="flex min-w-0 items-center gap-1.5">
+                {hoverSeconds !== null && hoveredScene ? (
+                  <span
+                    data-slot="hover-act-badge"
+                    className="wb-micro-badge shrink-0 rounded-xs border border-subtle bg-card px-1.5 py-0.5 tabular-nums text-foreground"
+                  >
+                    {`Act ${String(hoveredScene.number).padStart(2, "0")}`}
+                  </span>
+                ) : null}
                 {duration > 0 && (upperCurve.length >= 2 || telemetry.inVacuum) ? (
                   <span
                     data-slot="live-tension-readout"
@@ -2053,193 +2258,8 @@ export function RhythmXRayStrip({
             ) : null}
           </div>
 
-          {/* ── RIGHT-HAND 3-COLUMN MASTERING PPM AUDIO MIX DOCK (VOX / BGM / SFX · 28-SEG GRADIENT + PEAK HOLD) ── */}
-          <aside
-            aria-label={t("workbench.timeline.mixDockTitle")}
-            data-slot="audio-mix-dock"
-            className="hidden w-[126px] shrink-0 flex-col border-l border-subtle pl-2.5 select-none sm:flex"
-          >
-            <div className="flex h-4.5 shrink-0 items-start justify-center gap-1.5 border-b border-subtle pl-[22px] pt-[1px]">
-              <span className="wb-meta-num leading-none text-muted-foreground opacity-65">
-                {t("workbench.timeline.mixDockTitle")}
-              </span>
-              {telemetry.inVacuum ? (
-                <span className="wb-micro-badge leading-none text-warning">
-                  {t("workbench.timeline.vacuumBadge")}
-                </span>
-              ) : null}
-            </div>
-            <div className="relative mt-1.5 flex min-h-0 flex-1 items-stretch gap-1">
-              {/* Calibrated dB reference scale gutter (0 / -6 / -18 / -36 dB) pixel-aligned with LED bars */}
-              <div
-                aria-hidden="true"
-                className="relative mb-[17px] w-[18px] shrink-0 text-right font-mono text-[8.5px] leading-none tabular-nums text-muted-foreground opacity-45"
-              >
-                <span className="absolute top-0 right-0">0</span>
-                <span className="absolute top-[25%] right-0 -translate-y-1/2">-6</span>
-                <span className="absolute top-[62%] right-0 -translate-y-1/2">-18</span>
-                <span className="absolute right-0 bottom-0">-36</span>
-              </div>
-
-              <div className="relative grid min-h-0 flex-1 grid-cols-3 gap-1.5">
-                {/* Whisper-subtle -6 dB studio headroom reference hairline aligned pixel-exact with -6 tick */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 bottom-[17px] z-10"
-                >
-                  <span
-                    style={{ top: "25%" }}
-                    className="absolute inset-x-0 h-px bg-foreground opacity-[0.09]"
-                  />
-                </div>
-                {mixChannels.map((ch) => {
-                  const heightPct = ch.vacuum ? 0 : Math.round(clamp(ch.level, 0, 1) * 100)
-                  const peakPct = ch.vacuum ? 0 : Math.round(clamp(peakHold[ch.id], 0, 1) * 100)
-                  const litCount =
-                    heightPct > 0
-                      ? Math.max(1, Math.round((heightPct / 100) * MIX_LED_SEGMENTS))
-                      : 0
-                  const peakIdx =
-                    peakPct > 0
-                      ? Math.min(
-                          MIX_LED_SEGMENTS - 1,
-                          Math.max(0, Math.round((peakPct / 100) * MIX_LED_SEGMENTS) - 1),
-                        )
-                      : -1
-                  const busLiveBins = useLiveBuses
-                    ? ch.id === "voice"
-                      ? liveAudioLevels?.voice.bins
-                      : ch.id === "music"
-                        ? liveAudioLevels?.music.bins
-                        : liveAudioLevels?.sfx.bins
-                    : undefined
-                  const spectralBins = resolveSpectralBins(ch.id, ch.level, busLiveBins, {
-                    inVacuum: ch.vacuum,
-                    tone:
-                      ch.id === "music"
-                        ? data.audioMix.music?.tone
-                        : ch.id === "voice"
-                          ? data.audioMix.voice?.tone
-                          : data.audioMix.sfx?.tone,
-                    stems: ch.id === "music" ? telemetry.stems : null,
-                  })
-                  const voiceRefBins =
-                    ch.id === "music"
-                      ? resolveSpectralBins(
-                          "voice",
-                          liveVoiceLevel,
-                          useLiveBuses ? liveAudioLevels?.voice.bins : undefined,
-                          { inVacuum: telemetry.inVacuum },
-                        )
-                      : null
-                  const tipContent = (
-                    <div className="space-y-1 text-left">
-                      <div className="font-semibold">
-                        {ch.label} · {formatClockSeconds(inspectSeconds)}
-                      </div>
-                      {ch.details.map((line, idx) => (
-                        <div key={idx} className="font-normal opacity-80">
-                          {line}
-                        </div>
-                      ))}
-                      <MiniSpectralProfile
-                        bins={spectralBins}
-                        voiceRefBins={voiceRefBins}
-                        lowLabel={t("workbench.timeline.spectralLow")}
-                        vocalLabel={t("workbench.timeline.spectralVocal")}
-                        highLabel={t("workbench.timeline.spectralHigh")}
-                      />
-                      <div className="pt-0.5 font-medium opacity-95">
-                        {t("workbench.timeline.mixClickHint", { channel: ch.label })}
-                      </div>
-                    </div>
-                  )
-                  return (
-                    <Tooltip key={ch.id} content={tipContent} side="left" delay={140}>
-                      <button
-                        type="button"
-                        data-slot="mix-meter-column"
-                        data-channel={ch.id}
-                        aria-label={`${ch.label} ${heightPct}%`}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onPause()
-                          onOpenAnnotation(
-                            {
-                              kind: "audio_channel",
-                              channel: ch.id,
-                              atSeconds: inspectSeconds,
-                              displayLabel: ch.label,
-                              settingsSummary: ch.summaryForMention,
-                            },
-                            rectFromElement(e.currentTarget),
-                            null,
-                          )
-                        }}
-                        className="group flex min-h-0 flex-col items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring rounded-xs"
-                      >
-                        <div
-                          className={cn(
-                            "relative flex w-3.5 min-h-0 flex-1 flex-col-reverse justify-between gap-[1.5px] rounded-[3px] px-[1px] py-[1.5px] transition-opacity",
-                            ch.vacuum ? "overflow-hidden border border-dashed border-strong" : "",
-                          )}
-                        >
-                          {ch.vacuum ? (
-                            <span
-                              aria-hidden="true"
-                              className="wb-vacuum-hatch pointer-events-none absolute inset-0 opacity-85"
-                            />
-                          ) : (
-                            Array.from({ length: MIX_LED_SEGMENTS }).map((_, segIdx) => {
-                              const u = segIdx / (MIX_LED_SEGMENTS - 1)
-                              const isLit = segIdx < litCount
-                              const isTopLit = isLit && segIdx === litCount - 1 && litCount >= 2
-                              const isPeakHold =
-                                !isLit && peakIdx >= 2 && segIdx === peakIdx
-                              const ledColor = mixLedOklch(ch.id, u)
-                              const litStyle: CSSProperties | undefined = isLit
-                                ? {
-                                    backgroundColor: ledColor.fill,
-                                    opacity: 1,
-                                    boxShadow: isTopLit ? `0 0 6px ${ledColor.glow}` : undefined,
-                                  }
-                                : isPeakHold
-                                  ? {
-                                      backgroundColor: ledColor.fill,
-                                      opacity: 0.96,
-                                      boxShadow: `0 0 5px ${ledColor.glow}`,
-                                    }
-                                  : undefined
-                              return (
-                                <span
-                                  key={segIdx}
-                                  aria-hidden="true"
-                                  data-lit={
-                                    isPeakHold
-                                      ? "peak"
-                                      : !isLit
-                                        ? undefined
-                                        : isTopLit
-                                          ? "peak"
-                                          : ch.id
-                                  }
-                                  style={litStyle}
-                                  className="wb-mix-led-slot block min-h-[1.5px] w-full flex-1 rounded-[1px]"
-                                />
-                              )
-                            })
-                          )}
-                        </div>
-                        <span className="wb-micro-badge whitespace-nowrap text-[9.5px] leading-none tracking-tight text-muted-foreground transition-colors group-hover:text-foreground">
-                          {ch.label}
-                        </span>
-                      </button>
-                    </Tooltip>
-                  )
-                })}
-              </div>
-            </div>
-          </aside>
+          {/* ── RIGHT-HAND 3-COLUMN MASTERING PPM AUDIO MIX DOCK (playhead-locked & memoized; never re-diffs on Arc hover) ── */}
+          {audioMixDock}
         </div>
       )}
     </section>

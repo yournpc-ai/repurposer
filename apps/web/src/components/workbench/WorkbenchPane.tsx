@@ -1166,7 +1166,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     useState<TimelineSelectedRange | null>(null)
   const [hoveredScriptSpan, setHoveredScriptSpan] =
     useState<{ start: number; end: number } | null>(null)
-  const [hoveredHorizonSeconds, setHoveredHorizonSeconds] = useState<number | null>(null)
   const [visualBeatsOpen, setVisualBeatsOpen] = useState(true)
   const [pendingTimelineNote, setPendingTimelineNote] =
     useState<TimelinePendingAnnotation | null>(null)
@@ -1190,7 +1189,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
     setUserScriptWidth(null)
     setSelectedTimelineRange(null)
     setHoveredScriptSpan(null)
-    setHoveredHorizonSeconds(null)
     setVisualBeatsOpen(true)
     setPendingTimelineNote(null)
     setPreviewingRange(false)
@@ -2086,7 +2084,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                     loading={storyboardLoading && !activeStoryboard}
                     currentSeconds={currentTime}
                     playing={isPlaying}
-                    inspectSecondsOverride={hoveredHorizonSeconds}
                     stripFrames={filmstrip.stripFrames}
                     selectedRange={selectedTimelineRange}
                     onSelectedRangeChange={setSelectedTimelineRange}
@@ -2102,7 +2099,7 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                 ) : (
                   <VisualBeatSheetPanel
                     data={semanticTimeline}
-                    inspectSeconds={hoveredHorizonSeconds ?? currentTime}
+                    inspectSeconds={currentTime}
                     currentSeconds={currentTime}
                     stripFrames={filmstrip.stripFrames}
                     onSeek={timelineSeek}
@@ -2148,12 +2145,6 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                   sceneThumbs={filmstrip.sceneThumbs}
                   stripFrames={filmstrip.stripFrames}
                   hoverThumb={filmstrip.hoverThumb}
-                  onHoverSecondsChange={(sec) => {
-                    setHoveredHorizonSeconds(sec)
-                    if (filmstrip.stripFrames.length === 0) {
-                      filmstrip.requestHoverFrame(sec)
-                    }
-                  }}
                   isPortrait={isPortrait}
                   selectedRange={selectedTimelineRange}
                   onSelectedRangeChange={setSelectedTimelineRange}
