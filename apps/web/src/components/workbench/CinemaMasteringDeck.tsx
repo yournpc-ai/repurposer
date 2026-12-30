@@ -349,7 +349,7 @@ export function RhythmXRayStrip({
   sceneThumbs,
   stripFrames,
   hoverThumb = null,
-  onHoverSecondsChange: _onHoverSecondsChange,
+  onHoverSecondsChange,
   isPortrait = false,
   selectedRange,
   onSelectedRangeChange,
@@ -391,6 +391,7 @@ export function RhythmXRayStrip({
     snapped: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx" } | null
   } | null>(null)
   const lastHoveredSceneRef = useRef<SemanticTimelineData["scenes"][number] | null>(null)
+  const lastNotifiedSceneIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     return () => {
@@ -636,12 +637,6 @@ export function RhythmXRayStrip({
     () => sampleMomentTelemetry(data, inspectSeconds),
     [data, inspectSeconds],
   )
-  // Keep MIX PPM meters anchored to actual playhead (`currentSeconds`) so Arc hover
-  // never triggers cascading `setPeakHold` renders or 84-LED re-diffs.
-  const playheadTelemetry = useMemo(
-    () => sampleMomentTelemetry(data, currentSeconds),
-    [data, currentSeconds],
-  )
   const hoveredScene = telemetry.activeScene
   if (hoverSeconds !== null && hoveredScene) {
     lastHoveredSceneRef.current = hoveredScene
@@ -685,12 +680,32 @@ export function RhythmXRayStrip({
     ) => {
       setHoverSeconds(next)
       setSnappedTarget(next === null ? null : snapped)
+      if (onHoverSecondsChange) {
+        if (next === null) {
+          if (lastNotifiedSceneIdRef.current !== null) {
+            lastNotifiedSceneIdRef.current = null
+            onHoverSecondsChange(null)
+          }
+        } else {
+          // Only notify WorkbenchPane when crossing into a different Act (zero parent re-renders inside the same Act)
+          const nextScene =
+            data.scenes.find((s) => next >= s.start && next <= s.end) ??
+            data.scenes.find((s) => next < s.start) ??
+            data.scenes[data.scenes.length - 1] ??
+            null
+          const nextSceneId = nextScene?.sceneId ?? "__none__"
+          if (nextSceneId !== lastNotifiedSceneIdRef.current) {
+            lastNotifiedSceneIdRef.current = nextSceneId
+            onHoverSecondsChange(nextScene ? Math.min(nextScene.end, nextScene.start + 0.05) : next)
+          }
+        }
+      }
       if (next !== null && clientX !== undefined && stripRef.current) {
         const rect = stripRef.current.getBoundingClientRect()
         setHoverX(clientX - rect.left)
       }
     },
-    [],
+    [data.scenes, onHoverSecondsChange],
   )
 
   const updateHover = useCallback(
@@ -854,13 +869,13 @@ export function RhythmXRayStrip({
 
   const useLiveBuses = Boolean(liveAudioLevels?.separated && playing)
   const liveVoiceLevel = clamp(
-    useLiveBuses ? liveAudioLevels!.voice.rms : playheadTelemetry.voice,
+    useLiveBuses ? liveAudioLevels!.voice.rms : telemetry.voice,
     0,
     1,
   )
-  const liveMusicLevel = playheadTelemetry.inVacuum
+  const liveMusicLevel = telemetry.inVacuum
     ? 0
-    : clamp(useLiveBuses ? liveAudioLevels!.music.rms : playheadTelemetry.music, 0, 1)
+    : clamp(useLiveBuses ? liveAudioLevels!.music.rms : telemetry.music, 0, 1)
   const liveSfxLevel = clamp(
     useLiveBuses
       ? Math.max(
@@ -868,12 +883,14 @@ export function RhythmXRayStrip({
           liveAudioLevels!.foley.rms,
           liveAudioLevels!.sfx.transient ?? 0,
         )
-      : playheadTelemetry.sfx,
+      : telemetry.sfx,
     0,
     1,
   )
 
-  // Broadcast PPM peak-hold indicator (tracks transient peaks cleanly during playback, instant when scrubbing)
+  // Broadcast PPM peak-hold indicator:
+  // - While playing: tracks decaying transient peak via rAF state.
+  // - While paused/hovering: derived synchronously from current levels (ZERO useEffect setState double-render!).
   const peakStateRef = useRef<{
     voice: { val: number; holdUntil: number }
     music: { val: number; holdUntil: number }
@@ -890,19 +907,19 @@ export function RhythmXRayStrip({
   })
   const liveLevelsRef = useRef({ voice: 0, music: 0, sfx: 0 })
   liveLevelsRef.current = { voice: liveVoiceLevel, music: liveMusicLevel, sfx: liveSfxLevel }
+  const effectivePeakHold = playing
+    ? peakHold
+    : { voice: liveVoiceLevel, music: liveMusicLevel, sfx: liveSfxLevel }
 
   useEffect(() => {
-    if (playing) return
-    peakStateRef.current = {
-      voice: { val: liveVoiceLevel, holdUntil: 0 },
-      music: { val: liveMusicLevel, holdUntil: 0 },
-      sfx: { val: liveSfxLevel, holdUntil: 0 },
+    if (!playing) {
+      peakStateRef.current = {
+        voice: { val: liveLevelsRef.current.voice, holdUntil: 0 },
+        music: { val: liveLevelsRef.current.music, holdUntil: 0 },
+        sfx: { val: liveLevelsRef.current.sfx, holdUntil: 0 },
+      }
+      return
     }
-    setPeakHold({ voice: liveVoiceLevel, music: liveMusicLevel, sfx: liveSfxLevel })
-  }, [playing, liveVoiceLevel, liveMusicLevel, liveSfxLevel])
-
-  useEffect(() => {
-    if (!playing) return
     let rafId = 0
     let lastTs = performance.now()
     const tick = (now: number) => {
@@ -948,8 +965,8 @@ export function RhythmXRayStrip({
     if (typeof vMix?.gainDb === "number") {
       voiceDetails.push(t("workbench.timeline.mixGain", { db: formatDb(vMix.gainDb) }))
     }
-    if (playheadTelemetry.voicePaceWps !== null) {
-      voiceDetails.push(t("workbench.timeline.mixPace", { wps: playheadTelemetry.voicePaceWps.toFixed(1) }))
+    if (telemetry.voicePaceWps !== null) {
+      voiceDetails.push(t("workbench.timeline.mixPace", { wps: telemetry.voicePaceWps.toFixed(1) }))
     }
     voiceDetails.push(t("workbench.timeline.mixLevel", { pct: Math.round(liveVoiceLevel * 100) }))
 
@@ -978,11 +995,11 @@ export function RhythmXRayStrip({
       musicParams.push(t("workbench.timeline.mixDuck", { mode: mMix.duckMode }))
     }
     if (musicParams.length > 0) musicDetails.push(musicParams.join(" · "))
-    if (playheadTelemetry.inVacuum) {
+    if (telemetry.inVacuum) {
       musicDetails.push(t("workbench.timeline.mixVacuumActive"))
-    } else if (playheadTelemetry.stems) {
+    } else if (telemetry.stems) {
       musicDetails.push(
-        `${t("workbench.timeline.stemDrums")} ${Math.round(playheadTelemetry.stems.drums * 100)}% · ${t("workbench.timeline.stemBass")} ${Math.round(playheadTelemetry.stems.bass * 100)}% · ${t("workbench.timeline.stemMelodic")} ${Math.round(playheadTelemetry.stems.melodic * 100)}%`,
+        `${t("workbench.timeline.stemDrums")} ${Math.round(telemetry.stems.drums * 100)}% · ${t("workbench.timeline.stemBass")} ${Math.round(telemetry.stems.bass * 100)}% · ${t("workbench.timeline.stemMelodic")} ${Math.round(telemetry.stems.melodic * 100)}%`,
       )
     }
     musicDetails.push(t("workbench.timeline.mixLevel", { pct: Math.round(liveMusicLevel * 100) }))
@@ -990,9 +1007,9 @@ export function RhythmXRayStrip({
     // SFX diagnostics (nearest real hit + gain/pitch/tone)
     const sfxDetails: string[] = []
     const sMix = data.audioMix.sfx
-    if (playheadTelemetry.nearbySfx) {
+    if (telemetry.nearbySfx) {
       sfxDetails.push(
-        `${formatClockSeconds(playheadTelemetry.nearbySfx.start)} · ${playheadTelemetry.nearbySfx.label || t("workbench.timeline.sfxHitFallback")}`,
+        `${formatClockSeconds(telemetry.nearbySfx.start)} · ${telemetry.nearbySfx.label || t("workbench.timeline.sfxHitFallback")}`,
       )
     } else {
       sfxDetails.push(t("workbench.timeline.mixNoSfx"))
@@ -1025,7 +1042,7 @@ export function RhythmXRayStrip({
         label: t("workbench.timeline.trackMusic"),
         level: liveMusicLevel,
         isWarm: true,
-        vacuum: playheadTelemetry.inVacuum,
+        vacuum: telemetry.inVacuum,
         details: musicDetails,
         summaryForMention: musicDetails.join("; "),
       },
@@ -1047,10 +1064,10 @@ export function RhythmXRayStrip({
     liveSfxLevel,
     liveVoiceLevel,
     t,
-    playheadTelemetry.inVacuum,
-    playheadTelemetry.nearbySfx,
-    playheadTelemetry.stems,
-    playheadTelemetry.voicePaceWps,
+    telemetry.inVacuum,
+    telemetry.nearbySfx,
+    telemetry.stems,
+    telemetry.voicePaceWps,
   ])
 
   const horizonCurveSvgs = useMemo(
@@ -1255,7 +1272,7 @@ export function RhythmXRayStrip({
           <span className="wb-meta-num leading-none text-muted-foreground opacity-65">
             {t("workbench.timeline.mixDockTitle")}
           </span>
-          {playheadTelemetry.inVacuum ? (
+          {telemetry.inVacuum ? (
             <span className="wb-micro-badge leading-none text-warning">
               {t("workbench.timeline.vacuumBadge")}
             </span>
@@ -1286,7 +1303,7 @@ export function RhythmXRayStrip({
             </div>
             {mixChannels.map((ch) => {
               const heightPct = ch.vacuum ? 0 : Math.round(clamp(ch.level, 0, 1) * 100)
-              const peakPct = ch.vacuum ? 0 : Math.round(clamp(peakHold[ch.id], 0, 1) * 100)
+              const peakPct = ch.vacuum ? 0 : Math.round(clamp(effectivePeakHold[ch.id], 0, 1) * 100)
               const litCount =
                 heightPct > 0
                   ? Math.max(1, Math.round((heightPct / 100) * MIX_LED_SEGMENTS))
@@ -1313,7 +1330,7 @@ export function RhythmXRayStrip({
                     : ch.id === "voice"
                       ? data.audioMix.voice?.tone
                       : data.audioMix.sfx?.tone,
-                stems: ch.id === "music" ? playheadTelemetry.stems : null,
+                stems: ch.id === "music" ? telemetry.stems : null,
               })
               const voiceRefBins =
                 ch.id === "music"
@@ -1321,13 +1338,13 @@ export function RhythmXRayStrip({
                       "voice",
                       liveVoiceLevel,
                       useLiveBuses ? liveAudioLevels?.voice.bins : undefined,
-                      { inVacuum: playheadTelemetry.inVacuum },
+                      { inVacuum: telemetry.inVacuum },
                     )
                   : null
               const tipContent = (
                 <div className="space-y-1 text-left">
                   <div className="font-semibold">
-                    {ch.label} · {formatClockSeconds(currentSeconds)}
+                    {ch.label} · {formatClockSeconds(inspectSeconds)}
                   </div>
                   {ch.details.map((line, idx) => (
                     <div key={idx} className="font-normal opacity-80">
@@ -1360,7 +1377,7 @@ export function RhythmXRayStrip({
                         {
                           kind: "audio_channel",
                           channel: ch.id,
-                          atSeconds: currentSeconds,
+                          atSeconds: inspectSeconds,
                           displayLabel: ch.label,
                           settingsSummary: ch.summaryForMention,
                         },
@@ -1434,15 +1451,15 @@ export function RhythmXRayStrip({
     ),
     [
       t,
-      playheadTelemetry.inVacuum,
-      playheadTelemetry.stems,
+      telemetry.inVacuum,
+      telemetry.stems,
       mixChannels,
-      peakHold,
+      effectivePeakHold,
       useLiveBuses,
       liveAudioLevels,
       data.audioMix,
       liveVoiceLevel,
-      currentSeconds,
+      inspectSeconds,
       onPause,
       onOpenAnnotation,
     ],

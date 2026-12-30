@@ -16,6 +16,7 @@ import { IconButton } from "@/components/ui/icon-button-clean"
 import { X } from "@/components/ui/icons"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
+import { Tooltip } from "@/components/ui/tooltip-clean"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { DirectorPin } from "@/lib/directorPins"
 import type { FourBusLevels } from "@/lib/fourBusWebAudio"
@@ -837,16 +838,104 @@ export function HumanScriptPanel({
                             </button>
                           ))}
                           {cueAnchor ? (
-                            <span
-                              aria-hidden="true"
-                              data-slot="script-cue-anchor"
-                              className={cn(
-                                "mr-1 inline-block size-1 shrink-0 translate-y-[-2px] rotate-45 transition-all",
-                                isActive
-                                  ? "bg-warning opacity-100"
-                                  : "bg-foreground opacity-20",
-                              )}
-                            />
+                            <Tooltip
+                              side="top"
+                              delay={120}
+                              content={
+                                <div className="max-w-[230px] space-y-0.5 text-left">
+                                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#efb44c]">
+                                    <span>
+                                      {cueAnchor.kind === "motion"
+                                        ? t("workbench.timeline.trackMotion")
+                                        : cueAnchor.kind === "overlay" || cueAnchor.kind === "grade"
+                                          ? t("workbench.timeline.trackVisual")
+                                          : cueAnchor.kind === "sound"
+                                            ? t("workbench.timeline.trackSoundscape")
+                                            : cueAnchor.kind}
+                                    </span>
+                                    <span className="tabular-nums opacity-80">
+                                      {formatClockSeconds(cueAnchor.atSeconds)}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] leading-snug text-[#f4f4f5]">
+                                    {cueAnchor.label}
+                                  </div>
+                                </div>
+                              }
+                            >
+                              <button
+                                type="button"
+                                data-slot="script-cue-anchor"
+                                data-cue-kind={cueAnchor.kind}
+                                aria-label={`${formatClockSeconds(cueAnchor.atSeconds)} · ${cueAnchor.label}`}
+                                onPointerDown={(e) => {
+                                  if (e.pointerType === "mouse" && e.button === 0) {
+                                    suppressWordClickRef.current = false
+                                    wordDragRef.current = {
+                                      anchorIdx: idx,
+                                      dragged: false,
+                                      latestRange: null,
+                                      latestEl: e.currentTarget,
+                                    }
+                                  }
+                                }}
+                                onPointerEnter={(e) => {
+                                  setHoveredWordIdx(idx)
+                                  const wd = wordDragRef.current
+                                  if (wd && wd.anchorIdx !== idx) {
+                                    wd.dragged = true
+                                    wd.latestEl = e.currentTarget
+                                    wd.latestRange = commitWordSpan(wd.anchorIdx, idx, false)
+                                  }
+                                }}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  if (suppressWordClickRef.current) {
+                                    suppressWordClickRef.current = false
+                                    return
+                                  }
+                                  if (e.shiftKey || wordRangeAnchor !== null || phraseSelectMode) {
+                                    handleWordClick(word, idx, e.shiftKey, e.currentTarget)
+                                    return
+                                  }
+                                  setUserScrolledAway(false)
+                                  setLockedWordIdx(idx)
+                                  if (lockTimerRef.current !== null) window.clearTimeout(lockTimerRef.current)
+                                  lockTimerRef.current = window.setTimeout(() => {
+                                    setLockedWordIdx(null)
+                                    lockTimerRef.current = null
+                                  }, 420)
+                                  onSeek(cueAnchor.atSeconds)
+                                }}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation()
+                                  const start = cueAnchor.atSeconds
+                                  const end = Math.min(
+                                    Math.max(start + 0.5, word.end),
+                                    data.duration || start + 0.5,
+                                  )
+                                  onPause()
+                                  onSeek(start)
+                                  onSelectedRangeChange({ start, end, snippet: cueAnchor.label })
+                                  onOpenAnnotation(
+                                    { kind: "range", start, end, snippet: cueAnchor.label },
+                                    rectFromElement(e.currentTarget),
+                                    { start, end },
+                                  )
+                                }}
+                                className="group/cue mr-0.5 inline-flex cursor-pointer items-center justify-center rounded-sm px-1 py-1 align-baseline transition-colors hover:bg-accent focus:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-warning"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "inline-block size-1.5 shrink-0 translate-y-[-1px] rotate-45 transition-all group-hover/cue:scale-125 group-hover/cue:bg-warning group-hover/cue:opacity-100",
+                                    isActive
+                                      ? "bg-warning opacity-100"
+                                      : "bg-foreground opacity-30",
+                                  )}
+                                />
+                              </button>
+                            </Tooltip>
                           ) : null}
                           <button
                             ref={(node) => {
