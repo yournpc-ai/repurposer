@@ -2150,7 +2150,9 @@ function MovieArtifactView({ artifact }: { artifact: MovieArtifact }) {
                   hoverThumb={filmstrip.hoverThumb}
                   onHoverSecondsChange={(sec) => {
                     setHoveredHorizonSeconds(sec)
-                    filmstrip.requestHoverFrame(sec)
+                    if (filmstrip.stripFrames.length === 0) {
+                      filmstrip.requestHoverFrame(sec)
+                    }
                   }}
                   isPortrait={isPortrait}
                   selectedRange={selectedTimelineRange}

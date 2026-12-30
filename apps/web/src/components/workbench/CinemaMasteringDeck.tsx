@@ -373,6 +373,20 @@ export function RhythmXRayStrip({
     atSeconds: number
     kind: "anchor" | "scene" | "node" | "sfx"
   } | null>(null)
+  const hoverRafRef = useRef<number | null>(null)
+  const pendingHoverRef = useRef<{
+    next: number | null
+    clientX?: number
+    snapped: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx" } | null
+  } | null>(null)
+  const lastHoveredSceneRef = useRef<SemanticTimelineData["scenes"][number] | null>(null)
+  const lastParentBucketRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current)
+    }
+  }, [])
   const [isDragging, setIsDragging] = useState(false)
 
   const stripRef = useRef<HTMLElement>(null)
@@ -613,20 +627,95 @@ export function RhythmXRayStrip({
     [data, inspectSeconds],
   )
   const hoveredScene = telemetry.activeScene
-
-  const updateHover = (
-    next: number | null,
-    clientX?: number,
-    snapped: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx" } | null = null,
-  ) => {
-    setHoverSeconds(next)
-    setSnappedTarget(next === null ? null : snapped)
-    onHoverSecondsChange?.(next)
-    if (next !== null && clientX !== undefined && stripRef.current) {
-      const rect = stripRef.current.getBoundingClientRect()
-      setHoverX(clientX - rect.left)
-    }
+  if (hoverSeconds !== null && hoveredScene) {
+    lastHoveredSceneRef.current = hoveredScene
   }
+  const spotlightScene = hoverSeconds !== null && hoveredScene ? hoveredScene : lastHoveredSceneRef.current
+  const spotlightVisible = Boolean(hoverSeconds !== null && hoveredScene && !selectedRange && duration > 0)
+
+  const tiledFramesByScene = useMemo(() => {
+    const map = new Map<string, FilmstripFrame[]>()
+    if (duration <= 0 || data.scenes.length === 0) return map
+    const frames = stripFrames ?? []
+    const targetTileW = isPortrait ? 18 : 26
+    for (const scene of data.scenes) {
+      const clipWidthPx = ((scene.end - scene.start) / duration) * railWidth
+      const sceneFrames = frames.filter(
+        (f) => f.time >= scene.start - 0.05 && f.time <= scene.end + 0.05,
+      )
+      const maxTiles = Math.max(1, Math.min(28, Math.round(clipWidthPx / targetTileW)))
+      if (sceneFrames.length <= maxTiles) {
+        map.set(scene.sceneId, sceneFrames)
+      } else {
+        const picked: FilmstripFrame[] = []
+        for (let b = 0; b < maxTiles; b++) {
+          const idx = Math.min(
+            sceneFrames.length - 1,
+            Math.floor(((b + 0.5) / maxTiles) * sceneFrames.length),
+          )
+          picked.push(sceneFrames[idx])
+        }
+        map.set(scene.sceneId, picked)
+      }
+    }
+    return map
+  }, [data.scenes, duration, isPortrait, railWidth, stripFrames])
+
+  const notifyParentHover = useCallback(
+    (next: number | null) => {
+      if (!onHoverSecondsChange) return
+      const bucket = next === null ? null : Math.round(next * 4) / 4
+      if (bucket === lastParentBucketRef.current) return
+      lastParentBucketRef.current = bucket
+      onHoverSecondsChange(bucket)
+    },
+    [onHoverSecondsChange],
+  )
+
+  const commitHover = useCallback(
+    (
+      next: number | null,
+      clientX?: number,
+      snapped: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx" } | null = null,
+    ) => {
+      setHoverSeconds(next)
+      setSnappedTarget(next === null ? null : snapped)
+      notifyParentHover(next)
+      if (next !== null && clientX !== undefined && stripRef.current) {
+        const rect = stripRef.current.getBoundingClientRect()
+        setHoverX(clientX - rect.left)
+      }
+    },
+    [notifyParentHover],
+  )
+
+  const updateHover = useCallback(
+    (
+      next: number | null,
+      clientX?: number,
+      snapped: { atSeconds: number; kind: "anchor" | "scene" | "node" | "sfx" } | null = null,
+    ) => {
+      if (next === null) {
+        if (hoverRafRef.current !== null) {
+          cancelAnimationFrame(hoverRafRef.current)
+          hoverRafRef.current = null
+        }
+        pendingHoverRef.current = null
+        commitHover(null, undefined, null)
+        return
+      }
+      pendingHoverRef.current = { next, clientX, snapped }
+      if (hoverRafRef.current === null) {
+        hoverRafRef.current = requestAnimationFrame(() => {
+          hoverRafRef.current = null
+          const pending = pendingHoverRef.current
+          pendingHoverRef.current = null
+          if (pending) commitHover(pending.next, pending.clientX, pending.snapped)
+        })
+      }
+    },
+    [commitHover],
+  )
 
   const secondsAtClientX = (clientX: number): number => {
     const el = railRef.current
@@ -743,8 +832,21 @@ export function RhythmXRayStrip({
     12,
     Math.max(12, stripWidth - peekCardWidth - 12),
   )
-  const resolvedHoverThumb =
-    hoverThumb ?? (hoveredScene && sceneThumbs ? sceneThumbs[hoveredScene.sceneId] ?? null : null)
+  const resolvedHoverThumb = useMemo(() => {
+    if (hoverSeconds !== null && stripFrames && stripFrames.length > 0) {
+      let nearest = stripFrames[0]
+      let bestDist = Math.abs(nearest.time - hoverSeconds)
+      for (let i = 1; i < stripFrames.length; i++) {
+        const d = Math.abs(stripFrames[i].time - hoverSeconds)
+        if (d < bestDist) {
+          bestDist = d
+          nearest = stripFrames[i]
+        }
+      }
+      if (nearest?.url) return nearest.url
+    }
+    return hoverThumb ?? (hoveredScene && sceneThumbs ? sceneThumbs[hoveredScene.sceneId] ?? null : null)
+  }, [hoverSeconds, stripFrames, hoverThumb, hoveredScene, sceneThumbs])
 
   const useLiveBuses = Boolean(liveAudioLevels?.separated && playing)
   const liveVoiceLevel = clamp(
@@ -946,6 +1048,197 @@ export function RhythmXRayStrip({
     telemetry.stems,
     telemetry.voicePaceWps,
   ])
+
+  const horizonCurveSvgs = useMemo(
+    () => (
+      <>
+        {upperPaths ? (
+          <svg
+            aria-hidden="true"
+            data-slot="emotion-energy-curve"
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 h-full w-full text-warning"
+          >
+            <defs>
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="currentColor" stopOpacity="0.28" />
+                <stop offset="55%" stopColor="currentColor" stopOpacity="0.09" />
+                <stop offset="100%" stopColor="currentColor" stopOpacity="0.01" />
+              </linearGradient>
+              {valenceGradientStops ? (
+                <linearGradient id={strokeGradId} x1="0%" y1="0%" x2="100%" y2="0%">
+                  {valenceGradientStops.map((st, idx) => (
+                    <stop key={`vs:${idx}`} offset={st.offset} stopColor={st.color} />
+                  ))}
+                </linearGradient>
+              ) : null}
+              <pattern
+                id={hatchId}
+                width="7"
+                height="7"
+                patternTransform="rotate(-45)"
+                patternUnits="userSpaceOnUse"
+              >
+                <line
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="7"
+                  stroke="var(--foreground)"
+                  strokeOpacity="0.26"
+                  strokeWidth="1.15"
+                />
+              </pattern>
+              {differencePaths ? (
+                <>
+                  <clipPath id={clipPlannedId}>
+                    <path d={differencePaths.plannedAboveFloor} />
+                  </clipPath>
+                  <clipPath id={clipActualId}>
+                    <path d={differencePaths.actualAboveFloor} />
+                  </clipPath>
+                </>
+              ) : null}
+            </defs>
+            {differencePaths ? (
+              <>
+                <g data-slot="emotion-difference-deficit" clipPath={`url(#${clipPlannedId})`}>
+                  <path d={differencePaths.diffBand} fill={`url(#${hatchId})`} />
+                </g>
+                <g clipPath={`url(#${clipActualId})`}>
+                  <path d={differencePaths.diffBand} fill="currentColor" fillOpacity="0.16" />
+                </g>
+              </>
+            ) : null}
+            <path d={upperPaths.area} fill={`url(#${gradientId})`} />
+            <path
+              d={upperPaths.line}
+              fill="none"
+              stroke={valenceGradientStops ? `url(#${strokeGradId})` : "currentColor"}
+              strokeWidth="1.85"
+              opacity="0.96"
+            />
+          </svg>
+        ) : null}
+        {plannedPaths ? (
+          <svg
+            aria-hidden="true"
+            data-slot="planned-emotion-curve"
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 h-full w-full text-foreground"
+          >
+            <path
+              d={plannedPaths.line}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.1"
+              strokeDasharray="4 3"
+              opacity="0.44"
+            />
+          </svg>
+        ) : null}
+      </>
+    ),
+    [
+      upperPaths,
+      plannedPaths,
+      differencePaths,
+      valenceGradientStops,
+      svgW,
+      svgH,
+      gradientId,
+      strokeGradId,
+      hatchId,
+      clipPlannedId,
+      clipActualId,
+    ],
+  )
+
+  const filmstripLane = useMemo(
+    () => (
+      <div
+        data-slot="timeline-lane-story"
+        className="relative h-[48px] min-h-[44px] max-h-[54px] w-full shrink-0 overflow-hidden"
+      >
+        {data.scenes.length > 0 && duration > 0 ? (
+          data.scenes.map((scene, sceneIdx) => {
+            const thumbUrl = sceneThumbs ? sceneThumbs[scene.sceneId] : undefined
+            const title =
+              scene.label || t("workbench.timeline.sceneFallback", { number: scene.number })
+            const clipWidthPx = ((scene.end - scene.start) / duration) * railWidth
+            const showNumberBadge = clipWidthPx >= 26
+            const hasTransition =
+              Boolean(scene.transitionAfter) && sceneIdx < data.scenes.length - 1
+            const tiledFrames = tiledFramesByScene.get(scene.sceneId) ?? []
+            return (
+              <div key={scene.sceneId} className="contents">
+                <div
+                  aria-label={`${String(scene.number).padStart(2, "0")} ${title} (${formatTimeRange(scene.start, scene.end)})`}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation()
+                    const nextRange = commitRangeWithSnippet(scene.start, scene.end)
+                    onPause()
+                    onSeek(scene.start)
+                    onOpenAnnotation(
+                      { kind: "range", ...nextRange, snippet: nextRange.snippet || title },
+                      rangeViewportRect(nextRange.start, nextRange.end),
+                      { start: nextRange.start, end: nextRange.end },
+                    )
+                  }}
+                  style={{
+                    left: pct(scene.start, duration),
+                    width: `max(6px, calc(${pct(scene.end - scene.start, duration)} - 3px))`,
+                  }}
+                  className="wb-scene-frame absolute inset-y-0 overflow-hidden rounded-md"
+                >
+                  {tiledFrames.length >= 2 ? (
+                    <div className="flex h-full w-full flex-nowrap gap-0 overflow-hidden rounded-[3px]">
+                      {tiledFrames.map((frame, fIdx) => (
+                        <img
+                          key={`${scene.sceneId}:f:${fIdx}`}
+                          src={frame.url}
+                          alt=""
+                          data-slot="scene-filmstrip-thumb"
+                          className="h-full min-w-0 flex-1 border-r border-black/45 object-cover object-center last:border-r-0"
+                        />
+                      ))}
+                    </div>
+                  ) : tiledFrames.length === 1 || thumbUrl ? (
+                    <img
+                      src={tiledFrames[0]?.url ?? thumbUrl}
+                      alt=""
+                      data-slot="scene-filmstrip-thumb"
+                      className="h-full w-full rounded-[3px] object-cover object-center"
+                    />
+                  ) : null}
+                  {showNumberBadge ? (
+                    <span className="wb-scene-chip wb-micro-badge pointer-events-none absolute bottom-1 left-1 inline-flex items-center rounded-xs px-1 py-0.5">
+                      {String(scene.number).padStart(2, "0")}
+                    </span>
+                  ) : null}
+                </div>
+                {hasTransition ? (
+                  <span
+                    aria-hidden="true"
+                    style={{ left: pct(scene.end, duration) }}
+                    className="pointer-events-none absolute top-1/2 z-10 size-1.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-background bg-foreground opacity-70"
+                  />
+                ) : null}
+              </div>
+            )
+          })
+        ) : (
+          <div className="wb-micro-badge flex h-full items-center px-2 text-muted-foreground">
+            01
+          </div>
+        )}
+      </div>
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.scenes, duration, railWidth, sceneThumbs, tiledFramesByScene, t, commitRangeWithSnippet, onPause, onSeek, onOpenAnnotation],
+  )
 
   return (
     <section
@@ -1375,96 +1668,8 @@ export function RhythmXRayStrip({
                 data-slot="bipolar-emotion-horizon"
                 className="wb-soundscape-well relative min-h-14 w-full flex-1 overflow-hidden rounded-md text-foreground"
               >
-                {/* MonotoneX Emotion Arc + Intent-vs-Actual Difference Horizon (pixel-exact 45° hatch deficit + warm surplus) */}
-                {upperPaths ? (
-                  <svg
-                    aria-hidden="true"
-                    data-slot="emotion-energy-curve"
-                    viewBox={`0 0 ${svgW} ${svgH}`}
-                    preserveAspectRatio="none"
-                    className="pointer-events-none absolute inset-0 h-full w-full text-warning"
-                  >
-                    <defs>
-                      <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="currentColor" stopOpacity="0.28" />
-                        <stop offset="55%" stopColor="currentColor" stopOpacity="0.09" />
-                        <stop offset="100%" stopColor="currentColor" stopOpacity="0.01" />
-                      </linearGradient>
-                      {valenceGradientStops ? (
-                        <linearGradient id={strokeGradId} x1="0%" y1="0%" x2="100%" y2="0%">
-                          {valenceGradientStops.map((st, idx) => (
-                            <stop key={`vs:${idx}`} offset={st.offset} stopColor={st.color} />
-                          ))}
-                        </linearGradient>
-                      ) : null}
-                      <pattern
-                        id={hatchId}
-                        width="7"
-                        height="7"
-                        patternTransform="rotate(-45)"
-                        patternUnits="userSpaceOnUse"
-                      >
-                        <line
-                          x1="0"
-                          y1="0"
-                          x2="0"
-                          y2="7"
-                          stroke="var(--foreground)"
-                          strokeOpacity="0.26"
-                          strokeWidth="1.15"
-                        />
-                      </pattern>
-                      {differencePaths ? (
-                        <>
-                          <clipPath id={clipPlannedId}>
-                            <path d={differencePaths.plannedAboveFloor} />
-                          </clipPath>
-                          <clipPath id={clipActualId}>
-                            <path d={differencePaths.actualAboveFloor} />
-                          </clipPath>
-                        </>
-                      ) : null}
-                    </defs>
-                    {differencePaths ? (
-                      <>
-                        <g data-slot="emotion-difference-deficit" clipPath={`url(#${clipPlannedId})`}>
-                          <path d={differencePaths.diffBand} fill={`url(#${hatchId})`} />
-                        </g>
-                        <g clipPath={`url(#${clipActualId})`}>
-                          <path d={differencePaths.diffBand} fill="currentColor" fillOpacity="0.16" />
-                        </g>
-                      </>
-                    ) : null}
-                    <path d={upperPaths.area} fill={`url(#${gradientId})`} />
-                    <path
-                      d={upperPaths.line}
-                      fill="none"
-                      stroke={valenceGradientStops ? `url(#${strokeGradId})` : "currentColor"}
-                      strokeWidth="1.85"
-                      opacity="0.96"
-                    />
-                  </svg>
-                ) : null}
-
-                {/* Upper Overlay: Planned Director Emotion Arc (smooth MonotoneX dashed 1.1px — reveals Intent vs Reality gaps) */}
-                {plannedPaths ? (
-                  <svg
-                    aria-hidden="true"
-                    data-slot="planned-emotion-curve"
-                    viewBox={`0 0 ${svgW} ${svgH}`}
-                    preserveAspectRatio="none"
-                    className="pointer-events-none absolute inset-0 h-full w-full text-foreground"
-                  >
-                    <path
-                      d={plannedPaths.line}
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.1"
-                      strokeDasharray="4 3"
-                      opacity="0.44"
-                    />
-                  </svg>
-                ) : null}
+                {/* MonotoneX Emotion Arc + Planned Arc (memoized static SVGs, never re-diffed on hover) */}
+                {horizonCurveSvgs}
 
                 {/* Real 0ms Audio Vacuum Windows (machined hatch slicing the emotion mountain cleanly) */}
                 {duration > 0
@@ -1483,39 +1688,51 @@ export function RhythmXRayStrip({
                     ))
                   : null}
 
-                {/* Unified Scene Hover Spotlight + Side Focus-Dimming Veils on Emotion Horizon */}
-                {hoverSeconds !== null && hoveredScene && !selectedRange && duration > 0 ? (
-                  <>
-                    {hoveredScene.start > 0.05 ? (
+                {/* Unified Scene Hover Spotlight + Side Focus-Dimming Veils (GPU compositor-only transforms, zero layout reflow) */}
+                {spotlightScene && duration > 0 ? (() => {
+                  const s0 = clamp(spotlightScene.start / duration, 0, 1)
+                  const s1 = clamp(spotlightScene.end / duration, 0, 1)
+                  const span = Math.max(0.004, s1 - s0)
+                  const rightSpan = Math.max(0, 1 - s1)
+                  return (
+                    <>
                       <div
                         aria-hidden="true"
                         data-slot="timeline-focus-dim-left"
-                        style={{ left: 0, width: pct(hoveredScene.start, duration) }}
-                        className="wb-focus-dim-veil pointer-events-none absolute inset-y-0 z-10"
+                        style={{
+                          transformOrigin: "left center",
+                          transform: `scaleX(${s0})`,
+                          opacity: spotlightVisible && spotlightScene.start > 0.05 ? 1 : 0,
+                          willChange: "transform, opacity",
+                        }}
+                        className="wb-focus-dim-veil pointer-events-none absolute inset-0 z-10 transition-[transform,opacity] duration-150 ease-out"
                       />
-                    ) : null}
-                    {hoveredScene.end < duration - 0.05 ? (
                       <div
                         aria-hidden="true"
                         data-slot="timeline-focus-dim-right"
                         style={{
-                          left: pct(hoveredScene.end, duration),
-                          width: pct(duration - hoveredScene.end, duration),
+                          transformOrigin: "right center",
+                          transform: `scaleX(${rightSpan})`,
+                          opacity: spotlightVisible && spotlightScene.end < duration - 0.05 ? 1 : 0,
+                          willChange: "transform, opacity",
                         }}
-                        className="wb-focus-dim-veil pointer-events-none absolute inset-y-0 z-10"
+                        className="wb-focus-dim-veil pointer-events-none absolute inset-0 z-10 transition-[transform,opacity] duration-150 ease-out"
                       />
-                    ) : null}
-                    <div
-                      aria-hidden="true"
-                      data-slot="timeline-scene-hover-band"
-                      style={{
-                        left: pct(hoveredScene.start, duration),
-                        width: `max(6px, calc(${pct(hoveredScene.end - hoveredScene.start, duration)} - 2px))`,
-                      }}
-                      className="wb-scene-hover-band pointer-events-none absolute inset-y-0 z-10"
-                    />
-                  </>
-                ) : null}
+                      <div
+                        aria-hidden="true"
+                        data-slot="timeline-scene-hover-band"
+                        style={{
+                          transformOrigin: "left center",
+                          transform: `translate3d(${s0 * 100}%, 0, 0) scaleX(${span})`,
+                          opacity: spotlightVisible ? 1 : 0,
+                          willChange: "transform, opacity",
+                          borderInline: "none",
+                        }}
+                        className="wb-scene-hover-band pointer-events-none absolute inset-0 z-10 transition-[transform,opacity] duration-150 ease-out"
+                      />
+                    </>
+                  )
+                })() : null}
 
                 {/* D3 1D Force-Relaxed Anchors + Crisp 1px Leader Lines & Curve Dots */}
                 {relaxedAnchors.length > 0 ? (
@@ -1705,121 +1922,8 @@ export function RhythmXRayStrip({
                 : null}
             </div>
 
-            {/* ── BAND 2: DENSE SINGLE-ROW HORIZONTAL FILMSTRIP ── */}
-            <div
-              data-slot="timeline-lane-story"
-              className="relative h-[48px] min-h-[44px] max-h-[54px] w-full shrink-0 overflow-hidden"
-            >
-              {data.scenes.length > 0 && duration > 0 ? (
-                data.scenes.map((scene, sceneIdx) => {
-                  const isActive =
-                    inspectSeconds >= scene.start && inspectSeconds <= scene.end
-                  const thumbUrl = sceneThumbs ? sceneThumbs[scene.sceneId] : undefined
-                  const title =
-                    scene.label ||
-                    t("workbench.timeline.sceneFallback", { number: scene.number })
-                  const clipWidthPx = ((scene.end - scene.start) / duration) * railWidth
-                  const showNumberBadge = isActive || clipWidthPx >= 26
-                  const hasTransition =
-                    Boolean(scene.transitionAfter) && sceneIdx < data.scenes.length - 1
-                  const sceneFrames = (stripFrames ?? []).filter(
-                    (f) => f.time >= scene.start - 0.05 && f.time <= scene.end + 0.05,
-                  )
-                  // Dense single-row horizontal filmstrip (Premiere/DaVinci style): pack distinct chronological
-                  // frames side-by-side left-to-right in ONE ribbon with zero vertical stacking.
-                  const targetTileW = isPortrait ? 18 : 26
-                  const maxTiles = Math.max(1, Math.min(28, Math.round(clipWidthPx / targetTileW)))
-                  const tiledFrames: FilmstripFrame[] = (() => {
-                    if (sceneFrames.length === 0) return []
-                    if (sceneFrames.length <= maxTiles) return sceneFrames
-                    const picked: FilmstripFrame[] = []
-                    for (let b = 0; b < maxTiles; b++) {
-                      const idx = Math.min(
-                        sceneFrames.length - 1,
-                        Math.floor(((b + 0.5) / maxTiles) * sceneFrames.length),
-                      )
-                      picked.push(sceneFrames[idx])
-                    }
-                    return picked
-                  })()
-                  return (
-                    <div key={scene.sceneId} className="contents">
-                      <div
-                        aria-label={`${String(scene.number).padStart(2, "0")} ${title} (${formatTimeRange(scene.start, scene.end)})`}
-                        onDoubleClick={(e) => {
-                          e.stopPropagation()
-                          const nextRange = commitRangeWithSnippet(scene.start, scene.end)
-                          onPause()
-                          onSeek(scene.start)
-                          onOpenAnnotation(
-                            { kind: "range", ...nextRange, snippet: nextRange.snippet || title },
-                            rangeViewportRect(nextRange.start, nextRange.end),
-                            { start: nextRange.start, end: nextRange.end },
-                          )
-                        }}
-                        data-active={isActive ? "true" : "false"}
-                        data-hovered={
-                          hoverSeconds !== null && hoveredScene?.sceneId === scene.sceneId
-                            ? "true"
-                            : "false"
-                        }
-                        style={{
-                          left: pct(scene.start, duration),
-                          width: `max(6px, calc(${pct(scene.end - scene.start, duration)} - 3px))`,
-                        }}
-                        className={cn(
-                          "wb-scene-frame absolute inset-y-0 overflow-hidden rounded-md transition-opacity duration-150",
-                          hoverSeconds !== null &&
-                            hoveredScene &&
-                            hoveredScene.sceneId !== scene.sceneId &&
-                            "opacity-35",
-                        )}
-                      >
-                        {tiledFrames.length >= 2 ? (
-                          <div className="flex h-full w-full flex-nowrap gap-0 overflow-hidden rounded-[3px]">
-                            {tiledFrames.map((frame, fIdx) => (
-                              <img
-                                key={`${scene.sceneId}:f:${fIdx}`}
-                                src={frame.url}
-                                alt=""
-                                data-slot="scene-filmstrip-thumb"
-                                className="h-full min-w-0 flex-1 border-r border-black/45 object-cover object-center last:border-r-0"
-                              />
-                            ))}
-                          </div>
-                        ) : tiledFrames.length === 1 || thumbUrl ? (
-                          <img
-                            src={tiledFrames[0]?.url ?? thumbUrl}
-                            alt=""
-                            data-slot="scene-filmstrip-thumb"
-                            className="h-full w-full rounded-[3px] object-cover object-center"
-                          />
-                        ) : null}
-                        {showNumberBadge ? (
-                          <span
-                            data-active={isActive ? "true" : "false"}
-                            className="wb-scene-chip wb-micro-badge pointer-events-none absolute bottom-1 left-1 inline-flex items-center rounded-xs px-1 py-0.5"
-                          >
-                            {String(scene.number).padStart(2, "0")}
-                          </span>
-                        ) : null}
-                      </div>
-                      {hasTransition ? (
-                        <span
-                          aria-hidden="true"
-                          style={{ left: pct(scene.end, duration) }}
-                          className="pointer-events-none absolute top-1/2 z-10 size-1.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-background bg-foreground opacity-70"
-                        />
-                      ) : null}
-                    </div>
-                  )
-                })
-              ) : (
-                <div className="wb-micro-badge flex h-full items-center px-2 text-muted-foreground">
-                  01
-                </div>
-              )}
-            </div>
+            {/* ── BAND 2: DENSE SINGLE-ROW HORIZONTAL FILMSTRIP (memoized static <img> lane, never re-diffed on hover) ── */}
+            {filmstripLane}
 
             {/* Cross-Hover Word/Beat Sync Veil */}
             {highlightedSpan && !selectedRange && duration > 0 ? (
@@ -1942,7 +2046,7 @@ export function RhythmXRayStrip({
           <aside
             aria-label={t("workbench.timeline.mixDockTitle")}
             data-slot="audio-mix-dock"
-            className="hidden w-[108px] shrink-0 flex-col border-l border-subtle pl-2.5 select-none sm:flex"
+            className="hidden w-[126px] shrink-0 flex-col border-l border-subtle pl-2.5 select-none sm:flex"
           >
             <div className="flex h-4.5 shrink-0 items-start justify-center gap-1.5 border-b border-subtle pl-[22px] pt-[1px]">
               <span className="wb-meta-num leading-none text-muted-foreground opacity-65">
@@ -2117,7 +2221,7 @@ export function RhythmXRayStrip({
                             })
                           )}
                         </div>
-                        <span className="wb-micro-badge leading-none text-muted-foreground transition-colors group-hover:text-foreground">
+                        <span className="wb-micro-badge whitespace-nowrap text-[9.5px] leading-none tracking-tight text-muted-foreground transition-colors group-hover:text-foreground">
                           {ch.label}
                         </span>
                       </button>

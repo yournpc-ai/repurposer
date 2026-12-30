@@ -298,6 +298,7 @@ async def _review_saved_draft(turn, args):
         ScrubTargetError,
         composition_diagnostics,
         enrich_video_scrub,
+        extract_preview_focus_frames_from_mp4,
         inspect_preview_frames,
         motion_energy_telemetry,
         render_preview,
@@ -433,9 +434,11 @@ async def _review_saved_draft(turn, args):
     diagnostics = dict(diagnostics)
     evidence = dict(evidence)
     motion_telemetry = evidence.get("motion_telemetry") or {}
+    raw_review_mp4: bytes | None = None
     if (not args.at_seconds and duration <= REVIEW_VIDEO_MAX_DURATION_SECONDS and reviewer_supports_video()
             and not any(item.type == MediaInputType.VIDEO for item in media)):
         video = await render_preview(spec)
+        raw_review_mp4 = video
         fitted = await asyncio.to_thread(fit_review_video_bytes, video, REVIEW_VIDEO_MAX_BYTES)
         if fitted:
             def _probe_audio_stream(raw: bytes) -> bool:
@@ -547,7 +550,21 @@ async def _review_saved_draft(turn, args):
 
             if not getattr(get_llm_client().capabilities, "supports_tool_result_images", False):
                 raise ScrubTargetError("High-resolution images unavailable.")
-            extra, detail = await inspect_preview_frames(preview, version_id, focus, picture_only=True)
+            decoded_focus = (
+                await asyncio.to_thread(
+                    extract_preview_focus_frames_from_mp4,
+                    raw_review_mp4,
+                    preview,
+                    version_id,
+                    focus,
+                )
+                if raw_review_mp4
+                else None
+            )
+            if decoded_focus is not None:
+                extra, detail = decoded_focus
+            else:
+                extra, detail = await inspect_preview_frames(preview, version_id, focus, picture_only=True)
             if detail.get("visual_evidence_mode") == "microscope_frames":
                 evidence["focus_returned"] = detail["sample_seconds"]
                 evidence["sample_frames"] = [

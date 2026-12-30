@@ -10,7 +10,7 @@ import type { VideoSpec } from "@rookie/video-spec";
 
 import { attachCoverArtToMp4, cachedFourBusAudio, muxVideoWithCachedAudio } from "../audio";
 import { defaultAudioBuses, videoAudioPlan } from "./audio-plan";
-import { renderCachedScenes, type SceneCacheResult } from "./scene-cache";
+import { expandTransitionCacheRanges, renderCachedScenes, type SceneCacheResult } from "./scene-cache";
 import { stageVideoSpecSources } from "./staging";
 export { stageVideoSpecSources } from "./staging";
 import { stageRemoteSource } from "../stage";
@@ -143,6 +143,7 @@ export async function renderVideo(
         });
         return [] as SceneCacheResult[];
       }
+      const cacheRanges = await expandTransitionCacheRanges(picture, plan.scenes, plan.runtime);
       return renderCachedScenes(picture, silent, async (start, end, file) => {
         if (options.signal?.aborted) {
           const err = new Error("Render aborted");
@@ -151,7 +152,7 @@ export async function renderVideo(
         }
         const active = await ensureRenderer();
         await active.renderRange(start, end, file, { frameFormat: options.frameFormat, signal: options.signal });
-      }, options.sceneCacheDir, plan.scenes);
+      }, options.sceneCacheDir, cacheRanges);
     };
     // Settle both branches before releasing their working directory on failure.
     const [visual, audio] = await Promise.allSettled([

@@ -504,7 +504,7 @@ def _detect_repeated_layout_template(frame_entries: list[dict]) -> dict | None:
         xc = probe.get("x_center") if isinstance(probe, dict) else tel.get("canvas_text_x_center")
         if not tel:
             entry.pop("telemetry", None)
-        if not isinstance(bc, (int, float)) or bc < 4 or not isinstance(xc, (int, float)):
+        if not isinstance(bc, (int, float)) or bc < 2 or not isinstance(xc, (int, float)):
             continue
         if xc < 0.42:
             left_indices.append(int(entry["index"]))

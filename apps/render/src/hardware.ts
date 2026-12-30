@@ -152,8 +152,8 @@ export function computeChromePoolSize(
 ): number {
   const configured = parseBoundedInt(envRaw, 1, 8);
   if (configured !== undefined) return configured;
-  if (cpuCount >= 16 && memoryGb >= 24) return 3;
-  if (cpuCount >= 8 && memoryGb >= 12) return 2;
+  if (cpuCount >= 16 && memoryGb >= 32) return 3;
+  if (cpuCount >= 12 && memoryGb >= 24) return 2;
   return 1;
 }
 
@@ -165,9 +165,9 @@ export function computePageLimit(
 ): number {
   const configured = parseBoundedInt(envRaw, 1, 12);
   if (configured !== undefined) return configured;
-  if (chromePoolSize >= 3 && cpuCount >= 16 && memoryGb >= 24) return 8;
-  if (chromePoolSize >= 2 && cpuCount >= 8 && memoryGb >= 12) return 6;
-  return 4;
+  if (chromePoolSize >= 3 && cpuCount >= 16 && memoryGb >= 32) return 8;
+  if (chromePoolSize >= 2 && cpuCount >= 12 && memoryGb >= 24) return 5;
+  return 3;
 }
 
 async function testEncoderCandidate(ffmpeg: string, candidate: EncoderCandidate, defaultThreads: number): Promise<boolean> {

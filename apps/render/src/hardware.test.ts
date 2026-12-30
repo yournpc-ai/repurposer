@@ -4,15 +4,16 @@ import { computeChromePoolSize, computePageLimit, detectHardware, summarizeHardw
 
 test("computeChromePoolSize and computePageLimit scale from host resources and honor env overrides", () => {
   assert.equal(computeChromePoolSize(4, 8, undefined), 1);
-  assert.equal(computeChromePoolSize(8, 16, undefined), 2);
+  assert.equal(computeChromePoolSize(8, 16, undefined), 1);
+  assert.equal(computeChromePoolSize(12, 24, undefined), 2);
   assert.equal(computeChromePoolSize(16, 32, undefined), 3);
   assert.equal(computeChromePoolSize(4, 8, "4"), 4);
   assert.equal(computeChromePoolSize(16, 32, "99"), 3);
 
-  assert.equal(computePageLimit(1, 4, 8, undefined), 4);
-  assert.equal(computePageLimit(2, 8, 16, undefined), 6);
+  assert.equal(computePageLimit(1, 8, 16, undefined), 3);
+  assert.equal(computePageLimit(2, 12, 24, undefined), 5);
   assert.equal(computePageLimit(3, 16, 32, undefined), 8);
-  assert.equal(computePageLimit(2, 8, 16, "10"), 10);
+  assert.equal(computePageLimit(2, 12, 24, "10"), 10);
 });
 
 test("detectHardware probes a live H.264 encoder and produces a serializable summary", async () => {

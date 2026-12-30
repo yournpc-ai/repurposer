@@ -232,7 +232,7 @@ def storyboard_payload(
     effect_clips = [
         c
         for t in content.timeline.tracks
-        if t.role == "effect"
+        if t.role in {"effect", "sfx", "ambience"}
         for c in t.clips
         if isinstance(c.object, AudioObject)
     ]

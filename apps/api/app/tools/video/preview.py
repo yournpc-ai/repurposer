@@ -1412,6 +1412,69 @@ def _grade_has_optics(grade: Any) -> bool:
     )
 
 
+def extract_preview_focus_frames_from_mp4(
+    video_bytes: bytes,
+    preview: dict[str, Any],
+    version_id: UUID,
+    timestamps: list[float],
+    *,
+    max_dimension: int = 1280,
+) -> tuple[tuple[MediaInput, ...], dict[str, Any]] | None:
+    """Decode 1-4 crisp focus frames directly from an already-rendered full MP4 in memory (zero Chrome)."""
+    if not video_bytes or not timestamps:
+        return None
+    from PIL import Image
+
+    spec = preview["video_spec"]
+    bounds = preview["scope"]["source_range_seconds"]
+    fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
+    max_frame = max(0, int(spec["duration_frames"]) - 1)
+    indices = sorted({
+        max(0, min(max_frame, round((ts - float(bounds["start"])) * float(fps))))
+        for ts in timestamps[:4]
+    })
+    decoded = _decode_mp4_sample_frames(video_bytes, indices, fps, float(bounds["start"]))
+    if not decoded:
+        return None
+    raw_frames: list[tuple[bytes, float]] = []
+    indexed_frames: list[tuple[bytes, float, int]] = []
+    media_items: list[MediaInput] = []
+    hasher = hashlib.sha256()
+    clamped_max = max(320, min(1920, int(max_dimension)))
+    for img, sec, frame_idx in decoded:
+        w, h = img.size
+        long_edge = max(w, h)
+        if long_edge > clamped_max:
+            ratio = clamped_max / float(long_edge)
+            img = img.resize((max(2, round(w * ratio)), max(2, round(h * ratio))), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        png = buf.getvalue()
+        sec_r = round(float(sec), 4)
+        raw_frames.append((png, sec_r))
+        indexed_frames.append((png, sec_r, int(frame_idx)))
+        hasher.update(png)
+        media_items.append(MediaInput(
+            type=MediaInputType.IMAGE,
+            mime="image/png",
+            caption=f"High-resolution microscope frame at t={sec_r:g}s (frame {frame_idx}). Check collisions, typography, edges, and framing.",
+            data_url="data:image/png;base64," + base64.b64encode(png).decode("ascii"),
+        ))
+    sampled_seconds = [sec for _, sec in raw_frames]
+    evidence: dict[str, Any] = {
+        "version_id": str(version_id),
+        "windows": [{"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": {}}],
+        "window_count": 1,
+        "sample_seconds": sampled_seconds,
+        "sample_frames": sampled_frame_facts(raw_frames, background=spec["background"]),
+        "pixel_checks": pixel_readchecks(indexed_frames, spec, window_start_seconds=float(bounds["start"])),
+        "audio_available_to_model": False,
+        "sheet_sha256": hasher.hexdigest(),
+        "visual_evidence_mode": "microscope_frames",
+    }
+    return tuple(media_items), evidence
+
+
 async def inspect_preview_frames(
     preview: dict[str, Any],
     version_id: UUID,

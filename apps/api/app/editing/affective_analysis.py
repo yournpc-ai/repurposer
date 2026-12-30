@@ -187,29 +187,38 @@ def analyze_rgb_frame_oklab(arr: np.ndarray) -> dict[str, Any]:
     mean_b = float(np.mean(b))
     mean_C = float(np.mean(C))
 
+    # Salience weights elevate lit/chromatic subjects over large dark-studio voids while
+    # remaining mathematically invariant on solid/uniform frames.
+    w_sal = (0.06 + 0.94 * np.clip(L, 0.0, 1.0) + 3.5 * C).reshape(-1)
+    w_sum = float(np.sum(w_sal))
+    if w_sum > 1e-6:
+        sal_a = float(np.sum(a.reshape(-1) * w_sal) / w_sum)
+        sal_b = float(np.sum(b.reshape(-1) * w_sal) / w_sum)
+    else:
+        sal_a, sal_b = mean_a, mean_b
+
     luma = float(np.clip(mean_L, 0.0, 1.0))
-    warmth = float(np.clip((0.65 * mean_b + 0.35 * mean_a) / 0.14, -1.0, 1.0))
+    warmth = float(np.clip((0.65 * sal_b + 0.35 * sal_a) / 0.14, -1.0, 1.0))
     chroma = float(np.clip(mean_C, 0.0, 1.0))
     oversaturated_ratio = float(np.mean(C > 0.22))
 
-    # Dominant hue bin (0..11) or None if low chroma
+    # Dominant hue bin (0..11) or None if truly achromatic.
+    # Evaluate colorful pixel area directly (not frame-mean chroma) so dark obsidian scenes
+    # with crisp blue/amber subjects still register their real hue clusters instead of 0.
     dominant_hue_bin: int | None = None
-    if mean_C >= 0.035:
-        chroma_mask = C >= 0.035
-        if float(np.mean(chroma_mask)) >= 0.04:
-            H = np.mod(np.arctan2(b[chroma_mask], a[chroma_mask]), 2.0 * np.pi)
-            bins = np.floor(H / (2.0 * np.pi / 12.0)).astype(np.int32) % 12
-            weights = C[chroma_mask]
-            hist = np.bincount(bins, weights=weights, minlength=12)
-            if float(np.max(hist)) > 0.0:
-                dominant_hue_bin = int(np.argmax(hist))
+    chroma_mask = C >= 0.035
+    if float(np.mean(chroma_mask)) >= 0.015:
+        H = np.mod(np.arctan2(b[chroma_mask], a[chroma_mask]), 2.0 * np.pi)
+        bins = np.floor(H / (2.0 * np.pi / 12.0)).astype(np.int32) % 12
+        weights = C[chroma_mask]
+        hist = np.bincount(bins, weights=weights, minlength=12)
+        if float(np.max(hist)) > 0.0:
+            dominant_hue_bin = int(np.argmax(hist))
 
     # MovieBarcode hex: salience-weighted body RGB so dark-studio / obsidian scenes
     # (>50% dark background) still surface their real subject lighting & color arc
     # instead of collapsing to #000000, while solid/uniform frames remain exact.
     flat_rgb = body.reshape(-1, 3).astype(np.float64)
-    w_sal = (0.12 + 0.88 * np.clip(L, 0.0, 1.0) + 3.2 * C).reshape(-1)
-    w_sum = float(np.sum(w_sal))
     if w_sum > 1e-6:
         bar_rgb = np.sum(flat_rgb * w_sal[:, None], axis=0) / w_sum
     else:
@@ -301,14 +310,17 @@ def compute_visual_valence_series(frame_stats: list[dict[str, Any]]) -> list[flo
     med_L = float(np.median(lumas))
     med_W = float(np.median(warmths))
 
-    w_chroma = np.clip(chromas / 0.08, 0.0, 1.0)
-    luma_signed = 2.0 * lumas - 1.0
-    v_abs = w_chroma * (0.65 * warmths + 0.35 * luma_signed) + (1.0 - w_chroma) * luma_signed * 0.65
+    # Guardrail #2: center luminance around the film's own median (never raw 2*L - 1) so
+    # dark obsidian/noir worlds do not suffer a permanent negative valence bias while warm
+    # amber subjects vs cool cyan scenes still separate cleanly across [-1, +1].
+    w_chroma = np.clip(np.maximum(chromas / 0.05, np.abs(warmths) * 0.65), 0.0, 1.0)
+    luma_centered = np.clip((lumas - med_L) * 2.5, -1.0, 1.0)
+    v_abs = w_chroma * (0.75 * warmths + 0.25 * luma_centered) + (1.0 - w_chroma) * luma_centered * 0.55
     dv_rel = (
         w_chroma * (0.65 * (warmths - med_W) * 2.2 + 0.35 * (lumas - med_L) * 2.5)
         + (1.0 - w_chroma) * ((lumas - med_L) * 2.8)
     )
-    v_vis = np.clip(0.30 * v_abs + 0.70 * dv_rel, -1.0, 1.0)
+    v_vis = np.clip(0.40 * v_abs + 0.60 * dv_rel, -1.0, 1.0)
     return [round(float(v), 4) for v in v_vis]
 
 

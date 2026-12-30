@@ -898,10 +898,11 @@ html[data-desktop="true"] .ui-as-start--stage {
   background: color-mix(in srgb, var(--warning) 6%, transparent);
   border-inline: 1px solid color-mix(in srgb, var(--warning) 26%, transparent);
   border-top: 2px solid var(--warning);
+  transition: transform 150ms ease-out, opacity 150ms ease-out;
 }
 .wb-focus-dim-veil {
   background: color-mix(in srgb, var(--inset) 64%, transparent);
-  transition: opacity 140ms ease-out;
+  transition: transform 150ms ease-out, opacity 150ms ease-out;
 }
 
 /* Razor-sharp Warm Champagne Gold laser playhead matching Emotion tension arc */

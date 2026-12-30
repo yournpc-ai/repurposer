@@ -6,7 +6,7 @@ import { htmlScenePlan } from "../html-runtime/prepare";
 import test from "node:test";
 import type { VideoClip, VideoSpec } from "@rookie/video-spec";
 import { runFfmpeg, runFfprobe } from "../ffmpeg";
-import { renderCachedScenes } from "./scene-cache";
+import { expandTransitionCacheRanges, renderCachedScenes } from "./scene-cache";
 
 const block = (id: string, start: number, end: number): VideoClip => ({
   scene_id: id, clip_id: id, start_frame: start, end_frame: end, source: null, animations: [],
@@ -190,4 +190,36 @@ test("extending a trailing scene does not invalidate earlier scene digests unles
   spec.tracks[0].clips[2].end_frame = 55;
   const withGlobalProgressAfter = (await htmlScenePlan(spec)).scenes[0].scene_digest;
   assert.notEqual(withGlobalProgressAfter, withGlobalProgressBefore);
+});
+
+test("expandTransitionCacheRanges isolates transition overlap so untouched neighbor body stays cached", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-scene-split-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const out = path.join(dir, "out.mp4");
+  const cache = path.join(dir, "cache");
+  const spec = structuredClone(template);
+  spec.transitions = [{
+    kind: "crossfade", transition_id: "cut", start_frame: 13, cut_frame: 16, end_frame: 19,
+    from_clip_id: "detail", to_clip_id: "ending",
+  }];
+  const calls: number[][] = [];
+  async function render(start: number, end: number, file: string) {
+    calls.push([start, end]);
+    await runFfmpeg(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=29.97",
+      "-frames:v", String(end - start), "-c:v", "mpeg4", "-bf", "2", file]);
+  }
+  const assemble = async () => {
+    const plan = await htmlScenePlan(spec);
+    const ranges = await expandTransitionCacheRanges(spec, plan.scenes, plan.runtime);
+    return renderCachedScenes(spec, out, render, cache, ranges);
+  };
+  await assemble();
+  assert.deepEqual(calls.splice(0).sort((a, b) => a[0] - b[0]), [[0, 4], [4, 13], [13, 16], [16, 19], [19, 29]]);
+
+  // Editing `detail` must NOT re-render `ending`'s untouched [19, 29) body (only the 3-frame [16, 19) overlap)
+  const middle = spec.tracks[0].clips[1];
+  assert.ok(middle.object.kind === "program");
+  middle.object.source = 'export function render(){return "<div style=\\"width:100%;height:100%;background:#eeeeee\\"></div>"}';
+  await assemble();
+  assert.deepEqual(calls.splice(0).sort((a, b) => a[0] - b[0]), [[4, 13], [13, 16], [16, 19]]);
 });

@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { envByteBudget, pruneDirCache } from "./cache-gc";
 
 export type Artifacts = { videoPath: string; srtPath?: string | null };
 const root = path.join(os.tmpdir(), "repurposer-render-artifacts");
 const active = new Map<string, Promise<Artifacts>>();
 const retentionMs = 24 * 60 * 60 * 1000;
+const ARTIFACT_CACHE_MAX_BYTES = envByteBudget("ROOKIE_ARTIFACT_CACHE_MAX_BYTES", 1536 * 1024 * 1024);
 
 export class ArtifactCacheMiss extends Error {
   constructor() { super("Rendered artifact cache miss"); }
@@ -86,6 +88,8 @@ export async function renderArtifacts(
     const marker = path.join(directory, "ready.json");
     await fs.writeFile(`${marker}.tmp`, JSON.stringify({ srt: Boolean(result.srtPath) }));
     await fs.rename(`${marker}.tmp`, marker);
+    const keep = new Set<string>([...active.keys(), directory]);
+    void pruneDirCache(cacheRoot, ARTIFACT_CACHE_MAX_BYTES, retentionMs, { skipPaths: keep }).catch(() => {});
     return result;
   })();
   active.set(directory, task);

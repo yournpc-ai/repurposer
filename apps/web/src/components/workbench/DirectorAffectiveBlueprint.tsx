@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -265,7 +266,7 @@ function cleanActHeading(beatNumber: number, title: string): string {
   return stripped ? `${prefix} · ${stripped}` : prefix
 }
 
-export function DirectorAffectiveBlueprint({
+export const DirectorAffectiveBlueprint = memo(function DirectorAffectiveBlueprint({
   mode,
   timeline = null,
   arcBeats = null,
@@ -772,42 +773,6 @@ export function DirectorAffectiveBlueprint({
     }
     const contourFill = valenceColor(avgV, avgA, isLight)
 
-    // Smooth Catmull-Rom glowing spline for measured trajectory (clean cinema curve instead of jagged segments)
-    const cometSplinePts: Point2D[] =
-      resolved.isMeasured && resolved.measuredSamples.length >= 2
-        ? resolved.measuredSamples.map((s) => [xOf(s.valence), yOf(s.arousal * 10)])
-        : []
-    const cometSplinePath =
-      cometSplinePts.length >= 2 ? buildCatmullRomPath(cometSplinePts) : ""
-    const cometSegments: Array<{
-      key: string
-      x1: number
-      y1: number
-      x2: number
-      y2: number
-      color: string
-      opacity: number
-    }> = []
-
-    // Current playback comet head
-    let cometHead: { x: number; y: number; color: string } | null = null
-    if (resolved.isMeasured && resolved.measuredSamples.length > 0 && resolved.duration > 0) {
-      let nearest = resolved.measuredSamples[0]
-      let bestDist = Infinity
-      for (const s of resolved.measuredSamples) {
-        const d = Math.abs(s.t - currentSeconds)
-        if (d < bestDist) {
-          bestDist = d
-          nearest = s
-        }
-      }
-      cometHead = {
-        x: xOf(nearest.valence),
-        y: yOf(nearest.arousal * 10),
-        color: valenceColor(nearest.valence, nearest.arousal, isLight),
-      }
-    }
-
     // Planned dashed trajectory connecting authored Act nodes
     const plannedNodePts: Point2D[] = []
     const renderedBeats = resolved.beatNodes.map((b) => {
@@ -904,13 +869,10 @@ export function DirectorAffectiveBlueprint({
       centerY: yOf(5),
       contourPaths,
       contourFill,
-      cometSplinePath,
-      cometSegments,
-      cometHead,
       renderedBeats,
       plannedPolyline,
     }
-  }, [hasContent, resolved, currentSeconds, isLight])
+  }, [hasContent, resolved, isLight])
 
   // Compute Left Wing (LiveBench): 24x24 Gaussian RBF Self-Similarity Structure Matrix + Film Color Barcode
   const ssmGeometry = useMemo(() => {
@@ -978,25 +940,26 @@ export function DirectorAffectiveBlueprint({
       return { b0, b1 }
     })
 
-    const activeBeat =
-      resolved.beatNodes.find((b) => currentSeconds >= b.start && currentSeconds <= b.end) ?? null
-    const activeBeatBox = activeBeat
-      ? {
-          b0: clamp((activeBeat.start / resolved.duration) * SSM_BINS, 0, SSM_BINS),
-          b1: clamp((activeBeat.end / resolved.duration) * SSM_BINS, 0, SSM_BINS),
-        }
-      : null
-
     return {
       barcodes: bins.map((b) => b.barcodeHex),
       cells,
       turnBins,
       stagnantBoxes,
-      activeBeatBox,
       bookendEcho: Boolean(ssmMeta?.bookend_echo),
       bookendSimilarity: typeof ssmMeta?.bookend_similarity === "number" ? ssmMeta.bookend_similarity : 0,
     }
-  }, [hasContent, resolved, timeline, currentSeconds, isLight])
+  }, [hasContent, resolved, timeline, isLight])
+
+  const activeSsmBeatBox = useMemo(() => {
+    if (!hasContent || resolved.duration <= 0) return null
+    const activeBeat =
+      resolved.beatNodes.find((b) => currentSeconds >= b.start && currentSeconds <= b.end) ?? null
+    if (!activeBeat) return null
+    return {
+      b0: clamp((activeBeat.start / resolved.duration) * SSM_BINS, 0, SSM_BINS),
+      b1: clamp((activeBeat.end / resolved.duration) * SSM_BINS, 0, SSM_BINS),
+    }
+  }, [hasContent, resolved, currentSeconds])
 
   const shapeLabel = t(`workbench.timeline.blueprint.arcShapes.${resolved.arcShape.id}`, {
     defaultValue: resolved.arcShape.id,
@@ -1112,32 +1075,30 @@ export function DirectorAffectiveBlueprint({
 
   const handleBeatAction = useCallback(
     (beat: ResolvedBeatNode, anchorEl: Element | null) => {
+      setHoveredBeatNum(null)
+      setHoveredPhasePos(null)
       onSelectBeat?.(beat.number, beat.title)
-      if (mode === "livebench") {
-        onSeek?.(beat.start)
-        if (onOpenAnnotation) {
-          onPause?.()
-          onOpenAnnotation(
-            {
-              kind: "blueprint_beat",
-              beatNumber: beat.number,
-              title: beat.title,
-              start: beat.start,
-              end: beat.end,
-              plannedArousal: beat.plannedArousal,
-              plannedValence: beat.plannedValence,
-              measuredArousal: beat.measuredArousal,
-              measuredValence: beat.measuredValence,
-              causalShift: beat.causalShift,
-              causeHint: beat.causeHint || null,
-            },
-            rectFromElement(anchorEl),
-            { start: beat.start, end: beat.end },
-          )
-        }
+      if (mode === "livebench" && onOpenAnnotation) {
+        onOpenAnnotation(
+          {
+            kind: "blueprint_beat",
+            beatNumber: beat.number,
+            title: beat.title,
+            start: beat.start,
+            end: beat.end,
+            plannedArousal: beat.plannedArousal,
+            plannedValence: beat.plannedValence,
+            measuredArousal: beat.measuredArousal,
+            measuredValence: beat.measuredValence,
+            causalShift: beat.causalShift,
+            causeHint: beat.causeHint || null,
+          },
+          rectFromElement(anchorEl),
+          null,
+        )
       }
     },
-    [mode, onOpenAnnotation, onPause, onSeek, onSelectBeat],
+    [mode, onOpenAnnotation, onSelectBeat],
   )
 
   if (!hasContent || !radialGeometry || !phaseGeometry) return null
@@ -1150,34 +1111,20 @@ export function DirectorAffectiveBlueprint({
 
   const phaseSummaryText = (() => {
     if (hoveredPhaseNode) {
-      const tag = `Act ${String(hoveredPhaseNode.beat.number).padStart(2, "0")}`
       const pA = hoveredPhaseNode.beat.plannedArousal
       const mA = hoveredPhaseNode.beat.measuredArousal
-      if (pA != null && mA != null) return `${tag} · ${pA.toFixed(1)} → ${mA.toFixed(1)}`
-      if (mA != null) return `${tag} · ${mA.toFixed(1)}/10`
-      if (pA != null) return `${tag} · ${pA.toFixed(1)}/10`
-      return tag
+      if (pA != null && mA != null) return `${pA.toFixed(1)} → ${mA.toFixed(1)}`
+      if (mA != null) return `${mA.toFixed(1)}/10`
+      if (pA != null) return `${pA.toFixed(1)}/10`
+      return null
     }
     if (resolved.isMeasured && resolved.measuredSamples.length > 0) {
       const n = resolved.measuredSamples.length
       const avgArousal =
         (resolved.measuredSamples.reduce((acc, s) => acc + s.arousal, 0) / n) * 10
-      const avgValence =
-        resolved.measuredSamples.reduce((acc, s) => acc + s.valence, 0) / n
-      const quadKey =
-        avgArousal >= 5
-          ? avgValence >= 0
-            ? "quadrantEuphoria"
-            : "quadrantTension"
-          : avgValence >= 0
-            ? "quadrantSerenity"
-            : "quadrantMelancholy"
-      const quadLabel = t(`workbench.timeline.blueprint.${quadKey}`)
-      return isZh
-        ? `偏${quadLabel} · ${avgArousal.toFixed(1)}/10`
-        : `${quadLabel} · ${avgArousal.toFixed(1)}/10`
+      return `${avgArousal.toFixed(1)}/10`
     }
-    return shapeLabel
+    return null
   })()
 
   // Pre-production Director's Script Document: ultra-slim pure-Plan horizontal Story Arc Ribbon
@@ -1419,8 +1366,8 @@ export function DirectorAffectiveBlueprint({
               className="flex h-full min-w-0 flex-col rounded-md border border-subtle bg-inset p-3"
             >
               <div className="mb-2 flex h-6 shrink-0 items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1">
-                  <span className="truncate text-xs font-medium text-foreground">
+                <div className="flex shrink-0 items-center gap-1">
+                  <span className="whitespace-nowrap text-xs font-medium text-foreground">
                     {t(
                       useMatrixLeft
                         ? "workbench.timeline.blueprint.matrixTitle"
@@ -1441,11 +1388,11 @@ export function DirectorAffectiveBlueprint({
                     </button>
                   </Tooltip>
                 </div>
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
                   {useMatrixLeft && hoveredSsmCell
-                    ? `${formatClockSeconds(((hoveredSsmCell.i + 0.5) / SSM_BINS) * resolved.duration)} ↔ ${formatClockSeconds(((hoveredSsmCell.j + 0.5) / SSM_BINS) * resolved.duration)} · ${Math.round(hoveredSsmCell.sim * 100)}%`
+                    ? `${Math.round(hoveredSsmCell.sim * 100)}%`
                     : useMatrixLeft && ssmGeometry?.bookendEcho
-                      ? `${t("workbench.timeline.blueprint.bookendEcho")} ${Math.round((ssmGeometry.bookendSimilarity || 0) * 100)}%`
+                      ? `${Math.round((ssmGeometry.bookendSimilarity || 0) * 100)}%`
                       : formatClockSeconds(resolved.duration)}
                 </span>
               </div>
@@ -1577,8 +1524,9 @@ export function DirectorAffectiveBlueprint({
                             rx={1}
                             fill="none"
                             stroke="#ffffff"
-                            strokeOpacity={0.55}
-                            strokeWidth={1}
+                            strokeOpacity={0.35}
+                            strokeDasharray="2 1.5"
+                            strokeWidth={0.95}
                           />
                         ) : null}
                       </g>
@@ -1617,23 +1565,23 @@ export function DirectorAffectiveBlueprint({
                     ))}
 
                     {/* Current Act bracket along diagonal */}
-                    {ssmGeometry.activeBeatBox ? (
+                    {activeSsmBeatBox ? (
                       <rect
-                        x={SSM_X + ssmGeometry.activeBeatBox.b0 * SSM_CELL}
-                        y={SSM_Y + ssmGeometry.activeBeatBox.b0 * SSM_CELL}
+                        x={SSM_X + activeSsmBeatBox.b0 * SSM_CELL}
+                        y={SSM_Y + activeSsmBeatBox.b0 * SSM_CELL}
                         width={Math.max(
                           SSM_CELL,
-                          (ssmGeometry.activeBeatBox.b1 - ssmGeometry.activeBeatBox.b0) * SSM_CELL,
+                          (activeSsmBeatBox.b1 - activeSsmBeatBox.b0) * SSM_CELL,
                         )}
                         height={Math.max(
                           SSM_CELL,
-                          (ssmGeometry.activeBeatBox.b1 - ssmGeometry.activeBeatBox.b0) * SSM_CELL,
+                          (activeSsmBeatBox.b1 - activeSsmBeatBox.b0) * SSM_CELL,
                         )}
                         rx={2}
                         fill="none"
                         stroke="var(--foreground)"
-                        strokeOpacity={0.75}
-                        strokeWidth={1.25}
+                        strokeOpacity={0.42}
+                        strokeWidth={1.1}
                         pointerEvents="none"
                       />
                     ) : null}
@@ -1915,9 +1863,11 @@ export function DirectorAffectiveBlueprint({
                     </button>
                   </Tooltip>
                 </div>
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                  {phaseSummaryText}
-                </span>
+                {phaseSummaryText ? (
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {phaseSummaryText}
+                  </span>
+                ) : null}
               </div>
 
               <div className="relative mx-auto flex w-full max-w-[268px] flex-1 items-center justify-center">
@@ -1951,11 +1901,6 @@ export function DirectorAffectiveBlueprint({
                       <stop offset="0%" stopColor={warmColor} stopOpacity={isLight ? 0.08 : 0.09} />
                       <stop offset="100%" stopColor={warmColor} stopOpacity="0" />
                     </radialGradient>
-                    <linearGradient id={phaseCometGradId} x1="0%" y1="100%" x2="100%" y2="0%">
-                      <stop offset="0%" stopColor={coolColor} stopOpacity="0.4" />
-                      <stop offset="55%" stopColor={warmColor} stopOpacity="0.55" />
-                      <stop offset="100%" stopColor={CINEMA_BIPOLAR_PALETTE.dark.peakHex} stopOpacity="0.65" />
-                    </linearGradient>
                   </defs>
 
                   {/* Plot frame with whisper-clean cool/warm quadrant accents */}
@@ -2129,19 +2074,6 @@ export function DirectorAffectiveBlueprint({
                     0
                   </text>
 
-                  {/* Restrained hairline trajectory so real Act nodes stay razor-crisp (no tangled hairball) */}
-                  {phaseGeometry.cometSplinePath ? (
-                    <path
-                      d={phaseGeometry.cometSplinePath}
-                      fill="none"
-                      stroke={`url(#${phaseCometGradId})`}
-                      strokeWidth={1.0}
-                      strokeOpacity={hoveredBeatNum != null ? 0.14 : 0.28}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  ) : null}
-
                   {/* Dashed planned Act trajectory */}
                   {phaseGeometry.plannedPolyline ? (
                     <path
@@ -2276,17 +2208,6 @@ export function DirectorAffectiveBlueprint({
                     )
                   })}
 
-                  {/* Live playhead comet head in LiveBench */}
-                  {mode === "livebench" && phaseGeometry.cometHead ? (
-                    <circle
-                      cx={phaseGeometry.cometHead.x}
-                      cy={phaseGeometry.cometHead.y}
-                      r={4.5}
-                      fill="var(--foreground)"
-                      stroke="var(--background)"
-                      strokeWidth={1.6}
-                    />
-                  ) : null}
                 </svg>
               </div>
 
@@ -2339,15 +2260,15 @@ export function DirectorAffectiveBlueprint({
                         pA != null && mA != null
                           ? mA < pA - 1.2
                             ? isZh
-                              ? `实测张力低于编导预期（差 ${(pA - mA).toFixed(1)}），点击可直接让 AI 加强这一幕`
-                              : `Measured tension is ${(pA - mA).toFixed(1)} below plan — click to boost this act`
+                              ? `整幕平均张力低于编导预期（差 ${(pA - mA).toFixed(1)}），点击可直接修订这一幕`
+                              : `Act avg tension is ${(pA - mA).toFixed(1)} below plan — click to revise this act`
                             : mA > pA + 1.2
                               ? isZh
-                                ? `实测张力高于编导预期（高 ${(mA - pA).toFixed(1)}），点击可微调节奏`
-                                : `Measured tension is ${(mA - pA).toFixed(1)} above plan — click to dial back`
+                                ? `整幕平均张力高于编导预期（高 ${(mA - pA).toFixed(1)}），点击可微调节奏`
+                                : `Act avg tension is ${(mA - pA).toFixed(1)} above plan — click to dial back`
                               : isZh
-                                ? "实测张力基本贴合编导预期，点击可继续微调"
-                                : "Closely matches the script plan — click to refine"
+                                ? "整幕平均张力基本贴合编导预期，点击可继续微调"
+                                : "Act avg tension matches the script plan — click to refine"
                           : isZh
                             ? "点击该幕节点可直接发起修订"
                             : "Click this act node to revise"
@@ -2355,7 +2276,7 @@ export function DirectorAffectiveBlueprint({
                         <div
                           role="tooltip"
                           style={{ left, top, width: tipW }}
-                          className="pointer-events-none fixed z-[9999] rounded-md border border-white/15 bg-[#141518] px-3 py-2.5 text-xs text-[#f4f4f5] shadow-2xl"
+                          className="pointer-events-none fixed z-[70] rounded-md border border-white/15 bg-[#141518] px-3 py-2.5 text-xs text-[#f4f4f5] shadow-2xl"
                         >
                           <div className="break-words font-medium leading-snug">
                             {cleanActHeading(hoveredPhaseNode.beat.number, hoveredPhaseNode.beat.title)}
@@ -2400,14 +2321,14 @@ export function DirectorAffectiveBlueprint({
               {typeof document !== "undefined" && useMatrixLeft && ssmGeometry && hoveredSsmCell
                 ? createPortal(
                     (() => {
-                      const tipW = 248
+                      const tipW = 282
                       const winW = typeof window !== "undefined" ? window.innerWidth : 1280
                       const winH = typeof window !== "undefined" ? window.innerHeight : 800
                       const left =
                         hoveredSsmCell.x > winW * 0.45
                           ? Math.max(12, hoveredSsmCell.x - tipW - 22)
                           : Math.min(winW - tipW - 12, hoveredSsmCell.x + 18)
-                      const top = clamp(hoveredSsmCell.y - 28, 12, winH - 120)
+                      const top = clamp(hoveredSsmCell.y - 36, 12, winH - 170)
                       const tA = ((hoveredSsmCell.i + 0.5) / SSM_BINS) * resolved.duration
                       const tB = ((hoveredSsmCell.j + 0.5) / SSM_BINS) * resolved.duration
                       const simPct = Math.round(hoveredSsmCell.sim * 100)
@@ -2418,63 +2339,115 @@ export function DirectorAffectiveBlueprint({
                       const isBookendCell =
                         (hoveredSsmCell.i <= 4 && hoveredSsmCell.j >= 19) ||
                         (hoveredSsmCell.j <= 4 && hoveredSsmCell.i >= 19)
+                      const playheadBin =
+                        resolved.duration > 0
+                          ? clamp(Math.floor((currentSeconds / resolved.duration) * SSM_BINS), 0, SSM_BINS - 1)
+                          : -1
+                      const isPlayheadCell =
+                        isDiag && Math.abs(hoveredSsmCell.i - playheadBin) <= 0
                       const beatAtA = resolved.beatNodes.find(
                         (b) => tA >= b.start - 0.1 && tA <= b.end + 0.1,
                       )
-                      const headline = isTurn
+                      const beatAtB = resolved.beatNodes.find(
+                        (b) => tB >= b.start - 0.1 && tB <= b.end + 0.1,
+                      )
+                      const sameBeat = Boolean(beatAtA && beatAtB && beatAtA.number === beatAtB.number)
+                      const actTagA = beatAtA ? `Act ${String(beatAtA.number).padStart(2, "0")}` : formatClockSeconds(tA)
+                      const actTagB = beatAtB ? `Act ${String(beatAtB.number).padStart(2, "0")}` : formatClockSeconds(tB)
+
+                      const badge = isTurn
                         ? isZh
-                          ? `${formatClockSeconds(tA)} · 全片强转折点`
-                          : `${formatClockSeconds(tA)} · Major Structural Turn`
-                        : isDiag
+                          ? "◆ 结构转折拐点"
+                          : "◆ Structural Turn"
+                        : isPlayheadCell
                           ? isZh
-                            ? `${formatClockSeconds(tA)}${beatAtA ? ` · Act ${String(beatAtA.number).padStart(2, "0")}` : ""}`
-                            : `${formatClockSeconds(tA)}${beatAtA ? ` · Act ${String(beatAtA.number).padStart(2, "0")}` : ""}`
-                          : isBookendCell && hoveredSsmCell.sim >= 0.62
+                            ? "● 当前播放头位置"
+                            : "● Current Playhead"
+                          : isBookendCell
                             ? isZh
-                              ? `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · 首尾呼应 ${simPct}%`
-                              : `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · Bookend Echo ${simPct}%`
-                            : hoveredSsmCell.sim >= 0.78
+                              ? `首尾呼应检测区 · ${simPct}%`
+                              : `Bookend Echo Zone · ${simPct}%`
+                            : sameBeat
                               ? isZh
-                                ? `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · 高度相似 ${simPct}%`
-                                : `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · Very Similar ${simPct}%`
-                              : hoveredSsmCell.sim >= 0.52
+                                ? `同幕内部一致性 · ${simPct}%`
+                                : `Within-Act Consistency · ${simPct}%`
+                              : hoveredSsmCell.sim >= 0.78
                                 ? isZh
-                                  ? `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · 风格延续 ${simPct}%`
-                                  : `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · Related Feel ${simPct}%`
-                                : isZh
-                                  ? `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · 明显反差 ${simPct}%`
-                                  : `${formatClockSeconds(tA)} ↔ ${formatClockSeconds(tB)} · Strong Contrast ${simPct}%`
+                                  ? `跨幕高度相似 · ${simPct}%`
+                                  : `Cross-Act Very Similar · ${simPct}%`
+                                : hoveredSsmCell.sim >= 0.52
+                                  ? isZh
+                                    ? `跨幕风格延续 · ${simPct}%`
+                                    : `Cross-Act Related Feel · ${simPct}%`
+                                  : isZh
+                                    ? `跨幕强烈反差 · ${simPct}%`
+                                    : `Cross-Act Strong Contrast · ${simPct}%`
+
+                      const headline = isDiag
+                        ? `${actTagA} · ${formatClockSeconds(tA)}`
+                        : `${actTagA} (${formatClockSeconds(tA)}) ↔ ${actTagB} (${formatClockSeconds(tB)})`
+
+                      const contextLine = isDiag
+                        ? beatAtA
+                          ? cleanActHeading(beatAtA.number, beatAtA.title)
+                          : null
+                        : beatAtA && beatAtB
+                          ? sameBeat
+                            ? cleanActHeading(beatAtA.number, beatAtA.title)
+                            : `${cleanActHeading(beatAtA.number, beatAtA.title)} ↔ ${cleanActHeading(beatAtB.number, beatAtB.title)}`
+                          : null
+
                       const desc = isTurn
                         ? isZh
-                          ? "画面与节奏在这里出现明显拐点，点击直接跳播查看这一拍。"
-                          : "Visual & rhythmic energy pivots sharply here. Click to seek."
-                        : isDiag
-                          ? isZh
-                            ? "对角线代表当前时刻自身基准，点击可直接跳播到此处。"
-                            : "Diagonal baseline at this timestamp. Click to jump here."
-                          : isBookendCell && hoveredSsmCell.sim >= 0.62
+                          ? "全片声画特征（色调、动效、节奏能量）在这里出现最明显拐点，代表一次干脆的叙事换挡。"
+                          : "Color, motion, and audio energy pivot sharply here — marking a decisive narrative shift."
+                        : isBookendCell
+                          ? hoveredSsmCell.sim >= 0.62
                             ? isZh
-                              ? "结尾与开场的色调和气氛形成呼应，全片收口很完整。"
-                              : "Opening and closing share a cohesive look and mood."
+                              ? "右上虚线框专门检测片头与片尾的呼应度：结尾与开场的色调与氛围高度吻合，收口完整。"
+                              : "Top-right dashed zone checks opening-to-ending echo: closing visuals and mood tie back cleanly to the opener."
+                            : isZh
+                              ? "右上虚线框检测片头与片尾的呼应度：目前结尾与开场风格差异较大，属于开放式收尾。"
+                              : "Top-right dashed zone checks opening-to-ending echo: the ending departs distinctly from the opener."
+                          : sameBeat
+                            ? hoveredSsmCell.sim >= 0.72
+                              ? isZh
+                                ? "同一幕内前后两秒的画面与节奏高度一致（对角线方框标出当前所在幕范围）；若整块过长发亮说明镜头略单调。"
+                                : "Both moments sit inside the same act with cohesive visuals and pacing (large bright diagonal blocks warn of static repetition)."
+                              : isZh
+                                ? "同一幕内部存在清晰的视觉推进或镜头变化，幕内节奏有呼吸感。"
+                                : "Noticeable visual or pacing progression within this act."
                             : hoveredSsmCell.sim >= 0.78
                               ? isZh
-                                ? "两段画面与节奏非常接近；如果不是刻意重复，可增加镜头变化。"
-                                : "Both moments look and feel very close — add variety if unintended."
+                                ? "这两幕的构图、色调与动效密度非常接近（对角线另一侧虚线格为对称镜像）；如果不是刻意呼应，可拉开视觉变化。"
+                                : "These two acts share very similar look and pacing (dashed twin across the diagonal is its mirror); vary framing if unintended."
                               : hoveredSsmCell.sim >= 0.52
                                 ? isZh
-                                  ? "两段保留了统一的色系或节奏感，过渡比较平滑。"
-                                  : "Consistent tone and pacing across both moments."
+                                  ? "两幕延续了统一的视觉世界观与色系，同时保留了适度变化，过渡连贯。"
+                                  : "Consistent visual world and palette across both acts with natural progression."
                                 : isZh
-                                  ? "两段视听反差很大，切场和情绪变化干脆利落。"
-                                  : "Clean visual and rhythmic shift between these moments."
+                                  ? "两幕在明暗、色温或节奏能量上形成鲜明反差，切场辨识度高。"
+                                  : "Sharp contrast in tone, lighting, or pacing between these two acts."
+
                       return (
                         <div
                           role="tooltip"
                           style={{ left, top, width: tipW }}
-                          className="pointer-events-none fixed z-[9999] rounded-md border border-white/15 bg-[#141518] px-3 py-2 text-xs text-[#f4f4f5] shadow-2xl"
+                          className="pointer-events-none fixed z-[70] rounded-md border border-white/15 bg-[#141518] px-3 py-2.5 text-xs text-[#f4f4f5] shadow-2xl"
                         >
-                          <div className="font-medium leading-snug text-[#f4f4f5]">{headline}</div>
-                          <p className="mt-1 text-[11px] leading-relaxed text-[#a1a1aa]">{desc}</p>
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#efb44c]">
+                            <span>{badge}</span>
+                            <span className="tabular-nums text-[#a1a1aa]">
+                              {isZh ? "点击跳播" : "Click to seek"}
+                            </span>
+                          </div>
+                          <div className="mt-1 font-medium leading-snug text-[#f4f4f5]">{headline}</div>
+                          {contextLine ? (
+                            <div className="mt-0.5 truncate text-[11px] text-[#d4d4d8]">{contextLine}</div>
+                          ) : null}
+                          <p className="mt-1.5 border-t border-white/10 pt-1.5 text-[11px] leading-relaxed text-[#a1a1aa]">
+                            {desc}
+                          </p>
                         </div>
                       )
                     })(),
@@ -2575,4 +2548,4 @@ export function DirectorAffectiveBlueprint({
       </div>
     </section>
   )
-}
+})

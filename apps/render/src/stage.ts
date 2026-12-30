@@ -10,6 +10,7 @@ import { HttpProxyAgent } from "http-proxy-agent";
 import { HttpsProxyAgent } from "https-proxy-agent";
 
 import { Agent, ProxyAgent } from "undici";
+import { envByteBudget } from "./cache-gc";
 
 /**
  * Source staging: a video-spec's remote `source.url` is downloaded once into a
@@ -24,7 +25,7 @@ import { Agent, ProxyAgent } from "undici";
  */
 
 export const CACHE_DIR = path.join(os.tmpdir(), "repurposer-source-cache");
-const CACHE_MAX_BYTES = 4 * 1024 * 1024 * 1024;
+const CACHE_MAX_BYTES = envByteBudget("ROOKIE_SOURCE_CACHE_MAX_BYTES", 1536 * 1024 * 1024);
 /** Hard cap for one source download; stalls die much earlier via bodyTimeout. */
 const HARD_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_STAGE_ATTEMPTS = 3;

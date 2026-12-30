@@ -266,6 +266,29 @@ test("unified HTML stage supports Three.js + RoomEnvironment + getThreeRenderer 
     () => smokeTestProgram(blackCanvas),
     /blank or pitch-black <canvas>/,
   );
+
+  // Even when HTML overlay text is mounted alongside a blank/unrendered 3D canvas, smokeTestProgram must still reject.
+  const blackCanvasWithDomText = auditProgram({
+    source: `export async function render(ctx) {
+      if (!ctx.state.canvas) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = 180;
+        const renderer = await ctx.getWebGPURenderer(canvas);
+        ctx.state.canvas = canvas;
+        ctx.state.renderer = renderer;
+      }
+      ctx.root.append(ctx.state.canvas);
+      const hud = document.createElement('div');
+      hud.textContent = 'PAN SURFACE 150 °C';
+      ctx.root.append(hud);
+    }`,
+  });
+  assert.equal(blackCanvasWithDomText.heavy3d, true);
+  await assert.rejects(
+    () => smokeTestProgram(blackCanvasWithDomText),
+    /never drew on midpoint frame|blank or pitch-black <canvas>/,
+  );
 });
 
 test("extractTailwindCandidates fast-skips programs without class/className attributes", () => {

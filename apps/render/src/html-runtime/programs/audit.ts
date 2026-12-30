@@ -345,6 +345,20 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
           renderer.toneMappingExposure = (opts && typeof opts.toneMappingExposure === "number") ? opts.toneMappingExposure : 1.0;
           if (renderer.shadowMap) renderer.shadowMap.enabled = true;
           await renderer.init();
+          const origRenderAsync = typeof renderer.renderAsync === "function" ? renderer.renderAsync.bind(renderer) : null;
+          if (origRenderAsync) {
+            renderer.renderAsync = (...rArgs) => {
+              smokeState.__rookie_3d_rendered_frame__ = smokeState.__rookie_current_frame__;
+              return origRenderAsync(...rArgs);
+            };
+          }
+          const origRender = typeof renderer.render === "function" ? renderer.render.bind(renderer) : null;
+          if (origRender) {
+            renderer.render = (...rArgs) => {
+              smokeState.__rookie_3d_rendered_frame__ = smokeState.__rookie_current_frame__;
+              return origRender(...rArgs);
+            };
+          }
           entry = { canvas: targetCanvas, renderer };
           smokeState[key] = entry;
           onDispose(() => {
@@ -390,6 +404,13 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
           renderer.toneMappingExposure = (opts && typeof opts.toneMappingExposure === "number") ? opts.toneMappingExposure : 1.0;
           renderer.shadowMap.enabled = true;
           renderer.shadowMap.type = libs.THREE.PCFSoftShadowMap;
+          const origGlRender = typeof renderer.render === "function" ? renderer.render.bind(renderer) : null;
+          if (origGlRender) {
+            renderer.render = (...rArgs) => {
+              smokeState.__rookie_3d_rendered_frame__ = smokeState.__rookie_current_frame__;
+              return origGlRender(...rArgs);
+            };
+          }
           entry = { canvas: targetCanvas, renderer };
           smokeState[key] = entry;
           onDispose(() => {
@@ -450,6 +471,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
       });
       const frames = heavy3d ? [0, 45] : [0, 45, 89];
       for (const frame of frames) {
+        smokeState.__rookie_current_frame__ = frame;
         const el = document.createElement("div");
         el.style.cssText = "position:relative;width:1920px;height:1080px;overflow:hidden;";
         host.replaceChildren(el);
@@ -532,8 +554,18 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
               "Rendered empty output at midpoint: ctx.root is a fresh empty <div> on every frame — build DOM/HTML unconditionally on each render(ctx) call (do not guard DOM creation behind ctx.state).",
             );
           }
-          if (frame === 45 && !String(el.textContent || "").trim()) {
-            const canvases = Array.from(el.querySelectorAll("canvas"));
+          if (frame === 45) {
+            const has3dRenderer = Boolean(
+              smokeState.__rookie_webgpu_renderer__ || smokeState.__rookie_three_renderer__,
+            );
+            if (has3dRenderer && smokeState.__rookie_3d_rendered_frame__ !== 45) {
+              throw new Error(
+                "3D renderer was created but never drew on midpoint frame: call await renderer.renderAsync(scene, camera) (WebGPU) or renderer.render(scene, camera) (WebGL) on every render(ctx) call.",
+              );
+            }
+            const canvases = Array.from(el.querySelectorAll("canvas")).filter(
+              (c) => c.width > 0 && c.height > 0 && c.style.display !== "none" && c.style.visibility !== "hidden",
+            );
             if (canvases.length > 0) {
               const probe = document.createElement("canvas");
               probe.width = 32;
@@ -541,13 +573,20 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
               const pCtx = probe.getContext("2d");
               let hasVisibleCanvas = false;
               for (const c of canvases) {
-                if (c.width <= 0 || c.height <= 0) continue;
                 if (!pCtx) {
                   hasVisibleCanvas = true;
                   break;
                 }
                 pCtx.clearRect(0, 0, 32, 18);
-                pCtx.drawImage(c, 0, 0, 32, 18);
+                try {
+                  pCtx.drawImage(c, 0, 0, 32, 18);
+                } catch {
+                  if (smokeState.__rookie_3d_rendered_frame__ === 45) {
+                    hasVisibleCanvas = true;
+                    break;
+                  }
+                  continue;
+                }
                 const data = pCtx.getImageData(0, 0, 32, 18).data;
                 for (let i = 0; i < data.length; i += 4) {
                   if (data[i + 3] > 0 && (data[i] > 0 || data[i + 1] > 0 || data[i + 2] > 0)) {
@@ -559,7 +598,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
               }
               if (!hasVisibleCanvas) {
                 throw new Error(
-                  "Rendered blank or pitch-black <canvas> output at midpoint: ensure your Canvas2D/WebGL program draws visible non-black pixels (for Three.js, use ctx.getThreeRenderer(canvas) and ctx.createStudioEnv(renderer) or lights).",
+                  "Rendered blank or pitch-black <canvas> output at midpoint: ensure your Canvas2D/WebGL/WebGPU program draws visible non-black pixels (for WebGPU call await renderer.renderAsync(scene, camera); for Three.js add ctx.createStudioEnv(renderer) or lights).",
                 );
               }
             }

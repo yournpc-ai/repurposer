@@ -16,6 +16,7 @@ import { z } from "zod";
 import { audioBusesSchema, audioDigestInputSchema, buildRuntimeCsp, type AudioEvent } from "@rookie/html-runtime-contract";
 
 import { CACHE_DIR, DisallowedPreviewSource, stageRemoteSource } from "./stage";
+import { sweepRenderCachesOnStartup } from "./cache-gc";
 import { attachCoverArtToMp4, cachedFourBusAudio } from "./audio";
 import { renderArtifacts, cachedArtifacts, ArtifactCacheMiss } from "./artifacts";
 import type { Artifacts } from "./artifacts";
@@ -144,9 +145,51 @@ const exportInput = renderInput.extend({
   }).strict() }).strict().optional(),
 });
 
+/**
+ * Strip volatile URL strings (when content is already pinned by digest) and mutable
+ * provenance version IDs so identical visual + audio specs hit the render-artifacts
+ * cache across presigned URL rotations and no-op version saves.
+ */
+function canonicalSpecForArtifactIdentity(spec: VideoSpec) {
+  const { provenance: _prov, ...rest } = spec;
+  return {
+    ...rest,
+    fonts: spec.fonts.map(({ url: _url, ...font }) => font),
+    ...(spec.program_assets
+      ? {
+          program_assets: Object.fromEntries(
+            Object.entries(spec.program_assets).map(([id, asset]) => [
+              id,
+              asset.digest ? { ...asset, url: undefined } : asset,
+            ]),
+          ),
+        }
+      : {}),
+    tracks: spec.tracks.map(track => ({
+      ...track,
+      clips: track.clips.map(clip => {
+        const source = clip.source?.digest ? { ...clip.source, url: undefined } : clip.source;
+        const audio_override = clip.audio_override?.digest
+          ? { ...clip.audio_override, url: undefined }
+          : clip.audio_override;
+        const object =
+          clip.object.kind === "program" && clip.object.video_slots?.length
+            ? {
+                ...clip.object,
+                video_slots: clip.object.video_slots.map(slot =>
+                  slot.digest ? { ...slot, url: undefined } : slot,
+                ),
+              }
+            : clip.object;
+        return { ...clip, source, audio_override, object };
+      }),
+    })),
+  };
+}
+
 async function baseVideoIdentity({ spec, audio_buses, frame_stride, scale }: z.infer<typeof renderInput>) {
   return {
-    spec,
+    spec: canonicalSpecForArtifactIdentity(spec),
     ...(audio_buses && { audio_buses }),
     ...(frame_stride && frame_stride > 1 ? { frame_stride } : {}),
     ...(scale && scale < 1 ? { scale } : {}),
@@ -549,6 +592,11 @@ const endpoint = PORT;
 const httpServer = app.listen(endpoint, (error?: Error) => {
   if (error) throw error;
   logRender("info", "render_service_listening", { port: endpoint });
+  void sweepRenderCachesOnStartup()
+    .then((gc) => {
+      if (gc.removed > 0) logRender("info", "cache_startup_gc", gc);
+    })
+    .catch((err) => logRender("warn", "cache_startup_gc_failed", summarizeError(err)));
   void detectHardware()
     .then((hw) => logRender("info", "hardware_probe_ready", summarizeHardware(hw) as unknown as Record<string, unknown>))
     .catch((err) => logRender("warn", "hardware_probe_failed", summarizeError(err)));

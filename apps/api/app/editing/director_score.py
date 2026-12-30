@@ -363,6 +363,7 @@ def _build_affective_model(
 
     # 1. PLAN SIDE: planned_beats (strictly from DirectorLedger or fallback approved_arc_beats)
     planned_beats: list[dict[str, Any]] = []
+    matched_plan_refs: list[int | None] = []
     total_beats = len(beats)
     if beats:
         for idx, beat in enumerate(beats):
@@ -409,6 +410,7 @@ def _build_affective_model(
                     else _clean(beat.get("causal_shift"), 180)
                 )
             )
+            matched_plan_refs.append(id(plan) if plan is not None else (id(arc_match) if arc_match is not None else None))
             planned_beats.append({
                 "scene_id": str(beat.get("scene_id") or f"scene-{idx + 1}"),
                 "number": int(beat.get("number") or (idx + 1)),
@@ -421,6 +423,47 @@ def _build_affective_model(
                 "valence": valence,
                 "breath_s": round(float(raw_breath), 2) if isinstance(raw_breath, (int, float)) else None,
             })
+
+        # When one Ledger plan with an explicit breath_s >= 0.8s spans multiple timeline scenes
+        # (e.g. climax clip + separate silent breath-curve clip), isolate the silent/unvoiced
+        # sub-scene as a calm breath pocket instead of cloning the parent climax target onto it.
+        if planned_beats and len(matched_plan_refs) == len(planned_beats):
+            plan_groups: dict[int, list[int]] = {}
+            for pb_idx, ref in enumerate(matched_plan_refs):
+                if ref is not None:
+                    plan_groups.setdefault(ref, []).append(pb_idx)
+            sub_cues_plan = content.timeline.subtitles.cues if content.timeline.subtitles else []
+            tb_plan = float(content.settings.timebase or 90000)
+            voice_spans_plan = [
+                (c.range.start / tb_plan, c.range.end / tb_plan)
+                for tr in content.timeline.tracks
+                if tr.role in {"dialogue", "voice"}
+                for c in tr.clips
+                if c.range.end > c.range.start
+            ]
+            for group_indices in plan_groups.values():
+                if len(group_indices) < 2:
+                    continue
+                first_pb = planned_beats[group_indices[0]]
+                if not isinstance(first_pb.get("breath_s"), (int, float)) or float(first_pb["breath_s"]) < 0.8:
+                    continue
+                coverages: list[tuple[int, float]] = []
+                for gi in group_indices:
+                    pb_item = planned_beats[gi]
+                    s0, s1 = float(pb_item["start_s"]), float(pb_item["end_s"])
+                    span_s = max(0.05, s1 - s0)
+                    spoken_s = 0.0
+                    for v0, v1 in voice_spans_plan:
+                        spoken_s += max(0.0, min(s1, v1) - max(s0, v0))
+                    if spoken_s <= 0.0 and sub_cues_plan:
+                        for cue in sub_cues_plan:
+                            spoken_s += max(0.0, min(s1, cue.end_s) - max(s0, cue.start_s))
+                    coverages.append((gi, min(1.0, spoken_s / span_s)))
+                if any(cov >= 0.35 for _, cov in coverages):
+                    for gi, cov in coverages:
+                        if cov <= 0.20:
+                            planned_beats[gi]["arousal"] = round(min(float(planned_beats[gi]["arousal"]), 0.35), 3)
+                            planned_beats[gi]["story_role"] = "breath"
     elif arc_list:
         cursor = 0.0
         fallback_span = (duration_s / max(1, len(arc_list))) if duration_s > 0 else 5.0
@@ -647,18 +690,17 @@ def _build_affective_model(
                 None,
             )
 
-            # Music energy (pure physical)
+            # Music energy (pure physical): blend waveform RMS with 4-stem arrangement energy so
+            # automatic vocal ducking under narration does not erase real drum/climax lift.
             music_energy = 0.0
             if not in_vacuum:
-                m_rms = raw_music_rms_at_t[idx]
-                if m_rms is not None:
-                    music_energy = max(0.0, min(1.0, m_rms))
-                elif active_sec is not None:
+                stem_energy: float | None = None
+                if active_sec is not None:
                     d_v = active_sec.get("drums")
                     b_v = active_sec.get("bass")
                     m_v = active_sec.get("melodic")
                     if any(isinstance(x, (int, float)) for x in (d_v, b_v, m_v)):
-                        music_energy = max(
+                        stem_energy = max(
                             0.0,
                             min(
                                 1.0,
@@ -668,7 +710,14 @@ def _build_affective_model(
                             ),
                         )
                     else:
-                        music_energy = _ENERGY_MAP.get(str(active_sec.get("energy") or "").lower(), 0.45)
+                        stem_energy = _ENERGY_MAP.get(str(active_sec.get("energy") or "").lower(), 0.45)
+
+                m_rms = raw_music_rms_at_t[idx]
+                if m_rms is not None:
+                    rms_norm = max(0.0, min(1.0, m_rms))
+                    music_energy = max(rms_norm, 0.72 * stem_energy) if stem_energy is not None else rms_norm
+                elif stem_energy is not None:
+                    music_energy = stem_energy
 
             # Voice energy (pure physical)
             voice_energy = 0.0
@@ -785,25 +834,24 @@ def _build_affective_model(
                         min(1.0, 0.55 * turn_impulse + 0.45 * valence_shift_drive),
                     )
 
-            # Physical arousal / Arc (NEVER uses pixel chroma, ZERO Plan contamination, co-sourced with story_drive)
+            # Physical arousal / Arc (NEVER uses pixel chroma, ZERO Plan contamination, co-sourced with story_drive).
+            # Dominant-channel + multi-channel blend so restrained-camera musical climaxes reach their
+            # genuine psychoacoustic energy (~0.70-0.85) without requiring rapid MTV cut density.
             audio_component = max(music_energy, 0.70 * voice_energy, 0.85 * sfx_impulse)
             rhythm_component = 0.60 * cut_density + 0.40 * sfx_impulse
             if has_any_audio:
-                arousal = max(
-                    0.0,
-                    min(
-                        1.0,
-                        0.36 * motion_norm
-                        + 0.32 * audio_component
-                        + 0.16 * rhythm_component
-                        + 0.16 * story_drive,
-                    ),
+                peak_drive = max(motion_norm, audio_component)
+                mean_drive = (
+                    0.34 * motion_norm
+                    + 0.34 * audio_component
+                    + 0.16 * rhythm_component
+                    + 0.16 * story_drive
                 )
+                arousal = max(0.0, min(1.0, 0.55 * mean_drive + 0.45 * peak_drive))
             else:
-                arousal = max(
-                    0.0,
-                    min(1.0, 0.56 * motion_norm + 0.24 * cut_density + 0.20 * story_drive),
-                )
+                peak_drive = max(motion_norm, story_drive * 0.85)
+                mean_drive = 0.56 * motion_norm + 0.24 * cut_density + 0.20 * story_drive
+                arousal = max(0.0, min(1.0, 0.60 * mean_drive + 0.40 * peak_drive))
             # Keep backend arousal & LiveBench curve 1:1 during explicit 0ms audio vacuums.
             if in_vacuum:
                 arousal = round(min(arousal * 0.12, 0.12), 4)

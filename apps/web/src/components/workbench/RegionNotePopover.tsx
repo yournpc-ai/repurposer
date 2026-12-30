@@ -268,10 +268,10 @@ export function RegionNotePopover({
       className={cn(
         "overlay-surface flex flex-col gap-2.5 rounded-xl border border-strong p-3 text-popover-foreground",
         isMobile
-          ? "fixed inset-x-3 bottom-3 z-50 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          ? "fixed inset-x-3 bottom-3 z-[120] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           : fixedStyle
-            ? "z-50 max-w-[calc(100vw-1.5rem)]"
-            : "absolute z-30 w-[316px] max-w-[min(316px,calc(100cqw-1rem))]",
+            ? "z-[120] max-w-[calc(100vw-1.5rem)]"
+            : "absolute z-[120] w-[316px] max-w-[min(316px,calc(100cqw-1rem))]",
         className,
       )}
     >

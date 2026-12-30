@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import type { RuntimeManifest } from "@rookie/html-runtime-contract";
 import { evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND, type VideoSpec } from "@rookie/video-spec";
+import { envByteBudget } from "../cache-gc";
 import { mediaBinaries, runFfmpeg, runFfprobe } from "../ffmpeg";
 import { fileSha256 } from "./bundle-server";
 import { binaryDigest } from "./tool-identity";
@@ -173,9 +174,10 @@ async function prunePlates(root: string) {
       total += size;
     } catch (error) { if (!missing(error)) throw error; }
   }
-  const expires = Date.now() - 7 * 86400_000;
+  const maxBytes = envByteBudget("ROOKIE_SOURCE_PLATES_MAX_BYTES", 1536 * 1024 * 1024);
+  const expires = Date.now() - 24 * 3600_000;
   for (const { dir, size, mtimeMs } of entries.sort((a, b) => a.mtimeMs - b.mtimeMs)) {
-    if (total <= 4 * 1024 ** 3 && mtimeMs >= expires) break;
+    if (total <= maxBytes && mtimeMs >= expires) break;
     const index = path.join(dir, "index.json"), claim = path.join(dir, "retiring-" + process.pid + "-" + randomUUID());
     // Removing the public index closes admission. Its hard-link count includes every active reader's lease.
     try { await fs.rename(index, claim); }

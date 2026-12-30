@@ -1069,7 +1069,12 @@ export function sampleMomentTelemetry(
       }
     }
   }
-  if (!usedRawVoice) {
+  const hasVoiceAudio = Boolean(
+    data.audioMix.voice ||
+      data.voiceWindows.length > 0 ||
+      data.alignedAudioTracks?.some((tr) => tr.role === "voice"),
+  )
+  if (!usedRawVoice && hasVoiceAudio) {
     if (data.words.length > 0) {
       const activeWord = data.words.find((w) => seconds >= w.start && seconds <= w.end)
       if (activeWord) {

@@ -5,9 +5,10 @@ import { createInterface } from "node:readline";
 import { accessSync, constants } from "node:fs";
 
 export function resolveChrome() {
-  const candidates = process.env.ROOKIE_CHROME ? [process.env.ROOKIE_CHROME] : process.platform === "darwin"
+  const defaults = process.platform === "darwin"
     ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
     : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"];
+  const candidates = process.env.ROOKIE_CHROME ? [process.env.ROOKIE_CHROME, ...defaults] : defaults;
   const file = candidates.find(candidate => {
     try { accessSync(candidate, constants.X_OK); return true; } catch { return false; }
   });
@@ -30,13 +31,31 @@ export async function launchChrome(profile: string) {
     "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
     "--user-data-dir=" + profile, "--disable-background-networking", "--disable-extensions", "--no-first-run",
     "--force-device-scale-factor=1", "--force-color-profile=srgb", "--disable-lcd-text", "--disable-partial-raster",
-    // Metal can round SVG edge coverage differently across parallel tabs.
-    // Keep WebGL on ANGLE and wait for every layer before capturing a frame.
-    ...(backend === "metal" ? ["--disable-gpu-rasterization", "--run-all-compositor-stages-before-draw"] : []),
+    // Keep 2D/SVG CDP frame rasterization on CPU Skia by default on Metal so 1080p@60fps
+    // Page.captureScreenshot avoids 2800+ synchronous GPU->CPU ReadPixels pipeline stalls
+    // (empirically ~2x faster while keeping WebGL/WebGPU on ANGLE/Metal and H.264 on VideoToolbox).
+    // Opt into GPU rasterization with ROOKIE_ENABLE_GPU_RASTERIZATION=true for benchmarking.
+    ...(backend === "metal"
+      ? [
+          ...(process.env.ROOKIE_ENABLE_GPU_RASTERIZATION === "true"
+            ? ["--enable-gpu-rasterization", "--ignore-gpu-blocklist"]
+            : ["--disable-gpu-rasterization"]),
+          "--run-all-compositor-stages-before-draw",
+        ]
+      : []),
     "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",
     "--use-gl=angle", "--use-angle=" + backend, ...(backend === "swiftshader" ? ["--enable-unsafe-swiftshader"] : []),
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  const stopped = new Promise<void>(resolve => child.once("close", () => resolve()));
+  const killOnExit = () => {
+    try {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    } catch { /* ignore */ }
+  };
+  process.once("exit", killOnExit);
+  const stopped = new Promise<void>(resolve => child.once("close", () => {
+    process.off("exit", killOnExit);
+    resolve();
+  }));
   let force: NodeJS.Timeout | undefined;
   const close = async () => {
     if (child.exitCode === null && child.signalCode === null) {

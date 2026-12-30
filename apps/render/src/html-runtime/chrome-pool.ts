@@ -94,6 +94,7 @@ async function connectBrowserCdp(browserWsUrl: string) {
 
 async function startPooledBrowser(): Promise<PooledBrowser> {
   const profileDir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-chrome-pool-"));
+  await fs.writeFile(path.join(profileDir, ".owner-pid"), String(process.pid)).catch(() => undefined);
   const chrome = await launchChrome(profileDir);
   try {
     const cdp = await connectBrowserCdp(chrome.browserWsUrl);

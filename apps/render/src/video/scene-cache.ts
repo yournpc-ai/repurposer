@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { computeSceneDigest, type RuntimeManifest, type SceneDigestInput } from "@rookie/html-runtime-contract";
 import { SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec } from "@rookie/video-spec";
+import { envByteBudget, pruneFileCache } from "../cache-gc";
 import { runFfmpeg, runFfprobe } from "../ffmpeg";
 import { computeChromePoolSize } from "../hardware";
 
@@ -11,6 +12,8 @@ const GLOBAL_DURATION_REF = /\b(?:progress|durationFrames|duration)\b/;
 
 type RangeRenderer = (startFrame: number, endFrameExclusive: number, file: string) => Promise<void>;
 const defaultCache = path.join(os.tmpdir(), "repurposer-scene-cache");
+const SCENE_CACHE_MAX_BYTES = envByteBudget("ROOKIE_SCENE_CACHE_MAX_BYTES", 1536 * 1024 * 1024);
+const SCENE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const running = new Map<string, Promise<void>>();
 
 function visualClip(clip: VideoClip) {
@@ -113,7 +116,12 @@ async function checkFrames(file: string, count: number, fps: VideoSpec["fps"], e
 }
 
 async function cachedRange(file: string, start: number, end: number, fps: VideoSpec["fps"], render: RangeRenderer) {
-  try { await fs.access(file); return true; }
+  try {
+    await fs.access(file);
+    const now = new Date();
+    await fs.utimes(file, now, now).catch(() => {});
+    return true;
+  }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   const pending = running.get(file);
   if (pending) { await pending; return true; }
@@ -131,6 +139,60 @@ async function cachedRange(file: string, start: number, end: number, fps: VideoS
   })();
   running.set(file, job);
   try { await job; return false; } finally { running.delete(file); }
+}
+
+/**
+ * Split editorial scenes along visual transition boundaries [start_frame, end_frame) so
+ * editing one clip only invalidates the short transition overlap (e.g. 0.25-0.5s) instead of
+ * busting the entire neighboring scene's cached MP4 body.
+ */
+export async function expandTransitionCacheRanges(
+  spec: VideoSpec,
+  scenes: RuntimeManifest["scenes"],
+  runtime: SceneDigestInput["runtime"],
+): Promise<RuntimeManifest["scenes"]> {
+  const visualClipIds = new Set(
+    spec.tracks.filter(t => t.kind === "visual").flatMap(t => t.clips.map(c => c.clip_id)),
+  );
+  const visualTransitions = (spec.transitions ?? []).filter(
+    t => visualClipIds.has(t.from_clip_id) && visualClipIds.has(t.to_clip_id) && t.end_frame > t.start_frame,
+  );
+  if (!visualTransitions.length) return scenes;
+
+  const out: RuntimeManifest["scenes"][number][] = [];
+  for (const scene of scenes) {
+    const cuts = new Set<number>([scene.start_frame, scene.end_frame]);
+    for (const tr of visualTransitions) {
+      if (tr.start_frame > scene.start_frame && tr.start_frame < scene.end_frame) cuts.add(tr.start_frame);
+      if (tr.end_frame > scene.start_frame && tr.end_frame < scene.end_frame) cuts.add(tr.end_frame);
+    }
+    if (cuts.size === 2) {
+      out.push(scene);
+      continue;
+    }
+    const ordered = [...cuts].sort((a, b) => a - b);
+    for (let i = 0; i < ordered.length - 1; i++) {
+      const start_frame = ordered[i];
+      const end_frame = ordered[i + 1];
+      const subId = `${scene.scene_id}#${start_frame}-${end_frame}`;
+      const subScene: SceneDigestInput["scene"] = {
+        scene_id: subId,
+        start_frame,
+        end_frame,
+        heavy_3d: scene.heavy_3d,
+        seed: 0,
+      };
+      out.push({
+        scene_id: subId,
+        start_frame,
+        end_frame,
+        heavy_3d: scene.heavy_3d,
+        scene_digest: await sceneKey(spec, subScene, runtime),
+      });
+    }
+  }
+  const [first, ...tail] = out;
+  return first ? [first, ...tail] : scenes;
 }
 
 export type SceneCacheResult = { scene_id: string; scene_digest: string; hit: boolean };
@@ -168,5 +230,15 @@ export async function renderCachedScenes(spec: VideoSpec, outputPath: string, re
     await checkFrames(out, spec.duration_frames, spec.fps, true);
     await fs.rename(out, outputPath);
   } finally { await Promise.all([fs.rm(list, { force: true }), fs.rm(out, { force: true })]); }
+  if (results.some(r => !r.hit)) {
+    const keep = new Set<string>([
+      ...running.keys(),
+      ...scenes.map(s => path.join(cacheRoot, s.scene_digest + ".mp4")),
+    ]);
+    void pruneFileCache(cacheRoot, SCENE_CACHE_MAX_BYTES, SCENE_CACHE_TTL_MS, {
+      suffix: ".mp4",
+      skipPaths: keep,
+    }).catch(() => {});
+  }
   return results;
 }

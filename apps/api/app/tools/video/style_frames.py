@@ -3,12 +3,12 @@
 import base64
 import hashlib
 import io
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 import httpx
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import settings
 from app.editing.fonts import FontId
@@ -224,10 +224,18 @@ class StyleFrameItem(BaseModel):
         exclude_if=lambda v: v is None,
         description=(
             "Optional WYSIWYG dialogue/bilingual subtitle preview rendered by the exact same L1 SubtitleTrack engine as set_subtitles "
-            "(1 line single-language, or 2 lines bilingual [primary, translation]). "
+            "(1 line single-language, or 2 lines bilingual [primary, translation]). Omit or pass [] on silent/breath frames. "
             "Default to clean unhighlighted text; optional **keyword** emphasis is only for energetic formats or rare turning-point phrases, not every frame."
         ),
     )
+
+    @field_validator("subtitle_lines", mode="before")
+    @classmethod
+    def _normalize_empty_subtitle_lines(cls, v: Any) -> Any:
+        if isinstance(v, list):
+            cleaned = [str(item).strip() for item in v if item is not None and str(item).strip()]
+            return cleaned or None
+        return v
     subtitle_style: StyleFrameSubtitleStyle | None = Field(
         default=None,
         exclude_if=lambda v: v is None,

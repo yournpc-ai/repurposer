@@ -7,6 +7,7 @@ import {
 } from "@rookie/html-runtime-contract";
 import { SOURCE_TICKS_PER_SECOND } from "@rookie/video-spec";
 
+import { envByteBudget, pruneDirCache } from "./cache-gc";
 import { aacOutput, runFfmpeg, verifyAudioWindow } from "./ffmpeg";
 import { verifyDigest } from "./stage";
 import { renderSpeedAudioWav } from "./speed-audio";
@@ -14,6 +15,8 @@ import { renderSpeedAudioWav } from "./speed-audio";
 type Files = ReadonlyMap<string, string>;
 const stereoFormat = "aformat=sample_fmts=fltp:channel_layouts=stereo";
 const cacheDirectory = path.join(os.tmpdir(), "repurposer-four-bus-audio");
+const AUDIO_CACHE_MAX_BYTES = envByteBudget("ROOKIE_AUDIO_CACHE_MAX_BYTES", 512 * 1024 * 1024);
+const AUDIO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const inFlight = new Map<string, Promise<void>>();
 
 export function busFilters({ fx_chain }: AudioBusGroup): string[] {
@@ -718,6 +721,8 @@ export async function cachedFourBusAudio(input: AudioDigestInput, sources: Files
   if (existing !== undefined) {
     if (existing !== digest) throw new Error(`Invalid audio cache marker at ${marker}`);
     await verifyAudioWindow(audio, input.duration_samples, "mix");
+    const now = new Date();
+    await fs.utimes(entry, now, now).catch(() => {});
     return { digest, path: audio, hit: true };
   }
   const running = inFlight.get(entry);
@@ -739,6 +744,8 @@ export async function cachedFourBusAudio(input: AudioDigestInput, sources: Files
   inFlight.set(entry, task);
   try {
     await task;
+    const keep = new Set<string>([...inFlight.keys(), entry]);
+    void pruneDirCache(cacheRoot, AUDIO_CACHE_MAX_BYTES, AUDIO_CACHE_TTL_MS, { skipPaths: keep }).catch(() => {});
     return { digest, path: audio, hit: false };
   } finally {
     inFlight.delete(entry);
